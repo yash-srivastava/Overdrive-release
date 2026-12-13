@@ -17785,16 +17785,24 @@ public class BydDataCollector {
     // id, value), which enforces no calling-uid check on the tested firmware.
     // (The named setRearAc* setters need signature BYDAUTO_AC_SET and the
     // IAirConditioningService process* calls enforce an unregistered permission.)
-    // Reads go through IAirConditioningService's NAMED getters
-    // (getRearAcPowerButtonState / getRearAcWindLevelButtonValue): no permission,
-    // no firmware-dependent transaction numbers. The BYDAutoAcDevice named
-    // getters are NOT used — verified live on the car that they enforce
-    // signature BYDAUTO_AC_GET (SecurityException on a third-party UID even
-    // with BYDAUTO_AC_COMMON granted), so they can never answer in production.
-    // Power semantics: write 0 = ON, 1 = OFF; service reads back 1 = on,
-    // 0 = off (-1 while the rear system is down). Wind is 4-level on the unit.
+    // Reads try the BYDAutoAcDevice named getters first (preferred where
+    // BYDAUTO_AC_GET is granted), then fall back to IAirConditioningService's
+    // NAMED getters (getRearAcPowerButtonState / getRearAcWindLevelButtonValue):
+    // no permission, no firmware-dependent transaction numbers. Verified live
+    // on the M6 that the SDK getters throw SecurityException for BYDAUTO_AC_GET
+    // on a UID without that permission (even with BYDAUTO_AC_COMMON granted,
+    // and GET is not pm-grantable) — the on-car OverDrive holds COMMON but not
+    // GET, so the service path is what answers on this trim. The first
+    // SecurityException disables the SDK path for the process (sticky flag).
+    // Power semantics: write 0 = ON, 1 = OFF; reads back 1 = on, 0 = off
+    // (-1 while the rear system is down). Wind is 4-level on the unit.
     /** Rear fan levels a write accepts. */
     public static final int REAR_AC_FAN_LEVEL_MIN = 1, REAR_AC_FAN_LEVEL_MAX = 4;
+
+    /** Sticky once a rear SDK getter throws SecurityException (signature-walled). */
+    private volatile boolean rearSdkGetterDead;
+    /** Cached once answered readback proves the rear (read-only, see below). */
+    private volatile Boolean rearAcSupported;
 
     /** IAirConditioningService via Stub.asInterface, or null. No permission needed. */
     private static Object rearAcService() {
@@ -17810,85 +17818,78 @@ public class BydDataCollector {
         }
     }
 
-    /** Live rear power: 1 = on, 0 = off, or UNAVAILABLE. Service getter, no permission. */
-    public int readRearAcPowerNow() {
-        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
+    /** SDK rear getter attempt, or null (sticky-off after SecurityException). */
+    private Object tryRearSdkGetter(String method) {
+        if (rearSdkGetterDead || acDevice == null) return null;
+        try {
+            return acDevice.getClass().getMethod(method).invoke(acDevice);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof SecurityException) {
+                rearSdkGetterDead = true;
+                logger.info("Rear SDK getters need BYDAUTO_AC_GET; using service readback");
+                return null;
+            }
+            logger.debug("rear SDK " + method + " error: " + e.getCause());
+            return null;
+        } catch (Throwable t) {
+            logger.debug("rear SDK " + method + " error: " + t.getMessage());
+            return null;
+        }
+    }
+
+    /** Service-named rear int read, or UNAVAILABLE. No permission needed. */
+    private static int readRearServiceInt(String method) {
         try {
             Object svc = rearAcService();
             if (svc == null) return BydVehicleData.UNAVAILABLE;
-            Object val = svc.getClass().getMethod("getRearAcPowerButtonState").invoke(svc);
-            if (val instanceof Number) {
-                int raw = ((Number) val).intValue();
-                if (raw == 0 || raw == 1) return raw;
-            }
-        } catch (Throwable t) {
-            logger.debug("readRearAcPowerNow error: " + t.getMessage());
+            Object val = svc.getClass().getMethod(method).invoke(svc);
+            if (val instanceof Number) return ((Number) val).intValue();
+        } catch (Throwable ignored) {
         }
         return BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Live rear power: 1 = on, 0 = off, or UNAVAILABLE. SDK first, service fallback. */
+    public int readRearAcPowerNow() {
+        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
+        Object viaSdk = tryRearSdkGetter("getRearAcStartState");
+        if (viaSdk instanceof Number) {
+            int raw = ((Number) viaSdk).intValue();
+            if (raw == 0 || raw == 1) return raw;
+        }
+        int raw = readRearServiceInt("getRearAcPowerButtonState");
+        return (raw == 0 || raw == 1) ? raw : BydVehicleData.UNAVAILABLE;
     }
 
     /** Live rear wind level 0..4 (0 observed while rear is off), or UNAVAILABLE. */
     public int readRearAcWindLevelNow() {
         if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
-        try {
-            Object svc = rearAcService();
-            if (svc == null) return BydVehicleData.UNAVAILABLE;
-            Object val = svc.getClass().getMethod("getRearAcWindLevelButtonValue").invoke(svc);
-            if (val instanceof Number) {
-                int raw = ((Number) val).intValue();
-                if (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) return raw;
-            }
-        } catch (Throwable t) {
-            logger.debug("readRearAcWindLevelNow error: " + t.getMessage());
+        Object viaSdk = tryRearSdkGetter("getRearAcWindLevel");
+        if (viaSdk instanceof Number) {
+            int raw = ((Number) viaSdk).intValue();
+            if (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) return raw;
         }
-        return BydVehicleData.UNAVAILABLE;
+        int raw = readRearServiceInt("getRearAcWindLevelButtonValue");
+        return (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) ? raw : BydVehicleData.UNAVAILABLE;
     }
 
     /**
-     * Offer rear controls only where the rear HAL proves itself. A running rear
-     * (power 1 / wind 1-4) proves presence outright. When the rear reads OFF,
-     * a single OFF-value write-back proves the write path: it changes nothing
-     * visible, but a head unit without rear AC rejects the write (decided
-     * unsupported) while a real one accepts with matching readback (decided
-     * supported). Decided once and cached (same shape as the seat-support
-     * probes); an unanswered readback stays undecided and is re-tried.
-     *
-     * <p>Why not the alternatives: the BYDAutoAcDevice getters (incl. max wind
-     * level) enforce signature BYDAUTO_AC_GET — verified live SecurityException
-     * even with BYDAUTO_AC_COMMON granted — so they can never gate production.
-     * A Build.MODEL allowlist cannot work either: this firmware reports model
-     * "BYD AUTO" / device "DiLink3.0" (generic, not per-trim).
+     * Offer rear controls only where the rear readback answers (power 0/1 plus
+     * wind 0-4), cached once proven. Strictly read-only: no speculative writes,
+     * no sleeps. A Build.MODEL allowlist cannot work (this firmware reports
+     * model "BYD AUTO" / device "DiLink3.0" on every trim), and the SDK
+     * max-wind getter is signature-walled, so answered readback is the only
+     * deployable signal; a trim that answers with the rear down stays hidden
+     * (UNAVAILABLE) until the system is up.
      */
-    private volatile Boolean rearAcSupported;
-
     public boolean isRearAcSupported() {
         Boolean known = rearAcSupported;
         if (known != null) return known.booleanValue();
         int power = readRearAcPowerNow();
-        if (power == 1) {
-            rearAcSupported = Boolean.TRUE;
-            logger.info("Rear AC supported: rear is running");
-            return true;
-        }
         int wind = readRearAcWindLevelNow();
-        if (wind >= REAR_AC_FAN_LEVEL_MIN && wind <= REAR_AC_FAN_LEVEL_MAX) {
+        if ((power == 0 || power == 1) && wind >= 0 && wind <= REAR_AC_FAN_LEVEL_MAX) {
             rearAcSupported = Boolean.TRUE;
-            logger.info("Rear AC supported: wind readback " + wind);
-            return true;
-        }
-        if (power != 0) return false;
-        int id = BydFeatureIds.AC_REAR_POWER_STATE_SET;
-        if (!BydFeatureIds.isResolved(id) || id == 0) return false;
-        int rc = writeRearAcRaw(id, 1);
-        if (rc != 0) {
-            rearAcSupported = Boolean.FALSE;
-            logger.info("Rear AC not supported: OFF write-back rejected rc=" + rc);
-            return false;
-        }
-        if (!sleepQuiet(1200)) return false;
-        if (readRearAcPowerNow() == 0) {
-            rearAcSupported = Boolean.TRUE;
-            logger.info("Rear AC supported: OFF write-back accepted with readback");
+            logger.info("Rear AC supported: power=" + power + " wind=" + wind);
             return true;
         }
         return false;
