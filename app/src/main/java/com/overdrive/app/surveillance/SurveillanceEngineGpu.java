@@ -1504,13 +1504,12 @@ public class SurveillanceEngineGpu {
      * {@link ThumbnailBuffer#observe} so the verdict this observation just refreshed is
      * the one kept. A scenery verdict latches; a live verdict alone does NOT clear the
      * mark: the buffer reports a parked car live whenever motion overlaps its box, so a
-     * pedestrian passing between our car and the neighbour's would clear it and every
-     * subsequent snapshot would count toward the mover rule (false CRITICAL). The mark
-     * clears only when the actor escalates past NOTICE — the same signal the engine's
-     * retain gate and the buffer's own demotion rule use — which is a real mover,
-     * occluded or not. The latch bridges the window where the buffer has lost the id
-     * entirely (rotation or TTL), so finalization-time re-consults cannot resurrect an
-     * expired id as a close mover.
+     * person passing between our car and the neighbour's would clear it and the floor
+     * would cancel for a real threat. The mark clears only when the actor escalates
+     * past NOTICE — the same signal the engine's retain gate and the buffer's own
+     * demotion rule use. The latches bridge the window where the buffer has lost the
+     * id entirely, so finalization-time re-consults cannot resurrect an expired id
+     * as evidence.
      */
     private void latchSceneryVerdicts(java.util.List<Actor> snapshot) {
         ThumbnailBuffer tb = thumbnailBuffer;
@@ -1520,9 +1519,11 @@ public class SurveillanceEngineGpu {
                 if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
                 if (tb.isActorStaticNonThreat(a.actorId)) {
                     eventCloseEvidence.latchScenery(a.actorId);
+                    triggerCameraEvidence.latchScenery(a.actorId);
                 } else if (a.peakSeverity != null
                         && a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()) {
                     eventCloseEvidence.revokeScenery(a.actorId);
+                    triggerCameraEvidence.revokeScenery(a.actorId);
                 }
             }
         }

@@ -70,6 +70,18 @@ final class TriggerCameraEvidence {
         sceneryEver.remove(id);
     }
 
+    /**
+     * "Last verdict wins" against the live buffer: a snapshot the live verdict counts
+     * as scenery latches the id; one it counts as a mover revokes it. The latch only
+     * bridges the window where the buffer has lost the id entirely, so the final
+     * scenery snapshot tracks the freshest verdict and the headline of a later alert
+     * can name a formerly parked car that now threatens the car.
+     */
+    void observeSceneryVerdict(long id, boolean sceneryNow) {
+        if (sceneryNow) latchScenery(id);
+        else revokeScenery(id);
+    }
+
     /** Ids latched as scenery, for the final scenery snapshot. */
     java.util.Set<Long> sceneryEverIds() {
         return sceneryEver;

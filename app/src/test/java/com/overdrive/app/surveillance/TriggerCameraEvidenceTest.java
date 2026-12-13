@@ -148,6 +148,24 @@ public class TriggerCameraEvidenceTest {
     }
 
     @Test
+    public void lastVerdictWinsOverTheLatchedScenery() {
+        // A neighbour's car judged scenery while parked that then reverses toward the car
+        // must count again from the first mover-qualifying observation, both from the
+        // floor evidence and from the final scenery snapshot (the headline names it).
+        TriggerCameraEvidence ev = new TriggerCameraEvidence();
+        ev.observe(vehicle(7, FRONT, false));
+        ev.latchScenery(7L);
+        assertEquals(0, ev.actors(FRONT, NO_SCENERY));
+        assertEquals(ALERT, floor(ev, FRONT, NO_SCENERY));
+        ev.observeSceneryVerdict(7L, false);
+        assertEquals(1, ev.actors(FRONT, NO_SCENERY));
+        assertEquals(NOTICE, floor(ev, FRONT, NO_SCENERY));
+        ev.observeSceneryVerdict(7L, true);
+        assertEquals(0, ev.actors(FRONT, NO_SCENERY));
+        assertEquals(ALERT, floor(ev, FRONT, NO_SCENERY));
+    }
+
+    @Test
     public void clearResetsTheEvent() {
         TriggerCameraEvidence ev = new TriggerCameraEvidence();
         ev.observe(vehicle(7, FRONT, false));
