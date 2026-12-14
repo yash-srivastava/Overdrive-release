@@ -37,6 +37,11 @@ public class StartupAssistSettingsTest {
         patch.put("cpd", true);
         assertNull(startupPatch(patch, "parked", false, false, SLW));
         assertNull(startupPatch(patch, "d50f", false, true, SLW));
+        EnumSet<Control> equipped = EnumSet.of(Control.SLW, Control.CPD, Control.LDA);
+        patch.put("lda", true);
+        assertEquals(true, startupPatch(patch, "parked", false, false, equipped).get("assistOffCpdParked"));
+        assertEquals(true, startupPatch(patch, "parked", false, false, equipped).get("assistOffLdaParked"));
+        assertEquals(false, startupPatch(patch, "parked", false, false, equipped).get("assistOffSlwParked"));
         patch.put("unsupported", false);
         assertNull(startupPatch(patch, "sealion7", true, false, SLW));
     }

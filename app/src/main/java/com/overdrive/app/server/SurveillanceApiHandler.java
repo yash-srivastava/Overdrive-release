@@ -49,8 +49,8 @@ public class SurveillanceApiHandler {
             if (!(value instanceof Boolean)) return null;
             String key = control.configKey();
             if (!dedicated && !d50f) {
-                if (control != Control.SLW || !parked.contains(control)) return null;
-                key = ParkedAssistOff.KEY;
+                if (!parked.contains(control)) return null;
+                key = ParkedAssistOff.key(control);
             } else if (!dedicated && control != Control.SLW && control != Control.DMS) {
                 return null;
             }
@@ -862,7 +862,7 @@ public class SurveillanceApiHandler {
         // Test switch (#1911): lifts the parked window's 4-min cap. Shown only with the opt-in on.
         config.put("byd100fParkedNoTimeLimit", survConfig.optBoolean(
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false));
-        // The SLW row is shared. Only its storage key and startup worker depend on the profile.
+        // Shared rows use separate preferences for parked-only startup requests.
         org.json.JSONObject vehicleConfig =
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
         org.json.JSONObject assistOffJson = com.overdrive.app.byd.assist.DiLink5AssistOffProfile
@@ -870,11 +870,6 @@ public class SurveillanceApiHandler {
         assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                         .whileDrivingFromVehicle(vehicleConfig));
-        String slwKey = ParkedAssistOff.preferenceKey(vehicleConfig);
-        boolean parkedSlw = !slwKey.equals(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.KEY_SLW);
-        if (parkedSlw) assistOffJson.put("slw", Boolean.TRUE.equals(vehicleConfig.opt(slwKey)));
-        config.put("assistOffSlwOnly", parkedSlw && ParkedAssistOff.supported());
-        config.put("assistOff", assistOffJson);
         boolean di5 = DiLink5Platform.isSelected();
         String model = vehicleConfig.optString("modelId");
         String source = vehicleConfig.optString("modelSource");
@@ -882,6 +877,19 @@ public class SurveillanceApiHandler {
         config.put("assistOffDmsAvailable", D50fDmsOffApplier.available());
         config.put("assistOffConfirmModel", di5 && !D50fDmsOffApplier.available()
                 && !VehicleModelSelection.SOURCE_USER.equals(VehicleModelSelection.normalizeSource(source, model)));
+        JSONObject parkedControls = new JSONObject();
+        for (Control control : ParkedAssistOff.supported(vehicleConfig)) {
+            parkedControls.put(control.key(), true);
+        }
+        // Keep the selected parked preferences visible even if the SDK is temporarily unavailable.
+        if (!config.optBoolean("assistOffAvailable") && !config.optBoolean("assistOffDmsAvailable")) {
+            for (Control control : new Control[]{Control.SLW, Control.LDA, Control.CPD}) {
+                assistOffJson.put(control.key(), Boolean.TRUE.equals(vehicleConfig.opt(ParkedAssistOff.key(control))));
+            }
+        }
+        config.put("assistOffParked", parkedControls);
+        config.put("assistOffSlwOnly", parkedControls.length() == 1 && parkedControls.has("slw"));
+        config.put("assistOff", assistOffJson);
         // HV-battery SoC surveillance cutoff (%). Lives in the "power" section
         // (the key SocCutoffMonitor reads), NOT "surveillance" — surface it on
         // the surveillance config so the General-tab slider can hydrate. 0=Off.
@@ -2080,14 +2088,16 @@ public class SurveillanceApiHandler {
                     return;
                 }
                 String scope = configJson.optString("assistOffScope");
+                // Keep the live equipment read outside the configuration lock.
+                boolean cpdEquipped = "parked".equals(scope) && assistOff.has("cpd")
+                        && com.overdrive.app.byd.BydDataCollector.getInstance().hasChildPresenceDetection();
                 // Validate and save against the same selection, even if another tab changes the model.
                 boolean persisted = UnifiedConfigManager.runUnderConfigLock(() -> {
                     JSONObject vehicle = UnifiedConfigManager.getVehicle();
                     boolean dedicated = DiLink5AssistOffGate.modelConfirmedForProfile(DiLink5Platform.isSelected(),
                             vehicle.optString("modelId"), vehicle.optString("modelSource"));
                     boolean d50f = D50fDmsOffApplier.available();
-                    EnumSet<Control> parked = !dedicated && !d50f && ParkedAssistOff.supported()
-                            ? EnumSet.of(Control.SLW) : EnumSet.noneOf(Control.class);
+                    EnumSet<Control> parked = ParkedAssistOff.supported(vehicle, cpdEquipped);
                     Map<String, Object> assistOffValues = startupPatch(assistOff, scope, dedicated, d50f, parked);
                     return assistOffValues != null && UnifiedConfigManager.updateValues("vehicle", assistOffValues);
                 });
