@@ -26,7 +26,7 @@ public class RemoteAccessSnappyProximityAssetTest {
     private static final String DOCS = "docs/remote-access.md";
 
     @Test
-    public void departureRuleFollowsBluetoothSupportAndPreservesSavedPreferences() throws IOException {
+    public void departureRuleFollowsBluetoothSupportAndPreservesSavedPreferences() throws Exception {
         String handler = readRepositoryFile(
                 "app/src/main/java/com/overdrive/app/server/RemoteAccessApiHandler.java");
         assertTrue(handler.contains("boolean connectedRssi = BluetoothPlatformSupport.connectedRssiSupported()"));
