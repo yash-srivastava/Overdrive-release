@@ -2066,6 +2066,7 @@ public class GpuSurveillancePipeline {
                         // recording is garbled until the next daemon restart.
                         applyRecorderDilink4Layout();
                     }
+                    encoder.setRecorderLaneHistoryFloor(camera::recordingHistoryFloorUs);
                     recorder.init(camera.getEglCore(), encoder);
                     logger.info("Recorder reinitialized on GL thread");
                 } catch (Exception e) {
