@@ -12,9 +12,9 @@
     <string name="dash_charge_eta_left">осталось %1$s</string>
     <string name="dash_charge_session_inline">%1$s за сеанс</string>
     <plurals name="dash_clip_count">
-        <item quantity="one">%1$d клип</item>
-        <item quantity="few">%1$d клипа</item>
-        <item quantity="many">%1$d клипов</item>
-        <item quantity="other">%1$d клипа</item>
+        <item quantity="one">Записей: %1$d</item>
+        <item quantity="few">Записей: %1$d</item>
+        <item quantity="many">Записей: %1$d</item>
+        <item quantity="other">Записей: %1$d</item>
     </plurals>
 </resources>
