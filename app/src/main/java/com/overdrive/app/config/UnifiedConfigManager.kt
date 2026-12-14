@@ -1420,11 +1420,12 @@ object UnifiedConfigManager {
         // null-check and the `!!` deref, throwing NPE. The local read is atomic
         // (field is @Volatile) so `cached` cannot become null after the check.
         val cached = cachedConfig
-        if (cached != null && configFile.exists()) {
+        if (cached != null) {
+            // A missing file reports zero mtime, which cannot match a valid stamp.
             if (isCacheFresh(configFile)) {
                 return cached
             }
-            if (android.os.Process.myUid() == SHELL_DAEMON_UID
+            if (configFile.exists() && android.os.Process.myUid() == SHELL_DAEMON_UID
                     && revalidateCacheByContent(configFile, cached)) {
                 return cached
             }

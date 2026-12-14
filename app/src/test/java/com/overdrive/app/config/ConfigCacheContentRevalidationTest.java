@@ -2,6 +2,7 @@ package com.overdrive.app.config;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.io.File;
 import java.lang.reflect.Constructor;
@@ -9,6 +10,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.json.JSONObject;
@@ -16,7 +18,7 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
-/** Content revalidation keeps the cache only for the exact bytes it was parsed from. */
+/** Cache freshness and exact-byte revalidation against a real file. */
 public class ConfigCacheContentRevalidationTest {
 
     private static final String TEXT = "{\"surveillance\":{\"enabled\":true}}";
@@ -35,14 +37,14 @@ public class ConfigCacheContentRevalidationTest {
     public void tearDown() throws Exception {
         field("cacheSource").set(null, null);
         ((AtomicLong) field("lastModified").get(null)).set(0L);
-        ((AtomicLong) field("lastFreshnessCheckNanos").get(null)).set(0L);
+        freshnessClock().set(0L);
         field("corruptionDetected").setBoolean(null, false);
         file.delete();
     }
 
     @Test
     public void unchangedTextKeepsTheCacheAndRestampsTheTtl() throws Exception {
-        AtomicLong checked = (AtomicLong) field("lastFreshnessCheckNanos").get(null);
+        AtomicLong checked = freshnessClock();
         checked.set(1L);
         assertTrue(revalidate(cached));
         assertTrue(checked.get() > 1L);
@@ -100,6 +102,62 @@ public class ConfigCacheContentRevalidationTest {
         assertFalse(revalidate(cached));
     }
 
+    @Test
+    public void aMatchingPositiveMtimeKeepsTheCacheUntilTheTtlExpires() throws Exception {
+        AtomicLong checked = freshnessClock();
+        checked.set(System.nanoTime());
+        assertTrue(isFresh());
+
+        checked.set(System.nanoTime() - TimeUnit.SECONDS.toNanos(2));
+        assertFalse(isFresh());
+    }
+
+    @Test
+    public void aMissingFileCannotKeepTheCacheFresh() throws Exception {
+        Files.delete(file.toPath());
+        freshnessClock().set(System.nanoTime());
+        assertFalse(isFresh());
+        assertFalse(revalidate(cached));
+    }
+
+    @Test
+    public void aZeroMtimeCannotKeepTheCacheFreshEvenWhenItMatches() throws Exception {
+        assertTrue(file.setLastModified(0L));
+        publish(cached, TEXT, System.nanoTime());
+        freshnessClock().set(System.nanoTime());
+        assertFalse(isFresh());
+        assertFalse(revalidate(cached));
+    }
+
+    @Test
+    public void eitherDirectionOfTimestampDriftInvalidatesTheCache() throws Exception {
+        long stamped = file.lastModified();
+        assertTrue(file.setLastModified(stamped + 2_000L));
+        freshnessClock().set(System.nanoTime());
+        assertFalse(isFresh());
+        assertTrue(file.setLastModified(stamped - 2_000L));
+        freshnessClock().set(System.nanoTime());
+        assertFalse(isFresh());
+    }
+
+    @Test
+    public void aMatchingMtimeWithinTheSameSecondIsRechecked() throws Exception {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            long second = System.currentTimeMillis() / 1000L;
+            assertTrue(file.setLastModified(second * 1000L));
+            publish(cached, TEXT, System.nanoTime());
+            freshnessClock().set(System.nanoTime());
+            boolean fresh = isFresh();
+            boolean revalidated = revalidate(cached);
+            if (System.currentTimeMillis() / 1000L == second) {
+                assertFalse(fresh);
+                assertFalse(revalidated);
+                return;
+            }
+        }
+        fail("Could not check the stamp within its wall-clock second");
+    }
+
     private void write(String text) throws Exception {
         Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8));
         // An mtime in an earlier wall-clock second, as after the same-second guard.
@@ -122,6 +180,16 @@ public class ConfigCacheContentRevalidationTest {
                 "revalidateCacheByContent", File.class, JSONObject.class);
         m.setAccessible(true);
         return (Boolean) m.invoke(UnifiedConfigManager.INSTANCE, file, config);
+    }
+
+    private boolean isFresh() throws Exception {
+        Method m = UnifiedConfigManager.class.getDeclaredMethod("isCacheFresh", File.class);
+        m.setAccessible(true);
+        return (Boolean) m.invoke(UnifiedConfigManager.INSTANCE, file);
+    }
+
+    private static AtomicLong freshnessClock() throws Exception {
+        return (AtomicLong) field("lastFreshnessCheckNanos").get(null);
     }
 
     private static Field field(String name) throws Exception {
