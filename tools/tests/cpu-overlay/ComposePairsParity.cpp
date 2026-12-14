@@ -53,6 +53,48 @@ void reference(const odcpu::Planes& s, const odcpu::Planes& d, int w, int h,
         }
     }
 }
+
+void verifyJoinedStripeBoundaries(std::mt19937& rng) {
+    constexpr int w = 18, h = 34;  // Two full luma stripes and a two-row tail.
+    constexpr int sw = 4 * w + 4, dw = 2 * w + 2;
+    const int layouts[][4] = {{3 * w, 2 * w, 0, w}, {0, w, 3 * w, 2 * w}, {0, w, 2 * w, 3 * w}};
+    const int skips[][2] = {{0, 0}, {15, 9}, {17, 7}, {h + 15, h / 2 + 9},
+                           {h + 17, h / 2 + 7}, {2 * h - 1, h - 2}, {2 * h - 2, h - 1}};
+    for (int src : {0, 3}) {
+        Frame input(sw, h, src, 3, rng);
+        Frame initial(dw, 2 * h, src == 0 ? 1 : 2, 5, rng);
+        for (const auto& xs : layouts) {
+            for (const auto& cut : skips) {
+                Frame expected = initial, actual = initial;
+                reference(input.planes(), expected.planes(), w, h, xs, cut[0], cut[1]);
+                assert(odcpu::composeGrid(input.planes(), sw, h, actual.planes(), dw, 2 * h,
+                        xs, w, h, cut[0], cut[1]) == 0);
+                assert(actual == expected);
+            }
+        }
+    }
+}
+
+void verifyMultiStripeAliasOrder(std::mt19937& rng) {
+    constexpr int w = 16, h = 34;
+    const int xs[4] = {0, w, 2 * w, 3 * w};
+    Frame input(4 * w, h, 2, 3, rng), expected(2 * w, 2 * h, 2, 3, rng);
+    std::fill(input.y.begin(), input.y.end(), 0x31);
+    std::fill(expected.y.begin(), expected.y.end(), 0xe7);
+    Frame actual = expected;
+    auto s = input.planes();
+    auto d = expected.planes();
+    // First chroma row reads luma row 16. The original tile order has already
+    // written that row, but the first stripe alone would still see 0xe7.
+    // The individual copies stay disjoint: only the source U and destination Y planes alias.
+    s.u = d.y + 16 * d.rowY;
+    reference(s, d, w, h, xs, 0, 0);
+    assert(expected.u[0] == 0x31);
+    d = actual.planes();
+    s.u = d.y + 16 * d.rowY;
+    assert(odcpu::composeGrid(s, 4 * w, h, d, 2 * w, 2 * h, xs, w, h) == 0);
+    assert(actual == expected);
+}
 }
 
 int main() {
@@ -108,5 +150,8 @@ int main() {
     s.pixUV = INT_MAX;
     assert(odcpu::composeGrid(s, w * 4, h, d, w * 2, h * 2, xs, w, h) == -15);
     assert(pristine == got);
-    std::printf("%d byte-exact padded/stride/routing cases, defined row alias and overflow cases passed\n", cases);
+    verifyJoinedStripeBoundaries(rng);
+    verifyMultiStripeAliasOrder(rng);
+    std::printf("%d byte-exact padded/stride/routing cases, stripe boundaries, alias order and overflow cases passed\n",
+                cases);
 }
