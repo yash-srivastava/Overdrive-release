@@ -67,6 +67,10 @@ set(SURVEILLANCE_SOURCES
 )
 
 add_library(surveillance SHARED ${SURVEILLANCE_SOURCES})
+option(OD_OBSERVE_CPU_MOSAIC "Enable CPU mosaic route diagnostics" ON)
+if(OD_OBSERVE_CPU_MOSAIC)
+    target_compile_definitions(surveillance PRIVATE OD_OBSERVE_CPU_MOSAIC=1)
+endif()
 # RGB normalization must match Java division bit-for-bit; do not reassociate
 # the corrected reciprocal or replace the scalar tail division with fast math.
 set_source_files_properties(surveillance/rgb_normalize.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math")

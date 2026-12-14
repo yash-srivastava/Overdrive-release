@@ -19,6 +19,14 @@
 #include <sched.h>
 #include <stdio.h>
 #endif
+#ifdef OD_OBSERVE_CPU_MOSAIC
+#include <inttypes.h>
+#if defined(__ANDROID__)
+#include <android/log.h>
+#else
+#include <stdio.h>
+#endif
+#endif
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
 #include <arm_neon.h>
 #define OD_CPU_MOSAIC_NEON 1
@@ -56,6 +64,55 @@ static Chroma chromaOf(const uint8_t* u, const uint8_t* v, int pix) {
     if (pix == 2 && u == v + 1) return kNv21;
     return kStrided;
 }
+
+#ifdef OD_OBSERVE_CPU_MOSAIC
+// Opt-in route observation only. Totals belong to one caller thread and route.
+enum class MosaicRoute { Joined, Separate, AliasFallback, RemapGrid, RemapDashcam, Count };
+
+static const char* observedChroma(const Planes& p) {
+    const Chroma c = chromaOf(p.u, p.v, p.pixUV);
+    if (c == kNv12) return "nv12";
+    if (c == kNv21) return "nv21";
+    return p.pixUV == 1 ? "planar" : "strided";
+}
+
+static void observeMosaic(MosaicRoute route, const Planes& s, int sw, int sh,
+                          const Planes& d, int dw, int dh, int skipY, int skipC,
+                          unsigned joinedY, unsigned joinedC, bool windshield = false) {
+    struct Totals {
+        uint64_t frames, routes[(int) MosaicRoute::Count], joinedY, joinedC, skippedY, skippedC;
+    };
+    static thread_local Totals total{};
+    ++total.frames;
+    const uint64_t routeFrames = ++total.routes[(int) route];
+    total.joinedY += joinedY;
+    total.joinedC += joinedC;
+    total.skippedY += (unsigned) skipY;
+    total.skippedC += (unsigned) skipC;
+    if (routeFrames != 1 && total.frames % 512 != 0) return;
+
+    const char* names[] = {"exact_join_branch", "exact_separate", "exact_alias_fallback",
+                           "remap_grid", "remap_dashcam"};
+    char line[768];
+    snprintf(line, sizeof(line), "current_route=%s current_src=%dx%d/%s/%d/%d/%d"
+             " current_dst=%dx%d/%s/%d/%d/%d current_skip=%d/%d current_windshield=%d"
+             " total_frames=%" PRIu64 " exact_join_frames=%" PRIu64 " exact_separate_frames=%" PRIu64
+             " exact_alias_frames=%" PRIu64 " remap_grid_frames=%" PRIu64 " remap_dashcam_frames=%" PRIu64
+             " joined_y_bands=%" PRIu64 " joined_c_bands=%" PRIu64
+             " skipped_y_rows=%" PRIu64 " skipped_c_rows=%" PRIu64,
+             names[(int) route], sw, sh, observedChroma(s), s.rowY, s.rowUV, s.pixUV,
+             dw, dh, observedChroma(d), d.rowY, d.rowUV, d.pixUV, skipY, skipC, (int) windshield,
+             total.frames, total.routes[(int) MosaicRoute::Joined], total.routes[(int) MosaicRoute::Separate],
+             total.routes[(int) MosaicRoute::AliasFallback], total.routes[(int) MosaicRoute::RemapGrid],
+             total.routes[(int) MosaicRoute::RemapDashcam], total.joinedY, total.joinedC,
+             total.skippedY, total.skippedC);
+#if defined(__ANDROID__)
+    __android_log_write(ANDROID_LOG_INFO, "CpuMosaicRoute", line);
+#else
+    fprintf(stderr, "CpuMosaicRoute %s\n", line);
+#endif
+}
+#endif
 
 // True when `rows` rows of `samples` samples (pixel stride `pix`) fit in `cap` bytes.
 // Interleaved chroma reads both bytes of a pair through min(u, v); the second
@@ -201,12 +258,23 @@ int composeGrid(const Planes& s, int srcW, int srcH, const Planes& d, int dstW, 
     skipC = std::max(skipC, 0);
     const Chroma dc = chromaOf(d.u, d.v, d.pixUV);
     // Join only left-to-right neighbors on the same row, with no plane aliasing.
-    if ((srcX[1] == srcX[0] + camW || srcX[3] == srcX[2] + camW)
-            && disjointFrameBuffers(s, d, dc)) {
+    const bool adjacent = srcX[1] == srcX[0] + camW || srcX[3] == srcX[2] + camW;
+    const bool joined = adjacent && disjointFrameBuffers(s, d, dc);
+    if (joined) {
         copyGridRows<true>(s, d, dc, srcX, camW, camH, skipY, skipC);
     } else {
         copyGridRows<false>(s, d, dc, srcX, camW, camH, skipY, skipC);
     }
+#ifdef OD_OBSERVE_CPU_MOSAIC
+    const bool top = joined && srcX[1] == srcX[0] + camW;
+    const bool bottom = joined && srcX[3] == srcX[2] + camW;
+    const unsigned joinedY = (top && skipY < camH) + (bottom && skipY < 2 * camH);
+    const unsigned joinedC = (top && skipC < camH / 2) + (bottom && skipC < camH);
+    const MosaicRoute route = joined ? MosaicRoute::Joined :
+            adjacent ? MosaicRoute::AliasFallback : MosaicRoute::Separate;
+    observeMosaic(route, s, srcW, srcH, d, dstW, dstH, std::min(skipY, 2 * camH),
+                  std::min(skipC, camH), joinedY, joinedC);
+#endif
     return 0;
 }
 
@@ -2141,6 +2209,11 @@ int remapGrid(const RemapSpec& p, const RemapSource& strip, const RemapSource* w
         Pool::get().run(bands, dashcamBand, &job);
         cache.finishFrame(p, strip);
     }
+#ifdef OD_OBSERVE_CPU_MOSAIC
+    observeMosaic(p.layout == 0 ? MosaicRoute::RemapGrid : MosaicRoute::RemapDashcam,
+                  strip.pl, strip.w, strip.h, d, p.outW, p.outH, 0, 0, 0, 0,
+                  p.layout == 1 && p.windshield);
+#endif
     return 0;
 }
 
