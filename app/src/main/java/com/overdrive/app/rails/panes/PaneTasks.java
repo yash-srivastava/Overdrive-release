@@ -499,9 +499,30 @@ final class PaneTasks {
      */
     static boolean takesBack(int rootDisplay, boolean visible, int tasks, boolean standard, boolean onPane,
             boolean paneShows) {
-        if (tasks != 1 || !standard) return false;
-        if (rootDisplay == android.view.Display.DEFAULT_DISPLAY) return !visible;
-        return onPane && !paneShows;
+        return staysAway(rootDisplay, visible, tasks, standard, onPane, paneShows) == null;
+    }
+
+    /**
+     * paneleft: why a pane that shows does not take its app back from that root ({@link #takesBack}), for the log; null
+     * when it does.
+     */
+    @Nullable
+    static String staysAway(int rootDisplay, boolean visible, int tasks, boolean standard, boolean onPane,
+            boolean paneShows) {
+        if (tasks != 1) return tasks + " tasks in its root";
+        if (!standard) return "not an ordinary app's task";
+        if (rootDisplay == android.view.Display.DEFAULT_DISPLAY) return visible ? "it shows on the head unit" : null;
+        if (onPane) return paneShows ? "another pane shows it" : null;
+        return "on a display that is not a pane";
+    }
+
+    /** paneleft: the display a pane's app went to, for the log. */
+    static String whereName(int display, boolean visible, boolean onPane, boolean paneShows) {
+        if (display == android.view.Display.DEFAULT_DISPLAY) {
+            return visible ? "the head unit (in front)" : "the head unit's background";
+        }
+        if (onPane) return "another pane (display " + display + (paneShows ? ", shown)" : ", hidden)");
+        return "display " + display;
     }
 
     /**

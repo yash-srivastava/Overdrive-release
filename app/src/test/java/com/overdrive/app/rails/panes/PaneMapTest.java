@@ -96,6 +96,29 @@ public class PaneMapTest {
     }
 
     @Test
+    public void aPaneSaysWhyItsAppStaysAway() {
+        // paneleft: taken back, no reason
+        assertNull(PaneTasks.staysAway(0, false, 1, true, false, false));
+        assertNull(PaneTasks.staysAway(49, true, 1, true, true, false));
+        // Each refusal of takesBack names itself in the log
+        assertEquals("it shows on the head unit", PaneTasks.staysAway(0, true, 1, true, false, false));
+        assertEquals("another pane shows it", PaneTasks.staysAway(49, true, 1, true, true, true));
+        assertEquals("on a display that is not a pane", PaneTasks.staysAway(7, false, 1, true, false, false));
+        assertEquals("2 tasks in its root", PaneTasks.staysAway(0, false, 2, true, false, false));
+        assertEquals("0 tasks in its root", PaneTasks.staysAway(49, false, 0, true, true, false));
+        assertEquals("not an ordinary app's task", PaneTasks.staysAway(0, false, 1, false, false, false));
+    }
+
+    @Test
+    public void whereAPanesAppWentReadsPlainly() {
+        assertEquals("the head unit (in front)", PaneTasks.whereName(0, true, false, false));
+        assertEquals("the head unit's background", PaneTasks.whereName(0, false, false, false));
+        assertEquals("another pane (display 49, shown)", PaneTasks.whereName(49, true, true, true));
+        assertEquals("another pane (display 49, hidden)", PaneTasks.whereName(49, false, true, false));
+        assertEquals("display 7", PaneTasks.whereName(7, true, false, false));
+    }
+
+    @Test
     public void aShownPaneTakesItsAppBackOnlyWhereNothingShowsIt() {
         // Google Maps in the head unit's background (the park layout's pane replaced it): the drive layout's pane takes it
         assertTrue(PaneTasks.takesBack(0, false, 1, true, false, false));
