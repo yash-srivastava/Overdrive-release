@@ -385,18 +385,19 @@ final class Pane implements PaneLayers.ProbeListener {
     }
 
     /**
-     * projpane: the receiver's own video screen ({@link ProjectionApps#screenOf}), in a root of its own on the head
+     * projpane: the receiver's own video screen ({@link ProjectionApps#isScreen}), in a root of its own on the head
      * unit, comes here: one already running there (the pane then starts nothing), or the one its service opened there
      * for this pane's start (CarPlay's starts it with no display, and Android puts a new task on the head unit). It
      * relaunches here at the same size, as on the cluster. True once moved.
      */
     private boolean takeScreen(@Nullable List<PaneTasks.Root> roots, String why) {
         String pkg = app == null ? null : app.packageName;
-        String screen = ProjectionApps.screenOf(pkg);
-        if (roots == null || screen == null || vd == null) return false;
+        if (roots == null || !ProjectionApps.isProjection(pkg) || vd == null) return false;
         for (PaneTasks.Root r : roots) {
             if (r.displayId != Display.DEFAULT_DISPLAY || r.tasks.length != 1 || r.top == null) continue;
-            if (!screen.equals(r.top.getClassName()) || !r.holdsPackage(pkg)) continue;
+            if (!ProjectionApps.isScreen(pkg, r.top.getPackageName(), r.top.getClassName()) || !r.holdsPackage(pkg)) {
+                continue;
+            }
             if (!PaneTasks.moveRoot(r.id, displayId)) {
                 logger.info("Pane " + key + ": " + pkg + "'s screen (task " + r.topTask() + ", " + why
                         + ") did not move here from the head unit");
@@ -1239,15 +1240,15 @@ final class Pane implements PaneLayers.ProbeListener {
         }
         if (top != null && app != null) clearUnder(roots, app.packageName, now); // panenav
         // projpane: its screen shows here: the start's wait for it is over
-        if (top != null && projection && top.top != null
-                && top.top.getClassName().equals(ProjectionApps.screenOf(app == null ? null : app.packageName))) {
+        if (top != null && projection && top.top != null && ProjectionApps.isScreen(app == null ? null : app.packageName,
+                top.top.getPackageName(), top.top.getClassName())) {
             screenUntil = 0L;
             // projpane-diag: where the receiver put the phone's picture, into our log (once per screen that comes here)
             int t = top.topTask();
             if (t != placementTask) {
                 placementTask = t;
                 ProjectionPlacementLog.schedule(handler, key, app == null ? null : app.packageName,
-                        () -> placementNow(t), shell);
+                        top.top.getClassName(), () -> placementNow(t), shell);
             }
         }
         if (top != null) {

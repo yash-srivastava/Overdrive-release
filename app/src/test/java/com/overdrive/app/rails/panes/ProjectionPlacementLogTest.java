@@ -254,6 +254,37 @@ public class ProjectionPlacementLogTest {
     }
 
     @Test
+    public void diLink5sCarPlayNamesItsScreenAndReadsOnlyItsOwnProcess() {
+        FakeDevice d = new FakeDevice();
+        d.pid = 3456;
+        d.own = "12-14 20:01:17.000 D/CarPlayVideo( 3456): surface 1920x1080";
+        List<String> out = ProjectionPlacementLog.report("left", ProjectionApps.CARPLAY_DILINK5,
+                "com.ts.carplay.app.VideoActivity", "4 s in", GEOMETRY, d);
+        assertEquals("Pane left: CarPlay placement 4 s in: display 1920x1080@240, tile 1150x700, fixed size, "
+                + "fit auto/scaled, unresizeable; screen com.ts.carplay.app.VideoActivity; window unreadable", out.get(0));
+        // Not BYD's CarPlay or Android Auto: no BYD property, no BYD tags
+        for (String c : d.commands) {
+            assertFalse(c, c.startsWith("getprop "));
+            assertFalse(c, c.contains(" -s "));
+        }
+        assertTrue(d.commands.contains("windows com.ts.carplay.app/com.ts.carplay.app.VideoActivity"));
+        assertEquals("Pane left:   com.ts.carplay.app pid 3456: 1 placement line", out.get(1));
+        assertEquals("Pane left:   12-14 20:01:17.000 D/CarPlayVideo( 3456): surface 1920x1080", out.get(2));
+        // Its screen not named: its windows by package, and the line says so
+        FakeDevice e = new FakeDevice();
+        List<String> unnamed = ProjectionPlacementLog.report("left", ProjectionApps.CARPLAY_DILINK5, "4 s in", GEOMETRY, e);
+        assertTrue(unnamed.get(0), unnamed.get(0).endsWith("; screen unknown; window unreadable"));
+        assertTrue(e.commands.contains("windows com.ts.carplay.app"));
+        assertEquals("Pane left:   com.ts.carplay.app, pid unknown: no placement lines", unnamed.get(1));
+        // A receiver whose screen is known isn't named again
+        FakeDevice f = new FakeDevice();
+        List<String> known = ProjectionPlacementLog.report("left", ProjectionApps.ANDROID_AUTO_DILINK5,
+                "com.ts.androidauto.app.display.AapActivity", "4 s in", GEOMETRY, f);
+        assertFalse(known.get(0), known.get(0).contains("; screen "));
+        assertTrue(f.commands.contains("windows com.ts.androidauto.app/com.ts.androidauto.app.display.AapActivity"));
+    }
+
+    @Test
     public void unreadableLogcatIsSaid() {
         FakeDevice d = new FakeDevice();
         d.pid = 4321;
