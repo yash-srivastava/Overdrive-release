@@ -27,7 +27,7 @@ window.SK = (function () {
         { id: 'settings', preset: 'wifi_any', backfill: false }
     ];
     var PRESETS = ['wifi_any', 'wifi_home', 'wifi_or_mobile', 'home_charging', 'home_night', 'manual', 'custom'];
-    var PROVIDERS = ['gdrive', 'onedrive', 'dropbox', 'nextcloud', 'webdav', 'sftp', 's3'];
+    var PROVIDERS = ['gdrive', 'onedrive', 'dropbox', 'nextcloud', 'webdav', 'sftp', 'smb', 's3'];
     var CONSUMER = { gdrive: 1, onedrive: 1, dropbox: 1 };
 
     var S3_PRESETS = [
@@ -159,6 +159,7 @@ window.SK = (function () {
             gdrive: t('safekeep.p_gdrive', 'Google Drive'), onedrive: t('safekeep.p_onedrive', 'OneDrive'),
             dropbox: t('safekeep.p_dropbox', 'Dropbox'), nextcloud: t('safekeep.p_nextcloud', 'Nextcloud'),
             webdav: t('safekeep.p_webdav', 'WebDAV / NAS'), sftp: t('safekeep.p_sftp', 'SFTP'),
+            smb: t('safekeep.p_smb', 'SMB / Windows share'),
             s3: t('safekeep.p_s3', 'S3-compatible')
         };
         return m[type] || type;
@@ -174,6 +175,7 @@ window.SK = (function () {
             nextcloud: t('safekeep.pd_nextcloud', 'Your Nextcloud server. Approve SafeKeep on your phone.'),
             webdav: t('safekeep.pd_webdav', 'Synology, QNAP, Hetzner Storage Box, Koofr, pCloud and other WebDAV servers.'),
             sftp: t('safekeep.pd_sftp', 'Any SSH server or NAS with SFTP; resumable.'),
+            smb: t('safekeep.pd_smb', 'Windows, Samba and NAS shares over a trusted network or VPN.'),
             s3: t('safekeep.pd_s3', 'Cloudflare R2, Backblaze B2, AWS, Wasabi, MinIO… Best for evidence-grade retention.')
         };
         return m[type] || '';
@@ -184,7 +186,7 @@ window.SK = (function () {
         var server = '<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>';
         var bucket = '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>';
         var terminal = '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>';
-        var body = (type === 's3') ? bucket : (type === 'sftp') ? terminal : (type === 'webdav' || type === 'nextcloud') ? server : cloud;
+        var body = (type === 's3') ? bucket : (type === 'sftp') ? terminal : (type === 'webdav' || type === 'nextcloud' || type === 'smb') ? server : cloud;
         return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>';
     }
 
@@ -730,6 +732,7 @@ window.SK = (function () {
         if (p === 'webdav') return webdavForm();
         if (p === 's3') return s3Form();
         if (p === 'sftp') return sftpForm();
+        if (p === 'smb') return smbForm();
     }
 
     /** One-time walkthrough for a user's own Google sign-in (this build ships none for Google). */
@@ -1145,6 +1148,38 @@ window.SK = (function () {
         return m;
     }
 
+    function smbForm() {
+        openModal({
+            title: t('safekeep.connect_x', 'Connect {name}', { name: typeLabel('smb') }),
+            body: field('skSmbHost', t('safekeep.host', 'Host (NAS address)'), '')
+                + field('skSmbPort', t('safekeep.port', 'Port'), '445', 'number')
+                + field('skSmbShare', t('safekeep.smb_share', 'Share name (e.g. backups)'), '')
+                + field('skSmbRoot', t('safekeep.smb_root', 'Folder within share (optional)'), '')
+                + field('skSmbDomain', t('safekeep.smb_domain', 'Domain or workgroup (optional)'), '')
+                + field('skSmbUser', t('safekeep.username', 'Username'), '')
+                + field('skSmbPass', t('safekeep.smb_password', 'Password'), '', 'password'),
+            actions: [
+                { label: t('common.cancel', 'Cancel'), onClick: function (m) { m.close(); } },
+                {
+                    label: t('safekeep.save_test', 'Save & test'), cls: 'btn-primary', onClick: function (m) {
+                        var port = Number(val('skSmbPort'));
+                        if (!val('skSmbHost').trim() || !val('skSmbShare').trim() || !val('skSmbUser').trim()
+                            || !Number.isInteger(port) || port < 1 || port > 65535) {
+                            toast(t('safekeep.smb_required', 'Enter a host, valid port, share and username'), 'warning'); return;
+                        }
+                        saveNewDest(m, {
+                            type: 'smb', proxyMode: 'direct',
+                            params: { host: val('skSmbHost').trim(), port: port, share: val('skSmbShare').trim(),
+                                rootPath: val('skSmbRoot').trim() },
+                            secrets: { username: val('skSmbUser').trim(), domain: val('skSmbDomain').trim(),
+                                password: val('skSmbPass') }
+                        });
+                    }
+                }
+            ]
+        });
+    }
+
     function sftpForm() {
         openModal({
             title: t('safekeep.connect_x', 'Connect {name}', { name: typeLabel('sftp') }),
@@ -1182,7 +1217,7 @@ window.SK = (function () {
         var encOn = enc.mode === 'age' && enc.recipients && enc.recipients.length;
         var body = field('skEdName', t('safekeep.name', 'Name'), d.name)
             + settingRow(t('safekeep.enabled', 'Enabled'), '', toggle('skEdEnabled', d.enabled !== false))
-            + settingRow(t('safekeep.proxy', 'Connection'), '', select('skEdProxy', proxyOptions(), d.proxyMode || 'auto'))
+            + (d.type === 'smb' ? '' : settingRow(t('safekeep.proxy', 'Connection'), '', select('skEdProxy', proxyOptions(), d.proxyMode || 'auto')))
             + settingRow(t('safekeep.layout', 'Folder layout'), t('safekeep.layout_desc', 'Readable: dated folders you can browse. Compact: lifecycle-friendly prefixes.'),
                 select('skEdLayout', [['human', t('safekeep.layout_human', 'Readable')], ['machine', t('safekeep.layout_machine', 'Compact')]], d.layout || (d.type === 's3' ? 'machine' : 'human')))
             + '<div class="sk-sub">' + esc(t('safekeep.retention', 'Keep in storage')) + '</div>'
@@ -1204,7 +1239,7 @@ window.SK = (function () {
                     label: t('safekeep.save', 'Save'), cls: 'btn-primary', onClick: function (mm) {
                         var patch = {
                             id: d.id, name: val('skEdName').trim() || d.name, enabled: checked('skEdEnabled'),
-                            proxyMode: val('skEdProxy'), layout: val('skEdLayout'),
+                            proxyMode: d.type === 'smb' ? 'direct' : val('skEdProxy'), layout: val('skEdLayout'),
                             retention: { eventsDays: parseInt(val('skEdEvents'), 10), archiveDays: parseInt(val('skEdArchive'), 10), maxQuotaPct: parseInt(val('skEdQuota'), 10), settingsKeep: (ret.settingsKeep || 10) }
                         };
                         if (checked('skEdEncrypt')) {
@@ -1236,7 +1271,7 @@ window.SK = (function () {
         if (d.type === 's3') {
             h = field('skEdS3Key', t('safekeep.s3_key', 'Access key ID') + (d.accessKeyHint ? ' (' + d.accessKeyHint + ')' : ''), '')
                 + field('skEdS3Secret', t('safekeep.s3_secret_keep', 'Secret access key (leave empty to keep)'), '', 'password');
-        } else if (d.type === 'webdav' && !(d.params && d.params.mode === 'nextcloud')) {
+        } else if (d.type === 'smb' || (d.type === 'webdav' && !(d.params && d.params.mode === 'nextcloud'))) {
             h = field('skEdPass', t('safekeep.password_keep', 'Password (leave empty to keep)'), '', 'password');
         } else if (d.type === 'sftp') {
             h = field('skEdPass', t('safekeep.password_keep', 'Password (leave empty to keep)'), '', 'password')

@@ -6,6 +6,7 @@ import com.overdrive.app.safekeep.auth.OAuthApps;
 import com.overdrive.app.safekeep.crypto.AgeCodec;
 import com.overdrive.app.safekeep.dest.DestError;
 import com.overdrive.app.safekeep.dest.Destination;
+import com.overdrive.app.safekeep.dest.SmbDestination;
 import com.overdrive.app.safekeep.net.HttpFactory;
 import com.overdrive.app.safekeep.util.QrPng;
 import com.overdrive.app.server.HttpResponse;
@@ -363,7 +364,7 @@ public final class SafeKeepApi {
     private static boolean addDestination(String body, OutputStream out) throws Exception {
         JSONObject j = new JSONObject(safe(body));
         String type = j.optString("type", "").toLowerCase(Locale.ROOT);
-        if (!"s3".equals(type) && !"webdav".equals(type) && !"nextcloud".equals(type) && !"sftp".equals(type)) {
+        if (!"s3".equals(type) && !"webdav".equals(type) && !"nextcloud".equals(type) && !"sftp".equals(type) && !"smb".equals(type)) {
             throw new IllegalStateException("use_link_flow");
         }
         JSONObject params = j.optJSONObject("params");
@@ -372,10 +373,18 @@ public final class SafeKeepApi {
         if (secrets == null) secrets = new JSONObject();
         if ("nextcloud".equals(type)) params.put("mode", "nextcloud");
         String id = type + "-" + java.util.UUID.randomUUID().toString().substring(0, 6);
+        if ("smb".equals(type)) {
+            try {
+                new SmbDestination(id, params);
+                if (secrets.optString("username", "").trim().isEmpty()) throw new IllegalArgumentException();
+            } catch (IllegalArgumentException invalid) {
+                throw new IllegalStateException("SMB requires a valid host, port, share, folder and username");
+            }
+        }
         if (!SafeKeepSecrets.put(id, secrets)) throw new IllegalStateException("secure_store_failed");
         String name = j.optString("name", defaultName(type, params));
         boolean ok = SafeKeepAdmin.addDestination(id, "nextcloud".equals(type) ? "webdav" : type, name, params,
-                j.optString("proxyMode", "auto"));
+                "smb".equals(type) ? "direct" : j.optString("proxyMode", "auto"));
         if (!ok) {
             SafeKeepSecrets.remove(id);
             throw new IllegalStateException("save_failed");
@@ -390,7 +399,7 @@ public final class SafeKeepApi {
             if (host.isEmpty() && !url.isEmpty()) host = new java.net.URI(url).getHost();
         } catch (Exception ignored) {
         }
-        String label = "s3".equals(type) ? "S3" : "sftp".equals(type) ? "SFTP" : "nextcloud".equals(type) ? "Nextcloud" : "WebDAV";
+        String label = "s3".equals(type) ? "S3" : "sftp".equals(type) ? "SFTP" : "smb".equals(type) ? "SMB" : "nextcloud".equals(type) ? "Nextcloud" : "WebDAV";
         String bucket = params.optString("bucket", "");
         return label + (host == null || host.isEmpty() ? "" : " · " + host) + (bucket.isEmpty() ? "" : "/" + bucket);
     }

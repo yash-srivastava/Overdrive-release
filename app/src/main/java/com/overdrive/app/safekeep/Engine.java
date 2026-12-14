@@ -819,9 +819,9 @@ final class Engine {
         try {
             String host;
             int port;
-            if ("sftp".equals(d.type)) {
+            if ("sftp".equals(d.type) || "smb".equals(d.type)) {
                 host = d.params.optString("host", "");
-                port = d.params.optInt("port", 22);
+                port = d.params.optInt("port", "smb".equals(d.type) ? 445 : 22);
             } else {
                 String url = d.params.optString("url", d.params.optString("endpoint", ""));
                 if (url.isEmpty()) return null;

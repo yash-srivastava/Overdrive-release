@@ -861,6 +861,8 @@ dependencies {
     // Encrypted SharedPreferences for secure token/owner storage
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
+    // SafeKeep SMB2/3 destination (pure Java; shares the existing Bouncy Castle dependency).
+    implementation("com.hierynomus:smbj:0.14.0")
     // SafeKeep SFTP destination (pure Java, BSD-style licence, no mandatory dependencies).
     implementation("com.github.mwiede:jsch:2.28.8")
     // SafeKeep age encryption uses Tink's X25519/HKDF. Already on the runtime classpath at this
