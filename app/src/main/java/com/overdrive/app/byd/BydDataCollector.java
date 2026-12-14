@@ -653,7 +653,10 @@ public class BydDataCollector {
                             : null;
                     // Boot with ACC already on produces no edge in setAccState: give the opt-in
                     // assist-off profile its once-per-cycle run here (idempotent per cycle).
-                    if (Boolean.FALSE.equals(accOn)) collector.parkedAssistOff.onAccOff(appContext);
+                    // Re-arm only on a known OFF: an unknown ACC also returns false above.
+                    if (Boolean.FALSE.equals(accOn) && !collector.accIsOn) {
+                        collector.parkedAssistOff.onAccOff(appContext);
+                    }
                     if (Boolean.TRUE.equals(accOn) && collector.isDiLink5ProducerActive()) {
                         com.overdrive.app.byd.assist.DiLink5AssistOffApplier
                                 .onProducerStarted(appContext);
