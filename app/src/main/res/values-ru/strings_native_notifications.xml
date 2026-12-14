@@ -29,4 +29,5 @@
     <string name="notif_channel_remote_voice">Удаленный голос</string>
     <string name="notif_channel_status_overlay">Индикатор состояния</string>
     <string name="notif_channel_status_overlay_desc">Индикатор состояния записи и поездки</string>
+    <string name="notif_channel_location_desc">GPS-отслеживание для режима охраны</string>
 </resources>
