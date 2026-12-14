@@ -9,7 +9,8 @@ import com.overdrive.rails.panes.PanesContract;
 
 /**
  * BYD's phone projection receivers, Apple CarPlay and Android Auto, as core's bar, the panes and the launcher treat
- * them. Shared by core and the launcher so both sides decide the same way.
+ * them. Shared by core and the launcher so both sides decide the same way. DiLink 5 has an Android Auto receiver of its
+ * own ({@link #ANDROID_AUTO_DILINK5}).
  *
  * <p>Both draw the phone's picture between BYD's status bar and BYD's bar with fixed margins, in a window laid out
  * under every bar (so no inset or margin moves it), and both turn an upright screen to landscape whenever they come
@@ -32,6 +33,12 @@ public final class ProjectionApps {
     public static final String ANDROID_AUTO = "com.byd.androidauto";
     /** The same Android Auto receiver under Google's package, which BYD's own home also looks for. */
     public static final String ANDROID_AUTO_SINK = "com.google.android.projection.sink";
+    /**
+     * DiLink 5's Android Auto receiver (the Sealion 7's firmware). Its firmware library opens its screen in a new
+     * task with no display and a fixed 1920x1080, whenever the phone asks to show its picture. Known as an ordinary
+     * app, it ran in a pane at the head unit's app area, 90 px shorter, and its re-opens were not brought into the pane.
+     */
+    public static final String ANDROID_AUTO_DILINK5 = "com.ts.androidauto.app";
 
     /**
      * What BYD's bar sends CarPlay when the driver leaves it through the bar. CarPlay's screen then tells the iPhone the
@@ -48,13 +55,16 @@ public final class ProjectionApps {
     public static final String CARPLAY_SCREEN = "com.byd.carplay.ui.VideoActivity";
     /** Android Auto's video screen, under both of its packages (not exported; its launcher entry opens it). */
     public static final String ANDROID_AUTO_SCREEN = "com.google.android.projection.sink.ui.AAPVideoActivity";
+    /** DiLink 5's Android Auto video screen: its launcher entry, which it also opens for the phone's picture. */
+    public static final String ANDROID_AUTO_DILINK5_SCREEN = "com.ts.androidauto.app.display.AapActivity";
 
     /** The name prefix of the display the main app shows a projection app on for the cluster. */
     public static final String DISPLAY_PREFIX = "OverDriveProjection-";
 
     /** Whether {@code pkg} is one of the phone projection receivers. */
     public static boolean isProjection(@Nullable String pkg) {
-        return CARPLAY.equals(pkg) || ANDROID_AUTO.equals(pkg) || ANDROID_AUTO_SINK.equals(pkg);
+        return CARPLAY.equals(pkg) || ANDROID_AUTO.equals(pkg) || ANDROID_AUTO_SINK.equals(pkg)
+                || ANDROID_AUTO_DILINK5.equals(pkg);
     }
 
     /** projpane: the receiver's video screen activity, or null for an app that isn't a projection receiver. */
@@ -62,6 +72,7 @@ public final class ProjectionApps {
     public static String screenOf(@Nullable String pkg) {
         if (CARPLAY.equals(pkg)) return CARPLAY_SCREEN;
         if (ANDROID_AUTO.equals(pkg) || ANDROID_AUTO_SINK.equals(pkg)) return ANDROID_AUTO_SCREEN;
+        if (ANDROID_AUTO_DILINK5.equals(pkg)) return ANDROID_AUTO_DILINK5_SCREEN;
         return null;
     }
 

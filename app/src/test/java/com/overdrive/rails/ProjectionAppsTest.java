@@ -15,6 +15,8 @@ public class ProjectionAppsTest {
         assertTrue(ProjectionApps.isProjection("com.byd.carplay.ui"));
         assertTrue(ProjectionApps.isProjection("com.byd.androidauto"));
         assertTrue(ProjectionApps.isProjection("com.google.android.projection.sink"));
+        // DiLink 5's own Android Auto receiver (it ran in a pane as an ordinary app)
+        assertTrue(ProjectionApps.isProjection("com.ts.androidauto.app"));
         assertFalse(ProjectionApps.isProjection("com.google.android.apps.maps"));
         assertFalse(ProjectionApps.isProjection("com.byd.carplay"));
         assertFalse(ProjectionApps.isProjection(""));
@@ -30,6 +32,7 @@ public class ProjectionAppsTest {
         assertFalse(ProjectionApps.needsHandOver("com.byd.carplay.ui", "com.byd.carplay.ui"));
         // Android Auto gives its screen back by itself when it stops
         assertFalse(ProjectionApps.needsHandOver("com.byd.androidauto", "com.overdrive.launcher"));
+        assertFalse(ProjectionApps.needsHandOver("com.ts.androidauto.app", "com.overdrive.launcher"));
         // CarPlay elsewhere (the cluster) or not running: nothing to hand over
         assertFalse(ProjectionApps.needsHandOver("com.overdrive.launcher", "com.google.android.apps.maps"));
         assertFalse(ProjectionApps.needsHandOver(null, "com.overdrive.launcher"));
@@ -40,6 +43,7 @@ public class ProjectionAppsTest {
         // Glass 116 and Clear 104 over BYD's 90 px bar
         assertEquals(90, ProjectionApps.bandFor("com.byd.carplay.ui", 116, 90));
         assertEquals(90, ProjectionApps.bandFor("com.byd.androidauto", 104, 90));
+        assertEquals(90, ProjectionApps.bandFor("com.ts.androidauto.app", 104, 90));
         assertEquals(116, ProjectionApps.bandFor("com.google.android.apps.maps", 116, 90));
         assertEquals(116, ProjectionApps.bandFor(null, 116, 90));
         // BYD's bar unknown, or not shorter than ours: our band stays
@@ -70,6 +74,8 @@ public class ProjectionAppsTest {
         assertEquals("com.google.android.projection.sink.ui.AAPVideoActivity", ProjectionApps.screenOf("com.byd.androidauto"));
         assertEquals("com.google.android.projection.sink.ui.AAPVideoActivity",
                 ProjectionApps.screenOf("com.google.android.projection.sink"));
+        // DiLink 5's: its launcher entry is its video screen (the pane's start ran it there)
+        assertEquals("com.ts.androidauto.app.display.AapActivity", ProjectionApps.screenOf("com.ts.androidauto.app"));
         assertNull(ProjectionApps.screenOf("com.google.android.apps.maps"));
         assertNull(ProjectionApps.screenOf(null));
     }
