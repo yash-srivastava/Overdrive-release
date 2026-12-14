@@ -67,7 +67,7 @@ set(SURVEILLANCE_SOURCES
 )
 
 add_library(surveillance SHARED ${SURVEILLANCE_SOURCES})
-option(OD_OBSERVE_CPU_MOSAIC "Enable CPU mosaic route diagnostics" ON)
+option(OD_OBSERVE_CPU_MOSAIC "Enable CPU mosaic route diagnostics" OFF)
 if(OD_OBSERVE_CPU_MOSAIC)
     target_compile_definitions(surveillance PRIVATE OD_OBSERVE_CPU_MOSAIC=1)
 endif()
