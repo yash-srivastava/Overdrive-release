@@ -489,6 +489,13 @@ public class AccMonitor {
         } catch (Throwable t) {
             CameraDaemon.log("notifyAccEdge instrument restoration dispatch failed: " + t.getMessage());
         }
+        // #home-key: BYD's launcher takes HOME back as the car wakes; core puts OverDrive Launcher back when the owner
+        // chose it. Non-blocking; a no-op outside the camera daemon (the bundle runs there only).
+        try {
+            com.overdrive.app.rails.bundle.LauncherBundle.onAccOn();
+        } catch (Throwable t) {
+            CameraDaemon.log("notifyAccEdge launcher home check failed: " + t.getMessage());
+        }
         // Non-blocking; a no-op outside the camera daemon (never initialised there).
         try {
             com.overdrive.app.customlayouts.daemon.CustomLayoutsController.onAccEdge(true);

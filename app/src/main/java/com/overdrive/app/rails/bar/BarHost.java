@@ -3047,7 +3047,10 @@ public final class BarHost {
             int code;
             switch (key) {
                 case BarContract.KEY_BACK: code = KeyEvent.KEYCODE_BACK; break;
-                case BarContract.KEY_HOME: code = KeyEvent.KEYCODE_HOME; break;
+                case BarContract.KEY_HOME:
+                    if (homeToLauncher(Binder.getCallingUid())) return;
+                    code = KeyEvent.KEYCODE_HOME;
+                    break;
                 case BarContract.KEY_RECENTS: code = KeyEvent.KEYCODE_APP_SWITCH; break;
                 case BarContract.KEY_SCREEN_OFF:
                     // BYD's backlight off, which a touch undoes; never KEYCODE_SLEEP (the head unit asleep, no touch
@@ -3060,6 +3063,29 @@ public final class BarHost {
             }
             // Here, on the binder thread: injection is asynchronous and quick, and any hop would add latency.
             if (!BarSystem.injectKey(code, Display.DEFAULT_DISPLAY)) log.warn("Bar key " + key + " not injected");
+        }
+
+        /**
+         * #home-key: Home while OverDrive Launcher is wanted as the home but another home has HOME (BYD's launcher takes
+         * it back as the car wakes): Android's HOME would land on that home, so the launcher is opened itself and HOME
+         * is put back. False when Home should go to Android as always (the launcher is the home, isn't wanted as it, or
+         * the car blocks apps while driving).
+         */
+        private boolean homeToLauncher(int uid) {
+            String lost = com.overdrive.app.rails.bundle.LauncherBundle.homeKeyTarget();
+            if (lost == null) return false;
+            work.execute(() -> {
+                boolean opened = startSelf(uid, BarContract.OPEN_HOME);
+                if (opened) {
+                    log.info("Bar Home: " + lost + " has HOME while OverDrive Launcher is wanted as the home; opened the "
+                            + "launcher, HOME is put back");
+                } else {
+                    log.warn("Bar Home: " + lost + " has HOME; the launcher didn't open, Home sent to Android");
+                    BarSystem.injectKey(KeyEvent.KEYCODE_HOME, Display.DEFAULT_DISPLAY);
+                }
+                com.overdrive.app.rails.bundle.LauncherBundle.onBarHomeWhileLost(lost);
+            });
+            return true;
         }
 
         @Override

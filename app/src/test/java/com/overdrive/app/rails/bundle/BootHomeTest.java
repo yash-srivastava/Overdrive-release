@@ -151,4 +151,44 @@ public class BootHomeTest {
         l.homeBootFallback = true;
         assertEquals("the head unit is still locked: nothing to restore yet", BootHome.Step.WAIT, BootHome.step(l));
     }
+
+    // ── #home-key: the window without a restart, and our bar's Home ──────────────────────────────────────────────
+
+    @Test
+    public void opensAgainWhenTheCarWakesOrHomeIsPressedWithTheLauncherWanted() {
+        assertTrue("the car woke, HOME not seen taken", BootHome.armAgain(Boolean.TRUE, 0, false));
+        assertTrue("seen taken by BYD's own home while nobody was choosing (log DB2W8UKH: at ACC on)",
+                BootHome.armAgain(Boolean.TRUE, 1_700_000_000_000L, true));
+        assertFalse("taken by a home the owner picked, or another app", BootHome.armAgain(Boolean.TRUE, 1_700_000_000_000L, false));
+        assertFalse("given back in OverDrive", BootHome.armAgain(Boolean.FALSE, 0, true));
+        assertFalse("never made the home", BootHome.armAgain(null, 0, true));
+    }
+
+    @Test
+    public void onlyBydsOwnGrabOrACrashIsUndoneWithoutTheOwner() {
+        assertTrue("BYD's launcher brought back its best home", BootHome.takenRestorable(BYD_HOME, true, false));
+        assertTrue("nobody: a crash cleared the launcher's default", BootHome.takenRestorable(null, false, false));
+        assertFalse("picked in Android's home settings", BootHome.takenRestorable(BYD_HOME, true, true));
+        assertFalse("another home the owner installed", BootHome.takenRestorable("com.example.home", false, false));
+    }
+
+    @Test
+    public void barHomeOpensTheLauncherWhenAnotherHomeHasHome() {
+        // The report: a car start, Media Center from the media widget, Home on our bar: BYD's home came up.
+        assertTrue(BootHome.barHomeOpensLauncher(true, false, true, true, true, false));
+        assertFalse("the launcher is the home: Android's HOME is right", BootHome.barHomeOpensLauncher(true, true, true, true, true, false));
+        assertFalse("not wanted as the home: the owner's home", BootHome.barHomeOpensLauncher(false, false, true, true, true, false));
+        assertFalse("the launcher is off", BootHome.barHomeOpensLauncher(true, false, false, true, true, false));
+        assertFalse("not signed like OverDrive", BootHome.barHomeOpensLauncher(true, false, true, false, true, false));
+        assertFalse("its own Use as home is off", BootHome.barHomeOpensLauncher(true, false, true, true, false, false));
+        assertFalse("out of P where the car blocks apps (#2193): the head unit's home", BootHome.barHomeOpensLauncher(true, false, true, true, true, true));
+    }
+
+    @Test
+    public void onlyARestartsWindowHoldsTheBar() {
+        assertTrue(BootHome.holds(BootHome.LOOKING, true, false, true));
+        assertFalse("the car woke with our bar up: it stays", BootHome.holds(BootHome.LOOKING, true, false, false));
+        assertFalse(BootHome.holds(BootHome.RESTORING, true, false, false));
+        assertFalse(BootHome.holds(BootHome.FAILED, true, false, false));
+    }
 }
