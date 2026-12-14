@@ -33,6 +33,8 @@ public final class DashcamViewExporter {
     private static final DaemonLogger logger = DaemonLogger.getInstance("DashcamViewExport");
 
     public static final int MAX_OUTPUT_WIDTH = 1920;
+    /** The recorder's 2x2 output order (GpuMosaicRecorder): Front TL, Right TR, Rear BL, Left BR. */
+    public static final String[] DEFAULT_ROLES = {"front", "right", "rear", "left"};
     private static final long CODEC_CREATE_TIMEOUT_MS = 5_000L;
     // Frame-available wait; re-checks the stop flag every slice.
     private static final long FRAME_WAIT_MS = 500L;
@@ -101,6 +103,8 @@ public final class DashcamViewExporter {
         public float split;
         /** Tile index (0 TL, 1 TR, 2 BL, 3 BR) shown in each bottom third, left to right. */
         public final int[] cellTiles = new int[3];
+        /** Camera role of each tile (TL, TR, BL, BR); the recorder's own order unless the sidecar says otherwise. */
+        public final String[] roles = DEFAULT_ROLES.clone();
     }
 
     /** One clip played over the wall range [fromWall, toWall). */
@@ -151,8 +155,23 @@ public final class DashcamViewExporter {
     public static Result run(List<Item> leaders, List<Item> followers, long fromWall, long toWall,
                              float strength, File output, int encodersInUse, int decodersInUse,
                              Abort abort, Listener listener) throws ExportException {
+        return run(leaders, followers, null, true, fromWall, toWall, strength, output, encodersInUse,
+                decodersInUse, abort, listener);
+    }
+
+    /**
+     * @param camera null for the Dashcam view, else the role ("front", "right", "rear", "left") whose
+     *        2x2 tile fills the whole output at its recorded size; followers are then ignored.
+     * @param withAudio false leaves the output without sound
+     */
+    public static Result run(List<Item> leaders, List<Item> followers, String camera, boolean withAudio,
+                             long fromWall, long toWall, float strength, File output, int encodersInUse,
+                             int decodersInUse, Abort abort, Listener listener) throws ExportException {
         if (leaders.isEmpty()) throw new ExportException("unavailable", "No grid clips in range");
-        Session session = new Session(leaders, followers, fromWall, toWall, strength, output, listener);
+        Session session = new Session(leaders, camera != null ? java.util.Collections.<Item>emptyList() : followers,
+                fromWall, toWall, strength, output, listener);
+        session.camera = camera;
+        session.withAudio = withAudio;
         session.encodersInUse = encodersInUse;
         session.decodersInUse = decodersInUse;
         session.abort = abort != null ? abort : new Abort();
@@ -228,6 +247,7 @@ public final class DashcamViewExporter {
             "uniform vec2 uCell0;\n" +
             "uniform vec2 uCell1;\n" +
             "uniform vec2 uCell2;\n" +
+            "uniform vec2 uTile;\n" +
             "varying vec2 vTex;\n" +
             "vec4 gridAt(vec2 q) { return texture2D(uGrid, (uStGrid * vec4(q.x, 1.0 - q.y, 0.0, 1.0)).xy); }\n" +
             "vec2 rectifyTile(vec2 t) {\n" +
@@ -244,6 +264,12 @@ public final class DashcamViewExporter {
             "}\n" +
             "void main() {\n" +
             "    vec2 p = vec2(vTex.x, 1.0 - vTex.y);\n" +
+            "    if (uTile.x >= 0.0) {\n" +
+            "        vec2 s = clamp(uTile + rectifyTile(p) * 0.5, uTile + uHalfTexel, uTile + 0.5 - uHalfTexel);\n" +
+            "        if (uStrip > 0.0 && uTile.y < 0.25) s.y = max(s.y, uStrip + uHalfTexel.y);\n" +
+            "        gl_FragColor = gridAt(s);\n" +
+            "        return;\n" +
+            "    }\n" +
             "    if (p.y < uStrip) { gl_FragColor = gridAt(p); return; }\n" +
             "    if (p.y < uSplit) {\n" +
             "        if (uDvrReady < 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }\n" +
@@ -531,7 +557,11 @@ public final class DashcamViewExporter {
         final float[] mDvr = new float[16];
         FloatBuffer quad;
         int aPosition, aTexCoord, uGridTex, uDvrTex, uStGrid, uStDvr, uK, uAspect, uHalfTexel, uStrip, uSplit, uCropY,
-                uDvrReady, uCell0, uCell1, uCell2;
+                uDvrReady, uCell0, uCell1, uCell2, uTile;
+        // Single camera: its role, and the grid of clips without a sidecar grid block (size from the track).
+        String camera;
+        boolean withAudio = true;
+        Grid plainGrid;
 
         final VideoIn leader = new VideoIn();
         final VideoIn follower = new VideoIn();
@@ -757,6 +787,8 @@ public final class DashcamViewExporter {
 
         private void setUp() throws Exception {
             Grid g0 = leaders.get(0).grid;
+            int trackW = 0;
+            int trackH = 0;
             // Frame rate and audio format come from the first leader clip.
             int fps = 15;
             MediaExtractor probe = new MediaExtractor();
@@ -766,10 +798,16 @@ public final class DashcamViewExporter {
                     MediaFormat f = probe.getTrackFormat(i);
                     String mime = f.getString(MediaFormat.KEY_MIME);
                     if (mime == null) continue;
-                    if (mime.startsWith("video/") && f.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                        int r = safeInt(f, MediaFormat.KEY_FRAME_RATE);
-                        if (r >= 1 && r <= 60) fps = r;
-                    } else if (mime.startsWith("audio/") && audioFormat == null) {
+                    if (mime.startsWith("video/")) {
+                        if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                            int r = safeInt(f, MediaFormat.KEY_FRAME_RATE);
+                            if (r >= 1 && r <= 60) fps = r;
+                        }
+                        if (trackW == 0) {
+                            trackW = safeInt(f, MediaFormat.KEY_WIDTH);
+                            trackH = safeInt(f, MediaFormat.KEY_HEIGHT);
+                        }
+                    } else if (mime.startsWith("audio/") && audioFormat == null && withAudio) {
                         audioFormat = f;
                     }
                 }
@@ -779,8 +817,19 @@ public final class DashcamViewExporter {
 
             checkCodecRoom();
             encoder = createCodec(MediaFormat.MIMETYPE_VIDEO_AVC, true);
-            int[] size = outputSize(g0.width, g0.height, MAX_OUTPUT_WIDTH);
-            if (!sizeSupported(encoder, size[0], size[1])) size = outputSize(g0.width, g0.height, 1280);
+            if (camera != null && g0 == null) {
+                if (trackW < 32 || trackH < 32) throw new ExportException("source", "Unreadable grid clip");
+                plainGrid = new Grid();
+                plainGrid.width = trackW;
+                plainGrid.height = trackH;
+                plainGrid.aspect = (float) trackH / trackW;
+                g0 = plainGrid;
+            }
+            // Single camera: one tile at its recorded size.
+            int srcW = camera != null ? g0.width / 2 : g0.width;
+            int srcH = camera != null ? g0.height / 2 : g0.height;
+            int[] size = outputSize(srcW, srcH, MAX_OUTPUT_WIDTH);
+            if (!sizeSupported(encoder, size[0], size[1])) size = outputSize(srcW, srcH, 1280);
             if (!sizeSupported(encoder, size[0], size[1])) {
                 throw new ExportException("codec", "Encoder cannot encode " + size[0] + "x" + size[1]);
             }
@@ -812,6 +861,7 @@ public final class DashcamViewExporter {
             uCell0 = GLES20.glGetUniformLocation(program, "uCell0");
             uCell1 = GLES20.glGetUniformLocation(program, "uCell1");
             uCell2 = GLES20.glGetUniformLocation(program, "uCell2");
+            uTile = GLES20.glGetUniformLocation(program, "uTile");
             quad = GlUtil.createFloatBuffer(QUAD);
 
             frameThread = com.overdrive.app.daemon.DaemonThreads.handlerThread("DvExportFrames", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
@@ -925,7 +975,7 @@ public final class DashcamViewExporter {
                     advanceFollower(wallUs);
                     long ptsUs = wallUs - fromWall * 1000L;
                     if (ptsUs <= lastVideoPtsUs) continue;
-                    draw(item.grid);
+                    draw(item.grid != null ? item.grid : plainGrid);
                     egl.swapBuffersWithTimestamp(eglSurface, ptsUs * 1000L);
                     lastVideoPtsUs = ptsUs;
                     paceFrame();
@@ -1075,6 +1125,9 @@ public final class DashcamViewExporter {
             setCell(uCell0, g.cellTiles[0]);
             setCell(uCell1, g.cellTiles[1]);
             setCell(uCell2, g.cellTiles[2]);
+            int tile = tileOf(g, camera);
+            if (tile >= 0) setCell(uTile, tile);
+            else GLES20.glUniform2f(uTile, -1f, -1f);
             quad.position(0);
             GLES20.glVertexAttribPointer(aPosition, 2, GLES20.GL_FLOAT, false, 16, quad);
             GLES20.glEnableVertexAttribArray(aPosition);
@@ -1082,6 +1135,11 @@ public final class DashcamViewExporter {
             GLES20.glVertexAttribPointer(aTexCoord, 2, GLES20.GL_FLOAT, false, 16, quad);
             GLES20.glEnableVertexAttribArray(aTexCoord);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        }
+
+        private static int tileOf(Grid g, String camera) {
+            if (camera == null || g == null) return -1;
+            return Math.max(0, java.util.Arrays.asList(g.roles).indexOf(camera));
         }
 
         private static void setCell(int loc, int tile) {

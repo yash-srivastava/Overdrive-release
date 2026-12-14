@@ -1,7 +1,8 @@
 // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
-// "Save as one video": picked clips from the selection bar joined as the recorded grid, or, on a card,
-// the Dashcam view (clips that can be recomposed from the grid + windshield recordings). A single grid
-// clip gets no card button: joining one clip would only repeat Download. While a save runs, a row above
+// "Save as one video": picked clips from the selection bar joined as the recorded grid or as one camera,
+// or, on a card, one camera (re-encoded on the car) or the Dashcam view (clips that can be recomposed from
+// the grid + windshield recordings). The whole grid of a single clip is not offered: it would only repeat
+// Download. While a save runs, a row above
 // the list shows its progress and the list moves to Replays, where the video will appear.
 window.DashcamExport = (function () {
     'use strict';
@@ -9,6 +10,8 @@ window.DashcamExport = (function () {
     var API = '/api/recordings/dashcam-view/';
     var ID_RE = /^[a-f0-9]{32}$/i;
     var avail = {};
+    var camera = {};
+    var CAMERAS = ['front', 'right', 'rear', 'left'];
     var capped = {};
     var asking = false;
     var job = null;
@@ -59,7 +62,7 @@ window.DashcamExport = (function () {
         for (var i = 0; i < cards.length; i++) {
             var id = cardId(cards[i]);
             if (!id) continue;
-            if (avail[id] === true) addButton(cards[i], id);
+            if (avail[id] === true || camera[id] === true) addButton(cards[i], id);
             else if (avail[id] === undefined && ask.length < 50) ask.push(id);
         }
         if (!resumed) {
@@ -76,9 +79,11 @@ window.DashcamExport = (function () {
             for (var a = 0; a < ask.length; a++) avail[ask[a]] = false;
             var ids = j.ids || [];
             for (var b = 0; b < ids.length; b++) if (ID_RE.test(ids[b])) avail[String(ids[b]).toLowerCase()] = true;
+            var cm = j.camera || [];
+            for (var m = 0; m < cm.length; m++) if (ID_RE.test(cm[m])) camera[String(cm[m]).toLowerCase()] = true;
             var cap = j.capped || [];
             for (var c = 0; c < cap.length; c++) if (ID_RE.test(cap[c])) capped[String(cap[c]).toLowerCase()] = true;
-            if (ids.length) decorate();
+            if (ids.length || cm.length) decorate();
         });
     }
 
@@ -112,17 +117,21 @@ window.DashcamExport = (function () {
         } else {
             btn.innerHTML = ICON;
             btn.classList.remove('dv-ready');
-            title = t('events.dv_export', 'Save as one video') + ' — ' + hintFor(id, 'dashcam');
+            title = t('events.dv_export', 'Save as one video') + ' — ' + hintFor(id, avail[id] === true ? 'dashcam' : 'camera');
         }
         btn.title = title;
         btn.setAttribute('aria-label', title);
     }
 
+    /** A grid or one-camera save (the generic "video" wording), as opposed to the Dashcam view. */
     function isGrid(j) {
-        return !!j && j.layout === 'grid';
+        return !!j && (j.layout === 'grid' || j.layout === 'camera');
     }
 
     function hintFor(id, layout) {
+        if (layout === 'camera') {
+            return t('events.dv_camera_hint', 'Saves one camera at its recorded size. It is re-encoded on the car while parked, so it takes about as long as the recording; up to 15 minutes.');
+        }
         if (layout === 'grid') {
             return t('events.dv_grid_hint', 'Joins the recording as it was recorded, all cameras, without re-encoding. Runs on the car while parked; up to 60 minutes.');
         }
@@ -154,7 +163,8 @@ window.DashcamExport = (function () {
     function load(key) {
         var v = null;
         try { v = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { v = null; }
-        if (!v || !v.req || (v.req.layout !== 'grid' && v.req.layout !== 'dashcam')) return null;
+        if (!v || !v.req || ['grid', 'camera', 'dashcam'].indexOf(v.req.layout) < 0) return null;
+        if (v.req.layout === 'camera' && CAMERAS.indexOf(v.req.camera) < 0) return null;
         var ids = v.req.ids;
         if (ids && (!ids.length || ids.length > 500)) return null;
         for (var i = 0; ids && i < ids.length; i++) if (!ID_RE.test(ids[i])) return null;
@@ -167,7 +177,7 @@ window.DashcamExport = (function () {
     }
 
     function keep(req, code) {
-        store(KEEP_KEY, { req: { id: req.id, ids: req.ids, layout: req.layout, audio: req.audio !== false }, code: code });
+        store(KEEP_KEY, { req: { id: req.id, ids: req.ids, layout: req.layout, camera: req.camera, audio: req.audio !== false }, code: code });
     }
 
     /** Row above the list (it survives list re-renders): a running save, or one kept to try again. */
@@ -286,8 +296,11 @@ window.DashcamExport = (function () {
             toast(t('events.dv_err_busy', 'An export is already running.'), 'warning');
             return;
         }
-        choose(id, ['dashcam']).then(function (opt) {
-            if (opt) start({ id: id, layout: opt.layout, audio: opt.audio });
+        var layouts = [];
+        if (camera[id] === true) layouts.push('camera');
+        if (avail[id] === true) layouts.push('dashcam');
+        choose(id, layouts).then(function (opt) {
+            if (opt) start(request({ id: id }, opt));
         });
     }
 
@@ -303,14 +316,27 @@ window.DashcamExport = (function () {
             toast(t('events.dv_err_busy', 'An export is already running.'), 'warning');
             return;
         }
-        choose(null, ['grid']).then(function (opt) {
+        choose(null, ['grid', 'camera']).then(function (opt) {
             if (!opt) return;
-            start({ ids: ids, layout: 'grid', audio: opt.audio });
+            start(request({ ids: ids }, opt));
             if (window.BYD && BYD.events && BYD.events.exitSelectMode) BYD.events.exitSelectMode();
         });
     }
 
-    /** Layout (when there is a choice) and sound; resolves to {layout, audio} or null. */
+    function request(req, opt) {
+        req.layout = opt.layout;
+        req.audio = opt.audio;
+        if (opt.layout === 'camera') req.camera = opt.camera;
+        return req;
+    }
+
+    function layoutLabel(layout) {
+        if (layout === 'grid') return t('events.dv_layout_grid', 'All cameras (2×2 grid)');
+        if (layout === 'camera') return t('events.dv_layout_camera', 'One camera');
+        return t('events.dv_layout_dashcam', 'Dashcam view');
+    }
+
+    /** Layout (when there is a choice), camera and sound; resolves to {layout, camera, audio} or null. */
     function choose(id, layouts) {
         return new Promise(function (resolve) {
             var back = document.createElement('div');
@@ -336,8 +362,18 @@ window.DashcamExport = (function () {
                 card.appendChild(l);
                 return input;
             }
+            var cam = document.createElement('select');
+            cam.style.cssText = 'margin-left:auto';
+            for (var c = 0; c < CAMERAS.length; c++) {
+                var o = document.createElement('option');
+                o.value = CAMERAS[c];
+                o.textContent = t('events.dv_cam_' + CAMERAS[c], CAMERAS[c].charAt(0).toUpperCase() + CAMERAS[c].slice(1));
+                cam.appendChild(o);
+            }
+            var camRow = null;
             function update() {
                 hint.textContent = hintFor(id, picked);
+                if (camRow) camRow.style.display = picked === 'camera' ? 'flex' : 'none';
             }
             if (layouts.length > 1) {
                 for (var i = 0; i < layouts.length; i++) {
@@ -347,9 +383,14 @@ window.DashcamExport = (function () {
                     r.value = layouts[i];
                     r.checked = i === 0;
                     r.addEventListener('change', function (e) { picked = e.target.value; update(); });
-                    label(layouts[i] === 'grid' ? t('events.dv_layout_grid', 'All cameras (2×2 grid)')
-                        : t('events.dv_layout_dashcam', 'Dashcam view'), r);
+                    label(layoutLabel(layouts[i]), r);
                 }
+            }
+            if (layouts.indexOf('camera') >= 0) {
+                label(t('events.dv_camera', 'Camera'), cam);
+                camRow = cam.parentNode;
+                // The select goes after its text.
+                camRow.appendChild(cam);
             }
             var sound = document.createElement('input');
             sound.type = 'checkbox';
@@ -375,7 +416,7 @@ window.DashcamExport = (function () {
                 resolve(v);
             }
             cancel.addEventListener('click', function () { done(null); });
-            ok.addEventListener('click', function () { done({ layout: picked, audio: sound.checked }); });
+            ok.addEventListener('click', function () { done({ layout: picked, camera: cam.value, audio: sound.checked }); });
             back.addEventListener('click', function (e) { if (e.target === back) done(null); });
             document.body.appendChild(back);
             try { ok.focus(); } catch (e) { /* focus is best effort */ }
