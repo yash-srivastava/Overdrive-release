@@ -28,6 +28,29 @@ class AdasCanStateTest {
     }
 
     @Test
+    fun repeatedReportsRefreshEveryFieldWithoutMutatingPriorSnapshots() {
+        feedEverything(at = 100)
+        val before = state.snapshot(100)
+        feedEverything(at = 900)
+        val after = state.snapshot(900)
+        val priorFields = listOf(before.sign, before.signState, before.acc, before.ldw,
+            before.iccEngaged, before.laneLeft, before.laneRight, before.bsd) + before.targets
+        val latestFields = listOf(after.sign, after.signState, after.acc, after.ldw,
+            after.iccEngaged, after.laneLeft, after.laneRight, after.bsd) + after.targets
+        assertTrue(priorFields.all { it?.atMs == 100L })
+        assertTrue(latestFields.all { it?.atMs == 900L })
+        assertEquals(priorFields.map { it?.value }, latestFields.map { it?.value })
+        state.accept(frame(0x418, 0, Bits().put(8, 2, 1).put(10, 2, 2)), 950)
+        assertEquals(BlindSpotLevels(1, 2), state.snapshot(950).bsd!!.value)
+        assertEquals(BlindSpotLevels(2, -1), before.bsd!!.value)
+        assertEquals(BlindSpotLevels(2, -1), after.bsd!!.value)
+        state.clearReadings()
+        assertEquals(2, before.targets.size)
+        assertTrue(state.snapshot(950).targets.isEmpty())
+        assertNull(state.snapshot(950).bsd)
+    }
+
+    @Test
     fun eachFieldExpiresAfterItsOwnWindow() {
         feedEverything(at = 0)
         val windows = mapOf<String, Long>("targets" to 1_000, "bsd" to 1_000, "lanes" to 1_500,

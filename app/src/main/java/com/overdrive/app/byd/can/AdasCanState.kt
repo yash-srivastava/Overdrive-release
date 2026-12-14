@@ -14,7 +14,8 @@ class AdasCanState internal constructor(
     private val lampProof: CruiseLampProof = CruiseLampProof.inMemory(),
     private val log: (String) -> Unit,
 ) {
-    private class Stamped<out T>(val value: T, val atMs: Long)
+    // Stamps stay under lock. Snapshots take the immutable reading and its timestamp.
+    private class Stamped<T>(var value: T, var atMs: Long)
 
     private val lock = Any()
     private var blindSpot: Stamped<BlindSpotLevels>? = null
@@ -113,27 +114,34 @@ class AdasCanState internal constructor(
      */
     fun restartLag() = synchronized(lock) { lag.reset() }
 
+    private fun <T> stamp(previous: Stamped<T>?, value: T, nowMs: Long): Stamped<T> {
+        if (previous == null) return Stamped(value, nowMs)
+        previous.value = value
+        previous.atMs = nowMs
+        return previous
+    }
+
     private fun store(reading: AdasCanReading, nowMs: Long) {
         when (reading) {
             is AdasCanReading.BlindSpot -> {
-                blindSpot = Stamped(reading.levels, nowMs)
+                blindSpot = stamp(blindSpot, reading.levels, nowMs)
                 bsdEpisodeEnded = false
                 bsdUnknownReads = 0
             }
-            is AdasCanReading.Acc -> acc = Stamped(reading.state, nowMs)
-            is AdasCanReading.LaneState -> laneState = Stamped(reading, nowMs)
-            is AdasCanReading.SpeedLimit -> limit = Stamped(reading.kmh, nowMs)
-            is AdasCanReading.TrafficSign -> sign = Stamped(reading, nowMs)
+            is AdasCanReading.Acc -> acc = stamp(acc, reading.state, nowMs)
+            is AdasCanReading.LaneState -> laneState = stamp(laneState, reading, nowMs)
+            is AdasCanReading.SpeedLimit -> limit = stamp(limit, reading.kmh, nowMs)
+            is AdasCanReading.TrafficSign -> sign = stamp(sign, reading, nowMs)
             is AdasCanReading.Lane -> {
                 val current = if (reading.left) laneLeft else laneRight
                 // Legacy frames never replace a fresh current-format reading.
                 if (reading.legacy && current != null && !current.value.legacy && fresh(current, nowMs, LANE_MS)) return
-                if (reading.left) laneLeft = Stamped(reading, nowMs) else laneRight = Stamped(reading, nowMs)
+                if (reading.left) laneLeft = stamp(laneLeft, reading, nowMs) else laneRight = stamp(laneRight, reading, nowMs)
             }
             is AdasCanReading.Slot -> {
                 val current = slots[reading.slot]
                 if (reading.legacy && current != null && !current.value.legacy && fresh(current, nowMs, TARGET_MS)) return
-                slots[reading.slot] = Stamped(reading, nowMs)
+                slots[reading.slot] = stamp(current, reading, nowMs)
                 if (reading.classRaw != 0 && TargetClass.of(reading.classRaw) == null) {
                     unknownClasses = unknownClasses or (1 shl reading.classRaw)
                 }

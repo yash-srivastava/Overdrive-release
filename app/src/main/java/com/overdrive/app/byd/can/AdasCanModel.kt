@@ -40,7 +40,13 @@ enum class TargetSlot(val rear: Boolean, val mux: Int) {
 
     companion object {
         @JvmStatic
-        fun of(rear: Boolean, mux: Int): TargetSlot? = values().firstOrNull { it.rear == rear && it.mux == mux }
+        fun of(rear: Boolean, mux: Int): TargetSlot? {
+            for (i in entries.indices) {
+                val slot = entries[i]
+                if (slot.rear == rear && slot.mux == mux) return slot
+            }
+            return null
+        }
     }
 }
 
@@ -53,7 +59,13 @@ enum class TargetClass(val raw: Int) {
 
     companion object {
         @JvmStatic
-        fun of(raw: Int): TargetClass? = values().firstOrNull { it.raw == raw }
+        fun of(raw: Int): TargetClass? {
+            for (i in entries.indices) {
+                val kind = entries[i]
+                if (kind.raw == raw) return kind
+            }
+            return null
+        }
     }
 }
 

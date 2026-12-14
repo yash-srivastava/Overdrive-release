@@ -23,6 +23,17 @@ class AdasCanDecoderTest {
     }
 
     @Test
+    fun targetLookupsResolveAllUnsignedCodesAndRejectOtherValues() {
+        val slots = TargetSlot.values()
+        val classes = TargetClass.values()
+        for (code in -1..256) {
+            assertEquals(slots.firstOrNull { !it.rear && it.mux == code }, TargetSlot.of(false, code))
+            assertEquals(slots.firstOrNull { it.rear && it.mux == code }, TargetSlot.of(true, code))
+            assertEquals(classes.firstOrNull { it.raw == code }, TargetClass.of(code))
+        }
+    }
+
+    @Test
     fun blindSpotReadsBothSidesOfByteOne() {
         for (left in 0..3) for (right in 0..3) {
             val payload = Payload(noise = true).put(8, 2, left).put(10, 2, right)
