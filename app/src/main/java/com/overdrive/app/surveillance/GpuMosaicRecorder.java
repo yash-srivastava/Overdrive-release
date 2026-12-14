@@ -309,6 +309,8 @@ public class GpuMosaicRecorder {
     private final java.nio.ByteBuffer[] cpuOverlaySource = new java.nio.ByteBuffer[CpuOverlayPublication.SLOT_COUNT];
     private final int[][] cpuOverlaySourceKey = new int[CpuOverlayPublication.SLOT_COUNT][4];
     private final CpuOverlayPublication cpuOverlayPublication = new CpuOverlayPublication();
+    // Keep CPU telemetry attached until this encoder detaches the closing clip.
+    private volatile HardwareEventRecorderGpu cpuOverlayClosingEncoder;
     private final java.util.concurrent.atomic.AtomicBoolean cpuOverlayBuilding =
         new java.util.concurrent.atomic.AtomicBoolean(false);
     // Raw-lens 2x2 frames carry the overlay band opaque, so players can show it un-dewarped.
@@ -1554,19 +1556,23 @@ public class GpuMosaicRecorder {
             if (!recording) {
                 return; // lost the race to another stop — nothing to do
             }
+            HardwareEventRecorderGpu stoppingEncoder = encoder;
+            cpuOverlayClosingEncoder = cpuEngine ? stoppingEncoder : null;
             recording = false;
-            invalidateCpuTelemetryOverlay();
-
-            // SOTA: Notify StorageManager that recording is inactive
             try {
-                com.overdrive.app.storage.StorageManager.getInstance().setRecordingActive(false);
-            } catch (Exception e) {
-                logger.warn("Could not set recording inactive state: " + e.getMessage());
-            }
+                // SOTA: Notify StorageManager that recording is inactive
+                try {
+                    com.overdrive.app.storage.StorageManager.getInstance().setRecordingActive(false);
+                } catch (Exception e) {
+                    logger.warn("Could not set recording inactive state: " + e.getMessage());
+                }
 
-            // Stop encoder recording
-            if (encoder != null) {
-                encoder.stopRecording();
+                // Stop encoder recording
+                if (stoppingEncoder != null) {
+                    stoppingEncoder.stopRecording();
+                }
+            } finally {
+                finishCpuOverlayStop();
             }
         }
     }
@@ -1587,19 +1593,23 @@ public class GpuMosaicRecorder {
             if (!recording) {
                 return; // lost the race to another stop — nothing to do
             }
+            HardwareEventRecorderGpu stoppingEncoder = encoder;
+            cpuOverlayClosingEncoder = immediate && cpuEngine ? stoppingEncoder : null;
             recording = false;
-            invalidateCpuTelemetryOverlay();
-
-            // SOTA: Notify StorageManager that recording is inactive
             try {
-                com.overdrive.app.storage.StorageManager.getInstance().setRecordingActive(false);
-            } catch (Exception e) {
-                logger.warn("Could not set recording inactive state: " + e.getMessage());
-            }
+                // SOTA: Notify StorageManager that recording is inactive
+                try {
+                    com.overdrive.app.storage.StorageManager.getInstance().setRecordingActive(false);
+                } catch (Exception e) {
+                    logger.warn("Could not set recording inactive state: " + e.getMessage());
+                }
 
-            // Stop encoder recording
-            if (encoder != null) {
-                encoder.stopEventRecording(immediate, postRecordDurationMs);
+                // Stop encoder recording
+                if (stoppingEncoder != null) {
+                    stoppingEncoder.stopEventRecording(immediate, postRecordDurationMs);
+                }
+            } finally {
+                finishCpuOverlayStop();
             }
 
             logger.info(String.format("Recording stopped. Total frames: %d", frameCount));
@@ -2096,6 +2106,7 @@ public class GpuMosaicRecorder {
      * Releases all resources.
      */
     public void release() {
+        cpuOverlayClosingEncoder = null;
         recording = false;
         CpuLane lane = cpuLane;
         cpuLane = null;
@@ -2290,7 +2301,8 @@ public class GpuMosaicRecorder {
         boolean rawLens = layout == 0 && (k1 != 0.0f || k2 != 0.0f);
         int overlayGeneration = cpuOverlayPublication.generation();
         boolean strip = rawLens && overlayEnabled;
-        boolean overlay = recording && overlayEnabled && overlayRecordingModeAllowed && overlayRenderer != null;
+        boolean overlay = canUseCpuOverlay(enc) && overlayEnabled
+                && overlayRecordingModeAllowed && overlayRenderer != null;
         if (strip) ensureCpuStripBlank();
         if (overlay) refreshCpuOverlay(strip, overlayGeneration);
         // Dashcam top band: the windshield frame when ready, else the 360 front
@@ -2447,7 +2459,7 @@ public class GpuMosaicRecorder {
         final android.graphics.Bitmap bitmap;
         synchronized (cpuOverlayPublication) {
             OverlayBitmapRenderer renderer = overlayRenderer;
-            if (!recording || gen != cpuOverlayPublication.generation() || renderer == null) return;
+            if (!canUseCpuOverlay(encoder) || gen != cpuOverlayPublication.generation() || renderer == null) return;
             bitmap = renderer.swapAndGetFront();
         }
         if (bitmap == null || bitmap.isRecycled()) return;
@@ -2493,7 +2505,7 @@ public class GpuMosaicRecorder {
     private void buildCpuOverlayTable(java.nio.ByteBuffer rgba, int bw, int bh, int rowBytes,
                                       int bandW, int bandH, int gen, boolean strip) {
         try {
-            if (!recording || gen != cpuOverlayPublication.generation()) return;
+            if (!canUseCpuOverlay(encoder) || gen != cpuOverlayPublication.generation()) return;
             int t = cpuOverlayPublication.freeSlot();
             java.nio.ByteBuffer table = cpuOverlayTables[t];
             if (table == null) return;
@@ -2523,7 +2535,7 @@ public class GpuMosaicRecorder {
             key[3] = rowBytes;
             cpuOverlayRgba = source;
             synchronized (cpuOverlayPublication) {
-                if (recording) cpuOverlayPublication.publish(t, gen, table, strip);
+                if (canUseCpuOverlay(encoder)) cpuOverlayPublication.publish(t, gen, table, strip);
             }
         } catch (Throwable e) {
             logCpuOverlayError("CPU overlay rebuild failed: " + e.getMessage());
@@ -2576,6 +2588,15 @@ public class GpuMosaicRecorder {
         }
     }
 
+    private boolean canUseCpuOverlay(HardwareEventRecorderGpu enc) {
+        return recording || (enc != null && enc == cpuOverlayClosingEncoder && enc.isWritingToFile());
+    }
+
+    private void finishCpuOverlayStop() {
+        cpuOverlayClosingEncoder = null;
+        invalidateCpuTelemetryOverlay();
+    }
+
     /** Retires telemetry from both stages without taking away a table already in use. */
     private void invalidateCpuTelemetryOverlay() {
         if (!cpuEngine) return;
@@ -2597,7 +2618,7 @@ public class GpuMosaicRecorder {
 
     /** Camera input consumes a table only from the generation captured with its frame. */
     private java.nio.ByteBuffer acquireCpuOverlayTable(CpuFrameJob job) {
-        java.nio.ByteBuffer table = job.overlay && recording
+        java.nio.ByteBuffer table = job.overlay && canUseCpuOverlay(encoder)
                 ? cpuOverlayPublication.acquire(job.overlayGeneration, job.strip) : null;
         if (table == null && job.strip) table = cpuStripBlankTable;
         return table;

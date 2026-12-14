@@ -3,6 +3,8 @@ package com.overdrive.app.surveillance;
 import org.junit.Test;
 
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.Assert.*;
 
@@ -51,6 +53,43 @@ public class CpuOverlayPublicationTest {
         state.release();
         state.publish(2, fresh, tables[2], false);
         assertSame(tables[2], state.acquire(fresh, false));
+    }
+
+    @Test
+    public void recorderKeepsTheTailOnlyUntilTheClosingEncoderDetaches() throws Exception {
+        String path = "src/main/java/com/overdrive/app/surveillance/GpuMosaicRecorder.java";
+        Path recorder = java.nio.file.Paths.get(path);
+        if (!Files.isRegularFile(recorder)) recorder = java.nio.file.Paths.get("app", path);
+        String source = new String(Files.readAllBytes(recorder), java.nio.charset.StandardCharsets.UTF_8).replaceAll("\\s+", " ");
+        assertTrue(source.contains("enc == cpuOverlayClosingEncoder && enc.isWritingToFile()"));
+        assertTrue(source.contains("stoppingEncoder.stopRecording(); } } finally { finishCpuOverlayStop(); }"));
+        assertTrue(source.contains("stoppingEncoder.stopEventRecording(immediate, postRecordDurationMs); "
+            + "} } finally { finishCpuOverlayStop(); }"));
+    }
+
+    @Test
+    public void closingGenerationCanUpdateWhileAnAlreadyAcquiredTableStaysPinned() {
+        CpuOverlayPublication state = new CpuOverlayPublication();
+        int closing = state.generation();
+        state.publish(0, closing, tables[0], true);
+        assertSame(tables[0], state.acquire(closing, true));
+        int tailSlot = state.freeSlot();
+        state.publish(tailSlot, closing, tables[tailSlot], true);
+        assertNotEquals(0, state.freeSlot());
+
+        state.invalidate();
+        int restarted = state.generation();
+        assertNotEquals(0, state.freeSlot());
+        state.publish(tailSlot, closing, tables[tailSlot], true);
+        state.release();
+        assertNull(state.acquire(closing, true));
+        assertNull(state.acquire(restarted, true));
+        state.release();
+
+        int fresh = state.freeSlot();
+        state.publish(fresh, restarted, tables[fresh], true);
+        assertSame(tables[fresh], state.acquire(restarted, true));
+        state.release();
     }
 
     @Test
