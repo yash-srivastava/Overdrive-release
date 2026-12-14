@@ -112,6 +112,14 @@ public final class BarContract {
      */
     public static final String EXTRA_TOP_SHOWS_STATUS = "com.overdrive.app.extra.TOP_SHOWS_STATUS";
     /**
+     * On {@link #ACTION_HOME_FRONT}: OverDrive's layouts on the driver's cluster follow the launcher's day or night (its
+     * "Cluster follows day / night", on unless the owner switches it off): true night, false day, by the launcher's
+     * Day / night setting (Glass Day's look stays light, its day or night still switches). Said in front and away, on
+     * every change. Left out while the setting is off, and by an older launcher: the cluster decides itself, as it does
+     * once the broadcast's binder dies.
+     */
+    public static final String EXTRA_CLUSTER_NIGHT = "com.overdrive.app.extra.CLUSTER_NIGHT";
+    /**
      * On {@link #ACTION_HOME_FRONT}: the launcher's look, {@link #THEME_LOOK_GLASS}, {@link #THEME_LOOK_GLASS_DAY} or
      * {@link #THEME_LOOK_CLEAR}, so the main app's floating glass widgets over other apps draw in the launcher's theme
      * (its day or night is {@link #EXTRA_HOME_NIGHT}: Glass Day says day at night too). Said in front and away, on every
