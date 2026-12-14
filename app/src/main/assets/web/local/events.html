@@ -2063,6 +2063,7 @@
                             <button class="select-action-btn" onclick="BYD.events.deselectAll()" data-i18n="events.deselect">Deselect</button>
                             <button class="select-action-btn" id="selectSafeKeepBtn" style="display:none;" disabled onclick="BYD.events.batchSafeKeep()" data-i18n="safekeep.queue_selected">Add to SafeKeep queue</button>
                             <button class="select-action-btn cancel" onclick="BYD.events.exitSelectMode()" data-i18n="common.cancel">Cancel</button>
+                            <button class="select-action-btn" onclick="window.DashcamExport &amp;&amp; DashcamExport.joinSelected(Array.from(BYD.events.selectedFiles))" data-i18n="events.dv_join_selected">Save as one video</button>
                             <button class="select-action-btn danger" onclick="BYD.events.batchDelete()" data-i18n="common.delete">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <polyline points="3 6 5 6 21 6"/>
@@ -2113,7 +2114,7 @@
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/safekeep-badges.js?v=10-wsvideo1"></script>
-    <script src="../shared/dashcam-export.js?v=5"></script>
+    <script src="../shared/dashcam-export.js?v=6"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
     <script src="../shared/events.js?v=revamp50-wsvideo2"></script>
     <script>
