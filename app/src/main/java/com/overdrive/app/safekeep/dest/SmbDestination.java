@@ -38,8 +38,15 @@ public final class SmbDestination implements Destination {
     private final int port;
     private final ConcurrentHashMap<Long, Conn> transfers = new ConcurrentHashMap<>();
 
+    private final JSONObject cleanupSecrets;
+
     public SmbDestination(String id, JSONObject params) {
+        this(id, params, null);
+    }
+
+    SmbDestination(String id, JSONObject params, JSONObject cleanupSecrets) {
         this.id = id;
+        this.cleanupSecrets = cleanupSecrets;
         host = params.optString("host", "").trim();
         port = params.optInt("port", 445);
         share = params.optString("share", "").trim();
@@ -88,14 +95,15 @@ public final class SmbDestination implements Destination {
     }
 
     private Conn open() throws DestError {
-        JSONObject secret = SafeKeepSecrets.get(id);
+        JSONObject secret = cleanupSecrets != null ? cleanupSecrets : SafeKeepSecrets.get(id);
         String user = secret.optString("username", "");
         if (user.isEmpty()) throw new DestError(DestError.Kind.AUTH_EXPIRED, "SMB username required");
         SMBClient client = null;
         String stage = "initialize client";
         try {
+            int timeout = cleanupSecrets == null ? 15 : 2;
             client = new SMBClient(SmbConfig.builder().withSigningRequired(true)
-                    .withTimeout(15, TimeUnit.SECONDS).withSoTimeout(15, TimeUnit.SECONDS).build());
+                    .withTimeout(timeout, TimeUnit.SECONDS).withSoTimeout(timeout, TimeUnit.SECONDS).build());
             stage = "connect/negotiate";
             Connection connection = client.connect(host, port);
             stage = "authenticate";
