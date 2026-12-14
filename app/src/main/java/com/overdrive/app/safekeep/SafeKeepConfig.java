@@ -85,6 +85,7 @@ public final class SafeKeepConfig {
         public final JSONObject rule;
         public final int backfillDays;
         public final boolean includeSentry;
+        public final boolean includeSentryThumbnails;
         public final boolean includeProximity;
         public final boolean includeReplay;
         public final boolean includeOemDashcam;
@@ -105,6 +106,7 @@ public final class SafeKeepConfig {
             backfillDays = Math.max(0, Math.min(365, j.optInt("backfillDays",
                     lane == Lane.EVIDENCE ? 7 : 0)));
             includeSentry = j.optBoolean("includeSentry", true);
+            includeSentryThumbnails = j.optBoolean("includeSentryThumbnails", true);
             includeProximity = j.optBoolean("includeProximity", true);
             includeReplay = j.optBoolean("includeReplay", true);
             includeOemDashcam = j.optBoolean("includeOemDashcam", true);
@@ -257,6 +259,12 @@ public final class SafeKeepConfig {
     public Route route(Lane lane, String destId) {
         for (Route r : routes) if (r.lane == lane && r.destIds.contains(destId)) return r;
         return null;
+    }
+
+    /** Sentry thumbnails follow the destination's Evidence rule, including manual uploads. */
+    boolean includesSentryThumbnails(String destId) {
+        Route r = route(Lane.EVIDENCE, destId);
+        return r == null || r.includeSentryThumbnails;
     }
 
     /** Folder-safe name: OneDrive/SMB/Windows reserved characters removed, no trailing dot/space. */

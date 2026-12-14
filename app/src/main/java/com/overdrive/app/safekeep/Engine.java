@@ -341,6 +341,14 @@ final class Engine {
         if (stopping || !ledger.isOpen()) return;
         SafeKeepConfig c = cfg;
         long now = System.currentTimeMillis();
+        // Also catches retried rows and transfers that stood down after a rules change.
+        boolean skipped = false;
+        for (SafeKeepConfig.Destination d : c.destinations) {
+            if (c.includesSentryThumbnails(d.id)) continue;
+            for (Ledger.Item it : ledger.sentryThumbnailSessions(d.id)) abandonSession(it);
+            if (ledger.skipSentryThumbnails(d.id) > 0) skipped = true;
+        }
+        if (skipped) rebuildPins();
         int pending = ledger.countWhere("state='" + Ledger.PENDING + "'");
         if (pending == 0 && running.isEmpty()) {
             reason = null;
@@ -547,6 +555,8 @@ final class Engine {
         if (stopping) return "stopping";
         long now = System.currentTimeMillis();
         SafeKeepConfig c = cfg;
+        if (Naming.isSentryThumbnail(Naming.Kind.parse(t.item.kind), t.item.logicalKey)
+                && !c.includesSentryThumbnails(t.item.destId)) return Ledger.SKIP_UNROUTED;
         UploadSignals.Snap s = signals.capture(2000);
         accrueParked(s, true);
         if (t.isPauseRequested() || pausedUntil > now) return "paused_by_user";
