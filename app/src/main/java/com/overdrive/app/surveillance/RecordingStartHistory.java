@@ -15,4 +15,9 @@ final class RecordingStartHistory {
     static boolean rejectsInitialVideo(boolean awaitingKeyframe, long laneFloorPtsUs, long ptsUs) {
         return awaitingKeyframe && laneFloorPtsUs != Long.MIN_VALUE && ptsUs <= laneFloorPtsUs;
     }
+
+    // A resync requested for the opening IDR is not evidence of queue pressure.
+    static boolean countsRecoveryDrop(boolean spliced, boolean awaitingKeyframe, boolean resyncPending) {
+        return !spliced && !awaitingKeyframe && resyncPending;
+    }
 }

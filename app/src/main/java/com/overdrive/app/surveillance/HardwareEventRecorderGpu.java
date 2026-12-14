@@ -7517,7 +7517,8 @@ public class HardwareEventRecorderGpu {
                                 // skip video until a keyframe is admitted.
                                 videoResyncPending = true;
                             }
-                        } else if (!spliceCaptured && videoResyncPending) {
+                        } else if (RecordingStartHistory.countsRecoveryDrop(
+                                spliceCaptured, awaitLiveMuxerKeyframe, videoResyncPending)) {
                             noteQueueDrop(TRACK_KIND_VIDEO);
                         }
                     }

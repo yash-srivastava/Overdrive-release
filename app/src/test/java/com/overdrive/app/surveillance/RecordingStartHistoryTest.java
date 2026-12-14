@@ -17,6 +17,19 @@ public class RecordingStartHistoryTest {
     private static final long WINDOW_US = 6_000_000L;
 
     @Test
+    public void rejectedOpeningKeyframeCanRequestResyncWithoutReportingStoragePressure() {
+        assertTrue(RecordingStartHistory.rejectsInitialVideo(true, PRIOR_KEY_US, PRIOR_KEY_US));
+        for (int mask = 0; mask < 8; mask++) {
+            boolean spliced = (mask & 1) != 0;
+            boolean opening = (mask & 2) != 0;
+            boolean recovering = (mask & 4) != 0;
+            // Only post-open recovery without a splice counts as a dropped packet.
+            assertEquals("state " + mask, mask == 4,
+                    RecordingStartHistory.countsRecoveryDrop(spliced, opening, recovering));
+        }
+    }
+
+    @Test
     public void disabledLaneCannotFlushThePriorClipsRetainedGop() throws Exception {
         H264ByteRingBuffer ring = new H264ByteRingBuffer(1024 * 1024, 6);
         MediaCodec.BufferInfo info = bufferInfo();
