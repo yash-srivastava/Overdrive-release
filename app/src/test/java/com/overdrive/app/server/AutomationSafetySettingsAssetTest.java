@@ -107,7 +107,7 @@ public class AutomationSafetySettingsAssetTest {
         assertTrue(english.contains(
                 "matching vehicle actions started through OverDrive's Automations, Action Groups, Key Mapping, Quick Controls, MQTT, Vehicle Controls, and saved seat positions"));
         assertTrue(english.contains(
-                "Advanced raw shell, CAN, and diagnostic actions are outside these guards"));
+                "Advanced actions (shell commands, raw vehicle commands and diagnostics) are outside these guards"));
         assertTrue(positionsApi.contains("target.put(\"positioningBlocked\""));
         assertTrue(positionsApi.contains("putGateState(cur)"));
         assertTrue(positionsApi.contains("BodyworkSeatProbe.applyFull(ctx, overrides)"));

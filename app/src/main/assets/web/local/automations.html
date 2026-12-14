@@ -162,7 +162,7 @@
                         <div class="setting-row" style="border-bottom:none; align-items:flex-start;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="automation.backup_name">Export / Import</div>
-                                <div class="setting-desc" data-i18n="automation.backup_desc">Save all your automations to a file, or restore them from a backup. Importing merges into your current automations (existing ones with the same id are replaced).</div>
+                                <div class="setting-desc" data-i18n="automation.backup_desc">Save all your automations to a file, or restore them from a backup. Importing adds to your current automations; any that already exist are replaced.</div>
                             </div>
                             <div class="setting-control" style="display:flex; gap:8px;">
                                 <button class="btn btn-secondary" onclick="AutomationSettings.exportAll()">
@@ -215,7 +215,7 @@
                     <div class="card-body">
                         <div class="info-box-warning" role="alert" style="margin:0 0 8px;">
                             <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                            <div class="info-note" data-i18n="automation.safety_warning">These guards apply to matching vehicle actions started through OverDrive's Automations, Action Groups, Key Mapping, Quick Controls, MQTT, Vehicle Controls, and saved seat positions. Turning one off lets OverDrive attempt that action while the car is moving or its state is unknown. Advanced raw shell, CAN, and diagnostic actions are outside these guards.</div>
+                            <div class="info-note" data-i18n="automation.safety_warning">These guards apply to matching vehicle actions started through OverDrive's Automations, Action Groups, Key Mapping, Quick Controls, MQTT, Vehicle Controls, and saved seat positions. Turning one off lets OverDrive attempt that action while the car is moving or its state is unknown. Advanced actions (shell commands, raw vehicle commands and diagnostics) are outside these guards.</div>
                         </div>
 
                         <div id="safetySettingsStatus" class="info-box-note" role="status" style="margin:0;">
