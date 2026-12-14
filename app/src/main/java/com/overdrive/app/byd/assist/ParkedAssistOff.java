@@ -10,8 +10,15 @@ import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.monitor.AccMonitor;
+import com.overdrive.app.power.AdbRecoveryLease;
+import com.overdrive.app.util.ScratchRoot;
 
 import org.json.JSONObject;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
 
 import static com.overdrive.app.byd.assist.DiLink5AssistOffPlan.GEAR_PARK;
 import static com.overdrive.app.byd.assist.DiLink5AssistOffPlan.READINESS_DEADLINE_MS;
@@ -24,7 +31,7 @@ import static com.overdrive.app.byd.assist.DiLink5AssistOffPlan.isKnownGear;
 public final class ParkedAssistOff {
     private static final DaemonLogger logger = DaemonLogger.getInstance("ParkedAssistOff");
     // Previously inert profile settings (including restored backups) cannot opt another car in.
-    static final String KEY = "assistOffSlwParked";
+    public static final String KEY = "assistOffSlwParked";
     private boolean evaluated;
     private volatile Thread worker;
 
@@ -58,25 +65,56 @@ public final class ParkedAssistOff {
 
     /** Repeated ON reports and startup reconciliation are the same ignition. */
     public synchronized void onPowerOn(Context context, BydDataCollector collector) {
-        if (context == null || evaluated) return;
+        if (context == null || evaluated || !collector.isAccOn() || !collector.isInitialized()) return;
         evaluated = true;
         try {
+            // Claim before reading preferences. Enabling a switch mid-drive must wait for the next ACC edge.
+            if (!claim(marker(context), AdbRecoveryLease.currentBootId())) return;
             if (!optedIn() || !supported()) return;
             boolean di5 = DiLink5Platform.isSelected();
             worker = new Thread(() -> run(context, collector, di5), "ParkedAssistOff");
             worker.setDaemon(true);
             worker.start();
-        } catch (RuntimeException failure) {
+        } catch (IOException | RuntimeException | LinkageError failure) {
             logger.warn("SLW startup skipped: " + failure);
         }
     }
 
-    /** Revoke any in-flight attempt before the next ignition. */
-    public synchronized void cancel() {
+    // A producer can restart within a drive. Only ACC OFF or a fresh boot re-arms a startup.
+    private static File marker(Context context) {
+        String name = ".parked-assist-cycle";
+        if (!DiLink5Platform.isSelected()) return new File(ScratchRoot.path(name));
+        File dir = context.getFilesDir();
+        if (dir == null) throw new IllegalStateException("App storage unavailable");
+        return new File(dir, name);
+    }
+
+    static boolean claim(File marker, String bootId) throws IOException {
+        try (RandomAccessFile file = new RandomAccessFile(marker, "rw");
+                FileLock lock = file.getChannel().tryLock()) {
+            if (lock == null || (file.length() > 0 && bootId.equals(file.readUTF()))) return false;
+            file.seek(0);
+            file.writeUTF(bootId);
+            file.setLength(file.getFilePointer());
+            return true;
+        }
+    }
+
+    public synchronized void stop() {
         Thread old = worker;
         worker = null;
-        evaluated = false;
         if (old != null) old.interrupt();
+    }
+
+    public synchronized void onAccOff(Context context) {
+        stop();
+        evaluated = false;
+        try {
+            File file = marker(context);
+            if (!file.delete() && file.exists()) logger.warn("Could not re-arm parked assistance");
+        } catch (RuntimeException failure) {
+            logger.warn("Parked assistance reset failed: " + failure);
+        }
     }
 
     private boolean current(BydDataCollector collector, boolean di5) {
@@ -99,9 +137,13 @@ public final class ParkedAssistOff {
     enum Decision { WAIT, STOP, SEND }
 
     static Decision decide(DiLink5AssistOffStationaryReader.Reading reading, Boolean slw) {
-        if (reading.speedKmh > 0 || (isKnownGear(reading.gearMode) && reading.gearMode != GEAR_PARK)
-                || Boolean.FALSE.equals(slw)) return Decision.STOP;
-        if (reading.gearMode != GEAR_PARK || reading.speedKmh != 0 || slw == null) return Decision.WAIT;
+        if (reading.speedKmh > 0 || (isKnownGear(reading.gearMode) && reading.gearMode != GEAR_PARK)) {
+            return Decision.STOP;
+        }
+        // The previous ignition's OFF can arrive before the restored power-on state.
+        if (reading.gearMode != GEAR_PARK || reading.speedKmh != 0 || !Boolean.TRUE.equals(slw)) {
+            return Decision.WAIT;
+        }
         return Decision.SEND;
     }
 
@@ -119,19 +161,22 @@ public final class ParkedAssistOff {
                     return;
                 }
                 Boolean slw = read(context, collector, di5);
+                if (Boolean.TRUE.equals(slw) && !optedIn()) return;
                 Decision decision = decide(motion(context, collector, di5), slw);
                 if (decision == Decision.STOP) return;
                 if (decision == Decision.WAIT) {
                     Thread.sleep(READINESS_POLL_MS);
                     continue;
                 }
-                if (!optedIn() || !current(collector, di5)
-                        || SystemClock.elapsedRealtime() >= deadline) return;
-                collector.setSpeedLimitWarning(false, false);
-                long until = SystemClock.elapsedRealtime() + VERIFY_WINDOW_MS;
+                if (!current(collector, di5) || SystemClock.elapsedRealtime() >= deadline) return;
+                if (!collector.setSpeedLimitWarning(false, false)) {
+                    logger.warn("SLW startup request rejected");
+                    return;
+                }
+                long until = Math.min(deadline, SystemClock.elapsedRealtime() + VERIFY_WINDOW_MS);
                 do {
                     Thread.sleep(VERIFY_POLL_MS);
-                    if (!current(collector, di5)) return;
+                    if (!current(collector, di5) || SystemClock.elapsedRealtime() >= until) break;
                     if (Boolean.FALSE.equals(read(context, collector, di5))) {
                         logger.info("SLW verified off");
                         return;

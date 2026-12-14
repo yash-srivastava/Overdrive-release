@@ -653,6 +653,7 @@ public class BydDataCollector {
                             : null;
                     // Boot with ACC already on produces no edge in setAccState: give the opt-in
                     // assist-off profile its once-per-cycle run here (idempotent per cycle).
+                    if (Boolean.FALSE.equals(accOn)) collector.parkedAssistOff.onAccOff(appContext);
                     if (Boolean.TRUE.equals(accOn) && collector.isDiLink5ProducerActive()) {
                         com.overdrive.app.byd.assist.DiLink5AssistOffApplier
                                 .onProducerStarted(appContext);
@@ -5882,7 +5883,7 @@ public class BydDataCollector {
     }
 
     public synchronized void stop() {
-        parkedAssistOff.cancel();
+        parkedAssistOff.stop();
         // Make shutdown a publication barrier for charging transitions, charging-rate callbacks,
         // and occupancy samples. A callback that already passed its optimistic outer check either
         // finishes before these locks are acquired or fails its final check after initialized=false.
@@ -6470,10 +6471,12 @@ public class BydDataCollector {
             }
         }
         // Only the SDK owner handles SLW, including startup with ACC already on.
-        if (!isOn) {
-            parkedAssistOff.cancel();
-        } else if (isDiLink5Vehicle() ? isDiLink5ProducerActive() : !isMainAppProcess()) {
-            parkedAssistOff.onPowerOn(context, this);
+        if (context != null && (isDiLink5Vehicle() ? isDiLink5ProducerProcess() : !isMainAppProcess())) {
+            if (!isOn) {
+                parkedAssistOff.onAccOff(context);
+            } else if (!isDiLink5Vehicle() || isDiLink5ProducerActive()) {
+                parkedAssistOff.onPowerOn(context, this);
+            }
         }
         if (isDiLink5ProducerActive()) {
             startFastDynamicsPoll();

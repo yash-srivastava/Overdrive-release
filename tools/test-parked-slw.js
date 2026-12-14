@@ -25,7 +25,7 @@ const input = elements.survAssistOffSlw;
 
 function profile(flags, controls) {
     Object.assign(ui.config, {
-        assistOffAvailable: false, assistOffDmsAvailable: false, assistOffSlwOnly: false
+        assistOffAvailable: false, assistOffDmsAvailable: false, assistOffSlwOnly: false, assistOffConfirmModel: false
     }, flags);
     ui.applyAssistOffUI();
     for (const control of ui._assistOffControls) {
@@ -37,7 +37,14 @@ function profile(flags, controls) {
 }
 
 async function test() {
+    ui.config.assistOff.slw = true;
     profile({}, []);
+    assert.equal(input.checked, true);
+    assert.match(elements.survAssistOffUnavailableHint.textContent, /No compatible/);
+    ui.config.assistOff.slw = false;
+    profile({ assistOffSlwOnly: true, assistOffConfirmModel: true }, ['slw']);
+    assert.equal(elements.survAssistOffUnavailableHint.style.display, 'block');
+    assert.match(elements.survAssistOffUnavailableHint.textContent, /confirm.*Settings/);
     profile({ assistOffAvailable: true }, ['cpd', 'lda', 'elka', 'dms', 'slw', 'whileDriving']);
     profile({ assistOffDmsAvailable: true }, ['dms', 'slw']);
     profile({ assistOffSlwOnly: true }, ['slw']);
@@ -62,7 +69,20 @@ async function test() {
     await toggle(true);
     assert.equal(ui.savedConfig.assistOff.slw, true);
     await toggle(false);
-    assert.deepEqual(writes, [true, false].map(slw => ['/api/surveillance/config', { assistOff: { slw } }]));
+    assert.deepEqual(writes, [true, false].map(slw => ['/api/surveillance/config', { assistOffScope: 'parked', assistOff: { slw } }]));
+    const countBefore = writes.length;
+    window.BYD.utils.confirmDialog = () => {
+        ui.config.assistOffAvailable = true;
+        return true;
+    };
+    await toggle(true);
+    assert.equal(writes.length, countBefore);
+    window.BYD.utils.confirmDialog = () => true;
+    profile({ assistOffDmsAvailable: true }, ['dms', 'slw']);
+    await toggle(true);
+    assert.equal(writes.at(-1)[1].assistOffScope, 'd50f');
+    await toggle(false);
+    profile({ assistOffSlwOnly: true }, ['slw']);
     ui._writeJson = async () => { throw new Error('Save failed'); };
     await toggle(true);
     assert.equal(input.checked, false);

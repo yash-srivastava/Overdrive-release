@@ -5,7 +5,11 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffStationaryReader.Reading;
 import com.overdrive.app.monitor.GearMonitor;
 
 import org.json.JSONObject;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
 
 import static com.overdrive.app.byd.assist.ParkedAssistOff.Decision.SEND;
 import static com.overdrive.app.byd.assist.ParkedAssistOff.Decision.STOP;
@@ -14,11 +18,24 @@ import static com.overdrive.app.byd.assist.ParkedAssistOff.decide;
 import static org.junit.Assert.*;
 
 public class ParkedAssistOffTest {
+    @Rule public final TemporaryFolder folder = new TemporaryFolder();
+
+    @Test
+    public void aRestartDoesNotRearmTheSameIgnition() throws Exception {
+        File marker = new File(folder.getRoot(), "cycle");
+        assertTrue(ParkedAssistOff.claim(marker, "boot1"));
+        assertFalse(ParkedAssistOff.claim(marker, "boot1"));
+        assertTrue(ParkedAssistOff.claim(marker, "boot2"));
+        assertFalse(ParkedAssistOff.claim(marker, "boot2"));
+        assertTrue(marker.delete());
+        assertTrue(ParkedAssistOff.claim(marker, "boot2"));
+    }
+
     private static final Reading PARKED = new Reading(0, GearMonitor.GEAR_P);
 
     @Test
     public void otherCarsNeedTheirOwnOptInEvenWithRestoredProfileSettings() throws Exception {
-        for (String id : new String[]{"sealudmi", "seal", "atto3", "dolphin", ""}) {
+        for (String id : new String[]{"seal-u-dmi", "seal", "atto3", "dolphin", ""}) {
             JSONObject car = new JSONObject().put("modelId", id).put("modelSource", "user")
                     .put("assistOffSlw", true).put("assistOffWhileDriving", true);
             for (boolean di5 : new boolean[]{false, true}) {
@@ -52,7 +69,8 @@ public class ParkedAssistOffTest {
     @Test
     public void onlyAnActiveWarningInParkAtZeroCanBeChanged() {
         assertEquals(SEND, decide(PARKED, true));
-        assertEquals(STOP, decide(PARKED, false));
+        assertEquals(WAIT, decide(PARKED, false));
+        assertEquals(SEND, decide(PARKED, true));
         assertEquals(WAIT, decide(PARKED, null));
         for (double speed : new double[]{Double.NaN, -1, Double.NEGATIVE_INFINITY}) {
             assertEquals(WAIT, decide(new Reading(speed, GearMonitor.GEAR_P), true));
