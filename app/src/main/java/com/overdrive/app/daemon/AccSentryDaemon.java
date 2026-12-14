@@ -5339,6 +5339,7 @@ public class AccSentryDaemon {
             final boolean cellularKeepAliveArmed = cellularKeepAliveEnabled
                     && isMobileDataOnAtSentryEntry(transitionGeneration);
             String cellularGate = "";
+            alwaysOnReadOneAtMs = 0L;
             MobileDataKeepAliveGate dataAtStart =
                     cellularKeepAliveArmed ? readKeepAliveDataState(transitionGeneration) : null;
             if (dataAtStart != null) {
@@ -6806,6 +6807,8 @@ public class AccSentryDaemon {
 
     // One "not on" log line, re-armed only when both reads say on at a blind tick.
     private static boolean keepAliveDataOffLogged;
+    // When always-on last read exactly 1 (elapsed ms), reused for a minute; 0 = read it next time.
+    private static volatile long alwaysOnReadOneAtMs;
     // The telephony read goes to the phone process: bounded, so a stuck phone can't stall the loop.
     private static final BoundedLatestCallLane boundedDataStateLane =
             new BoundedLatestCallLane("KeepAliveDataState");
@@ -6834,6 +6837,10 @@ public class AccSentryDaemon {
             // The shell runs anyway and rewrites always-on: no need to read it.
             return new MobileDataKeepAliveGate(telephony, "not read");
         }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (MobileDataKeepAliveGate.reuseAlwaysOn(alwaysOnReadOneAtMs, now)) {
+            return new MobileDataKeepAliveGate(telephony, "1");
+        }
         // cmd directly: the settings script would add one more sh.
         ShellResult alwaysOn = execShellResult(
                 "cmd settings get global mobile_data_always_on",
@@ -6842,8 +6849,10 @@ public class AccSentryDaemon {
         if (alwaysOn.canceled) {
             return null;
         }
-        return new MobileDataKeepAliveGate(telephony,
+        MobileDataKeepAliveGate state = new MobileDataKeepAliveGate(telephony,
                 alwaysOn.success ? alwaysOn.output.trim() : MobileDataKeepAliveGate.UNREADABLE);
+        alwaysOnReadOneAtMs = state.isAllOn() ? now : 0L;
+        return state;
     }
 
     /**
@@ -6888,6 +6897,7 @@ public class AccSentryDaemon {
                     CMD_DATA_ENABLE() + "; " + CMD_DATA_ALWAYS_ON(),
                     DEFAULT_SHELL_TIMEOUT_MS,
                     () -> isKeepAliveCommitCurrent(transitionGeneration));
+            alwaysOnReadOneAtMs = 0L;
             if (!result.success && !result.canceled) {
                 log("Mobile-data keepalive command failed: " + result.describeFailure());
             }

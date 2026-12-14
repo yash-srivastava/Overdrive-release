@@ -33,6 +33,16 @@ public class MobileDataKeepAliveGateTest {
     }
 
     @Test
+    public void onlyARecentReadOfOneIsReusedForAMinute() {
+        assertFalse(MobileDataKeepAliveGate.reuseAlwaysOn(0L, 5_000L));
+        assertTrue(MobileDataKeepAliveGate.reuseAlwaysOn(1_000L, 1_000L));
+        assertTrue(MobileDataKeepAliveGate.reuseAlwaysOn(1_000L, 60_999L));
+        assertFalse(MobileDataKeepAliveGate.reuseAlwaysOn(1_000L, 61_000L));
+        // A clock that went backwards reads again.
+        assertFalse(MobileDataKeepAliveGate.reuseAlwaysOn(10_000L, 9_999L));
+    }
+
+    @Test
     public void enableCommandsStayBehindSuppressionGenerationAndFailOpenReads() throws Exception {
         String daemon = read("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
         int start = daemon.indexOf(
@@ -71,16 +81,25 @@ public class MobileDataKeepAliveGateTest {
         int skip = reader.indexOf("if (enabled != null && enabled.value != null) telephony = "
                 + "enabled.value ? \"1\" : \"0\";\n        } catch (Throwable ignored) {\n"
                 + "        }\n        if (!\"1\".equals(telephony)) {\n");
+        // A read of exactly 1 is reused for a minute; any other result is not kept.
+        int reuse = reader.indexOf("if (MobileDataKeepAliveGate.reuseAlwaysOn(alwaysOnReadOneAtMs, now)) {\n"
+                + "            return new MobileDataKeepAliveGate(telephony, \"1\");\n        }\n");
         int alwaysOn = reader.indexOf("ShellResult alwaysOn = execShellResult(\n"
                 + "                \"cmd settings get global mobile_data_always_on\",\n"
                 + "                DEFAULT_SHELL_TIMEOUT_MS,\n"
                 + "                () -> isKeepAliveCommitCurrent(transitionGeneration));\n"
                 + "        if (alwaysOn.canceled) {\n            return null;\n        }\n"
-                + "        return new MobileDataKeepAliveGate(telephony,\n                alwaysOn"
-                + ".success ? alwaysOn.output.trim() : MobileDataKeepAliveGate.UNREADABLE);");
-        assertTrue(skip > 0 && alwaysOn > skip && reader.contains(
+                + "        MobileDataKeepAliveGate state = new MobileDataKeepAliveGate(telephony,\n"
+                + "                alwaysOn.success ? alwaysOn.output.trim() : MobileDataKeepAliveGate.UNREADABLE);\n"
+                + "        alwaysOnReadOneAtMs = state.isAllOn() ? now : 0L;\n        return state;");
+        assertTrue(skip > 0 && reuse > skip && alwaysOn > reuse && reader.contains(
                 "return new MobileDataKeepAliveGate(telephony, \"not read\");\n        }\n"));
-        assertEquals(3, reader.split("return", -1).length - 1);
+        assertEquals(4, reader.split("return", -1).length - 1);
+        // Forgotten at each session start and after every enable command the daemon runs.
+        assertEquals(3, daemon.split("alwaysOnReadOneAtMs = ", -1).length - 1);
+        assertTrue(daemon.indexOf("alwaysOnReadOneAtMs = 0L;\n            MobileDataKeepAliveGate dataAtStart =") > 0);
+        assertTrue(body.indexOf("() -> isKeepAliveCommitCurrent(transitionGeneration));\n"
+                + "            alwaysOnReadOneAtMs = 0L;\n") > gate);
         assertEquals(2, reader.split("telephony = ", -1).length - 1);
         for (String banned : new String[] {"IContentProvider", "Class.forName", "dumpsys"}) {
             assertFalse(banned, reader.contains(banned) || body.contains(banned));
