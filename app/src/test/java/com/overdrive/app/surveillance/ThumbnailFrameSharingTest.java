@@ -149,6 +149,37 @@ public class ThumbnailFrameSharingTest {
         assertNull(spare(buffer));
     }
 
+    @Test
+    public void heroScratchSurvivesOrdinaryClearsAndIsReleasedOnlyAtDisarm() throws Exception {
+        ThumbnailBuffer buffer = new ThumbnailBuffer();
+        Field scratch = ThumbnailBuffer.class.getDeclaredField("argbScratch");
+        scratch.setAccessible(true);
+        Field retainScratch = ThumbnailBuffer.class.getDeclaredField("retainHeroScratch");
+        retainScratch.setAccessible(true);
+        int[] first = new int[640 * 480];
+        scratch.set(buffer, first);
+
+        buffer.drainSnapshotForAsync();
+        assertSame(first, scratch.get(buffer));
+        buffer.clear();
+        assertSame(first, scratch.get(buffer));
+        assertTrue(retainScratch.getBoolean(buffer));
+
+        buffer.resetForDisarm();
+        assertNull(scratch.get(buffer));
+        assertFalse(retainScratch.getBoolean(buffer));
+        buffer.clear();
+        assertFalse(retainScratch.getBoolean(buffer));
+
+        buffer.resetForArm();
+        assertNull(scratch.get(buffer));
+        assertTrue(retainScratch.getBoolean(buffer));
+        int[] next = new int[320 * 240];
+        scratch.set(buffer, next);
+        buffer.clear();
+        assertSame(next, scratch.get(buffer));
+    }
+
     private static void observe(ThumbnailBuffer b, List<Actor> actors, byte[] rgb, int w, int h) {
         b.observe(actors, rgb, w, h, 0, null, 1f, 0f, 1f, 0f);
     }

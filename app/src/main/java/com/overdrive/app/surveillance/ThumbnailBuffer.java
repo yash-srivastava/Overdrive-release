@@ -236,6 +236,7 @@ public final class ThumbnailBuffer {
     // 6-16 MB per recording-stop and triggering GC pauses on the main thread.
     // Held by class because flushToDisk is single-threaded (synchronized).
     private int[] argbScratch = null;
+    private boolean retainHeroScratch = true;
 
     /**
      * Score tuple for ranking observations. Higher wins.
@@ -991,6 +992,17 @@ public final class ThumbnailBuffer {
         lastStaticActorIds.clear();
     }
 
+    synchronized void resetForArm() {
+        clear();
+        retainHeroScratch = true;
+    }
+
+    synchronized void resetForDisarm() {
+        clear();
+        retainHeroScratch = false;
+        argbScratch = null;
+    }
+
     // ---------- writer ------------------------------------------------------
 
     /**
@@ -1000,7 +1012,9 @@ public final class ThumbnailBuffer {
      * {@link #writeJpegWithScratch} there.
      */
     private void writeJpeg(Slot s, File outFile) throws Exception {
-        argbScratch = writeJpegImpl(s, outFile, argbScratch);
+        int[] scratch = writeJpegImpl(s, outFile, argbScratch);
+        // A queued rotation can finish after disarm. Keep the hero, drop its scratch.
+        if (retainHeroScratch) argbScratch = scratch;
     }
 
     /**

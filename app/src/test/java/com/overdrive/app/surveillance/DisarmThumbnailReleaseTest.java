@@ -28,7 +28,7 @@ public class DisarmThumbnailReleaseTest {
         assertTrue(start >= 0 && end > start);
         String disable = src.substring(start, end);
         int stop = disable.indexOf("stopRecording();");
-        int clear = disable.indexOf("if (thumbs != null) thumbs.clear();");
+        int clear = disable.indexOf("if (thumbs != null) thumbs.resetForDisarm();");
         assertTrue("disarm must stop the recording first", stop >= 0);
         assertTrue("disarm must clear the thumbnail buffer after the stop", clear > stop);
     }

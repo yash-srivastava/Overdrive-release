@@ -12988,7 +12988,7 @@ public class SurveillanceEngineGpu {
         // which is the unsafe direction (a real mover demoted below scenery).
         // disable() only clears via stopRecording(), which runs only when an event
         // was in progress, so an arm/disarm cycle with no event left it populated.
-        if (thumbnailBuffer != null) thumbnailBuffer.clear();
+        if (thumbnailBuffer != null) thumbnailBuffer.resetForArm();
         
         // Reset detection baseline for clean session
         detectionBaseline.reset();
@@ -13264,7 +13264,7 @@ public class SurveillanceEngineGpu {
         // and clears an event's own): up to 32 crops of 230 KB-0.9 MB that otherwise stay in
         // the heap for the whole drive. The next enable() clears them anyway.
         ThumbnailBuffer thumbs = thumbnailBuffer;
-        if (thumbs != null) thumbs.clear();
+        if (thumbs != null) thumbs.resetForDisarm();
 
         // MOG2 teardown (audit R3b Ext-14): release the ~18.7MB native
         // background model across disarm. MOG2 now borrows the V2 frame
