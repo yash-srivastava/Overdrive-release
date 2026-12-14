@@ -274,6 +274,15 @@
 -dontwarn org.apache.logging.log4j.**
 -dontwarn org.slf4j.**
 
+# ==================== SMBJ (SafeKeep SMB) ====================
+# Kerberos (JGSS) and the event bus's EL filters are never used on Android.
+-dontwarn org.ietf.jgss.**
+-dontwarn javax.el.**
+# The event bus finds these private handlers by reflection.
+-keepclassmembers class com.hierynomus.** {
+    @net.engio.mbassy.listener.Handler <methods>;
+}
+
 # ==================== RTMP client ====================
 -keep class com.pedro.** { *; }
 -dontwarn com.pedro.**

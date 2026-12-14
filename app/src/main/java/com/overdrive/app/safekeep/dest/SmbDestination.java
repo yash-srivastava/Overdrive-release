@@ -281,7 +281,9 @@ public final class SmbDestination implements Destination {
 
     @Override public void delete(String remoteRef) throws DestError {
         try (Conn c = open()) {
-            c.disk.rm(path(remoteRef));
+            // Already gone (removed on the share) counts as deleted, or retention would stall on it.
+            String target = path(remoteRef);
+            if (c.disk.fileExists(target)) c.disk.rm(target);
         } catch (Exception e) {
             throw map(e);
         }
