@@ -1282,8 +1282,9 @@ object UnifiedConfigManager {
                 }
             )
         }
-        // The Sealion 7 and D50F use their existing startup profiles. Other cars
-        // require a separate parked-only SLW opt-in, including after a restore.
+        // Do not activate saved dedicated-profile choices on a different platform.
+        if (!vehicle.has("assistOffLdaParked")) vehicle.put("assistOffLdaParked", false)
+        if (!vehicle.has("assistOffCpdParked")) vehicle.put("assistOffCpdParked", false)
         if (!vehicle.has("assistOffSlwParked")) vehicle.put("assistOffSlwParked", false)
         if (!vehicle.has("assistOffCpd")) vehicle.put("assistOffCpd", false)
         if (!vehicle.has("assistOffLda")) vehicle.put("assistOffLda", false)

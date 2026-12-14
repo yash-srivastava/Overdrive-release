@@ -6469,7 +6469,7 @@ public class BydDataCollector {
                 com.overdrive.app.byd.assist.D50fDmsOffApplier.onProducerStarted(context);
             }
         }
-        // Only the SDK owner handles SLW, including startup with ACC already on.
+        // Only the SDK owner handles parked startup requests, including a cold start with ACC on.
         if (!isOn) {
             parkedAssistOff.cancel();
         } else if (isDiLink5Vehicle() ? isDiLink5ProducerActive() : !isMainAppProcess()) {
@@ -11123,11 +11123,7 @@ public class BydDataCollector {
             b.seatClimateAtMs(seatClimateFresh ? System.currentTimeMillis() : 0L);
             int wheelHeat = getSteeringWheelHeatingState();
             if (wheelHeat != BydVehicleData.UNAVAILABLE) b.steeringWheelHeat(wheelHeat);
-            int childPresenceDetection = diLink5
-                    ? readDiLink5ChildPresenceDetection()
-                    : BydDeviceHelper.callGetSingle(
-                            settingDevice,
-                            BydFeatureIds.SETTING_CPD_SWITCH_STATUS);
+            int childPresenceDetection = readChildPresenceDetectionNow();
             // Domain 1=on, 2=off, 3=delay — the SAME range the event handler for this id enforces.
             // A bare `>= 0` also admitted 0 (unpopulated) and 65535 (the not-available rail), and
             // the API then reports "detection disabled" for a car that never answered.
@@ -23486,6 +23482,11 @@ public class BydDataCollector {
     static boolean seatMemoryWriteSucceeded(Object result, boolean confirmed, int callbackCode) {
         if (confirmed) return isDiLink5SeatMemorySuccess(callbackCode);
         return result instanceof Number && ((Number) result).intValue() == 0;
+    }
+
+    public int readChildPresenceDetectionNow() {
+        return isDiLink5Vehicle() ? readDiLink5ChildPresenceDetection()
+                : BydDeviceHelper.callGetSingle(settingDevice, BydFeatureIds.SETTING_CPD_SWITCH_STATUS);
     }
 
     private int readDiLink5ChildPresenceDetection() {

@@ -122,9 +122,10 @@ BYD.surveillance = {
         // Startup switches save immediately. The server selects the available rows.
         assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false, whileDriving: false },
         assistOffAvailable: false,
-        // D50F head units: only the DMS and SLW rows apply (server flag).
+        // Some cars have dedicated DMS and SLW support alongside parked-only controls.
         assistOffDmsAvailable: false,
         assistOffSlwOnly: false,
+        assistOffParked: {},
         // Low-power-while-parked master toggle (mirrors camera.surveillanceIdleThrottle
         // + oemDashcam.idleThrottleWhenParked, which are driven together). Default
         // false = today's behaviour (full idle frame rate). Hydrated from
@@ -962,9 +963,9 @@ BYD.surveillance = {
         ["bluetoothKeepAlive", false, "survBluetoothKeepAlive", null],
         ["di5CloudKeepAlive", false, "survDi5CloudKeepAliveRow", "di5Cloud"],
         ["di5ParkedKeepAlive", false, "survDi5ParkedKeepAliveRow", "parked"],
-        ["assistOff.cpd", false, "survAssistOffCpdRow", "assist"],
-        ["assistOff.lda", false, "survAssistOffLdaRow", "assist"],
-        ["assistOff.elka", false, "survAssistOffElkaRow", "assist"],
+        ["assistOff.cpd", false, "survAssistOffCpdRow", "assistCpd"],
+        ["assistOff.lda", false, "survAssistOffLdaRow", "assistLda"],
+        ["assistOff.elka", false, "survAssistOffElkaRow", "assistElka"],
         ["assistOff.dms", false, "survAssistOffDmsRow", "assistDms"],
         ["assistOff.slw", false, "survAssistOffSlwRow", "assistSlw"],
         ["assistOff.whileDriving", false, "survAssistOffWhileDrivingRow", "assistDriving"],
@@ -1120,9 +1121,11 @@ BYD.surveillance = {
         const rules = {
             parked: parked,
             di5Cloud: parked && live.di5CloudKeepAliveSupported === true,
-            assist: assist,
+            assistCpd: assist || this._parkedAssist('cpd'),
+            assistLda: assist || this._parkedAssist('lda'),
+            assistElka: assist || this._parkedAssist('elka'),
             assistDms: assist || live.assistOffDmsAvailable === true,
-            assistSlw: assist || live.assistOffDmsAvailable === true || live.assistOffSlwOnly === true,
+            assistSlw: assist || live.assistOffDmsAvailable === true || this._parkedAssist('slw'),
             assistDriving: assist && ['cpd', 'lda', 'elka', 'dms', 'slw'].some(c => (cfg.assistOff || {})[c] === true),
             smart: smart,
             night: smart && cfg.discardEmptyBrightMotionEvents === true,
@@ -2628,6 +2631,11 @@ BYD.surveillance = {
      */
     _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw', 'whileDriving'],
 
+    _parkedAssist(control) {
+        return !this.config.assistOffAvailable && ((this.config.assistOffParked || {})[control] === true
+            || (control === 'slw' && this.config.assistOffSlwOnly === true));
+    },
+
     _assistOffInputId(control) {
         return 'survAssistOff' + control.charAt(0).toUpperCase() + control.slice(1);
     },
@@ -2689,11 +2697,10 @@ BYD.surveillance = {
             + 'would otherwise keep or restore that feature on each power cycle. The write is '
             + 'read back to confirm where the car offers a readback. Enable it only if you '
             + 'understand what this feature does on your car.'));
-        if (control === 'slw' && this.config.assistOffSlwOnly === true) {
-            body = controlName + '. ' + t('surveillance.assist_off_slw_parked_desc',
-                'Only while in Park at 0 km/h. Check the warning setting on the car.');
-        }
-        if (control === 'cpd') {
+        if (this._parkedAssist(control)) {
+            body = controlName + '. ' + t('surveillance.assist_off_' + control + '_parked_desc',
+                'Only while in Park at 0 km/h. Check this setting on the car.');
+        } else if (control === 'cpd') {
             body += ' ' + t('surveillance.assist_off_cpd_desc',
                 'For cars with no cabin-camera CPD switch, such as the Sealion 7 model.');
         }
@@ -2774,37 +2781,34 @@ BYD.surveillance = {
     // Keep the controls disabled until the server supplies a matching startup profile.
     applyAssistOffUI() {
         const available = this.config.assistOffAvailable === true;
-        const dmsOnly = !available && this.config.assistOffDmsAvailable === true;
-        const slwOnly = !available && !dmsOnly && this.config.assistOffSlwOnly === true;
-        const self = this;
-        this._assistOffControls.forEach(function (control) {
-            const toggle = document.getElementById(self._assistOffInputId(control));
+        const d50f = !available && this.config.assistOffDmsAvailable === true;
+        const parked = this._assistOffControls.filter(c => this._parkedAssist(c));
+        const partial = d50f || parked.length > 0;
+        this._assistOffControls.forEach(control => {
+            const toggle = document.getElementById(this._assistOffInputId(control));
             if (!toggle) return;
-            const on = available || (dmsOnly && control === 'dms')
-                || ((dmsOnly || slwOnly) && control === 'slw');
-            toggle.checked = self._assistOffEnabled(control);
+            const on = available || parked.includes(control)
+                || (d50f && (control === 'dms' || control === 'slw'));
+            toggle.checked = on && this._assistOffEnabled(control);
             toggle.disabled = !on;
             const row = toggle.closest ? toggle.closest('.setting-row') : null;
             if (row) {
                 row.style.opacity = on ? '' : '0.6';
-                row.style.display = (dmsOnly || slwOnly) && !on ? 'none' : '';
+                row.style.display = partial && !on ? 'none' : '';
+                if (control !== 'whileDriving') {
+                    const suffix = parked.includes(control) ? '_parked_desc'
+                        : d50f && control === 'dms' ? '_desc_d50f' : '_desc';
+                    this._setAssistOffText(row.querySelector('.setting-desc'),
+                        'surveillance.assist_off_' + control + suffix);
+                }
             }
         });
         const section = document.getElementById('survAssistOffSection');
-        if (section) section.style.display = slwOnly ? 'none' : '';
-        this._setAssistOffText(section, dmsOnly
-            ? 'surveillance.assist_off_section_d50f' : 'surveillance.assist_off_section');
-        const slwRow = document.getElementById('survAssistOffSlwRow');
-        if (slwRow) this._setAssistOffText(slwRow.querySelector('.setting-desc'), slwOnly
-            ? 'surveillance.assist_off_slw_parked_desc' : 'surveillance.assist_off_slw_desc');
-        const dmsRow = document.getElementById('survAssistOffDmsRow');
-        const dmsDesc = dmsRow ? dmsRow.querySelector('.setting-desc') : null;
-        if (dmsDesc) {
-            this._setAssistOffText(dmsDesc, dmsOnly
-                ? 'surveillance.assist_off_dms_desc_d50f' : 'surveillance.assist_off_dms_desc');
-        }
+        if (section) section.style.display = !d50f && parked.length === 1 ? 'none' : '';
+        this._setAssistOffText(section, parked.length ? 'surveillance.assist_off_section_parked'
+            : d50f ? 'surveillance.assist_off_section_d50f' : 'surveillance.assist_off_section');
         const hint = document.getElementById('survAssistOffUnavailableHint');
-        if (hint) hint.style.display = available || dmsOnly || slwOnly ? 'none' : 'block';
+        if (hint) hint.style.display = available || partial ? 'none' : 'block';
     },
 
     _setAssistOffText(target, key) {

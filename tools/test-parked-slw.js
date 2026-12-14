@@ -25,7 +25,7 @@ const input = elements.survAssistOffSlw;
 
 function profile(flags, controls) {
     Object.assign(ui.config, {
-        assistOffAvailable: false, assistOffDmsAvailable: false, assistOffSlwOnly: false
+        assistOffAvailable: false, assistOffDmsAvailable: false, assistOffSlwOnly: false, assistOffParked: {}
     }, flags);
     ui.applyAssistOffUI();
     for (const control of ui._assistOffControls) {
@@ -40,6 +40,8 @@ async function test() {
     profile({}, []);
     profile({ assistOffAvailable: true }, ['cpd', 'lda', 'elka', 'dms', 'slw', 'whileDriving']);
     profile({ assistOffDmsAvailable: true }, ['dms', 'slw']);
+    profile({ assistOffParked: { cpd: true } }, ['cpd']);
+    profile({ assistOffDmsAvailable: true, assistOffParked: { lda: true } }, ['dms', 'slw', 'lda']);
     profile({ assistOffSlwOnly: true }, ['slw']);
     assert.equal(elements.survAssistOffSection.style.display, 'none');
     assert.equal(elements.survAssistOffUnavailableHint.style.display, 'none');
@@ -63,6 +65,31 @@ async function test() {
     assert.equal(ui.savedConfig.assistOff.slw, true);
     await toggle(false);
     assert.deepEqual(writes, [true, false].map(slw => ['/api/surveillance/config', { assistOff: { slw } }]));
+    const parked = { slw: true, lda: true, cpd: true };
+    profile({ assistOffParked: parked }, Object.keys(parked));
+    assert.equal(elements.survAssistOffSection.style.display, '');
+    for (const control of ['lda', 'cpd']) {
+        const el = elements[ui._assistOffInputId(control)];
+        let consent;
+        window.BYD.utils.confirmDialog = opts => { consent = opts; return false; };
+        el.checked = true;
+        ui.toggleAssistOff(control);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.ok(consent.danger);
+        assert.match(consent.body, /P at 0 km\/h/);
+        assert.doesNotMatch(consent.body, /Sealion|while driving/);
+        if (control === 'cpd') assert.match(consent.body, /child left in the car/);
+        assert.equal(el.checked, false);
+        const count = writes.length;
+        window.BYD.utils.confirmDialog = () => true;
+        el.checked = true;
+        ui.toggleAssistOff(control);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(writes.slice(count), [['/api/surveillance/config', { assistOff: { [control]: true } }]]);
+    }
+    profile({ assistOffAvailable: true }, [...Object.keys(parked), 'elka', 'dms', 'whileDriving']);
+    assert.match(elements.survAssistOffCpdRow.querySelector().textContent, /Sealion/);
+    profile({ assistOffParked: parked }, Object.keys(parked));
     ui._writeJson = async () => { throw new Error('Save failed'); };
     await toggle(true);
     assert.equal(input.checked, false);

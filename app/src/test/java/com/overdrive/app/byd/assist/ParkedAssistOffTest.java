@@ -1,75 +1,99 @@
 package com.overdrive.app.byd.assist;
 
 import com.overdrive.app.byd.BydVehicleData;
+import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
 import com.overdrive.app.byd.assist.DiLink5AssistOffStationaryReader.Reading;
 import com.overdrive.app.monitor.GearMonitor;
 
 import org.json.JSONObject;
 import org.junit.Test;
 
-import static com.overdrive.app.byd.assist.ParkedAssistOff.Decision.SEND;
-import static com.overdrive.app.byd.assist.ParkedAssistOff.Decision.STOP;
-import static com.overdrive.app.byd.assist.ParkedAssistOff.Decision.WAIT;
-import static com.overdrive.app.byd.assist.ParkedAssistOff.decide;
+import java.util.EnumSet;
+
+import static com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control.*;
+import static com.overdrive.app.byd.assist.ParkedAssistOff.Decision.*;
+import static com.overdrive.app.byd.assist.ParkedAssistOff.State.*;
+import static com.overdrive.app.byd.assist.ParkedAssistOff.*;
 import static org.junit.Assert.*;
 
 public class ParkedAssistOffTest {
-    private static final Reading PARKED = new Reading(0, GearMonitor.GEAR_P);
+    private static final EnumSet<Control> SDK = EnumSet.of(SLW, LDA, CPD);
 
     @Test
-    public void otherCarsNeedTheirOwnOptInEvenWithRestoredProfileSettings() throws Exception {
-        for (String id : new String[]{"sealudmi", "seal", "atto3", "dolphin", ""}) {
-            JSONObject car = new JSONObject().put("modelId", id).put("modelSource", "user")
-                    .put("assistOffSlw", true).put("assistOffWhileDriving", true);
-            for (boolean di5 : new boolean[]{false, true}) {
-                String key = ParkedAssistOff.preferenceKey(car, di5, false);
-                assertEquals(ParkedAssistOff.KEY, key);
-                assertFalse(ParkedAssistOff.optedIn(car, di5, false));
-                car.put(key, true);
-                assertTrue(ParkedAssistOff.optedIn(car, di5, false));
-                car.put(key, false);
-                assertFalse(ParkedAssistOff.optedIn(car, di5, false));
-            }
+    public void onlyExportedSwitchesAreOfferedRegardlessOfCarName() throws Exception {
+        for (String id : new String[]{"sealudmi", "seal", "atto3", "dolphin", "sealion7", ""}) {
+            JSONObject car = new JSONObject().put("modelId", id).put("modelSource", "user");
+            assertEquals(SDK, supported(car, false, false, EnumSet.allOf(Control.class)));
+            assertEquals(EnumSet.of(LDA), supported(car, false, false, EnumSet.of(LDA)));
+            assertTrue(supported(car, false, false, EnumSet.noneOf(Control.class)).isEmpty());
         }
     }
 
     @Test
-    public void dedicatedProfilesRetainOwnershipAndTheirExistingSlwPreference() throws Exception {
-        JSONObject car = new JSONObject().put("modelId", "sealion7").put("modelSource", "user")
-                .put(ParkedAssistOff.KEY, true);
-        assertEquals(DiLink5AssistOffProfile.KEY_SLW, ParkedAssistOff.preferenceKey(car, true, false));
-        assertFalse(ParkedAssistOff.optedIn(car, true, false));
-        assertFalse(DiLink5AssistOffProfile.fromVehicle(car).anyEnabled());
-        assertTrue(ParkedAssistOff.optedIn(car, false, false));
+    public void eachSwitchRequiresItsOwnOptInEvenWithRestoredProfileSettings() throws Exception {
+        JSONObject car = new JSONObject().put("assistOffWhileDriving", true);
+        for (Control c : Control.values()) car.put(c.configKey(), true);
+        for (Control selected : SDK) {
+            assertFalse(optedIn(car, selected));
+            car.put(key(selected), "true");
+            assertFalse(optedIn(car, selected));
+            car.put(key(selected), true);
+            for (Control c : SDK) assertEquals(c == selected, optedIn(car, c));
+            car.put(key(selected), false);
+        }
+        assertEquals("assistOffSlwParked", key(SLW));
+        JSONObject parked = new JSONObject();
+        for (Control c : SDK) parked.put(key(c), true);
+        assertFalse(DiLink5AssistOffProfile.fromVehicle(parked).anyEnabled());
+    }
+
+    @Test
+    public void dedicatedWorkersKeepTheirSwitches() throws Exception {
+        JSONObject car = new JSONObject().put("modelId", "sealion7").put("modelSource", "user");
+        assertTrue(supported(car, true, false, SDK).isEmpty());
         car.put("modelSource", "unset");
-        assertTrue(ParkedAssistOff.optedIn(car, true, false));
-        for (boolean di5 : new boolean[]{false, true}) {
-            assertEquals(DiLink5AssistOffProfile.KEY_SLW, ParkedAssistOff.preferenceKey(car, di5, true));
-            assertFalse(ParkedAssistOff.optedIn(car, di5, true));
-        }
+        assertEquals(EnumSet.of(SLW), supported(car, true, false, SDK));
+        assertTrue(supported(car, true, true, SDK).isEmpty());
+        assertEquals(EnumSet.of(LDA, CPD), supported(car, false, true, SDK));
+        assertEquals(3, SDK.size());
     }
 
     @Test
-    public void onlyAnActiveWarningInParkAtZeroCanBeChanged() {
-        assertEquals(SEND, decide(PARKED, true));
-        assertEquals(STOP, decide(PARKED, false));
-        assertEquals(WAIT, decide(PARKED, null));
-        for (double speed : new double[]{Double.NaN, -1, Double.NEGATIVE_INFINITY}) {
-            assertEquals(WAIT, decide(new Reading(speed, GearMonitor.GEAR_P), true));
-        }
-        assertEquals(WAIT, decide(new Reading(0, BydVehicleData.UNAVAILABLE), true));
-        assertEquals(WAIT, decide(new Reading(0, 0), true));
+    public void anExportedElkaPairAndSavedPreferenceCannotAuthorizeAnUnverifiedWrite() throws Exception {
+        JSONObject car = new JSONObject().put("modelId", "sealudmi").put("modelSource", "user")
+                .put("assistOffElkaParked", true).put("assistOffElka", true);
+        assertTrue(supported(car, false, false, EnumSet.of(ELKA)).isEmpty());
+        for (int value = 0; value <= 3; value++) assertEquals(UNKNOWN, state(ELKA, value));
     }
 
     @Test
-    public void motionOrLeavingParkEndsStartupEvenWhileWaitingForSlw() {
-        for (Boolean slw : new Boolean[]{null, true, false}) {
-            assertEquals(STOP, decide(new Reading(0.1, GearMonitor.GEAR_P), slw));
-            assertEquals(STOP, decide(new Reading(5, BydVehicleData.UNAVAILABLE), slw));
-            for (int gear = GearMonitor.GEAR_R; gear <= GearMonitor.GEAR_S; gear++) {
-                assertEquals(STOP, decide(new Reading(0, gear), slw));
-                assertEquals(STOP, decide(new Reading(Double.NaN, gear), slw));
+    public void switchDomainsAreIndependentAndDelayedChildDetectionIsPreserved() {
+        assertEquals(OFF, state(LDA, 0));
+        for (int mode = 1; mode <= 3; mode++) assertEquals(ON, state(LDA, mode));
+        assertEquals(OFF, state(CPD, 2));
+        assertEquals(ON, state(CPD, 1));
+        assertEquals(DELAY, state(CPD, 3));
+        assertEquals(UNKNOWN, state(CPD, 0));
+        for (Control c : SDK) {
+            for (int raw : new int[]{-1, 4, 65535, BydVehicleData.UNAVAILABLE}) {
+                assertEquals(UNKNOWN, state(c, raw));
             }
+        }
+    }
+
+    @Test
+    public void onlyParkAtZeroPermitsARequest() {
+        assertEquals(SEND, decide(new Reading(0, GearMonitor.GEAR_P)));
+        for (double speed : new double[]{Double.NaN, -1, Double.NEGATIVE_INFINITY}) {
+            assertEquals(WAIT, decide(new Reading(speed, GearMonitor.GEAR_P)));
+        }
+        assertEquals(WAIT, decide(new Reading(0, BydVehicleData.UNAVAILABLE)));
+        assertEquals(WAIT, decide(new Reading(0, 0)));
+        assertEquals(STOP, decide(new Reading(0.1, GearMonitor.GEAR_P)));
+        assertEquals(STOP, decide(new Reading(5, BydVehicleData.UNAVAILABLE)));
+        for (int gear = GearMonitor.GEAR_R; gear <= GearMonitor.GEAR_S; gear++) {
+            assertEquals(STOP, decide(new Reading(0, gear)));
+            assertEquals(STOP, decide(new Reading(Double.NaN, gear)));
         }
     }
 }
