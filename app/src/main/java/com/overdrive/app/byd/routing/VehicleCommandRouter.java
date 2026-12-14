@@ -94,8 +94,8 @@ public final class VehicleCommandRouter {
     // the still-off car and then be overridden by the wake's write.
     private final Object climateCommandLock = new Object();
     // Serializes rear-cabin writes with each other only (not with front-zone
-    // climate): rear verification polls read-only for up to ~25 s, which must
-    // never queue front commands or HTTP callers behind the shared lock.
+    // climate): rear writes return on accept while telemetry confirms, so this
+    // lock is only ever held briefly.
     private final Object rearClimateCommandLock = new Object();
     private long remoteClimateActiveUntilMs;
     // Guarded by cloudLock. Updated only after a terminally-confirmed cloud or SDK seat result.
@@ -1133,9 +1133,8 @@ public final class VehicleCommandRouter {
      * Rear cabin power (M6/eMax 7, DiLink 3.0; verified live with readback).
      * SDK_ONLY: no cloud command expresses rear power. Serialized with other
      * rear writes via {@link RearClimateCommand} on the caller's thread (off
-     * the main thread) — deliberately NOT the front-zone climate lock, whose
-     * whole wait would queue front commands and HTTP callers. Refused on cars
-     * without the rear capability via the missing-equipment path.
+     * the main thread) — deliberately NOT the front-zone climate lock.
+     * Refused on cars without the rear capability via the missing-equipment path.
      */
     public static final class RearAcPowerCommand extends VehicleCommand
             implements RearClimateCommand {

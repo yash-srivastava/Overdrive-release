@@ -17926,24 +17926,10 @@ public class BydDataCollector {
     }
 
     /**
-     * Rear power write with read-only verification: a SINGLE write, then polls
-     * only (no re-write — repeated writes look like repeated button presses and
-     * the final state ends up depending on the count). Observed live: the write
-     * is accepted instantly (rc 0) but the readback needs up to ~25 s to
-     * settle, so a match only counts on two consecutive 2 s polls (stability
-     * rule). Success = accepted write plus stable readback; anything else is
-     * an honest failure. Runs off the front-zone climate lock (see
-     * RearClimateCommand), so a long settle never queues front commands.
-     */
-    /**
      * Rear power write. Returns true when the HAL accepts the write (rc 0).
-     * Readback confirmation is deliberately NOT done here: on this unit the
-     * rear needs tens of seconds to settle with transient intermediate
-     * states, so no bounded poll can confirm it — and holding any caller
-     * (or an HTTP request) for that long is worse than the alternative. The
-     * per-poll telemetry (rear_ac_power, published by collectAc) is the
-     * source of truth and corrects any consumer within a cycle or two; a
-     * refused write (rc != 0) still reports failure immediately.
+     * Skips the write entirely when the readback already matches (a write
+     * while already in the target state is a no-op by design, never a
+     * toggle). Per-poll telemetry (rear_ac_power) is the source of truth.
      */
     public boolean setRearAcPower(boolean on) {
         if (isDiLink5Vehicle() || acDevice == null) return false;
@@ -17951,6 +17937,11 @@ public class BydDataCollector {
         if (!BydFeatureIds.isResolved(id) || id == 0) {
             logger.debug("setRearAcPower: rear power id unresolved");
             return false;
+        }
+        int want = on ? 1 : 0;
+        if (readRearAcPowerNow() == want) {
+            logger.info("setRearAcPower on=" + on + " already matching, write skipped");
+            return true;
         }
         int value = on ? 0 : 1;
         int rc = writeRearAcRaw(id, value);
@@ -17960,8 +17951,8 @@ public class BydDataCollector {
     }
 
     /**
-     * Rear wind 1..4 write. Same return-on-accept rule as power: the write is
-     * fire-and-report, telemetry carries the confirmed state.
+     * Rear wind 1..4 write. Same return-on-accept rule as power, including
+     * the already-matching skip; telemetry carries the confirmed state.
      */
     public boolean setRearAcWindLevel(int level) {
         if (isDiLink5Vehicle() || acDevice == null) return false;
@@ -17970,6 +17961,10 @@ public class BydDataCollector {
         if (!BydFeatureIds.isResolved(id) || id == 0) {
             logger.debug("setRearAcWindLevel: rear wind id unresolved");
             return false;
+        }
+        if (readRearAcWindLevelNow() == level) {
+            logger.info("setRearAcWindLevel level=" + level + " already matching, write skipped");
+            return true;
         }
         int rc = writeRearAcRaw(id, level);
         int readback = readRearAcWindLevelNow();
