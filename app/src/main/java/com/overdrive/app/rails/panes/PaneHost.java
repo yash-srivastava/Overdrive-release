@@ -490,7 +490,7 @@ public final class PaneHost {
         watchTurns(); // panefit
         if (panes.size() > 0 && !ended) {
             if (moves == null) {
-                PaneTaskMoves m = new PaneTaskMoves(handler, this::onTaskOnHeadUnit);
+                PaneTaskMoves m = new PaneTaskMoves(handler, this::onTaskOnHeadUnit, this::onLaunchRefused);
                 if (m.start()) {
                     moves = m;
                 } else {
@@ -551,6 +551,18 @@ public final class PaneHost {
 
     private void onTaskOnHeadUnit(int taskId) {
         for (int i = 0; i < panes.size(); i++) panes.valueAt(i).taskOnHeadUnit(taskId);
+    }
+
+    /** panestay: Android refused a screen on display {@code requested}; the pane on it decides. */
+    private void onLaunchRefused(int taskId, @Nullable android.content.ComponentName top,
+            @Nullable android.content.ComponentName base, int requested) {
+        for (int i = 0; i < panes.size(); i++) {
+            Pane p = panes.valueAt(i);
+            if (p.displayId == requested) {
+                p.launchRefused(taskId, top, base);
+                return;
+            }
+        }
     }
 
     /**

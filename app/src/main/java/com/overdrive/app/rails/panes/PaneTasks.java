@@ -12,6 +12,8 @@ import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
+import com.overdrive.rails.panes.PanesContract;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -514,6 +516,38 @@ final class PaneTasks {
         if (rootDisplay == android.view.Display.DEFAULT_DISPLAY) return visible ? "it shows on the head unit" : null;
         if (onPane) return paneShows ? "another pane shows it" : null;
         return "on a display that is not a pane";
+    }
+
+    /**
+     * panestay: whether the task Android refused on a pane's display ({@code ITaskStackListener
+     * .onActivityLaunchOnSecondaryDisplayFailed}) is the pane's own app: its task, or a task whose base or top screen is
+     * the pane's package. Another app opened from it (a browser for a link, a share target) is not.
+     */
+    static boolean refusedOwn(int task, int paneTask, @Nullable String panePkg, @Nullable String topPkg,
+            @Nullable String basePkg) {
+        if (task > 0 && task == paneTask) return true;
+        return panePkg != null && (panePkg.equals(topPkg) || panePkg.equals(basePkg));
+    }
+
+    /**
+     * panestay: why a screen Android refused on a pane's display and opened on the head unit stays there, for the log;
+     * null when it comes back to the pane. It comes back for the pane's own app ({@link #refusedOwn}) while the pane runs
+     * it, opens it, or (a moment before the notice) saw it leave; never for a phone projection receiver (its screens move
+     * through takeScreen), never after Full screen was asked, and at most {@code maxTakes} times a minute.
+     */
+    @Nullable
+    static String refusedStays(boolean projection, int phase, boolean hasApp, boolean own, int takes, int maxTakes) {
+        if (projection) return "a phone projection app";
+        if (!hasApp) return "the pane holds no app";
+        if (phase == PanesContract.PHASE_PROMOTED) return "Full screen was asked";
+        if (phase != PanesContract.PHASE_RUNNING
+                && phase != PanesContract.PHASE_LAUNCHING
+                && phase != PanesContract.PHASE_MOVED) {
+            return "the pane's app is not running here";
+        }
+        if (!own) return "another app";
+        if (takes >= maxTakes) return "it came back " + takes + " times this minute";
+        return null;
     }
 
     /** paneleft: the display a pane's app went to, for the log. */
