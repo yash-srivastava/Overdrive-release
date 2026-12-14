@@ -17935,9 +17935,16 @@ public class BydDataCollector {
      * an honest failure. Runs off the front-zone climate lock (see
      * RearClimateCommand), so a long settle never queues front commands.
      */
-    private static final long REAR_POWER_VERIFY_MS = 25_000L;
-    private static final long REAR_VERIFY_POLL_MS = 2_000L;
-
+    /**
+     * Rear power write. Returns true when the HAL accepts the write (rc 0).
+     * Readback confirmation is deliberately NOT done here: on this unit the
+     * rear needs tens of seconds to settle with transient intermediate
+     * states, so no bounded poll can confirm it — and holding any caller
+     * (or an HTTP request) for that long is worse than the alternative. The
+     * per-poll telemetry (rear_ac_power, published by collectAc) is the
+     * source of truth and corrects any consumer within a cycle or two; a
+     * refused write (rc != 0) still reports failure immediately.
+     */
     public boolean setRearAcPower(boolean on) {
         if (isDiLink5Vehicle() || acDevice == null) return false;
         int id = BydFeatureIds.AC_REAR_POWER_STATE_SET;
@@ -17946,34 +17953,16 @@ public class BydDataCollector {
             return false;
         }
         int value = on ? 0 : 1;
-        int want = on ? 1 : 0;
         int rc = writeRearAcRaw(id, value);
-        logger.info("setRearAcPower on=" + on + " rc=" + rc);
-        if (rc != 0) return false;
-        long start = android.os.SystemClock.elapsedRealtime();
-        int stable = 0;
-        while (android.os.SystemClock.elapsedRealtime() - start < REAR_POWER_VERIFY_MS) {
-            if (!sleepQuiet(REAR_VERIFY_POLL_MS)) return false;
-            if (readRearAcPowerNow() == want) {
-                if (++stable >= 2) {
-                    logger.info("setRearAcPower on=" + on + " stable readback confirmed");
-                    return true;
-                }
-            } else {
-                stable = 0;
-            }
-        }
-        logger.info("setRearAcPower on=" + on + " unsettled after poll window");
-        return false;
+        int readback = readRearAcPowerNow();
+        logger.info("setRearAcPower on=" + on + " rc=" + rc + " readback=" + readback);
+        return rc == 0;
     }
 
     /**
-     * Rear wind 1..4 write with read-only verification: single write, then
-     * polls only (same no-rewrite rule as power). Settles fast in practice;
-     * 8 s budget with the same two-consecutive-match stability rule.
+     * Rear wind 1..4 write. Same return-on-accept rule as power: the write is
+     * fire-and-report, telemetry carries the confirmed state.
      */
-    private static final long REAR_WIND_VERIFY_MS = 8_000L;
-
     public boolean setRearAcWindLevel(int level) {
         if (isDiLink5Vehicle() || acDevice == null) return false;
         if (level < REAR_AC_FAN_LEVEL_MIN || level > REAR_AC_FAN_LEVEL_MAX) return false;
@@ -17983,34 +17972,9 @@ public class BydDataCollector {
             return false;
         }
         int rc = writeRearAcRaw(id, level);
-        logger.info("setRearAcWindLevel level=" + level + " rc=" + rc);
-        if (rc != 0) return false;
-        long start = android.os.SystemClock.elapsedRealtime();
-        int stable = 0;
-        while (android.os.SystemClock.elapsedRealtime() - start < REAR_WIND_VERIFY_MS) {
-            if (!sleepQuiet(REAR_VERIFY_POLL_MS)) return false;
-            if (readRearAcWindLevelNow() == level) {
-                if (++stable >= 2) {
-                    logger.info("setRearAcWindLevel level=" + level + " stable readback confirmed");
-                    return true;
-                }
-            } else {
-                stable = 0;
-            }
-        }
-        logger.info("setRearAcWindLevel level=" + level + " unsettled after poll window");
-        return false;
-    }
-
-    /** Settle sleep that restores the interrupt and reports it (false = interrupted). */
-    private static boolean sleepQuiet(long ms) {
-        try {
-            Thread.sleep(ms);
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
-        }
+        int readback = readRearAcWindLevelNow();
+        logger.info("setRearAcWindLevel level=" + level + " rc=" + rc + " readback=" + readback);
+        return rc == 0;
     }
 
     /** SDK AC_WINDMODE_FACE .. AC_WINDMODE_FACEDEFROST. */
