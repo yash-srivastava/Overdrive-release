@@ -221,7 +221,7 @@
     <string name="camera_concurrent_probe_label">Test dual-camera support on next boot</string>
     <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run pano + windshield camera concurrently. Runs once on the next restart while parked. Required to verify All + Windshield in Live View, but not for separate camera views or driving recording. Leave OFF unless you need to verify dual-camera support. The check may briefly interrupt recording.</string>
     <string name="camera_decoupled_lane_label">Decoupled encoder pipeline (reverse-camera fix)</string>
-    <string name="camera_decoupled_lane_subtitle">Copies each camera frame before encoding so a recording stall can never starve the car\'s own reverse-camera view. Legacy camera mode only; costs ~60 MB GPU memory and one extra GPU pass per frame. Takes effect on the next camera restart (ACC cycle or camera service restart).</string>
+    <string name="camera_decoupled_lane_subtitle">Copies each camera frame before encoding so a recording stall can never starve the car\'s own reverse-camera view. Legacy camera mode only; costs ~60 MB GPU memory and one extra GPU pass per frame. Takes effect on the next camera restart (the car turned off and on again, or a camera service restart).</string>
     <string name="camera_recording_engine_title">Recording engine</string>
     <string name="camera_recording_engine_label">Record on the CPU while the car is on</string>
     <string name="camera_recording_engine_hint">CPU: the smoothest screen while you drive.\nGPU: the best recordings. Lens correction and the speed/time overlay are always saved in the clip.</string>

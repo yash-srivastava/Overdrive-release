@@ -275,7 +275,7 @@
                                  behave exactly as before. Parked lets telemetry slow right down to save
                                  data during the ACC-off network blackout; charging can keep stats lively. -->
                             <div class="form-group" style="grid-column: span 2;">
-                                <label><span data-i18n="mqtt.field_parked_interval">Parked heartbeat (ACC off)</span>: <span id="formParkedLabel" style="font-family:'JetBrains Mono',monospace;color:var(--text-primary);">Off</span></label>
+                                <label><span data-i18n="mqtt.field_parked_interval">Parked heartbeat (car off)</span>: <span id="formParkedLabel" style="font-family:'JetBrains Mono',monospace;color:var(--text-primary);">Off</span></label>
                                 <input type="range" class="slider" id="formParkedInterval" min="0" max="3600" step="30" value="0" oninput="MQTT.onSlider()">
                                 <div style="font-size:12px;color:var(--text-muted);margin-top:2px;" data-i18n="mqtt.field_parked_interval_desc">Heartbeat cadence while the car is parked. Off = use the max interval. Higher = fewer publishes, less data.</div>
                             </div>
