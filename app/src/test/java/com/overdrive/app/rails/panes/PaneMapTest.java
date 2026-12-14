@@ -287,6 +287,58 @@ public class PaneMapTest {
         assertTrue(intent.contains("FLAG_RECEIVER_REGISTERED_ONLY"));
     }
 
+    @Test
+    public void aRefusedScreenIsThePanesOwnByTaskOrPackage() {
+        // its task, as when Android took the app's whole task to the head unit (launchToSide)
+        assertTrue(PaneTasks.refusedOwn(42, 42, "com.waze", "com.waze", "com.waze"));
+        // a new task of its own package (an activity of the app started in a task of its own)
+        assertTrue(PaneTasks.refusedOwn(57, 42, "com.waze", "com.waze", "com.waze"));
+        // the app's task with another app's screen on top (a chooser in its task): its base is the pane's app
+        assertTrue(PaneTasks.refusedOwn(57, 42, "com.waze", "android", "com.waze"));
+        // another app opened from it (a browser for a link) is not
+        assertFalse(PaneTasks.refusedOwn(57, 42, "com.waze", "com.android.chrome", "com.android.chrome"));
+        assertFalse(PaneTasks.refusedOwn(57, 42, null, "com.waze", "com.waze"));
+        assertFalse(PaneTasks.refusedOwn(57, -1, "com.waze", null, null));
+    }
+
+    @Test
+    public void aRefusedScreenComesBackOnlyForTheAppThePaneRuns() {
+        int running = PanesContract.PHASE_RUNNING;
+        assertNull(PaneTasks.refusedStays(false, running, true, true, 0, 8));
+        assertNull(PaneTasks.refusedStays(false, PanesContract.PHASE_LAUNCHING, true, true, 0, 8));
+        // the watchdog already saw it leave a moment before the notice
+        assertNull(PaneTasks.refusedStays(false, PanesContract.PHASE_MOVED, true, true, 7, 8));
+        assertEquals("another app", PaneTasks.refusedStays(false, running, true, false, 0, 8));
+        assertEquals("a phone projection app", PaneTasks.refusedStays(true, running, true, true, 0, 8));
+        assertEquals("Full screen was asked",
+                PaneTasks.refusedStays(false, PanesContract.PHASE_PROMOTED, true, true, 0, 8));
+        assertEquals("the pane holds no app", PaneTasks.refusedStays(false, running, false, true, 0, 8));
+        assertEquals("the pane's app is not running here",
+                PaneTasks.refusedStays(false, PanesContract.PHASE_ENDED, true, true, 0, 8));
+        // an app that keeps opening there stays there, never a tug of war
+        assertEquals("it came back 8 times this minute", PaneTasks.refusedStays(false, running, true, true, 8, 8));
+    }
+
+    @Test
+    public void thePaneWaitsForTheRefusedNoticeBeforeCallingItsAppGoneFullScreen() throws Exception {
+        String pane = read("app/src/main/java/com/overdrive/app/rails/panes/Pane.java");
+        // the stand-in on a task move stamps the wait; the watchdog holds the "moved" call while it runs
+        String onHeadUnit = pane.substring(pane.indexOf("void taskOnHeadUnit(int task)"));
+        onHeadUnit = onHeadUnit.substring(0, onHeadUnit.indexOf("\n    }\n"));
+        assertTrue(onHeadUnit.contains("refusedWaitUntil = SystemClock.uptimeMillis() + REFUSED_WAIT_MS"));
+        int hold = pane.indexOf("now < refusedWaitUntil");
+        int moved = pane.indexOf("state.phase = PanesContract.PHASE_MOVED;");
+        assertTrue(hold > 0 && moved > hold);
+        // the refused task is moved in as the app this pane holds: no new app, no lost launch state
+        String refused = pane.substring(pane.indexOf("void launchRefused("));
+        refused = refused.substring(0, refused.indexOf("\n    }\n"));
+        assertTrue(refused.contains("moveIn(r)"));
+        assertFalse(refused.contains("moveHere("));
+        assertFalse(refused.contains("newApp()"));
+        String moves = read("app/src/main/java/com/overdrive/app/rails/panes/PaneTaskMoves.java");
+        assertTrue(moves.contains("TRANSACTION_onActivityLaunchOnSecondaryDisplayFailed"));
+    }
+
     /** The name of the function (Kotlin {@code fun}) whose body holds index {@code at}. */
     private static String enclosingFunction(String src, int at) {
         int fun = src.lastIndexOf(" fun ", at);

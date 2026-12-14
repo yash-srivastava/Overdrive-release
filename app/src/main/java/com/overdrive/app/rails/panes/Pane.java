@@ -70,6 +70,15 @@ final class Pane implements PaneLayers.ProbeListener {
     private static final int OPENED_TAKES = 2;
     /** paneapps: how long a pane that shows looks for its app to come back after the launcher asked for it. */
     private static final long BACK_WAIT_MS = 3_000L;
+    /**
+     * panestay: after the pane's task moves to the head unit, how long the watchdog waits for Android's notice that it
+     * refused a screen on this display ({@link #launchRefused}) before calling the app gone full screen. The notice is
+     * sent by the same start, milliseconds after the move.
+     */
+    private static final long REFUSED_WAIT_MS = 500L;
+    /** panestay: at most this many refused screens a minute come back here; an app that keeps opening there stays. */
+    private static final int REFUSED_TAKES = 8;
+    private static final long REFUSED_PER_MS = 60_000L;
     /** panefit: an app turning its display is followed this many times a minute at most (never a tug of war). */
     private static final int MAX_TURNS = 4;
     private static final long TURNS_MS = 60_000L;
@@ -172,6 +181,11 @@ final class Pane implements PaneLayers.ProbeListener {
     private String leftLogged;
     /** paneleft: why the pane's app stayed away when last asked back ({@link #takeBack}), logged once per ask. */
     private String stayLogged;
+    /** panestay: until when (uptime ms) the pane's task on the head unit may still be a refused screen. */
+    private long refusedWaitUntil;
+    /** panestay: refused screens brought back since {@link #refusedSince} (uptime ms), per {@link #REFUSED_PER_MS}. */
+    private int refusedTakes;
+    private long refusedSince;
 
     boolean shown;
     long hiddenSince = SystemClock.uptimeMillis();
@@ -647,7 +661,6 @@ final class Pane implements PaneLayers.ProbeListener {
      * own app taken back. True once moved.
      */
     private boolean moveHere(PaneTasks.Root r, boolean receiver) {
-        int moving = r.topTask();
         newApp(); // panenav: what was here before goes once it is here (watch)
         projection = receiver; // projpane
         screenUntil = 0L;
@@ -657,6 +670,15 @@ final class Pane implements PaneLayers.ProbeListener {
             state.className = r.top.getClassName();
             app = new PaneApp(state.packageName, null);
         }
+        return moveIn(r);
+    }
+
+    /**
+     * Moves root {@code r} here for the app this pane holds, at the size it gets here, and waits for its first frame as
+     * a start does. True once moved.
+     */
+    private boolean moveIn(PaneTasks.Root r) {
+        int moving = r.topTask();
         // panezoom: the size it gets here first (see launch). panefit: its fit's plan.
         standDown(shapeOf(r.top));
         wake();
@@ -674,6 +696,55 @@ final class Pane implements PaneLayers.ProbeListener {
         }
         host.watchSoon();
         return moved;
+    }
+
+    /**
+     * panestay: Android refused a screen of task {@code task} on this pane's display and opened it on the head unit;
+     * SystemUI says "App does not support launch on secondary displays." On Android 10 and 11 a virtual display that the
+     * system doesn't own takes a screen only from a caller holding INTERNAL_SYSTEM_WINDOW (the pane's own start, made as
+     * the shell) or a screen declared allowEmbedded ({@code ActivityStackSupervisor.isCallerAllowedToLaunchOnDisplay}).
+     * An app's own action in the pane (a new screen, a player, its settings) is neither, so Android takes the app's
+     * whole task to the head unit ({@code ActivityStarter.setTaskFromSourceRecord}, "launchToSide"), or opens a new task
+     * there. The pane's own app comes straight back here, with the new screen, at most {@link #REFUSED_TAKES} times a
+     * minute; another app opened from it stays on the head unit. Host thread.
+     */
+    void launchRefused(int task, @Nullable ComponentName top, @Nullable ComponentName base) {
+        if (vd == null || task <= 0) return;
+        long now = SystemClock.uptimeMillis();
+        if (now - refusedSince >= REFUSED_PER_MS) {
+            refusedSince = now;
+            refusedTakes = 0;
+        }
+        String pkg = state.packageName;
+        boolean own = PaneTasks.refusedOwn(task, taskId, pkg, top == null ? null : PaneMap.packageOf(top),
+                base == null ? null : PaneMap.packageOf(base));
+        String screen = top == null ? "a screen" : top.flattenToShortString();
+        String stay = PaneTasks.refusedStays(projection, state.phase, pkg != null, own, refusedTakes, REFUSED_TAKES);
+        refusedWaitUntil = 0L;
+        if (stay != null) {
+            logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId
+                    + " (not embeddable there) and opened task " + task + " on the head unit; it stays (" + stay + ")");
+            host.watchSoon();
+            return;
+        }
+        PaneTasks.Root r = PaneTasks.rootOf(PaneTasks.roots(), task);
+        if (r == null || r.displayId == displayId) {
+            host.watchSoon();
+            return;
+        }
+        if (r.displayId != Display.DEFAULT_DISPLAY || r.tasks.length != 1) {
+            logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId + "; task " + task
+                    + " stays on display " + r.displayId + (r.tasks.length != 1 ? " (" + r.tasks.length
+                    + " tasks in its root)" : ""));
+            host.watchSoon();
+            return;
+        }
+        refusedTakes++;
+        boolean moved = moveIn(r);
+        logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId
+                + " (not embeddable there) and opened task " + task + " on the head unit; "
+                + (moved ? "brought back here (" + refusedTakes + "/" + REFUSED_TAKES + " this minute)"
+                        : "it did not move back here"));
     }
 
     void key(int keyCode) {
@@ -1306,6 +1377,12 @@ final class Pane implements PaneLayers.ProbeListener {
             return;
         }
         PaneTasks.Root elsewhere = where(roots);
+        // panestay: it went to the head unit a moment ago: Android's notice that it refused a screen here may follow
+        // (launchRefused); until then it isn't gone full screen.
+        if (elsewhere != null && elsewhere.displayId == Display.DEFAULT_DISPLAY && now < refusedWaitUntil
+                && (phase == PanesContract.PHASE_RUNNING || phase == PanesContract.PHASE_LAUNCHING)) {
+            return;
+        }
         // panezoom: its app runs on the head unit now, however it got there (the dock or another start moves a running
         // task out of the pane): the display stands in for the head unit.
         if (elsewhere != null && elsewhere.displayId == Display.DEFAULT_DISPLAY) {
@@ -1384,6 +1461,7 @@ final class Pane implements PaneLayers.ProbeListener {
             host.watchSoon();
             return;
         }
+        refusedWaitUntil = SystemClock.uptimeMillis() + REFUSED_WAIT_MS; // panestay
         standIn("its app opened on the head unit");
         host.watchSoon();
     }
