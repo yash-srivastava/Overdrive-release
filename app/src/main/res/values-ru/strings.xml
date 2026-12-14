@@ -233,10 +233,10 @@
     <string name="onboarding_camera_verify_body">Показывает ли 360 вид вышитое изображение, а панель показывает дорогу вперед? Если лента выглядит неправильной, нажмите Re-pick — ничего не сломано.</string>
     <string name="onboarding_camera_verify_ok">Выглядит правильно</string>
     <string name="onboarding_camera_verify_repick">Перевыбрать</string>
-    <string name="onboarding_camera_windshield_title">Предыдущая полоса при записях? (опционально)</string>
+    <string name="onboarding_camera_windshield_title">Полоса с изображением дороги впереди на записях (необязательно)</string>
     <string name="onboarding_camera_windshield_body">Для макета панели OEM — ветрозащитная камера в виде полосы поверх вашей записи — выберите ветровой щит в меню ролей, выберите камеру перенаправления, и Save. Большинство владельцев могут пропустить это.</string>
-    <string name="onboarding_camera_windshield_primary">Покажите мне</string>
-    <string name="onboarding_camera_windshield_skip">Нет благодарности</string>
+    <string name="onboarding_camera_windshield_primary">Показать</string>
+    <string name="onboarding_camera_windshield_skip">Нет, спасибо</string>
     <!-- Vehicle profile chapter -->
     <string name="onboarding_vehicle_title">Укажите Overdrive вашу батарею</string>
     <string name="onboarding_vehicle_body">Выберите модель, чтобы автоматически заполнить ёмкость батареи в кВт·ч, или укажите её самостоятельно (5–120). Это повышает точность расчёта запаса хода и зарядки. Параметр можно настроить позже.</string>
@@ -412,7 +412,7 @@
     <string name="recording_lib_type_normal">CAM</string>
     <string name="recording_lib_type_event">СОБЫТИЕ</string>
     <string name="recording_lib_type_proximity">PROX</string>
-    <string name="recording_lib_type_oem">OEM</string>
+    <string name="recording_lib_type_oem">ПЕРЕДНЯЯ КАМЕРА</string>
     <!-- Per-clip storage tag — where the clip actually landed. Surfaces the
          silent SD→internal fallback (SD bridged behind the USB power rail). -->
     <string name="recording_lib_storage_sd">SD</string>
@@ -531,10 +531,10 @@
     <string name="update_error_lost_headunit">Связь с мультимедийной системой потеряна до завершения установки. При подключении через туннель проверьте новый адрес в Telegram или воспользуйтесь локальным IP-адресом.</string>
     <string name="update_hide">Скрыть</string>
     <!-- Update channel selector (Settings → About) -->
-    <string name="settings_update_channel_title">Обновить канал</string>
+    <string name="settings_update_channel_title">Канал обновлений</string>
     <string name="settings_update_channel_alpha">Альфа</string>
     <string name="settings_update_channel_braveheart">Храбрый сердец</string>
-    <string name="settings_update_channel_alpha_desc">Стабильный релиз. Каждая опубликованная версия хранится — выбирайте любую из них для установки (возможны перезагрузки). Рекомендуется для повседневного использования.</string>
+    <string name="settings_update_channel_alpha_desc">Стабильный релиз. Все опубликованные версии остаются доступными: можно установить любую из них, в том числе вернуться к более ранней версии. Рекомендуется для повседневного использования.</string>
     <string name="settings_update_channel_braveheart_desc">Самые свежие сборки сразу после публикации. Вы получите новые возможности раньше, но они могут работать нестабильно или содержать ошибки. Если возникнет проблема, откройте экран служб, выберите нужный журнал, нажмите «Загрузить и получить код» и отправьте этот код в один из каналов сообщества.</string>
     <string name="settings_update_channel_save_failed">Не удалось сохранить канал обновления</string>
     <string name="settings_update_channel_braveheart_toast">Выбран канал Braveheart. Сборки могут быть нестабильными. При сбое отправьте журнал фоновой службы и сообщите о проблеме в Discord, GitHub или WhatsApp.</string>
@@ -618,7 +618,7 @@
     <!-- Daemon names — shown on the Daemons list and dashboard. -->
     <string name="daemon_name_camera">Камеры</string>
     <string name="daemon_name_surveillance">Наблюдение</string>
-    <string name="daemon_name_acc_surveillance">Охрана ACC</string>
+    <string name="daemon_name_acc_surveillance">Монитор питания автомобиля</string>
     <string name="daemon_name_singbox">Прокси sing-box</string>
     <string name="daemon_name_cloudflared">Тоннель Cloudflared</string>
     <string name="daemon_name_zrok">Туннель Zrok</string>
@@ -2080,7 +2080,7 @@
     <string name="camera_recording_engine_why_frames_unreadable">камера не предоставила кадры, доступные CPU</string>
     <string name="camera_recording_engine_why_acc_off">автомобиль выключен, Sentry записывает на GPU</string>
     <string name="camera_recording_engine_why_restart_pending">переключение на CPU при следующем запуске камер</string>
-    <string name="camera_role_windshield">Лобовое стекло</string>
+    <string name="camera_role_windshield">Передняя камера</string>
     <string name="camera_role_cabin">Салон</string>
     <string name="camera_role_pano_front">360° спереди</string>
     <string name="camera_role_pano_rear">360° сзади</string>
@@ -2525,5 +2525,80 @@
         <item quantity="few">%1$d ролика · %2$s</item>
         <item quantity="many">%1$d роликов · %2$s</item>
         <item quantity="other">%1$d ролика · %2$s</item>
+    </plurals>
+    <string name="setup_autostart_title_di5">Разрешить автозапуск</string>
+    <string name="setup_autostart_body_di5">Нажмите кнопку ниже: OverDrive добавит себя в список автозапуска автомобиля и настроит работу в фоновом режиме.</string>
+    <string name="setup_autostart_button_di5">Включить автозапуск</string>
+    <string name="setup_autostart_retry_di5">Повторить попытку</string>
+    <string name="setup_autostart_failed_di5">Не удалось включить автозапуск на этом автомобиле.</string>
+    <string name="setup_autostart_failed_body_di5">Автомобиль не принял изменение: %1$s. Нажмите, чтобы повторить попытку. Если ошибка повторится, отправьте журнал из раздела «Диагностика».</string>
+    <string name="recording_safekeep_partly">ЧАСТИЧНО</string>
+    <string name="action_safekeep_lock_event">Защитить событие от удаления</string>
+    <string name="action_safekeep_unlock_event">Снять защиту с события</string>
+    <string name="action_safekeep_lock_front_too">Защитить также запись передней камеры</string>
+    <string name="action_safekeep_lock_360_too">Защитить также запись 360°</string>
+    <string name="toast_safekeep_event_locked">Событие защищено: обе записи сохранятся в автомобиле и будут выгружены в первую очередь</string>
+    <string name="safekeep_event_no_room_title">Не удалось защитить событие</string>
+    <string name="safekeep_event_no_room_body">Для защиты события нужно место для %1$d видеозаписей, но SafeKeep вмещает только %2$d. Снимите защиту с одной из записей или увеличьте лимит в SafeKeep.</string>
+    <string name="settings_auto_update_desc">По умолчанию выключено; только для канала Braveheart. Проверка при запуске, затем примерно каждые 6 часов (каждые 30 минут при наличии ожидающего обновления), пока работает фоновая служба. Для установки необходимы подключение Wi-Fi, которое Android считает безлимитным (с учётом настройки «Лимитное подключение» для этой сети; если её не удалось прочитать, установка запрещена), автомобиль, выключенный не менее 30 минут, отключённая охрана и отсутствие активной записи. В режиме «Только при включённом автомобиле» автоустановка невозможна: при выключении автомобиля служба останавливается. Требуются более новые обозначение релиза и versionCode, а также тот же ключ подписи APK. Пользовательские сборки с более ранним обозначением релиза могут быть заменены. После установки OverDrive перезапустится.</string>
+    <string name="logs_desc_accsentry_component">Отслеживает, включён ли автомобиль, выключен или находится на парковке, передаёт управление режиму охраны при уходе, а также управляет экраном, подсветкой и пробуждением автомобиля.</string>
+    <string name="logs_desc_accsentry_send_when">не определяется включение или выключение автомобиля, возникают сбои при парковке или пробуждении, некорректно работают экран или подсветка либо не запускается охрана.</string>
+    <string name="logs_desc_sentry_component">Поддерживает работу Wi-Fi и службы геолокации, позволяя OverDrive работать в фоновом режиме.</string>
+    <string name="logs_desc_sentry_send_when">Wi-Fi отключается самопроизвольно, перестаёт работать геолокация или OverDrive прекращает работу в фоне.</string>
+    <string name="toast_front_video_deleted">Запись передней камеры удалена</string>
+    <string name="rec_view_videos">Видеозаписи</string>
+    <string name="rec_view_events">События</string>
+    <string name="rec_view_events_desc">Каждый момент отображается один раз, вместе с записью передней камеры</string>
+    <string name="rec_view_events_first">Записи передней камеры теперь объединены с соответствующими событиями</string>
+    <string name="rec_view_save_failed">Не удалось сохранить выбор. Повторите попытку.</string>
+    <string name="rec_event_badge">+ Передняя камера</string>
+    <string name="rec_event_item_description">%1$s, %2$s, включает запись передней камеры, %3$s. Открыть запись.</string>
+    <string name="rec_event_pending">Запись передней камеры · скоро будет объединена с событием</string>
+    <string name="rec_details_front_value">Начинается на %1$d с позже · %2$s</string>
+    <string name="dialog_delete_event_title">Удалить это событие?</string>
+    <string name="dialog_delete_event_body">Будут удалены запись 360° и соответствующая запись передней камеры. Отменить удаление невозможно.</string>
+    <string name="dialog_delete_event_body_overlap">Будут удалены запись 360° и соответствующая запись передней камеры. Кроме того, следующее событие потеряет первые несколько секунд записи передней камеры. Отменить удаление невозможно.</string>
+    <string name="dialog_delete_event_confirm">Удалить событие</string>
+    <string name="action_event_one_video">Поделиться отдельной записью или удалить её</string>
+    <string name="action_event_share_360">Поделиться записью 360°</string>
+    <string name="action_event_share_front">Поделиться записью передней камеры</string>
+    <string name="action_event_delete_360">Удалить только запись 360°</string>
+    <string name="action_event_delete_front">Удалить только запись передней камеры</string>
+    <string name="dialog_delete_360_only_title">Удалить только запись 360°?</string>
+    <string name="dialog_delete_360_only_body">Запись передней камеры сохранится и будет отображаться отдельно. Отменить удаление невозможно.</string>
+    <string name="dialog_delete_front_only_title">Удалить только запись передней камеры?</string>
+    <string name="dialog_delete_front_only_body">Запись 360° сохранится. Отменить удаление невозможно.</string>
+    <string name="dialog_delete_front_only_body_overlap">Запись 360° сохранится. Следующее событие потеряет первые несколько секунд записи передней камеры. Отменить удаление невозможно.</string>
+    <string name="dialog_delete_video_confirm">Удалить видеозапись</string>
+    <string name="safekeep_lock_360_only">Защитить только запись 360°</string>
+    <string name="player_front_starts_later">Запись передней камеры начинается на %1$d с позже</string>
+    <string name="delete_events_body">Соответствующие записи передней камеры также будут удалены. Если запись захватывает начало следующего события, оно потеряет первые несколько секунд видео с передней камеры. Отменить удаление невозможно.</string>
+    <string name="delete_events_body_plain">Соответствующие записи передней камеры также будут удалены. Отменить удаление невозможно.</string>
+    <string name="toast_event_deleted">Событие удалено</string>
+    <string name="toast_event_delete_failed">Не удалось удалить событие. Повторите попытку.</string>
+    <string name="toast_event_front_left">Не удалось удалить запись передней камеры. Теперь она отображается отдельно.</string>
+    <string name="rec_select_limit">За один раз можно выбрать не более %1$d событий.</string>
+    <string name="diagnostics_health_aux12v">АКБ 12 В</string>
+    <string name="diagnostics_aux12v_warning">Низкое напряжение</string>
+    <string name="diagnostics_aux12v_value_volts">%1$.1f В</string>
+    <string name="projection_sealion7_hdmi_idle">В настройках автомобиля выберите для навигации на приборной панели режим «Выкл.», «Упрощённый» или «Полный».</string>
+    <string name="projection_di5_hdmi_experiment_description">Попробуйте полноценную HDMI-проекцию на приборную панель и пользовательские макеты на этой мультимедийной системе. На данном автомобиле функция ещё не проверена. Разрешите OverDrive отображаться поверх других приложений, выберите режим навигации на приборной панели «Выкл.», «Упрощённый» или «Полный» и проверьте работу на стоянке. Отключите функцию для возврата к стандартной трансляции; прежний режим навигации будет восстановлен.</string>
+    <plurals name="recordings_summary_events">
+        <item quantity="one">Сегодня: %1$d · %2$d событие · %3$s</item>
+        <item quantity="few">Сегодня: %1$d · %2$d события · %3$s</item>
+        <item quantity="many">Сегодня: %1$d · %2$d событий · %3$s</item>
+        <item quantity="other">Сегодня: %1$d · %2$d события · %3$s</item>
+    </plurals>
+    <plurals name="delete_events_title">
+        <item quantity="one">Удалить %d событие?</item>
+        <item quantity="few">Удалить %d события?</item>
+        <item quantity="many">Удалить %d событий?</item>
+        <item quantity="other">Удалить %d события?</item>
+    </plurals>
+    <plurals name="toast_events_deleted">
+        <item quantity="one">Удалено событий: %d</item>
+        <item quantity="few">Удалено событий: %d</item>
+        <item quantity="many">Удалено событий: %d</item>
+        <item quantity="other">Удалено событий: %d</item>
     </plurals>
 </resources>

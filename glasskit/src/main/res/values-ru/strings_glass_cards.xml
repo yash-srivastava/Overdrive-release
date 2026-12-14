@@ -238,4 +238,8 @@
     <string name="glass_card_wind_nw">СЗ</string>
     <string name="glass_card_my_widget">Мой виджет</string>
     <string name="glass_card_widget_missing">Этот виджет недоступен</string>
+    <string name="glass_card_clock">Часы</string>
+    <string name="glass_card_waiting_core">Ожидание запуска OverDrive…</string>
+    <string name="glass_card_waiting_short">Ожидание…</string>
+    <string name="glass_card_as_of">Данные на %1$s</string>
 </resources>
