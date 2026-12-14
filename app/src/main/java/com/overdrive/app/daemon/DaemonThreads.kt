@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * [SWEEP_SECONDS] s ([startSweep]). Runtime and framework threads (GC, JIT, binder, codecs, HWUI) are left alone.
  *
  * Cores ([CpuPlacement]): in the camera daemon, time-critical threads also run on the fast cores while those have
- * headroom, and every other thread keeps all of them. The sweep logs [ThreadTimeLog]'s line every two minutes.
+ * headroom, and every other thread keeps all of them. Debug builds log [ThreadTimeLog]'s lines every two minutes.
  */
 object DaemonThreads {
     private const val TAG = "DaemonThreads"
@@ -187,7 +187,7 @@ object DaemonThreads {
 
     /**
      * Sets the library and SDK threads' tiers now and every [SWEEP_SECONDS] s, and starts core placement with its
-     * guard (every [CpuPlacement.GUARD_SECONDS] s) and the thread-time line (every [ThreadTimeLog.SECONDS] s). The
+     * guard (every [CpuPlacement.GUARD_SECONDS] s) and, in debug builds, the time lines (every [ThreadTimeLog.SECONDS] s). The
      * camera daemon's start; once; never throws.
      */
     @JvmStatic
@@ -196,7 +196,8 @@ object DaemonThreads {
         if (sweeper != null) return
         try {
             val executor = ScheduledThreadPoolExecutor(1, factory("DaemonThreads", Work.HOUSEKEEPING))
-            every(executor, 1L, ThreadTimeLog.SECONDS) { CpuPlacement.timeTick() }
+            // The thread- and process-time lines are diagnostics for our own cars: debug builds only.
+            if (com.overdrive.app.BuildConfig.DEBUG) every(executor, 1L, ThreadTimeLog.SECONDS) { CpuPlacement.timeTick() }
             every(executor, 2L, SWEEP_SECONDS) { sweepOnce() }
             every(executor, 3L, CpuPlacement.GUARD_SECONDS) { CpuPlacement.guardTick() }
             sweeper = executor
