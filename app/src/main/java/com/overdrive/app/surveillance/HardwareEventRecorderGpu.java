@@ -6935,12 +6935,15 @@ public class HardwareEventRecorderGpu {
         java.util.List<AacCircularBuffer.Packet> stagedAudio = job.historyAudio;
         job.historyCursor = null;
         job.historyAudio = null;
+        int selectedCount = cursor != null ? cursor.remaining() : 0;
         int flushedCount = 0;
+        long flushedSpanUs = 0L;
+        String videoStopReason = null;
         boolean videoFlushComplete = false;
         try {
             if (cursor != null) {
                 try {
-                    while (true) {
+                    while (flushedCount < selectedCount) {
                         // Writer shutdown check: stopDiskWriterThread flips
                         // diskWriterRunning and interrupts this thread, then
                         // joins for only 2s — under slow SD this loop could
@@ -6949,8 +6952,7 @@ public class HardwareEventRecorderGpu {
                         // closes the cursor and clears flushInProgress.
                         if (!diskWriterRunning
                                 || Thread.currentThread().isInterrupted()) {
-                            logger.warn("History write interrupted by writer "
-                                + "shutdown after " + flushedCount + " packets");
+                            videoStopReason = "writer shutdown";
                             break;
                         }
                         int sz = cursor.peekSize();
@@ -6970,8 +6972,7 @@ public class HardwareEventRecorderGpu {
                         }
                         synchronized (muxerLock) {
                             if (!muxerStarted || muxer == null) {
-                                // Muxer already closed (instant stop / trigger
-                                // rollback) — the rest of the history is moot.
+                                videoStopReason = "muxer closed";
                                 break;
                             }
                             historyReadBuffer.position(0);
@@ -6979,16 +6980,16 @@ public class HardwareEventRecorderGpu {
                             writeRebased(muxer, trackIndex,
                                     historyReadBuffer, historyReadInfo);
                             recordedFrames++;
+                            flushedSpanUs = writtenVideoSpanUs;
                             lastDiskWrittenMs = System.currentTimeMillis();
                         }
                         flushedCount++;
                     }
-                    if (cursor.aborted()) {
-                        logger.warn("Pre-record history write aborted by concurrent keyframe (pin broken) — partial write of "
-                            + flushedCount + " packets");
+                    videoFlushComplete = selectedCount > 0 && flushedCount == selectedCount;
+                    if (!videoFlushComplete && videoStopReason == null) {
+                        // Both an incoming keyframe and a ring reset can invalidate a pin.
+                        videoStopReason = cursor.aborted() ? "cursor invalidated" : "cursor ended";
                     }
-                    videoFlushComplete = !cursor.aborted()
-                            && cursor.remaining() == 0 && flushedCount > 0;
                 } catch (Throwable t) {
                     // Catch Throwable, not Exception: an OOMError inside
                     // cursor.next()/put() must not leave the pin stuck on an
@@ -6998,6 +6999,7 @@ public class HardwareEventRecorderGpu {
                     // The cursor is closed in the finally below; recording
                     // continues with a truncated pre-record window — exactly
                     // the right degraded behaviour.
+                    videoStopReason = "write failure";
                     logger.error("Pre-record history write failed at packet "
                         + flushedCount + " — partial history, continuing recording: "
                         + t.getMessage());
@@ -7008,14 +7010,13 @@ public class HardwareEventRecorderGpu {
             if (stagedAudio != null && !stagedAudio.isEmpty()) {
                 if (videoFlushComplete) {
                     int audioCount = 0;
+                    String audioStopReason = "packets rejected";
                     try {
                         for (AacCircularBuffer.Packet ap : stagedAudio) {
                             // Same writer-shutdown bail-out as the video loop.
                             if (!diskWriterRunning
                                     || Thread.currentThread().isInterrupted()) {
-                                logger.warn("History audio write interrupted by "
-                                    + "writer shutdown after " + audioCount
-                                    + " packets");
+                                audioStopReason = "writer shutdown";
                                 break;
                             }
                             int len = ap.data.length;
@@ -7031,26 +7032,41 @@ public class HardwareEventRecorderGpu {
                             synchronized (muxerLock) {
                                 if (!muxerStarted || muxer == null
                                         || audioTrackIndex < 0 || audioConfig == null) {
+                                    audioStopReason = "audio track unavailable";
                                     break;
                                 }
-                                writeRebasedAudio(muxer, audioTrackIndex,
-                                        historyReadBuffer, historyReadInfo);
-                                audioCount++;
+                                if (writeRebasedAudio(muxer, audioTrackIndex,
+                                        historyReadBuffer, historyReadInfo)) {
+                                    audioCount++;
+                                }
                             }
                         }
                     } catch (Throwable t) {
+                        audioStopReason = "write failure";
                         logger.warn("History audio write failed after "
                             + audioCount + " packets: " + t.getMessage());
                     }
-                    logger.info("History audio write complete: "
-                            + audioCount + " packets queued after video");
+                    String audioResult = audioCount + "/" + stagedAudio.size()
+                        + " audio packets written";
+                    if (audioCount == stagedAudio.size()) {
+                        logger.info("Pre-record audio complete: " + audioResult);
+                    } else {
+                        logger.warn("Pre-record audio incomplete: " + audioResult
+                            + "; " + audioStopReason);
+                    }
                 } else {
                     logger.warn("Audio pre-record discarded: matching video history incomplete");
                 }
             }
-            if (flushedCount > 0) {
-                logger.info("History write complete: " + flushedCount
-                    + " pre-record frames written to disk");
+            if (cursor != null) {
+                String historyResult = flushedCount + "/" + selectedCount
+                    + " video packets written, span=" + flushedSpanUs / 1000L + "ms";
+                if (videoFlushComplete) {
+                    logger.info("Pre-record history complete: " + historyResult);
+                } else {
+                    logger.warn("Pre-record history incomplete: " + historyResult
+                        + "; " + videoStopReason);
+                }
             }
         } finally {
             flushInProgress = false;
