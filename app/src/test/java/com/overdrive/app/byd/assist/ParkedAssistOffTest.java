@@ -6,8 +6,11 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffStationaryReader.Reading;
 import com.overdrive.app.monitor.GearMonitor;
 
 import org.json.JSONObject;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
 import java.util.EnumSet;
 
 import static com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control.*;
@@ -17,16 +20,39 @@ import static com.overdrive.app.byd.assist.ParkedAssistOff.*;
 import static org.junit.Assert.*;
 
 public class ParkedAssistOffTest {
+    @Rule public final TemporaryFolder folder = new TemporaryFolder();
+
+    @Test
+    public void aRestartDoesNotRearmTheSameIgnition() throws Exception {
+        File marker = new File(folder.getRoot(), "cycle");
+        assertTrue(ParkedAssistOff.claim(marker, "boot1"));
+        assertFalse(ParkedAssistOff.claim(marker, "boot1"));
+        assertTrue(ParkedAssistOff.claim(marker, "boot2"));
+        assertFalse(ParkedAssistOff.claim(marker, "boot2"));
+        assertTrue(marker.delete());
+        assertTrue(ParkedAssistOff.claim(marker, "boot2"));
+    }
+
     private static final EnumSet<Control> SDK = EnumSet.of(SLW, LDA, CPD);
 
     @Test
-    public void onlyExportedSwitchesAreOfferedRegardlessOfCarName() throws Exception {
-        for (String id : new String[]{"sealudmi", "seal", "atto3", "dolphin", "sealion7", ""}) {
+    public void sharedSdkFieldsDoNotProveLaneOrChildSupport() throws Exception {
+        for (String id : new String[]{"sealudmi", "seal", "seal-u", "atto3", "dolphin", "sealion7", ""}) {
             JSONObject car = new JSONObject().put("modelId", id).put("modelSource", "user");
-            assertEquals(SDK, supported(car, false, false, EnumSet.allOf(Control.class)));
-            assertEquals(EnumSet.of(LDA), supported(car, false, false, EnumSet.of(LDA)));
-            assertTrue(supported(car, false, false, EnumSet.noneOf(Control.class)).isEmpty());
+            assertEquals(EnumSet.of(SLW), supported(car, false, false, EnumSet.allOf(Control.class)));
+            assertTrue(supported(car, false, false, EnumSet.of(LDA, CPD)).isEmpty());
         }
+        JSONObject car = new JSONObject().put("modelId", "seal-u-dmi");
+        for (String source : new String[]{"", "auto", "legacy", "unset", "unknown"}) {
+            car.put("modelSource", source);
+            assertEquals(EnumSet.of(SLW), supported(car, false, false, SDK));
+        }
+        car.put("modelSource", "user");
+        assertEquals(SDK, supported(car, false, false, EnumSet.allOf(Control.class)));
+        assertEquals(EnumSet.of(LDA), supported(car, false, false, EnumSet.of(LDA)));
+        assertEquals(EnumSet.of(SLW), supported(car, true, false, SDK));
+        assertTrue(supported(car, false, true, SDK).isEmpty());
+        assertTrue(supported(car, false, false, EnumSet.noneOf(Control.class)).isEmpty());
     }
 
     @Test
@@ -54,13 +80,15 @@ public class ParkedAssistOffTest {
         car.put("modelSource", "unset");
         assertEquals(EnumSet.of(SLW), supported(car, true, false, SDK));
         assertTrue(supported(car, true, true, SDK).isEmpty());
-        assertEquals(EnumSet.of(LDA, CPD), supported(car, false, true, SDK));
+        assertTrue(supported(car, false, true, SDK).isEmpty());
+        assertEquals(EnumSet.of(SLW, LDA), filterEquipment(EnumSet.copyOf(SDK), false));
+        assertEquals(SDK, filterEquipment(EnumSet.copyOf(SDK), true));
         assertEquals(3, SDK.size());
     }
 
     @Test
     public void anExportedElkaPairAndSavedPreferenceCannotAuthorizeAnUnverifiedWrite() throws Exception {
-        JSONObject car = new JSONObject().put("modelId", "sealudmi").put("modelSource", "user")
+        JSONObject car = new JSONObject().put("modelId", "seal-u-dmi").put("modelSource", "user")
                 .put("assistOffElkaParked", true).put("assistOffElka", true);
         assertTrue(supported(car, false, false, EnumSet.of(ELKA)).isEmpty());
         for (int value = 0; value <= 3; value++) assertEquals(UNKNOWN, state(ELKA, value));
@@ -68,7 +96,7 @@ public class ParkedAssistOffTest {
 
     @Test
     public void switchDomainsAreIndependentAndDelayedChildDetectionIsPreserved() {
-        assertEquals(OFF, state(LDA, 0));
+        assertEquals(UNKNOWN, state(LDA, 0));
         for (int mode = 1; mode <= 3; mode++) assertEquals(ON, state(LDA, mode));
         assertEquals(OFF, state(CPD, 2));
         assertEquals(ON, state(CPD, 1));

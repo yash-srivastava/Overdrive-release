@@ -9,11 +9,18 @@ import com.overdrive.app.byd.BydFeatureIds;
 import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.config.UnifiedConfigManager;
+import com.overdrive.app.config.VehicleModelSelection;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.monitor.AccMonitor;
+import com.overdrive.app.power.AdbRecoveryLease;
+import com.overdrive.app.util.ScratchRoot;
 
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
 import java.util.EnumSet;
 
 import static com.overdrive.app.byd.assist.DiLink5AssistOffPlan.GEAR_PARK;
@@ -40,7 +47,8 @@ public final class ParkedAssistOff {
                 && BydFeatureIds.declares("Adas.ADAS_SLW_FUNC_SWITCH_STATE_SET", BydFeatureIds.ADAS_SLW_FUNC_SWITCH_STATE_SET)) {
             controls.add(Control.SLW);
         }
-        if (BydFeatureIds.declares("Setting.SETTING_CPD_SWITCH_STATUS", BydFeatureIds.SETTING_CPD_SWITCH_STATUS)
+        if (BydFeatureIds.SETTING_CPD_CONFIG > 0
+                && BydFeatureIds.declares("Setting.SETTING_CPD_SWITCH_STATUS", BydFeatureIds.SETTING_CPD_SWITCH_STATUS)
                 && BydFeatureIds.declares("Setting.SETTING_CPD_SWITCH_STATUS_SET", BydFeatureIds.SETTING_CPD_SWITCH_STATUS_SET)) {
             controls.add(Control.CPD);
         }
@@ -59,7 +67,23 @@ public final class ParkedAssistOff {
         static final EnumSet<Control> CONTROLS = legacyControls();
     }
 
+    /** Wait for live equipment data at ignition, but never offer an unconfirmed CPD switch. */
     public static EnumSet<Control> supported(JSONObject vehicle) {
+        EnumSet<Control> controls = candidates(vehicle);
+        return filterEquipment(controls, !controls.contains(Control.CPD)
+                || BydDataCollector.getInstance().hasChildPresenceDetection());
+    }
+
+    public static EnumSet<Control> supported(JSONObject vehicle, boolean cpdEquipped) {
+        return filterEquipment(candidates(vehicle), cpdEquipped);
+    }
+
+    static EnumSet<Control> filterEquipment(EnumSet<Control> controls, boolean cpdEquipped) {
+        if (!cpdEquipped) controls.remove(Control.CPD);
+        return controls;
+    }
+
+    private static EnumSet<Control> candidates(JSONObject vehicle) {
         boolean di5 = DiLink5Platform.isSelected();
         return supported(vehicle, di5, D50fDmsOffApplier.available(),
                 di5 ? EnumSet.of(Control.SLW) : LegacySdk.CONTROLS);
@@ -67,16 +91,19 @@ public final class ParkedAssistOff {
 
     static EnumSet<Control> supported(JSONObject vehicle, boolean di5, boolean d50f,
             EnumSet<Control> sdk) {
-        if (DiLink5AssistOffGate.modelConfirmedForProfile(
+        if (d50f || DiLink5AssistOffGate.modelConfirmedForProfile(
                 di5, vehicle.optString("modelId"), vehicle.optString("modelSource"))) {
             return EnumSet.noneOf(Control.class);
         }
         EnumSet<Control> result = EnumSet.copyOf(sdk);
-        // A Seal U reports ELKA 1 while the OEM screen shows ON. The IDs alone cannot
-        // establish the switch encoding. Keep unverified controls out even after a restore.
-        result.retainAll(EnumSet.of(Control.SLW, Control.LDA, Control.CPD));
-        if (di5) result.retainAll(EnumSet.of(Control.SLW));
-        if (d50f) result.remove(Control.SLW);
+        // The SDK shares tables across models. A declared setter alone does not establish its encoding.
+        String model = vehicle.optString("modelId");
+        String source = VehicleModelSelection.normalizeSource(vehicle.optString("modelSource"), model);
+        if (di5 || !VehicleModelSelection.SOURCE_USER.equals(source) || !"seal-u-dmi".equals(model)) {
+            result.retainAll(EnumSet.of(Control.SLW));
+        } else {
+            result.retainAll(EnumSet.of(Control.SLW, Control.LDA, Control.CPD));
+        }
         return result;
     }
 
@@ -86,14 +113,16 @@ public final class ParkedAssistOff {
 
     private static boolean stillEnabled(Control control) {
         JSONObject vehicle = UnifiedConfigManager.getVehicle();
-        return optedIn(vehicle, control) && supported(vehicle).contains(control);
+        return optedIn(vehicle, control) && candidates(vehicle).contains(control);
     }
 
     /** Repeated ON reports and startup reconciliation are the same ignition. */
     public synchronized void onPowerOn(Context context, BydDataCollector collector) {
-        if (context == null || evaluated) return;
+        if (context == null || evaluated || !collector.isAccOn() || !collector.isInitialized()) return;
         evaluated = true;
         try {
+            // Claim before reading preferences. Enabling a switch mid-drive must wait for the next ACC edge.
+            if (!claim(marker(context), AdbRecoveryLease.currentBootId())) return;
             JSONObject vehicle = UnifiedConfigManager.getVehicle();
             EnumSet<Control> pending = EnumSet.noneOf(Control.class);
             for (Control control : ORDER) {
@@ -101,22 +130,51 @@ public final class ParkedAssistOff {
             }
             if (pending.isEmpty()) return;
             boolean di5 = DiLink5Platform.isSelected();
-            pending.retainAll(supported(vehicle));
+            pending.retainAll(candidates(vehicle));
             if (pending.isEmpty()) return;
             worker = new Thread(() -> run(context, collector, di5, pending), "ParkedAssistOff");
             worker.setDaemon(true);
             worker.start();
-        } catch (RuntimeException failure) {
+        } catch (IOException | RuntimeException | LinkageError failure) {
             logger.warn("Startup assistance skipped: " + failure);
         }
     }
 
-    /** Revoke any in-flight attempt before the next ignition. */
-    public synchronized void cancel() {
+    // A producer can restart within a drive. Only ACC OFF or a fresh boot re-arms a startup.
+    private static File marker(Context context) {
+        String name = ".parked-assist-cycle";
+        if (!DiLink5Platform.isSelected()) return new File(ScratchRoot.path(name));
+        File dir = context.getFilesDir();
+        if (dir == null) throw new IllegalStateException("App storage unavailable");
+        return new File(dir, name);
+    }
+
+    static boolean claim(File marker, String bootId) throws IOException {
+        try (RandomAccessFile file = new RandomAccessFile(marker, "rw");
+                FileLock lock = file.getChannel().tryLock()) {
+            if (lock == null || (file.length() > 0 && bootId.equals(file.readUTF()))) return false;
+            file.seek(0);
+            file.writeUTF(bootId);
+            file.setLength(file.getFilePointer());
+            return true;
+        }
+    }
+
+    public synchronized void stop() {
         Thread old = worker;
         worker = null;
-        evaluated = false;
         if (old != null) old.interrupt();
+    }
+
+    public synchronized void onAccOff(Context context) {
+        stop();
+        evaluated = false;
+        try {
+            File file = marker(context);
+            if (!file.delete() && file.exists()) logger.warn("Could not re-arm parked assistance");
+        } catch (RuntimeException failure) {
+            logger.warn("Parked assistance reset failed: " + failure);
+        }
     }
 
     private boolean current(BydDataCollector collector, boolean di5) {
@@ -150,7 +208,8 @@ public final class ParkedAssistOff {
     static State state(Control control, int value) {
         switch (control) {
             case LDA:
-                if (value == 0) return State.OFF;
+                // A zero before a live nonzero mode can be an unpopulated SDK response.
+                if (value == 0) return State.UNKNOWN;
                 return value >= 1 && value <= 3 ? State.ON : State.UNKNOWN;
             case CPD:
                 if (value == 3) return State.DELAY;
@@ -167,16 +226,17 @@ public final class ParkedAssistOff {
                         : collector.readSpeedLimitWarningNow();
                 return slw == null ? State.UNKNOWN : slw ? State.ON : State.OFF;
             case LDA: return state(control, collector.getLaneAssistMode());
-            case CPD: return state(control, collector.readChildPresenceDetectionNow());
+            case CPD: return collector.hasChildPresenceDetection()
+                    ? state(control, collector.readChildPresenceDetectionNow()) : State.UNKNOWN;
             default: return State.UNKNOWN;
         }
     }
 
-    private static void requestOff(Control control, BydDataCollector collector) {
+    private static boolean requestOff(Control control, BydDataCollector collector) {
         switch (control) {
-            case SLW: collector.setSpeedLimitWarning(false, false); break;
-            case LDA: collector.setLaneAssistMode(0); break;
-            case CPD: collector.setChildPresenceDetection(2); break;
+            case SLW: return collector.setSpeedLimitWarning(false, false);
+            case LDA: return collector.setLaneAssistMode(0);
+            case CPD: return collector.setChildPresenceDetection(2);
             default: throw new IllegalArgumentException(control.key());
         }
     }
@@ -197,25 +257,40 @@ public final class ParkedAssistOff {
                         continue;
                     }
                     State state = read(control, context, collector, di5);
+                    if (state == State.ON && !stillEnabled(control)) {
+                        pending.remove(control);
+                        continue;
+                    }
+                    if (state == State.ON && control == Control.CPD && !collector.hasChildPresenceDetection()) {
+                        state = State.UNKNOWN;
+                    }
                     Decision parked = decide(motion(context, collector, di5));
                     if (parked == Decision.STOP) return;
-                    if (state == State.OFF || state == State.DELAY) {
+                    // OFF can be stale during power-up. Delayed CPD is a distinct user choice.
+                    if (state == State.DELAY) {
                         pending.remove(control);
                         continue;
                     }
                     if (parked == Decision.WAIT || state != State.ON) continue;
-                    pending.remove(control);
-                    if (!stillEnabled(control)) continue;
                     if (!current(collector, di5) || SystemClock.elapsedRealtime() >= deadline) return;
-                    requestOff(control, collector);
-                    long until = SystemClock.elapsedRealtime() + VERIFY_WINDOW_MS;
-                    boolean confirmed;
-                    do {
+                    pending.remove(control);
+                    if (!requestOff(control, collector)) {
+                        logger.warn(control + " startup request rejected");
+                        continue;
+                    }
+                    long until = Math.min(deadline, SystemClock.elapsedRealtime() + VERIFY_WINDOW_MS);
+                    boolean confirmed = false;
+                    while (!confirmed && SystemClock.elapsedRealtime() < until) {
                         Thread.sleep(VERIFY_POLL_MS);
-                        if (!current(collector, di5)
-                                || decide(motion(context, collector, di5)) != Decision.SEND) return;
-                        confirmed = read(control, context, collector, di5) == State.OFF;
-                    } while (!confirmed && SystemClock.elapsedRealtime() < until);
+                        if (!current(collector, di5)) return;
+                        if (SystemClock.elapsedRealtime() >= until) break;
+                        Decision check = decide(motion(context, collector, di5));
+                        if (check == Decision.STOP) return;
+                        if (check == Decision.WAIT) continue;
+                        // LDA reached this point only after a live active mode and an accepted write.
+                        confirmed = control == Control.LDA ? collector.getLaneAssistMode() == 0
+                                : read(control, context, collector, di5) == State.OFF;
+                    }
                     if (confirmed) logger.info(control + " verified off");
                     else logger.warn(control + " off not confirmed");
                 }

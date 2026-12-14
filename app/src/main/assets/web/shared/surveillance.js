@@ -125,6 +125,7 @@ BYD.surveillance = {
         // Some cars have dedicated DMS and SLW support alongside parked-only controls.
         assistOffDmsAvailable: false,
         assistOffSlwOnly: false,
+        assistOffConfirmModel: false,
         assistOffParked: {},
         // Low-power-while-parked master toggle (mirrors camera.surveillanceIdleThrottle
         // + oemDashcam.idleThrottleWhenParked, which are driven together). Default
@@ -2651,11 +2652,17 @@ BYD.surveillance = {
         this.config.assistOff[control] = (on === true);
     },
 
+    _assistOffScope() {
+        if (this.config.assistOffAvailable === true) return 'sealion7';
+        return this.config.assistOffDmsAvailable === true ? 'd50f' : 'parked';
+    },
+
     toggleAssistOff(control) {
         if (this._assistOffControls.indexOf(control) < 0) return;
         const el = document.getElementById(this._assistOffInputId(control));
         if (!el) return;
         const previous = this._assistOffEnabled(control);
+        const scope = this._assistOffScope();
         if (el.disabled) {
             el.checked = previous;
             return;
@@ -2716,17 +2723,15 @@ BYD.surveillance = {
             danger: true
         });
         Promise.resolve(proceed).then(function (ok) {
-            if (!ok) {
-                if (el) el.checked = previous;
-                self._setAssistOffLocal(control, previous);
+            if (!ok || scope !== self._assistOffScope() || el.disabled) {
+                self.applyAssistOffUI();
                 return;
             }
             self._persistAssistOff(control, true, el, previous);
         }).catch(function () {
-            if (el) el.checked = previous;
-            self._setAssistOffLocal(control, previous);
+            self.applyAssistOffUI();
             if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(t('surveillance.assist_off_save_failed',
+                BYD.utils.toast(t('surveillance.startup_assist_save_failed',
                     'Could not save the startup assistance setting'), 'error');
             }
         });
@@ -2736,14 +2741,15 @@ BYD.surveillance = {
         const self = this;
         const t = (k, fb) => (BYD.i18n && BYD.i18n.t
             ? (BYD.i18n.t(k) || fb) : fb);
-        const writeKey = 'assistOff.' + control;
+        const writeKey = 'assistOff.' + this._assistOffScope() + '.' + control;
         const writeVersion = this._nextImmediateWrite(writeKey);
         this._setAssistOffLocal(control, on);
         this.applyAssistOffUI();
-        const body = { assistOff: {} };
+        const body = { assistOff: {}, assistOffScope: this._assistOffScope() };
         body.assistOff[control] = on;
         this._writeJson('/api/surveillance/config', body)
           .then(function () {
+              if (body.assistOffScope !== self._assistOffScope()) return;
               if (self.savedConfig) {
                   if (!self.savedConfig.assistOff
                           || typeof self.savedConfig.assistOff !== 'object') {
@@ -2763,7 +2769,8 @@ BYD.surveillance = {
                   BYD.utils.toast(msg, 'success');
               }
           }).catch(function (error) {
-              if (!self._isLatestImmediateWrite(writeKey, writeVersion)) return;
+              if (body.assistOffScope !== self._assistOffScope()
+                      || !self._isLatestImmediateWrite(writeKey, writeVersion)) return;
               const persisted = self.savedConfig && self.savedConfig.assistOff
                   && typeof self.savedConfig.assistOff[control] === 'boolean'
                   ? self.savedConfig.assistOff[control] : previous;
@@ -2773,7 +2780,7 @@ BYD.surveillance = {
               if (BYD.utils && BYD.utils.toast) {
                   const fallback = error && error.message
                       ? error.message : 'Could not save the startup assistance setting';
-                  BYD.utils.toast(t('surveillance.assist_off_save_failed', fallback), 'error');
+                  BYD.utils.toast(t('surveillance.startup_assist_save_failed', fallback), 'error');
               }
           });
     },
@@ -2789,7 +2796,7 @@ BYD.surveillance = {
             if (!toggle) return;
             const on = available || parked.includes(control)
                 || (d50f && (control === 'dms' || control === 'slw'));
-            toggle.checked = on && this._assistOffEnabled(control);
+            toggle.checked = this._assistOffEnabled(control);
             toggle.disabled = !on;
             const row = toggle.closest ? toggle.closest('.setting-row') : null;
             if (row) {
@@ -2808,7 +2815,12 @@ BYD.surveillance = {
         this._setAssistOffText(section, parked.length ? 'surveillance.assist_off_section_parked'
             : d50f ? 'surveillance.assist_off_section_d50f' : 'surveillance.assist_off_section');
         const hint = document.getElementById('survAssistOffUnavailableHint');
-        if (hint) hint.style.display = available || partial ? 'none' : 'block';
+        if (hint) {
+            const confirm = this.config.assistOffConfirmModel === true;
+            this._setAssistOffText(hint, confirm ? 'surveillance.startup_assist_confirm_model'
+                : 'surveillance.startup_assist_unavailable');
+            hint.style.display = confirm || !(available || partial) ? 'block' : 'none';
+        }
     },
 
     _setAssistOffText(target, key) {
