@@ -30,6 +30,8 @@ public final class DestinationFactory {
             case "webdav":
             case "nextcloud":
                 return new WebDavDestination(d.id, d.params, HttpFactory.client(mode, pin), ledger);
+            case "smb":
+                return new SmbDestination(d.id, d.params);
             case "sftp":
                 return new SftpDestination(d.id, d.params, mode);
             default:
