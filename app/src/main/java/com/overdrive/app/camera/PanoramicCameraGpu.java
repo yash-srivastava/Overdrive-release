@@ -1408,8 +1408,13 @@ public class PanoramicCameraGpu {
 
     private volatile int targetFps = 15;  // Desired frame rate for camera
     private final Object legacyFpsLock = new Object();
-    private final java.util.concurrent.Executor legacyFpsExecutor =
-        task -> java.util.concurrent.ForkJoinPool.commonPool().execute(task);
+    // A wedged HAL can block the vendor call indefinitely: keep follow-ups on one
+    // thread of their own, never on the common pool other daemon work shares.
+    private static final java.util.concurrent.Executor LEGACY_FPS_THREAD =
+        java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("LegacyCameraFps",
+                com.overdrive.app.daemon.DaemonThreads.Work.CONTROL));
+    private final java.util.concurrent.Executor legacyFpsExecutor = LEGACY_FPS_THREAD;
     private volatile LegacyFpsOwner legacyFpsOwner;
     private long legacyFpsRevision;  // guarded by legacyFpsLock
 
