@@ -41,4 +41,8 @@
     <string name="wgsetup_delete_message">Туннель остановится, а конфигурация и закрытый ключ будут удалены.</string>
     <string name="wgsetup_deleted">Конфигурация WireGuard удалена</string>
     <string name="wgsetup_delete_failed">Не удалось удалить конфигурацию</string>
+    <string name="wgsetup_import_pick_title">Выбрать файл конфигурации</string>
+    <string name="wgsetup_import_qr_picture">Фото QR-кода…</string>
+    <string name="wgsetup_import_none_found">Файл .conf не найден в Download, Documents или Overdrive либо на USB-накопителе. Скопируйте файл в корневую папку USB-накопителя или в Download и повторите попытку.</string>
+    <string name="wgsetup_import_no_picker">В этой мультимедийной системе нет окна выбора файлов</string>
 </resources>

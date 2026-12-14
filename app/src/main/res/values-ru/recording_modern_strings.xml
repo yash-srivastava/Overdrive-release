@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_library_loading">Загрузка записей</string>
+    <string name="recording_library_refreshing">Обновление записей</string>
+    <string name="recording_library_loading_more">Загрузка других записей</string>
+    <string name="recording_library_page_error">Не удалось загрузить другие записи.</string>
+    <string name="recording_library_page_unavailable">Другие записи временно недоступны.</string>
+    <string name="recording_library_refresh_error">Не удалось обновить список. Показаны ранее загруженные записи.</string>
+    <string name="recording_library_fatal_title">Не удалось открыть записи</string>
+    <string name="recording_library_fatal_body">Проверьте службу записи и накопитель, затем повторите попытку.</string>
+    <string name="recording_library_select">Выбрать записи</string>
+    <string name="recording_library_open_filters">Фильтр записей</string>
+    <string name="recording_library_clear_search">Очистить поиск по месту</string>
+    <string name="recording_preview_details">Сведения о записи</string>
+    <string name="cd_expand_recording_details">Показать сведения о записи</string>
+    <string name="cd_collapse_recording_details">Скрыть сведения о записи</string>
+    <string name="recording_item_description">%1$s, %2$s, %3$s. Открыть запись.</string>
+    <string name="recording_item_selection_description">%1$s, %2$s, %3$s. %4$s</string>
+    <string name="recording_item_selected_action">Выбрано. Двойное нажатие отменяет выбор.</string>
+    <string name="recording_item_not_selected_action">Не выбрано. Двойное нажатие выбирает.</string>
+    <string name="recording_item_select">Выбрать %1$s</string>
+    <string name="recording_item_deselect">Отменить выбор %1$s</string>
+    <string name="cd_pause">Пауза</string>
+    <string name="cd_player_unmute">Включить звук</string>
+    <string name="cd_player_mute_audio">Выключить звук</string>
+    <string name="video_player_buffering">Загрузка видео</string>
+    <string name="video_player_error_title">Не удалось воспроизвести запись</string>
+    <string name="video_player_error_decoder_hint">Во время записи OverDrive у мультимедийной системы могут закончиться свободные видеодекодеры. На временной шкале ролик по-прежнему можно воспроизвести, но медленнее.</string>
+    <string name="video_player_error_body">Файл может быть недоступен или накопитель отключён.</string>
+    <string name="video_player_retry">Повторить попытку</string>
+    <string name="video_player_next">Следующая запись</string>
+    <string name="video_timeline_empty">Шкала событий. События не обнаружены.</string>
+    <string name="video_timeline_events">Шкала событий. Обнаружено событий: %1$d. Нажмите для перехода к ближайшему событию.</string>
+    <string name="video_timeline_selected">Событие %1$s в %2$s</string>
+</resources>

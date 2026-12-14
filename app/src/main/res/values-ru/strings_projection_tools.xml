@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_app_density">DPI приложения</string>
+    <string name="projection_app_keyboard">Клавиатура</string>
+    <string name="projection_app_guidance">Инструменты приложения</string>
+    <string name="projection_tools_select_app">Сначала выберите проецируемое приложение.</string>
+    <string name="projection_tools_daemon_unavailable">Служба приборной панели недоступна. Повторите попытку после подключения.</string>
+    <string name="projection_tools_save">Сохранить</string>
+    <string name="projection_tools_save_failed">Не удалось сохранить настройку. Повторите попытку.</string>
+    <string name="projection_density_description">Плотность экрана для %1$s при следующей проекции. Укажите 0, чтобы сохранить плотность дисплея, или 96–480 DPI.\n\nПлотность влияет на все карты и наложения этого дисплея во время проекции. После остановки прежнее значение восстанавливается, когда дисплей снова безопасно доступен.</string>
+    <string name="projection_density_range">Введите 0 или целое число от 96 до 480.</string>
+    <string name="projection_density_saved">Сохранено. Остановите и заново запустите проекцию приложения для применения плотности.</string>
+    <string name="projection_density_not_applied">При последней проекции не удалось применить плотность: %1$s</string>
+    <string name="projection_guidance_di3">Навигационные подсказки DI3 на приборной панели и лобовом стекле (требуется проверка в автомобиле)</string>
+    <string name="projection_guidance_di5">Экспериментальная навигационная полоса DI5</string>
+    <string name="projection_guidance_notifications">Доступ к уведомлениям карт</string>
+    <string name="projection_guidance_setup">Сохраните, затем запустите навигацию в RoadSense. Google Maps или Waze также требуют доступ к уведомлениям карт.\n\nОставьте HUD DI3 включённым и остановите штатную навигацию. Если автомобиль поддерживает настройку навигации на HUD, включите её; она есть не на всех моделях. Этот переключатель не включает сам HUD; отображение стрелок ещё нужно проверить в автомобиле.</string>
+    <string name="projection_guidance_setup_di5">Сохраните, затем запустите навигацию в RoadSense. Google Maps или Waze также требуют доступ к уведомлениям карт.\n\nНавигационная полоса DI5 экспериментальная. Перед проверкой остановите полноэкранную проекцию на приборную панель или карту. Подсказки на лобовом стекле недоступны на DI5.</string>
+    <string name="projection_keyboard_auto">Автоматически открывать клавиатуру DI5 для текстовых полей приборной панели</string>
+    <string name="projection_guidance_saved">Сохранено. Подсказки на лобовом стекле доступны только на DI3; отображение полосы DI5 ещё требуется проверить в автомобиле.</string>
+    <string name="projection_tools_dialog_title">Инструменты проекции</string>
+    <string name="projection_tools_description">Настройте навигацию, размер приложения и ввод текста для приборной панели.</string>
+    <string name="projection_tools_navigation">Навигационные подсказки</string>
+    <string name="projection_tools_navigation_description">Выберите, где будут появляться указания RoadSense или уведомлений карт.</string>
+    <string name="projection_tools_density">Размер отображения приложения</string>
+    <string name="projection_tools_density_description">Настройте плотность экрана выбранного приложения для следующей проекции.</string>
+    <string name="projection_tools_keyboard_description">Ввод текста в проецируемое приложение и автоматический вызов клавиатуры. Только DI5.</string>
+    <string name="projection_tools_density_value">Плотность экрана (DPI)</string>
+    <string name="projection_tools_density_default">0 — сохранить плотность дисплея · 96–480 — задать свой размер</string>
+    <string name="projection_tools_di3_title">HUD и приборная панель DI3</string>
+    <string name="projection_tools_di3_description">Отправляет указания на HUD лобового стекла и полосу приборной панели. Проверьте отображение стрелок в автомобиле.</string>
+    <string name="projection_tools_di3_only">Доступно в режиме DI3.</string>
+    <string name="projection_tools_di5_title">Навигационная полоса DI5</string>
+    <string name="projection_tools_di5_description">Экспериментальные указания на полосе приборной панели. Подсказки на лобовом стекле недоступны в DI5.</string>
+    <string name="projection_tools_di5_only">Доступно в режиме DI5.</string>
+    <string name="projection_tools_setup">Начало работы</string>
+</resources>
