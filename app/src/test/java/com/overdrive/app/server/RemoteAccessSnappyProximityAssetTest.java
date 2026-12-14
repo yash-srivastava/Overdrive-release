@@ -26,6 +26,17 @@ public class RemoteAccessSnappyProximityAssetTest {
     private static final String DOCS = "docs/remote-access.md";
 
     @Test
+    public void departureRuleFollowsBluetoothSupportAndPreservesSavedPreferences() throws IOException {
+        String handler = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/RemoteAccessApiHandler.java");
+        assertTrue(handler.contains("boolean connectedRssi = BluetoothPlatformSupport.connectedRssiSupported()"));
+        assertTrue(handler.contains(".put(\"sealion7WalkAwaySupported\", connectedRssi)"));
+        assertTrue(handler.contains("return settings.optBoolean(RemoteAccessSettings.SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT);"));
+        assertTrue(readRepositoryFile(SCRIPT).contains("capabilities.sealion7WalkAwaySupported === true"));
+        assertTrue(readRepositoryFile(PAGE).contains("after repeated weak readings"));
+    }
+
+    @Test
     public void advancedTimingFieldsCarryTheNewDefaultsAndFloors() throws IOException {
         String html = readRepositoryFile(PAGE);
         assertTrue(html.contains("id=\"raNearWindowSeconds\" min=\"2\" max=\"60\" step=\"1\" value=\"2\" required"));
