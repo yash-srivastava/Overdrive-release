@@ -201,6 +201,9 @@ object RemoteDevVirtualDisplay {
     private class Session(private val application: Application) {
         private val closed = AtomicBoolean(false)
         private val encoding = AtomicBoolean(false)
+        private val imageUseLock = Any()
+        private var imageUsers = 0
+        private var readerToClose: ImageReader? = null
         private val forceNextFrame = AtomicBoolean(true)
         private val frameSequence = AtomicLong()
         private val droppedBlackFrames = AtomicLong()
@@ -255,7 +258,7 @@ object RemoteDevVirtualDisplay {
                     "Invalid private display id $displayId"
                 }
             } catch (error: Throwable) {
-                closed.set(true)
+                markClosed()
                 release(openedDisplay, openedReader)
                 throw error
             }
@@ -302,32 +305,56 @@ object RemoteDevVirtualDisplay {
         }
 
         private fun onImageAvailable(source: ImageReader) {
-            val image = try { source.acquireLatestImage() } catch (_: Throwable) { null } ?: return
+            synchronized(imageUseLock) {
+                if (closed.get()) return
+                imageUsers++
+            }
+            var submitted = false
+            try {
+                submitted = submitImage(source)
+            } finally {
+                if (!submitted) finishImageUse()
+            }
+        }
+
+        private fun submitImage(source: ImageReader): Boolean {
+            val image = try { source.acquireLatestImage() } catch (_: Throwable) { null } ?: return false
             val now = SystemClock.elapsedRealtime()
             val forced = forceNextFrame.getAndSet(false)
             if (!forced && now < nextEncodeAtElapsedMs) {
                 image.close()
-                return
+                return false
             }
             if (!encoding.compareAndSet(false, true)) {
                 forceNextFrame.set(forced)
                 image.close()
-                return
+                return false
             }
             nextEncodeAtElapsedMs = now + STREAM_FRAME_INTERVAL_MS
-            try {
+            return try {
                 encoder.execute {
                     try { encode(image) }
                     catch (error: Throwable) { Log.w(TAG, "Frame encode failed", error) }
                     finally {
                         try { image.close() } catch (_: Throwable) {}
                         encoding.set(false)
+                        finishImageUse()
                     }
                 }
-            } catch (error: Throwable) {
+                true
+            } catch (_: Throwable) {
                 try { image.close() } catch (_: Throwable) {}
                 encoding.set(false)
+                false
             }
+        }
+
+        private fun finishImageUse() {
+            val pending = synchronized(imageUseLock) {
+                imageUsers--
+                if (imageUsers == 0) readerToClose.also { readerToClose = null } else null
+            }
+            if (pending != null) releaseImageResources(pending)
         }
 
         private fun encode(image: Image) {
@@ -384,7 +411,7 @@ object RemoteDevVirtualDisplay {
                 // the independent byte array already returned to the caller.
                 jpegBuffer.reset()
             }
-            latestFrame.set(
+            publishFrame(
                 CachedFrame(
                     sequence = frameSequence.incrementAndGet(),
                     jpeg = bytes,
@@ -397,8 +424,20 @@ object RemoteDevVirtualDisplay {
             )
         }
 
+        private fun publishFrame(frame: CachedFrame) {
+            synchronized(imageUseLock) {
+                if (!closed.get()) latestFrame.set(frame)
+            }
+        }
+
+        private fun markClosed(): Boolean = synchronized(imageUseLock) {
+            if (!closed.compareAndSet(false, true)) return@synchronized false
+            latestFrame.set(null)
+            true
+        }
+
         fun close() {
-            if (!closed.compareAndSet(false, true)) return
+            if (!markClosed()) return
             release(virtualDisplay, reader)
             Log.i(TAG, "Private virtual display released")
         }
@@ -406,16 +445,26 @@ object RemoteDevVirtualDisplay {
         private fun release(display: VirtualDisplay?, imageReader: ImageReader?) {
             try { imageReader?.setOnImageAvailableListener(null, null) } catch (_: Throwable) {}
             try { display?.release() } catch (_: Throwable) {}
-            try { imageReader?.close() } catch (_: Throwable) {}
             encoder.shutdown()
+            // ImageReader.close invalidates acquired planes. A callback owns the
+            // reader from acquisition through the encoder task or rejection.
+            val closeNow = synchronized(imageUseLock) {
+                if (imageUsers == 0) true else {
+                    readerToClose = imageReader
+                    false
+                }
+            }
+            if (closeNow) releaseImageResources(imageReader)
             try { encoder.awaitTermination(750, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
-            if (encoder.isTerminated) {
-                stagingBitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
-                outputBitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
-            }
             try { thread.quitSafely() } catch (_: Throwable) {}
+        }
+
+        private fun releaseImageResources(imageReader: ImageReader?) {
+            try { imageReader?.close() } catch (_: Throwable) {}
+            stagingBitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
+            outputBitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
             latestFrame.set(null)
         }
     }
