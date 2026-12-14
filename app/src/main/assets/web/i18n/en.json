@@ -7129,7 +7129,7 @@
     "automatic_unlock": "Automatic unlock",
     "automatic_lock": "Automatic lock",
     "sealion7_walk_away": "Require Away signal before locking on disconnect",
-    "sealion7_walk_away_desc": "Calibrate Near and Away in Advanced mode. A disconnection only counts toward locking after repeated weak readings. Time spent Away and confirming the disconnect both count toward lock confirmation.",
+    "bluetooth_walk_away_desc": "Calibrate Near and Away in Advanced mode. A disconnection only counts toward locking after repeated weak readings. Time spent Away and confirming the disconnect both count toward lock confirmation.",
     "sealion7_walk_away_lock_detail": "Every active phone must be freshly Away. A disconnection can confirm departure only after an Away signal.",
     "unlock_trigger": "Unlock trigger",
     "unlock_trigger_away_to_near": "Away → Near",

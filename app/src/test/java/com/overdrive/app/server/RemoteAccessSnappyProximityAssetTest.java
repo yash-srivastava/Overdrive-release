@@ -33,7 +33,12 @@ public class RemoteAccessSnappyProximityAssetTest {
         assertTrue(handler.contains(".put(\"sealion7WalkAwaySupported\", connectedRssi)"));
         assertTrue(handler.contains("return settings.optBoolean(RemoteAccessSettings.SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT);"));
         assertTrue(readRepositoryFile(SCRIPT).contains("capabilities.sealion7WalkAwaySupported === true"));
-        assertTrue(readRepositoryFile(PAGE).contains("after repeated weak readings"));
+        String html = readRepositoryFile(PAGE);
+        String description = new JSONObject(readRepositoryFile(EN)).getJSONObject("remote_access")
+                .getString("bluetooth_walk_away_desc");
+        assertTrue(description.contains("after repeated weak readings"));
+        assertTrue(html.contains("data-i18n=\"remote_access.bluetooth_walk_away_desc\">" + description + "<"));
+        assertFalse(html.contains("remote_access.sealion7_walk_away_desc"));
     }
 
     @Test
