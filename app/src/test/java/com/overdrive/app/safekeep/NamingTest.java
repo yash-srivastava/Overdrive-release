@@ -84,6 +84,42 @@ public class NamingTest {
     }
 
     @Test
+    public void simpleLayoutUsesDateAndOriginalNameWithoutChangingOtherBackupPaths() throws Exception {
+        SafeKeepConfig cfg = config("simple");
+        SafeKeepConfig.Destination dest = cfg.destination("backup");
+        String loop = "cam1_20240229_140312.mp4";
+        assertTrue(dest.simpleLayout);
+        assertFalse(dest.videoOnly);
+        assertFalse(dest.waitForDestination);
+        assertEquals("archive/2024-02-29/" + loop,
+                Naming.mediaPath(cfg, dest, Naming.Kind.LOOP_CLIP, loop, CAPTURE, null, false));
+        assertEquals("archive/2024-02-29/" + EVENT + ".age",
+                Naming.mediaPath(cfg, dest, Naming.Kind.EVENT_CLIP, EVENT, CAPTURE, FOLDER, true));
+        assertEquals("archive/2024-02-29/" + SIDECAR,
+                Naming.mediaPath(cfg, dest, Naming.Kind.EVENT_SIDECAR, SIDECAR, CAPTURE, FOLDER, false));
+        assertEquals("archive/OverDrive/Test Car/.overdrive/trips/" + CAPTURE + ".json",
+                Naming.tripRowPath(cfg, dest, CAPTURE, false));
+        dest.params.remove("prefix");
+        assertEquals("2024-02-29/" + loop,
+                Naming.mediaPath(cfg, dest, Naming.Kind.LOOP_CLIP, loop, CAPTURE, null, false));
+        assertFalse(config("human").destination("backup").simpleLayout);
+        assertFalse(config("machine").destination("backup").simpleLayout);
+    }
+
+    @Test
+    public void videoOnlyIsOptInAndBothSidecarKindsAreRecognized() throws Exception {
+        SafeKeepConfig.Destination phone = new SafeKeepConfig.Destination(new JSONObject()
+                .put("type", "sftp").put("videoOnly", true));
+        assertTrue(phone.videoOnly);
+        assertFalse(config("human").destination("backup").videoOnly);
+        for (Naming.Kind kind : Naming.Kind.values()) {
+            assertEquals(kind == Naming.Kind.EVENT_SIDECAR || kind == Naming.Kind.CLIP_SIDECAR,
+                    Naming.isSidecar(kind));
+        }
+        assertFalse(Naming.isSidecar(null));
+    }
+
+    @Test
     public void humanLayoutKeepsEventFilesTogether() throws Exception {
         SafeKeepConfig cfg = config("human");
         SafeKeepConfig.Destination dest = cfg.destination("backup");

@@ -244,6 +244,7 @@ window.SafeKeepBadges = (function () {
             manual_only: t('safekeep.r_manual_only', 'Uploads only when you ask'),
             mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
             waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for home Wi-Fi (local network destination)'),
+            waiting_destination: t('safekeep.r_waiting_destination', 'Waiting for local SFTP server'),
             live_view: t('safekeep.r_live_view', 'Paused while live view is open'),
             event_recording: t('safekeep.r_event', 'Paused while an event is recording'),
             recorder_busy: t('safekeep.r_recorder_busy', 'Paused: the recorder needs the card'),

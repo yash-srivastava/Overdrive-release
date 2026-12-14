@@ -98,6 +98,17 @@ to omit event photos from new uploads to the rule's destinations. The option is 
 default. Sentry videos and timeline metadata are still backed up according to the rule.
 Local thumbnails and files already uploaded are not deleted by this setting.
 
+For a phone running a local SFTP server, edit the existing storage and select **Simple** folder
+layout, **Video clips only**, and **Wait for local destination**. Simple stores newly queued recordings
+as `YYYY-MM-DD/original-filename.mp4` inside the configured remote folder (use a dedicated folder per
+vehicle). Existing queue paths and completed history are preserved; existing remote files are not moved
+or deleted by these options. Temporary partial files may exist during a transfer. Use **What & when**
+to enable only Dashcam recordings for that destination, exclude windshield camera clips, and select
+Home Wi-Fi with mobile data disabled. Use a direct connection and disable age encryption if you
+need to play files directly.
+The phone must keep its SFTP server running; waiting for an unreachable server does not start it.
+Deleting a completed clip on the phone does not erase SafeKeep's upload history on the head unit.
+
 ### SafeKeep SMB backups
 
 In SafeKeep, add **SMB / Windows share** and enter the server address, share name, optional folder,

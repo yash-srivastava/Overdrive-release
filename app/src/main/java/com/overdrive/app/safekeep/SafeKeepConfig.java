@@ -41,6 +41,9 @@ public final class SafeKeepConfig {
         public final String name;
         public final boolean enabled;
         public final boolean humanLayout;
+        public final boolean simpleLayout;
+        public final boolean videoOnly;
+        public final boolean waitForDestination;
         public final String proxyMode;
         public final boolean encrypt;
         public final List<String> recipients;
@@ -55,7 +58,11 @@ public final class SafeKeepConfig {
             type = j.optString("type", "").toLowerCase(Locale.ROOT);
             name = j.optString("name", type);
             enabled = j.optBoolean("enabled", true);
-            humanLayout = !"machine".equals(j.optString("layout", "s3".equals(type) ? "machine" : "human"));
+            String layout = j.optString("layout", "s3".equals(type) ? "machine" : "human");
+            humanLayout = !"machine".equals(layout);
+            simpleLayout = "simple".equals(layout);
+            videoOnly = j.optBoolean("videoOnly", false);
+            waitForDestination = "sftp".equals(type) && j.optBoolean("waitForDestination", false);
             proxyMode = j.optString("proxyMode", "auto");
             JSONObject enc = j.optJSONObject("encryption");
             List<String> r = new ArrayList<>();

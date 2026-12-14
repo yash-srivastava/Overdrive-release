@@ -172,7 +172,7 @@ final class Enqueuer {
                 if (d == null || !d.enabled || !destsDone.add(destId)) continue;
                 if (onlyDests != null && !onlyDests.contains(destId)) continue;
                 boolean enc = d.encrypt && r.encrypt != 0;
-                List<File> files = new ArrayList<>(sidecars);
+                List<File> files = d.videoOnly ? new ArrayList<>() : new ArrayList<>(sidecars);
                 files.add(anchor);
                 for (File f : files) {
                     boolean isAnchor = f == anchor;

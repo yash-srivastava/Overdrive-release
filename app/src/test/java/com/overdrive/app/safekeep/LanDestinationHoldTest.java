@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 /** #1748: a LAN-only SafeKeep destination is held while the car can only reach it over mobile data. */
@@ -71,6 +72,20 @@ public class LanDestinationHoldTest {
         // Hostnames are never resolved here.
         assertNull(NetRoute.probeTo("nas.local"));
         assertNull(NetRoute.probeTo(null));
+    }
+
+    @Test
+    public void waitingForReachabilityIsOptInAndLimitedToLocalSftp() throws Exception {
+        JSONObject d = new JSONObject().put("type", "sftp")
+                .put("params", new JSONObject().put("host", "192.168.1.20").put("port", 1234));
+        assertFalse(Engine.waitsForLocalDestination(new SafeKeepConfig.Destination(d)));
+        d.put("waitForDestination", true);
+        assertTrue(Engine.waitsForLocalDestination(new SafeKeepConfig.Destination(d)));
+        d.put("type", "smb");
+        assertFalse(Engine.waitsForLocalDestination(new SafeKeepConfig.Destination(d)));
+        d.put("type", "sftp").put("params", new JSONObject().put("host", "nas.example.com"));
+        assertFalse(Engine.waitsForLocalDestination(new SafeKeepConfig.Destination(d)));
+        assertFalse(Engine.waitsForLocalDestination(null));
     }
 
     @Test

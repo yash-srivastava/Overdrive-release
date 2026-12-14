@@ -47,6 +47,10 @@ public final class Naming {
         return null;
     }
 
+    static boolean isSidecar(Kind kind) {
+        return kind == Kind.EVENT_SIDECAR || kind == Kind.CLIP_SIDECAR;
+    }
+
     static boolean isSentryThumbnail(Kind kind, String name) {
         return kind == Kind.EVENT_SIDECAR && name != null && name.toLowerCase(Locale.ROOT).endsWith(".jpg");
     }
@@ -105,6 +109,11 @@ public final class Naming {
      */
     public static String mediaPath(SafeKeepConfig cfg, SafeKeepConfig.Destination d, Kind kind,
                                    String fileName, long ts, String eventFolder, boolean encrypted) {
+        if (d.simpleLayout) {
+            String prefix = d.params.optString("prefix", "").replaceAll("^/+|/+$", "");
+            String p = (prefix.isEmpty() ? "" : prefix + "/") + fmt("yyyy-MM-dd", ts) + "/" + fileName;
+            return encrypted ? p + ".age" : p;
+        }
         String root = root(cfg, d);
         String p;
         if (d.humanLayout) {

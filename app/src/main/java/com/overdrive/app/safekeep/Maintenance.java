@@ -176,7 +176,8 @@ final class Maintenance {
     /** The clip, or (while recent) one of its sidecars, has no row on this destination. */
     private boolean missingFor(String destId, File anchor, boolean recent) {
         if (!e.ledger.hasRowFor(destId, Naming.fileKey(anchor.getName()))) return true;
-        if (!recent) return false;
+        SafeKeepConfig.Destination d = e.cfg.destination(destId);
+        if (!recent || (d != null && d.videoOnly)) return false;
         File dir = anchor.getParentFile();
         String stem = Naming.stem(anchor.getName());
         for (String ext : SIDECARS) {
@@ -252,6 +253,7 @@ final class Maintenance {
             if (drv == null || !d.enabled || !drv.caps().canDelete || d.params.optBoolean("writeOnly", false)) {
                 continue;
             }
+            if (Engine.waitsForLocalDestination(d) && !e.lanReachable(d)) continue;
             String st = e.destState(d.id).state;
             if (!"ok".equals(st) && !"quota_full".equals(st)) continue;
             int budget = PRUNE_MAX_PER_RUN;
@@ -283,6 +285,7 @@ final class Maintenance {
             SafeKeepConfig.Destination d = e.cfg.destination(destId);
             Destination drv = e.dests.get(destId);
             if (d == null || drv == null || !drv.caps().canDelete || d.params.optBoolean("writeOnly", false)) return;
+            if (Engine.waitsForLocalDestination(d) && !e.lanReachable(d)) return;
             try {
                 // Unknown or already-low usage means the refusal came from elsewhere: the 30-min hold stands.
                 if (checkQuota(drv, d, PRUNE_MAX_PER_RUN) == Relief.FREED) e.setDestState(destId, "ok", null, 0);

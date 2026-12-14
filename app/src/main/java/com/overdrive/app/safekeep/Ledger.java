@@ -89,11 +89,16 @@ public final class Ledger {
     }
 
     public boolean open() {
+        return open(JDBC_URL);
+    }
+
+    // Also used by JVM tests with an isolated in-memory database.
+    boolean open(String jdbcUrl) {
         synchronized (lock) {
             if (conn != null) return true;
             try {
                 Class.forName("org.h2.Driver");
-                conn = DriverManager.getConnection(JDBC_URL, "sa", "");
+                conn = DriverManager.getConnection(jdbcUrl, "sa", "");
                 try (Statement st = conn.createStatement()) {
                     st.execute("SET CACHE_SIZE 1024");
                     st.execute("CREATE TABLE IF NOT EXISTS sync_item ("
@@ -486,17 +491,20 @@ public final class Ledger {
         return exec(sql, args);
     }
 
-    private static final String PENDING_SENTRY_THUMBNAILS = "dest_id=? AND state='" + PENDING + "'"
-            + " AND kind='EVENT_SIDECAR' AND LOWER(logical_key) LIKE '%.jpg'";
+    private static String pendingSidecars(boolean all) {
+        return "dest_id=? AND state='" + PENDING + "' AND " + (all
+                ? "kind IN ('EVENT_SIDECAR','CLIP_SIDECAR')"
+                : "kind='EVENT_SIDECAR' AND LOWER(logical_key) LIKE '%.jpg'");
+    }
 
-    List<Item> sentryThumbnailSessions(String destId) {
-        return query("SELECT * FROM sync_item WHERE " + PENDING_SENTRY_THUMBNAILS
+    List<Item> excludedSidecarSessions(String destId, boolean all) {
+        return query("SELECT * FROM sync_item WHERE " + pendingSidecars(all)
                 + " AND session_json IS NOT NULL", 500, destId);
     }
 
-    int skipSentryThumbnails(String destId) {
+    int skipExcludedSidecars(String destId, boolean all) {
         return exec("UPDATE sync_item SET state='" + SKIPPED + "', error_class='" + SKIP_UNROUTED + "',"
-                + " session_json=NULL, crypt_json=NULL, bytes_confirmed=0 WHERE " + PENDING_SENTRY_THUMBNAILS,
+                + " session_json=NULL, crypt_json=NULL, bytes_confirmed=0 WHERE " + pendingSidecars(all),
                 destId);
     }
 

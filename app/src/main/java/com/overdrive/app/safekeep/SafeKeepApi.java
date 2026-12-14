@@ -429,7 +429,8 @@ public final class SafeKeepApi {
             throw new IllegalStateException("secure_store_failed");
         }
         JSONObject patch = new JSONObject();
-        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption"}) {
+        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption",
+                "videoOnly", "waitForDestination"}) {
             if (j.has(k)) patch.put(k, j.get(k));
         }
         JSONObject pins = pinParamsOnly(j.optJSONObject("params"));
@@ -575,6 +576,7 @@ public final class SafeKeepApi {
                 else if (!d.enabled) hold = "disabled";
                 else if (!e.dests.containsKey(d.id)) hold = "dest_unavailable";
                 else hold = Engine.destHold(e.destState(d.id), now);
+                if (hold == null && Engine.waitsForLocalDestination(d) && !lan) hold = "waiting_destination";
                 if (hold == null && !guards.ok) hold = guards.reason;
                 if (hold == null && capHit) hold = "mobile_cap";
                 if (hold == null) hold = tinyBp;

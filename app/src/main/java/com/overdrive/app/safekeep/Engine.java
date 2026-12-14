@@ -344,9 +344,9 @@ final class Engine {
         // Also catches retried rows and transfers that stood down after a rules change.
         boolean skipped = false;
         for (SafeKeepConfig.Destination d : c.destinations) {
-            if (c.includesSentryThumbnails(d.id)) continue;
-            for (Ledger.Item it : ledger.sentryThumbnailSessions(d.id)) abandonSession(it);
-            if (ledger.skipSentryThumbnails(d.id) > 0) skipped = true;
+            if (!d.videoOnly && c.includesSentryThumbnails(d.id)) continue;
+            for (Ledger.Item it : ledger.excludedSidecarSessions(d.id, d.videoOnly)) abandonSession(it);
+            if (ledger.skipExcludedSidecars(d.id, d.videoOnly) > 0) skipped = true;
         }
         if (skipped) rebuildPins();
         int pending = ledger.countWhere("state='" + Ledger.PENDING + "'");
@@ -413,6 +413,10 @@ final class Engine {
                 continue;
             }
             boolean lan = lanReachable(d);
+            if (!lan && waitsForLocalDestination(d)) {
+                whyOut[0] = "waiting_destination";
+                continue;
+            }
             // #1748: a LAN-only destination that isn't reachable now and would only be tried over
             // mobile data is held: not attempted, not a failure, resumed on a later plan.
             if (!lan && lanHold(d)) {
@@ -555,8 +559,11 @@ final class Engine {
         if (stopping) return "stopping";
         long now = System.currentTimeMillis();
         SafeKeepConfig c = cfg;
-        if (Naming.isSentryThumbnail(Naming.Kind.parse(t.item.kind), t.item.logicalKey)
-                && !c.includesSentryThumbnails(t.item.destId)) return Ledger.SKIP_UNROUTED;
+        Naming.Kind kind = Naming.Kind.parse(t.item.kind);
+        SafeKeepConfig.Destination current = c.destination(t.item.destId);
+        if ((current != null && current.videoOnly && Naming.isSidecar(kind))
+                || (Naming.isSentryThumbnail(kind, t.item.logicalKey)
+                && !c.includesSentryThumbnails(t.item.destId))) return Ledger.SKIP_UNROUTED;
         UploadSignals.Snap s = signals.capture(2000);
         accrueParked(s, true);
         if (t.isPauseRequested() || pausedUntil > now) return "paused_by_user";
@@ -565,10 +572,12 @@ final class Engine {
         if (hold != null) return hold;
         Policy.Verdict g = signals.guards(c, s);
         if (!g.ok) return g.reason;
+        boolean lan = lanReachable(t.dcfg);
+        if (waitsForLocalDestination(current) && !lan) return "waiting_destination";
         JSONObject eff = Policy.effective(t.route == null ? null : t.route.rule);
         boolean mobileOk = t.item.manual && t.item.meta().optBoolean("mobileOk", false);
-        Policy.Verdict r = t.item.manual ? manualVerdict(t.item, t.route, c, s, lanReachable(t.dcfg))
-                : Policy.rule(eff, c, s, t.item.pclass, lanReachable(t.dcfg), false, false);
+        Policy.Verdict r = t.item.manual ? manualVerdict(t.item, t.route, c, s, lan)
+                : Policy.rule(eff, c, s, t.item.pclass, lan, false, false);
         if (!r.ok) return r.reason;
         String bp = governor.backpressure(c, s, t.item.pclass);
         if (bp != null) return bp;
@@ -796,6 +805,18 @@ final class Engine {
         }
         lanProbe.put(hostPort, new long[]{ok ? 1 : 0, now});
         return ok;
+    }
+
+    /** Opt-in wait applies only to SFTP endpoints already classified as local by SafeKeep. */
+    static boolean waitsForLocalDestination(SafeKeepConfig.Destination d) {
+        return d != null && d.waitForDestination && lanHostPort(d) != null;
+    }
+
+    /** Re-probe after a network error rather than trusting a cached successful connection. */
+    boolean destinationOfflineAfterError(SafeKeepConfig.Destination d) {
+        if (!waitsForLocalDestination(d)) return false;
+        lanProbe.remove(lanHostPort(d));
+        return !lanReachable(d);
     }
 
     /** {@link LanHold}: true when {@code d} is LAN-only and no local route can reach it now. */

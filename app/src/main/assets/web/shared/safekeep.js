@@ -264,6 +264,7 @@ window.SK = (function () {
             interactive: t('safekeep.r_interactive', 'Paused for blind spot / voice / remote view'),
             mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
             waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for home Wi-Fi (local network destination)'),
+            waiting_destination: t('safekeep.r_waiting_destination', 'Waiting for local SFTP server'),
             paused_by_user: t('safekeep.r_paused', 'Paused by you'),
             backoff: t('safekeep.r_backoff', 'Retrying shortly'),
             rate_limited: t('safekeep.r_rate_limited', 'Storage asked us to slow down; retrying'),
@@ -1218,8 +1219,10 @@ window.SK = (function () {
         var body = field('skEdName', t('safekeep.name', 'Name'), d.name)
             + settingRow(t('safekeep.enabled', 'Enabled'), '', toggle('skEdEnabled', d.enabled !== false))
             + (d.type === 'smb' ? '' : settingRow(t('safekeep.proxy', 'Connection'), '', select('skEdProxy', proxyOptions(), d.proxyMode || 'auto')))
-            + settingRow(t('safekeep.layout', 'Folder layout'), t('safekeep.layout_desc', 'Readable: dated folders you can browse. Compact: lifecycle-friendly prefixes.'),
-                select('skEdLayout', [['human', t('safekeep.layout_human', 'Readable')], ['machine', t('safekeep.layout_machine', 'Compact')]], d.layout || (d.type === 's3' ? 'machine' : 'human')))
+            + settingRow(t('safekeep.layout', 'Folder layout'), t('safekeep.layout_desc', 'Readable: dated folders you can browse. Compact: lifecycle-friendly prefixes. Simple: recordings in one folder per day; existing uploads keep their paths.'),
+                select('skEdLayout', [['human', t('safekeep.layout_human', 'Readable')], ['machine', t('safekeep.layout_machine', 'Compact')], ['simple', t('safekeep.layout_simple', 'Simple')]], d.layout || (d.type === 's3' ? 'machine' : 'human')))
+            + settingRow(t('safekeep.video_only', 'Video clips only'), t('safekeep.video_only_desc', 'Exclude recording thumbnails, metadata and subtitles. Other backup categories are configured in What & when.'), toggle('skEdVideoOnly', d.videoOnly === true))
+            + (d.type !== 'sftp' ? '' : settingRow(t('safekeep.wait_destination', 'Wait for local destination'), t('safekeep.wait_destination_desc', 'For a local SFTP server, wait while its port is unreachable without counting failed upload attempts.'), toggle('skEdWaitDestination', d.waitForDestination === true)))
             + '<div class="sk-sub">' + esc(t('safekeep.retention', 'Keep in storage')) + '</div>'
             + settingRow(t('safekeep.keep_events', 'Events & saved clips'), '', select('skEdEvents', [['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['180', '180 ' + t('safekeep.days', 'days')], ['365', '1 ' + t('safekeep.year', 'year')], ['0', t('safekeep.forever', 'Forever')]], ret.eventsDays == null ? 90 : ret.eventsDays))
             + settingRow(t('safekeep.keep_loop', 'Dashcam recordings'), '', select('skEdArchive', [['7', '7 ' + t('safekeep.days', 'days')], ['14', '14 ' + t('safekeep.days', 'days')], ['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['0', t('safekeep.forever', 'Forever')]], ret.archiveDays == null ? 14 : ret.archiveDays))
@@ -1240,6 +1243,8 @@ window.SK = (function () {
                         var patch = {
                             id: d.id, name: val('skEdName').trim() || d.name, enabled: checked('skEdEnabled'),
                             proxyMode: d.type === 'smb' ? 'direct' : val('skEdProxy'), layout: val('skEdLayout'),
+                            videoOnly: checked('skEdVideoOnly'),
+                            waitForDestination: d.type === 'sftp' && checked('skEdWaitDestination'),
                             retention: { eventsDays: parseInt(val('skEdEvents'), 10), archiveDays: parseInt(val('skEdArchive'), 10), maxQuotaPct: parseInt(val('skEdQuota'), 10), settingsKeep: (ret.settingsKeep || 10) }
                         };
                         if (checked('skEdEncrypt')) {

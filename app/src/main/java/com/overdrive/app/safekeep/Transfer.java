@@ -444,6 +444,11 @@ final class Transfer implements Runnable {
     private void onError(DestError e) {
         final Ledger ledger = engine.ledger;
         long now = System.currentTimeMillis();
+        if (e.kind == DestError.Kind.NETWORK && engine.destinationOfflineAfterError(
+                engine.cfg.destination(dcfg.id))) {
+            ledger.markRetry(item.id, "waiting_destination", "waiting_destination", now + 15_000, false);
+            return;
+        }
         switch (e.kind) {
             case ABORTED:
                 if (cancel) {
