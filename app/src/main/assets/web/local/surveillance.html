@@ -570,16 +570,8 @@
                             </div>
                         </div>
 
-                        <!-- Opt-in DiLink 5 assist-off profile: FIVE independent per-control
-                             toggles (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF. Each one
-                             turns a driver-assistance feature off at every ignition, because the
-                             car re-enables them per power cycle. Available only when the DiLink 5
-                             mode is selected AND the vehicle model is explicitly confirmed as the
-                             Sealion 7 (assistOffAvailable from /api/surveillance/config); otherwise
-                             the inputs stay disabled and the hint below explains why. Inputs start
-                             disabled (hydration lock) and are enabled by applyAssistOffUI(). Turning
-                             any of them ON asks for confirmation (driver-assistance change). The
-                             rows are NOT part of the onOnly dimming: they act at ignition ON. -->
+                        <!-- Startup assistance. The server selects the available rows.
+                             Each toggle starts disabled and requires confirmation to enable. -->
                         <!-- Wrapped so app-shell's inlineHints() doesn't take this section label
                              (a .setting-hint right after a .setting-row) as the keep-alive row's subtitle. -->
                         <div class="assist-off-section" data-advanced="1">
@@ -657,7 +649,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-hint" data-advanced="1" id="survAssistOffUnavailableHint" style="display:none;" data-i18n="surveillance.assist_off_unavailable_hint">Available only in DiLink 5 mode with the vehicle model set to Sealion 7 in Settings.</div>
+                        <div class="setting-hint" data-advanced="1" id="survAssistOffUnavailableHint" style="display:none;" data-i18n="surveillance.startup_assist_unavailable">No compatible startup switches were detected on this car.</div>
 
                         <!-- Shown only while USB power is OFF: SD card is unpowered while
                              parked, so surveillance records to Internal. Visibility driven
@@ -2136,7 +2128,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

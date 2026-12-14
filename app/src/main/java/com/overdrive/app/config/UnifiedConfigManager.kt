@@ -1282,11 +1282,9 @@ object UnifiedConfigManager {
                 }
             )
         }
-        // Opt-in DiLink 5 assist-off profile: one flag per driver-assistance control
-        // (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF. Each turns its feature off
-        // at every ignition. Runtime eligibility additionally requires DiLink 5 mode
-        // AND an explicitly confirmed sealion7 selection (modelSource != unset) —
-        // evaluated by the applier in the app process, never here.
+        // The Sealion 7 and D50F use their existing startup profiles. Other cars
+        // require a separate parked-only SLW opt-in, including after a restore.
+        if (!vehicle.has("assistOffSlwParked")) vehicle.put("assistOffSlwParked", false)
         if (!vehicle.has("assistOffCpd")) vehicle.put("assistOffCpd", false)
         if (!vehicle.has("assistOffLda")) vehicle.put("assistOffLda", false)
         if (!vehicle.has("assistOffElka")) vehicle.put("assistOffElka", false)

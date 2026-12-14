@@ -1,5 +1,13 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.byd.assist.D50fDmsOffApplier;
+import com.overdrive.app.byd.assist.DiLink5AssistOffGate;
+import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
+import com.overdrive.app.byd.assist.DiLink5AssistOffProfile;
+import com.overdrive.app.byd.assist.ParkedAssistOff;
+import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.UnifiedConfigManager;
+import com.overdrive.app.config.VehicleModelSelection;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import com.overdrive.app.daemon.CameraDaemon;
@@ -14,6 +22,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.OutputStream;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Surveillance API Handler - manages surveillance configuration and status.
@@ -25,6 +36,32 @@ import java.io.OutputStream;
 public class SurveillanceApiHandler {
     
     private static final String UNIFIED_CONFIG_FILE = com.overdrive.app.util.ScratchRoot.path("overdrive_config.json");
+
+    /** Reject the entire patch if the dialog was opened for a different profile or capability. */
+    static Map<String, Object> startupPatch(JSONObject request, String scope, boolean dedicated,
+            boolean d50f, EnumSet<Control> parked) {
+        String active = dedicated ? "sealion7" : d50f ? "d50f" : "parked";
+        if (!active.equals(scope) || request.length() == 0) return null;
+        Map<String, Object> values = new LinkedHashMap<>();
+        for (Control control : DiLink5AssistOffGate.Control.values()) {
+            if (!request.has(control.key())) continue;
+            Object value = request.opt(control.key());
+            if (!(value instanceof Boolean)) return null;
+            String key = control.configKey();
+            if (!dedicated && !d50f) {
+                if (control != Control.SLW || !parked.contains(control)) return null;
+                key = ParkedAssistOff.KEY;
+            } else if (!dedicated && control != Control.SLW && control != Control.DMS) {
+                return null;
+            }
+            values.put(key, value);
+        }
+        Object driving = request.opt(DiLink5AssistOffProfile.JSON_WHILE_DRIVING);
+        if (dedicated && driving instanceof Boolean) {
+            values.put(DiLink5AssistOffProfile.KEY_WHILE_DRIVING, driving);
+        }
+        return values.size() == request.length() ? values : null;
+    }
 
     /** Turns Sentry off or decides when it stays off: asks like /disable. Sensitivity saves don't. */
     static boolean mayTurnSentryOff(JSONObject data) {
@@ -825,11 +862,7 @@ public class SurveillanceApiHandler {
         // Test switch (#1911): lifts the parked window's 4-min cap. Shown only with the opt-in on.
         config.put("byd100fParkedNoTimeLimit", survConfig.optBoolean(
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false));
-        // Opt-in DiLink 5 assist-off profile (per control, all default OFF). The
-        // preferences live in the "vehicle" section next to the model selection
-        // they depend on. assistOffAvailable is true only in DiLink 5 mode with
-        // the model EXPLICITLY confirmed as the Sealion 7 (never the
-        // modelSource=unset renderer default); the toggles stay disabled otherwise.
+        // The SLW row is shared. Only its storage key and startup worker depend on the profile.
         org.json.JSONObject vehicleConfig =
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
         org.json.JSONObject assistOffJson = com.overdrive.app.byd.assist.DiLink5AssistOffProfile
@@ -837,16 +870,18 @@ public class SurveillanceApiHandler {
         assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                         .whileDrivingFromVehicle(vehicleConfig));
+        String slwKey = ParkedAssistOff.preferenceKey(vehicleConfig);
+        boolean parkedSlw = !slwKey.equals(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.KEY_SLW);
+        if (parkedSlw) assistOffJson.put("slw", Boolean.TRUE.equals(vehicleConfig.opt(slwKey)));
+        config.put("assistOffSlwOnly", parkedSlw && ParkedAssistOff.supported());
         config.put("assistOff", assistOffJson);
-        config.put("assistOffAvailable",
-                com.overdrive.app.byd.assist.DiLink5AssistOffGate.modelConfirmedForProfile(
-                        com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected(),
-                        vehicleConfig.optString("modelId", ""),
-                        vehicleConfig.optString("modelSource", "")));
-        // D50F head units, any ingestion mode: only the DMS and SLW toggles apply
-        // (D50fDmsOffApplier).
-        config.put("assistOffDmsAvailable",
-                com.overdrive.app.byd.assist.D50fDmsOffApplier.available());
+        boolean di5 = DiLink5Platform.isSelected();
+        String model = vehicleConfig.optString("modelId");
+        String source = vehicleConfig.optString("modelSource");
+        config.put("assistOffAvailable", DiLink5AssistOffGate.modelConfirmedForProfile(di5, model, source));
+        config.put("assistOffDmsAvailable", D50fDmsOffApplier.available());
+        config.put("assistOffConfirmModel", di5 && !D50fDmsOffApplier.available()
+                && !VehicleModelSelection.SOURCE_USER.equals(VehicleModelSelection.normalizeSource(source, model)));
         // HV-battery SoC surveillance cutoff (%). Lives in the "power" section
         // (the key SocCutoffMonitor reads), NOT "surveillance" — surface it on
         // the surveillance config so the General-tab slider can hydrate. 0=Off.
@@ -2036,47 +2071,31 @@ public class SurveillanceApiHandler {
                         + " (SocCutoffMonitor reads live on next SoC tick)");
             }
 
-            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms|slw|whileDriving: bool}}.
-            // Pure persist into the "vehicle" section; the app-process applier re-reads
-            // it on the next ACC-ON transition and itself gates on DiLink 5 mode plus an
-            // explicitly confirmed Sealion 7 selection, so an off-platform preference is
-            // inert. Only the named controls change; absent keys are left alone.
+            // Persist only the requested controls. The vehicle process applies them at startup.
             if (configJson.has("assistOff")) {
-                org.json.JSONObject assistOff = configJson.optJSONObject("assistOff");
-                java.util.Map<String, Object> assistOffValues = new java.util.LinkedHashMap<>();
-                if (assistOff != null) {
-                    for (com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control control
-                            : com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control.values()) {
-                        if (assistOff.has(control.key())) {
-                            assistOffValues.put(
-                                    com.overdrive.app.byd.assist.DiLink5AssistOffProfile
-                                            .keyFor(control),
-                                    assistOff.optBoolean(control.key(), false));
-                        }
-                    }
-                    String whileDriving =
-                            com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING;
-                    if (assistOff.has(whileDriving)) {
-                        assistOffValues.put(
-                                com.overdrive.app.byd.assist.DiLink5AssistOffProfile
-                                        .KEY_WHILE_DRIVING,
-                                assistOff.optBoolean(whileDriving, false));
-                    }
-                }
-                if (assistOffValues.isEmpty()) {
+                JSONObject assistOff = configJson.optJSONObject("assistOff");
+                if (assistOff == null || assistOff.length() == 0) {
                     HttpResponse.sendJsonError(out,
                             "assistOff must name at least one of cpd, lda, elka, dms, slw, whileDriving");
                     return;
                 }
-                boolean persisted = com.overdrive.app.config.UnifiedConfigManager
-                        .updateValues("vehicle", assistOffValues);
+                String scope = configJson.optString("assistOffScope");
+                // Validate and save against the same selection, even if another tab changes the model.
+                boolean persisted = UnifiedConfigManager.runUnderConfigLock(() -> {
+                    JSONObject vehicle = UnifiedConfigManager.getVehicle();
+                    boolean dedicated = DiLink5AssistOffGate.modelConfirmedForProfile(DiLink5Platform.isSelected(),
+                            vehicle.optString("modelId"), vehicle.optString("modelSource"));
+                    boolean d50f = D50fDmsOffApplier.available();
+                    EnumSet<Control> parked = !dedicated && !d50f && ParkedAssistOff.supported()
+                            ? EnumSet.of(Control.SLW) : EnumSet.noneOf(Control.class);
+                    Map<String, Object> assistOffValues = startupPatch(assistOff, scope, dedicated, d50f, parked);
+                    return assistOffValues != null && UnifiedConfigManager.updateValues("vehicle", assistOffValues);
+                });
                 if (!persisted) {
-                    CameraDaemon.log("Failed to persist assistOff=" + assistOffValues);
+                    CameraDaemon.log("Startup assistance settings rejected or not saved");
                     HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_assist_off_save_failed"));
                     return;
                 }
-                CameraDaemon.log("DI5 assist-off profile set to: " + assistOffValues
-                        + " (the app process applies it on the next ignition cycle)");
             }
 
             if (configJson.has("clearScreenDeterrentImage") && configJson.optBoolean("clearScreenDeterrentImage", false)) {
