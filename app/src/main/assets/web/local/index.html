@@ -78,7 +78,7 @@
            One grid holds the hero, the AI insight and the reorderable
            cards. Spans sit on classes (the drag ghost copies the card's
            className) and dense auto-flow keeps every row full in any
-           saved order:
+           saved order. SafeKeep spans the full row at every width when shown:
              3 columns  hero 2x2; AI, location, charging 1; commands 2;
                         main info full width, or 1 while the AI tile is
                         hidden (it then fills the ninth cell)
@@ -96,6 +96,7 @@
         .dash-grid > .dash-hero { grid-column: span 2; grid-row: span 2; }
         .dash-grid > .dash-actions-card { grid-column: span 2; }
         .dash-grid > .dash-info-card { grid-column: 1 / -1; }
+        .dash-grid > .dash-safekeep-card { grid-column: 1 / -1; }
         .dash-grid > .dash-charge-card,
         #dashAiInsight[hidden] ~ .dash-info-card { grid-column: auto; }
 
@@ -131,6 +132,11 @@
             grid-area: main;
             min-width: 0;
         }
+
+        .dash-safekeep-card[hidden] { display: none; }
+        .dash-safekeep-summary { color: var(--on-surface-variant); font-size: 13px; }
+        .dash-safekeep-transfer { margin-top: 10px; overflow-wrap: break-word; }
+        .dash-safekeep-transfer .dash-mini-bar { margin-top: 4px; }
 
         .dash-module-faults-card {
             margin-bottom: 16px;
@@ -2951,6 +2957,31 @@
                         </div>
                     </article>
 
+                    <article class="dash-card dash-safekeep-card" id="dashSafeKeep" data-card-id="safekeep" hidden>
+                        <div class="dash-card-head">
+                            <div>
+                                <span class="dash-card-kicker" data-i18n="safekeep.status_title">Status</span>
+                                <h2 data-i18n="nav.safekeep">SafeKeep</h2>
+                            </div>
+                            <button class="dash-card-grip" type="button" aria-label="Drag to reorder" tabindex="-1" data-i18n-attr="aria-label:dashboard.drag_to_reorder">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="18" r="1"/></svg>
+                            </button>
+                        </div>
+                        <div class="dash-charge-chip" role="status">
+                            <span class="ic_status_dot dot-idle" id="dashSafeKeepDot" aria-hidden="true"></span>
+                            <span id="dashSafeKeepState"></span>
+                        </div>
+                        <div class="dash-safekeep-summary" id="dashSafeKeepReason"></div>
+                        <div class="dash-safekeep-summary" id="dashSafeKeepQueue"></div>
+                        <div id="dashSafeKeepTransfers"></div>
+                        <div class="dash-action-row">
+                            <button class="dash-primary-btn dash-tile-link" type="button" onclick="location.href='safekeep.html'">
+                                <span data-i18n="nav.safekeep">SafeKeep</span>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                            </button>
+                        </div>
+                    </article>
+
                     <article class="dash-card dash-location-card" data-card-id="location">
                         <div class="dash-card-head">
                             <div>
@@ -3037,6 +3068,8 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/module-faults-dashboard.js?v=1"></script>
+    <script src="../shared/safekeep-common.js?v=1"></script>
+    <script src="../shared/safekeep-dashboard.js?v=2"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- Load Leaflet after the dashboard markup to avoid blocking its parsing
          on slow connections; keep it ahead of the map module. -->
@@ -5258,6 +5291,7 @@
         BYD.i18n.init().then(function() {
             BYD.core.init();
             if (BYD.moduleFaultsDashboard) BYD.moduleFaultsDashboard.init();
+            if (BYD.safeKeepDashboard) BYD.safeKeepDashboard.init();
             if (BYD.map) BYD.map.init();
             // The map fills its tile, whose height follows the bento row; Leaflet
             // only re-measures on window resize, so re-measure when the box changes.
@@ -5349,6 +5383,7 @@
                     dash.refreshParkingDrain();
                     dash.refreshSecurityDigest();
                     dash.refreshWifi();
+                    if (BYD.safeKeepDashboard) BYD.safeKeepDashboard.refresh();
                     if (BYD.moduleFaultsDashboard && typeof BYD.moduleFaultsDashboard.refresh === 'function') {
                         BYD.moduleFaultsDashboard.refresh();
                     }
@@ -5412,7 +5447,7 @@
 
             function siblingCards() {
                 return Array.prototype.filter.call(grid.children, function (c) {
-                    return c !== ghost && c !== dragging
+                    return c !== ghost && c !== dragging && !c.hidden
                         && c.getAttribute('data-card-id') !== null;
                 });
             }
