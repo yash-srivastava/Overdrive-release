@@ -4,12 +4,12 @@
     <string name="wgsetup_explainer">Conecta el vehículo a tu red doméstica mediante WireGuard. Las direcciones incluidas en AllowedIPs (por ejemplo, tu broker de Home Assistant) se alcanzan a través del túnel; todo lo demás sigue su ruta normal. Usa la configuración del par (cliente) que exportó tu router, por ejemplo desde OPNsense, Fritz!Box o wg-easy.</string>
     <string name="wgsetup_status_loading">Comprobando el estado…</string>
     <string name="wgsetup_status_none">Aún no hay configuración</string>
-    <string name="wgsetup_status_stopped">Configurado, túnel detenido. Actívalo en la lista de Daemons.</string>
+    <string name="wgsetup_status_stopped">Configurado, túnel detenido. Actívalo en la lista de Servicios.</string>
     <string name="wgsetup_status_connected">Conectado a %1$s</string>
     <string name="wgsetup_status_connecting">Conectando con %1$s…</string>
     <string name="wgsetup_status_reloading">Aplicando la nueva configuración…</string>
     <string name="wgsetup_status_error">Error: %1$s</string>
-    <string name="wgsetup_status_unavailable">Estado no disponible: no se puede contactar con el daemon</string>
+    <string name="wgsetup_status_unavailable">Estado no disponible: no se puede contactar con el servicio</string>
     <string name="wgsetup_handshake_seconds">Último handshake hace %1$d s</string>
     <string name="wgsetup_handshake_minutes">Último handshake hace %1$d min</string>
     <string name="wgsetup_handshake_hours">Último handshake hace %1$d h</string>

@@ -42,7 +42,7 @@
     <string name="cd_recording_status">Estado de la grabación</string>
     <string name="cd_trip_tracking_status">Estado del seguimiento de viajes</string>
     <string name="cd_mic_status">Estado de la captura del micrófono</string>
-    <string name="cd_video_thumbnail">Miniatura del video</string>
+    <string name="cd_video_thumbnail">Miniatura del vídeo</string>
     <string name="cd_play">Reproducir</string>
     <string name="cd_back">Atrás</string>
     <string name="cd_play_pause">Reproducir o pausar</string>
@@ -86,7 +86,7 @@
     <string name="log_entry_default_message">Mensaje de registro</string>
     <!-- item_safe_location -->
     <!-- item_daemon_card -->
-    <string name="daemon_card_default_name">Nombre del daemon</string>
+    <string name="daemon_card_default_name">Nombre del servicio</string>
     <string name="daemon_card_default_status">Mensaje de estado</string>
     <string name="daemon_card_subprocesses">SUBPROCESOS</string>
     <!-- item_time_window -->
@@ -103,7 +103,7 @@
     <string name="tailscale_qr_waiting">Esperando la URL de inicio de sesión…</string>
     <string name="tailscale_enable_proxy">Activar el proxy de Tailscale</string>
     <string name="tailscale_proxy_explainer">Enruta MQTT por Tailscale para que puedas acceder a un broker privado de tu tailnet sin abrir puertos.</string>
-    <string name="tailscale_proxy_warning">Mientras esté activado, MQTT hacia brokers públicos (HiveMQ, AWS IoT, etc.) fallará, porque Tailscale solo enruta hacia tu tailnet. Al guardar se reiniciará el daemon.</string>
+    <string name="tailscale_proxy_warning">Mientras esté activado, MQTT hacia brokers públicos (HiveMQ, AWS IoT, etc.) fallará, porque Tailscale solo enruta hacia tu tailnet. Al guardar se reiniciará el servicio.</string>
     <!-- Camera ingestion mode selector (Default vs DiLink 4) -->
     <string name="camera_mode_title">Modo de captura</string>
     <string name="camera_mode_subtitle">Elige la ruta que corresponda a tu unidad central. «Predeterminado» sirve para las cámaras panorámicas antiguas; DiLink 4 usa la ruta AVM SurfaceTexture; DiLink 5 usa el puente qcarcam_test del SA8155P.</string>
@@ -207,13 +207,13 @@
     <string name="onboarding_authorize_retry_body">El ayudante aún no se está ejecutando. Puede que se haya descartado el permiso de Android. Inténtalo de nuevo y recuerda marcar <b>Permitir siempre</b>.</string>
     <string name="onboarding_authorize_retry_button">Intentarlo de nuevo</string>
     <string name="onboarding_mode_title">¿Cuándo debe ejecutarse Overdrive?</string>
-    <string name="onboarding_mode_body">Elige cómo se comporta Overdrive después de apagar el vehículo.\n\n<b>Encendido y apagado</b> sigue vigilando mientras el vehículo está estacionado: la vigilancia y la monitorización en segundo plano continúan activas, por lo que el vehículo consume algo de energía durante la noche.\n\n<b>Solo encendido</b> apaga Overdrive por completo cuando te bajas. La dashcam, los viajes y la carga siguen funcionando mientras conduces, y todo se reanuda automáticamente cuando enciendes el vehículo. Puedes cambiarlo cuando quieras en Ajustes.</string>
+    <string name="onboarding_mode_body">Elige qué hace OverDrive cuando apagas el vehículo.\n\n<b>Encendido y apagado</b> mantiene activos el modo Centinela y la monitorización en segundo plano mientras el vehículo está estacionado. Consume algo de batería por la noche.\n\n<b>Solo encendido</b> cierra OverDrive por completo cuando sales del vehículo. La cámara de conducción, los viajes y la carga siguen funcionando mientras conduces. Todo vuelve a iniciarse automáticamente al encender el vehículo. Puedes cambiarlo en Ajustes en cualquier momento.</string>
     <string name="onboarding_mode_on_off_button">Encendido y apagado</string>
     <string name="onboarding_mode_on_only_button">Solo encendido</string>
     <!-- Camera mapping chapter -->
     <string name="onboarding_camera_step_label">Cámara · paso %1$d de %2$d</string>
     <string name="onboarding_camera_intro_title">Configura tus cámaras</string>
-    <string name="onboarding_camera_intro_body">Vamos a indicarle a Overdrive cuál es tu cámara de visión 360 y cuál es tu dashcam. Lleva aproximadamente un minuto y puedes cambiarlo después.</string>
+    <string name="onboarding_camera_intro_body">Indica a OverDrive qué cámara ofrece la vista de 360° y cuál es la del parabrisas. Te llevará alrededor de un minuto y podrás cambiarlo más adelante.</string>
     <string name="onboarding_camera_intro_primary">Empezar</string>
     <string name="onboarding_camera_opening_title">Abriendo la configuración de cámaras…</string>
     <string name="onboarding_camera_opening_body">Cargando una vista previa en directo de tus cámaras. Puede tardar unos segundos.</string>
@@ -224,17 +224,17 @@
     <string name="onboarding_camera_pick_title">Elige tu cámara 360</string>
     <string name="onboarding_camera_pick_body">En la tarjeta superior, elige el número de tu cámara 360 o normal. ¿No estás seguro? Déjalo en AUTO y Overdrive lo averigua.</string>
     <string name="onboarding_camera_pick_primary">Siguiente</string>
-    <string name="onboarding_camera_pick_dash_title">Elige la cámara de tu dashcam</string>
-    <string name="onboarding_camera_pick_dash_body">En esta tarjeta, elige el número de dashcam que encontraste antes, o déjalo en AUTO.</string>
+    <string name="onboarding_camera_pick_dash_title">Elige la cámara del parabrisas</string>
+    <string name="onboarding_camera_pick_dash_body">En esta tarjeta, elige el número de la cámara del parabrisas que has identificado antes o deja la opción «AUTO».</string>
     <string name="onboarding_camera_save_primary">Guardar y reiniciar</string>
     <string name="onboarding_camera_applying_title">Aplicando: reiniciando las cámaras</string>
     <string name="onboarding_camera_applying_body">La imagen se oscurecerá y parpadeará unos 10 segundos. Es normal: espera un momento.</string>
     <string name="onboarding_camera_verify_title">Comprobación rápida</string>
-    <string name="onboarding_camera_verify_body">¿La vista 360 muestra la imagen unida y la dashcam muestra la carretera por delante? Si alguna imagen se ve mal, toca «Elegir de nuevo»: no se ha roto nada.</string>
+    <string name="onboarding_camera_verify_body">¿La vista de 360° muestra la imagen combinada y la cámara del parabrisas muestra la carretera? Si alguna imagen es incorrecta, pulsa «Elegir de nuevo» para cambiarla.</string>
     <string name="onboarding_camera_verify_ok">Se ve bien</string>
     <string name="onboarding_camera_verify_repick">Elegir de nuevo</string>
-    <string name="onboarding_camera_windshield_title">¿Franja de la carretera por delante en las grabaciones? (opcional)</string>
-    <string name="onboarding_camera_windshield_body">Para el diseño de la dashcam original, con la cámara del parabrisas como una franja sobre tu grabación, elige «Parabrisas» en el menú de roles, selecciona la cámara frontal y guarda. La mayoría de los propietarios pueden omitirlo.</string>
+    <string name="onboarding_camera_windshield_title">¿Mostrar la carretera en la franja superior de las grabaciones? (opcional)</string>
+    <string name="onboarding_camera_windshield_body">Para mostrar la imagen de la cámara del parabrisas en la franja superior del diseño «Dashcam», selecciona «Parabrisas» en el menú de funciones, elige la cámara y pulsa «Guardar». En la mayoría de los casos puedes omitir este paso.</string>
     <string name="onboarding_camera_windshield_primary">Muéstrame</string>
     <string name="onboarding_camera_windshield_skip">No, gracias</string>
     <!-- Vehicle profile chapter -->
@@ -242,13 +242,13 @@
     <string name="onboarding_vehicle_body">Elige tu modelo y rellenamos los kWh, o escríbelos tú (de 5 a 120). Así las estimaciones de autonomía y carga son precisas. Puedes omitirlo y definirlo después.</string>
     <string name="onboarding_vehicle_primary">Definir batería</string>
     <!-- Dashboard orientation chapter -->
-    <string name="onboarding_dash_tiles_title">Tu cabina de un vistazo</string>
+    <string name="onboarding_dash_tiles_title">Tu panel de un vistazo</string>
     <string name="onboarding_dash_tiles_body">Estas tarjetas son botones: tócalas para abrir las cámaras en directo, las grabaciones, los servicios o tu vehículo.</string>
     <string name="onboarding_dash_chips_title">Estos solo muestran el estado</string>
     <string name="onboarding_dash_chips_body">Los indicadores de arriba muestran la grabación, los servicios y tu enlace remoto. Se actualizan solos y no son botones.</string>
     <string name="onboarding_dash_chips_body_land">Tu estado en directo (grabación, servicios y enlace remoto) aparece aquí. Se actualiza solo.</string>
     <!-- Completion -->
-    <string name="onboarding_done_title">Cabina lista</string>
+    <string name="onboarding_done_title">Panel listo</string>
     <string name="onboarding_done_body">Cámaras asignadas y batería definida. Toca «En directo» para ver tus cámaras, o explora los ajustes avanzados cuando quieras.</string>
     <string name="onboarding_done_primary">Hecho</string>
     <string name="onboarding_done_secondary">Explorar la configuración</string>
@@ -258,12 +258,12 @@
     <string name="onboarding_expert_chapter_label">Capítulo %1$d de %2$d</string>
     <string name="onboarding_expert_finish">Terminar</string>
     <string name="onboarding_expert_menu_title">Recorrido guiado</string>
-    <string name="onboarding_expert_menu_body">Un paseo rápido por la configuración avanzada: el perfil del vehículo, las integraciones, la vigilancia, el diagnóstico, los servicios y la seguridad. Puedes detenerlo cuando quieras.</string>
+    <string name="onboarding_expert_menu_body">Un breve recorrido por los ajustes avanzados del perfil del vehículo, las integraciones, el modo Centinela, el diagnóstico, los servicios y la seguridad. Puedes salir en cualquier momento.</string>
     <string name="onboarding_expert_menu_start">Iniciar recorrido</string>
     <string name="onboarding_expert_vehicle_title">Perfil del vehículo</string>
     <string name="onboarding_expert_vehicle_body">Toca el recuadro «Vehículo» para definir el tamaño de la batería y el modelo: de eso dependen las estimaciones precisas de autonomía y de estado de la batería.</string>
     <string name="onboarding_expert_recordings_title">Tus grabaciones</string>
-    <string name="onboarding_expert_recordings_body">Cambia entre Dashcam (clips continuos y de proximidad) y Vigilancia (eventos del centinela con el vehículo estacionado) con este interruptor; cada una tiene su propia biblioteca. Toca un clip para reproducirlo.</string>
+    <string name="onboarding_expert_recordings_body">Alterna entre «Dashcam» (grabaciones de conducción y proximidad) y «Centinela» (eventos con el vehículo estacionado). Cada modo tiene su propia biblioteca. Pulsa un vídeo para reproducirlo.</string>
     <string name="onboarding_expert_live_title">Cámaras en directo</string>
     <string name="onboarding_expert_live_body">Abre «En directo» desde aquí para ver todas las cámaras en tiempo real. Es útil para comprobar la vista antes de conducir o mientras estás cerca del vehículo estacionado.</string>
     <string name="onboarding_expert_trips_title">Historial de viajes</string>
@@ -278,19 +278,19 @@
     <string name="onboarding_expert_integrations_body">Conecta las alertas de Telegram, A Better Routeplanner, MQTT o BYD Cloud. Cada tarjeta abre su configuración dentro de la app. El indicador de arriba se pone verde cuando todo está vinculado.</string>
     <string name="onboarding_expert_bydcloud_title">BYD Cloud habilita el control remoto</string>
     <string name="onboarding_expert_bydcloud_body">Al vincular aquí tu cuenta de BYD puedes bloquear, destellar las luces y hacer sonar la bocina de forma remota desde el teléfono. Trata la cuenta vinculada y el código de acceso como información sensible.</string>
-    <string name="onboarding_expert_surveillance_title">Vigilancia y grabación</string>
+    <string name="onboarding_expert_surveillance_title">Modo Centinela y grabación</string>
     <string name="onboarding_expert_surveillance_body">Ajusta aquí la detección, la calidad y el almacenamiento. Se abren como páginas de configuración dentro de la app servidas desde tu vehículo; si ves una pantalla en blanco, es que el ayudante aún se está iniciando.</string>
-    <string name="onboarding_expert_camprobe_title">Sonda de cámaras: con cuidado</string>
-    <string name="onboarding_expert_camprobe_body">Esto reasigna qué cámara física alimenta cada rol y reinicia las cámaras. Cámbialo solo si alguna imagen se ve mal: ya lo configuraste antes en la guía.</string>
+    <string name="onboarding_expert_camprobe_title">Prueba de cámaras · Precaución</string>
+    <string name="onboarding_expert_camprobe_body">Esta opción cambia la cámara física asignada a cada función y reinicia las cámaras. Ya has hecho la configuración al principio de la guía. Cámbiala solo si alguna imagen se ve mal.</string>
     <string name="onboarding_expert_traffic_title">Monitor de tráfico: necesario para el acceso remoto</string>
     <string name="onboarding_expert_traffic_body">El Monitor de tráfico integrado de BYD impide que otras apps usen la SIM del vehículo. Si quieres acceder a tu vehículo de forma remota con la SIM de BYD, debes desactivarlo aquí. La unidad central se reinicia para aplicar el cambio.</string>
     <string name="onboarding_expert_daemons_title">Servicios: con cuidado</string>
-    <string name="onboarding_expert_daemons_body">Estos interruptores inician y detienen los servicios en segundo plano. Si desactivas Cámara, Vigilancia o ACC Sentry, se detiene la grabación y permanecen apagados hasta que los vuelvas a activar, incluso tras reiniciar.</string>
+    <string name="onboarding_expert_daemons_body">Estos interruptores controlan los servicios en segundo plano. Si desactivas «Cámara», «Servicio de Centinela» o «Monitor de encendido del vehículo», se detendrá la grabación. Los servicios que desactives permanecerán así hasta que los vuelvas a activar, incluso tras reiniciar.</string>
     <string name="onboarding_expert_security_title">Bloqueo con PIN</string>
-    <string name="onboarding_expert_security_body">Define un PIN para proteger la app en vehículos compartidos. La vigilancia y la grabación siguen funcionando mientras la app está bloqueada. Un PIN olvidado solo se puede borrar desde un PC por USB.</string>
+    <string name="onboarding_expert_security_body">Si compartes el vehículo, puedes proteger la aplicación con un PIN. El modo Centinela y la grabación siguen funcionando con la aplicación bloqueada. Si olvidas el PIN, solo podrás eliminarlo desde un ordenador conectado por USB.</string>
     <string name="onboarding_expert_reset_title">Restablecer datos: acción permanente</string>
     <string name="onboarding_expert_reset_body">Esto borra las grabaciones, los eventos y los ajustes, y no se puede deshacer. Está aquí por si vendes el vehículo; no forma parte del uso normal.</string>
-    <string name="onboarding_expert_done_title">Eso es todo el recorrido</string>
+    <string name="onboarding_expert_done_title">Fin del recorrido</string>
     <string name="onboarding_expert_done_body">Ya conoces los ajustes avanzados. Vuelve a abrir esta guía cuando quieras con el botón de ayuda.</string>
     <!-- Language picker (drawer footer + bottom sheet) -->
     <string name="cd_close">Cerrar</string>
@@ -316,12 +316,12 @@
     <string name="adb_console_hero_subtitle">Ejecuta comandos de shell en el dispositivo</string>
     <!-- fragment_webview -->
     <string name="webview_loading">Cargando…</string>
-    <string name="webview_camera_daemon_not_running">El daemon de la cámara no está en ejecución</string>
-    <string name="webview_start_camera_daemon">Inicia el daemon de la cámara desde la pantalla Daemons para acceder a esta página.</string>
+    <string name="webview_camera_daemon_not_running">El servicio de la cámara no está en ejecución</string>
+    <string name="webview_start_camera_daemon">Inicia el servicio de la cámara desde la pantalla Servicios para acceder a esta página.</string>
     <!-- dialog_roi_drawing -->
     <!-- dialog_zrok_token -->
     <string name="zrok_enable_token_hint">Activar token</string>
-    <string name="zrok_token_storage_note">El token se guarda de forma segura y se comparte entre los procesos de la app y del daemon.</string>
+    <string name="zrok_token_storage_note">El token se guarda de forma segura y se comparte entre los procesos de la app y del servicio.</string>
     <string name="zrok_reset_environment">Restablecer el entorno de Zrok</string>
     <string name="zrok_reset_environment_desc">Elimina el entorno y el token. Tendrás que volver a activarlo con tu token (usa una ranura de dispositivo).</string>
     <!-- dialog_reset_data -->
@@ -338,10 +338,10 @@
     <string name="reset_cat_abrp_token_desc">Desactiva la telemetría de ABRP hasta que se vuelva a vincular</string>
     <string name="reset_cat_byd_cloud">Credenciales de BYD Cloud</string>
     <string name="reset_cat_byd_cloud_desc">Usuario, clave de inicio de sesión y VIN; hará falta volver a iniciar sesión</string>
-    <string name="reset_cat_recordings">Grabaciones (videos)</string>
+    <string name="reset_cat_recordings">Grabaciones (vídeos)</string>
     <string name="reset_cat_recordings_desc">Todos los MP4 de la carpeta de grabaciones</string>
-    <string name="reset_cat_sentry_events">Eventos de vigilancia</string>
-    <string name="reset_cat_sentry_events_desc">Clips de eventos de vigilancia y sus archivos JSON auxiliares</string>
+    <string name="reset_cat_sentry_events">Eventos de Centinela</string>
+    <string name="reset_cat_sentry_events_desc">Vídeos de eventos de Centinela y sus archivos JSON asociados</string>
     <string name="reset_cat_proximity">Grabaciones de proximidad</string>
     <string name="reset_cat_proximity_desc">MP4 de eventos activados por el radar</string>
     <string name="reset_cat_trip_files">Archivos de telemetría de viajes</string>
@@ -514,13 +514,13 @@
     <string name="update_progress_title">Actualizando Overdrive</string>
     <string name="update_step_downloading">Descargando la actualización…</string>
     <string name="update_step_verifying">Verificando la descarga…</string>
-    <string name="update_step_stopping">Deteniendo los daemons…</string>
+    <string name="update_step_stopping">Deteniendo los servicios…</string>
     <string name="update_step_installing">Instalando la actualización…</string>
     <string name="update_step_installed">Actualización instalada</string>
     <string name="update_step_restarting">Reiniciando la app…</string>
     <string name="update_step_queued">Iniciando la actualización…</string>
     <string name="update_error_title">Error en la actualización</string>
-    <string name="update_error_daemon_down">El daemon de la cámara no se está ejecutando. Inícialo desde la pantalla Daemons y vuelve a intentar la actualización.</string>
+    <string name="update_error_daemon_down">El servicio de la cámara no se está ejecutando. Inícialo desde la pantalla Servicios y vuelve a intentar la actualización.</string>
     <string name="update_error_start_failed">No se pudo iniciar la actualización: %1$s</string>
     <string name="update_error_lost_headunit">Se perdió el contacto con la unidad central antes de terminar la instalación. ¿Estás usando un túnel? Busca la nueva URL en Telegram o usa la IP local.</string>
     <string name="update_hide">Ocultar</string>
@@ -529,9 +529,9 @@
     <string name="settings_update_channel_alpha">Alpha</string>
     <string name="settings_update_channel_braveheart">Braveheart</string>
     <string name="settings_update_channel_alpha_desc">La versión estable. Se conserva cada versión publicada: elige cualquiera para instalarla (se permiten versiones anteriores). Recomendado para el uso diario.</string>
-    <string name="settings_update_channel_braveheart_desc">Compilaciones de vanguardia, que se entregan en cuanto se publican. Recibes las novedades antes, pero pueden ser inestables o tener errores. Si algo falla, abre la pantalla Daemons, toca el registro de un daemon, elige «Subir y obtener un código» y comparte el código con nosotros en los canales de la comunidad.</string>
+    <string name="settings_update_channel_braveheart_desc">Compilaciones de vanguardia, que se entregan en cuanto se publican. Recibes las novedades antes, pero pueden ser inestables o tener errores. Si algo falla, abre la pantalla Servicios, toca el registro de un servicio, elige «Subir y obtener un código» y comparte el código con nosotros en los canales de la comunidad.</string>
     <string name="settings_update_channel_save_failed">No se pudo guardar el canal de actualizaciones</string>
-    <string name="settings_update_channel_braveheart_toast">Cambiado a Braveheart. Las compilaciones pueden ser inestables; si algo falla, envía el registro del daemon e infórmalo en Discord, GitHub o WhatsApp.</string>
+    <string name="settings_update_channel_braveheart_toast">Cambiado a Braveheart. Las compilaciones pueden ser inestables; si algo falla, envía el registro del servicio e infórmalo en Discord, GitHub o WhatsApp.</string>
     <!-- Community / report-a-bug links -->
     <string name="toast_storage_permission_required">Se necesita el permiso de almacenamiento para las grabaciones</string>
     <string name="toast_url_copied_short">¡URL copiada!</string>
@@ -540,14 +540,14 @@
     <string name="toast_failed_with_message">Error: %1$s</string>
     <string name="toast_camera_id_set">Cámara %1$d definida: se aplicará en el próximo ciclo de ACC</string>
     <string name="toast_clearing_camera_config">Borrando la configuración de la cámara…</string>
-    <string name="toast_restarting_camera_daemon">Reiniciando el daemon de la cámara…</string>
-    <string name="toast_camera_daemon_restarting">El daemon de la cámara se reinicia con un sondeo completo</string>
-    <string name="toast_camera_restart_failed">Se borró la configuración, pero no se pudo reiniciar el daemon. Reinícialo manualmente.</string>
-    <string name="toast_camera_settings_saved_restarting">Ajustes de la cámara guardados: reiniciando el daemon de la cámara…</string>
-    <string name="toast_camera_settings_restart_failed">Los ajustes de la cámara se guardaron, pero no se pudo reiniciar el daemon. Reinícialo manualmente.</string>
+    <string name="toast_restarting_camera_daemon">Reiniciando el servicio de la cámara…</string>
+    <string name="toast_camera_daemon_restarting">El servicio de la cámara se reinicia con un sondeo completo</string>
+    <string name="toast_camera_restart_failed">Se borró la configuración, pero no se pudo reiniciar el servicio. Reinícialo manualmente.</string>
+    <string name="toast_camera_settings_saved_restarting">Ajustes de la cámara guardados: reiniciando el servicio de la cámara…</string>
+    <string name="toast_camera_settings_restart_failed">Los ajustes de la cámara se guardaron, pero no se pudo reiniciar el servicio. Reinícialo manualmente.</string>
     <string name="toast_failed_with_message_x">Error: %1$s</string>
     <string name="toast_soh_reset_success">Estimación de SOH restablecida: se recalculará con los próximos datos</string>
-    <string name="toast_soh_reset_failed_no_daemon">No se pudo restablecer: el daemon no responde y el archivo no se puede escribir</string>
+    <string name="toast_soh_reset_failed_no_daemon">No se pudo restablecer: el servicio no responde y el archivo no se puede escribir</string>
     <string name="toast_soh_reset_failed_with_message">No se pudo restablecer: %1$s</string>
     <string name="toast_select_at_least_one_category">Selecciona al menos una categoría</string>
     <string name="toast_reset_failed_with_error">No se pudo restablecer: %1$s</string>
@@ -586,7 +586,7 @@
     <string name="reset_label_abrp_token">Token de ABRP</string>
     <string name="reset_label_byd_cloud">Credenciales de BYD Cloud</string>
     <string name="reset_label_recordings">Grabaciones</string>
-    <string name="reset_label_sentry_events">Eventos de vigilancia</string>
+    <string name="reset_label_sentry_events">Eventos de Centinela</string>
     <string name="reset_label_proximity">Grabaciones de proximidad</string>
     <string name="reset_label_trip_files">Archivos de telemetría de viajes</string>
     <!-- ROI dialog -->
@@ -597,8 +597,8 @@
     <string name="dialog_regenerate_token_title">Regenerar token</string>
     <string name="dialog_regenerate_token_message">Se invalidará el token actual y se cerrarán todas las sesiones activas. ¿Continuar?</string>
     <string name="toast_token_regenerated_logged_out">Se generó un token nuevo. Se cerraron todas las sesiones.</string>
-    <string name="toast_token_regenerated_restart">Token regenerado. Puede que haga falta reiniciar el daemon para aplicarlo.</string>
-    <string name="toast_token_regenerated_no_notify">Token regenerado. No se pudo avisar al daemon.</string>
+    <string name="toast_token_regenerated_restart">Token regenerado. Puede que haga falta reiniciar el servicio para aplicarlo.</string>
+    <string name="toast_token_regenerated_no_notify">Token regenerado. No se pudo avisar al servicio.</string>
     <string name="toast_token_regenerated">Token regenerado</string>
     <string name="dashboard_no_tunnel">No hay ningún túnel en ejecución</string>
     <string name="dashboard_starting_zrok">Iniciando el túnel de Zrok…</string>
@@ -612,9 +612,9 @@
     <string name="tunnel_label_zrok">Zrok</string>
     <string name="tunnel_label_tailscale">Tailscale</string>
     <!-- Daemon names — shown on the Daemons list and dashboard. -->
-    <string name="daemon_name_camera">Daemon de la cámara</string>
-    <string name="daemon_name_surveillance">Daemon de vigilancia</string>
-    <string name="daemon_name_acc_surveillance">Vigilancia con ACC</string>
+    <string name="daemon_name_camera">Servicio de cámara</string>
+    <string name="daemon_name_surveillance">Servicio de Centinela</string>
+    <string name="daemon_name_acc_surveillance">Monitor de encendido del vehículo</string>
     <string name="daemon_name_singbox">Proxy Sing-box</string>
     <string name="daemon_name_cloudflared">Túnel de Cloudflared</string>
     <string name="daemon_name_zrok">Túnel de Zrok</string>
@@ -636,7 +636,7 @@
     <string name="daemon_status_retry_in">%1$s • reintentando en %2$d min</string>
     <string name="cloudflared_no_output">cloudflared no generó ninguna salida</string>
     <string name="cloudflared_start_cancelled">Cloudflared se detuvo antes de iniciarse</string>
-    <string name="daemon_status_prepare_failed">No se pudo preparar el inicio del daemon: %1$s</string>
+    <string name="daemon_status_prepare_failed">No se pudo preparar el inicio del servicio: %1$s</string>
     <string name="cloudflared_error_paid_token">La versión de pago requiere un token</string>
     <string name="zrok_error_no_token">❌ No hay ningún token de Zrok configurado. Toca para configurarlo.</string>
     <string name="singbox_status_running">Proxy Sing-box en ejecución en el puerto 8119</string>
@@ -665,7 +665,7 @@
     <string name="tailscale_failed_login_url">No se pudo generar la URL de inicio de sesión</string>
     <string name="tailscale_logged_in_relogin">Sesión iniciada. Toca para iniciar sesión con otra cuenta</string>
     <string name="dialog_tailscale_proxy_enable_title">¿Activar el proxy de Tailscale?</string>
-    <string name="dialog_tailscale_proxy_enable_message">Esto enruta MQTT por Tailscale para que puedas acceder a un broker privado de tu tailnet sin abrir puertos.\n\nMientras esté activado:\n• MQTT hacia un broker de la tailnet funciona (por ejemplo, Mosquitto en un dispositivo de tu tailnet)\n• MQTT hacia brokers públicos (HiveMQ, AWS IoT, etc.) fallará, porque Tailscale solo enruta hacia tu tailnet\n• El daemon de Tailscale se reiniciará para aplicar el cambio\n• El resto del tráfico de las apps y del dispositivo no se ve afectado\n\nPuedes desactivarlo cuando quieras.</string>
+    <string name="dialog_tailscale_proxy_enable_message">Esto enruta MQTT por Tailscale para que puedas acceder a un broker privado de tu tailnet sin abrir puertos.\n\nMientras esté activado:\n• MQTT hacia un broker de la tailnet funciona (por ejemplo, Mosquitto en un dispositivo de tu tailnet)\n• MQTT hacia brokers públicos (HiveMQ, AWS IoT, etc.) fallará, porque Tailscale solo enruta hacia tu tailnet\n• El servicio de Tailscale se reiniciará para aplicar el cambio\n• El resto del tráfico de las apps y del dispositivo no se ve afectado\n\nPuedes desactivarlo cuando quieras.</string>
     <string name="dialog_zrok_reset_title">Restablecer el entorno de Zrok</string>
     <string name="dialog_zrok_reset_message">Esto:\n• Detendrá el túnel de zrok si está en ejecución\n• Quitará el entorno de zrok de este dispositivo\n• Borrará el token guardado\n\nTendrás que volver a introducir el token y activarlo de nuevo. Se usa una de tus 5 ranuras de dispositivo en zrok.io.\n\n¿Seguro que quieres continuar?</string>
     <string name="dialog_tunnel_conflict_title">Hay otro túnel en ejecución</string>
@@ -673,7 +673,7 @@
     <string name="dialog_tunnel_conflict_switch">Cambiar</string>
     <string name="dialog_tunnel_conflict_run_both">Ejecutar ambos</string>
     <string name="toast_resetting_zrok">Restableciendo el entorno de zrok…</string>
-    <string name="toast_zrok_reset_success">Entorno de zrok restablecido. Introduce un token nuevo para configurarlo de nuevo.</string>
+    <string name="toast_zrok_reset_success">Se ha restablecido el entorno de Zrok. Introduce un nuevo token para volver a configurarlo.</string>
     <string name="toast_zrok_reset_partial">Entorno restablecido (puede que haya que limpiar a mano el archivo del token)</string>
     <string name="toast_zrok_reset_warnings">Entorno restablecido (con advertencias: %1$s)</string>
     <string name="zrok_no_token_configured">No hay ningún token configurado. Toca para configurarlo.</string>
@@ -692,7 +692,7 @@
     <string name="toast_fetching_log">Obteniendo el registro de %1$s…</string>
     <string name="toast_log_empty_or_missing">El archivo de registro está vacío o no se encuentra</string>
     <string name="toast_log_empty">El archivo de registro está vacío</string>
-    <string name="toast_daemon_manager_unavailable">El administrador de daemons no está listo; inténtalo de nuevo en un momento</string>
+    <string name="toast_daemon_manager_unavailable">El administrador de servicios no está listo; inténtalo de nuevo en un momento</string>
     <string name="toast_log_save_failed">No se pudo guardar el registro: %1$s</string>
     <string name="toast_log_not_found">No se encontró el archivo de registro o no se puede leer</string>
     <string name="log_share_title">Registro de %1$s - %2$s</string>
@@ -703,7 +703,7 @@
     <string name="log_header_truncated">NOTA: el registro se recortó a las últimas 10 000 líneas (total: %1$d líneas)</string>
     <!-- Braveheart log send (upload to Cloudflare or share-sheet) -->
     <string name="logs_send_title">Enviar el registro de %1$s</string>
-    <string name="logs_send_title_plain">Enviar el registro del daemon</string>
+    <string name="logs_send_title_plain">Enviar el registro del servicio</string>
     <string name="logs_send_subtitle">%1$s · elige cómo enviárnoslo</string>
     <string name="logs_send_upload">Subir y obtener un código</string>
     <string name="logs_send_upload_desc">Nos envía el registro y te da un código corto. Es lo más fácil para recibir soporte.</string>
@@ -720,7 +720,7 @@
     <string name="errors_network">Error de red</string>
     <!-- Recording controls -->
     <!-- Recording library -->
-    <string name="toast_cannot_play_video">No se puede reproducir el video: %1$s</string>
+    <string name="toast_cannot_play_video">No se puede reproducir el vídeo: %1$s</string>
     <string name="dialog_delete_recording_title">Eliminar grabación</string>
     <string name="dialog_delete_recording_message">¿Eliminar %1$s?\nNo se puede deshacer.</string>
     <string name="toast_recording_deleted">Grabación eliminada</string>
@@ -736,7 +736,7 @@
     <string name="setup_traffic_body">El monitor de tráfico de BYD impide que las apps de terceros accedan a internet. Si lo desactivas, OverDrive y cualquier otra app que instales podrán usar la red. Después hace falta un reinicio forzado.</string>
     <string name="setup_traffic_button">Abrir el monitor de tráfico</string>
     <string name="setup_camera_fix_title">¿Las cámaras se ven negras o mal?</string>
-    <string name="setup_camera_fix_body">Ve a la sonda de cámaras, pon el ID de cámara en 0, toca Guardar y reinicia el daemon de la cámara. Si las imágenes siguen mal, repite con el ID de cámara 1. No toques la sección de asignación.</string>
+    <string name="setup_camera_fix_body">En «Prueba de cámaras», pon el ID de la cámara en 0, pulsa «Guardar» y reinicia el servicio de cámara. Si las imágenes siguen sin verse bien, repite el proceso con el ID 1. No modifiques la sección de asignación.</string>
     <!-- Recording storage path -->
     <!-- MainActivity status -->
     <string name="camera_current_manual">Actual: cámara %1$d (manual)</string>
@@ -788,8 +788,8 @@
     <!-- Settings sub-rail -->
     <string name="settings_section_appearance">Aspecto</string>
     <string name="settings_section_recording">Grabación</string>
-    <string name="settings_section_surveillance">Vigilancia</string>
-    <string name="settings_section_daemons">Daemons</string>
+    <string name="settings_section_surveillance">Centinela</string>
+    <string name="settings_section_daemons">Servicios</string>
     <string name="settings_section_privacy">Privacidad y datos</string>
     <string name="settings_section_overlay">Superposición de estado</string>
     <string name="settings_section_security">Seguridad</string>
@@ -807,7 +807,7 @@
     <!-- Settings → Vehicle data placeholder pane -->
     <!-- Settings → Privacy pane copy -->
     <string name="settings_privacy_title">Privacidad y datos</string>
-    <string name="settings_privacy_body">Al restablecer se borran el índice de grabaciones, las credenciales en caché, el estado de los daemons y las preferencias del dispositivo. No se puede deshacer.</string>
+    <string name="settings_privacy_body">Al restablecer se borran el índice de grabaciones, las credenciales en caché, el estado de los servicios y las preferencias del dispositivo. No se puede deshacer.</string>
     <!-- Settings → About pane copy -->
     <string name="settings_about_title">Acerca de OverDrive</string>
     <string name="settings_about_version_label">Versión</string>
@@ -832,11 +832,11 @@
     <string name="settings_backup_restoring">Restaurando…</string>
     <string name="settings_backup_restored">Ajustes restaurados</string>
     <string name="settings_backup_restore_failed">Error al restaurar</string>
-    <string name="settings_backup_daemon_down">El servicio de la cámara debe estar en ejecución para hacer o restaurar copias de seguridad. Inícialo desde Daemons y vuelve a intentarlo.</string>
+    <string name="settings_backup_daemon_down">El servicio de la cámara debe estar en ejecución para hacer o restaurar copias de seguridad. Inícialo desde Servicios y vuelve a intentarlo.</string>
     <string name="settings_backup_restore_confirm_title">¿Restaurar los ajustes?</string>
     <string name="settings_backup_restore_confirm_msg">Esto reemplaza tus ajustes actuales de Overdrive por los de la copia de seguridad y recarga los servicios. Solo funciona en la misma unidad central en la que se creó la copia.</string>
     <string name="settings_backup_restore_confirm_btn">Restaurar</string>
-    <string name="settings_backup_restart_hint">Ajustes restaurados. Reinicia el daemon de la cámara (Daemons → Cámara → Reiniciar) para asegurarte de que se apliquen todos los ajustes restaurados.</string>
+    <string name="settings_backup_restart_hint">Ajustes restaurados. Reinicia el servicio de la cámara (Servicios → Cámara → Reiniciar) para asegurarte de que se apliquen todos los ajustes restaurados.</string>
     <string name="settings_backup_trips_prompt">¿Incluir tu historial de viajes (distancia, energía, coste, puntuaciones y ubicaciones de inicio y fin)? No se incluye la telemetría detallada de cada viaje. El archivo contendrá tu historial de ubicaciones, así que mantenlo en privado.</string>
     <string name="settings_backup_settings_only">Solo ajustes</string>
     <string name="settings_backup_with_trips">Incluir viajes</string>
@@ -846,7 +846,7 @@
     <string name="settings_about_support_section">Impulsado por personas como tú</string>
     <string name="settings_about_support_share_title">Cuéntaselo a otro propietario</string>
     <string name="settings_about_support_share_value">Cada enlace compartido ayuda a que otro propietario de BYD descubra Overdrive.</string>
-    <string name="settings_about_support_share_message">Descubre Overdrive: vigilancia y dashcam de código abierto para BYD: https://overdrive-5lc.pages.dev/</string>
+    <string name="settings_about_support_share_message">Descubre OverDrive, la aplicación de código abierto para BYD con grabación durante la conducción y modo Centinela. https://overdrive-5lc.pages.dev/</string>
     <string name="settings_about_support_share_chooser">Compartir Overdrive</string>
     <string name="settings_about_youtube_title">Suscríbete en YouTube</string>
     <string name="settings_about_youtube_value">Dale a me gusta, suscríbete y comparte: cada visualización ayuda a que Overdrive crezca.</string>
@@ -889,7 +889,7 @@
     <!-- Diagnostics page -->
     <string name="diagnostics_section_adb_console">Consola ADB</string>
     <string name="diagnostics_section_traffic">Monitor de tráfico</string>
-    <string name="diagnostics_section_camera_probe">Sonda de cámaras</string>
+    <string name="diagnostics_section_camera_probe">Prueba de cámaras</string>
     <string name="diagnostics_section_battery">Estado de la batería</string>
     <!-- Sub-label used on diagnostics utility cards in landscape (hint to tap). -->
     <!-- SOTA Diagnostics dashboard -->
@@ -996,7 +996,7 @@
     <!-- Hero -->
     <string name="settings_hero_title">Ajustes</string>
     <string name="settings_hero_overline">OVERDRIVE</string>
-    <string name="settings_hero_subtitle">Ajusta el aspecto, la grabación, la vigilancia y los datos del dispositivo.</string>
+    <string name="settings_hero_subtitle">Ajusta el aspecto, la grabación, el modo Centinela y los datos del dispositivo.</string>
     <!-- Section overlines -->
     <string name="settings_overline_preferences">PREFERENCIAS</string>
     <string name="settings_overline_about_data">DATOS</string>
@@ -1005,7 +1005,7 @@
     <string name="settings_quick_language_label">Idioma</string>
     <!-- Section row subtitles (portrait) -->
     <string name="settings_section_recording_subtitle">Búferes previos y posteriores, códec y límites de almacenamiento.</string>
-    <string name="settings_section_surveillance_subtitle">Zonas de detección, horario y sensibilidad al movimiento.</string>
+    <string name="settings_section_surveillance_subtitle">Activación de Centinela, ubicaciones seguras y medidas disuasorias.</string>
     <string name="settings_section_storage_subtitle">Dónde se guardan las grabaciones, límites de espacio y limpieza de la dashcam de BYD.</string>
     <string name="settings_section_daemons_subtitle">Ejecutores de Cloudflared, Zrok, Telegram y MQTT.</string>
     <!-- About / data row subtitles -->
@@ -1038,14 +1038,14 @@
     <string name="settings_privacy_storage_unavailable">No disponible</string>
     <string name="settings_privacy_storage_count_format">%1$d clip</string>
     <string name="settings_privacy_storage_count_format_plural">%1$d clips</string>
-    <string name="settings_privacy_reset_subtitle">Elige las categorías: grabaciones, eventos, configuración de los daemons, telemetría en caché…</string>
+    <string name="settings_privacy_reset_subtitle">Elige las categorías: grabaciones, eventos, configuración de los servicios, telemetría en caché…</string>
     <!-- Settings → Security pane copy + PIN unlock screen.
          The lock guards the OverDrive UI only. Cam daemon, AccSentry,
          surveillance, recording, Telegram alerts, status overlay, and the
          deterrent screen all run independently regardless of this state. -->
     <string name="settings_security_title">Seguridad</string>
     <string name="settings_security_subtitle">Bloquea la app de OverDrive para que los pasajeros y quien estacione el vehículo no puedan abrirla sin tu PIN.</string>
-    <string name="settings_security_stance_body">La vigilancia, la grabación, la disuasión, las alertas y los servicios en segundo plano siguen funcionando mientras la app está bloqueada. El PIN protege la interfaz de OverDrive y nada más.</string>
+    <string name="settings_security_stance_body">El modo Centinela, la grabación, las medidas disuasorias, las alertas y los servicios en segundo plano siguen activos con la aplicación bloqueada. El PIN solo protege el acceso a la interfaz de OverDrive.</string>
     <string name="settings_security_overline_lock">Bloqueo de la app</string>
     <string name="settings_security_overline_recovery">Si olvidas tu PIN</string>
     <string name="settings_security_toggle_title">Pedir PIN</string>
@@ -1366,7 +1366,7 @@
     <!-- Shown when re-entering the map with a previously-set trip restored. -->
     <string name="roadsense_map_trip_restored">Viaje restaurado</string>
     <!-- Cloudflared paid-tunnel settings -->
-    <string name="cloudflared_token_storage_note">El token se guarda cifrado y se comparte entre los procesos de la app y del daemon.</string>
+    <string name="cloudflared_token_storage_note">El token se guarda cifrado y se comparte entre los procesos de la app y del servicio.</string>
     <string name="cloudflared_token_hint">Introduce el token de cloudflared</string>
     <string name="cloudflare_paid_version">Cloudflare de pago</string>
     <string name="dialog_cloudflared_settings_title">Ajustes de Cloudflared</string>
@@ -1494,10 +1494,10 @@
     <string name="camera_pair_value_manual">Cámara %1$d · Manual</string>
     <string name="camera_pair_value_auto">Auto · Cámara %1$d</string>
     <string name="camera_pair_hint">Las vistas previas siguen los ID seleccionados. Si las dos imágenes parecen invertidas, toca «Intercambiar»: cambia ambos ID y guarda al instante. ¿Necesitas un ID concreto? Abre «ID de cámara manuales», más abajo.</string>
-    <string name="cd_camera_pair_swap">Intercambiar los ID de la cámara 360 y de la dashcam</string>
+    <string name="cd_camera_pair_swap">Intercambiar los ID de la cámara de 360° y la del parabrisas</string>
     <string name="camera_advanced_ids_toggle">ID de cámara manuales (avanzado)</string>
     <string name="onboarding_camera_pair_title">Comprueba el emparejamiento de las cámaras</string>
-    <string name="onboarding_camera_pair_body">Estos recuadros muestran qué cámara alimenta la vista 360 y cuál la dashcam delantera. Si las dos vistas previas parecen intercambiadas, toca «Intercambiar»: cambia y guarda ambos ID. Después, continúa.</string>
+    <string name="onboarding_camera_pair_body">Estas vistas previas muestran qué cámaras se usan para la vista de 360° y la del parabrisas. Si las imágenes están invertidas, pulsa «Intercambiar» para cambiar y guardar ambos ID. Después, continúa.</string>
     <string name="onboarding_camera_pair_primary">Se ve bien: guardar y reiniciar</string>
     <string name="onboarding_camera_pair_secondary">Elegir los ID manualmente</string>
     <string name="camera_section_slice_calibration">Roles y calibración de segmentos 360 (avanzado)</string>
@@ -1534,16 +1534,16 @@
     <string name="toast_safekeep_action_failed">SafeKeep no pudo hacerlo: %1$s</string>
     <string name="toast_safekeep_open_failed">Ninguna app puede abrir este enlace</string>
     <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Activa o desactiva el Wi&#8209;Fi ahora. Si está desactivado, los daemons del centinela de OverDrive no lo volverán a activar.</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Activa o desactiva el Wi-Fi de inmediato. Si lo desactivas, los servicios del modo Centinela de OverDrive no lo volverán a activar.</string>
     <string name="daemons_wifi_auto_enable_save_failed">No se pudo cambiar el estado del Wi&#8209;Fi.</string>
     <string name="toast_traffic_monitor_persist_failed">Se aplicó, pero no se pudo guardar la preferencia, por lo que no sobrevivirá a una actualización del firmware.</string>
     <string name="toast_cloudflared_encrypt_failed">No se pudo proteger el token de Cloudflared.</string>
-    <string name="toast_cloudflared_save_failed">No se pudieron guardar los ajustes de Cloudflared. Comprueba si el daemon de la cámara está en ejecución.</string>
+    <string name="toast_cloudflared_save_failed">No se pudieron guardar los ajustes de Cloudflared. Comprueba si el servicio de la cámara está en ejecución.</string>
     <string name="projection_temporarily_unavailable">La proyección no está disponible por el momento. Vuelve a abrir la app.</string>
     <string name="dialog_tailscale_adb_enable_title">¿Permitir ADB remoto?</string>
     <string name="dialog_tailscale_adb_enable_message">Esto amplía el alcance de ADB a la tailnet (puerto 5555) para que puedas depurar esta unidad central de forma remota.\n\nAntes de activarlo:\n• ADB da acceso COMPLETO al shell: un dispositivo de la tailnet con una clave autorizada puede leer datos, instalar apps y cambiar ajustes del sistema\n• Esto añade tu tailnet como ruta; no expone ADB a internet\n• ADB ya acepta conexiones desde la red local, así que desactivar esto no cierra ADB por completo\n• El equipo que se conecte sigue necesitando una clave ADB autorizada\n• Al activar el punto de acceso Wi-Fi se pierde la conexión Wi-Fi, por lo que el acceso remoto dependerá de los datos móviles\n\nActívalo solo en una tailnet que controles. Puedes desactivarlo cuando quieras.</string>
     <string name="dialog_create_evidence_pack_title">¿Crear un paquete de pruebas?</string>
-    <string name="dialog_create_evidence_pack_message">OverDrive envía a tu proveedor de IA configurado únicamente metadatos filtrados del evento. El video se queda en local y solo se añade al paquete de pruebas descargado.</string>
+    <string name="dialog_create_evidence_pack_message">OverDrive envía a tu proveedor de IA configurado únicamente metadatos filtrados del evento. El vídeo se queda en local y solo se añade al paquete de pruebas descargado.</string>
     <string name="toast_evidence_pack_creating">Creando el paquete de pruebas…</string>
     <string name="toast_evidence_pack_ready">Paquete de pruebas listo</string>
     <string name="toast_evidence_pack_unavailable">Esta grabación aún no está indexada</string>
@@ -1678,7 +1678,7 @@
     <string name="recording_distance_mid">A media distancia</string>
     <string name="recording_distance_far">Lejos</string>
     <string name="cd_recording_more_actions">Más acciones de la grabación</string>
-    <string name="diagnostics_section_daemon_storage">Almacenamiento del daemon</string>
+    <string name="diagnostics_section_daemon_storage">Almacenamiento del servicio</string>
     <string name="vehicle_setup_title">Configuración del vehículo</string>
     <string name="vehicle_setup_checking">Comprobando…</string>
     <string name="vehicle_setup_detected">Detectado: %1$s</string>
@@ -1767,21 +1767,21 @@
     <string name="vehicle_setup_fail_restart">El servicio de la cámara no se reinició. Tus elecciones se han guardado.</string>
     <string name="vehicle_setup_done_title">Todo listo</string>
     <string name="vehicle_setup_done_subtitle">Abre la vista en directo para comprobar las cámaras.</string>
-    <string name="scratch_root_dialog_title">Almacenamiento del daemon</string>
-    <string name="scratch_root_dialog_intro">OverDrive comparte sus ajustes, bloqueos y registros entre la app y sus daemons en segundo plano mediante una carpeta que pertenece al shell de ADB. En algunas unidades centrales (el BYD Shark 6 y otras unidades DiLink 5.0), el firmware bloquea esa carpeta, el shell no puede crear archivos en ella y ningún daemon puede iniciarse.</string>
+    <string name="scratch_root_dialog_title">Almacenamiento del servicio</string>
+    <string name="scratch_root_dialog_intro">OverDrive comparte sus ajustes, bloqueos y registros entre la app y sus servicios en segundo plano mediante una carpeta que pertenece al shell de ADB. En algunas unidades centrales (el BYD Shark 6 y otras unidades DiLink 5.0), el firmware bloquea esa carpeta, el shell no puede crear archivos en ella y ningún servicio puede iniciarse.</string>
     <string name="scratch_root_current_folder">Carpeta actual: %1$s</string>
-    <string name="scratch_root_switch_label">Almacenamiento alternativo del daemon</string>
-    <string name="scratch_root_switch_summary">Actívalo solo si los daemons no pueden iniciarse en esta unidad central. No se mueve ni se borra nada: la app arranca con ajustes nuevos en la otra carpeta, y al volver a desactivarlo se recuperan los anteriores. Al cambiarlo se detienen todos los daemons y se reinicia OverDrive.</string>
+    <string name="scratch_root_switch_label">Almacenamiento alternativo del servicio</string>
+    <string name="scratch_root_switch_summary">Actívalo solo si los servicios no pueden iniciarse en esta unidad central. No se mueve ni se borra nada: la app arranca con ajustes nuevos en la otra carpeta, y al volver a desactivarlo se recuperan los anteriores. Al cambiarlo se detienen todos los servicios y se reinicia OverDrive.</string>
     <string name="scratch_root_paths">Estándar: %1$s\nAlternativa: %2$s</string>
     <string name="scratch_root_confirm_title">¿Reiniciar OverDrive?</string>
-    <string name="scratch_root_confirm_enable">Se detendrán todos los daemons, el almacenamiento pasará a la carpeta alternativa y OverDrive se reiniciará. Después habrá que volver a elegir el modo de cámara y otros ajustes.</string>
-    <string name="scratch_root_confirm_disable">Se detendrán todos los daemons, el almacenamiento volverá a la carpeta estándar y OverDrive se reiniciará.</string>
-    <string name="scratch_root_working">Cambiando el almacenamiento del daemon…</string>
-    <string name="scratch_root_failed">No se pudo cambiar el almacenamiento del daemon: %1$s</string>
+    <string name="scratch_root_confirm_enable">Se detendrán todos los servicios, el almacenamiento pasará a la carpeta alternativa y OverDrive se reiniciará. Después habrá que volver a elegir el modo de cámara y otros ajustes.</string>
+    <string name="scratch_root_confirm_disable">Se detendrán todos los servicios, el almacenamiento volverá a la carpeta estándar y OverDrive se reiniciará.</string>
+    <string name="scratch_root_working">Cambiando el almacenamiento del servicio…</string>
+    <string name="scratch_root_failed">No se pudo cambiar el almacenamiento del servicio: %1$s</string>
     <string name="scratch_root_failed_adb">No se puede acceder al shell de ADB. Activa la depuración por USB o inalámbrica y vuelve a intentarlo.</string>
     <string name="scratch_root_restart">Reiniciar ahora</string>
     <string name="nav_page_safekeep">SafeKeep</string>
-    <string name="integrations_safekeep_desc">Conserva una copia segura de los clips del centinela, las grabaciones de la dashcam y los viajes en tu propio Google Drive, OneDrive, NAS o almacenamiento S3.</string>
+    <string name="integrations_safekeep_desc">Guarda una copia de seguridad de los vídeos de Centinela, las grabaciones de conducción y los viajes en tu cuenta de Google Drive o OneDrive, en un NAS o en un almacenamiento S3.</string>
     <string name="dashboard_action_trips">Viajes</string>
     <string name="dashboard_action_vehicle_control">Controles</string>
     <string name="settings_privacy_overline_diagnostics">DIAGNÓSTICO</string>
@@ -1790,8 +1790,8 @@
     <string name="settings_privacy_log_level_info">Información</string>
     <string name="settings_privacy_log_level_warn">Advertencias</string>
     <string name="settings_privacy_log_level_error">Errores</string>
-    <string name="settings_privacy_log_level_debug_desc">Registra cada comando ADB y cada comprobación de los daemons. Úsalo mientras diagnosticas un fallo: llena los archivos de registro rápidamente, por lo que las entradas antiguas se descartan antes.</string>
-    <string name="settings_privacy_log_level_info_desc">Funcionamiento normal. Registra lo que hacen la app y sus daemons, sin el detalle de cada comando.</string>
+    <string name="settings_privacy_log_level_debug_desc">Registra cada comando ADB y cada comprobación de los servicios. Úsalo mientras diagnosticas un fallo: llena los archivos de registro rápidamente, por lo que las entradas antiguas se descartan antes.</string>
+    <string name="settings_privacy_log_level_info_desc">Funcionamiento normal. Registra lo que hacen la app y sus servicios, sin el detalle de cada comando.</string>
     <string name="settings_privacy_log_level_warn_desc">Solo se registran los problemas y los fallos.</string>
     <string name="settings_privacy_log_level_error_desc">Solo se registran los fallos. Todo lo que ocurrió antes de uno se descarta.</string>
     <string name="settings_privacy_log_level_note_verbose">El registro detallado está activado: el historial de registros antiguos se descarta antes.</string>
@@ -1893,65 +1893,65 @@
     <string name="voice_enroll_learning">Aprendiendo tu voz…</string>
     <string name="voice_enroll_done">Entendido: OverDrive ya conoce tu voz</string>
     <string name="voice_enroll_failed">No se pudo aprender tu voz. Inténtalo de nuevo en un vehículo silencioso</string>
-    <string name="settings_native_vehicle_overline">Manual vehicle profile</string>
-    <string name="settings_native_vehicle_profile_title">Native vehicle controls</string>
-    <string name="settings_native_vehicle_profile_off">Off · compatibility unverified</string>
-    <string name="settings_native_vehicle_profile_on">On · compatibility unverified · manual actions only</string>
-    <string name="settings_native_vehicle_enable_title">Enable unverified controls?</string>
-    <string name="settings_native_vehicle_enable_body">These controls are disabled by default and have not been verified for this vehicle. Enabling them only reveals manual actions. It does not enable remote control or automation.</string>
-    <string name="settings_native_vehicle_enable_action">Enable manual actions</string>
-    <string name="settings_native_vehicle_save_failed">Could not save the manual vehicle profile.</string>
-    <string name="settings_native_vehicle_actions_title">Choose manual action</string>
-    <string name="settings_native_vehicle_confirm_title">Confirm vehicle action</string>
-    <string name="settings_native_vehicle_confirm_body">Send “%1$s”? Check the vehicle is safe before continuing.</string>
-    <string name="settings_native_vehicle_send_action">Send action</string>
-    <string name="settings_native_vehicle_result_accepted">Request accepted. Physical movement has not been verified.</string>
-    <string name="settings_native_vehicle_result_completed">La solicitud se completó correctamente. No se verificó el movimiento físico.</string>
-    <string name="settings_native_vehicle_result_rejected">Request rejected. No successful action was reported.</string>
-    <string name="settings_native_vehicle_result_unknown">Outcome unknown. Do not repeat the action until you check the vehicle.</string>
-    <string name="settings_native_vehicle_tailgate_open">Open tailgate</string>
-    <string name="settings_native_vehicle_tailgate_close">Close tailgate</string>
-    <string name="settings_native_vehicle_ac_on">Turn climate power on</string>
-    <string name="settings_native_vehicle_ac_off">Turn climate power off</string>
-    <string name="settings_native_vehicle_sunroof_open">Open sunroof</string>
-    <string name="settings_native_vehicle_sunroof_close">Close sunroof</string>
-    <string name="settings_native_vehicle_sunroof_tilt">Tilt sunroof</string>
-    <string name="settings_native_vehicle_sunroof_stop">Stop sunroof</string>
-    <string name="settings_native_vehicle_sunroof_updip">Raise sunroof</string>
-    <string name="settings_native_vehicle_sunroof_comfort">Move sunroof to comfort position</string>
-    <string name="settings_native_vehicle_sunshade_open">Open sunshade</string>
-    <string name="settings_native_vehicle_sunshade_close">Close sunshade</string>
-    <string name="settings_native_vehicle_hazards_on">Turn hazard lights on</string>
-    <string name="settings_native_vehicle_hazards_off">Turn hazard lights off</string>
-    <string name="settings_dilink5_adb_overline">Herramientas manuales BYD ADB</string>
+    <string name="settings_native_vehicle_overline">Perfil manual del vehículo</string>
+    <string name="settings_native_vehicle_profile_title">Controles nativos del vehículo</string>
+    <string name="settings_native_vehicle_profile_off">Desactivados · Compatibilidad sin verificar</string>
+    <string name="settings_native_vehicle_profile_on">Activados · Compatibilidad sin verificar · Solo acciones manuales</string>
+    <string name="settings_native_vehicle_enable_title">¿Activar los controles sin verificar?</string>
+    <string name="settings_native_vehicle_enable_body">Estos controles están desactivados de forma predeterminada y no se han probado en este vehículo. Al activarlos solo se muestran las acciones manuales. Esto no habilita el control remoto ni las automatizaciones.</string>
+    <string name="settings_native_vehicle_enable_action">Activar acciones manuales</string>
+    <string name="settings_native_vehicle_save_failed">No se ha podido guardar el perfil manual del vehículo.</string>
+    <string name="settings_native_vehicle_actions_title">Elegir acción manual</string>
+    <string name="settings_native_vehicle_confirm_title">Confirmar acción en el vehículo</string>
+    <string name="settings_native_vehicle_confirm_body">¿Enviar «%1$s»? Comprueba que sea seguro realizar esta acción en el vehículo antes de continuar.</string>
+    <string name="settings_native_vehicle_send_action">Enviar acción</string>
+    <string name="settings_native_vehicle_result_accepted">Solicitud aceptada. No se ha comprobado si se ha producido el movimiento.</string>
+    <string name="settings_native_vehicle_result_completed">Solicitud completada con éxito. No se ha comprobado si se ha producido el movimiento.</string>
+    <string name="settings_native_vehicle_result_rejected">Solicitud rechazada. No se ha confirmado que se haya realizado la acción.</string>
+    <string name="settings_native_vehicle_result_unknown">Se desconoce el resultado. No repitas la acción hasta que hayas comprobado el vehículo.</string>
+    <string name="settings_native_vehicle_tailgate_open">Abrir el portón trasero</string>
+    <string name="settings_native_vehicle_tailgate_close">Cerrar el portón trasero</string>
+    <string name="settings_native_vehicle_ac_on">Encender el climatizador</string>
+    <string name="settings_native_vehicle_ac_off">Apagar el climatizador</string>
+    <string name="settings_native_vehicle_sunroof_open">Abrir el techo solar</string>
+    <string name="settings_native_vehicle_sunroof_close">Cerrar el techo solar</string>
+    <string name="settings_native_vehicle_sunroof_tilt">Inclinar el techo solar</string>
+    <string name="settings_native_vehicle_sunroof_stop">Detener el movimiento del techo solar</string>
+    <string name="settings_native_vehicle_sunroof_updip">Elevar el techo solar</string>
+    <string name="settings_native_vehicle_sunroof_comfort">Colocar el techo solar en la posición de confort</string>
+    <string name="settings_native_vehicle_sunshade_open">Abrir la cortinilla del techo solar</string>
+    <string name="settings_native_vehicle_sunshade_close">Cerrar la cortinilla del techo solar</string>
+    <string name="settings_native_vehicle_hazards_on">Encender las luces de emergencia</string>
+    <string name="settings_native_vehicle_hazards_off">Apagar las luces de emergencia</string>
+    <string name="settings_dilink5_adb_overline">Herramientas manuales de ADB para BYD</string>
     <string name="settings_dilink5_adb_description">Estas herramientas manuales pueden solicitar acceso ADB por red en firmware BYD compatible. La autenticación sigue siendo obligatoria y una solicitud aceptada no demuestra una conexión ADB.</string>
-    <string name="settings_dilink5_adb_automatic_restore">DiLink 5 · Automatic ADB restore</string>
-    <string name="settings_dilink5_adb_dialog_confirm">DiLink 5 · Automatic dialog confirmation</string>
-    <string name="settings_dilink5_adb_recover">DiLink 5 · Recover authenticated ADB</string>
-    <string name="settings_dilink5_adb_cancel_recovery">DiLink 5 · Cancel recovery</string>
-    <string name="settings_dilink5_adb_recover_confirm_title">Allow ADB recovery?</string>
-    <string name="settings_dilink5_adb_recovery_not_needed">ADB is already available.</string>
-    <string name="settings_dilink5_adb_recovery_restored">ADB was restored.</string>
-    <string name="settings_dilink5_adb_recovery_helper_unhealthy">ADB was restored; helper health is unconfirmed.</string>
-    <string name="settings_dilink5_adb_recovery_needs_dialog">Authorization is still required.</string>
-    <string name="settings_dilink5_adb_recovery_missing_permission">A verified secure-settings grant is required.</string>
-    <string name="settings_dilink5_adb_recovery_no_wifi">No validated Wi‑Fi network is available.</string>
-    <string name="settings_dilink5_adb_recovery_no_listener">No local TLS ADB listener was found.</string>
-    <string name="settings_dilink5_adb_recovery_auth_rejected">The ADB identity is not authorized.</string>
-    <string name="settings_dilink5_adb_recovery_tls_failed">The local TLS handshake failed.</string>
-    <string name="settings_dilink5_adb_recovery_cancelled">Recovery was cancelled.</string>
-    <string name="settings_dilink5_adb_recovery_unsupported">Android 11 or newer is required.</string>
-    <string name="settings_dilink5_adb_recovery_transport_failed">Recovery could not be verified.</string>
-    <string name="settings_dilink5_adb_recovery_rollback_partial">Owned wireless-debugging setting rollback is incomplete.</string>
+    <string name="settings_dilink5_adb_automatic_restore">DiLink 5 · Restablecer ADB automáticamente en redes Wi-Fi validadas</string>
+    <string name="settings_dilink5_adb_dialog_confirm">DiLink 5 · Confirmar automáticamente el diálogo de depuración inalámbrica</string>
+    <string name="settings_dilink5_adb_recover">DiLink 5 · Recuperar la conexión ADB autenticada</string>
+    <string name="settings_dilink5_adb_cancel_recovery">DiLink 5 · Cancelar la recuperación manual</string>
+    <string name="settings_dilink5_adb_recover_confirm_title">¿Permitir que se intente recuperar ADB?</string>
+    <string name="settings_dilink5_adb_recovery_not_needed">La conexión ADB autenticada ya está disponible. El permiso y el estado del servicio auxiliar se han comprobado por separado.</string>
+    <string name="settings_dilink5_adb_recovery_restored">Se ha restablecido la conexión ADB autenticada y se ha solicitado el inicio del servicio auxiliar.</string>
+    <string name="settings_dilink5_adb_recovery_helper_unhealthy">Se ha restablecido la conexión ADB autenticada, pero no se ha podido confirmar que el servicio auxiliar funcione correctamente.</string>
+    <string name="settings_dilink5_adb_recovery_needs_dialog">Aún debes autorizar la depuración inalámbrica. Confírmala manualmente o activa la confirmación automática del diálogo en el ajuste correspondiente.</string>
+    <string name="settings_dilink5_adb_recovery_missing_permission">Para recuperar la conexión, es necesario haber verificado el permiso para modificar los ajustes seguros mientras ADB clásico estaba disponible.</string>
+    <string name="settings_dilink5_adb_recovery_no_wifi">No hay ninguna red Wi-Fi identificada y validada disponible.</string>
+    <string name="settings_dilink5_adb_recovery_no_listener">No se ha encontrado ningún servicio ADB local a la escucha mediante TLS.</string>
+    <string name="settings_dilink5_adb_recovery_auth_rejected">La identidad de ADB guardada no existe, ha cambiado o no está autorizada.</string>
+    <string name="settings_dilink5_adb_recovery_tls_failed">Ha fallado la negociación TLS local. Esto no significa necesariamente que se haya rechazado la clave ADB.</string>
+    <string name="settings_dilink5_adb_recovery_cancelled">Recuperación manual cancelada. Se han revertido los ajustes modificados por la aplicación cuando se ha confirmado que era seguro hacerlo.</string>
+    <string name="settings_dilink5_adb_recovery_unsupported">La recuperación mediante TLS requiere Android 11 o posterior.</string>
+    <string name="settings_dilink5_adb_recovery_transport_failed">Se ha detenido la recuperación porque no se ha podido verificar el modo, el transporte, el valor leído o quién modificó el ajuste.</string>
+    <string name="settings_dilink5_adb_recovery_rollback_partial">Se ha detenido la recuperación. No se ha podido restablecer de forma segura el ajuste de depuración inalámbrica porque ha cambiado su valor o ha pasado a controlarlo otra aplicación.</string>
     <string name="settings_dilink5_adb_status_authorized">ADB conectado y clave de esta app autorizada</string>
     <string name="settings_dilink5_adb_status_pending">ADB espera la autorización de la clave</string>
-    <string name="settings_dilink5_adb_status_port_closed">El puerto de red ADB se observó cerrado</string>
+    <string name="settings_dilink5_adb_status_port_closed">El puerto de red de ADB estaba cerrado al comprobarlo</string>
     <string name="settings_dilink5_adb_status_disconnected">ADB no está conectado</string>
     <string name="settings_dilink5_adb_no_attempt">No se ha ejecutado ningún intento manual en esta pantalla.</string>
     <string name="settings_dilink5_adb_enable">Probar la activación manual</string>
     <string name="settings_dilink5_adb_open_page">Solicitar página de desarrollador</string>
     <string name="settings_dilink5_adb_diagnostics">Recopilar diagnósticos pasivos</string>
-    <string name="settings_dilink5_adb_restore">Restaurar cambios propios</string>
+    <string name="settings_dilink5_adb_restore">Deshacer los cambios de esta aplicación</string>
     <string name="settings_dilink5_adb_export">Exportar el APK base instalado de las herramientas de desarrollador</string>
     <string name="settings_dilink5_adb_enable_confirm_title">¿Permitir un intento de activación de ADB?</string>
     <string name="settings_dilink5_adb_enable_confirm_body">Esto puede abrir o restaurar el acceso ADB por red en el puerto 5555, que podría ser accesible desde otros dispositivos de la red del vehículo. Continúa solo en una red de confianza. La autenticación con clave ADB permanece activada.</string>
@@ -2183,11 +2183,11 @@
     <string name="adb_preset_proxy_logs">Registros del proxy</string>
     <string name="adb_preset_tunnel_logs">Registros del túnel</string>
     <string name="adb_preset_camera_logs">Registros de cámara</string>
-    <string name="adb_preset_sentry_logs">Registros de Sentry</string>
+    <string name="adb_preset_sentry_logs">Registros de Centinela</string>
     <string name="adb_preset_kill_proxy">Detener proxy</string>
     <string name="adb_preset_kill_tunnel">Detener túnel</string>
     <string name="adb_preset_kill_camera">Detener cámara</string>
-    <string name="adb_preset_kill_sentry">Detener Sentry</string>
+    <string name="adb_preset_kill_sentry">Detener Centinela</string>
     <string name="adb_preset_storage">Almacenamiento</string>
     <string name="adb_preset_battery">Batería</string>
     <string name="adb_preset_network">Red</string>
@@ -2204,7 +2204,7 @@
     <string name="soh_dialog_display_source_oem">Vehículo</string>
     <string name="soh_dialog_display_source_frame_anchor">Carga completa observada</string>
     <string name="soh_dialog_display_source_calibration">Calibración de carga</string>
-    <string name="soh_dialog_display_source_live">Estimación en vivo</string>
+    <string name="soh_dialog_display_source_live">Estimación en tiempo real</string>
     <string name="soh_dialog_method_vehicle">Informado por el vehículo</string>
     <string name="soh_dialog_method_estimated">Estimado</string>
     <string name="soh_dialog_samples_calibration">Calibración %1$.1f%%</string>
@@ -2213,9 +2213,9 @@
     <string name="update_check_error_no_apk">No se encontró ningún APK en la versión</string>
     <string name="update_check_error_unreachable">No se pudo contactar GitHub. Comprueba la conexión a internet e inténtalo de nuevo.</string>
     <string name="settings_auto_update_title">Instalar actualizaciones automáticamente</string>
-    <string name="settings_auto_update_desc">Desactivado de forma predeterminada; solo Braveheart. Comprueba al arrancar y luego cada 6 horas aproximadamente (30 minutos mientras haya una actualización pendiente) mientras el daemon esté en ejecución. Requiere una red Wi-Fi confirmada como no medida por Android (incluido el ajuste «Conexión medida» de tu red; se niega si ese ajuste no se puede leer), ACC apagado durante 30 minutos, Sentry desactivado y ninguna grabación en curso. El modo «solo con el vehículo encendido» no puede instalar automáticamente porque su daemon se detiene al apagar el ACC. Requiere una etiqueta de versión y un versionCode más nuevos, con la misma clave de firma del APK; las compilaciones personalizadas con etiquetas más antiguas aún pueden ser reemplazadas. OverDrive se reinicia después de la instalación.</string>
+    <string name="settings_auto_update_desc">Solo para Braveheart. Desactivado de forma predeterminada. Mientras el servicio esté en ejecución, busca actualizaciones al iniciarse y después cada 6 horas aproximadamente (cada 30 minutos si hay una actualización pendiente). Android debe confirmar que la red Wi-Fi es de uso no medido. Si no se puede leer el ajuste de uso medido de la red, no se instalará la actualización. El vehículo debe llevar 30 minutos apagado, con Centinela desactivado y sin grabaciones en curso. El modo «Solo encendido» impide la instalación automática porque detiene el servicio al apagar el vehículo. Se requieren una etiqueta de versión y un versionCode más recientes y la misma clave de firma del APK. Se pueden sustituir las compilaciones personalizadas con etiquetas anteriores. OverDrive se reinicia tras la instalación.</string>
     <string name="settings_auto_update_save_failed">No se pudo guardar la preferencia de actualización automática</string>
-    <string name="toast_soh_reset_failed_daemon_unreachable">El restablecimiento falló: el daemon de OverDrive no responde</string>
+    <string name="toast_soh_reset_failed_daemon_unreachable">El restablecimiento falló: el servicio de OverDrive no responde</string>
     <string name="toast_traffic_monitor_still_enabled">El monitor de tráfico sigue activado: el cambio no tuvo efecto.</string>
     <string name="toast_traffic_monitor_still_disabled">El monitor de tráfico sigue desactivado: el cambio no tuvo efecto.</string>
     <string name="toast_traffic_monitor_state_unknown">No se pudo confirmar el estado del monitor de tráfico. Compruébalo de nuevo.</string>
@@ -2235,7 +2235,7 @@
     <string name="daemon_err_tunnel_stop_unverified">No se pudo verificar que el túnel se detuvo</string>
     <string name="daemon_err_tunnel_stop_failed">No se pudo detener el túnel: %1$s</string>
     <string name="daemon_err_tailscale_no_url">No se pudo obtener la URL de Tailscale. ¿Iniciaste sesión?</string>
-    <string name="daemon_err_tailscale_start_failed">No se pudo iniciar el daemon de Tailscale: %1$s</string>
+    <string name="daemon_err_tailscale_start_failed">No se pudo iniciar el servicio de Tailscale: %1$s</string>
     <string name="daemon_err_install_failed">No se pudo instalar %1$s: %2$s</string>
     <string name="daemon_err_update_failed">No se pudo actualizar %1$s: %2$s</string>
     <string name="daemon_err_start_failed">No se pudo iniciar %1$s: %2$s</string>
@@ -2255,13 +2255,13 @@
     <string name="daemon_err_not_found">%1$s no encontrado</string>
     <string name="daemon_err_not_found_no_log">%1$s no encontrado y sin registro</string>
     <string name="daemon_err_verify_failed">No se pudo verificar %1$s: %2$s</string>
-    <string name="daemon_err_stopped_by_user">El daemon fue detenido por el usuario</string>
-    <string name="daemon_err_stopped_by_system">El daemon fue detenido por el sistema (%1$s)</string>
-    <string name="daemon_err_telegram_check_failed">No se pudo comprobar el daemon de Telegram: %1$s</string>
+    <string name="daemon_err_stopped_by_user">El servicio fue detenido por el usuario</string>
+    <string name="daemon_err_stopped_by_system">El servicio fue detenido por el sistema (%1$s)</string>
+    <string name="daemon_err_telegram_check_failed">No se pudo comprobar el servicio de Telegram: %1$s</string>
     <string name="daemon_err_watchdog_write_failed">No se pudo escribir el script del watchdog: %1$s</string>
     <string name="daemon_err_watchdog_launch_failed">No se pudo iniciar el watchdog: %1$s</string>
     <string name="daemon_err_disable_failed">No se pudo desactivar: %1$s</string>
-    <string name="daemon_err_zrok_no_token">❌ No hay ningún token de Zrok configurado. Configura tu token en los ajustes de Daemons.</string>
+    <string name="daemon_err_zrok_no_token">❌ No hay ningún token de Zrok configurado. Configura tu token en los ajustes de Servicios.</string>
     <string name="daemon_err_zrok_prepare_failed">No se pudo preparar zrok</string>
     <string name="daemon_err_zrok_prepare_failed_detail">No se pudo preparar zrok: %1$s</string>
     <string name="daemon_err_zrok_env_limit">❌ Se alcanzó el límite de entornos de Zrok: %1$s</string>
@@ -2275,15 +2275,15 @@
     <string name="daemon_err_zrok_identity_missing">Identidad no encontrada. Es posible que el dispositivo deba registrarse de nuevo.</string>
     <string name="daemon_err_stale_stop_failed">No se pudo detener el proceso %1$s obsoleto para actualizar</string>
     <string name="daemon_err_reported_error">Error de %1$s</string>
-    <string name="daemon_err_tailscale_stale_stop_failed">No se pudo detener el daemon de Tailscale obsoleto para actualizar</string>
+    <string name="daemon_err_tailscale_stale_stop_failed">No se pudo detener el servicio de Tailscale obsoleto para actualizar</string>
     <string name="logs_section_hint">Elige el registro que mejor corresponda al problema. Si no estás seguro, envía primero el de Cámara; para problemas de acceso remoto, envía también el del túnel que uses.</string>
     <string name="logs_when_to_send_prefix">"Envía este registro cuando: "</string>
     <string name="logs_desc_camera_component">Servicio principal de OverDrive: WebUI, HTTP/API, señales de cámara y streaming, además de las integraciones compartidas del vehículo y la app.</string>
-    <string name="logs_desc_camera_send_when">fallan la WebUI o la API, fallan las señales de cámara/video, faltan datos del vehículo o ningún otro daemon corresponde claramente.</string>
-    <string name="logs_desc_accsentry_component">Monitor de ACC y estado de energía del vehículo: transiciones de encendido, estado estacionado, coordinación del modo Sentry, pantalla/retroiluminación y activación de la MCU.</string>
-    <string name="logs_desc_accsentry_send_when">la detección de ACC/encendido, las transiciones de estacionado/activación, el control de pantalla/retroiluminación o la activación del modo Sentry funcionan incorrectamente.</string>
-    <string name="logs_desc_sentry_component">Servicio de mantenimiento activo del sistema: bloqueo de ACC, wake lock y lista de permitidos de apps/red.</string>
-    <string name="logs_desc_sentry_send_when">la unidad central se suspende inesperadamente, OverDrive se suspende estando estacionado o se pierde el acceso en segundo plano o a la red.</string>
+    <string name="logs_desc_camera_send_when">fallan la WebUI o la API, fallan las señales de cámara/vídeo, faltan datos del vehículo o ningún otro servicio corresponde claramente.</string>
+    <string name="logs_desc_accsentry_component">Detecta si el vehículo está encendido, apagado o estacionado, activa el modo Centinela cuando te vas y gestiona la pantalla, la retroiluminación y la reactivación del vehículo.</string>
+    <string name="logs_desc_accsentry_send_when">no se detecta si el vehículo está encendido o apagado, hay problemas al estacionar o reactivar el vehículo, falla la pantalla o su retroiluminación, o no se inicia el modo Centinela.</string>
+    <string name="logs_desc_sentry_component">Mantiene activos el Wi-Fi y el servicio de ubicación y permite que OverDrive siga funcionando en segundo plano.</string>
+    <string name="logs_desc_sentry_send_when">el Wi-Fi se desactiva solo, la ubicación deja de actualizarse u OverDrive deja de funcionar en segundo plano.</string>
     <string name="logs_desc_telegram_component">Servicio del bot de Telegram: sondeo de comandos, ejecución de comandos y respuestas/notificaciones del bot.</string>
     <string name="logs_desc_telegram_send_when">el bot no responde, los comandos fallan o faltan notificaciones de Telegram.</string>
     <string name="logs_desc_cloudflared_component">Túnel de acceso remoto de Cloudflare.</string>
@@ -2342,7 +2342,7 @@
     <string name="settings_drive_mode_window_desc">Abre OverDrive en una ventana flotante grande para que el vehículo no la cubra al salir de P. Esto activa las ventanas flotantes para todas las apps de la unidad central; al desactivarlo se restauran los ajustes anteriores del sistema.</string>
     <string name="settings_drive_mode_window_status_off">Desactivado</string>
     <string name="settings_drive_mode_window_status_floating">Activado: OverDrive está en una ventana flotante</string>
-    <string name="settings_drive_mode_window_status_waiting">Activado: OverDrive pasa a una ventana flotante la próxima vez que esté al frente</string>
+    <string name="settings_drive_mode_window_status_waiting">Activado: OverDrive pasará a una ventana flotante la próxima vez que esté en primer plano</string>
     <string name="settings_drive_mode_window_status_restart">Activado, pero la unidad central no aceptó la ventana flotante. Reinicia la unidad central una vez e inténtalo de nuevo.</string>
     <string name="settings_drive_mode_window_status_failed">No se pudo terminar de activar o desactivar. Cambia el interruptor de nuevo para reintentar.</string>
     <string name="settings_drive_mode_window_status_error">No se pudo contactar el servicio de OverDrive. Inténtalo de nuevo en un momento.</string>
@@ -2360,16 +2360,16 @@
     <string name="network_hotspot_err_start_failed">el inicio falló</string>
     <string name="network_hotspot_err_ap_failed">el punto de acceso falló</string>
     <string name="network_hotspot_toast_data_limit">límite de datos alcanzado: aumenta o restablece el límite primero</string>
-    <string name="network_hotspot_toast_prepare_failed">no se pudo preparar la radio: inténtalo de nuevo</string>
-    <string name="network_hotspot_toast_start_failed">no se pudo iniciar el hotspot</string>
-    <string name="network_hotspot_toast_stop_failed">la detención informó un error</string>
-    <string name="network_hotspot_limit_title">Límite de datos del hotspot alcanzado</string>
-    <string name="network_hotspot_limit_body_fmt">El hotspot usó su límite de %1$d MB y se desactivó.</string>
+    <string name="network_hotspot_toast_prepare_failed">no se ha podido preparar la conexión inalámbrica. Inténtalo de nuevo</string>
+    <string name="network_hotspot_toast_start_failed">no se ha podido iniciar el punto de acceso</string>
+    <string name="network_hotspot_toast_stop_failed">se ha producido un error al desactivar el punto de acceso</string>
+    <string name="network_hotspot_limit_title">Límite de datos del punto de acceso alcanzado</string>
+    <string name="network_hotspot_limit_body_fmt">El punto de acceso ha alcanzado el límite de %1$d MB y se ha desactivado.</string>
     <string name="settings_dilink5_adb_classic_restart">Reiniciar ADB en modo clásico</string>
     <string name="settings_dilink5_adb_classic_description">DiLink 5: cuando ADB no vuelve, pide al servicio de ajustes de BYD que active el ADB inalámbrico clásico en el puerto 5555 y reconecta. No necesita Wi-Fi.</string>
     <string name="settings_dilink5_adb_classic_confirm_title">¿Reiniciar ADB en modo clásico?</string>
     <string name="settings_dilink5_adb_classic_confirm_body">OverDrive pedirá al servicio de ajustes de BYD que active el ADB inalámbrico clásico en el puerto 5555, luego reiniciará ADB y reconectará. El ajuste permanece activo tras reiniciar el vehículo. El puerto 5555 puede ser accesible desde otros dispositivos de la red del vehículo; la autenticación por clave de ADB sigue activa. Otras apps de ADB pueden desconectarse brevemente.</string>
-    <string name="settings_dilink5_adb_classic_restored">El ADB clásico está de vuelta y OverDrive reconectó. Se solicitó el inicio del ayudante.</string>
+    <string name="settings_dilink5_adb_classic_restored">OverDrive ha vuelto a conectarse mediante ADB clásico. Se ha solicitado el inicio del servicio auxiliar.</string>
     <string name="settings_dilink5_adb_classic_port_open">El puerto 5555 está abierto, pero OverDrive aún no pudo conectarse. Si Android pide permitir la depuración, elige «Permitir siempre».</string>
     <string name="settings_dilink5_adb_classic_port_closed">BYD conservó los ajustes, pero el puerto 5555 no se abrió. Es posible que esta versión de software no admita el ADB clásico.</string>
     <string name="settings_dilink5_adb_classic_not_verified">El servicio de ajustes de BYD no conservó los ajustes de ADB (%1$s).</string>
@@ -2473,5 +2473,56 @@
     <plurals name="factory_dvr_summary">
         <item quantity="one">%1$d clip · %2$s</item>
         <item quantity="other">%1$d clips · %2$s</item>
+    </plurals>
+    <string name="setup_autostart_title_di5">Permitir el inicio automático</string>
+    <string name="setup_autostart_body_di5">Pulsa el botón para que OverDrive se añada a la lista de inicio automático del vehículo y configure el acceso en segundo plano.</string>
+    <string name="setup_autostart_button_di5">Activar el inicio automático</string>
+    <string name="setup_autostart_retry_di5">Reintentar</string>
+    <string name="setup_autostart_failed_di5">No se ha podido activar el inicio automático en este vehículo.</string>
+    <string name="setup_autostart_failed_body_di5">El vehículo ha rechazado el cambio (%1$s). Pulsa para volver a intentarlo. Si el problema persiste, envía un registro desde «Diagnóstico».</string>
+    <string name="action_safekeep_lock_event">Bloquear evento</string>
+    <string name="action_safekeep_unlock_event">Desbloquear evento</string>
+    <string name="action_safekeep_lock_front_too">Bloquear también el vídeo del parabrisas</string>
+    <string name="action_safekeep_lock_360_too">Bloquear también el vídeo de 360°</string>
+    <string name="toast_safekeep_event_locked">Evento bloqueado. Ambos vídeos se conservan en el vehículo y se suben primero.</string>
+    <string name="safekeep_event_no_room_title">No se puede bloquear este evento</string>
+    <string name="safekeep_event_no_room_body">Al bloquear el evento se conservan %1$d vídeos, pero SafeKeep solo tiene espacio para %2$d. Desbloquea una grabación o aumenta el límite en SafeKeep.</string>
+    <string name="toast_soh_reset_slow_reply">El servicio de OverDrive no ha respondido a tiempo. Es posible que el restablecimiento siga en curso.</string>
+    <string name="toast_front_video_deleted">Vídeo del parabrisas eliminado</string>
+    <string name="dialog_delete_event_title">¿Eliminar este evento?</string>
+    <string name="dialog_delete_event_body">Se eliminarán el vídeo de 360° y el del parabrisas. Esta acción no se puede deshacer.</string>
+    <string name="dialog_delete_event_body_overlap">Se eliminarán el vídeo de 360° y el del parabrisas. El siguiente evento también perderá los primeros segundos del vídeo del parabrisas. Esta acción no se puede deshacer.</string>
+    <string name="dialog_delete_event_confirm">Eliminar evento</string>
+    <string name="action_event_one_video">Compartir o eliminar un solo vídeo</string>
+    <string name="action_event_share_360">Compartir vídeo de 360°</string>
+    <string name="action_event_share_front">Compartir vídeo del parabrisas</string>
+    <string name="action_event_delete_360">Eliminar solo el vídeo de 360°</string>
+    <string name="action_event_delete_front">Eliminar solo el vídeo del parabrisas</string>
+    <string name="dialog_delete_360_only_title">¿Eliminar solo el vídeo de 360°?</string>
+    <string name="dialog_delete_360_only_body">El vídeo del parabrisas se conservará y aparecerá por separado. Esta acción no se puede deshacer.</string>
+    <string name="dialog_delete_front_only_title">¿Eliminar solo el vídeo del parabrisas?</string>
+    <string name="dialog_delete_front_only_body">Se conservará el vídeo de 360°. Esta acción no se puede deshacer.</string>
+    <string name="dialog_delete_front_only_body_overlap">Se conservará el vídeo de 360°. El siguiente evento perderá los primeros segundos del vídeo del parabrisas. Esta acción no se puede deshacer.</string>
+    <string name="dialog_delete_video_confirm">Eliminar vídeo</string>
+    <string name="safekeep_lock_360_only">Bloquear solo el vídeo de 360°</string>
+    <string name="delete_events_body">También se eliminarán los vídeos del parabrisas. Si alguno se solapa con el siguiente evento, ese evento perderá los primeros segundos del vídeo del parabrisas. Esta acción no se puede deshacer.</string>
+    <string name="delete_events_body_plain">También se eliminarán los vídeos del parabrisas. Esta acción no se puede deshacer.</string>
+    <string name="toast_event_deleted">Evento eliminado</string>
+    <string name="toast_event_delete_failed">No se ha podido eliminar este evento. Vuelve a intentarlo.</string>
+    <string name="toast_event_front_left">No se ha podido eliminar el vídeo del parabrisas. Ahora aparece por separado.</string>
+    <string name="diagnostics_health_aux12v">Batería de 12 V</string>
+    <string name="diagnostics_aux12v_warning">Tensión baja</string>
+    <string name="diagnostics_aux12v_value_volts">%1$.1f V</string>
+    <string name="settings_new_interface_title">Nueva interfaz (experimental)</string>
+    <string name="settings_new_interface_desc">Un menú más sencillo con las opciones esenciales. Puedes volver a la interfaz clásica en cualquier momento sin perder tus ajustes.</string>
+    <string name="settings_show_advanced_title">Mostrar opciones avanzadas</string>
+    <string name="settings_show_advanced_desc">Muestra todas las páginas del menú.</string>
+    <plurals name="delete_events_title">
+        <item quantity="one">¿Eliminar %d evento?</item>
+        <item quantity="other">¿Eliminar %d eventos?</item>
+    </plurals>
+    <plurals name="toast_events_deleted">
+        <item quantity="one">%d evento eliminado</item>
+        <item quantity="other">%d eventos eliminados</item>
     </plurals>
 </resources>
