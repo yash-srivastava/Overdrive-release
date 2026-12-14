@@ -580,11 +580,16 @@ public final class SafeKeepApi {
                 if (hold == null) hold = tinyBp;
                 Map<String, long[]> m = backlog.get(r.lane.id);
                 long[] pend = m == null ? null : m.get(Ledger.PENDING);
+                String destMediaBp = mediaBp;
+                Destination driver = e.dests.get(destId);
+                if (destMediaBp == null && s.eventActive && driver != null && !driver.caps().resumable) {
+                    destMediaBp = "event_recording";
+                }
                 JSONObject o = new JSONObject().put("lane", r.lane.id).put("dest", destId).put("destName", d.name)
                         .put("pendingCount", pend == null ? 0 : pend[0]).put("pendingBytes", pend == null ? 0 : pend[1])
-                        .put("mediaAllowed", hold == null && media.ok && mediaBp == null)
+                        .put("mediaAllowed", hold == null && media.ok && destMediaBp == null)
                         .put("smallAllowed", hold == null && tiny.ok);
-                String why = hold != null ? hold : (!media.ok ? media.reason : mediaBp);
+                String why = hold != null ? hold : (!media.ok ? media.reason : destMediaBp);
                 if (why != null) o.put("reason", why);
                 lanes.put(o);
             }

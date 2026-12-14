@@ -5786,6 +5786,17 @@ public class HardwareEventRecorderGpu {
         return muxerDropCount.get();
     }
 
+    /** Pre-roll flush, close or detached finalization must not compete with upload reads. */
+    public boolean isUploadSensitiveTransition() {
+        return flushInProgress || closeInProgress || (isWritingToFile && !recording)
+                || inFlightFinalizers.get() > 0;
+    }
+
+    /** Cumulative queue drops and heap-guard refusals for SafeKeep backpressure. */
+    public long getUploadBackpressureDropCount() {
+        return muxerDropCount.get() + audioDropCount.get() + heapGuardDropCount.get();
+    }
+
     /**
      * @return true if the pre-record byte ring is allocated and active for
      *         this encoder. False if the encoder is stream-only or if the

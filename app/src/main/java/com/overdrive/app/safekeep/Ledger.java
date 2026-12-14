@@ -259,6 +259,11 @@ public final class Ledger {
     /** Up to {@code limit} eligible rows in priority order (see {@link #nextEligible}). */
     public List<Item> eligible(String destId, List<String> lanes, int maxClass, long now,
                                boolean manualOnly, int limit) {
+        return eligible(destId, lanes, maxClass, now, manualOnly, limit, false);
+    }
+
+    List<Item> eligible(String destId, List<String> lanes, int maxClass, long now,
+                        boolean manualOnly, int limit, boolean freshMediaOnly) {
         List<Item> out = new ArrayList<>();
         if (lanes.isEmpty()) return out;
         StringBuilder in = new StringBuilder();
@@ -266,6 +271,9 @@ public final class Ledger {
         String sql = "SELECT * FROM sync_item WHERE state='" + PENDING + "' AND dest_id=?"
                 + " AND lane IN (" + in + ") AND pclass<=? AND next_attempt_at<=?"
                 + (manualOnly ? " AND manual=TRUE" : " AND manual=FALSE")
+                // WebDAV and S3 persist mode=single for whole-file PUTs.
+                + (freshMediaOnly ? " AND (pclass=0 OR (bytes_confirmed=0 AND (session_json IS NULL"
+                        + " OR CAST(session_json AS VARCHAR) NOT LIKE '%\"mode\":\"single\"%')))" : "")
                 + " ORDER BY pclass ASC, pscore DESC, id ASC LIMIT " + Math.max(1, limit);
         synchronized (lock) {
             if (conn == null) return out;
