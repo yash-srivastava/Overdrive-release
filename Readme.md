@@ -551,7 +551,7 @@ The latest releases in full, then earlier highlights. APKs and per-release notes
 - **Sentry controls** — An optional Critical dwell before a very close person counts as Critical, and trigger, zone, session cap and cooldown settings for the screen deterrent.
 - **Walk-away lock on more cars** — The rule that locks only after weak Bluetooth readings now works on every car that reports phone signal strength, not just the Sealion 7.
 - **Recordings** — Mark all watched in Events, and a warning when deleting a dashcam front video would cut the start of the next event.
-- **Download all logs** — About › Diagnostics can download every daemon log as one ZIP.
+- **Download all logs** — About › Diagnostics can download every daemon log as one ZIP. Shared diagnostic exports mask known credentials, network addresses and URLs, and common GPS coordinate formats; review them before sharing.
 - **DiLink 5 auto-start** — The setup guide turns on the car's auto-start entry itself, and says why if the car refuses.
 - **Clearer English** — Sentry everywhere, "car on/off" instead of ACC, "windshield camera" for BYD's own dashcam, Driving recordings, and plain words for BMS, SoC, 12V, DTC and TPMS.
 - **Languages** — Russian is complete, and Simplified Chinese gets a polish pass.
