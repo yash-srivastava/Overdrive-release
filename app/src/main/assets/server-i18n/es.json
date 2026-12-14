@@ -3,7 +3,7 @@
     "person_detected": "Persona detectada",
     "person_close": "Persona detectada a corta distancia",
     "vehicle_detected": "Vehículo detectado",
-    "bike_detected": "Bicicleta detectada",
+    "bike_detected": "Bici o moto detectada",
     "animal_detected": "Animal detectado",
     "motion_started": "Movimiento iniciado",
     "motion_ended": "Movimiento finalizado",
@@ -476,7 +476,7 @@
       "discharging": "Descargando",
       "terminated": "Carga interrumpida",
       "fault_c10": "Avería: C10",
-      "fault_gun": "Avería: pistola de carga",
+      "fault_gun": "Avería en el conector de carga",
       "fault_ac": "Avería: CA",
       "fault_charger": "Avería: cargador",
       "scheduled": "Programada",
@@ -498,18 +498,18 @@
     "battery_nearly_full": "Batería al {0} %: la carga está a punto de completarse",
     "automation_triggered_title": "Automatización activada",
     "genai_insight_default_title": "Aviso de OverDrive",
-    "impact_body": "El auto registró un golpe o impacto",
+    "impact_body": "El vehículo registró un golpe o impacto",
     "impact_title": "Posible impacto mientras estaba estacionado",
     "motion_cleared_body": "No se registró ningún evento",
     "motion_cleared_title": "Movimiento despejado",
-    "network_hotspot_limit_body": "El hotspot usó su límite de {0} MB y se apagó.",
-    "network_hotspot_limit_title": "Límite de datos del hotspot alcanzado",
-    "power_notice_low_12v_body": "Sentry se detuvo para proteger la batería de 12 V. Se reanuda cuando la batería se recupere.",
-    "power_notice_low_12v_title": "Sentry en pausa: batería de 12 V baja",
-    "power_notice_soc_body": "Overdrive se detuvo para proteger la batería de tracción. Permanece apagado hasta que el auto se encienda la próxima vez.",
-    "power_notice_soc_title": "Sentry detenido: batería baja",
-    "power_notice_soc_body_with_detail": "Overdrive se detuvo para proteger la batería de tracción: {0}. Permanece apagado hasta que el auto se encienda la próxima vez.",
-    "power_notice_soc_detail": "SoC {0}% (corte {1}%)",
+    "network_hotspot_limit_body": "El punto de acceso ha alcanzado el límite de {0} MB y se ha desactivado.",
+    "network_hotspot_limit_title": "Límite de datos del punto de acceso alcanzado",
+    "power_notice_low_12v_body": "Centinela se ha detenido para proteger la batería de 12 V. Se reanudará cuando la batería se recupere.",
+    "power_notice_low_12v_title": "Centinela en pausa por baja carga de la batería de 12 V",
+    "power_notice_soc_body": "OverDrive se ha detenido para proteger la batería de tracción. Volverá a iniciarse cuando enciendas el vehículo.",
+    "power_notice_soc_title": "Centinela detenido por batería baja",
+    "power_notice_soc_body_with_detail": "OverDrive se ha detenido para proteger la batería de tracción ({0}). Volverá a iniciarse cuando enciendas el vehículo.",
+    "power_notice_soc_detail": "batería al {0} % (umbral de desconexión del {1} %)",
     "proximity_push_body_red": "A menos de 0,5 m",
     "proximity_push_body_yellow": "A menos de 0,8 m",
     "proximity_push_title_red": "Objeto muy cerca",
@@ -518,7 +518,7 @@
     "storage_write_error_title_usb": "Error de unidad USB",
     "storage_write_error_body_sd": "La tarjeta SD se niega a guardar archivos. Las grabaciones y viajes nuevos destinados a ella se guardan en el almacenamiento interno hasta que vuelva a funcionar. Si sigue así, reinicia la unidad central; si continúa, revisa o reemplaza la tarjeta.",
     "storage_write_error_body_usb": "La unidad USB se niega a guardar archivos. Las grabaciones y viajes nuevos destinados a ella se guardan en el almacenamiento interno hasta que vuelva a funcionar. Si sigue así, reinicia la unidad central; si continúa, revisa o reemplaza la unidad.",
-    "safekeep_needs_auth": "SafeKeep: el inicio de sesión en {0} expiró. Abre SafeKeep en el auto para reconectar; los clips quedan en cola hasta entonces.",
+    "safekeep_needs_auth": "SafeKeep: el inicio de sesión en {0} expiró. Abre SafeKeep en el vehículo para reconectar; los clips quedan en cola hasta entonces.",
     "safekeep_quota": "SafeKeep: {0} está al {1}% de su capacidad. Las copias más antiguas se eliminan según tus ajustes de retención.",
     "safekeep_mobile_cap": "SafeKeep: se agotó la cuota de datos móviles de este mes ({0} MB). Las subidas continúan por Wi-Fi.",
     "safekeep_clip_saved": "SafeKeep: {0} guardado en {1}",
@@ -532,7 +532,7 @@
     "login_burst_title": "Muchos inicios de sesión fallidos",
     "login_burst_body": "{0} intentos fallidos en el último minuto desde {1} direcciones",
     "motion_detected": "Movimiento detectado",
-    "motion_at": "Movimiento a las {0}",
+    "motion_at": "Movimiento en la cámara {0}",
     "recording_in_progress": "Grabación en curso",
     "camera_front": "delantera",
     "camera_right": "derecha",
@@ -541,22 +541,22 @@
     "motion": {
       "tier_critical": "CRÍTICO · {0}",
       "tier_alert": "Alerta · {0}",
-      "actor_at": "{0} a las {1}",
+      "actor_at": "{0} en la cámara {1}",
       "actor_person": "Persona",
       "actor_vehicle": "Vehículo",
-      "actor_bike": "Moto",
+      "actor_bike": "Bici o moto",
       "actor_animal": "Animal",
       "actor_object": "Objeto",
       "proximity_very_close": "Muy cerca",
-      "proximity_close": "Cerrar",
-      "proximity_mid": "Distancia media",
+      "proximity_close": "Cerca",
+      "proximity_mid": "A media distancia",
       "proximity_far": "Lejos",
       "count_person_one": "{0} persona",
       "count_person_many": "{0} personas",
       "count_vehicle_one": "{0} vehículo",
       "count_vehicle_many": "{0} vehículos",
-      "count_bike_one": "{0} moto",
-      "count_bike_many": "{0} motos",
+      "count_bike_one": "{0} bici o moto",
+      "count_bike_many": "{0} bicis o motos",
       "count_animal_one": "{0} animal",
       "count_animal_many": "{0} animales",
       "body_strong_threat": "Movimiento cerca del vehículo; toca para revisar",
@@ -564,7 +564,9 @@
       "close_up_view": "vista de primer plano",
       "deterrent_triggered": "Disuasivo activado: {0}",
       "deterrent_screen": "Pantalla",
-      "deterrent_cloud": "Nube"
+      "deterrent_cloud": "Nube",
+      "title_impact": "Impacto con el vehículo estacionado",
+      "body_impact": "Se ha registrado un golpe. Pulsa para revisar la grabación."
     },
     "test_title": "Notificación de prueba",
     "test_body": "Si estás viendo esto, la entrega push funciona.",
@@ -593,7 +595,7 @@
     "proximity_alert": "🚨 *Alerta de proximidad*\nHora: {0}\nActivación: {1} ({2})\nGrabación iniciada…",
     "recording_label": {
       "person": "persona",
-      "bike": "bicicleta",
+      "bike": "bici o moto",
       "vehicle": "vehículo",
       "animal": "animal",
       "motion": "movimiento"
@@ -627,16 +629,19 @@
       "download_failed": "Falló la descarga.",
       "verification_failed": "Falló la verificación del paquete.",
       "install_failed": "Falló la instalación.",
-      "unknown_daemon": "El daemon solicitado es desconocido.",
-      "generic": "Consulta los registros del dispositivo para ver los detalles."
+      "unknown_daemon": "El servicio solicitado es desconocido.",
+      "generic": "Consulta los registros del dispositivo para ver los detalles.",
+      "caller_refused": "OverDrive ha rechazado la solicitud del bot. Reinicia OverDrive y vuelve a intentarlo."
     },
     "router": {
-      "unknown_command": "Comando desconocido. Usa /help para ver los comandos disponibles."
+      "unknown_command": "Comando desconocido. Usa /help para ver los comandos disponibles.",
+      "feature_unavailable": "Comando desconocido o vehículo sin respuesta. Usa /help para consultar los comandos disponibles.",
+      "feature_failed": "No ha funcionado. Vuelve a intentarlo en unos instantes."
     },
     "daemon_names": {
       "camera": "Cámara",
-      "acc_sentry": "ACC Sentry",
-      "sentry": "Centinela",
+      "acc_sentry": "Monitor de encendido del vehículo",
+      "sentry": "Servicio de Centinela",
       "telegram": "Telegram",
       "surveillance": "Vigilancia",
       "cloudflare_tunnel": "Túnel de Cloudflare",
@@ -651,9 +656,9 @@
       "refresh": "🔄 Actualizar",
       "status": "📊 Estado",
       "events": "📹 Eventos",
-      "start_surveillance": "✅ Iniciar vigilancia",
-      "stop_surveillance": "⛔ Detener vigilancia",
-      "daemons": "🤖 Daemons",
+      "start_surveillance": "✅ Iniciar Centinela",
+      "stop_surveillance": "⛔ Detener Centinela",
+      "daemons": "🤖 Servicios",
       "tunnel_url": "🌐 URL del túnel",
       "check_update": "⬆️ Buscar actualización",
       "backup": "💾 Copia de seguridad",
@@ -663,7 +668,7 @@
       "tunnel_run_both": "➕ Ejecutar ambos"
     },
     "daemons": {
-      "title": "🤖 *Daemons*\n\n"
+      "title": "🤖 *Servicios*\n\n"
     },
     "url": {
       "none_running": "⚠️ Ningún túnel en ejecución\n\nInicia uno con:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscale start`",
@@ -675,27 +680,27 @@
       "error": "⚠️ Error: {0}"
     },
     "help": {
-      "text": "📖 *Comandos*\n_OverDrive {0}_\n\n*Vigilancia*\n`/start` - Iniciar la vigilancia\n`/stop` - Detener la vigilancia\n`/status` - Estado del sistema\n\n*Eventos*\n`/events [horas] [página]` - Listar grabaciones\n`/download <archivo>` - Descargar video\n\n*Daemons*\n`/daemons` - Listar todos los daemons\n`/daemon <nombre> start|stop`\n\n*Sistema*\n`/url` - URL del túnel\n`/update` - Buscar actualización de la app\n`/backup` - Exportar copia de seguridad de los ajustes\n`/backup trips` - Copia de seguridad con el historial de viajes\n`/where` - ¿Dónde estacioné?\n`/help` - Este mensaje"
+      "text": "📖 *Comandos*\n_OverDrive {0}_\n\n*Centinela*\n`/start` · Iniciar Centinela\n`/stop` · Detener Centinela\n`/status` · Estado del sistema\n\n*Eventos*\n`/events [horas] [página]` · Listar grabaciones\n`/download <archivo>` · Descargar vídeo\n\n*Servicios*\n`/daemons` · Listar todos los servicios\n`/daemon <nombre> start|stop`\n\n*Sistema*\n`/url` · URL del túnel\n`/update` · Buscar actualización de la app\n`/backup` · Exportar copia de seguridad de los ajustes\n`/backup trips` · Copia de seguridad con el historial de viajes\n`/where` · ¿Dónde estacioné?\n`/help` · Este mensaje"
     },
     "surveillance": {
-      "started": "✅ Vigilancia iniciada",
-      "start_failed": "⚠️ No se pudo iniciar la vigilancia",
-      "stopped": "⛔ Vigilancia detenida",
-      "stop_failed": "⚠️ No se pudo detener la vigilancia",
+      "started": "✅ Centinela iniciado",
+      "start_failed": "⚠️ No se ha podido iniciar Centinela",
+      "stopped": "⛔ Centinela detenido",
+      "stop_failed": "⚠️ No se ha podido detener Centinela",
       "status_title": "📊 *Estado*\n\n",
-      "status_active": "*Vigilancia:* ✅ Activa\n",
-      "status_inactive": "*Vigilancia:* ⛔ Inactiva\n",
+      "status_active": "*Centinela:* ✅ Activo\n",
+      "status_inactive": "*Centinela:* ⛔ Inactivo\n",
       "temperature": "*Temp.:* {0}\n\n",
-      "daemons_heading": "*Daemons:*\n",
+      "daemons_heading": "*Servicios:*\n",
       "daemon_running": "✅ {0}\n",
-      "no_daemons_running": "_No hay daemons en ejecución_\n",
+      "no_daemons_running": "_No hay servicios en ejecución_\n",
       "not_available": "N/D",
-      "start_deferred": "✅ Vigilancia activada: se iniciará cuando el vehículo esté apagado"
+      "start_deferred": "✅ Centinela activado. Se iniciará al apagar el vehículo."
     },
     "daemon": {
       "usage": "Uso: /daemon <nombre> start|stop|status\n\nDisponibles: {0}",
-      "unknown": "❌ Daemon desconocido: {0}\n\nDisponibles: {1}",
-      "cannot_control_telegram": "⚠️ El daemon de Telegram no se puede controlar desde Telegram.",
+      "unknown": "❌ Servicio desconocido: {0}\n\nDisponibles: {1}",
+      "cannot_control_telegram": "⚠️ El servicio de Telegram no se puede controlar desde Telegram.",
       "already_running": "ℹ️ {0} ya está en ejecución.",
       "must_start_from_app": "⚠️ {0} debe iniciarse desde la interfaz de la app.",
       "started": "✅ {0} iniciado.",
@@ -727,14 +732,14 @@
       "file_too_large": "❌ *Archivo demasiado grande*\n\nArchivo: `{0}`\nTamaño: {1}\nLímite: 50 MB",
       "uploading": "📤 Subiendo `{0}` ({1})…",
       "video_caption": "📹 {0}",
-      "upload_failed": "❌ No se pudo subir el video. Inténtalo de nuevo más tarde.",
+      "upload_failed": "❌ No se pudo subir el vídeo. Inténtalo de nuevo más tarde.",
       "size_bytes": "{0} B",
       "size_kb": "{0} KB",
       "size_mb": "{0} MB"
     },
     "update": {
       "checking": "🔍 Buscando actualizaciones…",
-      "service_unreachable": "⚠️ No se pudo contactar con el servicio de actualizaciones.\n\nPuede que el daemon de la cámara no esté en ejecución. Prueba con `/daemon camera start`.",
+      "service_unreachable": "⚠️ No se pudo contactar con el servicio de actualizaciones.\n\nPuede que el servicio de la cámara no esté en ejecución. Prueba con `/daemon camera start`.",
       "check_failed": "⚠️ Error al buscar actualizaciones: {0}",
       "switch_alpha_all_button": "📚 Cambiar a Alpha (todas las versiones)",
       "up_to_date": "✅ *Estás al día*\n_OverDrive {0} · Braveheart_",
@@ -756,8 +761,8 @@
       "channel_switch_failed": "⚠️ No se pudo cambiar el canal de actualización: {0}",
       "channel_set_braveheart": "✅ Canal de actualización definido como *Braveheart (solo la última)*.\nEnvía /update para continuar.",
       "channel_set_alpha": "✅ Canal de actualización definido como *Alpha (todas las versiones)*.\nEnvía /update para continuar.",
-      "installing": "⏳ *Instalando la actualización…*\n\nLos daemons se detendrán, se instalará el APK y el dispositivo se reiniciará. Este bot estará en silencio unos 2 minutos. Recibirás un mensaje con la nueva URL del túnel cuando vuelva a estar en línea.",
-      "install_service_unreachable": "⚠️ No se pudo iniciar la instalación porque no se puede contactar con el daemon de la cámara.",
+      "installing": "⏳ *Instalando la actualización…*\n\nLos servicios se detendrán, se instalará el APK y el dispositivo se reiniciará. Este bot estará en silencio unos 2 minutos. Recibirás un mensaje con la nueva URL del túnel cuando vuelva a estar en línea.",
+      "install_service_unreachable": "⚠️ No se pudo iniciar la instalación porque no se puede contactar con el servicio de la cámara.",
       "install_rejected": "⚠️ Instalación rechazada: {0}",
       "install_failed": "⚠️ *Error al actualizar Overdrive*\nEl dispositivo sigue con la versión anterior.\nMotivo: {0}",
       "unknown_reason": "desconocido (consulta la unidad central)",
@@ -769,7 +774,7 @@
       "restore_unavailable": "ℹ️ *La restauración no está disponible por Telegram.*\n\nAbre Overdrive en la unidad central o en la app, ve a *Ajustes → Copia de seguridad y restauración* y selecciona el archivo de copia. Las copias solo se pueden restaurar en el mismo dispositivo y requieren confirmación allí.",
       "building_with_trips": "💾 Creando la copia de seguridad con los ajustes y el historial de viajes…",
       "building_settings": "💾 Creando la copia de seguridad de los ajustes…",
-      "service_unreachable": "⚠️ No se pudo contactar con el servicio de copias de seguridad.\n\nPuede que el daemon de la cámara no esté en ejecución. Prueba con `/daemon camera start`.",
+      "service_unreachable": "⚠️ No se pudo contactar con el servicio de copias de seguridad.\n\nPuede que el servicio de la cámara no esté en ejecución. Prueba con `/daemon camera start`.",
       "failed": "⚠️ Error en la copia de seguridad: {0}",
       "no_data": "⚠️ La copia de seguridad no devolvió ningún dato.",
       "write_failed": "⚠️ No se pudo escribir el archivo de la copia de seguridad: {0}",
@@ -780,16 +785,16 @@
       "upload_failed": "⚠️ No se pudo subir el archivo de la copia de seguridad a Telegram."
     },
     "sendlog": {
-      "choose": "📄 *Enviar el registro de un daemon*\n\nElige un daemon o usa `/sendlog <nombre>`:",
+      "choose": "📄 *Enviar el registro de un servicio*\n\nElige un servicio o usa `/sendlog <nombre>`:",
       "daemon_button": "{0}",
-      "unknown_daemon": "❌ Daemon desconocido `{0}`.\nPrueba con: {1}",
+      "unknown_daemon": "❌ Servicio desconocido `{0}`.\nPrueba con: {1}",
       "uploading": "⏳ Subiendo el registro de *{0}*…",
-      "service_unreachable": "⚠️ No se pudo contactar con el servicio de registros. Puede que el daemon de la cámara no esté en ejecución. Prueba con `/daemon camera start`.",
+      "service_unreachable": "⚠️ No se pudo contactar con el servicio de registros. Puede que el servicio de la cámara no esté en ejecución. Prueba con `/daemon camera start`.",
       "upload_failed": "⚠️ Error al subir el registro: {0}",
       "upload_success": "✅ Registro de *{0}* subido.\n\nComparte este código con nosotros e incluye una nota sobre lo que falló:\n`{1}`\n\nInfórmalo en:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Se eliminaron los secretos antes de subirlo. El registro caduca automáticamente._"
     },
     "greeting": {
-      "online": "🤖 *Bot de vigilancia en línea*\n\nEl daemon del bot se inició y está listo.\nUsa /help para ver los comandos disponibles."
+      "online": "*Bot de OverDrive en línea*\n\nEl servicio del bot se ha iniciado y está listo.\nUsa /help para consultar los comandos disponibles."
     },
     "callback": {
       "not_authorized": "⚠️ No autorizado",
@@ -820,7 +825,7 @@
       "type": {
         "low_battery": "🔋 Batería baja",
         "storage_full": "💾 Almacenamiento lleno",
-        "daemon_crash": "⚠️ Un daemon se detuvo inesperadamente",
+        "daemon_crash": "⚠️ Un servicio se detuvo inesperadamente",
         "system_error": "❌ Error del sistema",
         "system_reboot": "🔄 Reinicio del sistema",
         "unknown": "❓ Evento crítico desconocido"
@@ -833,7 +838,7 @@
       },
       "actor": {
         "person": "Persona",
-        "bike": "Bicicleta",
+        "bike": "Bici o moto",
         "vehicle": "Vehículo",
         "animal": "Animal",
         "motion": "Movimiento"
@@ -852,7 +857,8 @@
         "actor_camera": "{0} *{1} en la cámara {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Movimiento en la cámara {1}*",
-        "detected": "{0} *Movimiento detectado*"
+        "detected": "{0} *Movimiento detectado*",
+        "impact": "{0} *Impacto con el vehículo estacionado*"
       },
       "proximity": {
         "very_close": "Muy cerca",
@@ -865,14 +871,17 @@
         "person_many": "{0} personas",
         "vehicle_one": "{0} vehículo",
         "vehicle_many": "{0} vehículos",
-        "bike_one": "{0} bicicleta",
-        "bike_many": "{0} bicicletas",
+        "bike_one": "{0} bici o moto",
+        "bike_many": "{0} bicis o motos",
         "animal_one": "{0} animal",
         "animal_many": "{0} animales"
       },
       "recording_in_progress": "_Grabación en curso_",
       "detected_at": "🕒 _Detectado {0}_",
-      "cleared_no_event": "✅ Movimiento cesado: no se grabó ningún evento (se filtró como falsa alerta sin actor)."
+      "cleared_no_event": "✅ Movimiento cesado: no se grabó ningún evento (se filtró como falsa alerta sin actor).",
+      "body": {
+        "impact": "Se ha registrado un golpe. Pulsa para revisar la grabación."
+      }
     },
     "media": {
       "video_too_large": "📹 *Clip demasiado grande para enviarlo*\n`{0}` ({1} MB)\nVelo en el dispositivo: supera el límite de 50 MB de Telegram.",
@@ -899,14 +908,14 @@
     },
     "parking": {
       "where": {
-        "unavailable": "⚠️ No se pudo contactar con el daemon de la cámara. Prueba con `/daemon camera start`.",
-        "disabled": "🅿️ La inteligencia de estacionamiento está desactivada. Actívala en Ajustes de vigilancia → Estacionamiento.",
+        "unavailable": "⚠️ No se pudo contactar con el servicio de la cámara. Prueba con `/daemon camera start`.",
+        "disabled": "🅿️ El estacionamiento inteligente está desactivado. Actívalo en Estacionamiento → Ajustes.",
         "none": "🅿️ Aún no hay ninguna sesión de estacionamiento registrada.",
         "title_open": "🅿️ *Tu vehículo está estacionado*",
         "title_last": "🅿️ *Última sesión de estacionamiento*",
         "parked_for": "Estacionado desde hace {0}",
         "was_away": "Estuviste ausente {0}",
-        "counts": "{0} eventos del centinela · {1} vehículos a tu alrededor",
+        "counts": "{0} eventos de Centinela · {1} vehículos a tu alrededor",
         "gps_fresh": "Posición GPS actualizada",
         "gps_recent": "Posición GPS de hace unos minutos",
         "gps_stale": "La posición GPS está desactualizada, probablemente por un garaje cubierto; la posición mostrada es la entrada",
@@ -1958,8 +1967,8 @@
       "sentry_off": "Centinela sin armar ({0})",
       "sentry_safe_zone": "zona segura",
       "sentry_schedule": "fuera del horario",
-      "sentry_disabled": "vigilancia desactivada",
-      "sentry_vehicle_on_only": "modo «solo con el vehículo encendido»",
+      "sentry_disabled": "desactivado",
+      "sentry_vehicle_on_only": "modo «Solo encendido»",
       "sentry_pipeline_down": "cámara sin ejecutarse",
       "sentry_unknown": "desconocido",
       "btn_walk": "Llévame de vuelta",
@@ -1968,11 +1977,11 @@
       "ended_body_counts": "Lejos {0}\n{1} · {2}",
       "ended_body_short_one": "{0} vehículo llegó o se fue",
       "ended_events_one": "{0} evento",
-      "energy_charged_soc": "+{0}% SoC (cargado)",
-      "energy_used_soc": "−{0}% SoC",
+      "energy_charged_soc": "+{0} % de batería (carga)",
+      "energy_used_soc": "−{0} % de batería",
       "energy_charged": "{0} kWh cargados{1}",
       "energy_used": "{0} kWh usados{1}",
-      "energy_soc_delta": "({0}% SoC)",
+      "energy_soc_delta": "({0} % de batería)",
       "signage_level": "Nivel {0}",
       "signage_roof": "Techo",
       "signage_ground": "G",
@@ -2860,6 +2869,6 @@
   },
   "screen_deterrent": {
     "default_headline": "ESTÁS SIENDO GRABADO",
-    "subtitle": "Grabación de vigilancia en curso"
+    "subtitle": "Grabación de Centinela en curso"
   }
 }
