@@ -102,8 +102,10 @@ object RemoteDevVirtualDisplay {
             }
         }
 
-        active?.close()
-        active = null
+        active?.let { session ->
+            detachLocked(session)
+            session.close()
+        }
         val session = try {
             Session(application)
         } catch (error: Throwable) {
@@ -129,12 +131,24 @@ object RemoteDevVirtualDisplay {
     fun stop() {
         val session = synchronized(lock) {
             physicalCompatibilityMode = false
-            active.also { active = null }
+            val session = active ?: return
+            detachLocked(session)
+            session
         }
-        if (session != null) {
-            RemoteDevViewController.unbindRemoteDisplay(session.displayId)
-            session.close()
+        session.close()
+    }
+
+    private fun onDisplayStopped(session: Session) {
+        synchronized(lock) {
+            if (active !== session) return
+            detachLocked(session)
         }
+        session.close()
+    }
+
+    private fun detachLocked(session: Session) {
+        active = null
+        RemoteDevViewController.unbindRemoteDisplay(session.displayId)
     }
 
     fun isRunning(): Boolean = active?.isUsable() == true
@@ -158,8 +172,7 @@ object RemoteDevVirtualDisplay {
 
     private fun handleLaunchFailure(session: Session, error: Throwable): StartResult {
         Log.e(TAG, "Unable to launch RemoteMainActivity", error)
-        active = null
-        RemoteDevViewController.unbindRemoteDisplay(session.displayId)
+        detachLocked(session)
         session.close()
         return if (error is SecurityException) {
             physicalCompatibilityResult(
@@ -191,17 +204,11 @@ object RemoteDevVirtualDisplay {
         private val forceNextFrame = AtomicBoolean(true)
         private val frameSequence = AtomicLong()
         private val droppedBlackFrames = AtomicLong()
-        private val thread = HandlerThread("remote-dev-virtual-display").apply { start() }
-        private val handler = Handler(thread.looper)
+        private val thread = HandlerThread("remote-dev-virtual-display")
         private val encoder = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "remote-dev-frame-encoder").apply { isDaemon = true }
         }
-        private val reader = ImageReader.newInstance(
-            LOGICAL_WIDTH,
-            LOGICAL_HEIGHT,
-            PixelFormat.RGBA_8888,
-            MAX_IMAGES,
-        )
+        private val reader: ImageReader
         private val virtualDisplay: VirtualDisplay
         @Volatile private var nextEncodeAtElapsedMs = 0L
         @Volatile private var stagingBitmap: Bitmap? = null
@@ -216,26 +223,41 @@ object RemoteDevVirtualDisplay {
         val displayId: Int
 
         init {
-            reader.setOnImageAvailableListener({ source -> onImageAvailable(source) }, handler)
-            val displayManager = application.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
-            virtualDisplay = displayManager.createVirtualDisplay(
-                DISPLAY_NAME,
-                LOGICAL_WIDTH,
-                LOGICAL_HEIGHT,
-                LOGICAL_DENSITY_DPI,
-                reader.surface,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
-                object : VirtualDisplay.Callback() {
-                    override fun onStopped() {
-                        Log.i(TAG, "Private virtual display stopped")
-                    }
-                },
-                handler,
-            ) ?: throw IllegalStateException("DisplayManager returned no virtual display")
-            displayId = virtualDisplay.display.displayId
-            if (displayId == Display.INVALID_DISPLAY || displayId == Display.DEFAULT_DISPLAY) {
-                virtualDisplay.release()
-                throw IllegalStateException("Invalid private display id $displayId")
+            var openedReader: ImageReader? = null
+            var openedDisplay: VirtualDisplay? = null
+            try {
+                thread.start()
+                val handler = Handler(thread.looper)
+                reader = ImageReader.newInstance(
+                    LOGICAL_WIDTH,
+                    LOGICAL_HEIGHT,
+                    PixelFormat.RGBA_8888,
+                    MAX_IMAGES,
+                ).also { openedReader = it }
+                reader.setOnImageAvailableListener({ source -> onImageAvailable(source) }, handler)
+                val displayManager = application.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+                virtualDisplay = displayManager.createVirtualDisplay(
+                    DISPLAY_NAME,
+                    LOGICAL_WIDTH,
+                    LOGICAL_HEIGHT,
+                    LOGICAL_DENSITY_DPI,
+                    reader.surface,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY,
+                    object : VirtualDisplay.Callback() {
+                        override fun onStopped() {
+                            onDisplayStopped(this@Session)
+                        }
+                    },
+                    handler,
+                )?.also { openedDisplay = it } ?: throw IllegalStateException("DisplayManager returned no virtual display")
+                displayId = virtualDisplay.display.displayId
+                check(displayId != Display.INVALID_DISPLAY && displayId != Display.DEFAULT_DISPLAY) {
+                    "Invalid private display id $displayId"
+                }
+            } catch (error: Throwable) {
+                closed.set(true)
+                release(openedDisplay, openedReader)
+                throw error
             }
             Log.i(TAG, "Private virtual display ready: id=$displayId logical=${LOGICAL_WIDTH}x$LOGICAL_HEIGHT stream=${STREAM_WIDTH}x$STREAM_HEIGHT")
         }
@@ -377,9 +399,14 @@ object RemoteDevVirtualDisplay {
 
         fun close() {
             if (!closed.compareAndSet(false, true)) return
-            reader.setOnImageAvailableListener(null, null)
-            try { virtualDisplay.release() } catch (_: Throwable) {}
-            try { reader.close() } catch (_: Throwable) {}
+            release(virtualDisplay, reader)
+            Log.i(TAG, "Private virtual display released")
+        }
+
+        private fun release(display: VirtualDisplay?, imageReader: ImageReader?) {
+            try { imageReader?.setOnImageAvailableListener(null, null) } catch (_: Throwable) {}
+            try { display?.release() } catch (_: Throwable) {}
+            try { imageReader?.close() } catch (_: Throwable) {}
             encoder.shutdown()
             try { encoder.awaitTermination(750, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -388,9 +415,8 @@ object RemoteDevVirtualDisplay {
                 stagingBitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
                 outputBitmap?.takeUnless(Bitmap::isRecycled)?.recycle()
             }
-            thread.quitSafely()
+            try { thread.quitSafely() } catch (_: Throwable) {}
             latestFrame.set(null)
-            Log.i(TAG, "Private virtual display released")
         }
     }
 

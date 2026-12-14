@@ -23,7 +23,8 @@ public class RemoteDevVirtualDisplayAssetTest {
         assertTrue(host.contains("ImageReader.newInstance("));
         assertTrue(host.contains("LOGICAL_WIDTH = 1920"));
         assertTrue(host.contains("STREAM_WIDTH = 960"));
-        assertTrue(host.contains("ImageReader.newInstance(\n            LOGICAL_WIDTH,\n            LOGICAL_HEIGHT"));
+        assertTrue(host.replaceAll("\\s+", " ").contains(
+            "ImageReader.newInstance( LOGICAL_WIDTH, LOGICAL_HEIGHT, PixelFormat.RGBA_8888, MAX_IMAGES, )"));
         assertTrue(host.contains("Rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT)"));
         assertTrue(host.contains("STREAM_FRAME_INTERVAL_MS = 100L"));
         assertTrue(host.contains("RemoteMainActivity::class.java"));
@@ -102,6 +103,27 @@ public class RemoteDevVirtualDisplayAssetTest {
         assertTrue(host.contains("!RemoteDevViewController.isRemoteWindowSecure()"));
         assertTrue(controller.contains("WindowManager.LayoutParams.FLAG_SECURE"));
         assertTrue(controller.contains("rootDisplayId == activityDisplayId"));
+    }
+
+    @Test
+    public void partialConstructionAndOrdinaryCloseShareResourceCleanup() throws Exception {
+        String host = read("src/main/java/com/overdrive/app/remote/RemoteDevVirtualDisplay.kt");
+        String compact = host.replaceAll("\\s+", " ");
+        assertTrue(compact.contains("} catch (error: Throwable) { closed.set(true) "
+            + "release(openedDisplay, openedReader) throw error }"));
+        assertTrue(compact.contains("if (!closed.compareAndSet(false, true)) return "
+            + "release(virtualDisplay, reader)"));
+        assertTrue(compact.contains("try { imageReader?.setOnImageAvailableListener(null, null) } "
+            + "catch (_: Throwable) {} try { display?.release() }"));
+    }
+
+    @Test
+    public void externalStopOnlyDetachesTheSessionThatOwnsTheCallback() throws Exception {
+        String host = read("src/main/java/com/overdrive/app/remote/RemoteDevVirtualDisplay.kt");
+        String compact = host.replaceAll("\\s+", " ");
+        assertTrue(compact.contains("override fun onStopped() { onDisplayStopped(this@Session) }"));
+        assertTrue(compact.contains("private fun onDisplayStopped(session: Session) { synchronized(lock) { "
+            + "if (active !== session) return detachLocked(session) } session.close() }"));
     }
 
     private static String read(String moduleRelativePath) throws Exception {
