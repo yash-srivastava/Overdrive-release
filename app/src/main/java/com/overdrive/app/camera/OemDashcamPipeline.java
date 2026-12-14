@@ -1675,6 +1675,8 @@ public class OemDashcamPipeline {
                     overlayTexCoordBuffer = com.overdrive.app.camera.GlUtil.createFloatBuffer(overlayUv);
                     overlayTextureInitialized = false;
                     overlayTextureReady = false;
+                    OverlayBitmapRenderer renderer = overlayRenderer;
+                    if (renderer != null) renderer.requestRaster();
                     overlayFrameCounter = 0;
                 }
             } catch (Exception e) {
@@ -2248,6 +2250,7 @@ public class OemDashcamPipeline {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
                 }
             } catch (Throwable t) {
+                renderer.requestRaster();
                 // Never let a bad overlay frame drop a clip frame —
                 // log the first few then go silent (mirrors pano).
                 if (overlayFrameCounter <= 5) {

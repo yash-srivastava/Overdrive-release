@@ -317,6 +317,7 @@ public class GpuMosaicRecorder {
     // Raw-lens 2x2 frames carry the overlay band opaque, so players can show it un-dewarped.
     // Mode of each table, written before the table is published.
     private final boolean[] cpuOverlayTableStrip = new boolean[3];
+    private boolean cpuOverlayRequestedStrip;
     // All-black band for strip frames without a matching telemetry table; one build per session.
     private volatile java.nio.ByteBuffer cpuStripBlankTable;
     private int cpuStripBlankTriedGen = -1;  // guarded by cpuOverlayTables
@@ -944,10 +945,11 @@ public class GpuMosaicRecorder {
         // only uploads a newly swapped bitmap and binds the cached texture.
         long tBeforeOverlayUploadNs = System.nanoTime();
         boolean overlayCompositeReady = false;
-        if (overlayEnabled && overlayRecordingModeAllowed && overlayRenderer != null) {
+        final OverlayBitmapRenderer renderer = overlayRenderer;
+        if (overlayEnabled && overlayRecordingModeAllowed && renderer != null) {
             overlayFrameCounter++;
             try {
-                android.graphics.Bitmap overlayBitmap = overlayRenderer.swapAndGetFront();
+                android.graphics.Bitmap overlayBitmap = renderer.swapAndGetFront();
                 if (overlayBitmap != null && !overlayBitmap.isRecycled()) {
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
                     GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, overlayTextureId);
@@ -980,6 +982,7 @@ public class GpuMosaicRecorder {
                     overlayCompositeReady = true;
                 }
             } catch (Exception e) {
+                renderer.requestRaster();
                 // Preserve the camera frame if an overlay upload fails.
                 // The overlay is simply omitted for this frame.
                 if (overlayFrameCounter <= 5) {
@@ -2427,14 +2430,25 @@ public class GpuMosaicRecorder {
     }
 
     private void refreshCpuOverlay(final boolean strip) {
-        if (cpuOverlayBuilding.get()) return;
-        android.graphics.Bitmap bitmap = overlayRenderer.swapAndGetFront();
-        if (bitmap == null || bitmap.isRecycled()) return;
-        if (bitmap.getConfig() != android.graphics.Bitmap.Config.ARGB_8888) return;
+        final OverlayBitmapRenderer renderer = overlayRenderer;
+        if (renderer == null || cpuOverlayBuilding.get()) return;
+        if (cpuOverlayRequestedStrip != strip) {
+            cpuOverlayRequestedStrip = strip;
+            renderer.requestRaster();
+        }
+        android.graphics.Bitmap bitmap = renderer.swapAndGetFront();
+        if (bitmap == null) return;
+        if (bitmap.isRecycled() || bitmap.getConfig() != android.graphics.Bitmap.Config.ARGB_8888) {
+            renderer.requestRaster();
+            return;
+        }
         final int bandW = cpuOverlayBandWidth();
         final int bandH = cpuOverlayBandHeight();
         int tableBytes = CpuMosaicCompositor.nativeOverlayBytes(bandW, bandH);
-        if (tableBytes <= 0) return;
+        if (tableBytes <= 0) {
+            renderer.requestRaster();
+            return;
+        }
         int pixelBytes = bitmap.getRowBytes() * bitmap.getHeight();
         try {
             if (cpuOverlayRgba == null || cpuOverlayRgba.capacity() < pixelBytes) {
@@ -2450,6 +2464,7 @@ public class GpuMosaicRecorder {
             cpuOverlayRgba.clear();
             bitmap.copyPixelsToBuffer(cpuOverlayRgba);  // premultiplied RGBA, as GL uploads it
         } catch (RuntimeException e) {
+            renderer.requestRaster();
             logCpuOverlayError("CPU overlay copy failed: " + e.getMessage());
             return;
         }
@@ -2462,16 +2477,19 @@ public class GpuMosaicRecorder {
         cpuOverlayBuilding.set(true);
         try {
             CPU_OVERLAY_BUILDER.execute(() ->
-                buildCpuOverlayTable(rgba, bw, bh, rowBytes, bandW, bandH, gen, strip));
+                buildCpuOverlayTable(renderer, rgba, bw, bh, rowBytes, bandW, bandH, gen, strip));
         } catch (RuntimeException e) {
             cpuOverlayBuilding.set(false);
+            renderer.requestRaster();
             logCpuOverlayError("CPU overlay rebuild not scheduled: " + e.getMessage());
         }
     }
 
     /** Builder thread: fills a table the camera thread isn't using, then publishes it. */
-    private void buildCpuOverlayTable(java.nio.ByteBuffer rgba, int bw, int bh, int rowBytes,
+    private void buildCpuOverlayTable(OverlayBitmapRenderer renderer,
+                                      java.nio.ByteBuffer rgba, int bw, int bh, int rowBytes,
                                       int bandW, int bandH, int gen, boolean strip) {
+        boolean delivered = false;
         try {
             int front = cpuOverlayFront, hazard = cpuOverlayHazard;
             int t = 0;
@@ -2507,11 +2525,13 @@ public class GpuMosaicRecorder {
                 if (gen == cpuOverlayGen) {  // not into a re-initialised session
                     cpuOverlayTableStrip[t] = strip;
                     cpuOverlayFront = t;
+                    delivered = true;
                 }
             }
         } catch (Throwable e) {
             logCpuOverlayError("CPU overlay rebuild failed: " + e.getMessage());
         } finally {
+            if (!delivered) renderer.requestRaster();
             cpuOverlayBuilding.set(false);
         }
     }

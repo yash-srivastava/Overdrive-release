@@ -22,6 +22,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Telemetry overlay renderer with solid PNG icons tinted via alpha extraction
@@ -103,6 +104,10 @@ public class OverlayBitmapRenderer {
         Field.VIN,
         Field.TIMESTAMP,
     };
+    private static final Field[] LIVE_FIELDS = {
+        Field.BATTERY_PERCENT, Field.VOLTAGE_12V, Field.LOW_BEAM, Field.HIGH_BEAM,
+        Field.LOCATION, Field.VIN,
+    };
 
     private final DaemonLogger logger;
     private final OverlayDoubleBuffer doubleBuffer;
@@ -161,6 +166,7 @@ public class OverlayBitmapRenderer {
     private Thread workerThread;
     private volatile boolean workerRunning = false;
     private volatile TelemetryDataCollector workerCollector;
+    private final AtomicLong rasterGeneration = new AtomicLong();
     // Monotonic tick owned by the worker, driving the turn-signal/seatbelt blink
     // (blink = (tick/3)%2). Must NOT reuse the GL frame counter — the worker is
     // decoupled from the render cadence now.
@@ -278,6 +284,7 @@ public class OverlayBitmapRenderer {
         if (workerRunning) return;
         workerRunning = true;
         Thread t = new Thread(() -> {
+            OverlayRasterCache cache = new OverlayRasterCache();
             // Background: the overlay is cosmetic burn-in; never let it
             // contend with the realtime encoder/GL threads on the shared SoC.
             com.overdrive.app.daemon.DaemonThreads.apply(com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING);
@@ -288,7 +295,7 @@ public class OverlayBitmapRenderer {
                         // getLatestSnapshot is a lock-free volatile read of an
                         // immutable snapshot — zero contention with the poller.
                         TelemetrySnapshot snap = c.getLatestSnapshot();
-                        renderFrame(snap, workerTick++);
+                        renderFrame(snap, workerTick++, cache);
                     }
                 } catch (Throwable t2) {
                     // Never let a raster error kill the worker loop.
@@ -325,13 +332,14 @@ public class OverlayBitmapRenderer {
         workerCollector = null;
     }
 
-    private void renderFrame(TelemetrySnapshot snap, int fc) {
+    /** Request a new delivery after the compositor discards or cannot use the last bitmap. */
+    public void requestRaster() {
+        rasterGeneration.incrementAndGet();
+    }
+
+    private void renderFrame(TelemetrySnapshot snap, int fc, OverlayRasterCache cache) {
         try {
             final TelemetryFields fields = activeFields;
-            Bitmap bmp = doubleBuffer.getBackForWriting();
-            Canvas c = new Canvas(bmp);
-            c.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
-            contentScaled = false;
 
             // When the daemon's font system is unusable (broken BSP), BOTH
             // measureText and drawText would abort the process natively, so we
@@ -352,6 +360,28 @@ public class OverlayBitmapRenderer {
             final boolean needVin = fields.has(Field.VIN);
             final boolean diLink5 =
                     com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
+            boolean milesMode = false;
+            try {
+                com.overdrive.app.byd.BydDataCollector collector =
+                        com.overdrive.app.byd.BydDataCollector.getInstance();
+                milesMode = collector != null && collector.isMilesMode();
+            } catch (Throwable ignored) {}
+
+            final boolean showClock = canText && fields.has(Field.TIMESTAMP);
+            final long clockSecond = showClock ? Math.floorDiv(System.currentTimeMillis(), 1000L) : 0L;
+            final long generation = rasterGeneration.get();
+            final int appearance = OverlayRasterCache.appearance(snap, fields, canText, blink, parked,
+                    diLink5, milesMode);
+            final boolean reusable = !fields.hasAny(LIVE_FIELDS)
+                    && (!diLink5 || hasFreshDiLink5Inputs(snap, fields, android.os.SystemClock.elapsedRealtime()));
+            if (reusable && cache.matches(snap, fields, appearance, clockSecond, generation)) return;
+            // A failed draw must not match the previous completion on the next tick.
+            cache.clear();
+            Bitmap bmp = doubleBuffer.getBackForWriting();
+            Canvas c = new Canvas(bmp);
+            c.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+            contentScaled = false;
+
             double soc = Double.NaN, volt12 = Double.NaN;
             boolean lowBeam = false, highBeam = false;
             boolean lowBeamKnown = !diLink5;
@@ -394,12 +424,6 @@ public class OverlayBitmapRenderer {
             }
 
             // ---- Measure pass: content segment widths (turn signals excluded) ----
-            boolean milesMode = false;
-            try {
-                com.overdrive.app.byd.BydDataCollector collector =
-                        com.overdrive.app.byd.BydDataCollector.getInstance();
-                milesMode = collector != null && collector.isMilesMode();
-            } catch (Throwable ignored) {}
             boolean speedUnknown = isUnknownOnDiLink5(snap.speedValid, snap.speedReadElapsedRealtimeMs, snap);
             int shownKmh = snap.speedKmh;
             frameSpeedHeld = false;
@@ -512,6 +536,12 @@ public class OverlayBitmapRenderer {
             contentScaled = false;
 
             doubleBuffer.markBackReady();
+            // The clock is sampled by the draw itself. A DI5 draw that crossed a
+            // freshness boundary isn't a reusable fresh frame.
+            if (reusable && (!diLink5 || hasFreshDiLink5Inputs(snap, fields, android.os.SystemClock.elapsedRealtime()))) {
+                cache.remember(snap, fields, appearance,
+                        showClock ? Math.floorDiv(reusableDate.getTime(), 1000L) : 0L, generation);
+            }
         } catch (Exception e) {
             logger.error("Overlay render error", e);
         }
@@ -919,6 +949,18 @@ public class OverlayBitmapRenderer {
     private static final long DILINK5_STALE_AFTER_MS = 4_000L;
     private static final long DILINK5_UNKNOWN_AFTER_MS = 12_000L;
     private static final int STALE_COLOR = 0xFF888888;
+
+    /** The DI5 fast path bypasses any frame that could show held, stale or unknown dynamics. */
+    static boolean hasFreshDiLink5Inputs(TelemetrySnapshot snap, TelemetryFields fields, long nowEl) {
+        return snap.speedValid && snap.gearValid
+                && nowEl - snap.elapsedRealtimeMs <= 3_000L
+                && nowEl - snap.speedReadElapsedRealtimeMs <= DILINK5_STALE_AFTER_MS
+                && nowEl - snap.gearReadElapsedRealtimeMs <= DILINK5_STALE_AFTER_MS
+                && (!fields.has(Field.BRAKE_PEDAL) || !snap.brakePedalValid
+                        || nowEl - snap.brakePedalReadElapsedRealtimeMs <= DILINK5_STALE_AFTER_MS)
+                && (!fields.has(Field.ACCEL_PEDAL) || !snap.accelPedalValid
+                        || nowEl - snap.accelPedalReadElapsedRealtimeMs <= DILINK5_STALE_AFTER_MS);
+    }
 
     /**
      * DI5: a field the collector marked invalid, observed over 12 s ago, or from a snapshot it

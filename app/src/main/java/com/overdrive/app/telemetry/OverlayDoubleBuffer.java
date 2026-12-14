@@ -24,7 +24,10 @@ class OverlayDoubleBuffer {
     /**
      * Returns the back bitmap for Canvas rendering by the background thread.
      */
-    public Bitmap getBackForWriting() {
+    public synchronized Bitmap getBackForWriting() {
+        // A still-pending frame is being replaced. The reader cannot swap in
+        // this bitmap again until the replacement is completely drawn.
+        swapReady = false;
         return backBitmap;
     }
 
