@@ -3076,6 +3076,7 @@
     "dv_stopped_storage_not_ready": "The SD card isn't ready — try again in a moment.",
     "dv_err_range": "You can save up to 5 minutes at a time.",
     "dv_err_range_grid": "You can save up to 60 minutes at a time.",
+    "dv_err_size_grid": "That would be over 3.9 GB, more than one video file can hold. Choose a shorter range or fewer recordings.",
     "dv_grid_hint": "Joins the recording as it was recorded, all cameras, without re-encoding. Runs on the car while parked; up to 60 minutes.",
     "dv_grid_running": "Saving video… tap to cancel",
     "dv_grid_started": "Saving the video. You can keep using the page.",
