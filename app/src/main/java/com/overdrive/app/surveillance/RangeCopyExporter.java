@@ -5,19 +5,22 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
 
+import com.overdrive.app.safekeep.util.TokenBucket;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import java.io.File;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * "Save as one video", grid layout: joins the recorded clips of a range back to back into one MP4
  * without decoding (stream copy). No codec, no GL, no camera work: only file reads and one muxer, so
  * it is fast and leaves the picture exactly as recorded (all four cameras). Each clip starts at its
  * first sync frame at or before its part of the range. Audio is copied when asked for and present;
- * clips without sound get silence so later audio stays in step with the picture.
+ * clips without sound get silence so later audio stays in step with the picture. Card reads are paced
+ * like SafeKeep's ({@link Pacer}) so the recorder keeps the card when an event or ACC ON needs it.
  */
 public final class RangeCopyExporter {
     private static final int MIN_BUFFER_BYTES = 1 << 20;
@@ -28,7 +31,8 @@ public final class RangeCopyExporter {
 
     /** Copies {@code items} (sorted by start, non-overlapping parts) into {@code output}. */
     public static DashcamViewExporter.Result run(List<DashcamViewExporter.Item> items, boolean withAudio,
-                                                 File output, DashcamViewExporter.Listener listener)
+                                                 File output, DashcamViewExporter.Listener listener,
+                                                 BooleanSupplier recorderWriting)
             throws DashcamViewExporter.ExportException {
         if (items.isEmpty()) throw new DashcamViewExporter.ExportException("unavailable", "No clips in range");
         Formats f = probe(items, withAudio);
@@ -55,6 +59,7 @@ public final class RangeCopyExporter {
             ByteBuffer buf = ByteBuffer.allocateDirect(MIN_BUFFER_BYTES);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
             Splice splice = new Splice();
+            Pacer pacer = new Pacer(recorderWriting, listener);
             long doneMs = 0;
             int n = 0;
             for (DashcamViewExporter.Item it : items) {
@@ -100,19 +105,20 @@ public final class RangeCopyExporter {
                         }
                         int size = v.readSampleData(buf, off);
                         if (size < 0) break;
+                        pacer.take(size);
                         boolean key = (v.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0;
                         info.set(0, off + size, splice.video(t), key ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
                         muxer.writeSampleData(videoTrack, buf, info);
                         result.frames++;
                         first = false;
-                        if (a != null) a = pumpAudio(a, t, muxer, audioTrack, gap, splice, buf, info);
+                        if (a != null) a = pumpAudio(a, t, muxer, audioTrack, gap, splice, buf, info, pacer);
                         if (listener != null && totalMs > 0) {
                             long clipMs = Math.max(0L, t - t0) / 1000L;
                             listener.onProgress((float) Math.min(1.0, (doneMs + clipMs) / (double) totalMs));
                         }
                         if (!v.advance()) break;
                     }
-                    if (a != null) pumpAudio(a, splice.lastIn() + splice.frameUs(), muxer, audioTrack, gap, splice, buf, info);
+                    if (a != null) pumpAudio(a, splice.lastIn() + splice.frameUs(), muxer, audioTrack, gap, splice, buf, info, pacer);
                 } finally {
                     v.release();
                     if (a != null) a.release();
@@ -147,7 +153,8 @@ public final class RangeCopyExporter {
     /** Audio samples of this clip up to {@code upToUs} (clip time); null once the clip's audio is done. */
     private static MediaExtractor pumpAudio(MediaExtractor a, long upToUs, MediaMuxer muxer, int track,
                                             AacGapFill gap, Splice splice, ByteBuffer buf,
-                                            MediaCodec.BufferInfo info) {
+                                            MediaCodec.BufferInfo info, Pacer pacer)
+            throws DashcamViewExporter.ExportException {
         while (true) {
             long t = a.getSampleTime();
             if (t < 0) {
@@ -162,6 +169,7 @@ public final class RangeCopyExporter {
                     buf.clear();
                     int size = a.readSampleData(buf, 0);
                     if (size > 0) {
+                        pacer.take(size);
                         info.set(0, size, pts, MediaCodec.BUFFER_FLAG_KEY_FRAME);
                         muxer.writeSampleData(track, buf, info);
                         gap.lastPtsUs = pts;
@@ -178,6 +186,44 @@ public final class RangeCopyExporter {
     private static void checkStop(DashcamViewExporter.Listener listener) throws DashcamViewExporter.ExportException {
         String r = listener != null ? listener.stopReason() : null;
         if (r != null) throw new DashcamViewExporter.ExportException(r, "Stopped: " + r, true);
+    }
+
+    /**
+     * Card read pacing, as SafeKeep's uploads: 8 MB/s, 2 MB/s while the recorder writes. Waits are taken
+     * in small steps (a bucket never holds a whole key frame) and end on a stop request.
+     */
+    static final class Pacer {
+        static final int IDLE_RATE = 8 * 1024 * 1024;
+        static final int BUSY_RATE = 2 * 1024 * 1024;
+        private static final int STEP = 64 * 1024;
+        private static final long RECHECK_MS = 1_000L;
+        private final TokenBucket bucket = new TokenBucket(IDLE_RATE);
+        private final BooleanSupplier writing;
+        private final DashcamViewExporter.Listener listener;
+        private long nextCheckMs;
+
+        Pacer(BooleanSupplier writing, DashcamViewExporter.Listener listener) {
+            this.writing = writing;
+            this.listener = listener;
+        }
+
+        void take(int bytes) throws DashcamViewExporter.ExportException {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (now >= nextCheckMs) {
+                nextCheckMs = now + RECHECK_MS;
+                bucket.setRate(writing != null && writing.getAsBoolean() ? BUSY_RATE : IDLE_RATE);
+            }
+            try {
+                for (int left = bytes; left > 0; left -= STEP) {
+                    bucket.acquire(Math.min(left, STEP),
+                            () -> listener != null && listener.stopReason() != null);
+                    checkStop(listener);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new DashcamViewExporter.ExportException("cancelled", "Cancelled", true);
+            }
+        }
     }
 
     private static ByteBuffer ensure(ByteBuffer buf, int need) {

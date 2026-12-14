@@ -54,6 +54,8 @@ public final class DashcamViewExportApi {
     public static final long MAX_RANGE_MS = 5L * 60_000L;
     // Grid copies only read and write files, so they may cover much more.
     public static final long MAX_COPY_RANGE_MS = 60L * 60_000L;
+    // One MP4 file: FAT32 and the muxer's 32-bit offsets both stop at 4 GiB.
+    public static final long MAX_COPY_BYTES = 3_900L * 1024L * 1024L;
     private static final long MIN_RANGE_MS = 1_000L;
     // Room kept free for the recorders after the export (same as an instant replay).
     private static final long RESERVE_BYTES = 200L * 1024L * 1024L;
@@ -145,6 +147,18 @@ public final class DashcamViewExportApi {
         com.overdrive.app.camera.OemDashcamPipeline oem = CameraDaemon.getOemDashcamPipeline();
         if (oem != null && oem.isRecording()) return "recording";
         return null;
+    }
+
+    /** True while the recorder writes to the card (sentry event, pre-record flush). */
+    private static boolean recorderWriting() {
+        try {
+            com.overdrive.app.surveillance.GpuSurveillancePipeline pano = CameraDaemon.getGpuPipeline();
+            com.overdrive.app.surveillance.GpuMosaicRecorder rec = pano != null ? pano.getRecorder() : null;
+            com.overdrive.app.surveillance.HardwareEventRecorderGpu enc = rec != null ? rec.getEncoder() : null;
+            return enc != null && enc.isWritingToFile();
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     private static boolean monitoring() {
@@ -247,6 +261,7 @@ public final class DashcamViewExportApi {
         plan.copy = true;
         for (TimelineData.PlanItem p : grid) addCopy(plan, p.clip, p.playFromWall, p.playToWall);
         if (plan.leaders.isEmpty()) throw new Refusal("unavailable", "No recordings cover this range.");
+        capSize(plan);
         return plan;
     }
 
@@ -275,7 +290,15 @@ public final class DashcamViewExportApi {
         plan.copy = true;
         for (int i = 0; i < kept.size(); i++) addCopy(plan, kept.get(i), spans.get(i)[0], spans.get(i)[1]);
         if (plan.leaders.isEmpty()) throw new Refusal("unavailable", "No recordings to join.");
+        capSize(plan);
         return plan;
+    }
+
+    private static void capSize(Plan plan) throws Refusal {
+        if (estimateBytes(plan) > MAX_COPY_BYTES) {
+            throw new Refusal("size_grid", "The video would be over 3.9 GB, more than one file can hold. "
+                    + "Choose a shorter range or fewer recordings.");
+        }
     }
 
     private static void addCopy(Plan plan, TimelineData.ClipRef c, long from, long to) {
@@ -786,7 +809,7 @@ public final class DashcamViewExportApi {
             if (CameraLoadProbe.busyEpoch() != epoch) job.abort.abort(CameraLoadProbe.lastBusyReason());
             DashcamViewExporter.Result r;
             if (plan.copy) {
-                r = RangeCopyExporter.run(plan.leaders, plan.audio, tmp, listener);
+                r = RangeCopyExporter.run(plan.leaders, plan.audio, tmp, listener, DashcamViewExportApi::recorderWriting);
             } else {
                 if (monitoring()) health.calibrate(listener);
                 int[] inUse = codecsInUse();

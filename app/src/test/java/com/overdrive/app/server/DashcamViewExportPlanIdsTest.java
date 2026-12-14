@@ -48,4 +48,16 @@ public class DashcamViewExportPlanIdsTest {
             assertEquals("range_grid", r.code);
         }
     }
+
+    @Test
+    public void joinsOverOneFileAreRefused() {
+        long twoGiB = 2L * 1024L * 1024L * 1024L;
+        try {
+            DashcamViewExportApi.planIds(Arrays.asList(clip("normal", 0L, 120_000L, twoGiB),
+                    clip("normal", 120_000L, 240_000L, twoGiB)));
+            fail();
+        } catch (DashcamViewExportApi.Refusal r) {
+            assertEquals("size_grid", r.code);
+        }
+    }
 }
