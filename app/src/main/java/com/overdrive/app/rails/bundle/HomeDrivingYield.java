@@ -128,6 +128,11 @@ public final class HomeDrivingYield {
         boolean yielded() {
             return yieldedTo != null;
         }
+
+        /** Whether apps are covered now: a head unit with the block screen, out of P ({@code gear} -1: unknown yet). */
+        static boolean blocksApps(@Nullable Boolean hasBlockingScreen, int gear, int gearP) {
+            return Boolean.TRUE.equals(hasBlockingScreen) && gear != -1 && gear != gearP;
+        }
     }
 
     // ── The daemon's side ────────────────────────────────────────────────────────────────────────────────────────
@@ -146,7 +151,7 @@ public final class HomeDrivingYield {
     private static boolean listening;
     @Nullable private static volatile Context context;
     private static volatile int lastGear = -1;
-    @Nullable private static Boolean hasBlockingScreen;
+    @Nullable private static volatile Boolean hasBlockingScreen;
 
     private static final ForegroundTracker.Listener LISTENER = new ForegroundTracker.Listener() {
         @Override
@@ -185,13 +190,22 @@ public final class HomeDrivingYield {
         }
     }
 
-    /** Gear edges from the daemon's gear monitor. */
+    /**
+     * Gear edges from the daemon's gear monitor. P is looked at even when the watch stopped: the head unit's home this
+     * brought forward may have taken HOME meanwhile (the watch stops when the launcher isn't the home), and then the
+     * episode would never end.
+     */
     public static void onGear(int gear) {
         lastGear = gear;
-        synchronized (lock) {
-            if (!listening) return;
-        }
         if (gear == GEAR_P) schedule(HomeDrivingYield::parked, PARKED_SETTLE_MS);
+    }
+
+    /**
+     * #home-key: out of P on a head unit whose car service blocks apps while driving, where the launcher would be
+     * covered: our bar's Home then goes to whoever has HOME, as always. Any thread.
+     */
+    public static boolean blocksAppsNow() {
+        return Rules.blocksApps(hasBlockingScreen, lastGear, GEAR_P);
     }
 
     private static void schedule(Runnable r, long delayMs) {
@@ -248,10 +262,15 @@ public final class HomeDrivingYield {
         if (ctx == null || !rules.yielded()) return;
         boolean stillParked = lastGear == GEAR_P;
         String front = ForegroundTracker.current();
-        if (rules.onParked(stillParked, launcherIsHome(ctx.getPackageManager()), front)) {
+        boolean ours = launcherIsHome(ctx.getPackageManager());
+        if (rules.onParked(stillParked, ours, front)) {
             ShellCmd.Result r = ShellCmd.run(15_000, "/system/bin/am", "start", "--user", "" + userId(),
                     "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME");
             log.info("in P again with " + front + " still on screen; Home pressed for the launcher (" + r.brief() + ")");
+        } else if (stillParked && !ours) {
+            // #home-key: the home brought forward took HOME while it was in front; the bundle puts it back.
+            log.info("in P again, but the launcher isn't the home any more (" + front + " on screen); HOME is put back");
+            LauncherBundle.onYieldEndedWithoutHome(front);
         } else if (stillParked) {
             log.info("in P again; " + front + " is on screen, left as it is");
         }

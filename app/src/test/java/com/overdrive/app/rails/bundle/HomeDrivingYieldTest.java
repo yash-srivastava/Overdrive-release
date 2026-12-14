@@ -102,4 +102,15 @@ public class HomeDrivingYieldTest {
         r.onBlocked("com.overdrive.app", true, STOCK, 0);
         assertFalse(r.onParked(true, true, "com.byd.launcher"));
     }
+
+    @Test
+    public void appsAreBlockedOnlyOutOfPOnAHeadUnitWithTheBlockScreen() {
+        int p = 1;
+        int d = 4;
+        assertTrue(Rules.blocksApps(Boolean.TRUE, d, p));
+        assertFalse("in P", Rules.blocksApps(Boolean.TRUE, p, p));
+        assertFalse("gear not known yet", Rules.blocksApps(Boolean.TRUE, -1, p));
+        assertFalse("no block screen (DiLink 3)", Rules.blocksApps(Boolean.FALSE, d, p));
+        assertFalse("not looked at yet", Rules.blocksApps(null, d, p));
+    }
 }
