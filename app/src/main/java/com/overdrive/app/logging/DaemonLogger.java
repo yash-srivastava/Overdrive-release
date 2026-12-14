@@ -10,6 +10,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongFunction;
 
 /**
  * Unified daemon logger for all daemon processes.
@@ -103,12 +104,27 @@ public class DaemonLogger {
     // ArrayIndexOutOfBoundsException/NumberFormatException under concurrent calls — which, if it
     // happens inside a crash-containment catch, can escape and kill the daemon. A ThreadLocal gives
     // each thread its own formatter, so logging is always safe with no lock contention.
-    private final ThreadLocal<SimpleDateFormat> timestampFormat =
-            ThreadLocal.withInitial(() -> new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US));
+    private final ThreadLocal<LongFunction<String>> timestampFormat =
+            ThreadLocal.withInitial(TimestampFormat::new);
     private final String cacheKey;
     private long currentFileSize = 0;
-    private volatile boolean writerInitialized = false;
-    
+    private volatile boolean fileBlockedForUid;
+
+    private static final class TimestampFormat implements LongFunction<String> {
+        private final SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US);
+        private long cachedTime;
+        private String cachedText;
+
+        @Override
+        public String apply(long time) {
+            if (cachedText == null || time != cachedTime) {
+                cachedText = formatter.format(new Date(time));
+                cachedTime = time;
+            }
+            return cachedText;
+        }
+    }
+
     // ==================== CONSTRUCTORS ====================
     
     private DaemonLogger(String tag) {
@@ -271,8 +287,7 @@ public class DaemonLogger {
         if (level.ordinal() < globalConfig.minLevel.ordinal()) {
             return;
         }
-        String timestamp = timestampFormat.get().format(new Date());
-        String logLine = "[" + timestamp + "] [" + level.name() + "] [" + tag + "] " + message;
+        long timestampMillis = System.currentTimeMillis();
         
         // Console log if enabled (standard Android Log for app context)
         if (globalConfig.enableConsoleLog) {
@@ -299,13 +314,18 @@ public class DaemonLogger {
         // Print to stdout for daemon processes running via app_process.
         // Include timestamp so the shell wrapper's log file has timestamps
         // on every line, not just the wrapper's own echo statements.
+        String timestamp = null;
         if (globalConfig.enableStdoutLog) {
+            timestamp = timestampFormat.get().apply(timestampMillis);
             System.out.println(tag + ": [" + timestamp + "] " + message);
         }
         
         // File log if enabled globally AND for this specific tag
-        if (globalConfig.enableFileLog && DaemonLogConfig.isFileLoggingEnabled(tag)) {
-            writeToFile(logLine);
+        if (globalConfig.enableFileLog && !fileBlockedForUid && DaemonLogConfig.isFileLoggingEnabled(tag)) {
+            if (timestamp == null) {
+                timestamp = timestampFormat.get().apply(timestampMillis);
+            }
+            writeToFile("[" + timestamp + "] [" + level.name() + "] [" + tag + "] " + message);
         }
     }
     
@@ -373,7 +393,7 @@ public class DaemonLogger {
     private void initWriter() {
         if (!globalConfig.enableFileLog) return;
         if (!DaemonLogConfig.isFileLoggingEnabled(tag)) return;
-        if (writerInitialized) return;
+        if (fileBlockedForUid) return;
         
         // App process (UID >= 10000 or UID != 2000) cannot write to shared daemon logs in /data/local/tmp
         // due to SELinux untrusted_app constraints ({ append } / { write } denied).
@@ -381,7 +401,7 @@ public class DaemonLogger {
         try {
             int uid = android.os.Process.myUid();
             if (uid != 2000 && uid != 0) {
-                writerInitialized = true;
+                fileBlockedForUid = true;
                 return;
             }
         } catch (Throwable ignored) {
@@ -403,7 +423,6 @@ public class DaemonLogger {
             
             writer = new PrintWriter(new OutputStreamWriter(
                 new FileOutputStream(logFile, true), "UTF-8"), true);
-            writerInitialized = true;
                 
         } catch (Exception e) {
             // Silently skip file logging if directory is not writable (e.g. app process can't write to /data/local/tmp/)
@@ -453,7 +472,6 @@ public class DaemonLogger {
             if (writer != null) {
                 writer.close();
                 writer = null;
-                writerInitialized = false;
             }
             
             File logFile = new File(logFilePath);
@@ -506,7 +524,6 @@ public class DaemonLogger {
             if (writer != null) {
                 writer.close();
                 writer = null;
-                writerInitialized = false;
             }
         }
         // Only this logger's own entry: a custom-directory logger is cached under tag@dir.
