@@ -104,6 +104,9 @@ In SafeKeep, add **SMB / Windows share** and enter the server address, share nam
 and account credentials. The default port is 445. SMB2/3 requires signing; use a trusted LAN or VPN,
 not an Internet-exposed SMB port. SafeKeep can resume interrupted uploads and restore supported backup
 files from the share. Optional age encryption protects backup contents independently of SMB signing.
+If Save & test fails, the detailed SMB error identifies the failed connection or test step and,
+when available, the SMB status or exception type. A Windows share name is the published network
+name (for example, `BYD`), not its local drive path (for example, `G:\BYD`).
 
 ### DVR frame rate
 

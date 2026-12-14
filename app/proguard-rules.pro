@@ -282,6 +282,8 @@
 -keepclassmembers class com.hierynomus.** {
     @net.engio.mbassy.listener.Handler <methods>;
 }
+# SafeKeep's SMB test names the exception types it hit; keep them readable.
+-keepnames class com.hierynomus.** extends java.lang.Throwable
 
 # ==================== RTMP client ====================
 -keep class com.pedro.** { *; }
