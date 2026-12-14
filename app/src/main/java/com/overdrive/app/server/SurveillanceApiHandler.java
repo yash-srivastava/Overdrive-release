@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.byd.assist.ParkedAssistOff;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import com.overdrive.app.daemon.CameraDaemon;
@@ -825,11 +826,7 @@ public class SurveillanceApiHandler {
         // Test switch (#1911): lifts the parked window's 4-min cap. Shown only with the opt-in on.
         config.put("byd100fParkedNoTimeLimit", survConfig.optBoolean(
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false));
-        // Opt-in DiLink 5 assist-off profile (per control, all default OFF). The
-        // preferences live in the "vehicle" section next to the model selection
-        // they depend on. assistOffAvailable is true only in DiLink 5 mode with
-        // the model EXPLICITLY confirmed as the Sealion 7 (never the
-        // modelSource=unset renderer default); the toggles stay disabled otherwise.
+        // The SLW row is shared. Only its storage key and startup worker depend on the profile.
         org.json.JSONObject vehicleConfig =
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
         org.json.JSONObject assistOffJson = com.overdrive.app.byd.assist.DiLink5AssistOffProfile
@@ -837,6 +834,10 @@ public class SurveillanceApiHandler {
         assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                         .whileDrivingFromVehicle(vehicleConfig));
+        String slwKey = ParkedAssistOff.preferenceKey(vehicleConfig);
+        boolean parkedSlw = !slwKey.equals(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.KEY_SLW);
+        if (parkedSlw) assistOffJson.put("slw", Boolean.TRUE.equals(vehicleConfig.opt(slwKey)));
+        config.put("assistOffSlwOnly", parkedSlw && ParkedAssistOff.supported());
         config.put("assistOff", assistOffJson);
         config.put("assistOffAvailable",
                 com.overdrive.app.byd.assist.DiLink5AssistOffGate.modelConfirmedForProfile(
@@ -2036,11 +2037,7 @@ public class SurveillanceApiHandler {
                         + " (SocCutoffMonitor reads live on next SoC tick)");
             }
 
-            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms|slw|whileDriving: bool}}.
-            // Pure persist into the "vehicle" section; the app-process applier re-reads
-            // it on the next ACC-ON transition and itself gates on DiLink 5 mode plus an
-            // explicitly confirmed Sealion 7 selection, so an off-platform preference is
-            // inert. Only the named controls change; absent keys are left alone.
+            // Persist only the requested controls. The vehicle process applies them at startup.
             if (configJson.has("assistOff")) {
                 org.json.JSONObject assistOff = configJson.optJSONObject("assistOff");
                 java.util.Map<String, Object> assistOffValues = new java.util.LinkedHashMap<>();
@@ -2048,10 +2045,15 @@ public class SurveillanceApiHandler {
                     for (com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control control
                             : com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control.values()) {
                         if (assistOff.has(control.key())) {
-                            assistOffValues.put(
-                                    com.overdrive.app.byd.assist.DiLink5AssistOffProfile
-                                            .keyFor(control),
-                                    assistOff.optBoolean(control.key(), false));
+                            String key = control == com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control.SLW
+                                    ? ParkedAssistOff.preferenceKey(com.overdrive.app.config.UnifiedConfigManager.getVehicle())
+                                    : com.overdrive.app.byd.assist.DiLink5AssistOffProfile.keyFor(control);
+                            if (control == com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control.SLW
+                                    && !key.equals(control.configKey()) && !ParkedAssistOff.supported()) {
+                                HttpResponse.sendJsonError(out, "Unsupported startup switch");
+                                return;
+                            }
+                            assistOffValues.put(key, Boolean.TRUE.equals(assistOff.opt(control.key())));
                         }
                     }
                     String whileDriving =
@@ -2075,8 +2077,7 @@ public class SurveillanceApiHandler {
                     HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_assist_off_save_failed"));
                     return;
                 }
-                CameraDaemon.log("DI5 assist-off profile set to: " + assistOffValues
-                        + " (the app process applies it on the next ignition cycle)");
+                CameraDaemon.log("Startup assistance settings saved: " + assistOffValues);
             }
 
             if (configJson.has("clearScreenDeterrentImage") && configJson.optBoolean("clearScreenDeterrentImage", false)) {

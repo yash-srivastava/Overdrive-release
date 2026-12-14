@@ -658,5 +658,17 @@ public final class BydFeatureIds {
         return fallback;
     }
 
+    /** Startup writes must match an exported SDK field, never just a fallback literal. */
+    public static boolean declares(String field, int id) {
+        if (id <= 0) return false;
+        int split = field.indexOf('.');
+        try {
+            Class<?> table = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds$" + field.substring(0, split));
+            return table.getField(field.substring(split + 1)).getInt(null) == id;
+        } catch (ReflectiveOperationException | LinkageError | SecurityException absent) {
+            return false;
+        }
+    }
+
     private BydFeatureIds() {}
 }

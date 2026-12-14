@@ -7,6 +7,7 @@ import android.os.SystemClock;
 import com.overdrive.app.byd.assist.DiLink5AssistOffControls;
 import com.overdrive.app.byd.assist.DiLink5AssistOffGate;
 import com.overdrive.app.byd.assist.DiLink5AssistOffPlan;
+import com.overdrive.app.byd.assist.ParkedAssistOff;
 import com.overdrive.app.byd.bodywork.BodyworkConstants;
 import com.overdrive.app.byd.can.AdasCanMonitor;
 import com.overdrive.app.byd.can.AdasCanSnapshot;
@@ -657,6 +658,7 @@ public class BydDataCollector {
                                 .onProducerStarted(appContext);
                         com.overdrive.app.byd.assist.D50fDmsOffApplier
                                 .onProducerStarted(appContext);
+                        collector.parkedAssistOff.onPowerOn(appContext, collector);
                     }
                     return;
                 }
@@ -720,6 +722,7 @@ public class BydDataCollector {
                     com.overdrive.app.byd.assist.D50fDmsOffApplier
                             .onProducerStarted(appCtx);
                 }
+                collector.parkedAssistOff.onPowerOn(appCtx, collector);
             }
         }
     }
@@ -5879,6 +5882,7 @@ public class BydDataCollector {
     }
 
     public synchronized void stop() {
+        parkedAssistOff.cancel();
         // Make shutdown a publication barrier for charging transitions, charging-rate callbacks,
         // and occupancy samples. A callback that already passed its optimistic outer check either
         // finishes before these locks are acquired or fails its final check after initialized=false.
@@ -6162,6 +6166,7 @@ public class BydDataCollector {
 
     // ACC state: when off, skip polling speed/engine/gearbox (always 0 when parked)
     private volatile boolean accIsOn = true;
+    private final ParkedAssistOff parkedAssistOff = new ParkedAssistOff();
 
     // Whether the latest poll's AC_TEMP_INSIDE read answered (the poll's cabinTempHalSucceeded).
     private volatile boolean lastCabinTempHalSucceeded;
@@ -6463,6 +6468,12 @@ public class BydDataCollector {
             } else {
                 com.overdrive.app.byd.assist.D50fDmsOffApplier.onProducerStarted(context);
             }
+        }
+        // Only the SDK owner handles SLW, including startup with ACC already on.
+        if (!isOn) {
+            parkedAssistOff.cancel();
+        } else if (isDiLink5Vehicle() ? isDiLink5ProducerActive() : !isMainAppProcess()) {
+            parkedAssistOff.onPowerOn(context, this);
         }
         if (isDiLink5ProducerActive()) {
             startFastDynamicsPoll();
@@ -24155,6 +24166,11 @@ public class BydDataCollector {
      * (0 = accepted).
      */
     public boolean setSpeedLimitWarning(boolean enable) {
+        return setSpeedLimitWarning(enable, true);
+    }
+
+    /** Startup must only target the switch whose state can be verified. */
+    public boolean setSpeedLimitWarning(boolean enable, boolean allowIslaFallback) {
         if (isDiLink5Vehicle()) {
             return setDiLink5SpeedLimitSwitch("setIntelligentSpeedLimitAlertState", enable,
                     "getIntelligentSpeedLimitAlert2B4State", "getIntelligentSpeedLimitAlert2D5State");
@@ -24171,6 +24187,7 @@ public class BydDataCollector {
             if (setAdasFeature(BydFeatureIds.ADAS_SLW_FUNC_SWITCH_STATE_SET, v)) {
                 return true;
             }
+            if (!allowIslaFallback) return false;
             // Primary id refused → fall back to the reference-confirmed ISLA id.
             logger.info("setSpeedLimitWarning: SLW id refused, trying ISLA id");
             return setAdasFeature(BydFeatureIds.ADAS_ISLA_SWITCH_SET, v);
