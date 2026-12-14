@@ -9,8 +9,8 @@ import com.overdrive.rails.panes.PanesContract;
 
 /**
  * BYD's phone projection receivers, Apple CarPlay and Android Auto, as core's bar, the panes and the launcher treat
- * them. Shared by core and the launcher so both sides decide the same way. DiLink 5 has an Android Auto receiver of its
- * own ({@link #ANDROID_AUTO_DILINK5}).
+ * them. Shared by core and the launcher so both sides decide the same way. DiLink 5 has receivers of its own
+ * ({@link #ANDROID_AUTO_DILINK5}, {@link #CARPLAY_DILINK5}).
  *
  * <p>Both draw the phone's picture between BYD's status bar and BYD's bar with fixed margins, in a window laid out
  * under every bar (so no inset or margin moves it), and both turn an upright screen to landscape whenever they come
@@ -39,6 +39,15 @@ public final class ProjectionApps {
      * app, it ran in a pane at the head unit's app area, 90 px shorter, and its re-opens were not brought into the pane.
      */
     public static final String ANDROID_AUTO_DILINK5 = "com.ts.androidauto.app";
+    /**
+     * DiLink 5's Apple CarPlay receiver, its Android Auto receiver's twin on the same firmware. Its firmware library
+     * ({@code ts-carplay-adapter.jar}) only passes the platform's video focus on to it (a broadcast with a priority), so
+     * the app opens its own screen, whose name no firmware dump or log we have shows: {@link #isScreen} takes any of
+     * its activities, and the pane's placement lines name the one it showed. Not known as a projection app, it would run
+     * in a pane at the head unit's app area, as its Android Auto twin did. BYD's hand-over ({@link #handOver}) is for
+     * BYD's CarPlay only.
+     */
+    public static final String CARPLAY_DILINK5 = "com.ts.carplay.app";
 
     /**
      * What BYD's bar sends CarPlay when the driver leaves it through the bar. CarPlay's screen then tells the iPhone the
@@ -64,16 +73,35 @@ public final class ProjectionApps {
     /** Whether {@code pkg} is one of the phone projection receivers. */
     public static boolean isProjection(@Nullable String pkg) {
         return CARPLAY.equals(pkg) || ANDROID_AUTO.equals(pkg) || ANDROID_AUTO_SINK.equals(pkg)
-                || ANDROID_AUTO_DILINK5.equals(pkg);
+                || ANDROID_AUTO_DILINK5.equals(pkg) || CARPLAY_DILINK5.equals(pkg);
     }
 
-    /** projpane: the receiver's video screen activity, or null for an app that isn't a projection receiver. */
+    /** Whether {@code pkg} is a CarPlay receiver, BYD's or DiLink 5's (the rest are Android Auto's). */
+    public static boolean isCarPlay(@Nullable String pkg) {
+        return CARPLAY.equals(pkg) || CARPLAY_DILINK5.equals(pkg);
+    }
+
+    /**
+     * projpane: the receiver's video screen activity, or null for an app that isn't a projection receiver and for
+     * {@link #CARPLAY_DILINK5}, whose screen isn't known ({@link #isScreen}).
+     */
     @Nullable
     public static String screenOf(@Nullable String pkg) {
         if (CARPLAY.equals(pkg)) return CARPLAY_SCREEN;
         if (ANDROID_AUTO.equals(pkg) || ANDROID_AUTO_SINK.equals(pkg)) return ANDROID_AUTO_SCREEN;
         if (ANDROID_AUTO_DILINK5.equals(pkg)) return ANDROID_AUTO_DILINK5_SCREEN;
         return null;
+    }
+
+    /**
+     * projpane: whether the activity {@code topPackage}/{@code topClass} is receiver {@code pkg}'s video screen: the one
+     * {@link #screenOf} names, or any activity of its own package for a receiver whose screen isn't known
+     * ({@link #CARPLAY_DILINK5}). False for an app that isn't a projection receiver.
+     */
+    public static boolean isScreen(@Nullable String pkg, @Nullable String topPackage, @Nullable String topClass) {
+        if (!isProjection(pkg) || !pkg.equals(topPackage) || topClass == null || topClass.isEmpty()) return false;
+        String screen = screenOf(pkg);
+        return screen == null || screen.equals(topClass);
     }
 
     /**
@@ -121,6 +149,8 @@ public final class ProjectionApps {
     /**
      * Whether leaving {@code front} (the app in front of the head unit) for {@code dest} needs CarPlay's hand-over:
      * CarPlay is in front and the driver goes anywhere else. Android Auto hands its screen back by itself when it stops.
+     * BYD's CarPlay only: the broadcast is for BYD's package, and DiLink 5's CarPlay ({@link #CARPLAY_DILINK5}) follows
+     * its platform's video focus instead.
      */
     public static boolean needsHandOver(@Nullable String front, @Nullable String dest) {
         return CARPLAY.equals(front) && !CARPLAY.equals(dest);

@@ -81,6 +81,40 @@ public class ProjectionAppsTest {
     }
 
     @Test
+    public void diLink5sCarPlayIsAProjectionAppKnownByAnyOfItsOwnActivities() {
+        assertTrue(ProjectionApps.isProjection("com.ts.carplay.app"));
+        assertTrue(ProjectionApps.isCarPlay("com.ts.carplay.app"));
+        assertTrue(ProjectionApps.isCarPlay("com.byd.carplay.ui"));
+        assertFalse(ProjectionApps.isCarPlay("com.ts.androidauto.app"));
+        assertFalse(ProjectionApps.isCarPlay("com.byd.androidauto"));
+        assertFalse(ProjectionApps.isCarPlay(null));
+        // Its screen's name isn't known: any activity of its own package is its screen
+        assertNull(ProjectionApps.screenOf("com.ts.carplay.app"));
+        assertTrue(ProjectionApps.isScreen("com.ts.carplay.app", "com.ts.carplay.app", "com.ts.carplay.app.MainActivity"));
+        assertFalse(ProjectionApps.isScreen("com.ts.carplay.app", "com.ts.androidauto.app",
+                "com.ts.androidauto.app.display.AapActivity"));
+        assertFalse(ProjectionApps.isScreen("com.ts.carplay.app", "com.ts.carplay.app", null));
+        assertFalse(ProjectionApps.isScreen("com.ts.carplay.app", "com.ts.carplay.app", ""));
+        // The others: only the screen they name, in their own package
+        assertTrue(ProjectionApps.isScreen("com.byd.carplay.ui", "com.byd.carplay.ui", "com.byd.carplay.ui.VideoActivity"));
+        assertFalse(ProjectionApps.isScreen("com.byd.carplay.ui", "com.byd.carplay.ui", "com.byd.carplay.ui.MainActivity"));
+        assertTrue(ProjectionApps.isScreen("com.byd.androidauto", "com.byd.androidauto",
+                "com.google.android.projection.sink.ui.AAPVideoActivity"));
+        assertTrue(ProjectionApps.isScreen("com.ts.androidauto.app", "com.ts.androidauto.app",
+                "com.ts.androidauto.app.display.AapActivity"));
+        assertFalse(ProjectionApps.isScreen("com.ts.androidauto.app", "com.ts.androidauto.app",
+                "com.ts.androidauto.app.SettingsActivity"));
+        assertFalse(ProjectionApps.isScreen("com.byd.carplay.ui", "com.example.other", "com.byd.carplay.ui.VideoActivity"));
+        // Not a receiver: never
+        assertFalse(ProjectionApps.isScreen("com.google.android.apps.maps", "com.google.android.apps.maps",
+                "com.google.android.maps.MapsActivity"));
+        assertFalse(ProjectionApps.isScreen(null, null, "com.ts.carplay.app.MainActivity"));
+        // BYD's hand-over is for BYD's CarPlay only; BYD's bar height over it, as over the others
+        assertFalse(ProjectionApps.needsHandOver("com.ts.carplay.app", "com.overdrive.launcher"));
+        assertEquals(90, ProjectionApps.bandFor("com.ts.carplay.app", 104, 90));
+    }
+
+    @Test
     public void aPaneTakesPhoneProjectionOnlyAsTheOwnersExperimentWideLandscapeAndOffTheCluster() {
         int ok = com.overdrive.rails.panes.PanesContract.APP_PROJECTION_OK;
         int none = com.overdrive.rails.panes.PanesContract.REASON_NONE;
