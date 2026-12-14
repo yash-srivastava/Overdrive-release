@@ -1280,8 +1280,11 @@ public class ParkingControllerLifecycleTest {
         env.now += 3_600_000L;
         env.accOn = true;
         controller.handleAccOn(2);                     // sitting in the car, watch armed…
-        restartDaemon();                               // …and the daemon restarts meanwhile
-        await(() -> controller.currentSession() != null, 5000);
+        env.logs.clear();
+        restartDaemon();
+        // Recovery publishes the session before it arms the new watch. Wait for both before
+        // injecting the next gear reading directly from the test thread.
+        await(() -> env.logs.contains("Parking: drive-away watch armed for " + sid), 5000);
         ParkingSession adopted = controller.currentSession();
         assertEquals("the open row is this park, not a leftover", sid, adopted.sessionId);
         assertTrue(controller.store().getSession(sid).isOpen());
