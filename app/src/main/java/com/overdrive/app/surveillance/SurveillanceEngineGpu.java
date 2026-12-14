@@ -9031,22 +9031,6 @@ public class SurveillanceEngineGpu {
         return Actor.suppressFromSummary(a);
     }
 
-    /** Severity a parked impact guarantees the persisted clip (sidecar peakSeverity); null without an impact. */
-    private Actor.Severity impactSeverityFloor(java.util.List<Actor> actors, java.util.Set<Long> sceneryIds) {
-        return eventTriggerWasImpact
-                ? com.overdrive.app.surveillance.impact.ImpactClipSeverity.apply(
-                        Actor.Severity.NOTICE, true, actors, eventCloseEvidence, sceneryIds)
-                : null;
-    }
-
-    /**
-     * Severity floor frozen at the moment a segment flush is scheduled: the flush runs
-     * on the finalizer executor while the AI thread keeps mutating the per-event
-     * evidence for a successor segment, so computing the floor from the live latch
-     * there can mix a stale actor snapshot with a newer counter (false CRITICAL in the
-     * sidecar that matched neither moment). The caller captures this together with its
-     * actor copy.
-     */
     /** The finalizer's coherent capture: the actor list and the frozen evidence from
      *  the same instant, taken under the lock the AI thread publishes both under, so a
      *  closed segment's sidecar never mixes a stale actor list with a newer mover
@@ -9060,17 +9044,6 @@ public class SurveillanceEngineGpu {
         }
     }
 
-    private com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence
-    freezeImpactEvidence() {
-        // Under the same lock as the AI thread's observe/latch writes, so the frozen
-        // copy is a coherent instant of the latch the caller's captured actors came
-        // from (never half of a concurrent update).
-        synchronized (impactEvidenceLock) {
-            return eventTriggerWasImpact ? eventCloseEvidence.freeze() : null;
-        }
-    }
-
-    /** Severity floor computed from a snapshot of the evidence taken when the flush was scheduled. */
     /** Impact-triggered clip floor; independent of the strong-threat floor. */
     private Actor.Severity applyImpactSeverity(Actor.Severity peakSev, java.util.List<Actor> actors,
                                                java.util.Set<Long> sceneryIds, String site) {
