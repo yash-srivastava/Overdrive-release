@@ -5049,7 +5049,7 @@ final class VoiceEngine implements PcmSink {
         String lang = locale().toLowerCase(java.util.Locale.ROOT);
         return !(lang.startsWith("zh") || lang.startsWith("ja") || lang.startsWith("ko")
                 || lang.startsWith("th") || lang.startsWith("ru") || lang.startsWith("ar")
-                || lang.startsWith("he") || lang.startsWith("vi"));
+                || lang.startsWith("he") || lang.startsWith("vi") || lang.startsWith("mn"));
     }
 
     private static String locale() {

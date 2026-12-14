@@ -146,6 +146,15 @@ public class GenAiContextTest {
         String unsupported = GenAiContext.withResponseLanguage(
                 "", "xx-YY");
         assertTrue(unsupported.contains("OverDrive language (en)"));
+        assertFalse(french.contains("Mongolian"));
+    }
+
+    @Test
+    public void mongolianResponseLanguageNamesScriptAndRegister() {
+        String mn = GenAiContext.withResponseLanguage("Help the driver.", "mn-MN");
+        assertTrue(mn.contains("OverDrive language (mn)"));
+        assertTrue(mn.contains("Mongolian Cyrillic script"));
+        assertTrue(mn.contains("never answer in Russian"));
     }
 
     @Test

@@ -405,6 +405,15 @@ public final class GenAiContext {
                 || DIAGNOSTICS.equals(mode);
     }
 
+    /** "mn" alone is too thin a hint for speech models; name the language, script and register. */
+    static final String MONGOLIAN_STYLE = "The language code mn means Mongolian "
+            + "(Khalkha, as spoken in Mongolia). Speak and write natural, polite "
+            + "everyday Mongolian in Mongolian Cyrillic script; never answer in "
+            + "Russian or in Latin transliteration. Say numbers, temperatures, "
+            + "speeds and times the way a Mongolian speaker would say them aloud "
+            + "(for example 22 градус, 60 км/ц). Keep replies short while the car "
+            + "is moving.";
+
     public static String withResponseLanguage(
             String taskInstructions, String requestedLanguage) {
         String requested = requestedLanguage == null
@@ -425,6 +434,7 @@ public final class GenAiContext {
                 + "REQUEST: marker. Keep identifiers, JSON "
                 + "keys, enum values, model names, code, commands, paths, "
                 + "units, and quoted telemetry unchanged.";
+        if ("mn".equals(language)) policy += " " + MONGOLIAN_STYLE;
         String task = taskInstructions == null
                 ? "" : taskInstructions.trim();
         return task.isEmpty() ? policy : task + "\n\n" + policy;
