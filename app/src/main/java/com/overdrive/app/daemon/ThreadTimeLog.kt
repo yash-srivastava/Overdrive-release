@@ -242,14 +242,237 @@ internal class ThreadTimeLog {
     }
 }
 
+/**
+ * The process-time line, logged with the thread-time line every [ThreadTimeLog.SECONDS] s: how many core-seconds were
+ * busy and how many went to interrupts (/proc/stat), the processes that used the most (utime + stime of
+ * /proc/<pid>/stat; a process is its pid and start time, so a reused pid is a new process), the busiest threads of the
+ * heaviest few and always of the app and the launcher, reaped children's time, and what no process shows (processes that
+ * ended unreaped). Names come from the cmdline's first word without its directory; kernel threads, which have none,
+ * are their comm in brackets. One /proc scan a window; thread tables only for the few processes worth splitting.
+ */
+internal class ProcessTimeLog(private val proc: String = "/proc", private val listed: Int = LISTED,
+                              private val detailed: Int = DETAILED) {
+    private val cpu = CpuStat("$proc/stat")
+    private val buf = ByteArray(1024)
+    private val got = LongArray(FIELDS.size)
+    private val cpuTicks = LongArray(3)
+    private var last = HashMap<Int, Proc>(512)
+    private var next = HashMap<Int, Proc>(512)
+    private val spare = ArrayList<Proc>(512)
+    private var tables = HashMap<Int, ThreadTable>()
+    private var scanTicks = -1L
+    private var atNs = 0L
+    private var first = true
+
+    private class Proc {
+        var pid = 0
+        var start = 0L
+        var ticks = 0L
+        var children = 0L
+        var comm = ""
+        /** This window's utime + stime, in ticks; -1 when unknown (not seen in the last scan, nor started since). */
+        var delta = -1L
+        var childDelta = 0L
+        fun ours() = comm in OUR_COMMS
+    }
+
+    /** One process's threads at the last scan: tid to its start time and ticks. */
+    private class ThreadTable(val start: Long, val threads: HashMap<Int, LongArray>)
+
+    /** One sample; the line, or null on the first (the baseline). One caller at a time. */
+    fun tick(): String? {
+        val nowNs = System.nanoTime()
+        val since = scanTicks
+        val up = ProcText.read("$proc/uptime", buf).let { if (it > 0) ProcText.hundredths(buf, it) else -1L }
+        scanTicks = up
+        val secs = if (since >= 0 && up > since) (up - since) / CLOCK_HZ else (nowNs - atNs) / 1e9
+        atNs = nowNs
+        val cpuRead = cpu.read()
+        scan(since)
+        val all = last.values
+        val known = all.filter { it.delta >= 0 }.sortedByDescending { it.delta }
+        val ours = all.filter { it.ours() }
+        // Thread tables for the heaviest few (by lifetime on the baseline) and ours; shown for fewer of them.
+        val tabled = LinkedHashSet<Proc>()
+        (if (first) all.sortedByDescending { it.ticks } else known).take(detailed + 2).forEach { tabled += it }
+        tabled += ours
+        val splitFor = HashSet<Proc>(known.take(detailed)).apply { addAll(ours) }
+        val split = HashMap<Proc, Threads>()
+        val fresh = HashMap<Int, ThreadTable>()
+        for (p in tabled) {
+            val out = if (p in splitFor) ArrayList<Pair<String, Long>>() else null
+            val table = readThreads(p, since, out) ?: continue
+            fresh[p.pid] = table.first
+            if (out != null && table.second) split[p] = top(out)
+        }
+        tables = fresh
+        if (first) {
+            first = false
+            return null
+        }
+        val shownProcs = ArrayList<Proc>(known.asSequence().filter { it.delta > 0 }.take(listed).toList())
+        for (p in ours) if (p.delta >= 0 && p !in shownProcs) shownProcs += p
+        val shown = shownProcs.map { Shown(name(it), it.delta, split[it]) }
+        var attributed = 0L
+        var children = 0L
+        for (p in known) { attributed += p.delta; children += p.childDelta }
+        val parents = known.filter { it.childDelta >= MIN_CHILDREN_TICKS }.sortedByDescending { it.childDelta }
+            .take(2).map { name(it) to it.childDelta }
+        val others = known.size - shownProcs.size
+        val othersTicks = attributed - shownProcs.sumOf { it.delta }
+        val haveCpu = cpuRead && cpu.ticks(cpuTicks)
+        val busy = if (haveCpu) cpuTicks[0] else -1L
+        val total = if (haveCpu) cpuTicks[1] else -1L
+        val irq = if (haveCpu) cpuTicks[2] else -1L
+        val unaccounted = if (haveCpu) busy - irq - attributed - children else null
+        return line(Math.round(secs).toInt(), secs, busy, total, irq, shown, others, othersTicks, children, parents,
+            unaccounted)
+    }
+
+    /** Every /proc/<pid>/stat once: each process's ticks since the last scan into [last] (the previous scan's table). */
+    private fun scan(since: Long) {
+        // An unreadable /proc leaves no table: the next window starts from nothing, never from stale times.
+        val names = File(proc).list() ?: emptyArray()
+        for (s in names) {
+            if (s.isEmpty() || s[0] < '0' || s[0] > '9') continue
+            val pid = s.toIntOrNull() ?: continue
+            val n = ProcText.read("$proc/$pid/stat", buf)
+            if (n <= 0 || !ProcText.statFields(buf, n, FIELDS, got) || !timesRead()) continue
+            val p = if (spare.isEmpty()) Proc() else spare.removeAt(spare.size - 1)
+            p.pid = pid
+            p.start = got[4]
+            p.ticks = got[0] + got[1]
+            p.children = maxOf(0L, got[2]) + maxOf(0L, got[3])
+            p.comm = ProcText.comm(buf, n) ?: ""
+            val old = last[pid]
+            when {
+                old != null && old.start == p.start -> {
+                    p.delta = if (p.ticks >= old.ticks) p.ticks - old.ticks else -1L
+                    p.childDelta = maxOf(0L, p.children - old.children)
+                }
+                since >= 0 && p.start >= since -> { p.delta = p.ticks; p.childDelta = p.children }
+                else -> { p.delta = -1L; p.childDelta = 0L }
+            }
+            next[pid] = p
+        }
+        spare.addAll(last.values)
+        last.clear()
+        val t = last
+        last = next
+        next = t
+    }
+
+    /**
+     * [p]'s threads: its new table, and whether [out] got this window's ticks per thread (named by comm; the main
+     * thread as "main"). A thread missing from the last table started since, as did every thread of a process that
+     * started since; without a table and older than the last scan, there is no split this time.
+     */
+    private fun readThreads(p: Proc, since: Long, out: ArrayList<Pair<String, Long>>?): Pair<ThreadTable, Boolean>? {
+        val names = File("$proc/${p.pid}/task").list() ?: return null
+        val old = tables[p.pid]?.takeIf { it.start == p.start }
+        val counts = old != null || (since >= 0 && p.start >= since)
+        val now = HashMap<Int, LongArray>(names.size * 2)
+        for (s in names) {
+            val tid = s.toIntOrNull() ?: continue
+            val n = ProcText.read("$proc/${p.pid}/task/$tid/stat", buf)
+            if (n <= 0 || !ProcText.statFields(buf, n, FIELDS, got) || !timesRead()) continue
+            val ticks = got[0] + got[1]
+            now[tid] = longArrayOf(got[4], ticks)
+            if (out == null || !counts) continue
+            val base = old?.threads?.get(tid)?.takeIf { it[0] == got[4] }
+            val d = if (base != null) ticks - base[1] else ticks
+            if (d > 0) out += (if (tid == p.pid) "main" else ProcText.comm(buf, n) ?: "?") to d
+        }
+        return ThreadTable(p.start, now) to (out != null && counts)
+    }
+
+    /** utime, stime and the start time are numbers (the children's times may be missing). */
+    private fun timesRead() = got[0] >= 0 && got[1] >= 0 && got[4] >= 0
+
+    private fun top(all: List<Pair<String, Long>>): Threads {
+        val sorted = all.sortedByDescending { it.second }
+        val rest = sorted.drop(THREADS)
+        return Threads(sorted.take(THREADS), rest.size, rest.sumOf { it.second })
+    }
+
+    private fun name(p: Proc): String {
+        val n = ProcText.read("$proc/${p.pid}/cmdline", buf)
+        if (n < 0) return p.comm
+        var end = 0
+        while (end < n && buf[end].toInt() != 0) end++
+        if (end == 0) return "[${p.comm}]"
+        var start = end
+        while (start > 0 && buf[start - 1].toInt() != '/'.code) start--
+        return String(buf, start, end - start, Charsets.UTF_8)
+    }
+
+    internal class Threads(val top: List<Pair<String, Long>>, val restCount: Int, val restTicks: Long)
+
+    internal class Shown(val name: String, val ticks: Long, val threads: Threads?)
+
+    companion object {
+        /** utime, stime, cutime, cstime, starttime: proc(5)'s fields 14-17 and 22, in clock ticks. */
+        private val FIELDS = intArrayOf(14, 15, 16, 17, 22)
+        private const val CLOCK_HZ = ThreadTimeLog.CLOCK_HZ
+        private const val LISTED = 8
+        private const val DETAILED = 4
+        private const val THREADS = 5
+        private const val MIN_CHILDREN_TICKS = 50L
+        /** The app's and the launcher's comm: an app's is the last 15 characters of its process name. */
+        private val OUR_COMMS = setOf("com.overdrive.app".takeLast(15), "com.overdrive.launcher".takeLast(15))
+
+        /**
+         * `Process time over 120 s: busy 951 of 960 core-s (99%), interrupts 21 s | com.overdrive.app 186.2 s (155%):
+         * GLThread 3 61.2, main 40.1, +38 9.9 | surfaceflinger 98.0 s (82%) | ... | 210 others 60.0 s; children 3.1 s
+         * (sh 2.0); unaccounted 25.0 s`. Ticks are hundredths of a second; -1 (or null) is unknown.
+         */
+        internal fun line(secs: Int, window: Double, busy: Long, total: Long, irq: Long, shown: List<Shown>, others: Int,
+                          othersTicks: Long, children: Long, parents: List<Pair<String, Long>>, unaccounted: Long?): String {
+            val b = StringBuilder(1024).append("Process time over ").append(secs).append(" s: busy ")
+            if (busy < 0 || total <= 0) b.append("? core-s")
+            else b.append(Math.round(busy / CLOCK_HZ)).append(" of ").append(Math.round(total / CLOCK_HZ))
+                .append(" core-s (").append((busy * 100 + total / 2) / total).append("%), interrupts ")
+                .append(Math.round(irq / CLOCK_HZ)).append(" s")
+            for (p in shown) {
+                b.append(" | ").append(p.name).append(' ').append(seconds(p.ticks)).append(" s (")
+                    .append(if (window > 0) Math.round(p.ticks / CLOCK_HZ * 100 / window) else 0).append("%)")
+                val t = p.threads ?: continue
+                if (t.top.isEmpty()) continue
+                b.append(": ")
+                for ((i, e) in t.top.withIndex()) {
+                    if (i > 0) b.append(", ")
+                    b.append(e.first).append(' ').append(seconds(e.second))
+                }
+                if (t.restCount > 0) b.append(", +").append(t.restCount).append(' ').append(seconds(t.restTicks))
+            }
+            b.append(" | ").append(others).append(if (others == 1) " other " else " others ").append(seconds(othersTicks))
+                .append(" s")
+            if (children >= MIN_CHILDREN_TICKS * 2) {
+                b.append("; children ").append(seconds(children)).append(" s")
+                if (parents.isNotEmpty()) b.append(parents.joinToString(", ", " (", ")") { "${it.first} ${seconds(it.second)}" })
+            }
+            if (unaccounted != null) b.append("; unaccounted ").append(seconds(unaccounted)).append(" s")
+            return b.toString()
+        }
+
+        /** Seconds from ticks, with two decimals under one. */
+        private fun seconds(ticks: Long): String {
+            val s = ticks / CLOCK_HZ
+            return String.format(Locale.ROOT, if (Math.abs(s) < 1.0) "%.2f" else "%.1f", s)
+        }
+    }
+}
+
 /** Per-core busy shares from /proc/stat between two reads. One reader per instance. */
-internal class CpuStat {
+internal class CpuStat(private val path: String = "/proc/stat") {
     private val buf = ByteArray(4096)
     private val scratch = LongArray(8)
     private val busy = LongArray(63)
     private val total = LongArray(63)
     private val prevBusy = LongArray(63)
     private val prevTotal = LongArray(63)
+    private val irq = LongArray(63)
+    private val prevIrq = LongArray(63)
     private var mask = 0L
     private var prevMask = 0L
 
@@ -257,10 +480,35 @@ internal class CpuStat {
     fun read(): Boolean {
         System.arraycopy(busy, 0, prevBusy, 0, busy.size)
         System.arraycopy(total, 0, prevTotal, 0, total.size)
+        System.arraycopy(irq, 0, prevIrq, 0, irq.size)
         prevMask = mask
-        val n = ProcText.read("/proc/stat", buf)
-        mask = if (n > 0) ProcText.cpuTimes(buf, n, busy, total, scratch) else 0L
+        val n = ProcText.read(path, buf)
+        mask = if (n > 0) ProcText.cpuTimes(buf, n, busy, total, scratch, irq) else 0L
         return mask != 0L
+    }
+
+    /**
+     * Busy, all and interrupt (irq + softirq) jiffies between the last two reads, summed over the cores in both, into
+     * [out]; false when there are none.
+     */
+    fun ticks(out: LongArray): Boolean {
+        val cores = mask and prevMask
+        var b = 0L
+        var t = 0L
+        var q = 0L
+        for (c in 0 until 63) {
+            if (cores and (1L shl c) == 0L) continue
+            val dt = total[c] - prevTotal[c]
+            val db = busy[c] - prevBusy[c]
+            if (dt <= 0 || db < 0) continue
+            b += minOf(db, dt)
+            t += dt
+            q += (irq[c] - prevIrq[c]).coerceIn(0L, dt)
+        }
+        out[0] = b
+        out[1] = t
+        out[2] = q
+        return t > 0
     }
 
     /** [cores]' busy share (0-100) between the last two reads; -1 when unknown (a core offline, a first read). */
@@ -321,9 +569,11 @@ internal object ProcText {
 
     /**
      * /proc/stat's per-core lines into [busy] and [total] jiffies (index = core; the first 8 columns, which include
-     * guest time already); idle and iowait are not busy. Returns the cores seen, as a mask.
+     * guest time already), and irq + softirq into [irq] when given; idle and iowait are not busy. Returns the cores
+     * seen, as a mask.
      */
-    fun cpuTimes(buf: ByteArray, len: Int, busy: LongArray, total: LongArray, scratch: LongArray): Long {
+    fun cpuTimes(buf: ByteArray, len: Int, busy: LongArray, total: LongArray, scratch: LongArray,
+                 irq: LongArray? = null): Long {
         var mask = 0L
         var i = 0
         while (i < len) {
@@ -340,6 +590,7 @@ internal object ProcText {
                     for (k in 0 until minOf(n, 8)) all += scratch[k]
                     total[core] = all
                     busy[core] = all - scratch[3] - scratch[4]
+                    if (irq != null && core < irq.size) irq[core] = scratch[5] + scratch[6]
                     mask = mask or (1L shl core)
                 }
             } else if (!isCpu && mask != 0L) {
@@ -364,6 +615,59 @@ internal object ProcText {
             t += dt
         }
         return if (t <= 0) -1 else ((b * 100 + t / 2) / t).toInt()
+    }
+
+    /**
+     * Fields [want] (1-based as proc(5) counts, ascending, each past the comm) of a stat line into [out], -1 where one is
+     * not a number; false when the line ends before the last.
+     */
+    fun statFields(buf: ByteArray, len: Int, want: IntArray, out: LongArray): Boolean {
+        for (k in want.indices) out[k] = -1L
+        var i = len - 1
+        while (i >= 0 && buf[i].toInt() != ')'.code) i--
+        if (i < 0) return false
+        i++
+        var f = 2
+        var k = 0
+        while (k < want.size) {
+            while (i < len && (buf[i].toInt() == ' '.code || buf[i].toInt() == '\n'.code)) i++
+            if (i >= len) return false
+            if (++f == want[k]) {
+                if (digit(buf[i])) {
+                    var v = 0L
+                    while (i < len && digit(buf[i])) v = v * 10 + (buf[i++] - '0'.code.toByte())
+                    out[k] = v
+                }
+                k++
+            }
+            while (i < len && buf[i].toInt() != ' '.code && buf[i].toInt() != '\n'.code) i++
+        }
+        return true
+    }
+
+    /** A stat line's comm: between the first '(' and the last ')'; null when there is none. */
+    fun comm(buf: ByteArray, len: Int): String? {
+        var a = 0
+        while (a < len && buf[a].toInt() != '('.code) a++
+        var z = len - 1
+        while (z > a && buf[z].toInt() != ')'.code) z--
+        return if (a >= len || z <= a) null else String(buf, a + 1, z - a - 1, Charsets.UTF_8)
+    }
+
+    /** The first number of [buf] ("85374.88 533268.29" in /proc/uptime) in hundredths; -1 when there is none. */
+    fun hundredths(buf: ByteArray, len: Int): Long {
+        var i = 0
+        if (len <= 0 || !digit(buf[0])) return -1L
+        var whole = 0L
+        while (i < len && digit(buf[i])) whole = whole * 10 + (buf[i++] - '0'.code.toByte())
+        var frac = 0L
+        var places = 0
+        if (i < len && buf[i].toInt() == '.'.code) {
+            i++
+            while (i < len && places < 2 && digit(buf[i])) { frac = frac * 10 + (buf[i++] - '0'.code.toByte()); places++ }
+        }
+        while (places < 2) { frac *= 10; places++ }
+        return whole * 100 + frac
     }
 
     private fun digit(c: Byte): Boolean = c >= '0'.code.toByte() && c <= '9'.code.toByte()

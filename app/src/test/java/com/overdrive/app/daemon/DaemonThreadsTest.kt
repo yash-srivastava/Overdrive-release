@@ -10,6 +10,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -406,6 +407,105 @@ class DaemonThreadsTest {
         assertEquals("Thread time over 120 s: cores 0-1 ? busy; daemon ? of a core; time-critical on all cores " +
             "(no placement: one cluster) | time-critical, 0 threads: ran 0 ms, waited 0 ms (-) | feed, 0 threads: " +
             "ran 0 ms, waited 0 ms (-)", quiet)
+    }
+
+    @Test
+    fun statFieldsCommAndUptimeAreReadInPlace() {
+        val fields = (3..52).joinToString(" ") { when (it) { 3 -> "S"; 14 -> "1400"; 15 -> "15"; 16 -> "16"; 22 -> "2200"; else -> "$it" } }
+        val stat = "4242 (GL (Render) 1) $fields\n".toByteArray()
+        val out = LongArray(5)
+        assertTrue(ProcText.statFields(stat, stat.size, intArrayOf(14, 15, 16, 17, 22), out))
+        assertEquals(listOf(1400L, 15L, 16L, 17L, 2200L), out.toList())
+        assertEquals("GL (Render) 1", ProcText.comm(stat, stat.size))
+        val short = "1 (sh) S 0 0\n".toByteArray()
+        assertFalse(ProcText.statFields(short, short.size, intArrayOf(14, 15), out))
+        assertEquals(-1L, out[0])
+        assertNull(ProcText.comm("no comm".toByteArray(), 7))
+        fun hundredths(text: String) = text.toByteArray().let { ProcText.hundredths(it, it.size) }
+        assertEquals(8537488L, hundredths("85374.88 533268.29\n"))
+        assertEquals(1250L, hundredths("12.5 3\n"))
+        assertEquals(700L, hundredths("7 1\n"))
+        assertEquals(-1L, hundredths("x"))
+        // irq + softirq per core, when asked for.
+        val busy = LongArray(63)
+        val total = LongArray(63)
+        val irq = LongArray(63)
+        val line = "cpu  1 2 3 4\ncpu1 1200 0 400 300 0 100 50 0 0 0\nintr 1\n".toByteArray()
+        assertEquals(0x2L, ProcText.cpuTimes(line, line.size, busy, total, LongArray(8), irq))
+        assertEquals(150L, irq[1])
+    }
+
+    @Test
+    fun theProcessTimeLine() {
+        val line = ProcessTimeLog.line(120, 120.0, 95_100, 96_000, 2_100, listOf(
+            ProcessTimeLog.Shown("com.overdrive.app", 18_620, ProcessTimeLog.Threads(
+                listOf("GLThread 3" to 6_120L, "main" to 4_010L), 38, 990)),
+            ProcessTimeLog.Shown("surfaceflinger", 9_800, null),
+            ProcessTimeLog.Shown("[kworker/u16:3]", 45, ProcessTimeLog.Threads(emptyList(), 0, 0))),
+            210, 6_000, 310, listOf("sh" to 200L), 2_500)
+        assertEquals("Process time over 120 s: busy 951 of 960 core-s (99%), interrupts 21 s" +
+            " | com.overdrive.app 186.2 s (155%): GLThread 3 61.2, main 40.1, +38 9.9" +
+            " | surfaceflinger 98.0 s (82%) | [kworker/u16:3] 0.45 s (0%)" +
+            " | 210 others 60.0 s; children 3.1 s (sh 2.0); unaccounted 25.0 s", line)
+        val unknown = ProcessTimeLog.line(120, 120.0, -1, -1, -1, emptyList(), 1, 40, 60, emptyList(), null)
+        assertEquals("Process time over 120 s: busy ? core-s | 1 other 0.40 s", unknown)
+    }
+
+    @Test
+    fun processTimeComesFromOneProcScan() {
+        val root = java.nio.file.Files.createTempDirectory("proc").toFile()
+        try {
+            fun write(path: String, text: String) = File(root, path).apply { parentFile?.mkdirs() }.writeText(text)
+            fun stat(pid: Int, comm: String, utime: Long, stime: Long = 0, cutime: Long = 0, start: Long = 0) =
+                "$pid ($comm) " + (3..52).joinToString(" ") {
+                    when (it) { 3 -> "S"; 14 -> "$utime"; 15 -> "$stime"; 16 -> "$cutime"; 22 -> "$start"; else -> "0" }
+                } + "\n"
+            fun process(pid: Int, comm: String, cmdline: String, utime: Long, stime: Long = 0, cutime: Long = 0,
+                        start: Long = 0, threads: List<Triple<Int, String, Long>> = listOf(Triple(pid, comm, utime + stime)),
+                        threadStart: (Int) -> Long = { start }) {
+                write("$pid/stat", stat(pid, comm, utime, stime, cutime, start))
+                write("$pid/cmdline", if (cmdline.isEmpty()) "" else cmdline + "\u0000")
+                for ((tid, name, ticks) in threads) write("$pid/task/$tid/stat", stat(tid, name, ticks, 0, 0, threadStart(tid)))
+            }
+            val log = ProcessTimeLog(root.path, listed = 3, detailed = 1)
+            write("stat", "cpu  0 0 0 0\ncpu0 1000 0 0 1000 0 0 0 0 0 0\ncpu1 1000 0 0 1000 0 0 0 0 0 0\nintr 0\n")
+            write("uptime", "1000.00 0.00\n")
+            process(100, "surfaceflinger", "/system/bin/surfaceflinger", 500, 500, start = 10)
+            process(200, "m.overdrive.app", "com.overdrive.app", 2000, start = 50, threads = listOf(
+                Triple(200, "m.overdrive.app", 1000L), Triple(201, "GLThread 7", 900L), Triple(202, "RenderThread", 100L)))
+            process(300, "kgsl_worker_thr", "", 0, 300, start = 5)
+            process(400, "dumpsys", "/system/bin/dumpsys", 10, start = 99_000)
+            process(600, "rdrive.launcher", "com.overdrive.launcher", 100, start = 70)
+            process(700, "vhds", "/vendor/bin/vhds", 50, start = 20)
+            assertNull(log.tick())
+            // 120 s on: busy 110 + 100 core-s of 240, 10 s of them interrupts; dumpsys ended, sh started.
+            write("stat", "cpu  0 0 0 0\ncpu0 12000 0 0 2000 0 0 0 0 0 0\ncpu1 10000 0 0 3000 0 600 400 0 0 0\nintr 0\n")
+            write("uptime", "1120.00 0.00\n")
+            process(100, "surfaceflinger", "/system/bin/surfaceflinger", 2000, 2000, start = 10)
+            process(200, "m.overdrive.app", "com.overdrive.app", 14000, start = 50, threads = listOf(
+                Triple(200, "m.overdrive.app", 3000L), Triple(201, "GLThread 7", 8900L), Triple(202, "RenderThread", 1600L),
+                Triple(203, "mbgl-worker", 500L)), threadStart = { if (it == 203) 105_000L else 50L })
+            process(300, "kgsl_worker_thr", "", 0, 1300, start = 5)
+            File(root, "400").deleteRecursively()
+            process(500, "sh", "/system/bin/sh", 200, start = 110_000)
+            process(600, "rdrive.launcher", "com.overdrive.launcher", 700, start = 70)
+            process(700, "vhds", "/vendor/bin/vhds", 150, cutime = 300, start = 20)
+            assertEquals("Process time over 120 s: busy 210 of 240 core-s (88%), interrupts 10 s" +
+                " | com.overdrive.app 120.0 s (100%): GLThread 7 80.0, main 20.0, RenderThread 15.0, mbgl-worker 5.0" +
+                " | surfaceflinger 30.0 s (25%) | [kgsl_worker_thr] 10.0 s (8%)" +
+                " | com.overdrive.launcher 6.0 s (5%): main 6.0" +
+                " | 2 others 3.0 s; children 3.0 s (vhds 3.0); unaccounted 28.0 s", log.tick())
+            // A reused pid is a new process: only what it ran since it started counts.
+            write("uptime", "1240.00 0.00\n")
+            process(500, "sh", "/system/bin/sh", 30, start = 123_000)
+            val reused = log.tick()!!
+            // Idle processes are not listed, except ours.
+            assertTrue(reused, reused.contains(" | sh 0.30 s (0%): main 0.30 | "))
+            assertTrue(reused, reused.contains(" | com.overdrive.app 0.00 s (0%)"))
+            assertFalse(reused, reused.contains("surfaceflinger"))
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test

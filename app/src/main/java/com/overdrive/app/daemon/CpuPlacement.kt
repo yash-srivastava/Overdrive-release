@@ -257,11 +257,23 @@ internal object CpuPlacement {
     }
 
     private val timeLog by lazy { ThreadTimeLog() }
+    private val processLog by lazy { ProcessTimeLog() }
+    @Volatile private var processLogOff = false
 
-    /** Every [ThreadTimeLog.SECONDS] on the sweeper: the thread-time line (the first call only takes the baseline). */
+    /**
+     * Every [ThreadTimeLog.SECONDS] on the sweeper: the thread-time line, then the process-time line (the first call only
+     * takes the baselines). The process line stops for good after an unexpected error; the thread line goes on.
+     */
     fun timeTick() {
         val line = timeLog.tick(tracked.values, layout(), where())
         if (line != null) logger.info(line)
+        if (processLogOff) return
+        try {
+            processLog.tick()?.let { logger.info(it) }
+        } catch (unexpected: Throwable) {
+            processLogOff = true
+            logger.warn("Process time line off: ${unexpected.javaClass.simpleName}")
+        }
     }
 
     /** Where time-critical threads are now, for the time line. */
