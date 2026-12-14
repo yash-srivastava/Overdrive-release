@@ -2438,13 +2438,9 @@ public final class RemoteAccessApiHandler {
         com.overdrive.app.daemon.CameraDaemon.log("BluetoothKeepalive: mode=dilink5 " + diagnostic);
     }
 
-    private static boolean sealion7WalkAwaySupported() {
-        return DiLink5Platform.isSelected() && UnifiedConfigManager.cachedUserSelectedVehicleModelIs("sealion7");
-    }
-
     private static boolean requireAwayBeforeDisconnect(JSONObject settings) {
-        return settings.optBoolean(RemoteAccessSettings.SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT)
-                && sealion7WalkAwaySupported();
+        // Keep a saved restriction in force even if signal measurement becomes unavailable.
+        return settings.optBoolean(RemoteAccessSettings.SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT);
     }
 
     private static void refreshSettings() throws Exception {
@@ -2723,6 +2719,7 @@ public final class RemoteAccessApiHandler {
         // just saved, so the save response already reports the keyfob as available.
         String keyFobPlatformFailure = KeyFobAccessMonitor.platformFailure();
         boolean keyFobPlatform = keyFobPlatformFailure == null;
+        boolean connectedRssi = BluetoothPlatformSupport.connectedRssiSupported();
         JSONObject result = new JSONObject().put("success", true).put("sequence", sequence).put("sessionId", SESSION_ID)
                 .put("config", new JSONObject(effectiveConfig.toString()))
                 .put("savedConfig", new JSONObject(config.toString())).put("signal", value).put("signals", signals)
@@ -2746,9 +2743,9 @@ public final class RemoteAccessApiHandler {
                 .put("allPhonesAway", allPhonesAway(now))
                 .put("vehicleOn", collectorFresh && lastObservedPower > 0)
                 .put("capabilities", new JSONObject()
-                        .put("bluetooth", BluetoothPlatformSupport.connectedRssiSupported())
+                        .put("bluetooth", connectedRssi)
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())
-                        .put("sealion7WalkAwaySupported", sealion7WalkAwaySupported())
+                        .put("sealion7WalkAwaySupported", connectedRssi)
                         .put("keyFob", keyFobPlatform)
                         .put("keyFobLock", keyFobPlatform)
                         .put("keyFobUnlockOnly", false).put("maxPhones", 8)
