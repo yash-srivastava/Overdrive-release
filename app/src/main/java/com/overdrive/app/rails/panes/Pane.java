@@ -165,6 +165,13 @@ final class Pane implements PaneLayers.ProbeListener {
     private final java.util.HashSet<Integer> headUnitBefore = new java.util.HashSet<>(4);
     /** paneapps: until when (uptime ms) the pane takes its app back from where nothing shows it ({@link #takeBack}). */
     private long backUntil;
+    /**
+     * paneleft: the end or move of this pane's app logged last ({@link #logLeft}: phase, reason and task), so each one
+     * is logged once, when it happens. Cleared once the app runs here again.
+     */
+    private String leftLogged;
+    /** paneleft: why the pane's app stayed away when last asked back ({@link #takeBack}), logged once per ask. */
+    private String stayLogged;
 
     boolean shown;
     long hiddenSince = SystemClock.uptimeMillis();
@@ -423,6 +430,7 @@ final class Pane implements PaneLayers.ProbeListener {
         openedTakes = 0;
         headUnitBefore.clear();
         backUntil = 0L;
+        leftLogged = null; // paneleft
         return ++launchSeq;
     }
 
@@ -475,6 +483,7 @@ final class Pane implements PaneLayers.ProbeListener {
         String pkg = state.packageName;
         if (!shown || state.phase != PanesContract.PHASE_MOVED || pkg == null || !pkg.equals(a.packageName)) return;
         backUntil = SystemClock.uptimeMillis() + BACK_WAIT_MS;
+        stayLogged = null; // paneleft
         host.watchSoon();
     }
 
@@ -494,13 +503,23 @@ final class Pane implements PaneLayers.ProbeListener {
         PaneTasks.Root r = where(roots);
         if (r == null || r.displayId == displayId || !r.holdsPackage(pkg)) return false;
         boolean onPane = host.isPaneDisplay(r.displayId);
-        if (!PaneTasks.takesBack(r.displayId, r.visible, r.tasks.length, r.standard(), onPane,
-                onPane && host.paneShows(r.displayId))) {
+        String stay = PaneTasks.staysAway(r.displayId, r.visible, r.tasks.length, r.standard(), onPane,
+                onPane && host.paneShows(r.displayId));
+        if (stay != null) {
+            // paneleft: the pane shows and asked for its app, which stays where it is: why, once per ask
+            if (!stay.equals(stayLogged)) {
+                stayLogged = stay;
+                logger.info("Pane " + key + ": " + pkg + " stays on display " + r.displayId + " (" + stay + ")");
+            }
             return false;
         }
         backUntil = 0L;
         int task = r.topTask();
-        if (!moveHere(r, false)) return false;
+        if (!moveHere(r, false)) {
+            logger.info("Pane " + key + ": " + pkg + " (task " + task + ") did not move back here from display "
+                    + r.displayId); // paneleft
+            return false;
+        }
         logger.info("Pane " + key + ": took task " + task + " (" + state.packageName + ") back from "
                 + (onPane ? "a hidden pane" : "the head unit's background"));
         return true;
@@ -1261,6 +1280,7 @@ final class Pane implements PaneLayers.ProbeListener {
             state.taskId = taskId;
             state.phase = PanesContract.PHASE_RUNNING;
             state.reason = PanesContract.REASON_NONE;
+            leftLogged = null; // paneleft: a later end or move is logged again
             publish();
             return;
         }
@@ -1305,21 +1325,44 @@ final class Pane implements PaneLayers.ProbeListener {
         if (elsewhere != null) {
             state.taskId = elsewhere.topTask();
             state.phase = PanesContract.PHASE_MOVED;
-            state.reason = host.isPaneDisplay(elsewhere.displayId) ? PanesContract.REASON_OTHER_PANE
+            boolean onPane = host.isPaneDisplay(elsewhere.displayId);
+            state.reason = onPane ? PanesContract.REASON_OTHER_PANE
                     : now - launchAt < LAUNCH_TIMEOUT_MS ? PanesContract.REASON_OPENED_ELSEWHERE
                     : PanesContract.REASON_FULL_SCREEN;
+            logLeft(PaneTasks.whereName(elsewhere.displayId, elsewhere.visible, onPane,
+                    onPane && host.paneShows(elsewhere.displayId)), state.taskId, now);
         } else if (phase == PanesContract.PHASE_LAUNCHING) {
             state.phase = PanesContract.PHASE_ENDED;
             state.reason = PanesContract.REASON_TIMEOUT;
             stopProbe(true);
+            logLeft(null, -1, now);
         } else if (now - missingSince >= 250L) {
             state.phase = PanesContract.PHASE_ENDED;
             state.reason = PaneTasks.processAlive(shell, PaneMap.processOf(state.packageName)) ? PanesContract.REASON_FINISHED
                     : PanesContract.REASON_CRASHED;
             state.taskId = -1;
             taskId = -1;
+            logLeft(null, -1, now);
         }
         publish();
+    }
+
+    /**
+     * paneleft: this pane's app left it ({@code where} names the display it runs on now) or ended there (null), logged
+     * once when it happens, with whether the pane showed: an app closing or going to the background by itself, which only
+     * showed as a pane state before.
+     */
+    private void logLeft(@Nullable String where, int task, long now) {
+        String what = state.phase + "/" + state.reason + "/" + task;
+        if (what.equals(leftLogged)) return;
+        leftLogged = what;
+        String seen = shown ? "while it showed"
+                : "while hidden " + (now - hiddenSince) / 1000 + " s" + (parked ? " (parked)" : "");
+        String reason = PanesContract.reasonName(state.reason);
+        logger.info("Pane " + key + ": " + state.packageName + (where != null
+                ? " left for " + where + " as task " + task + " (" + reason + ") " + seen
+                : " ended (" + reason + (state.reason == PanesContract.REASON_FINISHED ? ": its process runs on"
+                        : state.reason == PanesContract.REASON_CRASHED ? ": its process is gone" : "") + ") " + seen));
     }
 
     /**
@@ -1445,7 +1488,7 @@ final class Pane implements PaneLayers.ProbeListener {
                     for (PaneTasks.Root r : left) moved |= PaneTasks.moveRoot(r.id, Display.DEFAULT_DISPLAY);
                     if (moved && launcherTask > 0 && launcherInFront) PaneTasks.toFront(launcherTask);
                 }
-                logger.info("Pane " + key + ": released, task " + task + (close ? " closed"
+                logger.info("Pane " + key + ": released, " + nameOf(here.get(0)) + " (task " + task + ")" + (close ? " closed"
                         : left.isEmpty() ? " to the head unit's background" : " to the head unit (front move)")
                         + (here.size() > 1 ? " with " + (here.size() - 1) + " more root(s)" : ""));
             }
