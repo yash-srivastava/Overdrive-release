@@ -203,7 +203,7 @@ window.SK = (function () {
 
     function laneDesc(id) {
         var m = {
-            evidence: t('safekeep.lane_evidence_desc', 'Sentry events, proximity alerts and clips you save. The snapshot and timeline go first, then the video.'),
+            evidence: t('safekeep.lane_evidence_selected_desc', 'Sentry events, proximity alerts and clips you save. Enabled snapshots and timelines go first, then the video.'),
             archive: t('safekeep.lane_archive_desc', 'Continuous driving footage (cam_*.mp4) — about 1.3 GB per hour at default quality. Best for a NAS or S3 bucket on home Wi-Fi.'),
             trips: t('safekeep.lane_trips_desc', 'Trip summaries and GPS tracks. Small, and restorable onto a new head unit.'),
             tripExports: t('safekeep.lane_tripExports_desc', 'A GPX track per trip that opens in any maps app.'),
@@ -1403,6 +1403,7 @@ window.SK = (function () {
                 if (l.id === 'evidence') {
                     h += '<div class="sk-sub">' + esc(t('safekeep.include', 'Include')) + '</div>'
                         + settingRow(t('safekeep.inc_sentry', 'Sentry events'), '', toggle('skInc_sentry', r.includeSentry !== false))
+                        + settingRow(t('safekeep.inc_sentry_thumbnails', 'Sentry event thumbnails'), t('safekeep.inc_sentry_thumbnails_desc', 'Back up event photos. Turning this off keeps videos and timelines in your backup and does not delete existing files.'), toggle('skInc_sentry_thumbnails', r.includeSentryThumbnails !== false))
                         + settingRow(t('safekeep.inc_proximity', 'Proximity alerts'), '', toggle('skInc_proximity', r.includeProximity !== false))
                         + settingRow(t('safekeep.inc_replay', 'Clips you save'), '', toggle('skInc_replay', r.includeReplay !== false));
                 }
@@ -1419,7 +1420,7 @@ window.SK = (function () {
                 h += '</div>';
                 if (l.id === 'evidence' && preset !== 'custom' && preset !== 'manual' && preset !== 'wifi_or_mobile') {
                     var snap = rule.network && rule.network.mobile === 'snapshots';
-                    h += settingRow(t('safekeep.snapshots_mobile', 'Send snapshots over mobile data'), t('safekeep.snapshots_mobile_desc', 'The event photo and timeline (a few KB) go right away; the video waits for Wi-Fi.'), toggle('skSnapMobile', snap));
+                    h += settingRow(t('safekeep.snapshots_mobile', 'Send snapshots over mobile data'), t('safekeep.snapshots_mobile_selected_desc', 'Small event files (timeline and enabled thumbnails) go right away; the video waits for Wi-Fi.'), toggle('skSnapMobile', snap));
                 }
                 if (preset === 'custom') h += customRuleHtml(l.id, rule);
                 if (l.backfill) {
@@ -1536,6 +1537,7 @@ window.SK = (function () {
         var preset = r.rule.preset;
         if (laneId === 'evidence') {
             if ($('skInc_sentry')) r.includeSentry = checked('skInc_sentry');
+            if ($('skInc_sentry_thumbnails')) r.includeSentryThumbnails = checked('skInc_sentry_thumbnails');
             if ($('skInc_proximity')) r.includeProximity = checked('skInc_proximity');
             if ($('skInc_replay')) r.includeReplay = checked('skInc_replay');
             if ($('skSnapMobile')) {

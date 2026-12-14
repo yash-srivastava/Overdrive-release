@@ -88,6 +88,13 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
 - **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Events also offers **Mark all watched** to mark every indexed recording regardless of the current page or active filters. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters. In browser fullscreen, Playlist settings and the keyboard shortcut reference (where available) sit above the playback controls without reducing the space reserved for the picture.
 
+### SafeKeep backups
+
+Under **SafeKeep → What & when → Events & saved clips → Include**, turn off **Sentry event thumbnails**
+to omit event photos from new uploads to the rule's destinations. The option is on by
+default. Sentry videos and timeline metadata are still backed up according to the rule.
+Local thumbnails and files already uploaded are not deleted by this setting.
+
 ### SafeKeep SMB backups
 
 In SafeKeep, add **SMB / Windows share** and enter the server address, share name, optional folder,

@@ -486,6 +486,20 @@ public final class Ledger {
         return exec(sql, args);
     }
 
+    private static final String PENDING_SENTRY_THUMBNAILS = "dest_id=? AND state='" + PENDING + "'"
+            + " AND kind='EVENT_SIDECAR' AND LOWER(logical_key) LIKE '%.jpg'";
+
+    List<Item> sentryThumbnailSessions(String destId) {
+        return query("SELECT * FROM sync_item WHERE " + PENDING_SENTRY_THUMBNAILS
+                + " AND session_json IS NOT NULL", 500, destId);
+    }
+
+    int skipSentryThumbnails(String destId) {
+        return exec("UPDATE sync_item SET state='" + SKIPPED + "', error_class='" + SKIP_UNROUTED + "',"
+                + " session_json=NULL, crypt_json=NULL, bytes_confirmed=0 WHERE " + PENDING_SENTRY_THUMBNAILS,
+                destId);
+    }
+
     /** Queued media (any lane: manual and locked clips can ride another lane's route). */
     public List<Item> pendingWithLocalFiles() {
         return query("SELECT * FROM sync_item WHERE state IN ('" + PENDING + "','" + ACTIVE + "')"

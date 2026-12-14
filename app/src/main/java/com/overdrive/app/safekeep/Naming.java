@@ -47,6 +47,10 @@ public final class Naming {
         return null;
     }
 
+    static boolean isSentryThumbnail(Kind kind, String name) {
+        return kind == Kind.EVENT_SIDECAR && name != null && name.toLowerCase(Locale.ROOT).endsWith(".jpg");
+    }
+
     public static String fileKey(String fileName) {
         return "f/" + fileName;
     }
