@@ -151,7 +151,7 @@
     <string name="toast_tailscale_adb_enabled">Remote ADB enabled on tailnet</string>
     <string name="toast_tailscale_adb_disabled">Remote ADB disabled</string>
     <string name="toast_tailscale_adb_save_failed">Failed to change remote ADB setting</string>
-    <string name="tailscale_proxy_warning">While enabled, MQTT to public brokers (HiveMQ, AWS IoT, etc.) will fail — Tailscale only routes to your tailnet. Saving will restart the daemon.</string>
+    <string name="tailscale_proxy_warning">While enabled, MQTT to public brokers (HiveMQ, AWS IoT, etc.) will fail — Tailscale only routes to your tailnet. Saving will restart the Tailscale tunnel.</string>
 
     <!-- Camera ingestion mode selector -->
     <string name="camera_mode_title">Ingestion Mode</string>
@@ -808,7 +808,7 @@
     <string name="update_progress_title">Updating Overdrive</string>
     <string name="update_step_downloading">Downloading update…</string>
     <string name="update_step_verifying">Verifying download…</string>
-    <string name="update_step_stopping">Stopping daemons…</string>
+    <string name="update_step_stopping">Stopping background services…</string>
     <string name="update_step_installing">Installing update…</string>
     <string name="update_step_installed">Update installed</string>
     <string name="update_step_restarting">Restarting app…</string>
@@ -822,14 +822,14 @@
     <!-- Update channel selector (Settings → About) -->
     <string name="settings_update_channel_title">Update channel</string>
     <string name="settings_auto_update_title">Install updates automatically</string>
-    <string name="settings_auto_update_desc">Off by default; Braveheart only. Checks at startup, then about every 6 hours (30 minutes while an update is pending) while the daemon runs. Requires Wi-Fi confirmed unmetered by Android (including your network Metered setting; refuses if that setting cannot be read), the car turned off for 30 minutes, Sentry off and no recording. Vehicle-ON-only mode cannot install automatically because its daemon stops when the car turns off. Requires a newer release label and versionCode, with the same APK signing key; custom builds with older labels may still be replaced. OverDrive restarts after installation.</string>
+    <string name="settings_auto_update_desc">Off by default; Braveheart only. Checks at startup, then about every 6 hours (30 minutes while an update is pending) while the camera service runs. Requires Wi-Fi confirmed unmetered by Android (including your network\'s Metered setting; nothing installs if that setting cannot be read), the car turned off for 30 minutes, Sentry off and no recording. On Only mode cannot install automatically because OverDrive\'s background services stop when the car turns off. Requires a newer release (by version name and build number) signed with the same key; custom builds with older version names may still be replaced. OverDrive restarts after installation.</string>
     <string name="settings_auto_update_save_failed">Could not save automatic update preference</string>
     <string name="settings_update_channel_alpha">Alpha</string>
     <string name="settings_update_channel_braveheart">Braveheart</string>
     <string name="settings_update_channel_alpha_desc">The stable release. Every published version is kept — pick any to install (downgrades allowed). Recommended for everyday use.</string>
     <string name="settings_update_channel_braveheart_desc">Bleeding-edge builds, delivered the moment they\'re published. You get new features first, but they may be unstable or buggy. If something breaks, open the Background services screen, tap a service\'s log, choose \"Upload &amp; get a code\", and share the code with us on the community channels.</string>
     <string name="settings_update_channel_save_failed">Could not save the update channel</string>
-    <string name="settings_update_channel_braveheart_toast">Switched to Braveheart. Builds may be unstable — if something breaks, send the daemon log and report it on Discord/GitHub/WhatsApp.</string>
+    <string name="settings_update_channel_braveheart_toast">Switched to Braveheart. Builds may be unstable — if something breaks, send a service log and report it on Discord/GitHub/WhatsApp.</string>
     <!-- Community / report-a-bug links -->
     <string name="community_discord_url" translatable="false">https://discord.gg/PZutk9fg4h</string>
     <string name="community_github_issues_url" translatable="false">https://github.com/yash-srivastava/Overdrive-release/issues</string>
@@ -1019,7 +1019,7 @@
     <string name="daemon_err_verify_failed">Failed to verify %1$s: %2$s</string>
     <string name="daemon_err_stopped_by_user">Daemon was stopped by the user</string>
     <string name="daemon_err_stopped_by_system">Daemon was stopped by the system (%1$s)</string>
-    <string name="daemon_err_telegram_check_failed">Could not check the Telegram daemon: %1$s</string>
+    <string name="daemon_err_telegram_check_failed">Could not check the Telegram bot: %1$s</string>
     <string name="daemon_err_watchdog_write_failed">Watchdog script write failed: %1$s</string>
     <string name="daemon_err_watchdog_launch_failed">Watchdog launch failed: %1$s</string>
     <string name="daemon_err_disable_failed">Failed to disable: %1$s</string>
@@ -1060,7 +1060,7 @@
     <string name="dialog_tailscale_adb_enable_title">Allow remote ADB?</string>
     <string name="dialog_tailscale_adb_enable_message">This adds tailnet reach for ADB (port 5555) so you can debug this head unit remotely.\n\nBefore you enable it:\n• ADB grants FULL shell access — a tailnet device with an authorised key can read data, install apps and change system settings\n• This adds your tailnet as a route; it does not expose ADB to the public internet\n• ADB already accepts connections from the local network, so turning this off does not close ADB entirely\n• The connecting computer still needs an authorised ADB key\n• Turning the Wi-Fi hotspot on drops the Wi-Fi link, so remote access then depends on mobile data\n\nOnly enable this on a tailnet you control. You can turn it off anytime.</string>
     <string name="dialog_tailscale_proxy_enable_title">Enable Tailscale Proxy?</string>
-    <string name="dialog_tailscale_proxy_enable_message">This routes MQTT through Tailscale so you can reach a private broker on your tailnet without port forwarding.\n\nWhile enabled:\n• MQTT to a tailnet broker works (e.g. Mosquitto on a device on your tailnet)\n• MQTT to public brokers (HiveMQ, AWS IoT, etc.) will fail — Tailscale only routes to your tailnet\n• The Tailscale daemon will restart to apply the change\n• Other app traffic and the rest of the device are not affected\n\nYou can turn this off anytime.</string>
+    <string name="dialog_tailscale_proxy_enable_message">This routes MQTT through Tailscale so you can reach a private broker on your tailnet without port forwarding.\n\nWhile enabled:\n• MQTT to a tailnet broker works (e.g. Mosquitto on a device on your tailnet)\n• MQTT to public brokers (HiveMQ, AWS IoT, etc.) will fail — Tailscale only routes to your tailnet\n• The Tailscale tunnel will restart to apply the change\n• Other app traffic and the rest of the device are not affected\n\nYou can turn this off anytime.</string>
     <string name="dialog_zrok_reset_title">Reset Zrok Environment</string>
     <string name="dialog_zrok_reset_message">This will:\n• Stop the zrok tunnel if running\n• Remove the zrok environment from this device\n• Delete the saved token\n\nYou will need to re-enter your token and re-enable. This uses one of your 5 device slots on zrok.io.\n\nAre you sure?</string>
     <string name="dialog_tunnel_conflict_title">Another tunnel is running</string>
@@ -1099,7 +1099,7 @@
 
     <!-- Braveheart log send (upload to Cloudflare or share-sheet) -->
     <string name="logs_send_title">Send %1$s log</string>
-    <string name="logs_send_title_plain">Send daemon log</string>
+    <string name="logs_send_title_plain">Send service log</string>
     <string name="logs_send_subtitle">%1$s · choose how to send it to us</string>
     <string name="logs_send_upload">Upload &amp; get a code</string>
     <string name="logs_send_upload_desc">Sends the log to us and gives you a short code. Easiest for support.</string>
@@ -1108,13 +1108,13 @@
     <string name="logs_section_hint">Choose the log that best matches the issue. If you\'re unsure, send Camera first; for remote-access problems, also send the tunnel you use.</string>
     <string name="logs_when_to_send_prefix">"Send this log when: "</string>
     <!-- Daemon log triage (default locale). Keep aligned with DaemonLogPaths.java; Hebrew in values-he. -->
-    <string name="logs_desc_camera_component">Core OverDrive service — WebUI, HTTP/API, camera feeds and streaming, plus shared vehicle/app integrations.</string>
-    <string name="logs_desc_camera_send_when">the WebUI or API fails, camera/video feeds fail, vehicle data is missing, or no other daemon clearly matches.</string>
+    <string name="logs_desc_camera_component">Core OverDrive service — the web interface, camera feeds and streaming, plus shared vehicle and app integrations.</string>
+    <string name="logs_desc_camera_send_when">the web interface fails, camera/video feeds fail, vehicle data is missing, or no other service clearly matches.</string>
     <string name="logs_desc_accsentry_component">Watches whether the car is on, off or parked, hands over to Sentry when you leave, and handles the screen, backlight and car wake-up.</string>
     <string name="logs_desc_accsentry_send_when">the car is not detected as on or off, parking or waking misbehaves, the screen or backlight is wrong, or Sentry does not start.</string>
     <string name="logs_desc_sentry_component">Keeps Wi-Fi on, keeps the location service running, and lets OverDrive keep working in the background.</string>
     <string name="logs_desc_sentry_send_when">Wi-Fi turns off by itself, location stops, or OverDrive stops working in the background.</string>
-    <string name="logs_desc_telegram_component">Telegram bot service — command polling, command execution and bot replies/notifications.</string>
+    <string name="logs_desc_telegram_component">Telegram bot — receives your commands, runs them, and sends replies and notifications.</string>
     <string name="logs_desc_telegram_send_when">the bot does not respond, commands fail, or Telegram notifications are missing.</string>
     <string name="logs_desc_cloudflared_component">Cloudflare remote-access tunnel.</string>
     <string name="logs_desc_cloudflared_send_when">the Cloudflare tunnel will not start, its URL is unavailable, or remote access through Cloudflare fails.</string>
