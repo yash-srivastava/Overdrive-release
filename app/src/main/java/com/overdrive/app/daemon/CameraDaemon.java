@@ -1639,6 +1639,8 @@ public class CameraDaemon {
         com.overdrive.app.updater.AutoUpdateScheduler.start(getAppContext());
         // Library and SDK threads (H2 writers, MQTT, OkHttp, the BYD SDK's event thread) onto their tiers.
         DaemonThreads.startSweep();
+        // The BYD SDK's debug log tags quiet (again on each ACC on).
+        log(com.overdrive.app.byd.BydSdkLogQuiet.apply());
 
         // RESILIENT LOOPER: BYD framework listeners (gearbox, bodywork, etc.) can throw
         // uncaught exceptions from their internal processing (e.g., learningEPB → CarSettings
@@ -9547,6 +9549,8 @@ public class CameraDaemon {
                     false,
                     "WARN: clearing lastDispatchedAccIsOff so next ACC heartbeat re-runs full ACC ON dispatch");
             }
+            // Last, after both recording starts: BYD SDK debug log tags quiet again (no writes if already at info).
+            log(com.overdrive.app.byd.BydSdkLogQuiet.apply());
         }
     }
 

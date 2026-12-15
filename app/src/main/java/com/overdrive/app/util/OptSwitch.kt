@@ -13,6 +13,9 @@ object OptSwitch {
     /** RoadSense sidecar: the accelerometer and gyroscope at an explicit 100 Hz instead of "fastest". */
     const val IMU_100HZ = "imu100"
 
+    /** Camera daemon: BYD SDK tags at info (no debug lines); "0" restores them at the next daemon start or ACC on. */
+    const val SDK_LOGS = "sdk_logs"
+
     /** True unless [name]'s property is "0". */
     @JvmStatic
     fun on(name: String): Boolean = prop(PREFIX + name) != "0"
