@@ -84,6 +84,11 @@ final class Pane implements PaneLayers.ProbeListener {
     private static final long TURNS_MS = 60_000L;
     /** panefit: a display is read for a turn this long after its last change (a resize and Android's turn after it). */
     private static final long TURN_SETTLE_MS = 500L;
+    /**
+     * panesecure: after a new screen or task shows here, when its windows are read for a secure one: soon, and again
+     * for a player whose secure window comes once its video starts. Only then, never on a timer.
+     */
+    private static final long[] SECURE_LOOKS_MS = {600L, 3_000L, 10_000L};
 
     final int id;
     final String key;
@@ -135,6 +140,9 @@ final class Pane implements PaneLayers.ProbeListener {
     @Nullable private SurfaceControl backdrop;
 
     private PaneLayers.Output output;
+    /** panesecure: what this pane's windows were last read for (package/screen#task), and the looks' generation. */
+    @Nullable private String secureKey;
+    private int secureGen;
     /** The output generation the probe will switch to (the current one, or a new size's). */
     @Nullable private PaneLayers.Output next;
     /** Outputs the launcher may still show; released once a newer generation has its first frame. */
@@ -445,7 +453,53 @@ final class Pane implements PaneLayers.ProbeListener {
         headUnitBefore.clear();
         backUntil = 0L;
         leftLogged = null; // paneleft
+        forgetSecure(); // panesecure
         return ++launchSeq;
+    }
+
+    /**
+     * panesecure: a new screen or task shows here: its windows are read a few times ({@link #SECURE_LOOKS_MS}) for a
+     * secure one, which Android draws black on this display. The same screen isn't read again. A new app or task
+     * drops the old answer at once; another screen of the same app keeps it until its own look.
+     */
+    private void watchSecure() {
+        String pkg = state.packageName;
+        if (pkg == null || displayId <= 0) return;
+        String k = pkg + "/" + state.className + "#" + taskId;
+        if (k.equals(secureKey)) return;
+        String was = secureKey;
+        secureKey = k;
+        if (was == null || !was.startsWith(pkg + "/") || !was.endsWith("#" + taskId)) {
+            state.flags &= ~PanesContract.STATE_PROTECTED;
+        }
+        int gen = ++secureGen;
+        for (long at : SECURE_LOOKS_MS) handler.postDelayed(() -> lookSecure(gen), at);
+    }
+
+    /** panesecure: one look at the app's windows; the launcher hears only a change. Host thread. */
+    private void lookSecure(int gen) {
+        if (gen != secureGen || vd == null || displayId <= 0 || state.phase != PanesContract.PHASE_RUNNING) return;
+        String pkg = state.packageName;
+        if (pkg == null) return;
+        String hit = PaneWindows.secureOn(PaneWindows.windowsOf(pkg), displayId);
+        boolean was = (state.flags & PanesContract.STATE_PROTECTED) != 0;
+        if (hit != null && !was) {
+            state.flags |= PanesContract.STATE_PROTECTED;
+            logger.info("Pane " + key + ": " + hit + " is a secure window (FLAG_SECURE) on display " + displayId
+                    + ", which can't be secure: Android draws it black in the pane; the launcher offers full screen");
+            publish();
+        } else if (hit == null && was) {
+            state.flags &= ~PanesContract.STATE_PROTECTED;
+            logger.info("Pane " + key + ": " + pkg + " shows no secure window here now");
+            publish();
+        }
+    }
+
+    /** panesecure: the answer and any pending looks go (a new app, or the app no longer runs here). */
+    private void forgetSecure() {
+        secureKey = null;
+        secureGen++;
+        state.flags &= ~PanesContract.STATE_PROTECTED;
     }
 
     /**
@@ -1352,6 +1406,7 @@ final class Pane implements PaneLayers.ProbeListener {
             state.phase = PanesContract.PHASE_RUNNING;
             state.reason = PanesContract.REASON_NONE;
             leftLogged = null; // paneleft: a later end or move is logged again
+            watchSecure(); // panesecure
             publish();
             return;
         }
@@ -1492,6 +1547,7 @@ final class Pane implements PaneLayers.ProbeListener {
     private void set(int phase, int reason) {
         state.phase = phase;
         state.reason = reason;
+        if (phase != PanesContract.PHASE_RUNNING) forgetSecure(); // panesecure
         if (phase != PanesContract.PHASE_RUNNING && phase != PanesContract.PHASE_PROMOTED
                 && phase != PanesContract.PHASE_LAUNCHING) {
             state.taskId = -1;

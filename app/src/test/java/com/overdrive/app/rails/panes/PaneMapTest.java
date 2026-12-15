@@ -357,6 +357,54 @@ public class PaneMapTest {
         return src.substring(at, end < 0 ? src.length() : end);
     }
 
+    // ── panesecure: a secure window on a pane's display ────────────────────────────────────────────────────────
+
+    private static String window(String title, int display, String flags, String visibility, boolean surface) {
+        return "  Window #2 Window{a1b2c3 u0 " + title + "}:\n"
+                + "    mDisplayId=" + display + " stackId=12 mSession=Session{1 2:u0a10123} mClient=android.os.BinderProxy@1\n"
+                + "    mOwnerUid=10123 mShowToOwnerOnly=true package=com.example.tv appop=NONE\n"
+                + "    mAttrs={(0,0)(fillxfill) sim={adjust=resize} ty=BASE_APPLICATION fmt=TRANSLUCENT wanim=0x1030465\n"
+                + "      fl=" + flags + "\n"
+                + "      pfl=FORCE_DRAW_STATUS_BAR_BACKGROUND}\n"
+                + "    Requested w=1038 h=846 mLayoutSeq=320\n"
+                + "    mHasSurface=" + surface + " isReadyForDisplay()=true mWindowRemovalAllowed=false\n"
+                + visibility + "\n";
+    }
+
+    private static final String SHOWN = "    mViewVisibility=0x0 mHaveFrame=true mObscured=false";
+    private static final String GONE = "    mViewVisibility=0x8 mHaveFrame=true mObscured=false";
+    private static final String PLAYER = "com.example.tv/com.example.tv.PlayerActivity";
+    private static final String SECURE_FLAGS = "LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR SECURE SPLIT_TOUCH HARDWARE_ACCELERATED";
+    private static final String PLAIN_FLAGS = "LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR SPLIT_TOUCH HARDWARE_ACCELERATED";
+
+    @Test
+    public void aShownSecureWindowOnThePanesDisplayIsFound() {
+        assertEquals(PLAYER, PaneWindows.secureOn(window(PLAYER, 7, SECURE_FLAGS, SHOWN, true), 7));
+    }
+
+    @Test
+    public void secureWindowsElsewhereHiddenOrWithoutSurfaceAreNot() {
+        assertNull("on the head unit", PaneWindows.secureOn(window(PLAYER, 0, SECURE_FLAGS, SHOWN, true), 7));
+        assertNull("hidden view", PaneWindows.secureOn(window(PLAYER, 7, SECURE_FLAGS, GONE, true), 7));
+        assertNull("no surface", PaneWindows.secureOn(window(PLAYER, 7, SECURE_FLAGS, SHOWN, false), 7));
+        assertNull("not secure", PaneWindows.secureOn(window(PLAYER, 7, PLAIN_FLAGS, SHOWN, true), 7));
+        assertNull("no dump", PaneWindows.secureOn(null, 7));
+        // Android 11's own word on visibility wins over the view's
+        assertNull("isVisible=false", PaneWindows.secureOn(window(PLAYER, 7, SECURE_FLAGS, SHOWN + "\n    isVisible=false", true), 7));
+    }
+
+    @Test
+    public void aLaterSecureWindowIsFoundAfterAPlainOne() {
+        String browse = "com.example.tv/com.example.tv.BrowseActivity";
+        String dump = "WINDOW MANAGER WINDOWS (dumpsys window windows)\n"
+                + window(browse, 7, PLAIN_FLAGS, SHOWN, true) + window(PLAYER, 7, SECURE_FLAGS, SHOWN, true);
+        assertEquals(PLAYER, PaneWindows.secureOn(dump, 7));
+        // Only the params' own flags line counts, not a later one that names SECURE
+        String later = window(browse, 7, PLAIN_FLAGS, SHOWN, true).replace("    Requested w=",
+                "      fl=SECURE\n    Requested w=");
+        assertNull(PaneWindows.secureOn(later, 7));
+    }
+
     private static String read(String relative) throws Exception {
         java.nio.file.Path path = java.nio.file.Paths.get(System.getProperty("user.dir"), relative);
         if (!java.nio.file.Files.exists(path)) path = java.nio.file.Paths.get(System.getProperty("user.dir")).getParent().resolve(relative);
