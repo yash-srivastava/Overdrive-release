@@ -214,9 +214,67 @@ public class PanoramicCameraGpu {
         }
     }
 
+    /** Hidden kill switch ({@code debug.od.opt.hal_target 0}): the HAL at its native rate for every gated target, as before. */
+    private final boolean OPT_HAL_TARGET =
+        com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.HAL_TARGET);
+    /** The rate last asked of the HAL on the cadence-managed path (0 until the camera opens). */
+    private volatile int halFpsAsked;
+    /** Earliest time (ms, nanoTime) for the next re-ask while the HAL's rate lags what it should be: one ask every 2 s at most. */
+    private volatile long halReaskAtMs;
+
+    /**
+     * Even cadence (the HAL at its native rate, {@link CaptureCadenceGate} keeping evenly spaced frames) only while the
+     * recorder lane draws or a clip records, so recordings keep their grid (#2188). Views that record nothing (the blind
+     * spot kept warm on its own, a camera view, a stream) ask the HAL for their target instead: half the camera work at
+     * 15 fps.
+     */
+    private boolean evenCadenceNow() {
+        GpuMosaicRecorder r = recorder;
+        return CaptureCadenceGate.evenNow(EVEN_CADENCE, OPT_HAL_TARGET, recorderLaneEnabled, r != null && r.isRecording());
+    }
+
     /** Rate to ask the HAL for: its native rate when {@link CaptureCadenceGate} paces instead. */
     private int halFpsFor(int fps) {
-        return EVEN_CADENCE && CaptureCadenceGate.handles(fps) ? CaptureCadenceGate.NATIVE_FPS : fps;
+        return CaptureCadenceGate.halFps(evenCadenceNow(), fps);
+    }
+
+    /**
+     * GL thread, per frame: when recording starts or stops, the rate the HAL should run at changes without a new target;
+     * ask it once, off this thread (the managed legacy path's own executor).
+     */
+    private void maybeReapplyHalFps() {
+        int asked = halFpsAsked;
+        if (asked == 0) return;
+        int want = halFpsFor(targetFps);
+        if (want == asked) return;
+        long now = System.nanoTime() / 1_000_000L;
+        if (now < halReaskAtMs) return;
+        halReaskAtMs = now + 2_000L;
+        logger.info("Camera HAL " + asked + " -> " + want + " fps ("
+            + (evenCadenceNow() ? "recording: even cadence" : "nothing records: the HAL paces itself") + ")");
+        if (usesManagedLegacyFps()) {
+            LegacyFpsOwner owner;
+            synchronized (legacyFpsLock) {
+                legacyFpsRevision++;
+                owner = legacyFpsOwner;
+            }
+            applyLatestLegacyFps(owner, false, true);
+            return;
+        }
+        final Object cam = cameraObj;
+        if (cam == null || USE_CAMERA2_AVM_PATH || USE_DILINK5_QCARCAM_PATH) return;
+        try {
+            legacyFpsExecutor.execute(() -> {
+                try {
+                    AvmCameraHelper.setCameraFps(cam, want);
+                } catch (Throwable t) {
+                    logger.warn("Live setCameraFps failed: " + t.getMessage());
+                }
+                halFpsAsked = want;
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // the next frame after the 2 s wait asks again
+        }
     }
 
     private static int resolveCameraLayoutModeFromConfig() {
@@ -6146,6 +6204,7 @@ public class PanoramicCameraGpu {
             applyLatestLegacyFps(openingFpsOwner, true, false);
         } else {
             AvmCameraHelper.setCameraFps(cameraObj, halFpsFor(targetFps));
+            halFpsAsked = halFpsFor(targetFps);
         }
 
         // oem-parity: register the AVMCamera IEventCallback BEFORE the
@@ -6376,7 +6435,8 @@ public class PanoramicCameraGpu {
             }
             final long frameNs = nextFrameTimestampNs(image, pickupNs);
             if (captureClockEligible) halCadenceStats.add(frameNs);
-            if (EVEN_CADENCE && captureClockEligible && !cadenceGate.admit(frameNs, targetFps)) {
+            if (EVEN_CADENCE && OPT_HAL_TARGET) maybeReapplyHalFps();
+            if (EVEN_CADENCE && captureClockEligible && evenCadenceNow() && !cadenceGate.admit(frameNs, targetFps)) {
                 return false;  // not due: straight back to the HAL (closed below)
             }
             if (gpuBindOptional && !gpuSkipBroken && !gpuFrameWanted() && keepFrameUnbound(image)) {
@@ -12119,6 +12179,7 @@ public class PanoramicCameraGpu {
             } catch (Throwable t) {
                 logger.warn("Live setCameraFps failed: " + t.getMessage());
             }
+            halFpsAsked = halFpsFor(fps);
         }
         // Keep the stream-lane stride in sync: a recording-mode change can move
         // the camera HAL rate (e.g. 15→30) while a live stream is active, and the
@@ -12211,6 +12272,7 @@ public class PanoramicCameraGpu {
             // Never hold the intent lock across a call into the vendor HAL.
             if (owner != legacyFpsOwner || owner.camera != cameraObj) return;
             AvmCameraHelper.setCameraFps(owner.camera, halFpsFor(fps));
+            halFpsAsked = halFpsFor(fps);
         } catch (Throwable t) {
             if (opening) throw t;
             logger.warn("Live setCameraFps failed: " + t.getMessage());

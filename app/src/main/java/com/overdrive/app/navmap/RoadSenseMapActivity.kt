@@ -494,6 +494,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         ) { now -> renderMotionFrame(now) }
     }
     private var frameCapFps = 0
+    /** Below the 8155 class (trinket and the like); the head unit's rate caps apply there. */
+    private val slowSoc by lazy { !com.overdrive.app.navmap.motion.NavFrameLoop.fullRateCapable() }
+    /** Hidden kill switches (debug.od.opt.map_fps / map_cam_px "0"), read once per map. */
+    private val optMapFps by lazy { com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.MAP_FPS) }
+    private val optCamPx by lazy { com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.MAP_CAM_PX) }
     private val perfMeter = com.overdrive.app.navmap.motion.NavPerfMeter()
     /** Lighter overlay set and solid buildings below 8155-class SoCs and on the cluster. */
     private val glassLowTier by lazy { clusterMode || !com.overdrive.app.navmap.motion.NavFrameLoop.fullRateCapable() }
@@ -528,12 +533,21 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     /** Renderer cap: a third above the loop's rate while it runs, so the cap never delays a swap; never below the idle cap. */
     private fun capRenderRate(loopFps: Int) {
-        val idle = if (clusterMode) CLUSTER_MAX_FPS else HEADUNIT_MAX_FPS
+        val d = headUnitDivisor()
+        val idle = if (clusterMode) CLUSTER_MAX_FPS else if (d > 0) 60 / d else HEADUNIT_MAX_FPS
         val fps = maxOf(idle, loopFps * 4 / 3)
         if (fps == frameCapFps || !::mapView.isInitialized) return
         frameCapFps = fps
         mapView.setMaximumFps(fps)
     }
+
+    /**
+     * The head unit's rate cap as a vsync divisor, parked or driving: 20 fps below the 8155 class, 15 in a small pane
+     * ([com.overdrive.app.navmap.motion.NavFrameLoop.headUnitDivisor]); 0 on the cluster, on fast SoCs or switched off.
+     */
+    private fun headUnitDivisor(): Int =
+        if (clusterMode || !optMapFps || !slowSoc) 0
+        else com.overdrive.app.navmap.motion.NavFrameLoop.headUnitDivisor(false, if (::mapView.isInitialized) mapView.width else 0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         startWatch(android.os.SystemClock.uptimeMillis())
@@ -5465,6 +5479,15 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             kotlin.math.abs(pose.zoom - last.zoom) < 1e-4 && kotlin.math.abs(pose.tilt - last.tilt) < 1e-3 &&
             kotlin.math.abs(pose.bearing - last.bearing) < 1e-3 && kotlin.math.abs(pose.paddingTop - last.paddingTop) < 0.5
         ) return cameraRig.transitioning
+        // Sub-pixel camera moves can't be seen: let them add up (the rig is time-based) instead of rendering each one.
+        if (optCamPx && !last.lat.isNaN() && !cameraRig.transitioning) {
+            val mpp = com.overdrive.app.navmap.motion.NavFrameLoop.metersPerPixel(pose.lat, pose.zoom, resources.displayMetrics.density)
+            val movedPx = guidance.haversineMeters(last.lat, last.lng, pose.lat, pose.lng) / mpp
+            var dB = kotlin.math.abs(pose.bearing - last.bearing) % 360.0
+            if (dB > 180.0) dB = 360.0 - dB
+            if (!com.overdrive.app.navmap.motion.NavFrameLoop.cameraMoveVisible(movedPx, dB, kotlin.math.abs(pose.zoom - last.zoom),
+                    kotlin.math.abs(pose.tilt - last.tilt), kotlin.math.abs(pose.paddingTop - last.paddingTop))) return false
+        }
         mp.moveCamera(
             CameraUpdateFactory.newCameraPosition(
                 org.maplibre.android.camera.CameraPosition.Builder()
@@ -6281,7 +6304,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             }
         }
         // Head unit while the cluster mirrors this drive: the driver watches the cluster, so tick slowly.
-        val limit = if (projectionActive) PROJECTION_FRAME_DIVISOR else 0
+        val limit = maxOf(if (projectionActive) PROJECTION_FRAME_DIVISOR else 0, headUnitDivisor())
         frameLoop.limitDivisor(limit)
         val keep = !motionModel.settled || cameraMoving
         capRenderRate(if (keep) 60 / maxOf(frameLoop.divisor, limit) else 0)
@@ -7076,6 +7099,13 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             var dBearing = kotlin.math.abs(bearing - puckPaintedBearing) % 360.0
             if (dBearing > 180.0) dBearing = 360.0 - dBearing
             if (moved < PUCK_DEADBAND_M && dBearing < PUCK_DEADBAND_DEG) return
+            if (optCamPx && dBearing < PUCK_DEADBAND_DEG * 10) {
+                val zoom = map?.cameraPosition?.zoom
+                if (zoom != null) {
+                    val mpp = com.overdrive.app.navmap.motion.NavFrameLoop.metersPerPixel(lat, zoom, resources.displayMetrics.density)
+                    if (moved / mpp < 0.5) return
+                }
+            }
         }
         puckLocation[0] = lat
         puckLocation[1] = lng
