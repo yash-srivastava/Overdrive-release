@@ -10986,6 +10986,31 @@ public class StorageManager {
             limitBytes, reserveBytes, UNLIMITED_REAP);
     }
 
+    static void sortRecordingsForReap(List<File> allFiles) {
+        ReapEntry[] ordered = new ReapEntry[allFiles.size()];
+        for (int i = 0; i < ordered.length; i++) {
+            File file = allFiles.get(i);
+            ordered[i] = new ReapEntry(file, RemovableStorageFs.lastModified(file),
+                    file.getName().startsWith("proximity_") ? 1 : 0);
+        }
+        // Object array sorting preserves encounter order for equal tier and mtime.
+        java.util.Arrays.sort(ordered, Comparator.comparingInt((ReapEntry entry) -> entry.tier)
+                .thenComparingLong(entry -> entry.modified));
+        for (int i = 0; i < ordered.length; i++) allFiles.set(i, ordered[i].file);
+    }
+
+    private static final class ReapEntry {
+        final File file;
+        final long modified;
+        final int tier;
+
+        ReapEntry(File file, long modified, int tier) {
+            this.file = file;
+            this.modified = modified;
+            this.tier = tier;
+        }
+    }
+
     /**
      * As {@link #ensureSpace(String, List, File, String, long, long)} but with a
      * delete budget. {@code maxDeletes <= 0} ({@link #UNLIMITED_REAP}) reaps as many
@@ -11190,16 +11215,14 @@ public class StorageManager {
         // proximity clips are event evidence rather than routine loop footage, so they
         // sort AFTER every cam_/dvr_/replay_ anchor and are only reached once the loop
         // footage is exhausted. Oldest-first within each tier.
-        // Sort keys are read once per file, never inside the comparator.
-        final java.util.Map<File, Long> mtimeOf = new java.util.HashMap<>(allFiles.size() * 2);
-        for (File f : allFiles) mtimeOf.put(f, RemovableStorageFs.lastModified(f));
-        Comparator<File> reapOrder = Comparator.comparingLong(f -> mtimeOf.get(f));
         if ("recordings".equals(category)) {
-            reapOrder = Comparator.<File>comparingInt(
-                    f -> f.getName().startsWith("proximity_") ? 1 : 0)
-                .thenComparingLong(f -> mtimeOf.get(f));
+            sortRecordingsForReap(allFiles);
+        } else {
+            final java.util.Map<File, Long> mtimeOf = new java.util.HashMap<>(allFiles.size() * 2);
+            for (File f : allFiles) mtimeOf.put(f, RemovableStorageFs.lastModified(f));
+            Comparator<File> reapOrder = Comparator.comparingLong(f -> mtimeOf.get(f));
+            Collections.sort(allFiles, reapOrder);
         }
-        Collections.sort(allFiles, reapOrder);
 
         // SafeKeep keeps locks, then fresh upload pins, each bounded by a share of this pass's target
         // so it still converges. Empty (and free) when SafeKeep is off.
