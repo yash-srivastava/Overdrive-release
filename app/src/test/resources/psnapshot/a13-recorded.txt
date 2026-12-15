@@ -1,0 +1,94 @@
+# Recorded on an Android 13 emulator (toybox 0.8.6) with stand-in tunnel binaries; same layout as
+# a10-recorded.txt.
+=== s1 snapshot
+  PID     ELAPSED ARGS
+    1       01:15 init second_stage
+    2       01:15 [kthreadd]
+ 2405       00:01 cloudflared tunnel --no-autoupdate --protocol http2 run --token abc
+ 2408       00:01 sh /data/local/tmp/fx6a/start_zrok.sh
+ 2409       00:01 zrok share reserved tok123abc --headless
+ 2412       00:01 sh -c ALL_PROXY=socks5://127.0.0.1:8119 /data/local/tmp/fx6a/.tailscale/tailscaled --tun userspace-networking --statedir /data/local/tmp/fx6a/.tailscale --socket 127.0.0.1:8532
+ 2413       00:01 tailscaled --tun userspace-networking --statedir /data/local/tmp/fx6a/.tailscale --socket 127.0.0.1:8532
+ 2416       00:01 sh -c while :; do /data/local/tmp/fx6a/wgproxy -config /data/local/tmp/fx6a/wg.conf -socks 127.0.0.1:1080 -status /data/local/tmp/fx6a/status.json; [ $? -eq 3 ] || break; done
+ 2417       00:01 wgproxy -config /data/local/tmp/fx6a/wg.conf -socks 127.0.0.1:1080 -status /data/local/tmp/fx6a/status.json
+ 2420       00:01 fake --tail /data/local/tmp/cloudflared.log tailscaled wgproxy
+ 2421       00:01 sh /data/local/tmp/fx6a/capture.sh /data/local/tmp/fx6a/out_s1
+ 2424       00:00 ps -A -o PID,ETIME,ARGS
+=== s1 old
+cloudflared:shell         2405     1 10817764  2764 __do_sys_rt_sigsuspend 0 S cloudflared
+zrok:zrok share reserved tok123abc --headless
+tailscaled-pids:2413
+wgproxy-pids:2417
+uptime cloudflared tunnel:00:01
+uptime zrok share:00:01
+uptime tailscaled:00:01
+uptime wgproxy:00:01
+subprocesses cloudflared: 2405       00:01 cloudflared tunnel --no-autoupdate --protocol http2 run --token abc
+subprocesses cloudflared: 2420       00:01 fake --tail /data/local/tmp/cloudflared.log tailscaled wgproxy
+subprocesses zrok: 2408       00:01 sh /data/local/tmp/fx6a/start_zrok.sh
+subprocesses zrok: 2409       00:01 zrok share reserved tok123abc --headless
+subprocesses tailscaled: 2412       00:01 sh -c ALL_PROXY=socks5://127.0.0.1:8119 /data/local/tmp/fx6a/.tailscale/tailscaled --tun userspace-networking --statedir /data/local/tmp/fx6a/.tailscale --socket 127.0.0.1:8532
+subprocesses tailscaled: 2413       00:01 tailscaled --tun userspace-networking --statedir /data/local/tmp/fx6a/.tailscale --socket 127.0.0.1:8532
+subprocesses tailscaled: 2420       00:01 fake --tail /data/local/tmp/cloudflared.log tailscaled wgproxy
+subprocesses wgproxy: 2416       00:01 sh -c while :; do /data/local/tmp/fx6a/wgproxy -config /data/local/tmp/fx6a/wg.conf -socks 127.0.0.1:1080 -status /data/local/tmp/fx6a/status.json; [ $? -eq 3 ] || break; done
+subprocesses wgproxy: 2417       00:01 wgproxy -config /data/local/tmp/fx6a/wg.conf -socks 127.0.0.1:1080 -status /data/local/tmp/fx6a/status.json
+subprocesses wgproxy: 2420       00:01 fake --tail /data/local/tmp/cloudflared.log tailscaled wgproxy
+=== s2 snapshot
+  PID     ELAPSED ARGS
+    1       01:15 init second_stage
+    2       01:15 [kthreadd]
+ 2500       00:00 fake --tail /data/local/tmp/cloudflared.log tailscaled wgproxy
+ 2505       00:00 fake2 zrok share preview cloudflared tunnel
+ 2508       00:00 zparent
+ 2509       00:00 [tailscaled]
+ 2510       00:00 [cloudflared]
+ 2511       00:00 [wgproxy]
+ 2512       00:00 sh /data/local/tmp/fx6a/capture.sh /data/local/tmp/fx6a/out_s2
+ 2515       00:00 ps -A -o PID,ETIME,ARGS
+=== s2 old
+cloudflared:shell         2510  2508       0      0 0                   0 Z [cloudflared]
+zrok:fake2 zrok share preview cloudflared tunnel
+tailscaled-pids:2509
+wgproxy-pids:2511
+uptime cloudflared tunnel:00:00
+uptime zrok share:00:00
+uptime tailscaled:00:00
+uptime wgproxy:00:00
+subprocesses cloudflared: 2500       00:00 fake --tail /data/local/tmp/cloudflared.log tailscaled wgproxy
+subprocesses cloudflared: 2505       00:00 fake2 zrok share preview cloudflared tunnel
+subprocesses cloudflared: 2510       00:00 [cloudflared]
+subprocesses zrok: 2505       00:00 fake2 zrok share preview cloudflared tunnel
+subprocesses tailscaled: 2500       00:00 fake --tail /data/local/tmp/cloudflared.log tailscaled wgproxy
+subprocesses tailscaled: 2509       00:00 [tailscaled]
+subprocesses wgproxy: 2500       00:00 fake --tail /data/local/tmp/cloudflared.log tailscaled wgproxy
+subprocesses wgproxy: 2511       00:00 [wgproxy]
+=== s4 snapshot
+  PID     ELAPSED ARGS
+    1       02:26 init second_stage
+    2       02:26 [kthreadd]
+ 2696       01:10 tailscaled --tun userspace-networking --socket 127.0.0.1:8532
+ 2699       01:10 zrok share reserved tokA --headless
+ 2702       01:09 sh -c export http_proxy=http://127.0.0.1:8119 && export https_proxy=http://127.0.0.1:8119 && /data/local/tmp/fx6a/cloudflared tunnel --no-autoupdate run --token abc
+ 2703       01:09 cloudflared tunnel --no-autoupdate run --token abc
+ 4178       00:01 tailscaled --tun userspace-networking --socket 127.0.0.1:8533
+ 4181       00:00 zrok share reserved tokB --headless
+ 4184       00:00 zparent
+ 4185       00:00 [tailscaled]
+ 4188       00:00 tailscaled-old --tun userspace-networking
+ 4189       00:00 sh /data/local/tmp/fx6a/capture.sh /data/local/tmp/fx6a/out_s4
+ 4192       00:00 ps -A -o PID,ETIME,ARGS
+=== s4 old
+cloudflared:shell         2703  2702 10848484  2708 __do_sys_rt_sigsuspend 0 S cloudflared
+zrok:zrok share reserved tokA --headless
+tailscaled-pids:2696 4178
+uptime cloudflared tunnel:01:09
+uptime zrok share:01:10
+uptime tailscaled:01:10
+subprocesses cloudflared: 2702       01:09 sh -c export http_proxy=http://127.0.0.1:8119 && export https_proxy=http://127.0.0.1:8119 && /data/local/tmp/fx6a/cloudflared tunnel --no-autoupdate run --token abc
+subprocesses cloudflared: 2703       01:09 cloudflared tunnel --no-autoupdate run --token abc
+subprocesses zrok: 2699       01:10 zrok share reserved tokA --headless
+subprocesses zrok: 4181       00:00 zrok share reserved tokB --headless
+subprocesses tailscaled: 2696       01:10 tailscaled --tun userspace-networking --socket 127.0.0.1:8532
+subprocesses tailscaled: 4178       00:01 tailscaled --tun userspace-networking --socket 127.0.0.1:8533
+subprocesses tailscaled: 4185       00:00 [tailscaled]
+subprocesses tailscaled: 4188       00:00 tailscaled-old --tun userspace-networking
