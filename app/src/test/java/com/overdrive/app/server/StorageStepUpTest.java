@@ -61,7 +61,7 @@ public class StorageStepUpTest {
         java.lang.reflect.Method rule = Class.forName("com.overdrive.app.safekeep.SafeKeepApi")
                 .getDeclaredMethod("sendsUploadsElsewhere", String.class, String.class);
         rule.setAccessible(true);
-        for (String op : new String[] {"dest/add", "dest/update", "link/start"}) {
+        for (String op : new String[] {"dest/add", "dest/update", "dest/reconfigure", "link/start"}) {
             assertEquals(op, true, rule.invoke(null, op, "{}"));
         }
         assertEquals(true, rule.invoke(null, "enable", "{\"enabled\":true}"));

@@ -123,6 +123,17 @@ If Save & test fails, the detailed SMB error identifies the failed connection or
 when available, the SMB status or exception type. A Windows share name is the published network
 name (for example, `BYD`), not its local drive path (for example, `G:\BYD`).
 
+For SMB, SFTP, WebDAV and S3-compatible storage, open the storage entry's **Edit → Edit server connection**
+to change its address, account or folder. Save any other edits first, then re-enter the credentials.
+The new connection is tested before replacing the old one, even if uploads are disabled. An SSH host
+key or TLS certificate pin is kept only for the same server address and port or URL origin; confirm
+any newly presented fingerprint against your server. Pending uploads for enabled, routed storage keep
+their local pins and restart at the new destination, while completed upload history is discarded.
+Disabling storage still drops its pending queue. Old upload sessions are cleaned up on a best-effort
+basis. Backup rules, retention, encryption and custom names stay in place; the default name follows
+the new address. Files already uploaded are not deleted. For a password change on the same account and server, use the existing
+credentials fields in Edit instead.
+
 ### DVR frame rate
 
 In **Settings → Recording → Dashcam**, choose a fixed 15 or 30 FPS for the

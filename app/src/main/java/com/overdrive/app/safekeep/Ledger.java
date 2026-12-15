@@ -41,7 +41,16 @@ public final class Ledger {
     public static final String SKIP_EMPTY = "empty";
 
     private final Object lock = new Object();
+    private final String jdbcUrl;
     private Connection conn;
+
+    public Ledger() {
+        this(JDBC_URL);
+    }
+
+    Ledger(String jdbcUrl) {
+        this.jdbcUrl = jdbcUrl;
+    }
 
     public static final class Item {
         public long id;
@@ -93,7 +102,7 @@ public final class Ledger {
             if (conn != null) return true;
             try {
                 Class.forName("org.h2.Driver");
-                conn = DriverManager.getConnection(JDBC_URL, "sa", "");
+                conn = DriverManager.getConnection(jdbcUrl, "sa", "");
                 try (Statement st = conn.createStatement()) {
                     st.execute("SET CACHE_SIZE 1024");
                     st.execute("CREATE TABLE IF NOT EXISTS sync_item ("
@@ -460,6 +469,70 @@ public final class Ledger {
             }
         }
         return out;
+    }
+
+    List<Item> connectionSessions(String destId) {
+        return query("SELECT * FROM sync_item WHERE dest_id=? AND session_json IS NOT NULL",
+                Integer.MAX_VALUE, destId);
+    }
+
+    /** Move the queue in place so its row ids, local pins and generation ordering survive. */
+    boolean replaceConnection(String oldId, String newId, String oldPrefix, String newPrefix,
+                              java.util.function.BooleanSupplier saveConfig) throws Exception {
+        synchronized (lock) {
+            if (conn == null) throw new IllegalStateException("save_failed");
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "DELETE FROM sync_item WHERE dest_id=? AND state IN ('DONE','PRUNED')")) {
+                    ps.setString(1, oldId);
+                    ps.executeUpdate();
+                }
+                try (PreparedStatement select = conn.prepareStatement(
+                        "SELECT id, remote_path FROM sync_item WHERE dest_id=?");
+                     PreparedStatement update = conn.prepareStatement(
+                        "UPDATE sync_item SET dest_id=?, remote_path=?,"
+                                + " state=CASE WHEN state IN ('ACTIVE','PENDING') THEN 'PENDING' ELSE state END,"
+                                + " session_json=NULL, bytes_confirmed=0, crypt_json=NULL, remote_ref=NULL,"
+                                + " md5=NULL, sha256=NULL, attempts=0, total_attempts=0, attempt_class=NULL,"
+                                + " next_attempt_at=0 WHERE id=?")) {
+                    select.setString(1, oldId);
+                    try (ResultSet rows = select.executeQuery()) {
+                        while (rows.next()) {
+                            update.setString(1, newId);
+                            update.setString(2, connectionPath(rows.getString(2), oldPrefix, newPrefix));
+                            update.setLong(3, rows.getLong(1));
+                            update.executeUpdate();
+                        }
+                    }
+                }
+                for (String table : new String[]{"remote_folder", "dest_state"}) {
+                    try (PreparedStatement ps = conn.prepareStatement("DELETE FROM " + table + " WHERE dest_id=?")) {
+                        ps.setString(1, oldId);
+                        ps.executeUpdate();
+                    }
+                }
+                if (!saveConfig.getAsBoolean()) {
+                    conn.rollback();
+                    return false;
+                }
+                conn.commit();
+                return true;
+            } catch (Exception e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        }
+    }
+
+    static String connectionPath(String path, String oldPrefix, String newPrefix) {
+        if (path == null) return null;
+        String before = oldPrefix.replaceAll("^/+|/+$", "");
+        String after = newPrefix.replaceAll("^/+|/+$", "");
+        if (!before.isEmpty() && path.startsWith(before + "/")) path = path.substring(before.length() + 1);
+        return after.isEmpty() ? path : after + "/" + path;
     }
 
     /** Drops rows of a removed destination (never touches remote data). */

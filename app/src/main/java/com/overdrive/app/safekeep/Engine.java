@@ -512,17 +512,32 @@ final class Engine {
         if (it == null || it.sessionJson == null || it.sessionJson.isEmpty()) return;
         final Destination drv = dests.get(it.destId);
         if (drv == null) return;
-        runAux(() -> {
-            try {
-                UploadJob job = new UploadJob(it.id, it.remotePath, it.logicalKey, it.sizeBytes,
-                        null, new JSONObject(it.sessionJson), offset -> {
-                            throw new java.io.IOException("no source");
-                        }, NOOP_HOOKS, null);
-                drv.abandon(job);
-                drv.release(job);
-            } catch (Throwable ignored) {
-            }
-        });
+        runAux(() -> abandonSession(drv, it));
+    }
+
+    static void abandonSession(Destination drv, Ledger.Item it) {
+        try {
+            UploadJob job = new UploadJob(it.id, it.remotePath, it.logicalKey, it.sizeBytes,
+                    null, new JSONObject(it.sessionJson), offset -> {
+                        throw new java.io.IOException("no source");
+                    }, NOOP_HOOKS, null);
+            drv.abandon(job);
+            drv.release(job);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** On the control thread: no new transfers can dispatch while the old ones drain. */
+    void drainConnection(String id) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        for (Transfer t : running.values()) if (id.equals(t.item.destId)) t.cancel();
+        while (true) {
+            boolean busy = false;
+            for (Transfer t : running.values()) if (id.equals(t.item.destId)) busy = true;
+            if (!busy) return;
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("timeout");
+            Thread.sleep(50);
+        }
     }
 
     private static final UploadJob.Hooks NOOP_HOOKS = new UploadJob.Hooks() {
