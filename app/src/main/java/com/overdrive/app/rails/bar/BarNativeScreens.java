@@ -11,7 +11,8 @@ import com.overdrive.rails.bar.BarContract;
  * <ul>
  *   <li>shown: where BYD's bar shows inside our band (parked, or covered in cover mode), over the camera view's bottom
  *   row, our bar stays drawn over it exactly as ever, covering no more of the view than BYD's bar does
- *   (lv2-reverseshown; before, it slid away over a plain black cover). In R it takes no taps.</li>
+ *   (lv2-reverseshown; before, it slid away over a plain black cover). In R it takes no taps. A band taller than
+ *   BYD's bar (our medium and large sizes) is fitted to BYD's bar's own height meanwhile ({@link #overBand}).</li>
  *   <li>away: where nothing of BYD's shows in the band (the view hides the navigation bar itself, full screen with its
  *   picture reaching the bottom; or our policy hides BYD's bar) our bar slides away and its band window, left empty,
  *   takes no touches, so nothing of ours lies over the view.</li>
@@ -235,6 +236,28 @@ final class BarNativeScreens {
      */
     static int shownBand(int windowBand, int bydBand, int appBand) {
         return Math.max(windowBand > 0 ? windowBand : appBand, Math.max(0, bydBand));
+    }
+
+    /**
+     * lv2-reversefit: how much taller than BYD's bar the shown band may stay before it is fitted to it: a size that
+     * already fits (the bar's small size over a 90 px BYD bar is 92 px) is left as it is, with no resize.
+     */
+    static final int FIT_SLACK_PX = 4;
+
+    /**
+     * lv2-reversefit: the band our bar has over BYD's screen. Shown ({@link #MODE_SHOWN}), where the launcher draws a
+     * compact bar ({@code compact}, BarSpec.compactBand) and BYD's navigation bar's height is known ({@code bydBarPx}),
+     * it is that height: the camera view's window gets the whole panel, and its picture is laid out for BYD's bar at
+     * the panel's bottom edge, whatever the inset, so a band taller than BYD's bar (our medium and large sizes, BYD's
+     * bar parked under them) covers the picture's bottom rows. The launcher fits its bar into the shorter band as over
+     * a phone projection app (BarFit). BYD's bar parked above that height stays where it is (its writes wait), only
+     * its translucent top showing. The cover ({@link #MODE_COVER}, while the launcher can't draw ours) and every other
+     * case keep {@link #shownBand}, which covers BYD's bar whole.
+     */
+    static int overBand(int mode, int windowBand, int bydBand, int appBand, int bydBarPx, boolean compact) {
+        int band = shownBand(windowBand, bydBand, appBand);
+        if (mode == MODE_SHOWN && compact && bydBarPx > 0 && band - bydBarPx > FIT_SLACK_PX) return bydBarPx;
+        return band;
     }
 
     /**

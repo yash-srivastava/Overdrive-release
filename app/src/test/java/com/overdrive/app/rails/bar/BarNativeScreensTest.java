@@ -492,6 +492,30 @@ public class BarNativeScreensTest {
     }
 
     @Test
+    public void shownOverBydsScreenOurBandFitsBydsBar() {
+        int shown = BarNativeScreens.MODE_SHOWN;
+        // The owner's car (DiLink 3): BYD's bar 90 px, the camera picture laid out for it at the panel's bottom edge.
+        // Clear at medium (104) and large (118): ours fits BYD's bar, covering none of the picture.
+        assertEquals(90, BarNativeScreens.overBand(shown, 104, 104, 104, 90, true));
+        assertEquals(90, BarNativeScreens.overBand(shown, 118, 118, 118, 90, true));
+        // Glass at large (132), and coming back from the edge strip within the hold: the same.
+        assertEquals(90, BarNativeScreens.overBand(shown, 132, 132, 132, 90, true));
+        assertEquals(90, BarNativeScreens.overBand(shown, 0, 104, 104, 90, true));
+        // Small (92) already fits within the slack: left as it is, no resize.
+        assertEquals(92, BarNativeScreens.overBand(shown, 92, 92, 92, 90, true));
+        // CarPlay's compact band when R came: already BYD's bar's.
+        assertEquals(90, BarNativeScreens.overBand(shown, 90, 90, 104, 90, true));
+        // The cover (the launcher can't draw ours) still covers BYD's bar whole.
+        assertEquals(104, BarNativeScreens.overBand(BarNativeScreens.MODE_COVER, 104, 104, 104, 90, true));
+        assertEquals(104, BarNativeScreens.overBand(BarNativeScreens.MODE_COVER, 90, 104, 104, 90, true));
+        // A launcher without the compact bar, or BYD's bar of no known height: the shown band as before.
+        assertEquals(104, BarNativeScreens.overBand(shown, 104, 104, 104, 90, false));
+        assertEquals(104, BarNativeScreens.overBand(shown, 104, 104, 104, 0, true));
+        // BYD's bar as tall as ours or taller: nothing to fit.
+        assertEquals(120, BarNativeScreens.overBand(shown, 104, 120, 104, 120, true));
+    }
+
+    @Test
     public void theLineAtTheHoldsEndSaysWhatOurBarDid() {
         int shown = 1 << BarNativeScreens.MODE_SHOWN;
         int away = 1 << BarNativeScreens.MODE_AWAY;

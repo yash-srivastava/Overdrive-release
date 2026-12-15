@@ -1269,9 +1269,16 @@ public final class BarHost {
         // band it has (the app in front's, from the edge strip), and at least the one BYD's bar is laid out for
         boolean over = !edge && !covering && byd != null && (nativeMode == BarNativeScreens.MODE_SHOWN
                 || nativeMode == BarNativeScreens.MODE_COVER);
+        // lv2-reversefit: and shown, BYD's bar's own height, so ours covers none of the camera picture
+        int before = windowBand;
         windowBand = edge ? 0 : covering ? byd.bandInForce
-                : over ? BarNativeScreens.shownBand(windowBand, byd.bandInForce, bandFor(apps.foreground))
+                : over ? BarNativeScreens.overBand(nativeMode, windowBand, byd.bandInForce, bandFor(apps.foreground),
+                        bydNavPx(), spec.compactBand)
                 : bandFor(apps.foreground);
+        if (over && windowBand != before && windowBand == bydNavPx() && nativeMode == BarNativeScreens.MODE_SHOWN) {
+            log.info("Bar: over BYD's screen our band is BYD's bar's own " + windowBand + " px (was " + before
+                    + "), so ours covers none of the picture");
+        }
         Rect frame = edge ? edgeFrame() : barFrame(windowBand);
         Point origin = windowOrigin();
         int parentLeft = origin.x;
@@ -1311,9 +1318,13 @@ public final class BarHost {
      * bar of a known height; the spec's band everywhere else.
      */
     private int bandFor(@Nullable String pkg) {
+        return spec.compactBand ? ProjectionApps.bandFor(pkg, spec.bandPx, bydNavPx()) : spec.bandPx;
+    }
+
+    /** BYD's navigation bar's own height as measured, in px; 0 when it isn't a navigation bar of a known height. */
+    private int bydNavPx() {
         BydBar b = byd;
-        int bydBar = b != null && b.kind == BarContract.BYD_NAVIGATION_BAR ? b.heightPx : 0;
-        return spec.compactBand ? ProjectionApps.bandFor(pkg, spec.bandPx, bydBar) : spec.bandPx;
+        return b != null && b.kind == BarContract.BYD_NAVIGATION_BAR ? b.heightPx : 0;
     }
 
     /** Re-reads the margins setting; returns whether it changed. Cheap (one settings call). */
@@ -1667,6 +1678,7 @@ public final class BarHost {
         int mode = bandWindow() ? BarNativeScreens.mode(nativeHold.held(), cover.bydShows(now), draws)
                 : BarNativeScreens.MODE_NONE;
         if (mode == nativeMode) return mode;
+        int was = nativeMode;
         nativeMode = mode;
         if (mode != BarNativeScreens.MODE_NONE) {
             nativeModesSeen |= 1 << mode;
@@ -1676,6 +1688,13 @@ public final class BarHost {
             }
         }
         publishAndSend(); // (the launcher brings ours back over BYD's bar at once, no slide: BarState.nativeMode)
+        // lv2-reversefit: into shown the band window takes BYD's bar's height (BarNativeScreens.overBand), and the cover
+        // that follows shown covers BYD's bar whole again: our own window only, nothing written to display 0. Out of the
+        // hold afterHold lays it out for the app in front; away, the empty window keeps its frame (no move mid-slide).
+        if (windowBand > 0 && phase == BarContract.PHASE_UP && (mode == BarNativeScreens.MODE_SHOWN
+                || (was == BarNativeScreens.MODE_SHOWN && mode == BarNativeScreens.MODE_COVER))) {
+            layoutBar();
+        }
         return mode;
     }
 
