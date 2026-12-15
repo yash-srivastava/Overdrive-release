@@ -13348,6 +13348,15 @@ public class SurveillanceEngineGpu {
         return active;
     }
 
+    /** Called by the camera daemon's existing maintenance task on diagnostic builds. */
+    public void logFoveatedPartialOnMaintenance() {
+        if (!FOVEATED_COUNTS || !active) return;
+        FoveatedExposure exposure = foveatedExposure;
+        if (exposure == null) return;
+        String summary = exposure.partial(System.nanoTime());
+        if (summary != null) android.util.Log.i("FoveatedCountsPartial", summary);
+    }
+
     /**
      * @return true when surveillance is in CONTINUOUS (always-record) ACC-OFF
      * mode, where motion detection / YOLO / mosaic readback are NOT used —

@@ -2607,6 +2607,16 @@ public class CameraDaemon {
             } catch (Throwable t) {
                 log("Proximity automation maintenance failed: " + t.getClass().getSimpleName());
             }
+            if (com.overdrive.app.BuildConfig.FOVEATED_COUNTS) {
+                try {
+                    com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline = gpuPipeline;
+                    com.overdrive.app.surveillance.SurveillanceEngineGpu sentry =
+                            pipeline == null ? null : pipeline.getSentry();
+                    if (sentry != null) sentry.logFoveatedPartialOnMaintenance();
+                } catch (RuntimeException | LinkageError ignored) {
+                    // Local diagnostics must not interrupt maintenance.
+                }
+            }
         }, 5, 5, java.util.concurrent.TimeUnit.SECONDS);
         // Piggy-back recording-cache prune onto the same scheduler. The
         // RecordingsApiHandler.RECORDING_CACHE is invalidated synchronously

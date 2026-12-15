@@ -1,5 +1,6 @@
 package com.overdrive.app.surveillance;
 
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 
 /** Scalar counters for one smart-surveillance arm. No frame or slot data is retained. */
@@ -35,7 +36,36 @@ final class FoveatedExposure {
         "trackerSnapshotSeedAge", "trackerSnapshotTooOld",
     };
     private final AtomicLongArray counts = new AtomicLongArray(NAMES.length);
+    private static final long PARTIAL_INTERVAL_NS = 30_000_000_000L;
+    private static final AtomicLong NEXT_ARM_TOKEN = new AtomicLong();
+
+    private final long armToken = NEXT_ARM_TOKEN.incrementAndGet();
+    private final long startedNs;
+    private long lastPartialElapsedNs;
     private volatile boolean closed;
+
+    FoveatedExposure() {
+        this(System.nanoTime());
+    }
+
+    FoveatedExposure(long startedNs) {
+        this.startedNs = startedNs;
+    }
+
+    /** Cumulative observation while armed; increments and final close remain independent. */
+    synchronized String partial(long nowNs) {
+        long elapsedNs = nowNs - startedNs;
+        if (closed || elapsedNs < 0 || elapsedNs - lastPartialElapsedNs < PARTIAL_INTERVAL_NS) return null;
+        StringBuilder summary = new StringBuilder(280);
+        summary.append("arm=").append(armToken).append(" elapsedMs=").append(elapsedNs / 1_000_000L);
+        for (int i = 0; i < NAMES.length; i++) {
+            summary.append(' ').append(NAMES[i]).append('=').append(counts.get(i));
+        }
+        // Close retires the cells. Discard a sample that raced the retirement.
+        if (closed) return null;
+        lastPartialElapsedNs = elapsedNs;
+        return summary.toString();
+    }
 
     void increment(int bucket) {
         if (closed) return;

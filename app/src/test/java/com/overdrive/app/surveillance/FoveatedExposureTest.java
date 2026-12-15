@@ -123,6 +123,49 @@ public class FoveatedExposureTest {
         }
     }
 
+    @Test
+    public void checkpointsPreserveTotalsAndFinalFormat() {
+        long start = 7L;
+        FoveatedExposure exposure = new FoveatedExposure(start);
+        exposure.increment(FoveatedExposure.ELIGIBLE);
+        assertNull(exposure.partial(start - 1));
+        assertNull(exposure.partial(start + 29_999_999_999L));
+        String first = exposure.partial(start + 30_000_000_000L);
+        assertNotNull(first);
+        String[] parts = first.split(" ", 3);
+        assertTrue(parts[0].matches("arm=[1-9][0-9]*"));
+        assertEquals("elapsedMs=30000", parts[1]);
+        assertEquals(1L, (long) parse(parts[2]).get("eligible"));
+        assertNull(exposure.partial(start + 59_999_999_999L));
+        exposure.increment(FoveatedExposure.POLL_HIT);
+        String second = exposure.partial(start + 60_000_000_000L);
+        String[] next = second.split(" ", 3);
+        assertEquals(parts[0], next[0]);
+        assertEquals("elapsedMs=60000", next[1]);
+        assertEquals(1L, (long) parse(next[2]).get("eligible"));
+        assertEquals(1L, (long) parse(next[2]).get("pollHit"));
+        assertEquals(next[2], exposure.close());
+        assertNull(exposure.partial(start + 90_000_000_000L));
+        assertNull(exposure.close());
+    }
+
+    @Test
+    public void lateMaintenanceNeverCatchesUpOrReusesThePreviousArm() {
+        FoveatedExposure previous = new FoveatedExposure(0L);
+        FoveatedExposure current = new FoveatedExposure(0L);
+        previous.increment(FoveatedExposure.POLL_HIT);
+        String old = previous.partial(93_000_000_000L);
+        assertNotNull(old);
+        assertNull(previous.partial(93_000_000_001L));
+        assertNull(previous.partial(123_000_000_000L - 1));
+        assertNotNull(previous.partial(123_000_000_000L));
+        String fresh = current.partial(93_000_000_000L);
+        assertNotNull(fresh);
+        assertTrue(!old.split(" ", 2)[0].equals(fresh.split(" ", 2)[0]));
+        assertEquals(0L, (long) parse(fresh.split(" ", 3)[2]).get("pollHit"));
+        assertEquals(1L, (long) parse(previous.close()).get("pollHit"));
+    }
+
     private static Void incrementMany(FoveatedExposure exposure, CountDownLatch start)
             throws InterruptedException {
         assertTrue(start.await(5, TimeUnit.SECONDS));
