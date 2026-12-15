@@ -10,21 +10,40 @@ import java.io.File;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.function.Supplier;
 
 /**
  * Lowers the car's media volume group for a turn on head units whose focus matrix does not duck
  * media (DiLink 5) and restores it afterwards; the shell daemon holds
- * android.car.permission.CAR_CONTROL_AUDIO_VOLUME. A marker lets the next daemon restore a
- * lowering a dead daemon left behind. Every entry point is called under MediaDuckControl's lock
- * except {@link #hasMarker()}.
+ * android.car.permission.CAR_CONTROL_AUDIO_VOLUME. A marker (saved level, lowered level and the
+ * boot id) lets the next daemon restore a lowering a dead daemon left behind, and never applies to
+ * another boot. Every entry point is called under MediaDuckControl's lock except
+ * {@link #hasMarker()}.
  */
 final class CarMediaVolume {
 
+    /** The car calls, behind an interface so tests can fake the car service. */
+    interface Car {
+        /** The volume group for an AudioAttributes usage; -1 when the car has none. */
+        int group(int usage) throws Exception;
+        int volume(int group) throws Exception;
+        int minVolume(int group) throws Exception;
+        /** Older car services cannot say: false. */
+        boolean muted(int group);
+        void setVolume(int group, int index) throws Exception;
+    }
+
     private static final DaemonLogger logger = DaemonLogger.getInstance("CarMediaVolume");
-    private static final String MARKER = ScratchRoot.path("overdrive_media_volume.state");
+    private static final String BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id";
+    private static final String BOOT_ID = "[0-9a-fA-F-]{16,64}";
     private static final int ZONE = 0;
-    private static Object audio;
-    private static Method groupForUsage, groupVolume, groupMinVolume, setGroupVolume;
+
+    // Test hooks: the car supplier, the marker file and the boot id; replaced, never edited.
+    static Supplier<Car> resolver = CarMediaVolume::resolveCar;
+    static File marker = new File(ScratchRoot.path("overdrive_media_volume.state"));
+    static Supplier<String> bootId = CarMediaVolume::readBootId;
+    /** The resolved car service; dropped when a call fails so the next one resolves afresh. */
+    static Car car;
 
     private CarMediaVolume() {}
 
@@ -38,44 +57,91 @@ final class CarMediaVolume {
         return now == lowered ? saved : -1;
     }
 
-    /** {saved, lowered} from the marker text, or null unless it is two non-negative integers with lowered < saved. */
-    static int[] parseMarker(String text) {
-        if (text == null) return null;
+    /**
+     * {saved, lowered} from the marker text, or null unless it is exactly three fields: two
+     * 1-4 digit numbers with lowered < saved, then this boot's id.
+     */
+    static int[] parseMarker(String text, String bootId) {
+        if (text == null || bootId == null) return null;
         String t = text.trim();
-        if (!t.matches("[0-9]{1,4} [0-9]{1,4}")) return null;
-        int saved = Integer.parseInt(t.substring(0, t.indexOf(' ')));
-        int lowered = Integer.parseInt(t.substring(t.indexOf(' ') + 1));
+        if (!t.matches("[0-9]{1,4} [0-9]{1,4} \\S+")) return null;
+        String[] fields = t.split(" ");
+        if (!fields[2].equals(bootId)) return null;
+        int saved = Integer.parseInt(fields[0]);
+        int lowered = Integer.parseInt(fields[1]);
         return lowered < saved ? new int[] {saved, lowered} : null;
     }
 
-    static boolean hasMarker() {
-        try { return new File(MARKER).exists(); } catch (Throwable t) { return false; }
+    /** The kernel's boot id, trimmed, or null when it cannot be read or does not look like one. */
+    static String readBootId() {
+        try {
+            String id = new String(Files.readAllBytes(new File(BOOT_ID_PATH).toPath()),
+                    StandardCharsets.UTF_8).trim();
+            return id.matches(BOOT_ID) ? id : null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
-    /** True on DiLink 5 once the car service and the media group resolve; the selection is checked each call. */
+    static boolean hasMarker() {
+        try { return marker.exists(); } catch (Throwable t) { return false; }
+    }
+
+    /** True on DiLink 5 once the car service resolves and the assistant's own group is usable. */
     static boolean available() {
-        try { return DiLink5Platform.isSelected() && mediaGroup() >= 0; } catch (Throwable t) { return false; }
+        try { return DiLink5Platform.isSelected() && usable(); } catch (Throwable t) { return false; }
+    }
+
+    /**
+     * True when media and the assistant have separate groups, the assistant's one is not muted and
+     * can be heard: only then does lowering media leave the assistant audible.
+     */
+    static boolean usable() {
+        try {
+            int media = groupFor(AudioAttributes.USAGE_MEDIA);
+            int reply = groupFor(AudioAttributes.USAGE_ASSISTANT);
+            Car c = car;
+            if (c == null || reply < 0) return false;
+            return replyGroupUsable(media, reply, c.volume(reply), c.muted(reply));
+        } catch (Throwable t) {
+            car = null;
+            return false;
+        }
+    }
+
+    /** The assistant's reply must come out of a group of its own that is not muted and is audible. */
+    static boolean replyGroupUsable(int mediaGroup, int replyGroup, int replyVolume, boolean replyMuted) {
+        return mediaGroup >= 0 && replyGroup >= 0 && replyGroup != mediaGroup
+                && !replyMuted && replyVolume > 0;
     }
 
     static boolean lower() {
         try {
+            String boot = bootId.get();
+            if (boot == null) {
+                logger.warn("Media volume not lowered: no boot id");
+                return false;
+            }
             recover();
             if (hasMarker()) return false;
-            int group = mediaGroup();
+            int group = groupFor(AudioAttributes.USAGE_MEDIA);
             if (group < 0) return false;
-            int current = call(groupVolume, ZONE, group);
-            int lowered = loweredIndex(current, call(groupMinVolume, ZONE, group));
+            Car c = car;
+            if (c == null) return false;
+            int current = c.volume(group);
+            int lowered = loweredIndex(current, c.minVolume(group));
             if (lowered >= current) return false;
             try {
-                Files.write(new File(MARKER).toPath(), (current + " " + lowered).getBytes(StandardCharsets.UTF_8));
+                Files.write(marker.toPath(), (current + " " + lowered + " " + boot)
+                        .getBytes(StandardCharsets.UTF_8));
             } catch (Throwable t) {
                 logger.warn("Media volume marker not written: " + t.getMessage());
                 return false;
             }
             try {
-                call(setGroupVolume, ZONE, group, lowered, 0);
+                c.setVolume(group, lowered);
             } catch (Throwable t) {
-                audio = null;
+                car = null;
                 logger.warn("Media volume write failed: " + t.getMessage());
                 recover();
                 return false;
@@ -83,73 +149,155 @@ final class CarMediaVolume {
             logger.info("Media volume lowered: " + current + " -> " + lowered);
             return true;
         } catch (Throwable t) {
-            audio = null;
+            car = null;
             logger.warn("Media volume lower failed: " + t.getMessage());
             return false;
         }
     }
 
     static void recover() {
-        File marker = new File(MARKER);
+        File file = marker;
         try {
-            if (!marker.exists()) return;
-            int[] m = parseMarker(new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8));
-            if (m == null) { deleteMarker(); return; }
-            int group = mediaGroup();
+            if (!file.exists()) return;
+            String boot = bootId.get();
+            if (boot == null) return;
+            int[] m = parseMarker(new String(Files.readAllBytes(file.toPath()),
+                    StandardCharsets.UTF_8), boot);
+            if (m == null) {
+                deleteMarker();
+                logger.info("Media volume marker from another boot or unreadable; volume left alone");
+                return;
+            }
+            int group = groupFor(AudioAttributes.USAGE_MEDIA);
             if (group < 0) return;
-            int now = call(groupVolume, ZONE, group);
+            Car c = car;
+            if (c == null) return;
+            int now = c.volume(group);
             int target = restoreIndex(m[0], m[1], now);
             if (target < 0) {
                 deleteMarker();
                 logger.info("Media volume left at " + now + " (moved during the turn)");
                 return;
             }
-            call(setGroupVolume, ZONE, group, target, 0);
+            c.setVolume(group, target);
             deleteMarker();
             logger.info("Media volume restored: " + now + " -> " + target);
         } catch (Throwable t) {
-            audio = null;
+            car = null;
             logger.warn("Media volume recover failed: " + t.getMessage());
         }
     }
 
-    private static int call(Method m, Object... args) throws Exception {
-        Object r = m.invoke(audio, args);
-        return r instanceof Number ? ((Number) r).intValue() : 0;
+    static void deleteMarker() {
+        File file = marker;
+        if (file.exists() && !file.delete()) logger.warn("Media volume marker not deleted");
     }
 
-    private static int mediaGroup() {
-        if (audio == null && !resolveLocked()) return -1;
+    /** The group for {@code usage}, with one fresh-binder retry after a failed or missing answer. */
+    private static int groupFor(int usage) {
+        int group = groupOnce(usage);
+        if (group >= 0) return group;
+        car = null;
+        return groupOnce(usage);
+    }
+
+    private static int groupOnce(int usage) {
+        Car c = carOrResolve();
         try {
-            Object id = groupForUsage.invoke(audio, ZONE, AudioAttributes.USAGE_MEDIA);
-            return id instanceof Integer ? (Integer) id : -1;
-        } catch (Throwable t) { audio = null; return -1; }
+            return c == null ? -1 : c.group(usage);
+        } catch (Throwable t) {
+            car = null;
+            return -1;
+        }
     }
 
-    private static boolean resolveLocked() {
-        if (audio != null) return true;
+    private static Car carOrResolve() {
+        if (car == null) car = resolver.get();
+        return car;
+    }
+
+    private static Car resolveCar() {
         try {
             Object binder = staticCall("android.os.ServiceManager", "getService", String.class, "car_service");
-            Object car = binder == null ? null : staticCall("android.car.ICar$Stub", "asInterface", android.os.IBinder.class, binder);
-            Object ab = car == null ? null : Class.forName("android.car.ICar").getMethod("getCarService", String.class).invoke(car, "audio");
-            Object service = ab == null ? null : staticCall("android.car.media.ICarAudio$Stub", "asInterface", android.os.IBinder.class, ab);
-            if (service == null) return false;
-            Class<?> api = Class.forName("android.car.media.ICarAudio");
-            groupForUsage = api.getMethod("getVolumeGroupIdForUsage", int.class, int.class);
-            groupVolume = api.getMethod("getGroupVolume", int.class, int.class);
-            groupMinVolume = api.getMethod("getGroupMinVolume", int.class, int.class);
-            setGroupVolume = api.getMethod("setGroupVolume", int.class, int.class, int.class, int.class);
-            audio = service;
-            return true;
-        } catch (Throwable t) { return false; }
+            Object carService = binder == null ? null
+                    : staticCall("android.car.ICar$Stub", "asInterface", android.os.IBinder.class, binder);
+            Object audioBinder = carService == null ? null
+                    : Class.forName("android.car.ICar").getMethod("getCarService", String.class)
+                            .invoke(carService, "audio");
+            Object service = audioBinder == null ? null
+                    : staticCall("android.car.media.ICarAudio$Stub", "asInterface",
+                            android.os.IBinder.class, audioBinder);
+            return service == null ? null : new ReflectionCar(service);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static Object staticCall(String cls, String name, Class<?> param, Object arg) throws Exception {
         return Class.forName(cls).getMethod(name, param).invoke(null, arg);
     }
 
-    private static void deleteMarker() {
-        File marker = new File(MARKER);
-        if (marker.exists() && !marker.delete()) logger.warn("Media volume marker not deleted");
+    /** The car service reached through ICarAudio's binder, as the daemon did before the Car seam. */
+    private static final class ReflectionCar implements Car {
+        private final Object service;
+        private final Method groupForUsage;
+        private final Method groupVolume;
+        private final Method groupMinVolume;
+        private final Method setGroupVolume;
+        /** Null on car services that predate isVolumeGroupMuted ("not muted" then). */
+        private final Method isGroupMuted;
+
+        ReflectionCar(Object service) throws Exception {
+            Class<?> api = Class.forName("android.car.media.ICarAudio");
+            this.service = service;
+            groupForUsage = api.getMethod("getVolumeGroupIdForUsage", int.class, int.class);
+            groupVolume = api.getMethod("getGroupVolume", int.class, int.class);
+            groupMinVolume = api.getMethod("getGroupMinVolume", int.class, int.class);
+            setGroupVolume = api.getMethod("setGroupVolume", int.class, int.class, int.class, int.class);
+            isGroupMuted = mutedMethod(api);
+        }
+
+        private static Method mutedMethod(Class<?> api) {
+            try {
+                return api.getMethod("isVolumeGroupMuted", int.class, int.class);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
+        @Override
+        public int group(int usage) throws Exception {
+            Object id = groupForUsage.invoke(service, ZONE, usage);
+            return id instanceof Integer ? (Integer) id : -1;
+        }
+
+        @Override
+        public int volume(int group) throws Exception {
+            return number(groupVolume.invoke(service, ZONE, group));
+        }
+
+        @Override
+        public int minVolume(int group) throws Exception {
+            return number(groupMinVolume.invoke(service, ZONE, group));
+        }
+
+        @Override
+        public boolean muted(int group) {
+            if (isGroupMuted == null) return false;
+            try {
+                return Boolean.TRUE.equals(isGroupMuted.invoke(service, ZONE, group));
+            } catch (Throwable t) {
+                return false;
+            }
+        }
+
+        @Override
+        public void setVolume(int group, int index) throws Exception {
+            setGroupVolume.invoke(service, ZONE, group, index, 0);
+        }
+
+        private static int number(Object value) {
+            return value instanceof Number ? ((Number) value).intValue() : 0;
+        }
     }
 }

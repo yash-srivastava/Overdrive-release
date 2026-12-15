@@ -262,6 +262,8 @@ final class VoiceEngine implements PcmSink {
     private boolean volumeLowerTurn;
     /** The daemon was asked to lower the volume for this hold and is owed the restore. */
     private boolean volumeLowered;
+    /** This hold's id (elapsedRealtime), 0 before a lowering starts; sent on every duck and release. */
+    private long volumeHoldId;
     private long cabinDuckRenewedAt;
     /** Channel for OverDrive's own sound while the cabin duck holds media, else null (the configured one). */
     private String turnChannel;
@@ -1494,7 +1496,9 @@ final class VoiceEngine implements PcmSink {
         }
         if ((cabinDucked || volumeLowered) && now - cabinDuckRenewedAt >= CABIN_DUCK_RENEW_MS) {
             cabinDuckRenewedAt = now;
-            submitMedia(() -> MediaSessionClient.duck(CABIN_DUCK_LEASE_MS));
+            // Only the lowering names its hold; the cabin-duck request stays as it was.
+            final long hold = volumeLowered ? volumeHoldId : 0;
+            submitMedia(() -> MediaSessionClient.duck(CABIN_DUCK_LEASE_MS, hold));
         }
         if (phase == LOCAL && !localWindowClosed) {
             long heard = turnSamples - wakeEndTurnSample;
@@ -4674,8 +4678,19 @@ final class VoiceEngine implements PcmSink {
         }
         if (volumeLowerTurn && !volumeLowered) {
             volumeLowered = true;
-            cabinDuckRenewedAt = SystemClock.elapsedRealtime();
-            submitMedia(() -> MediaSessionClient.duck(CABIN_DUCK_LEASE_MS));
+            volumeHoldId = SystemClock.elapsedRealtime();
+            cabinDuckRenewedAt = volumeHoldId;
+            final long hold = volumeHoldId;
+            submitMedia(() -> {
+                MediaSessionClient.Duck reply = MediaSessionClient.duck(CABIN_DUCK_LEASE_MS, hold);
+                // The car did not lower: no reply there, so it goes back to the configured channel.
+                if (reply.supported != null && !reply.lowersVolume && !reply.ducked) {
+                    post(() -> {
+                        volumeLowerAvailable = false;
+                        if (volumeHoldId == hold) turnChannel = null;
+                    });
+                }
+            });
         }
         if (pause && !mediaPaused && !mediaPausePending) requestMediaPause();
     }
@@ -4695,10 +4710,15 @@ final class VoiceEngine implements PcmSink {
         });
     }
 
-    /** The car service may come up after the first probe: retry while a volume-lowering turn is still possible. */
+    /**
+     * The car service may come up late, and the driver can turn the assistant's group down at any
+     * time, so the probe keeps asking every retry while it matters.
+     */
     private boolean volumeLowerProbeWanted() {
-        return !volumeLowerAvailable && !config.pauseMediaWhileListening
-                && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
+        if (config.pauseMediaWhileListening) return false;
+        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return false;
+        if (Boolean.TRUE.equals(cabinDuckAvailable)) return false;
+        return !volumeLowerAvailable || (phase == ARMED && mediaActive);
     }
 
     /** Asks the daemon while needed whether the head unit has the assistant duck; no answer retries later. */
@@ -4731,7 +4751,9 @@ final class VoiceEngine implements PcmSink {
                     c.pauseMediaWhileListening, c.resumeMediaAfterListening, turnMedia, echo);
             volumeLowerTurn = !ducked && MediaTurnPolicy.lowersVolume(volumeLowerAvailable,
                     cabinDuckTurn, turnMedia, c.pauseMediaWhileListening);
-            turnChannel = (cabinDuckTurn || volumeLowerTurn) ? duckedChannel() : null;
+            // The daemon checked the assistant's own group, so no legacy stream check here.
+            turnChannel = volumeLowerTurn ? MediaTurnPolicy.duckedChannel(c.audioChannel, true, true)
+                    : cabinDuckTurn ? duckedChannel() : null;
         }
         turnHoldWhy = MediaTurnPolicy.holdReason(turnMedia, c.pauseMediaWhileListening, cabinDuckTurn, echo);
     }
@@ -4868,7 +4890,9 @@ final class VoiceEngine implements PcmSink {
         }
         if (volumeLowered) {
             volumeLowered = false;
-            submitMedia(MediaSessionClient::releaseDuck);
+            final long hold = volumeHoldId;
+            volumeHoldId = 0;
+            submitMedia(() -> MediaSessionClient.releaseDuck(hold));
         }
         cabinDuckTurn = false;
         volumeLowerTurn = false;

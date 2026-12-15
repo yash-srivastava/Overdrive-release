@@ -40,6 +40,11 @@ public final class MediaDuckControl {
     static final long LEASE_MIN_MS = 2_000;
     static final long LEASE_MAX_MS = 60_000;
 
+    /** A restore that keeps failing is retried this fast at first, then at the slower pace. */
+    static final long RESTORE_RETRY_FAST_MS = 2_000;
+    static final long RESTORE_RETRY_SLOW_MS = 30_000;
+    private static final int RESTORE_RETRY_FAST_TRIES = 30;
+
     private static final String MARKER = com.overdrive.app.util.ScratchRoot.path("overdrive_media_duck.state");
 
     private static final Object lock = new Object();
@@ -56,8 +61,42 @@ public final class MediaDuckControl {
     private static long leaseUntil;
     private static ScheduledExecutorService timer;
     private static ScheduledFuture<?> expiry;
+    private static ScheduledFuture<?> restoreRetry;
+    /** The volume-lowering holds the engine began, so a late renewal cannot lower again. */
+    private static final Holds holds = new Holds();
 
     private MediaDuckControl() {
+    }
+
+    /** The volume-lowering holds the engine began: a renewal that reaches the daemon after the
+     * release must not lower again. Ids only grow within a boot; 0 (no id) is always accepted. */
+    static final class Holds {
+        private long current;
+        private long ended;
+
+        /** False for a hold that already ended; otherwise it becomes the current one. */
+        boolean begin(long hold) {
+            if (hold == 0) return true;
+            if (hold < current || hold <= ended) return false;
+            current = hold;
+            return true;
+        }
+
+        /** Marks hold as ended; false when a newer hold is current, whose lowering must stay. */
+        boolean end(long hold) {
+            if (hold == 0) {
+                ended = current;
+                return true;
+            }
+            if (hold < current) return false;
+            ended = hold;
+            return true;
+        }
+
+        /** Ends whatever hold is current. */
+        void endCurrent() {
+            ended = current;
+        }
     }
 
     // ---- Pure decisions ----
@@ -72,32 +111,25 @@ public final class MediaDuckControl {
         return stream == STREAM_VOICE_OEM;
     }
 
+    /** How long to wait before the next restore try: 2 s for the first 30, then 30 s, without limit. */
+    static long restoreRetryDelayMs(int tries) {
+        return tries <= RESTORE_RETRY_FAST_TRIES ? RESTORE_RETRY_FAST_MS : RESTORE_RETRY_SLOW_MS;
+    }
+
     /** Daemon start: a duck the previous daemon left in force is released; nothing to do without a marker. */
     public static void releaseStaleDuck() {
         boolean byd = new File(MARKER).exists();
         if (!byd && !CarMediaVolume.hasMarker()) return;
-        Thread t = new Thread(() -> {
-            if (byd) {
+        synchronized (lock) {
+            timerLocked().execute(() -> {
                 synchronized (lock) {
-                    resolveLocked();
+                    if (byd) resolveLocked();
+                    if (owned && loweredVolume) return;
+                    CarMediaVolume.recover();
+                    if (CarMediaVolume.hasMarker()) scheduleRestoreRetryLocked(1);
                 }
-            }
-            for (int tries = 0; tries < 30 && CarMediaVolume.hasMarker(); tries++) {
-                boolean ownedHere;
-                synchronized (lock) {
-                    ownedHere = owned && loweredVolume;
-                    if (!ownedHere) CarMediaVolume.recover();
-                }
-                if (ownedHere || !CarMediaVolume.hasMarker()) return;
-                try {
-                    Thread.sleep(2000);
-                } catch (InterruptedException e) {
-                    return;
-                }
-            }
-        }, "MediaDuckRecover");
-        t.setDaemon(true);
-        t.start();
+            });
+        }
     }
 
     // ---- Route ----
@@ -106,17 +138,17 @@ public final class MediaDuckControl {
     static JSONObject handle(JSONObject req) {
         try {
             String action = req == null ? "" : req.optString("action", "");
+            long hold = req == null ? 0 : req.optLong("hold", 0);
             synchronized (lock) {
                 resolveLocked();
                 switch (action) {
                     case ACTION_STATE:
                         return reply(ACTION_STATE);
                     case ACTION_DUCK:
-                        duckLocked(clampLease(req.optLong("leaseMs", 0)));
+                        duckLocked(clampLease(req.optLong("leaseMs", 0)), hold);
                         return reply(ACTION_DUCK);
                     case ACTION_RELEASE:
-                        releaseLocked("turn end");
-                        return reply(ACTION_RELEASE);
+                        return releaseRequestLocked(hold);
                     default:
                         return new JSONObject().put("success", false).put("target", "media_duck")
                                 .put("error", "action must be state, duck or release");
@@ -141,6 +173,17 @@ public final class MediaDuckControl {
                 .put("supported", supportedLocked())
                 .put("ducked", owned)
                 .put("lowersVolume", !supportedLocked() && CarMediaVolume.available());
+    }
+
+    /** A release of a hold that already ended must not undo what a newer hold did. */
+    private static JSONObject releaseRequestLocked(long hold) throws Exception {
+        if (loweredVolume) {
+            if (!holds.end(hold)) return reply(ACTION_RELEASE);
+        } else {
+            holds.end(hold);
+        }
+        releaseLocked("turn end");
+        return reply(ACTION_RELEASE);
     }
 
     // ---- Android-bound part ----
@@ -195,8 +238,9 @@ public final class MediaDuckControl {
     }
 
     /** Ducks (or renews this daemon's duck); a duck someone else holds is left to its owner. */
-    private static void duckLocked(long leaseMs) {
+    private static void duckLocked(long leaseMs, long hold) {
         if (!supportedLocked()) {
+            if (!holds.begin(hold)) return;
             if (!loweredVolume) {
                 if (!CarMediaVolume.available() || !CarMediaVolume.lower()) return;
                 loweredVolume = true;
@@ -232,6 +276,7 @@ public final class MediaDuckControl {
         if (loweredVolume) {
             loweredVolume = false;
             CarMediaVolume.recover();
+            if (CarMediaVolume.hasMarker()) scheduleRestoreRetryLocked(1);
         } else {
             invokeDuck(false);
             deleteMarker();
@@ -239,7 +284,53 @@ public final class MediaDuckControl {
         logger.info("Media duck: released (" + why + ")");
     }
 
+    /**
+     * A media volume command during the hold: the saved level comes back first so the command
+     * steps from it, the hold does not lower again, and the marker goes so no retry undoes it.
+     */
+    public static void restoreForVolumeChange() {
+        try {
+            synchronized (lock) {
+                if (supportedLocked()) return;
+                if (loweredVolume) {
+                    holds.endCurrent();
+                    releaseLocked("volume command");
+                } else if (CarMediaVolume.hasMarker()) {
+                    CarMediaVolume.recover();
+                }
+                if (CarMediaVolume.hasMarker()) CarMediaVolume.deleteMarker();
+            }
+        } catch (Throwable t) {
+            logger.warn("Media volume release for a volume command failed: " + t.getMessage());
+        }
+    }
+
     private static void scheduleExpiryLocked(long leaseMs) {
+        if (expiry != null) expiry.cancel(false);
+        expiry = timerLocked().schedule(() -> {
+            synchronized (lock) {
+                if (owned && android.os.SystemClock.elapsedRealtime() >= leaseUntil) {
+                    releaseLocked("lease expired");
+                }
+            }
+        }, leaseMs, TimeUnit.MILLISECONDS);
+    }
+
+    /** Retries the restore while its marker exists: 2 s at first, then every 30 s; one task at a time. */
+    private static void scheduleRestoreRetryLocked(int tries) {
+        if (restoreRetry != null) return;
+        restoreRetry = timerLocked().schedule(() -> {
+            synchronized (lock) {
+                restoreRetry = null;
+                // A new turn owns the marker now: its own release restores.
+                if (loweredVolume) return;
+                CarMediaVolume.recover();
+                if (CarMediaVolume.hasMarker()) scheduleRestoreRetryLocked(tries + 1);
+            }
+        }, restoreRetryDelayMs(tries), TimeUnit.MILLISECONDS);
+    }
+
+    private static ScheduledExecutorService timerLocked() {
         if (timer == null) {
             timer = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "MediaDuckLease");
@@ -247,14 +338,7 @@ public final class MediaDuckControl {
                 return t;
             });
         }
-        if (expiry != null) expiry.cancel(false);
-        expiry = timer.schedule(() -> {
-            synchronized (lock) {
-                if (owned && android.os.SystemClock.elapsedRealtime() >= leaseUntil) {
-                    releaseLocked("lease expired");
-                }
-            }
-        }, leaseMs, TimeUnit.MILLISECONDS);
+        return timer;
     }
 
     private static void writeMarker() {
