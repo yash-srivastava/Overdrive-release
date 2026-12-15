@@ -509,6 +509,42 @@ class DaemonThreadsTest {
     }
 
     @Test
+    fun ourProcessesListTwelveThreadsOthersFive() {
+        val root = java.nio.file.Files.createTempDirectory("proc").toFile()
+        try {
+            fun write(path: String, text: String) = File(root, path).apply { parentFile?.mkdirs() }.writeText(text)
+            fun stat(pid: Int, comm: String, utime: Long) =
+                "$pid ($comm) " + (3..52).joinToString(" ") {
+                    when (it) { 3 -> "S"; 14 -> "$utime"; 22 -> "10"; else -> "0" }
+                } + "\n"
+            fun process(pid: Int, comm: String, cmdline: String, threads: Int, perThread: Long) {
+                write("$pid/stat", stat(pid, comm, threads * perThread))
+                write("$pid/cmdline", cmdline + "\u0000")
+                for (i in 0 until threads) write("$pid/task/${pid + i}/stat", stat(pid + i, "t$i", perThread * (i + 1)))
+            }
+            val log = ProcessTimeLog(root.path, listed = 3, detailed = 1)
+            write("stat", "cpu  0 0 0 0\ncpu0 1000 0 0 1000 0 0 0 0 0 0\nintr 0\n")
+            write("uptime", "1000.00 0.00\n")
+            process(200, "m.overdrive.app", "com.overdrive.app", 14, 0)
+            process(300, "surfaceflinger", "/system/bin/surfaceflinger", 7, 0)
+            assertNull(log.tick())
+            write("stat", "cpu  0 0 0 0\ncpu0 20000 0 0 2000 0 0 0 0 0 0\nintr 0\n")
+            write("uptime", "1120.00 0.00\n")
+            process(200, "m.overdrive.app", "com.overdrive.app", 14, 10)
+            process(300, "surfaceflinger", "/system/bin/surfaceflinger", 7, 100)
+            val line = log.tick()!!
+            val app = line.substringAfter("com.overdrive.app ").substringBefore(" | ")
+            val sf = line.substringAfter("surfaceflinger ").substringBefore(" | ")
+            assertEquals(line, ProcessTimeLog.OUR_THREADS, Regex("""t\d+ """).findAll(app).count())
+            assertTrue(line, app.endsWith("+2 0.30"))
+            assertEquals(line, 5, Regex("""t\d+ """).findAll(sf).count())
+            assertTrue(line, sf.endsWith("+2 3.0"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun placementIsInertOffTheDevice() {
         // No tid, no library: listing and placing do nothing and never throw.
         DaemonThreads.apply(Work.CAMERA)

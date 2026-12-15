@@ -395,6 +395,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
      *  on the car stood it still for seconds). */
     private fun startGyroFusion() {
         if (sensorThread != null) return   // already running (or registering)
+        // While the estimator's gyro fusion is compiled off (VehicleMotionEstimator.GYRO_FUSION_ENABLED), it never
+        // uses the gyro: the tap would only cost its thread, which takes every sample the sensors run at (the
+        // RoadSense sidecar keeps them at ~100 Hz while driving, so ~200 events a second; about a tenth of a core
+        // on the 2026-12-15 drives). `setprop debug.od.opt.puck_gyro 0` starts it anyway, as before.
+        if (!com.overdrive.app.navmap.nav.VehicleMotionEstimator.GYRO_FUSION_ENABLED &&
+            com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.PUCK_GYRO)) return
         val t = android.os.HandlerThread("puck-gyro", android.os.Process.THREAD_PRIORITY_DEFAULT)
         t.start()
         val h = android.os.Handler(t.looper)
