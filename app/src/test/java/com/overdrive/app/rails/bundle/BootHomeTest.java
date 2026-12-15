@@ -197,25 +197,25 @@ public class BootHomeTest {
     @Test
     public void aNewInstallIsCompiledInFullOnceParked() {
         String key = LauncherAot.installKey(1_700_000_000_000L, 412, "/data/app/com.overdrive.launcher-a/base.apk");
-        assertEquals(LauncherAot.FULL, LauncherAot.plan(key, true, null, false, false));
-        assertEquals(LauncherAot.FULL, LauncherAot.plan(key, true, "1:411:/data/app/old/base.apk", false, false));
-        assertEquals("never while driving", LauncherAot.WAIT, LauncherAot.plan(key, true, null, false, true));
-        assertEquals("compiled already", LauncherAot.NONE, LauncherAot.plan(key, true, key, false, false));
+        assertEquals(LauncherAot.FULL, LauncherAot.plan(key, true, null, false, () -> false));
+        assertEquals(LauncherAot.FULL, LauncherAot.plan(key, true, "1:411:/data/app/old/base.apk", false, () -> false));
+        assertEquals("never while driving", LauncherAot.WAIT, LauncherAot.plan(key, true, null, false, () -> true));
+        assertEquals("compiled already", LauncherAot.NONE, LauncherAot.plan(key, true, key, false, () -> false));
     }
 
     @Test
     public void theBootLooksOnceForAGrownProfileOnly() {
         String key = LauncherAot.installKey(5, 412, "/a/base.apk");
-        assertEquals(LauncherAot.REFRESH, LauncherAot.plan(key, true, key, true, false));
-        assertEquals(LauncherAot.WAIT, LauncherAot.plan(key, true, key, true, true));
-        assertEquals(LauncherAot.NONE, LauncherAot.plan(key, true, key, false, false));
+        assertEquals(LauncherAot.REFRESH, LauncherAot.plan(key, true, key, true, () -> false));
+        assertEquals(LauncherAot.WAIT, LauncherAot.plan(key, true, key, true, () -> true));
+        assertEquals(LauncherAot.NONE, LauncherAot.plan(key, true, key, false, () -> false));
     }
 
     @Test
     public void aLauncherThatIsOffOrMissingIsNeverCompiled() {
         String key = LauncherAot.installKey(5, 412, "/a/base.apk");
-        assertEquals(LauncherAot.NONE, LauncherAot.plan(key, false, null, true, false));
-        assertEquals(LauncherAot.NONE, LauncherAot.plan(null, true, null, true, false));
+        assertEquals(LauncherAot.NONE, LauncherAot.plan(key, false, null, true, () -> false));
+        assertEquals(LauncherAot.NONE, LauncherAot.plan(null, true, null, true, () -> false));
     }
 
     @Test

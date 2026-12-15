@@ -1926,7 +1926,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         }
         long wait;
         try {
-            wait = aot.run(ctx, aotWhy, driving(), userId());
+            wait = aot.run(ctx, aotWhy, LauncherBundle::driving, userId());
         } catch (Throwable t) {
             journal.write("aot-crashed", t.toString());
             return;
