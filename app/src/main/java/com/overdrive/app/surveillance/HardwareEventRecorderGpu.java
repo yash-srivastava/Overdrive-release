@@ -266,6 +266,9 @@ public class HardwareEventRecorderGpu {
     private volatile long preRecordFencePtsUs = Long.MIN_VALUE;
     private volatile long preRecordFenceSetAtElapsedMs = 0L;
     private static final long PRE_RECORD_FENCE_TTL_MS = 120_000L;
+    // Only the panoramic recorder supplies a capture-time floor across a lane gap.
+    private volatile java.util.function.LongSupplier recorderLaneHistoryFloor;
+    private volatile long initialLiveLaneFloorPtsUs = Long.MIN_VALUE;
     // Audio PTS rebasing. Audio packets share the muxer's monotonic timeline
     // with video — both are rebased against the SAME ptsOriginUs so A/V
     // remain time-aligned in the output mp4. Audio packets that arrive
@@ -3425,6 +3428,11 @@ public class HardwareEventRecorderGpu {
         return age >= 0 && age <= PRE_RECORD_FENCE_TTL_MS ? fence : Long.MIN_VALUE;
     }
 
+    /** Binds the panoramic lane's capture-time floor for subsequent recording starts. */
+    public void setRecorderLaneHistoryFloor(java.util.function.LongSupplier floor) {
+        recorderLaneHistoryFloor = floor;
+    }
+
     // forceSegmentRotation takes startStopLock, which a stop or trigger can hold; never block the ingest thread on it.
     private void requestAudioUpgradeRotation(long generation) {
         Thread rotate = new Thread(() -> {
@@ -4420,6 +4428,8 @@ public class HardwareEventRecorderGpu {
                 return false;
             }
 
+            java.util.function.LongSupplier laneFloor = recorderLaneHistoryFloor;
+            long laneFloorPtsUs = laneFloor == null ? Long.MIN_VALUE : laneFloor.getAsLong();
             boolean videoPreRecordCursorAcquired = false;
             if (!manualClipExportInProgress
                     && savedFormat != null && preRecordBuffer != null) {
@@ -4437,14 +4447,12 @@ public class HardwareEventRecorderGpu {
                 long requestedStartPtsUs = latestPtsUs == Long.MIN_VALUE
                         ? Long.MIN_VALUE
                         : latestPtsUs - Math.max(1, preRecordDurationSeconds) * 1_000_000L;
-                long fencePtsUs = takePreRecordFence();
+                long accFloorPtsUs = takePreRecordFence();
+                long fencePtsUs = Math.max(accFloorPtsUs, laneFloorPtsUs);
                 boolean fenced = fencePtsUs != Long.MIN_VALUE;
-                H264ByteRingBuffer.Cursor cursor = latestPtsUs == Long.MIN_VALUE
-                        || (fenced && latestPtsUs <= fencePtsUs)
-                        ? null
-                        : fenced
-                        ? preRecordBuffer.beginFlushRangeAfter(fencePtsUs, requestedStartPtsUs, latestPtsUs)
-                        : preRecordBuffer.beginFlushRange(requestedStartPtsUs, latestPtsUs);
+                boolean laneFence = fenced && fencePtsUs == laneFloorPtsUs;
+                H264ByteRingBuffer.Cursor cursor = RecordingStartHistory.open(
+                        preRecordBuffer, requestedStartPtsUs, latestPtsUs, fencePtsUs);
                 if (cursor != null) {
                     videoPreRecordCursorAcquired = true;
                     double preRecordDuration = Math.max(0L,
@@ -4459,14 +4467,18 @@ public class HardwareEventRecorderGpu {
                         long oldestPtsUs = preRecordBuffer.getOldestPtsUs();
                         double heldSec = oldestPtsUs == Long.MIN_VALUE ? 0.0
                                 : Math.max(0L, latestPtsUs - oldestPtsUs) / 1_000_000.0;
+                        String trimNote = laneFence && oldestPtsUs <= fencePtsUs
+                                ? ", trimmed at recorder lane resume"
+                                : fenced && !laneFence ? ", trimmed at ACC on" : "";
                         logger.warn(String.format(
                             "Pre-record shortfall: %.1f s of %d s requested — history held %.1f s "
                                 + "(%d MB arena, encoding at %.1f Mbps%s)",
                             preRecordDuration, Math.max(1, preRecordDurationSeconds), heldSec,
                             preRecordBuffer.getBudgetBytes() / 1024 / 1024,
-                            bitrate / 1_000_000.0,
-                            fenced ? ", trimmed at ACC on" : ""));
+                            bitrate / 1_000_000.0, trimNote));
                     }
+                } else if (laneFence) {
+                    logger.info("Pre-record flush skipped — no keyframe after recorder lane suspension");
                 } else if (fenced) {
                     logger.info("Pre-record flush skipped — no keyframe since ACC ON");
                 } else {
@@ -4589,6 +4601,7 @@ public class HardwareEventRecorderGpu {
             synchronized (listenerEpochLock) {
                 listenerGeneration++;
             }
+            initialLiveLaneFloorPtsUs = laneFloorPtsUs;
             awaitLiveMuxerKeyframe = true;
             videoResyncPending = false;
             isWritingToFile = true;
@@ -7439,9 +7452,14 @@ public class HardwareEventRecorderGpu {
                     // PTS is monotonic across the boundary (encoder's clock
                     // is the source for pre-record stored PTSs AND live PTSs).
                     // The muxer sees one continuous, ordered stream.
-                    if (isWritingToFile && muxerStarted) {
-                        boolean isKeyFrame = (bufferInfo.flags
-                                & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+                    boolean writingLive = isWritingToFile && muxerStarted;
+                    boolean isKeyFrame = (bufferInfo.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
+                    boolean oldLaneInput = writingLive && RecordingStartHistory.rejectsInitialVideo(
+                            awaitLiveMuxerKeyframe, initialLiveLaneFloorPtsUs, bufferInfo.presentationTimeUs);
+                    // A queued keyframe from the retired lane may use the start sync request.
+                    // Let the existing paced resync request obtain a fresh keyframe instead.
+                    if (oldLaneInput && isKeyFrame) videoResyncPending = true;
+                    if (writingLive && !oldLaneInput) {
                         // WRITER-OWNED ROTATION splice capture: an armed
                         // rotation consumes the next KEYFRAME as the ROTATE
                         // ticket's payload (swap command + the new segment's
@@ -7499,7 +7517,8 @@ public class HardwareEventRecorderGpu {
                                 // skip video until a keyframe is admitted.
                                 videoResyncPending = true;
                             }
-                        } else if (!spliceCaptured && videoResyncPending) {
+                        } else if (RecordingStartHistory.countsRecoveryDrop(
+                                spliceCaptured, awaitLiveMuxerKeyframe, videoResyncPending)) {
                             noteQueueDrop(TRACK_KIND_VIDEO);
                         }
                     }

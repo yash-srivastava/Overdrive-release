@@ -1461,6 +1461,8 @@ public class PanoramicCameraGpu {
     // read by the GL render thread — same single-writer/single-reader pattern as
     // bsLayerVisible / recorderFrameStride.
     private volatile boolean recorderLaneEnabled = true;
+    private final Object recorderLaneHistoryLock = new Object();
+    private long recorderLaneHistoryFloorUs = Long.MIN_VALUE; // guarded by recorderLaneHistoryLock
     // Counter that advances every consumed camera frame and selects which
     // frames clear the stride gate (drawn when counter % stride == 0). The GL
     // render thread increments it; setRecorderFrameStride resets it to 0 from
@@ -2540,6 +2542,7 @@ public class PanoramicCameraGpu {
         }
         
         // Store encoder reference for draining in render loop
+        encoder.setRecorderLaneHistoryFloor(this::recordingHistoryFloorUs);
         this.encoder = encoder;
 
         // Decoupled lane: the recorder's GL (shaders, encoder EGL surface,
@@ -7606,6 +7609,7 @@ public class PanoramicCameraGpu {
         }
         // Keep this pipeline's encoder field in step for the lane path only —
         // the legacy path deliberately keeps its historical behaviour.
+        enc.setRecorderLaneHistoryFloor(this::recordingHistoryFloorUs);
         this.encoder = enc;
         return lane.initRecorderAndWait(rec, enc, timeoutMs);
     }
@@ -12324,12 +12328,27 @@ public class PanoramicCameraGpu {
      * <p>Thread-safe: writes a volatile read by the GL render thread.
      */
     public void setRecorderLaneEnabled(boolean enabled) {
-        if (enabled != recorderLaneEnabled) {
+        synchronized (recorderLaneHistoryLock) {
+            if (enabled == recorderLaneEnabled) return;
+            GpuMosaicRecorder current = recorder;
+            if (enabled && (current == null || !current.isRecording())) {
+                // The live-clip override otherwise keeps drawing while the idle gate is off.
+                recorderLaneHistoryFloorUs = System.nanoTime() / 1000;
+            }
             recorderLaneEnabled = enabled;
-            // Reset the stride phase so re-enabling starts on a drawn frame
-            // (mirrors setRecorderFrameStride's reset rationale).
+            // Reset the stride phase so re-enabling starts on a drawn frame.
             if (enabled) recorderStrideCounter = 0;
-            logger.info("Recorder lane " + (enabled ? "ENABLED" : "DISABLED (PASS 1A skipped)"));
+        }
+        logger.info("Recorder lane " + (enabled ? "ENABLED" : "DISABLED (PASS 1A skipped)"));
+    }
+
+    /** PTS is in the same nanoTime domain for both panoramic encoder input paths. */
+    public long recordingHistoryFloorUs() {
+        synchronized (recorderLaneHistoryLock) {
+            // A direct trigger can start drawing via the live-clip override without
+            // opening the idle lane. Do not replay older frames on that route either.
+            if (!recorderLaneEnabled) recorderLaneHistoryFloorUs = System.nanoTime() / 1000;
+            return recorderLaneHistoryFloorUs;
         }
     }
 
