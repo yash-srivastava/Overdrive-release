@@ -19,6 +19,12 @@ object OptSwitch {
     /** Clip indexing: the scan broadcast and MediaStore insert in-process; "0" spawns `am` and `content` again. */
     const val MEDIA_INDEX = "media_index"
 
+    /**
+     * CPU engine: the joined grid copy in 2-row stripes. Read once per process in native code
+     * (CpuMosaicCompositor.cpp), not from Kotlin; "0" restores the 16-row stripes after a daemon restart.
+     */
+    const val GRID_ROWS = "grid_rows"
+
     /** True unless [name]'s property is "0". */
     @JvmStatic
     fun on(name: String): Boolean = prop(PREFIX + name) != "0"
