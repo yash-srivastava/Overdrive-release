@@ -42,7 +42,7 @@ static const int MAX_MOVEMENT_PER_FRAME = 40;
 // ============================================================================
 
 static void extractInnerCoreTemplate(
-    const uint8_t* gray, int width, int height,
+    const uint8_t* rgb, int width, int height,
     int x, int y, int w, int h,
     uint8_t* templateOut)
 {
@@ -77,9 +77,11 @@ static void extractInnerCoreTemplate(
         return;
     }
 
+    // Pack the clamped template rectangle directly from the source stride.
+    uint8_t grayBuf[320 * 240];
+    trackerRgbToGray(rgb + (y1 * width + x1) * 3, grayBuf, bw, bh, width * 3);
 #ifdef USE_OPENCV_IMGPROC
-    cv::Mat src(height, width, CV_8UC1, const_cast<uint8_t*>(gray));
-    cv::Mat roi = src(cv::Rect(x1, y1, bw, bh));
+    cv::Mat roi(bh, bw, CV_8UC1, grayBuf);
     cv::Mat dst(TRACKER_TEMPLATE_SIZE, TRACKER_TEMPLATE_SIZE, CV_8UC1, templateOut);
     cv::resize(roi, dst, dst.size(), 0, 0, cv::INTER_LINEAR);
 #else
@@ -87,7 +89,7 @@ static void extractInnerCoreTemplate(
         int sy = y1 + (ty * bh) / TRACKER_TEMPLATE_SIZE;
         for (int tx = 0; tx < TRACKER_TEMPLATE_SIZE; tx++) {
             int sx = x1 + (tx * bw) / TRACKER_TEMPLATE_SIZE;
-            templateOut[ty * TRACKER_TEMPLATE_SIZE + tx] = gray[sy * width + sx];
+            templateOut[ty * TRACKER_TEMPLATE_SIZE + tx] = grayBuf[(sy - y1) * bw + sx - x1];
         }
     }
 #endif
@@ -249,11 +251,8 @@ int tracker_startTrack(
     t.needsYoloVerification = false;
     t.lastYoloTimeMs = nowMs;
 
-    // Convert frame to grayscale and extract inner core template
-    uint8_t grayBuf[320 * 240];
     if (width * height <= 320 * 240) {
-        trackerRgbToGray(frame, grayBuf, width, height, width * 3);
-        extractInnerCoreTemplate(grayBuf, width, height, x, y, w, h, t.templateData);
+        extractInnerCoreTemplate(frame, width, height, x, y, w, h, t.templateData);
     }
 
     return slot;
@@ -437,10 +436,8 @@ void tracker_refreshTemplate(
             t.lastYoloTimeMs = nowMs;
 
             // Re-extract inner core template at the new scale
-            uint8_t grayBuf[320 * 240];
             if (width * height <= 320 * 240) {
-                trackerRgbToGray(frame, grayBuf, width, height, width * 3);
-                extractInnerCoreTemplate(grayBuf, width, height,
+                extractInnerCoreTemplate(frame, width, height,
                                          newX, newY, newW, newH, t.templateData);
             }
             break;
