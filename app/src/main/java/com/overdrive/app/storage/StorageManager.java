@@ -683,6 +683,15 @@ public class StorageManager {
     private static final ScanProcessStarter DEFAULT_SCAN_PROCESS_STARTER =
         command -> new ProcessBuilder(command).redirectErrorStream(true).start();
 
+    /** The two indexing calls made in-process ({@link InProcessMediaIndex}); a throw means the shell runs it. */
+    interface MediaIndexer {
+        /** @return false if the broadcast was sent but did not finish within {@code timeoutMs} */
+        boolean scanBroadcast(String path, long timeoutMs) throws Exception;
+
+        /** Inserts the video row unless the scan the broadcast started adds it within {@code scanWaitMs}. */
+        void insertVideo(String path, long scanWaitMs) throws Exception;
+    }
+
     interface MediaScanAction {
         boolean scan(File file);
     }
@@ -11766,14 +11775,23 @@ public class StorageManager {
      *   (needed for the UI app running as a different UID).
      * Both are waited for and bounded: `am broadcast` holds a system_server Binder thread
      * until the receiver returns, so unwaited bursts exhaust the pool and deadlock MediaProvider.
+     * Each call is made in-process first (each command boots a Java VM); if that throws, the
+     * command runs as before.
      *
      * @return false if a command timed out or could not run
      */
     private boolean broadcastFile(File file) {
-        return broadcastFile(file, Build.VERSION.SDK_INT, DEFAULT_SCAN_PROCESS_STARTER);
+        return broadcastFile(file, Build.VERSION.SDK_INT, DEFAULT_SCAN_PROCESS_STARTER,
+                com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.MEDIA_INDEX)
+                        ? InProcessMediaIndex.INSTANCE : null);
     }
 
     static boolean broadcastFile(File file, int sdkInt, ScanProcessStarter starter) {
+        return broadcastFile(file, sdkInt, starter, null);
+    }
+
+    /** {@code inProcess} null runs only the shell commands. */
+    static boolean broadcastFile(File file, int sdkInt, ScanProcessStarter starter, MediaIndexer inProcess) {
         if (file == null || !RemovableStorageFs.exists(file)) return true;
         
         String path = file.getAbsolutePath();
@@ -11786,26 +11804,64 @@ public class StorageManager {
         
         // Method 1: FUSE cache refresh via MediaScanner intent
         // Required for File.listFiles() to work on SD card FUSE paths
-        if (!runBoundedScanCommand(starter, new String[]{
-                "am", "broadcast",
-                "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-                "-d", "file://" + path
-            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "am-broadcast(" + file.getName() + ")")) {
+        if (!sendScanBroadcast(path, file.getName(), starter, inProcess)) {
             return false;
         }
         
         // Method 2: Direct MediaStore insert for cross-UID visibility (Android 10 only;
         // API 30+ MediaProvider indexes the file from the broadcast itself)
-        if (sdkInt < 30 && !runBoundedScanCommand(starter, new String[]{
-                "content", "insert",
-                "--uri", "content://media/external/video/media",
-                "--bind", "_data:s:" + path
-            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "content-insert(" + file.getName() + ")")) {
+        if (sdkInt < 30 && !insertVideoRow(path, file.getName(), starter, inProcess)) {
             return false;
         }
         
         logDebug("Broadcast file to MediaScanner: " + file.getName());
         return true;
+    }
+
+    private static boolean sendScanBroadcast(String path, String name, ScanProcessStarter starter,
+                                             MediaIndexer inProcess) {
+        if (inProcess != null) {
+            try {
+                if (inProcess.scanBroadcast(path, MEDIA_SCAN_EXEC_TIMEOUT_MS)) return true;
+                // Sent: sending it again through `am` would not finish sooner.
+                logWarn("scan-broadcast(" + name + "): not finished after " + MEDIA_SCAN_EXEC_TIMEOUT_MS + "ms");
+                return false;
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (Throwable t) {
+                logWarn("scan-broadcast(" + name + ") in-process failed, running am: " + describeThrowable(t));
+            }
+        }
+        return runBoundedScanCommand(starter, new String[]{
+                "am", "broadcast",
+                "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                "-d", "file://" + path
+            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "am-broadcast(" + name + ")");
+    }
+
+    private static boolean insertVideoRow(String path, String name, ScanProcessStarter starter,
+                                          MediaIndexer inProcess) {
+        if (inProcess != null) {
+            try {
+                inProcess.insertVideo(path, MEDIA_SCAN_EXEC_TIMEOUT_MS);
+                return true;
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (Throwable t) {
+                logWarn("video-insert(" + name + ") in-process failed, running content: " + describeThrowable(t));
+            }
+        }
+        return runBoundedScanCommand(starter, new String[]{
+                "content", "insert",
+                "--uri", "content://media/external/video/media",
+                "--bind", "_data:s:" + path
+            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "content-insert(" + name + ")");
+    }
+
+    private static String describeThrowable(Throwable t) {
+        return t.getClass().getSimpleName() + ": " + t.getMessage();
     }
 
     /**

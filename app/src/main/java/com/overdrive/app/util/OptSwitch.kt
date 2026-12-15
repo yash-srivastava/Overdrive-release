@@ -16,6 +16,9 @@ object OptSwitch {
     /** Camera daemon: BYD SDK tags at info (no debug lines); "0" restores them at the next daemon start or ACC on. */
     const val SDK_LOGS = "sdk_logs"
 
+    /** Clip indexing: the scan broadcast and MediaStore insert in-process; "0" spawns `am` and `content` again. */
+    const val MEDIA_INDEX = "media_index"
+
     /** True unless [name]'s property is "0". */
     @JvmStatic
     fun on(name: String): Boolean = prop(PREFIX + name) != "0"
