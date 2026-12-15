@@ -94,8 +94,9 @@ public final class SmbDestination implements Destination {
         SMBClient client = null;
         String stage = "initialize client";
         try {
+            // The socket timeout outlasts the 30 s recorder wait: smbj drops a connection whose read times out.
             client = new SMBClient(SmbConfig.builder().withSigningRequired(true)
-                    .withTimeout(15, TimeUnit.SECONDS).withSoTimeout(15, TimeUnit.SECONDS).build());
+                    .withTimeout(15, TimeUnit.SECONDS).withSoTimeout(60, TimeUnit.SECONDS).build());
             stage = "connect/negotiate";
             Connection connection = client.connect(host, port);
             stage = "authenticate";

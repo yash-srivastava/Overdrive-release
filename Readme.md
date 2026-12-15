@@ -93,6 +93,17 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 
 ### SafeKeep backups
 
+SafeKeep can upload fresh, resumable queued clips during healthy Sentry recording, subject to the
+existing upload rules and limits. Media waits about 10 seconds after event start; pre-record
+flushes, recorder close/finalization, lag, muxer backlog or dropped entries pause uploads until
+recovery. Short recorder holds keep an existing upload open for up to 30 seconds before retrying.
+Card reads are slowed during recording or active events. Media resumes that need to
+re-read confirmed bytes and whole-file uploads (including plain WebDAV) wait until the event ends.
+Small metadata remains exempt from event-only holds, not recorder backpressure. Active events
+prevent starting a second upload worker. In continuous Sentry, the event-active signal stays true
+throughout the park, so healthy fresh resumable uploads may run throughout that period, while
+media resumes and whole-file uploads wait for continuous recording to end.
+
 Under **SafeKeep → What & when → Events & saved clips → Include**, turn off **Sentry event thumbnails**
 to omit event photos from new uploads to the rule's destinations. The option is on by
 default. Sentry videos and timeline metadata are still backed up according to the rule.
