@@ -22,9 +22,12 @@ final class MosaicRgbCrop {
         return result;
     }
 
-    /** Detector, thumbnails and tracker must treat dispatched pixels as read-only. */
+    /** Shares the owned mosaic crop or snapshots the mosaic for an eligible foveated seed. */
     static byte[] trackerSnapshot(byte[] mosaic, int quadrant, int width, int height,
-                                  byte[] detectorCrop, boolean usedFoveated) {
-        return usedFoveated ? snapshot(mosaic, quadrant, width, height) : detectorCrop;
+                                  byte[] detectorCrop, boolean usedFoveated, boolean hasAffine,
+                                  long ageAtDispatchNanos, long maxSeedAgeNanos) {
+        if (!usedFoveated) return detectorCrop;
+        if (!hasAffine || ageAtDispatchNanos < 0 || ageAtDispatchNanos > maxSeedAgeNanos) return null;
+        return snapshot(mosaic, quadrant, width, height);
     }
 }

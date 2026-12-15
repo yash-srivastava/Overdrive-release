@@ -5799,11 +5799,10 @@ public class SurveillanceEngineGpu {
         // generation has advanced (i.e. stopRecording fired in the meantime).
         final long generationAtSchedule = recordingGeneration.get();
         
-        // Both consumers read the same owned mosaic pixels. Only a foveated
-        // inference needs a separate mosaic-scale snapshot for the tracker.
+        // Share the owned mosaic pixels or copy them only for an eligible foveated seed.
         final byte[] mosaicQuadCrop = MosaicRgbCrop.trackerSnapshot(
                 mosaicRgb, quadrant, THUMBNAIL_WIDTH / 2, THUMBNAIL_HEIGHT / 2,
-                cropData, usedFoveated);
+                cropData, usedFoveated, fovMapValid, fovAgeAtDispatchNanos, FOVEATED_SEED_MAX_AGE_NANOS);
 
         // Stamp identifying THIS occupancy of the AI lane. If the watchdog ever
         // force-releases the lane while this task is still running (a genuinely
@@ -6830,12 +6829,7 @@ public class SurveillanceEngineGpu {
                         // measuring here (post-inference) over-counted by the
                         // full ~250-300ms inference and made the 250ms budget
                         // structurally unsatisfiable.
-                        final boolean fovSeedFresh = !usedFoveated
-                                || (fovAgeAtDispatchNanos >= 0
-                                    && fovAgeAtDispatchNanos <= FOVEATED_SEED_MAX_AGE_NANOS);
                         if (!trackableDetections.isEmpty() && mosaicQuadCrop != null
-                                && (!usedFoveated || fovMapValid)
-                                && fovSeedFresh
                                 && recordingGeneration.get() == generationAtSchedule) {
                             com.overdrive.app.ai.Detection best = trackableDetections.get(0);
                             for (com.overdrive.app.ai.Detection d : trackableDetections) {
