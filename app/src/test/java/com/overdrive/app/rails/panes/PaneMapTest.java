@@ -320,12 +320,52 @@ public class PaneMapTest {
     }
 
     @Test
+    public void aRefusedScreenRightAfterTheDriversTapOrTypingIsTheDriversDoing() {
+        long now = 100_000L;
+        long w = Pane.USER_ACTION_MS;
+        // a tap in the pane just before (an edit in Waze opening its next screen)
+        assertEquals("after a tap in the pane 420 ms before", PaneTasks.refusedCause(now - 420, 0L, now, w));
+        assertEquals("after a tap in the pane 3000 ms before", PaneTasks.refusedCause(now - w, 0L, now, w));
+        // typing with the keyboard up, the last tap long ago (a search sent from the keyboard)
+        assertEquals("while its keyboard was up", PaneTasks.refusedCause(now - 20_000, now - 800, now, w));
+        // the tap wins when both are recent
+        assertEquals("after a tap in the pane 10 ms before", PaneTasks.refusedCause(now - 10, now - 5, now, w));
+        // nothing recent, or never: the app opened it by itself
+        assertNull(PaneTasks.refusedCause(now - w - 1, now - w - 1, now, w));
+        assertNull(PaneTasks.refusedCause(0L, 0L, now, w));
+        // a stamp after now (another clock) is not a tap
+        assertNull(PaneTasks.refusedCause(now + 50, 0L, now, w));
+    }
+
+    @Test
+    public void screensTheDriverOpensComeBackUnderACapOfTheirOwn() throws Exception {
+        int running = PanesContract.PHASE_RUNNING;
+        // editing opens screen after screen: well past the 8 an app opening them by itself gets
+        assertNull(PaneTasks.refusedStays(false, running, true, true, 39, 40));
+        assertEquals("it came back 40 times this minute", PaneTasks.refusedStays(false, running, true, true, 40, 40));
+        String pane = read("app/src/main/java/com/overdrive/app/rails/panes/Pane.java");
+        String refused = pane.substring(pane.indexOf("void launchRefused("));
+        refused = refused.substring(0, refused.indexOf("\n    }\n"));
+        assertTrue(refused.contains("PaneTasks.refusedCause(touchedAt, imeAt, now, USER_ACTION_MS)"));
+        assertTrue(refused.contains("byUser ? refusedUserTakes : refusedTakes, byUser ? REFUSED_USER_TAKES : REFUSED_TAKES"));
+        assertTrue(pane.contains("private static final int REFUSED_USER_TAKES = 40;"));
+        assertTrue(pane.contains("private static final int REFUSED_TAKES = 8;"));
+        // a touch sent into the pane stamps the time; the watchdog stamps the keyboard while the pane has it
+        String touch = pane.substring(pane.indexOf("void touch(TouchBatch b)"));
+        touch = touch.substring(0, touch.indexOf("\n    }\n"));
+        assertTrue(touch.contains("touchedAt = SystemClock.uptimeMillis();"));
+        assertTrue(pane.contains("if (focused && imeHeight > 0) imeAt = now;"));
+        // the minute's reset clears both counts
+        assertTrue(refused.contains("refusedUserTakes = 0;"));
+    }
+
+    @Test
     public void thePaneWaitsForTheRefusedNoticeBeforeCallingItsAppGoneFullScreen() throws Exception {
         String pane = read("app/src/main/java/com/overdrive/app/rails/panes/Pane.java");
         // the stand-in on a task move stamps the wait; the watchdog holds the "moved" call while it runs
         String onHeadUnit = pane.substring(pane.indexOf("void taskOnHeadUnit(int task)"));
         onHeadUnit = onHeadUnit.substring(0, onHeadUnit.indexOf("\n    }\n"));
-        assertTrue(onHeadUnit.contains("refusedWaitUntil = SystemClock.uptimeMillis() + REFUSED_WAIT_MS"));
+        assertTrue(onHeadUnit.contains("refusedWaitUntil = now + REFUSED_WAIT_MS"));
         int hold = pane.indexOf("now < refusedWaitUntil");
         int moved = pane.indexOf("state.phase = PanesContract.PHASE_MOVED;");
         assertTrue(hold > 0 && moved > hold);

@@ -78,6 +78,14 @@ final class Pane implements PaneLayers.ProbeListener {
     private static final long REFUSED_WAIT_MS = 500L;
     /** panestay: at most this many refused screens a minute come back here; an app that keeps opening there stays. */
     private static final int REFUSED_TAKES = 8;
+    /**
+     * paneedit: refused screens the driver opened (a tap in the pane, or typing with its keyboard up, within
+     * {@link #USER_ACTION_MS}) come back up to this many times a minute: editing in an app (a search, its results, a
+     * place, settings) opens one screen after another, and each one is refused here. Still a cap, never a tug of war.
+     */
+    private static final int REFUSED_USER_TAKES = 40;
+    /** paneedit: a refused screen this soon after a tap in the pane, or its keyboard showing, is the driver's doing. */
+    static final long USER_ACTION_MS = 3_000L;
     private static final long REFUSED_PER_MS = 60_000L;
     /** panefit: an app turning its display is followed this many times a minute at most (never a tug of war). */
     private static final int MAX_TURNS = 4;
@@ -193,7 +201,13 @@ final class Pane implements PaneLayers.ProbeListener {
     private long refusedWaitUntil;
     /** panestay: refused screens brought back since {@link #refusedSince} (uptime ms), per {@link #REFUSED_PER_MS}. */
     private int refusedTakes;
+    /** paneedit: of those, the ones the driver opened ({@link #REFUSED_USER_TAKES}). */
+    private int refusedUserTakes;
     private long refusedSince;
+    /** paneedit: the last touch sent into this pane (uptime ms; written on a binder thread). */
+    private volatile long touchedAt;
+    /** paneedit: when the watchdog last saw this pane focused with its keyboard up (uptime ms; host thread). */
+    private long imeAt;
 
     boolean shown;
     long hiddenSince = SystemClock.uptimeMillis();
@@ -768,16 +782,22 @@ final class Pane implements PaneLayers.ProbeListener {
         if (now - refusedSince >= REFUSED_PER_MS) {
             refusedSince = now;
             refusedTakes = 0;
+            refusedUserTakes = 0;
         }
         String pkg = state.packageName;
         boolean own = PaneTasks.refusedOwn(task, taskId, pkg, top == null ? null : PaneMap.packageOf(top),
                 base == null ? null : PaneMap.packageOf(base));
         String screen = top == null ? "a screen" : top.flattenToShortString();
-        String stay = PaneTasks.refusedStays(projection, state.phase, pkg != null, own, refusedTakes, REFUSED_TAKES);
+        // paneedit: a screen the driver opened (editing, searching) has a cap of its own
+        String cause = PaneTasks.refusedCause(touchedAt, imeAt, now, USER_ACTION_MS);
+        boolean byUser = cause != null;
+        String stay = PaneTasks.refusedStays(projection, state.phase, pkg != null, own,
+                byUser ? refusedUserTakes : refusedTakes, byUser ? REFUSED_USER_TAKES : REFUSED_TAKES);
+        String why = " (not embeddable there" + (byUser ? ", " + cause : ", the app opened it by itself") + ")";
         refusedWaitUntil = 0L;
         if (stay != null) {
             logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId
-                    + " (not embeddable there) and opened task " + task + " on the head unit; it stays (" + stay + ")");
+                    + why + " and opened task " + task + " on the head unit; it stays (" + stay + ")");
             host.watchSoon();
             return;
         }
@@ -793,12 +813,12 @@ final class Pane implements PaneLayers.ProbeListener {
             host.watchSoon();
             return;
         }
-        refusedTakes++;
+        int takes = byUser ? ++refusedUserTakes : ++refusedTakes;
         boolean moved = moveIn(r);
-        logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId
-                + " (not embeddable there) and opened task " + task + " on the head unit; "
-                + (moved ? "brought back here (" + refusedTakes + "/" + REFUSED_TAKES + " this minute)"
-                        : "it did not move back here"));
+        logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId + why
+                + " and opened task " + task + " on the head unit; "
+                + (moved ? "brought back here (" + takes + "/" + (byUser ? REFUSED_USER_TAKES : REFUSED_TAKES)
+                        + " this minute)" : "it did not move back here"));
     }
 
     void key(int keyCode) {
@@ -808,6 +828,7 @@ final class Pane implements PaneLayers.ProbeListener {
 
     /** Binder thread. */
     void touch(TouchBatch b) {
+        touchedAt = SystemClock.uptimeMillis(); // paneedit
         synchronized (inputLock) {
             input.event(b, displayId, width, height);
         }
@@ -1344,6 +1365,7 @@ final class Pane implements PaneLayers.ProbeListener {
         boolean focused = focusedDisplay == displayId;
         if (focused) flags |= PanesContract.STATE_FOCUSED;
         state.imeHeight = focused && !trusted && imeHeight > 0 ? imeHeight : 0;
+        if (focused && imeHeight > 0) imeAt = now; // paneedit: the driver types into this pane's app
         state.flags = flags;
         if (roots == null) {
             publish();
@@ -1516,8 +1538,11 @@ final class Pane implements PaneLayers.ProbeListener {
             host.watchSoon();
             return;
         }
-        refusedWaitUntil = SystemClock.uptimeMillis() + REFUSED_WAIT_MS; // panestay
-        standIn("its app opened on the head unit");
+        long now = SystemClock.uptimeMillis();
+        refusedWaitUntil = now + REFUSED_WAIT_MS; // panestay
+        // paneedit: the log says whether the driver's tap or typing just came before (an edit opening a new screen)
+        String cause = PaneTasks.refusedCause(touchedAt, imeAt, now, USER_ACTION_MS);
+        standIn("its app opened on the head unit" + (cause != null ? " " + cause : " with no tap in the pane"));
         host.watchSoon();
     }
 
