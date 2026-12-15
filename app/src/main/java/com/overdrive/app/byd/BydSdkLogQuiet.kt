@@ -3,10 +3,14 @@ package com.overdrive.app.byd
 import com.overdrive.app.util.OptSwitch
 
 /**
- * Silences the BYD SDK device classes' log tags (`log.tag.<tag>=S`): their debug lines flood logcat and cost CPU.
- * System-wide until reboot; the camera daemon sets them at start and on each ACC on.
+ * Drops the BYD SDK device classes' debug lines (`log.tag.<tag>=I`): they flood logcat and cost CPU, while info,
+ * warnings and errors still show. System-wide until reboot. The camera daemon applies it at start and on each ACC on;
+ * with the switch off it clears the tags still at our value.
  */
 object BydSdkLogQuiet {
+    /** Our level: info and up still log. */
+    private const val LEVEL = "I"
+
     /** The SDK's tags; each `log.tag.<tag>` fits the old 31-character property name limit. */
     val TAGS: List<String> = listOf(
         "AbsBYDAutoDevice", "BYDAutoOTAdevice",
@@ -17,25 +21,45 @@ object BydSdkLogQuiet {
         "BYDAutoSpeedDevice", "BYDAutoStatisticDevice", "BYDAutoTyreDevice",
     )
 
-    /** Sets `log.tag.<tag>` to "S" for each of [TAGS] through [set]; returns how many were set. Never throws. */
+    /**
+     * Sets each of [TAGS] to "I" through [set]. With [enabled] false it clears ("") only the tags [get] reads as "I",
+     * so anyone else's value stays. Returns the line to log; never throws.
+     */
     @JvmStatic
     @JvmOverloads
-    fun apply(enabled: Boolean = OptSwitch.on(OptSwitch.SDK_LOGS), set: (String, String) -> Unit = ::setProp): Int {
-        if (!enabled) return 0
+    fun apply(
+        enabled: Boolean = OptSwitch.on(OptSwitch.SDK_LOGS),
+        set: (String, String) -> Unit = ::setProp,
+        get: (String) -> String = ::getProp,
+    ): String {
         var done = 0
         for (tag in TAGS) {
+            val key = "log.tag.$tag"
             try {
-                set("log.tag.$tag", "S")
-                done++
+                if (enabled) {
+                    set(key, LEVEL)
+                    done++
+                } else if (get(key) == LEVEL) {
+                    set(key, "")
+                    done++
+                }
             } catch (_: Throwable) {
-                // Denied on this firmware: that tag keeps logging.
+                // Unreadable or denied on this firmware: that tag stays as it is.
             }
         }
-        return done
+        return if (enabled) {
+            "BYD SDK debug logs quiet: $done of ${TAGS.size} tags"
+        } else {
+            "BYD SDK debug logs: off (${OptSwitch.PREFIX}${OptSwitch.SDK_LOGS}=0), restored $done"
+        }
     }
 
     private fun setProp(key: String, value: String) {
         Class.forName("android.os.SystemProperties").getMethod("set", String::class.java, String::class.java)
             .invoke(null, key, value)
     }
+
+    private fun getProp(key: String): String =
+        Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
+            .invoke(null, key, "") as String
 }
