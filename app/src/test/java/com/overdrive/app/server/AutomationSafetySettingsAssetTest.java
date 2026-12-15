@@ -168,9 +168,12 @@ public class AutomationSafetySettingsAssetTest {
                 "String guardKey = drivingSafetyGuardForRemoteCommand(commandType);"));
         int guardCheck = cloudClient.indexOf(
                 "String guardKey = drivingSafetyGuardForRemoteCommand(commandType);");
+        // The China host dispatches to /control/rc/remoteControl through the same guarded call.
+        assertTrue(cloudClient.contains(
+                "String controlEndpoint = cn ? CN_REMOTE_CONTROL : \"/control/remoteControl\";"));
         Matcher remoteDispatch = Pattern.compile(
                 "JSONObject\\s+response\\s*=\\s*transport\\.postSecure\\s*\\("
-                        + "\\s*\"/control/remoteControl\"\\s*,\\s*env\\.outer"
+                        + "\\s*(?:\"/control/remoteControl\"|controlEndpoint)\\s*,\\s*env\\.outer"
                         + "\\s*,\\s*0L\\s*,\\s*authority\\s*\\)")
                 .matcher(cloudClient);
         assertTrue("The guarded dispatch must carry its cancellation authority",
