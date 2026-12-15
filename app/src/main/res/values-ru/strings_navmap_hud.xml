@@ -67,9 +67,9 @@
         <item>10-й</item>
     </string-array>
     <!-- %1$s is an ordinal from nav_hud_ordinals. -->
-    <string name="nav_hud_roundabout_exit">Сверните на %1$s съезд</string>
-    <string name="nav_hud_roundabout_exit_onto">Сверните на %1$s съезд на</string>
-    <string name="nav_hud_towards">Направление:</string>
+    <string name="nav_hud_roundabout_exit">На круге выберите %1$s съезд</string>
+    <string name="nav_hud_roundabout_exit_onto">На круге выберите %1$s съезд на</string>
+    <string name="nav_hud_towards">В направлении</string>
     <!-- %1$s is the signed exit number, e.g. 9. -->
     <string name="nav_hud_exit">Съезд %1$s</string>
     <string name="nav_hud_then">Затем</string>
@@ -80,8 +80,8 @@
     <string name="nav_hud_delay">+%1$s</string>
     <string name="nav_hud_unit_m">м</string>
     <string name="nav_hud_unit_km">км</string>
-    <string name="nav_hud_unit_ft">фт</string>
-    <string name="nav_hud_unit_mi">мили</string>
+    <string name="nav_hud_unit_ft">ft</string>
+    <string name="nav_hud_unit_mi">mi</string>
     <string name="nav_hud_unit_kmh">км/ч</string>
     <string name="nav_hud_unit_mph">миль/ч</string>
     <string name="nav_hud_cd_mute">Отключить голосовые подсказки</string>
@@ -89,15 +89,15 @@
     <string name="nav_hud_cd_overview">Показать весь маршрут</string>
     <string name="nav_hud_cd_overview_exit">Вернуться к режиму вождения</string>
     <string name="nav_hud_cd_end">Завершить навигацию</string>
-    <string name="nav_hud_cd_recenter">Центрировать на автомобиле</string>
-    <string name="nav_hud_cd_compass_heading_up">Компас: направление движения вверху. Нажмите, чтобы север был вверху</string>
-    <string name="nav_hud_cd_compass_north_up">Компас: север вверху. Нажмите, чтобы направление движения было вверху</string>
-    <string name="nav_hud_cd_back">Выйти из карты</string>
+    <string name="nav_hud_cd_recenter">Вернуть автомобиль в центр карты</string>
+    <string name="nav_hud_cd_compass_heading_up">Карта ориентирована по ходу движения. Нажмите на компас, чтобы повернуть карту на север</string>
+    <string name="nav_hud_cd_compass_north_up">Карта ориентирована на север. Нажмите на компас, чтобы повернуть карту по ходу движения</string>
+    <string name="nav_hud_cd_back">Закрыть карту</string>
     <!-- %1$s is the next maneuver ("Turn left"), %2$s its distance ("650 m"). -->
-    <string name="nav_hud_cd_then">Затем через %2$s: %1$s</string>
+    <string name="nav_hud_cd_then">Затем через %2$s — %1$s</string>
     <!-- %1$s arrival time, %2$s time left ("26 min"), %3$s distance left ("6.6 km"). -->
     <string name="nav_hud_cd_trip">Прибытие в %1$s, осталось %2$s и %3$s</string>
     <!-- %1$s is a duration such as "4 min". -->
     <string name="nav_hud_cd_delay">Задержка из-за пробок: %1$s</string>
-    <string name="nav_hud_attribution">© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors</string>
+    <string name="nav_hud_attribution">© OpenFreeMap · © OpenMapTiles · © участники OpenStreetMap</string>
 </resources>
