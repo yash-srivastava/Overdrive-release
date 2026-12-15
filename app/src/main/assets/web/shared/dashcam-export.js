@@ -55,6 +55,7 @@ window.DashcamExport = (function () {
     function decorate() {
         var cards = document.querySelectorAll('.recording-card[data-recording-key]');
         var ask = [];
+        paintPending();
         for (var i = 0; i < cards.length; i++) {
             var id = cardId(cards[i]);
             if (!id) continue;
@@ -136,43 +137,111 @@ window.DashcamExport = (function () {
         paintPending();
     }
 
-    /** Progress row above the list while a save runs (it survives list re-renders). */
+    // A save stopped by something that passes (recording, ACC on, live view, busy cameras) is kept in
+    // this browser as a "not saved yet" row with Try now / Discard, instead of being lost.
+    var KEEP_KEY = 'od.dvExport.pending';
+    var ACTIVE_KEY = 'od.dvExport.active';
+    var RETRYABLE = ['recording', 'acc_on', 'live_view', 'cameras_busy', 'camera_busy', 'codecs_busy',
+        'storage_not_ready', 'index', 'busy'];
+
+    function store(key, value) {
+        try {
+            if (value) localStorage.setItem(key, JSON.stringify(value));
+            else localStorage.removeItem(key);
+        } catch (e) { /* private mode: the row just doesn't survive a reload */ }
+    }
+
+    function load(key) {
+        var v = null;
+        try { v = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { v = null; }
+        if (!v || !v.req || (v.req.layout !== 'grid' && v.req.layout !== 'dashcam')) return null;
+        var ids = v.req.ids;
+        if (ids && (!ids.length || ids.length > 500)) return null;
+        for (var i = 0; ids && i < ids.length; i++) if (!ID_RE.test(ids[i])) return null;
+        if (!ids && !ID_RE.test(v.req.id || '')) return null;
+        return v;
+    }
+
+    function retryable(code) {
+        return RETRYABLE.indexOf(String(code || '')) >= 0;
+    }
+
+    function keep(req, code) {
+        store(KEEP_KEY, { req: { id: req.id, ids: req.ids, layout: req.layout, audio: req.audio !== false }, code: code });
+    }
+
+    /** Row above the list (it survives list re-renders): a running save, or one kept to try again. */
     function paintPending() {
         var row = document.getElementById('dvPending');
-        if (!job || job.state !== 'running') {
+        var running = job && job.state === 'running';
+        var kept = running ? null : load(KEEP_KEY);
+        if (!running && !kept) {
             if (row && row.parentNode) row.parentNode.removeChild(row);
             return;
         }
         var list = document.getElementById('recordingsList');
         if (!list || !list.parentNode) return;
+        var mode = running ? 'running' : 'kept';
+        if (row && row.getAttribute('data-mode') !== mode) {
+            row.parentNode.removeChild(row);
+            row = null;
+        }
         if (!row) {
             row = document.createElement('div');
             row.id = 'dvPending';
+            row.setAttribute('data-mode', mode);
             row.setAttribute('role', 'status');
-            row.style.cssText = 'display:flex;align-items:center;gap:12px;margin:0 0 12px 0;padding:12px 14px;' +
+            row.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 12px 0;padding:12px 14px;' +
                 'border:1px dashed var(--border-color, rgba(128,128,128,.5));border-radius:12px';
             var text = document.createElement('div');
-            text.style.cssText = 'flex:1;min-width:0;font-size:14px;line-height:1.4';
+            text.style.cssText = 'flex:1;min-width:180px;font-size:14px;line-height:1.4';
             var title = document.createElement('div');
             title.style.fontWeight = '600';
             var where = document.createElement('div');
             where.style.cssText = 'opacity:.75;font-size:13px';
             text.appendChild(title);
             text.appendChild(where);
-            var stop = document.createElement('button');
-            stop.type = 'button';
-            stop.className = 'btn btn-secondary';
-            stop.textContent = t('common.cancel', 'Cancel');
-            stop.addEventListener('click', cancelJob);
             row.appendChild(text);
-            row.appendChild(stop);
+            if (running) {
+                row.appendChild(rowButton(t('common.cancel', 'Cancel'), 'btn btn-secondary', cancelJob));
+            } else {
+                row.appendChild(rowButton(t('events.dv_discard', 'Discard'), 'btn btn-secondary', function () {
+                    store(KEEP_KEY, null);
+                    paintPending();
+                }));
+                row.appendChild(rowButton(t('events.dv_try_now', 'Try now'), 'btn btn-primary', tryKept));
+            }
             list.parentNode.insertBefore(row, list);
         }
-        var pct = Math.floor((job.progress || 0) * 100);
-        row.firstChild.firstChild.textContent = job.paused
-            ? t('events.dv_export_paused', 'Paused while the cameras are busy')
-            : t('events.dv_pending', 'Saving video… {pct}%', { pct: pct });
-        row.firstChild.lastChild.textContent = t('events.dv_pending_where', 'It will appear in Replays when it is done.');
+        var lines = row.firstChild;
+        if (running) {
+            lines.firstChild.textContent = job.paused
+                ? t('events.dv_export_paused', 'Paused while the cameras are busy')
+                : t('events.dv_pending', 'Saving video… {pct}%', { pct: Math.floor((job.progress || 0) * 100) });
+            lines.lastChild.textContent = t('events.dv_pending_where', 'It will appear in Replays when it is done.');
+        } else {
+            lines.firstChild.textContent = t('events.dv_kept_title', 'Video not saved yet');
+            lines.lastChild.textContent = errorText({ code: kept.code }, true);
+        }
+    }
+
+    function rowButton(text, cls, onClick) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = cls;
+        b.textContent = text;
+        b.addEventListener('click', onClick);
+        return b;
+    }
+
+    function tryKept() {
+        var kept = load(KEEP_KEY);
+        if (!kept) { paintPending(); return; }
+        if (job && job.state === 'running') {
+            toast(t('events.dv_err_busy', 'An export is already running.'), 'warning');
+            return;
+        }
+        start(kept.req);
     }
 
     function cancelJob() {
@@ -319,8 +388,15 @@ window.DashcamExport = (function () {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(req)
         }).then(function (j) {
-            if (!j || j.success !== true || !j.job) { toast(errorText(j), 'error'); return; }
+            if (!j || j.success !== true || !j.job) {
+                // Refused for a passing reason: keep it to try again rather than lose the picks.
+                if (j && retryable(j.code)) { keep(req, j.code); showReplays(); paintPending(); }
+                toast(errorText(j), 'error');
+                return;
+            }
             job = j.job;
+            store(KEEP_KEY, null);
+            store(ACTIVE_KEY, { req: req });
             showReplays();
             paintAll();
             schedulePoll();
@@ -344,6 +420,12 @@ window.DashcamExport = (function () {
                     return;
                 }
                 if (!was || was.state !== 'running') return;
+                var active = load(ACTIVE_KEY);
+                store(ACTIVE_KEY, null);
+                if (job.state === 'failed' && active && retryable(job.code)) {
+                    keep(active.req, job.code);
+                    paintPending();
+                }
                 if (job.state === 'done' && window.BYD && BYD.events && BYD.events.loadRecordings) BYD.events.loadRecordings(true);
                 if (job.state === 'done' && job.note === 'storage_nearly_full') {
                     toast(t('events.dv_export_ready_full', 'Saved — note: storage is nearly full, older clips may be removed. Tap the button again to download.'), 'warning');
