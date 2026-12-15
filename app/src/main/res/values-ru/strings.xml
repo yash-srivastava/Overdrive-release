@@ -330,10 +330,10 @@
     <string name="reset_warning">Отменить это действие нельзя. Записи, данные о поездках и история состояния батареи будут удалены навсегда.</string>
     <string name="reset_cat_trips">Поездки</string>
     <string name="reset_cat_trips_desc">История поездок, маршруты, сводки за неделю и месяц</string>
-    <string name="reset_cat_soc_history">История SoC &amp; 12V</string>
-    <string name="reset_cat_soc_history_desc">Образцы СОК, зарядные сеансы, журналы напряжения</string>
-    <string name="reset_cat_soh">калибровка SOH</string>
-    <string name="reset_cat_soh_desc">Вновь обнаруживает номинальную мощность, оценку пересева из BMS</string>
+    <string name="reset_cat_soc_history">История уровня заряда (SOC) и напряжения аккумулятора 12 В</string>
+    <string name="reset_cat_soc_history_desc">Данные об уровне заряда (SOC), сеансы зарядки и журнал напряжения</string>
+    <string name="reset_cat_soh">Калибровка SOH</string>
+    <string name="reset_cat_soh_desc">Заново определяет номинальную ёмкость и берёт за основу оценку состояния батареи из BMS</string>
     <string name="reset_cat_abrp_token">Токен ABRP</string>
     <string name="reset_cat_abrp_token_desc">Отключает передачу телеметрии в ABRP до повторной привязки</string>
     <string name="reset_cat_byd_cloud">Данные для входа в BYD Cloud</string>
@@ -437,7 +437,7 @@
     <string name="update_percent_zero">0%</string>
     <!-- dialog_battery_health -->
     <string name="battery_health_title">Состояние батареи</string>
-    <string name="battery_health_subtitle">Состояние батареи</string>
+    <string name="battery_health_subtitle">Ёмкость по сравнению с новой батареей</string>
     <string name="battery_health_dashes">--</string>
     <string name="battery_health_waiting">Ожидание данных…</string>
     <string name="battery_health_source">Источник</string>
@@ -445,10 +445,10 @@
     <string name="battery_health_capacity">Ёмкость</string>
     <string name="battery_health_samples">Замеры</string>
     <string name="battery_health_last_updated">Последнее обновление</string>
-    <string name="battery_health_reset">Перезагрузить оценку SOH</string>
+    <string name="battery_health_reset">Сбросить оценку SOH</string>
     <string name="battery_health_reset_desc">Удаляет все данные об оценке состояния батареи и запускает расчёт заново. Используйте после замены батареи или если показания кажутся неверными.</string>
     <string name="soh_dialog_model_label">Модель</string>
-    <string name="soh_dialog_pack_capacity_label">Пропускная способность упаковки</string>
+    <string name="soh_dialog_pack_capacity_label">Ёмкость батареи</string>
     <string name="soh_dialog_estimated_capacity_label">Фактическая ёмкость</string>
     <string name="soh_dialog_calibration_anchor_label">Последняя калибровка</string>
     <string name="soh_dialog_source_user">задано вручную</string>
@@ -459,12 +459,12 @@
     <string name="soh_dialog_frame_anchor_label">Замер при полном заряде</string>
     <string name="soh_dialog_frame_anchor_format">При полном заряде — %1$.2f кВт·ч (замеров: %2$d из %3$d)</string>
     <string name="soh_dialog_frame_anchor_pending_format">При полном заряде — %1$.2f кВт·ч (идут замеры: %2$d из %3$d)</string>
-    <string name="soh_dialog_frame_mismatch_title">Несовместимость рамки емкости упаковки</string>
-    <string name="soh_dialog_frame_mismatch_format">Автомобиль сообщает %1$.1f кВт⋅ч при полном заряде, но ёмкость аккумулятора задана как %2$.1f кВт⋅ч. Значение выше может быть связано с разными способами указания ёмкости (номинальная и доступная), а не с реальной деградацией. Укажите %1$.1f кВт⋅ч, чтобы использовать значение автомобиля.</string>
+    <string name="soh_dialog_frame_mismatch_title">Значения ёмкости батареи не совпадают</string>
+    <string name="soh_dialog_frame_mismatch_format">При полном заряде автомобиль показывает %1$.1f кВт·ч, а в настройках указано %2$.1f кВт·ч. На приведённую выше оценку могла повлиять разница между паспортной и полезной ёмкостью батареи. Это не обязательно признак износа. Чтобы использовать данные автомобиля, укажите %1$.1f кВт·ч.</string>
     <string name="soh_dialog_use_observed_value">Использовать измеренное значение</string>
     <string name="soh_dialog_use_observed_value_pending">Сохранение…</string>
-    <string name="toast_soh_observed_value_saved">Пропускная способность упаковки обновлена на %1$.1f kWh.</string>
-    <string name="toast_soh_observed_value_failed">Не удалось обновлять емкость упаковки (%1$s).</string>
+    <string name="toast_soh_observed_value_saved">В настройках сохранена ёмкость батареи %1$.1f кВт·ч.</string>
+    <string name="toast_soh_observed_value_failed">Не удалось обновить значение ёмкости батареи (%1$s).</string>
     <string name="diagnostics_battery_needs_review">Требует проверки</string>
     <!-- ============================================================
          Step 2: Kotlin / Java UI literal extraction
@@ -552,7 +552,7 @@
     <string name="toast_camera_settings_saved_restarting">Настройки камер сохранены. Перезапускаем службу камер…</string>
     <string name="toast_camera_settings_restart_failed">Настройки камер сохранены, но службу камер не удалось перезапустить. Перезапустите её вручную.</string>
     <string name="toast_failed_with_message_x">Ошибка: %1$s</string>
-    <string name="toast_soh_reset_success">Перезагрузка оценки SOH  будет пересчитываться из следующих данных</string>
+    <string name="toast_soh_reset_success">Оценка SOH сброшена. Пересчёт начнётся при получении новых данных</string>
     <string name="toast_soh_reset_failed_no_daemon">Не удалось выполнить сброс: служба не отвечает, а файл недоступен для записи</string>
     <string name="toast_soh_reset_failed_with_message">Не удалось выполнить сброс: %1$s</string>
     <string name="toast_select_at_least_one_category">Выберите хотя бы одну категорию</string>
@@ -570,7 +570,7 @@
     <string name="dialog_regenerate">Создать заново</string>
     <string name="dialog_reset_selected">Сбросить выбранные данные</string>
     <string name="dialog_reset_soh_title">Сбросить оценку SOH?</string>
-    <string name="dialog_reset_soh_message">Это очистит все данные SOH и заставит переоценку с нуля.\n\nИспользуйте это, если:\n• батарея была заменена\n• чтение SOH кажется неверным\n• Вы хотите перекалибрировать\n\nСистема будет пересеять из следующего доступного источника данных (OEM, калибровка заряда или мгновенное чтение).</string>
+    <string name="dialog_reset_soh_message">Все данные SOH будут удалены, и оценка состояния батареи начнётся заново.\n\nКогда стоит выполнить сброс\n• Батарею заменили\n• Значение SOH кажется неверным\n• Вы хотите повторить калибровку\n\nДля начальной оценки система использует первые доступные данные — штатные показания автомобиля, результаты калибровки по данным зарядки или текущий замер.</string>
     <string name="dialog_reset_following_title">Сбросить выбранные данные?</string>
     <string name="dialog_reset_following_message">Это действие нельзя отменить.\n\n%1$s</string>
     <string name="dialog_reset_complete_title">Сброс завершён</string>
@@ -587,8 +587,8 @@
     <string name="traffic_monitor_tap_to_check">Traffic Monitor (нажмите, чтобы проверить)</string>
     <!-- Reset categories -->
     <string name="reset_label_trips">Поездки</string>
-    <string name="reset_label_soc_history">История SoC + 12V</string>
-    <string name="reset_label_soh">калибровка SOH</string>
+    <string name="reset_label_soc_history">История уровня заряда (SOC) и напряжения аккумулятора 12 В</string>
+    <string name="reset_label_soh">Калибровка SOH</string>
     <string name="reset_label_abrp_token">Токен ABRP</string>
     <string name="reset_label_byd_cloud">Данные для входа в BYD Cloud</string>
     <string name="reset_label_recordings">Записи</string>
@@ -808,7 +808,7 @@
     <string name="settings_backup_restore_confirm_title">Восстановить настройки?</string>
     <string name="settings_backup_restore_confirm_msg">Текущие настройки OverDrive будут заменены настройками из резервной копии, а службы перезапустятся. Восстановление возможно только на той мультимедийной системе, где была создана копия.</string>
     <string name="settings_backup_restore_confirm_btn">Восстановить</string>
-    <string name="settings_backup_restart_hint">Настройки восстановлены. Чтобы применить все параметры, откройте «Фоновые службы» → «Служба камер» и нажмите «Перезапустить».</string>
+    <string name="settings_backup_restart_hint">Настройки восстановлены. Чтобы применить все параметры, откройте раздел «Фоновые службы», выключите службу камер и снова включите её.</string>
     <string name="settings_backup_trips_prompt">Включить историю поездок (расстояние, расход энергии, стоимость, оценки, места отправления и прибытия)? Подробная телеметрия в копию не входит. В файле будет история ваших перемещений. Храните его в защищённом месте.</string>
     <string name="settings_backup_settings_only">Только настройки</string>
     <string name="settings_backup_with_trips">Включить поездки</string>
@@ -895,7 +895,7 @@
     <string name="diagnostics_traffic_subtitle">Отслеживайте скорость передачи данных в реальном времени.</string>
     <string name="diagnostics_camera_probe_subtitle">Проверьте изображение с подключённых камер.</string>
     <string name="diagnostics_adb_subtitle">Откройте терминал на устройстве.</string>
-    <string name="diagnostics_battery_subtitle">Проверьте камеру SOH и упаковывайте статистику.</string>
+    <string name="diagnostics_battery_subtitle">Проверьте состояние батареи и просмотрите данные по отдельным ячейкам.</string>
     <string name="diagnostics_settings_subtitle">Настройки приложения, тема и язык.</string>
     <!-- SOTA Integrations page -->
     <string name="integrations_hero_title">Интеграции</string>
@@ -1452,7 +1452,7 @@
     <string name="recording_lib_index_down_body">Записи на диске в сохранности. Индекс временно недоступен. Повторяем попытку автоматически…</string>
     <string name="toast_share_failed">Не удалось поделиться</string>
     <string name="daemons_wifi_auto_enable_title">Wi-Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Сразу включает или выключает Wi-Fi. Если отключить Wi-Fi здесь, службы охраны OverDrive не включат его снова.</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Сразу включает или выключает Wi-Fi. Если отключить Wi-Fi здесь, OverDrive не включит его снова автоматически.</string>
     <string name="daemons_wifi_auto_enable_save_failed">Не удалось изменить состояние Wi-Fi.</string>
     <string name="toast_traffic_monitor_persist_failed">Изменение применено, но сохранить настройку не удалось. При обновлении прошивки она будет сброшена.</string>
     <string name="dashboard_tunnel_failed">Ошибка туннеля</string>
