@@ -474,7 +474,7 @@
     <string name="onboarding_expert_traffic_body">BYD\'s built-in Traffic Monitor blocks other apps from using the car\'s built-in SIM. If you want to reach your car remotely over the BYD SIM, you must disable it here. The head unit reboots to apply the change.</string>
 
     <string name="onboarding_expert_daemons_title">Services — handle with care</string>
-    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF Camera, Sentry Daemon or Car power monitor stops recording and keeps them off until you turn them back on — even after a restart.</string>
+    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF the Camera service, the Sentry service or the Car power monitor stops recording and keeps them off until you turn them back on — even after a restart.</string>
 
     <string name="onboarding_expert_security_title">Lock with a PIN</string>
     <string name="onboarding_expert_security_body">Set a PIN to gate the app for shared vehicles. Sentry and recording keep running while the app is locked. A forgotten PIN can only be cleared from a computer over USB.</string>
@@ -532,8 +532,8 @@
     <string name="webview_daemon_no_reply">Couldn\'t reach the OverDrive service. Try again in a moment.</string>
     <!-- Same, when the reply took too long; the action may still be running. -->
     <string name="webview_daemon_slow_reply">The OverDrive service didn\'t answer in time. The action may still go through.</string>
-    <string name="webview_camera_daemon_not_running">Camera Daemon Not Running</string>
-    <string name="webview_start_camera_daemon">Start the Camera Daemon from the Daemons screen to access this page.</string>
+    <string name="webview_camera_daemon_not_running">Camera service not running</string>
+    <string name="webview_start_camera_daemon">Start the camera service from the Background services screen to open this page.</string>
 
     <!-- dialog_roi_drawing -->
 
@@ -700,7 +700,7 @@
     <!-- Subtitle on the Daemons hero header. %1$d running, %2$d total. -->
     <string name="daemons_count_fmt">%1$d of %2$d running</string>
     <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Turns Wi&#8209;Fi on or off now. When off, OverDrive’s Sentry daemons will not turn it back on.</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Turns Wi&#8209;Fi on or off now. While it is off, OverDrive will not turn it back on by itself.</string>
     <string name="daemons_wifi_auto_enable_save_failed">Could not change the Wi&#8209;Fi state.</string>
 
     <!-- dialog_time_window -->
@@ -814,7 +814,7 @@
     <string name="update_step_restarting">Restarting app…</string>
     <string name="update_step_queued">Starting update…</string>
     <string name="update_error_title">Update failed</string>
-    <string name="update_error_daemon_down">Camera daemon isn\'t running. Start it from the Daemons screen, then try updating again.</string>
+    <string name="update_error_daemon_down">The camera service isn\'t running. Start it from the Background services screen, then try updating again.</string>
     <string name="update_error_start_failed">Couldn\'t start the update: %1$s</string>
     <string name="update_error_lost_headunit">Lost contact with the head unit before the install finished. On a tunnel? Check Telegram for the new URL, or use the local IP.</string>
     <string name="update_hide">Hide</string>
@@ -827,7 +827,7 @@
     <string name="settings_update_channel_alpha">Alpha</string>
     <string name="settings_update_channel_braveheart">Braveheart</string>
     <string name="settings_update_channel_alpha_desc">The stable release. Every published version is kept — pick any to install (downgrades allowed). Recommended for everyday use.</string>
-    <string name="settings_update_channel_braveheart_desc">Bleeding-edge builds, delivered the moment they\'re published. You get new features first, but they may be unstable or buggy. If something breaks, open the Daemons screen, tap a daemon\'s log, choose \"Upload &amp; get a code\", and share the code with us on the community channels.</string>
+    <string name="settings_update_channel_braveheart_desc">Bleeding-edge builds, delivered the moment they\'re published. You get new features first, but they may be unstable or buggy. If something breaks, open the Background services screen, tap a service\'s log, choose \"Upload &amp; get a code\", and share the code with us on the community channels.</string>
     <string name="settings_update_channel_save_failed">Could not save the update channel</string>
     <string name="settings_update_channel_braveheart_toast">Switched to Braveheart. Builds may be unstable — if something breaks, send the daemon log and report it on Discord/GitHub/WhatsApp.</string>
     <!-- Community / report-a-bug links -->
@@ -944,8 +944,8 @@
     <string name="tunnel_label_tailscale">Tailscale</string>
 
     <!-- Daemon names — shown on the Daemons list and dashboard. -->
-    <string name="daemon_name_camera">Camera Daemon</string>
-    <string name="daemon_name_surveillance">Sentry Daemon</string>
+    <string name="daemon_name_camera">Camera service</string>
+    <string name="daemon_name_surveillance">Sentry service</string>
     <string name="daemon_name_acc_surveillance">Car power monitor</string>
     <string name="daemon_name_singbox">Sing-box Proxy</string>
     <string name="daemon_name_cloudflared">Cloudflared Tunnel</string>
@@ -1023,7 +1023,7 @@
     <string name="daemon_err_watchdog_write_failed">Watchdog script write failed: %1$s</string>
     <string name="daemon_err_watchdog_launch_failed">Watchdog launch failed: %1$s</string>
     <string name="daemon_err_disable_failed">Failed to disable: %1$s</string>
-    <string name="daemon_err_zrok_no_token">❌ No Zrok token configured. Please set your token in Daemons settings.</string>
+    <string name="daemon_err_zrok_no_token">❌ No Zrok token configured. Please set your token in Background services settings.</string>
     <string name="daemon_err_zrok_prepare_failed">Failed to prepare zrok</string>
     <string name="daemon_err_zrok_prepare_failed_detail">Failed to prepare zrok: %1$s</string>
     <string name="daemon_err_zrok_env_limit">❌ Zrok environment limit reached: %1$s</string>
@@ -1041,7 +1041,7 @@
     <string name="daemon_uptime_fmt">Uptime: %1$s</string>
     <string name="daemon_subprocess_pid">%1$s (PID: %2$d)</string>
     <string name="toast_cloudflared_encrypt_failed">Could not secure Cloudflared token.</string>
-    <string name="toast_cloudflared_save_failed">Could not save Cloudflared settings. Check if Camera Daemon is running.</string>
+    <string name="toast_cloudflared_save_failed">Could not save Cloudflared settings. Check if the camera service is running.</string>
     <string name="projection_temporarily_unavailable">Projection is temporarily unavailable. Please reopen the app.</string>
     <string name="clip_label_access_code">Access Code</string>
     <string name="clip_label_url">URL</string>
@@ -1371,11 +1371,11 @@
     <string name="settings_backup_restoring">Restoring…</string>
     <string name="settings_backup_restored">Settings restored</string>
     <string name="settings_backup_restore_failed">Restore failed</string>
-    <string name="settings_backup_daemon_down">The camera service must be running to back up or restore. Start it from Daemons, then try again.</string>
+    <string name="settings_backup_daemon_down">The camera service must be running to back up or restore. Start it from Background services, then try again.</string>
     <string name="settings_backup_restore_confirm_title">Restore settings?</string>
     <string name="settings_backup_restore_confirm_msg">This replaces your current Overdrive settings with the backup and reloads services. It only works on the same head unit the backup was made on.</string>
     <string name="settings_backup_restore_confirm_btn">Restore</string>
-    <string name="settings_backup_restart_hint">Settings restored. Restart the camera daemon (Daemons → Camera → Restart) to make sure every restored setting is applied.</string>
+    <string name="settings_backup_restart_hint">Settings restored. Turn the Camera service off and on again in Background services to make sure every restored setting is applied.</string>
     <string name="settings_backup_trips_prompt">Include your trip history (distance, energy, cost, scores, start/end locations)? Detailed per-trip telemetry is not included. The file will contain your location history — keep it private.</string>
     <string name="settings_backup_settings_only">Settings only</string>
     <string name="settings_backup_with_trips">Include trips</string>

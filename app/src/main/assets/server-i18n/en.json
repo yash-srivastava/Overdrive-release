@@ -670,7 +670,7 @@
       "download_failed": "The download failed.",
       "verification_failed": "Package verification failed.",
       "install_failed": "The installation failed.",
-      "unknown_daemon": "The requested daemon is unknown.",
+      "unknown_daemon": "The requested service is unknown.",
       "generic": "See the device logs for details."
     },
     "router": {
@@ -681,7 +681,7 @@
     "daemon_names": {
       "camera": "Camera",
       "acc_sentry": "Car power monitor",
-      "sentry": "Sentry Daemon",
+      "sentry": "Sentry service",
       "telegram": "Telegram",
       "surveillance": "Surveillance",
       "cloudflare_tunnel": "Cloudflare Tunnel",
@@ -698,7 +698,7 @@
       "events": "📹 Events",
       "start_surveillance": "✅ Start Sentry",
       "stop_surveillance": "⛔ Stop Sentry",
-      "daemons": "🤖 Daemons",
+      "daemons": "🤖 Services",
       "tunnel_url": "🌐 Tunnel URL",
       "check_update": "⬆️ Check Update",
       "backup": "💾 Backup",
@@ -708,7 +708,7 @@
       "tunnel_run_both": "➕ Run both"
     },
     "daemons": {
-      "title": "🤖 *Daemons*\n\n"
+      "title": "🤖 *Background services*\n\n"
     },
     "url": {
       "none_running": "⚠️ No tunnel running\n\nStart one with:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscale start`",
@@ -720,11 +720,11 @@
       "error": "⚠️ Error: {0}"
     },
     "help": {
-      "text": "📖 *Commands*\n_OverDrive {0}_\n\n*Sentry*\n`/start` - Start Sentry\n`/stop` - Stop Sentry\n`/status` - System status\n\n*Events*\n`/events [hours] [page]` - List recordings\n`/download <file>` - Download video\n\n*Daemons*\n`/daemons` - List all daemons\n`/daemon <name> start|stop`\n\n*System*\n`/url` - Tunnel URL\n`/update` - Check for app update\n`/backup` - Export settings backup\n`/backup trips` - Backup incl. trip history\n`/where` - Where did I park?\n`/help` - This message"
+      "text": "📖 *Commands*\n_OverDrive {0}_\n\n*Sentry*\n`/start` - Start Sentry\n`/stop` - Stop Sentry\n`/status` - System status\n\n*Events*\n`/events [hours] [page]` - List recordings\n`/download <file>` - Download video\n\n*Background services*\n`/daemons` - List background services\n`/daemon <name> start|stop`\n\n*System*\n`/url` - Tunnel URL\n`/update` - Check for app update\n`/backup` - Export settings backup\n`/backup trips` - Backup incl. trip history\n`/where` - Where did I park?\n`/help` - This message"
     },
     "parking": {
       "where": {
-        "unavailable": "⚠️ Could not reach the camera daemon. Try `/daemon camera start`.",
+        "unavailable": "⚠️ Could not reach the camera service. Try `/daemon camera start`.",
         "disabled": "🅿️ Parking Intelligence is off. Turn it on in Parking → Settings.",
         "none": "🅿️ No parking session recorded yet.",
         "title_open": "🅿️ *Your car is parked*",
@@ -748,15 +748,15 @@
       "status_active": "*Sentry:* ✅ Active\n",
       "status_inactive": "*Sentry:* ⛔ Inactive\n",
       "temperature": "*Temp:* {0}\n\n",
-      "daemons_heading": "*Daemons:*\n",
+      "daemons_heading": "*Background services:*\n",
       "daemon_running": "✅ {0}\n",
-      "no_daemons_running": "_No daemons running_\n",
+      "no_daemons_running": "_No background services running_\n",
       "not_available": "N/A"
     },
     "daemon": {
       "usage": "Usage: /daemon <name> start|stop|status\n\nAvailable: {0}",
-      "unknown": "❌ Unknown daemon: {0}\n\nAvailable: {1}",
-      "cannot_control_telegram": "⚠️ The Telegram daemon cannot be controlled through Telegram.",
+      "unknown": "❌ Unknown service: {0}\n\nAvailable: {1}",
+      "cannot_control_telegram": "⚠️ The Telegram bot can't be controlled from Telegram.",
       "already_running": "ℹ️ {0} is already running.",
       "must_start_from_app": "⚠️ {0} must be started from the app interface.",
       "started": "✅ {0} started.",
@@ -795,7 +795,7 @@
     },
     "update": {
       "checking": "🔍 Checking for updates…",
-      "service_unreachable": "⚠️ Could not reach the update service.\n\nThe camera daemon may not be running. Try `/daemon camera start`.",
+      "service_unreachable": "⚠️ Could not reach the update service.\n\nThe camera service may not be running. Try `/daemon camera start`.",
       "check_failed": "⚠️ Update check failed: {0}",
       "switch_alpha_all_button": "📚 Switch to Alpha (all versions)",
       "up_to_date": "✅ *Up to date*\n_OverDrive {0} · Braveheart_",
@@ -817,8 +817,8 @@
       "channel_switch_failed": "⚠️ Could not switch the update channel: {0}",
       "channel_set_braveheart": "✅ Update channel set to *Braveheart (latest only)*.\nSend /update to continue.",
       "channel_set_alpha": "✅ Update channel set to *Alpha (all versions)*.\nSend /update to continue.",
-      "installing": "⏳ *Installing update…*\n\nThe daemons will stop, the APK will be installed, and the device will restart. This bot will be silent for about 2 minutes. A new tunnel URL message will arrive when it is back online.",
-      "install_service_unreachable": "⚠️ Could not start the installation because the camera daemon is unreachable.",
+      "installing": "⏳ *Installing update…*\n\nOverDrive's background services will stop, the update will be installed, and OverDrive will restart. This bot will be silent for about 2 minutes. A new tunnel URL message will arrive when it is back online.",
+      "install_service_unreachable": "⚠️ Could not start the installation because the camera service is unreachable.",
       "install_rejected": "⚠️ Installation rejected: {0}",
       "install_failed": "⚠️ *Overdrive update failed*\nThe device is still on the previous version.\nReason: {0}",
       "unknown_reason": "unknown (see head unit)",
@@ -830,7 +830,7 @@
       "restore_unavailable": "ℹ️ *Restore is not available through Telegram.*\n\nOpen Overdrive on the head unit or in the app, then go to *Settings → Backup & Restore* and select the backup file. Backups can only be restored on the same device and require confirmation there.",
       "building_with_trips": "💾 Building backup with settings and trip history…",
       "building_settings": "💾 Building settings backup…",
-      "service_unreachable": "⚠️ Could not reach the backup service.\n\nThe camera daemon may not be running. Try `/daemon camera start`.",
+      "service_unreachable": "⚠️ Could not reach the backup service.\n\nThe camera service may not be running. Try `/daemon camera start`.",
       "failed": "⚠️ Backup failed: {0}",
       "no_data": "⚠️ The backup returned no data.",
       "write_failed": "⚠️ Could not write the backup file: {0}",
@@ -841,16 +841,16 @@
       "upload_failed": "⚠️ Could not upload the backup file to Telegram."
     },
     "sendlog": {
-      "choose": "📄 *Send a daemon log*\n\nChoose a daemon or use `/sendlog <name>`:",
+      "choose": "📄 *Send a service log*\n\nChoose a service or use `/sendlog <name>`:",
       "daemon_button": "{0}",
-      "unknown_daemon": "❌ Unknown daemon `{0}`.\nTry: {1}",
+      "unknown_daemon": "❌ Unknown service `{0}`.\nTry: {1}",
       "uploading": "⏳ Uploading the *{0}* log…",
-      "service_unreachable": "⚠️ Could not reach the log service. The camera daemon may not be running. Try `/daemon camera start`.",
+      "service_unreachable": "⚠️ Could not reach the log service. The camera service may not be running. Try `/daemon camera start`.",
       "upload_failed": "⚠️ Log upload failed: {0}",
       "upload_success": "✅ *{0}* log uploaded.\n\nShare this code with us and include a note describing what went wrong:\n`{1}`\n\nReport it on:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Secrets were removed before upload. The log expires automatically._"
     },
     "greeting": {
-      "online": "🤖 *OverDrive Bot Online*\n\nBot daemon started and ready.\nUse /help for available commands."
+      "online": "🤖 *OverDrive Bot Online*\n\nThe bot is online and ready.\nUse /help for available commands."
     },
     "callback": {
       "not_authorized": "⚠️ Not authorized",
@@ -881,7 +881,7 @@
       "type": {
         "low_battery": "🔋 Low battery",
         "storage_full": "💾 Storage full",
-        "daemon_crash": "⚠️ Daemon crashed",
+        "daemon_crash": "⚠️ Background service crashed",
         "system_error": "❌ System error",
         "system_reboot": "🔄 System reboot",
         "unknown": "❓ Unknown critical event"
@@ -1943,7 +1943,7 @@
     "bydcloud_command_dispatched": "Command dispatched",
     "bydcloud_credentials_cleared": "Credentials cleared",
     "dms_off_requested": "Turning driver monitoring off (only while the car is stationary).",
-    "cloudflared_saved_web": "Cloudflared settings saved. They apply the next time Cloudflared starts: restart it from the car (Settings → Daemons) or in Telegram with /daemon cloudflared stop, then /daemon cloudflared start.",
+    "cloudflared_saved_web": "Cloudflared settings saved. They apply the next time Cloudflared starts: restart it from the car (Settings → Background services) or in Telegram with /daemon cloudflared stop, then /daemon cloudflared start.",
     "bydcloud_signed_in_again": "Signed in to BYD cloud again. The BYD app on your phone is now signed out.",
     "external_storage_config_updated": "Configuration updated",
     "gps_tracking_started": "GPS tracking started",
