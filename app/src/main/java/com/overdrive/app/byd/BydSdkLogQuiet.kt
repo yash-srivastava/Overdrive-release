@@ -23,8 +23,8 @@ object BydSdkLogQuiet {
     )
 
     /**
-     * Sets each of [TAGS] to "I" through [set] only where nothing sets its level: `log.tag.<tag>` and
-     * `persist.log.tag.<tag>` empty, and the global default (`log.tag`, else `persist.log.tag`) empty or V/D. A tag is
+     * Sets each of [TAGS] to "I" through [set] only where nothing sets its level: `persist.log.tag.<tag>` and
+     * `log.tag.<tag>` empty, and the global default (`persist.log.tag`, else `log.tag`) empty or V/D. A tag is
      * quiet at "I" or quieter, from whichever of those sets its level, or once set. With [enabled] false it clears ("")
      * only the tags at "I", so anyone else's value stays. Reads through [get] are local (no IPC). Returns the line to
      * log, with the first failure's cause; never throws.
@@ -40,7 +40,7 @@ object BydSdkLogQuiet {
         var failure: Throwable? = null
         var globalLevel: String? = null
         fun global(): String =
-            globalLevel ?: get("log.tag").ifEmpty { get("persist.log.tag") }.also { globalLevel = it }
+            globalLevel ?: get("persist.log.tag").ifEmpty { get("log.tag") }.also { globalLevel = it }
         for (tag in TAGS) {
             val key = "log.tag.$tag"
             try {
@@ -51,8 +51,8 @@ object BydSdkLogQuiet {
                     }
                     continue
                 }
-                // liblog's order: the tag's own level, its persist one, then the global default.
-                val own = get(key).ifEmpty { get("persist.log.tag.$tag") }
+                // liblog's order: persist before plain, for the tag and then for the global default.
+                val own = get("persist.log.tag.$tag").ifEmpty { get(key) }
                 val level = own.ifEmpty { global() }
                 if (own.isEmpty() && (level.isEmpty() || verbose(level))) {
                     set(key, LEVEL)

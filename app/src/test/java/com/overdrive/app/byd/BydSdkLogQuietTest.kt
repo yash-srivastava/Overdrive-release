@@ -102,15 +102,27 @@ class BydSdkLogQuietTest {
 
     @Test
     fun aPersistSuppressIsLeftAlone() {
-        // log.tag.<tag> outranks persist.log.tag.<tag>, so writing it would undo the S.
-        val (set, line) = quiet(mapOf("persist.log.tag.${tags[0]}" to "S"))
-        assertEquals(keys.drop(1), set)
-        assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)
+        // persist.log.tag.<tag> outranks log.tag.<tag>: the tag runs at S even beside a "V", so it counts as quiet.
+        for (props in listOf(
+            mapOf("persist.log.tag.${tags[0]}" to "S"),
+            mapOf("persist.log.tag.${tags[0]}" to "S", keys[0] to "V"),
+        )) {
+            val (set, line) = quiet(props)
+            assertEquals("$props", keys.drop(1), set)
+            assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)
+        }
     }
 
     @Test
     fun aQuieterGlobalLevelLeavesEveryTagAlone() {
-        for (global in listOf(mapOf("log.tag" to "W"), mapOf("log.tag" to "WARN"), mapOf("persist.log.tag" to "S"))) {
+        for (global in listOf(
+            mapOf("log.tag" to "W"),
+            mapOf("log.tag" to "WARN"),
+            mapOf("persist.log.tag" to "S"),
+            // persist.log.tag outranks log.tag (DiLink 5 ships persist W): these run at W and S.
+            mapOf("log.tag" to "V", "persist.log.tag" to "W"),
+            mapOf("log.tag" to "debug", "persist.log.tag" to "S"),
+        )) {
             val (set, line) = quiet(global)
             assertEquals("$global", emptyList<String>(), set)
             assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)
@@ -119,12 +131,7 @@ class BydSdkLogQuietTest {
 
     @Test
     fun aMoreVerboseGlobalLevelStillGetsInfo() {
-        // log.tag outranks persist.log.tag, so a D over a persist S is still D.
-        for (global in listOf(
-            mapOf("log.tag" to "D"),
-            mapOf("log.tag" to "debug", "persist.log.tag" to "S"),
-            mapOf("persist.log.tag" to "V"),
-        )) {
+        for (global in listOf(mapOf("log.tag" to "D"), mapOf("log.tag" to "debug"), mapOf("persist.log.tag" to "V"))) {
             val (set, line) = quiet(global)
             assertEquals("$global", keys, set)
             assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)

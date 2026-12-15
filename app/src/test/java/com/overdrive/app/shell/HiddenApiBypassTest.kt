@@ -3,10 +3,12 @@ package com.overdrive.app.shell
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Before
 import org.junit.Test
 
 class HiddenApiBypassTest {
 
+    @Before
     @After
     fun forget() {
         for (name in listOf("bypassed", "failed")) {
