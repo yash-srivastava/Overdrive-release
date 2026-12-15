@@ -16,6 +16,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The Binder calls `am broadcast` and `content insert` make for a clip, sent from this process as the shell
@@ -36,6 +37,7 @@ final class InProcessMediaIndex implements StorageManager.MediaIndexer {
     // `content insert` defaults to the system user.
     private static final int USER_SYSTEM = 0;
     private static final long SCAN_POLL_MS = 100L;
+    private static final AtomicBoolean releaseFailureLogged = new AtomicBoolean();
 
     private InProcessMediaIndex() {
     }
@@ -153,8 +155,12 @@ final class InProcessMediaIndex implements StorageManager.MediaIndexer {
                 iam.getMethod("removeContentProviderExternal", String.class, IBinder.class)
                         .invoke(am, MEDIA_AUTHORITY, token);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
             // the insert stands; AMS drops the hold when this process dies
+            if (releaseFailureLogged.compareAndSet(false, true)) {
+                StorageManager.logWarn("video-insert: media provider hold not released (kept until the daemon exits): "
+                        + StorageManager.describeThrowable(t));
+            }
         }
     }
 

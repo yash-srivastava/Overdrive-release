@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -30,9 +31,11 @@ public class StorageManagerMediaScanSafetyTest {
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
+    @Before
     @After
-    public void clearInterruptFlag() {
+    public void clearInterruptFlagAndUnboundCalls() {
         Thread.interrupted();
+        StorageManager.resetInProcessIndexForTest();
     }
 
     @Test
@@ -223,6 +226,83 @@ public class StorageManagerMediaScanSafetyTest {
 
         assertEquals(0, spawned.size());
         assertTrue(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    public void interruptedInProcessInsertStopsWithoutSpawning() throws IOException {
+        File mp4 = tempFolder.newFile("cam_insert_interrupted.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.insertFailure = new InterruptedException("shutdown");
+
+        assertFalse(StorageManager.broadcastFile(mp4, 29, recording(spawned), index));
+
+        assertEquals(0, spawned.size());
+        assertEquals(Arrays.asList("broadcast " + mp4.getAbsolutePath(), "insert " + mp4.getAbsolutePath()),
+                index.calls);
+        assertTrue(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    public void aCallTheFirmwareLacksRunsAsItsCommandForLaterClips() throws IOException {
+        // Android 9: neither binds. Each is tried in-process once, then every clip spawns its command at once.
+        File first = tempFolder.newFile("cam_unbound_1.mp4");
+        File second = tempFolder.newFile("cam_unbound_2.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.broadcastFailure = new NoSuchMethodException("IActivityManager.broadcastIntent");
+        index.insertFailure = new ClassNotFoundException("android.content.IContentProvider");
+
+        assertTrue(StorageManager.broadcastFile(first, 29, recording(spawned), index));
+        assertTrue(StorageManager.broadcastFile(second, 29, recording(spawned), index));
+
+        assertEquals(Arrays.asList("broadcast " + first.getAbsolutePath(), "insert " + first.getAbsolutePath()),
+                index.calls);
+        List<List<String>> expected = new ArrayList<>(shellOnlyCommands(first, 29));
+        expected.addAll(shellOnlyCommands(second, 29));
+        assertEquals(expected, spawned);
+    }
+
+    @Test
+    public void aLackingBroadcastLeavesTheInProcessInsertInUse() throws IOException {
+        File first = tempFolder.newFile("cam_unbound_broadcast_1.mp4");
+        File second = tempFolder.newFile("cam_unbound_broadcast_2.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.broadcastFailure = new NoSuchMethodException("IActivityManager.broadcastIntent");
+
+        assertTrue(StorageManager.broadcastFile(first, 29, recording(spawned), index));
+        assertTrue(StorageManager.broadcastFile(second, 29, recording(spawned), index));
+
+        assertEquals(Arrays.asList("broadcast " + first.getAbsolutePath(), "insert " + first.getAbsolutePath(),
+                "insert " + second.getAbsolutePath()), index.calls);
+        assertEquals(Arrays.asList(shellOnlyCommands(first, 29).get(0), shellOnlyCommands(second, 29).get(0)),
+                spawned);
+    }
+
+    @Test
+    public void anyOtherInProcessFailureIsTriedAgainOnTheNextClip() throws IOException {
+        File first = tempFolder.newFile("cam_denied_1.mp4");
+        File second = tempFolder.newFile("cam_denied_2.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.insertFailure = new java.lang.reflect.InvocationTargetException(new SecurityException("denied"));
+
+        assertTrue(StorageManager.broadcastFile(first, 29, recording(spawned), index));
+        assertTrue(StorageManager.broadcastFile(second, 29, recording(spawned), index));
+
+        assertEquals(Arrays.asList("broadcast " + first.getAbsolutePath(), "insert " + first.getAbsolutePath(),
+                "broadcast " + second.getAbsolutePath(), "insert " + second.getAbsolutePath()), index.calls);
+        assertEquals(Arrays.asList(shellOnlyCommands(first, 29).get(1), shellOnlyCommands(second, 29).get(1)),
+                spawned);
+    }
+
+    @Test
+    public void warningsNameTheExceptionAReflectiveCallThrew() {
+        assertEquals("SecurityException: denied", StorageManager.describeThrowable(
+                new java.lang.reflect.InvocationTargetException(new SecurityException("denied"))));
+        assertEquals("IllegalStateException: media provider not found",
+                StorageManager.describeThrowable(new IllegalStateException("media provider not found")));
     }
 
     @Test
