@@ -52,6 +52,8 @@
     "bydcloud_login_no_vehicles": "Login succeeded but no vehicles were found on this account",
     "bydcloud_vehicle_list_failed": "Login succeeded but the vehicle list could not be read. Try again.",
     "bydcloud_login_pin_rejected": "Login succeeded but the control PIN was not accepted (code {0}). Check the PIN.",
+    "bydcloud_login_pin_step_refused": "Login succeeded but BYD cloud refused the control PIN check (code {0}).",
+    "bydcloud_login_pin_step_refused_with_detail": "Login succeeded but BYD cloud refused the control PIN check (code {0}: {1}).",
     "external_storage_invalid_config_with_detail": "Invalid configuration: {0}",
     "external_storage_cleanup_disabled": "External storage cleanup is disabled in config",
     "external_storage_cleanup_paused_sd_format": "Cleanup paused for SD format",
