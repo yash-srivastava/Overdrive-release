@@ -2225,7 +2225,7 @@ final class VoiceEngine implements PcmSink {
         // a little of the wake word rides along as lead-in: the check hears a run-on "…don't" better with it
         long from = Math.max(Math.max(0L, wordEnd - NEGATION_CONTEXT_SAMPLES), phraseStart - NEGATION_LOOKBACK_SAMPLES);
         long to = Math.min(turnSamples, phraseStart + RATE / 10);
-        short[] seg = recentBetween(from, to);
+        short[] seg = recentBetween(recent, recentPos, recentFull, turnSamples, from, to);
         long segFrom = to - seg.length;
         int phraseAt = (int) Math.max(0L, Math.min(seg.length, phraseStart - segFrom));
         int endAt = (int) Math.max(0L, Math.min(seg.length, wordEnd - segFrom));
@@ -2257,12 +2257,24 @@ final class VoiceEngine implements PcmSink {
         return -1;
     }
 
-    /** Turn audio [from, to), as much of it as the recent ring still holds. */
-    private short[] recentBetween(long from, long to) {
-        long oldest = turnSamples - (recentFull ? recent.length : recentPos);
-        from = Math.max(from, oldest);
+    /** Turn audio [from, to), clipped to retained history and zero-filled beyond the turn end. */
+    static short[] recentBetween(short[] recent, int recentPos, boolean recentFull,
+                                 long turnSamples, long from, long to) {
+        int available = recentFull ? recent.length : recentPos;
+        from = Math.max(from, turnSamples - available);
         if (to <= from) return new short[0];
-        return java.util.Arrays.copyOf(recentTail((int) (turnSamples - from)), (int) (to - from));
+        int tail = Math.min((int) (turnSamples - from), available);
+        if (tail < 0) throw new NegativeArraySizeException();
+        short[] out = new short[(int) (to - from)];
+        int count = Math.min(out.length, tail);
+        if (count > 0) {
+            int start = recentPos - tail;
+            if (start < 0) start += recent.length;
+            int first = Math.min(count, recent.length - start);
+            System.arraycopy(recent, start, out, 0, first);
+            if (first < count) System.arraycopy(recent, 0, out, first, count - first);
+        }
+        return out;
     }
 
     private void onLocalMatch(LocalCommandSpotter.Match m) {
