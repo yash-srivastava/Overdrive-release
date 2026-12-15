@@ -17,8 +17,10 @@ import java.util.concurrent.TimeUnit;
  * The head unit's own voice-assistant duck for a voice turn: POST /api/vehicle/media
  * {"target":"media_duck","action":"state|duck|release","leaseMs":N}. BYD's AudioService honours
  * setTrackVolumeDuck only for its allow-listed assistant packages, so the call names BYD's
- * assistant. A duck that is not renewed is released when its lease runs out, and the marker file
- * lets the next daemon release one that a dead daemon left in force.
+ * assistant. Where that duck is not supported, DiLink 5 turns lower the car's media volume group
+ * instead for the same lease (CarMediaVolume). A duck that is not renewed is released when its
+ * lease runs out, and the marker file lets the next daemon release one that a dead daemon left in
+ * force.
  */
 public final class MediaDuckControl {
 
@@ -49,6 +51,8 @@ public final class MediaDuckControl {
     private static boolean refused;
     /** This daemon ducked media and owes the release. */
     private static boolean owned;
+    /** This daemon lowered the car's media volume group (DiLink 5 path) and owes the restore. */
+    private static boolean loweredVolume;
     private static long leaseUntil;
     private static ScheduledExecutorService timer;
     private static ScheduledFuture<?> expiry;
@@ -68,12 +72,28 @@ public final class MediaDuckControl {
         return stream == STREAM_VOICE_OEM;
     }
 
-    /** Daemon start: a duck the previous daemon left in force is released; nothing to do without its marker. */
+    /** Daemon start: a duck the previous daemon left in force is released; nothing to do without a marker. */
     public static void releaseStaleDuck() {
-        if (!new File(MARKER).exists()) return;
+        boolean byd = new File(MARKER).exists();
+        if (!byd && !CarMediaVolume.hasMarker()) return;
         Thread t = new Thread(() -> {
-            synchronized (lock) {
-                resolveLocked();
+            if (byd) {
+                synchronized (lock) {
+                    resolveLocked();
+                }
+            }
+            for (int tries = 0; tries < 30 && CarMediaVolume.hasMarker(); tries++) {
+                boolean ownedHere;
+                synchronized (lock) {
+                    ownedHere = owned && loweredVolume;
+                    if (!ownedHere) CarMediaVolume.recover();
+                }
+                if (ownedHere || !CarMediaVolume.hasMarker()) return;
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException e) {
+                    return;
+                }
             }
         }, "MediaDuckRecover");
         t.setDaemon(true);
@@ -119,7 +139,8 @@ public final class MediaDuckControl {
                 .put("target", "media_duck")
                 .put("action", action)
                 .put("supported", supportedLocked())
-                .put("ducked", owned);
+                .put("ducked", owned)
+                .put("lowersVolume", !supportedLocked() && CarMediaVolume.available());
     }
 
     // ---- Android-bound part ----
@@ -175,7 +196,16 @@ public final class MediaDuckControl {
 
     /** Ducks (or renews this daemon's duck); a duck someone else holds is left to its owner. */
     private static void duckLocked(long leaseMs) {
-        if (!supportedLocked()) return;
+        if (!supportedLocked()) {
+            if (!loweredVolume) {
+                if (!CarMediaVolume.available() || !CarMediaVolume.lower()) return;
+                loweredVolume = true;
+                owned = true;
+            }
+            leaseUntil = android.os.SystemClock.elapsedRealtime() + leaseMs;
+            scheduleExpiryLocked(leaseMs);
+            return;
+        }
         if (!owned) {
             if (duckedNowLocked()) return;
             if (!invokeDuck(true)) return;
@@ -199,8 +229,13 @@ public final class MediaDuckControl {
         }
         if (!owned) return;
         owned = false;
-        invokeDuck(false);
-        deleteMarker();
+        if (loweredVolume) {
+            loweredVolume = false;
+            CarMediaVolume.recover();
+        } else {
+            invokeDuck(false);
+            deleteMarker();
+        }
         logger.info("Media duck: released (" + why + ")");
     }
 

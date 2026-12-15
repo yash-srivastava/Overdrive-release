@@ -76,6 +76,17 @@ public class MediaSessionClientTest {
     }
 
     @Test
+    public void duckRepliesCarryWhetherTheDaemonLowersTheMediaVolume() throws Exception {
+        assertTrue(MediaSessionClient.parseDuck(new JSONObject()
+                .put("success", true).put("supported", false).put("ducked", false)
+                .put("lowersVolume", true)).lowersVolume);
+        assertFalse(MediaSessionClient.parseDuck(new JSONObject()
+                .put("success", true).put("supported", true)).lowersVolume);
+        assertFalse(MediaSessionClient.parseDuck(new JSONObject()
+                .put("success", false).put("lowersVolume", true)).lowersVolume);
+    }
+
+    @Test
     public void packageTokensAreShortAndKeepTheDistinctiveTail() {
         assertEquals("com.byd.music", MediaSessionClient.shortPackage("com.byd.music"));
         String yt = MediaSessionClient.shortPackage("com.google.android.apps.youtube.music");

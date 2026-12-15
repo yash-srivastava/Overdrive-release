@@ -71,14 +71,16 @@ final class MediaSessionClient {
     static final class Duck {
         final Boolean supported;
         final boolean ducked;
+        final boolean lowersVolume;
 
-        Duck(Boolean supported, boolean ducked) {
+        Duck(Boolean supported, boolean ducked, boolean lowersVolume) {
             this.supported = supported;
             this.ducked = ducked;
+            this.lowersVolume = lowersVolume;
         }
     }
 
-    static final Duck NO_DUCK_REPLY = new Duck(null, false);
+    static final Duck NO_DUCK_REPLY = new Duck(null, false, false);
 
     // ---- Pure (JVM-tested) ----
 
@@ -111,8 +113,9 @@ final class MediaSessionClient {
     /** A daemon without the duck target answers success=false: that is "not supported", not "no answer". */
     static Duck parseDuck(JSONObject reply) {
         if (reply == null) return NO_DUCK_REPLY;
-        if (!reply.optBoolean("success", false)) return new Duck(Boolean.FALSE, false);
-        return new Duck(reply.optBoolean("supported", false), reply.optBoolean("ducked", false));
+        if (!reply.optBoolean("success", false)) return new Duck(Boolean.FALSE, false, false);
+        return new Duck(reply.optBoolean("supported", false), reply.optBoolean("ducked", false),
+                reply.optBoolean("lowersVolume", false));
     }
 
     static Paused parsePause(JSONObject reply) {
