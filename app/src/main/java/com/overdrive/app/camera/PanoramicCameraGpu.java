@@ -249,15 +249,21 @@ public class PanoramicCameraGpu {
         if (want == asked) return;
         long now = System.nanoTime() / 1_000_000L;
         if (now < halReaskAtMs) return;
-        halReaskAtMs = now + 2_000L;
+        LegacyFpsOwner owner = null;
+        if (usesManagedLegacyFps()) {
+            synchronized (legacyFpsLock) {
+                owner = legacyFpsOwner;
+                if (owner == null || owner.camera != cameraObj
+                        || halFpsAsked != asked || now < halReaskAtMs) return;
+                halReaskAtMs = now + 2_000L;
+                legacyFpsRevision++;
+            }
+        } else {
+            halReaskAtMs = now + 2_000L;
+        }
         logger.info("Camera HAL " + asked + " -> " + want + " fps ("
             + (evenCadenceNow() ? "recording: even cadence" : "nothing records: the HAL paces itself") + ")");
-        if (usesManagedLegacyFps()) {
-            LegacyFpsOwner owner;
-            synchronized (legacyFpsLock) {
-                legacyFpsRevision++;
-                owner = legacyFpsOwner;
-            }
+        if (owner != null) {
             applyLatestLegacyFps(owner, false, true);
             return;
         }
@@ -265,12 +271,13 @@ public class PanoramicCameraGpu {
         if (cam == null || USE_CAMERA2_AVM_PATH || USE_DILINK5_QCARCAM_PATH) return;
         try {
             legacyFpsExecutor.execute(() -> {
+                if (cam != cameraObj) return;
                 try {
                     AvmCameraHelper.setCameraFps(cam, want);
                 } catch (Throwable t) {
                     logger.warn("Live setCameraFps failed: " + t.getMessage());
                 }
-                halFpsAsked = want;
+                if (cam == cameraObj) halFpsAsked = want;
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             // the next frame after the 2 s wait asks again
@@ -6203,8 +6210,10 @@ public class PanoramicCameraGpu {
             // reject rate changes. Persistent changes are coalesced after open.
             applyLatestLegacyFps(openingFpsOwner, true, false);
         } else {
-            AvmCameraHelper.setCameraFps(cameraObj, halFpsFor(targetFps));
-            halFpsAsked = halFpsFor(targetFps);
+            Object cam = cameraObj;
+            int requested = halFpsFor(targetFps);
+            AvmCameraHelper.setCameraFps(cam, requested);
+            if (cam == cameraObj) halFpsAsked = requested;
         }
 
         // oem-parity: register the AVMCamera IEventCallback BEFORE the
@@ -12174,12 +12183,13 @@ public class PanoramicCameraGpu {
             com.overdrive.app.camera.dilink5.DiLink5QCarCamBackend
                 .setOutputFps(fps);
         } else if (cam != null) {
+            int requested = halFpsFor(fps);
             try {
-                AvmCameraHelper.setCameraFps(cam, halFpsFor(fps));
+                AvmCameraHelper.setCameraFps(cam, requested);
             } catch (Throwable t) {
                 logger.warn("Live setCameraFps failed: " + t.getMessage());
             }
-            halFpsAsked = halFpsFor(fps);
+            if (cam == cameraObj) halFpsAsked = requested;
         }
         // Keep the stream-lane stride in sync: a recording-mode change can move
         // the camera HAL rate (e.g. 15→30) while a live stream is active, and the
@@ -12195,6 +12205,8 @@ public class PanoramicCameraGpu {
         synchronized (legacyFpsLock) {
             if (camera == null || camera != cameraObj) return null;
             LegacyFpsOwner owner = new LegacyFpsOwner(camera);
+            halFpsAsked = 0;
+            halReaskAtMs = 0L;
             legacyFpsOwner = owner;
             return owner;
         }
@@ -12212,6 +12224,8 @@ public class PanoramicCameraGpu {
         synchronized (legacyFpsLock) {
             if (legacyFpsOwner != null && legacyFpsOwner.camera == camera) {
                 legacyFpsOwner = null;
+                halFpsAsked = 0;
+                halReaskAtMs = 0L;
             }
         }
     }
@@ -12238,7 +12252,8 @@ public class PanoramicCameraGpu {
         synchronized (legacyFpsLock) {
             if (owner == null || owner != legacyFpsOwner || owner.camera != cameraObj
                     || owner.inFlight || (!opening && !owner.live)
-                    || owner.attemptedRevision == legacyFpsRevision) {
+                    || (owner.attemptedRevision == legacyFpsRevision
+                        && (!opening || halFpsAsked == halFpsFor(targetFps)))) {
                 return;
             }
             owner.inFlight = true;
@@ -12260,6 +12275,7 @@ public class PanoramicCameraGpu {
     private void runLegacyFpsUpdate(LegacyFpsOwner owner, boolean opening) {
         long revision;
         int fps;
+        int requested;
         synchronized (legacyFpsLock) {
             if (owner != legacyFpsOwner || owner.camera != cameraObj) {
                 owner.inFlight = false;
@@ -12267,19 +12283,26 @@ public class PanoramicCameraGpu {
             }
             revision = legacyFpsRevision;
             fps = targetFps;
+            requested = halFpsFor(fps);
         }
+        boolean returned = false;
         try {
             // Never hold the intent lock across a call into the vendor HAL.
             if (owner != legacyFpsOwner || owner.camera != cameraObj) return;
-            AvmCameraHelper.setCameraFps(owner.camera, halFpsFor(fps));
-            halFpsAsked = halFpsFor(fps);
+            AvmCameraHelper.setCameraFps(owner.camera, requested);
+            returned = true;
         } catch (Throwable t) {
             if (opening) throw t;
             logger.warn("Live setCameraFps failed: " + t.getMessage());
         } finally {
             synchronized (legacyFpsLock) {
-                // A false return may still apply the rate; do not retry an identical revision.
-                owner.attemptedRevision = fps == targetFps ? legacyFpsRevision : revision;
+                if (owner == legacyFpsOwner && owner.camera == cameraObj) {
+                    // A false return can still apply the rate. Remember the request,
+                    // and consume newer intent only if it still asks for that rate.
+                    if (returned) halFpsAsked = requested;
+                    owner.attemptedRevision = fps == targetFps && requested == halFpsFor(fps)
+                            ? legacyFpsRevision : revision;
+                }
                 owner.inFlight = false;
             }
             // Coalesce updates arriving during the call. Each worker makes one

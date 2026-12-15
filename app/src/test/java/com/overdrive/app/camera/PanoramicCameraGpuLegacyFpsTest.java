@@ -154,6 +154,7 @@ public class PanoramicCameraGpuLegacyFpsTest {
             assertFalse((Boolean) call(pipeline, "closeCameraForPath",
                     new Class<?>[] {Object.class}, old));
             assertNull(field("legacyFpsOwner").get(pipeline));
+            assertEquals(0, field("halFpsAsked").getInt(pipeline));
             pipeline.setTargetFps(7);
             FakeCamera next = new FakeCamera();
             attach(pipeline, next);
@@ -161,6 +162,7 @@ public class PanoramicCameraGpuLegacyFpsTest {
             inFlight.get(WAIT_SECONDS, TimeUnit.SECONDS);
             assertEquals(List.of(30, 5), old.requests);
             assertEquals(List.of(7), next.requests);
+            assertEquals(7, field("halFpsAsked").getInt(pipeline));
         } finally {
             release.countDown();
             caller.shutdownNow();
@@ -180,6 +182,82 @@ public class PanoramicCameraGpuLegacyFpsTest {
         applyOpening(pipeline, owner);
         activate(pipeline, owner);
         assertEquals(List.of(30, 5), camera.requests);
+    }
+
+    @Test
+    public void openingRechecksTheCadenceBeforeAttaching() throws Exception {
+        for (boolean initiallyDrawing : new boolean[] {false, true}) {
+            for (boolean accepted : new boolean[] {false, true}) {
+                checkCadenceFlip(true, initiallyDrawing, accepted, false);
+            }
+        }
+    }
+
+    @Test
+    public void liveCadenceFlipReasksWithTheLatestCadence() throws Exception {
+        for (boolean initiallyDrawing : new boolean[] {false, true}) {
+            for (boolean accepted : new boolean[] {false, true}) {
+                checkCadenceFlip(false, initiallyDrawing, accepted, false);
+                checkCadenceFlip(false, initiallyDrawing, accepted, true);
+            }
+        }
+    }
+
+    private static void checkCadenceFlip(boolean opening, boolean initiallyDrawing, boolean accepted,
+            boolean reaskInFlight) throws Exception {
+        PanoramicCameraGpu pipeline = pipeline();
+        FakeCamera camera = new FakeCamera();
+        List<Runnable> queued = new ArrayList<>();
+        field("legacyFpsExecutor").set(pipeline, (Executor) queued::add);
+        pipeline.setTargetFps(opening ? 15 : 16);
+        pipeline.setRecorderLaneEnabled(initiallyDrawing);
+        Object owner = beginOpening(pipeline, camera);
+        if (!opening) {
+            applyOpening(pipeline, owner);
+            activate(pipeline, owner);
+            camera.requests.clear();
+        }
+        camera.accepted = accepted;
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        camera.onRate = fps -> {
+            entered.countDown();
+            await(release);
+        };
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> inFlight = caller.submit(() -> {
+                if (opening) applyOpening(pipeline, owner);
+                else pipeline.setTargetFps(15);
+                return null;
+            });
+            await(entered);
+            pipeline.setRecorderLaneEnabled(!initiallyDrawing);
+            if (reaskInFlight) call(pipeline, "maybeReapplyHalFps", new Class<?>[] {});
+            release.countDown();
+            inFlight.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            int sent = initiallyDrawing ? 30 : 15;
+            int desired = initiallyDrawing ? 15 : 30;
+            assertEquals(List.of(sent), camera.requests);
+            assertEquals(sent, field("halFpsAsked").getInt(pipeline));
+            if (opening) {
+                applyOpening(pipeline, owner);
+                activate(pipeline, owner);
+            } else if (!reaskInFlight) {
+                call(pipeline, "maybeReapplyHalFps", new Class<?>[] {});
+            }
+            runAll(queued);
+            assertEquals(List.of(sent, desired), camera.requests);
+            // Even a vendor refusal is an attempt and does not cause repeated calls.
+            field("halReaskAtMs").setLong(pipeline, 0L);
+            call(pipeline, "maybeReapplyHalFps", new Class<?>[] {});
+            runAll(queued);
+            assertEquals(List.of(sent, desired), camera.requests);
+            assertEquals(desired, field("halFpsAsked").getInt(pipeline));
+        } finally {
+            release.countDown();
+            caller.shutdownNow();
+        }
     }
 
     @Test
