@@ -332,6 +332,21 @@ class TailscaleLauncher(
                 "done"
             )
         }
+
+        /** [getTailscaledFingerprint]'s answer from a shared [ProcessSnapshot]. */
+        @JvmStatic
+        fun fingerprintIn(snapshot: ProcessSnapshot): String? =
+            fingerprintOf(snapshot.pidofOrPs("tailscaled").joinToString(" "))
+
+        /** Sorted, distinct decimal PIDs from pidof/ps output, or null when there are none. */
+        internal fun fingerprintOf(output: String): String? = output
+            .trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotEmpty() && it.all(Char::isDigit) }
+            .distinct()
+            .sortedBy { it.toLongOrNull() ?: Long.MAX_VALUE }
+            .joinToString(" ")
+            .takeIf { it.isNotEmpty() }
     }
 
     private enum class BackendState {
@@ -624,8 +639,11 @@ class TailscaleLauncher(
         )
     }
 
-    fun needsLogin(callback: (Boolean) -> Unit) {
-        isTunnelRunning { isRunning ->
+    fun needsLogin(callback: (Boolean) -> Unit) = needsLogin(null, callback)
+
+    /** With a [snapshot], tailscaled's PIDs come from it instead of `pidof`. */
+    fun needsLogin(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) {
+        isTunnelRunning(snapshot) { isRunning ->
             if (isRunning) {
                 runTailscaleCommand(
                     cmd = "status || echo done",
@@ -939,13 +957,7 @@ class TailscaleLauncher(
                 "ps -A | grep tailscaled | grep -v grep | awk '{print \$2}'",
             callback = object : AdbShellExecutor.ShellCallback {
                 override fun onSuccess(output: String) {
-                    val pids = output
-                        .trim()
-                        .split(Regex("\\s+"))
-                        .filter { it.isNotEmpty() && it.all(Char::isDigit) }
-                        .distinct()
-                        .sortedBy { it.toLongOrNull() ?: Long.MAX_VALUE }
-                    callback(pids.joinToString(" ").takeIf { it.isNotEmpty() })
+                    callback(fingerprintOf(output))
                 }
 
                 override fun onError(error: String) {
@@ -1654,6 +1666,12 @@ class TailscaleLauncher(
         getTailscaledFingerprint { callback(it != null) }
     }
 
+    private fun isTunnelRunning(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
+        fingerprint(snapshot) { callback(it != null) }
+
+    private fun fingerprint(snapshot: ProcessSnapshot?, callback: (String?) -> Unit) =
+        if (snapshot != null) callback(fingerprintIn(snapshot)) else getTailscaledFingerprint(callback)
+
     fun stopTunnel(callback: TailscaleCallback) {
         invalidateDashboardLifecycle()
         cancelDashboardServeWatch()
@@ -1680,11 +1698,14 @@ class TailscaleLauncher(
         )
     }
 
-    fun getTunnelUrl(callback: (String?) -> Unit) {
-        getTailscaledFingerprint { fingerprint ->
+    fun getTunnelUrl(callback: (String?) -> Unit) = getTunnelUrl(null, callback)
+
+    /** With a [snapshot], tailscaled's PIDs come from it instead of `pidof`. */
+    fun getTunnelUrl(snapshot: ProcessSnapshot?, callback: (String?) -> Unit) {
+        fingerprint(snapshot) { fingerprint ->
             if (fingerprint == null) {
                 callback(null)
-                return@getTailscaledFingerprint
+                return@fingerprint
             }
 
             getBackendState { state ->

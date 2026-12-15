@@ -85,6 +85,10 @@ class ZrokLauncher(
         
         // Prefix for unique name generation (no hyphens allowed!)
         private const val UNIQUE_NAME_PREFIX = "overdrive"
+
+        /** [isTunnelRunning]'s verdict from a shared [ProcessSnapshot]. */
+        @JvmStatic
+        fun isShareRunningIn(snapshot: ProcessSnapshot): Boolean = snapshot.argsMatch("zrok share")
         
         // Proxy settings for sing-box (socks5 for zrok)
         private const val PROXY_HOST = "127.0.0.1"

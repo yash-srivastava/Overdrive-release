@@ -46,6 +46,12 @@ object OptSwitch {
     /** Camera (legacy even cadence): the HAL at the target rate while nothing records, native only for recordings. */
     const val HAL_TARGET = "hal_target"
 
+    /**
+     * Daemon status poll: only while a screen shows it, from one `ps` per tick. "0" restores the always-on poll
+     * with per-launcher commands.
+     */
+    const val DAEMONS_POLL = "daemons_poll"
+
     /** True only when [name]'s property is "1": for diagnostics that stay off unless asked for. */
     @JvmStatic
     fun optedIn(name: String): Boolean = prop(PREFIX + name) == "1"

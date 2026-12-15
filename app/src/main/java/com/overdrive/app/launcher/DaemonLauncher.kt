@@ -3005,7 +3005,29 @@ class DaemonLauncher(
             }
         )
     }
-    
+
+    /** One [ProcessSnapshot] for a whole status tick; null when the probe failed. */
+    fun processSnapshot(callback: (ProcessSnapshot?) -> Unit) {
+        adbShellExecutor.execute(
+            command = ProcessSnapshot.COMMAND,
+            callback = object : AdbShellExecutor.ShellCallback {
+                override fun onSuccess(output: String) { callback(ProcessSnapshot.parse(output)) }
+                override fun onError(error: String) { callback(null) }
+            }
+        )
+    }
+
+    /** [getProcessUptime] read from a shared snapshot. */
+    fun getProcessUptime(snapshot: ProcessSnapshot, processName: String): String? =
+        snapshot.uptimeOf(processName)?.takeIf { it.contains(":") }?.let { formatUptime(it) }
+
+    /** [getSubprocesses] read from a shared snapshot. */
+    fun getSubprocesses(snapshot: ProcessSnapshot, processPatterns: List<String>): List<ProcessInfo> =
+        if (processPatterns.isEmpty()) emptyList()
+        else snapshot.matching(processPatterns).map { row ->
+            ProcessInfo(extractProcessName(row.args, processPatterns), row.pid, formatUptime(row.etime))
+        }
+
     private fun extractProcessName(cmd: String, patterns: List<String>): String {
         // Try to match against known patterns and return friendly name
         for (pattern in patterns) {
