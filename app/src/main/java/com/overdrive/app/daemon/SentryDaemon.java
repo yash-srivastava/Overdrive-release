@@ -44,7 +44,7 @@ public class SentryDaemon {
         DaemonLogger.configure(DaemonLogger.Config.defaults()
             .withStdoutLog(true)
             .withFileLog(true)
-            .withConsoleLog(true));
+            .withConsoleLog(!com.overdrive.app.logging.DaemonLogger.QUIET_LOGS));
         
         // Initialize logger based on UID
         String logDir = (myUid == 1000) 

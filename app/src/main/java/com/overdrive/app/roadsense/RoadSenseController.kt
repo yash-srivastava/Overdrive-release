@@ -1824,8 +1824,7 @@ class RoadSenseController @JvmOverloads constructor(
         val id = store.upsertDetection(hazard, now)
         val msg = "hazard ${v.type}/${sev.severity} realness=${"%.2f".format(v.realnessScore)} " +
             "${if (v.pitchCoupletUsed) (if (v.pitchCoupletSign < 0) "pitch:pot " else "pitch:brk ") else ""}" +
-            "cross=${"%.2f".format(v.crossingScore)} conf=${"%.2f".format(sev.confidence)} " +
-            "@${pose.lat},${pose.lng} id=$id"
+            "cross=${"%.2f".format(v.crossingScore)} conf=${"%.2f".format(sev.confidence)} id=$id"
         Log.i(TAG, msg)
         plog.info(msg)
 
@@ -1923,7 +1922,7 @@ class RoadSenseController @JvmOverloads constructor(
             altitudeM = pose.altitudeM,
         )
         val id = store.upsertDetection(hazard, now)
-        Log.i(TAG, "rough_section sev=$severity @${pose.lat},${pose.lng} id=$id")
+        Log.i(TAG, "rough_section sev=$severity id=$id")
     }
 
     // Rolling candidate-rate window for washboard rejection (R-DET-5).
