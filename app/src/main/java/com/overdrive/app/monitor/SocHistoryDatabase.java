@@ -9948,7 +9948,7 @@ public class SocHistoryDatabase {
                 ? Double.valueOf(v) : JSONObject.NULL;
     }
 
-    private JSONObject chargingRowToJson(ResultSet rs) throws Exception {
+    private JSONObject chargingRowToJson(ResultSet rs, boolean includeHistoryMetrics) throws Exception {
         JSONObject o = new JSONObject();
         long start = rs.getLong("start_time");
         long end = rs.getLong("end_time");
@@ -10101,9 +10101,11 @@ public class SocHistoryDatabase {
             int liveIsDc = currentChargingTypeVerdict();
             o.put("isDc", liveIsDc == 1 ? Boolean.TRUE : liveIsDc == 0 ? Boolean.FALSE : JSONObject.NULL);
             if (livePeak > 0) o.put("peakPower", livePeak);
-            double liveAverage = resolveAveragePowerKw(
-                    start, chargingPowerSum, chargingPowerCount);
-            if (liveAverage > 0) o.put("avgPower", liveAverage);
+            if (includeHistoryMetrics) {
+                double liveAverage = resolveAveragePowerKw(
+                        start, chargingPowerSum, chargingPowerCount);
+                if (liveAverage > 0) o.put("avgPower", liveAverage);
+            }
             try {
                 VehicleDataMonitor vm = VehicleDataMonitor.getInstance();
                 double liveSoc = Double.NaN;
@@ -10441,8 +10443,19 @@ public class SocHistoryDatabase {
      * rows so the caller can detect "has more" by a full page (Trips convention).
      */
     public synchronized JSONArray getChargingSessionsV2(int daysBack, int limit, int offset) {
+        return getChargingSessionsV2(daysBack, limit, offset, true);
+    }
+
+    /** Newest row for the live widget, without the live average or preceding odometer lookup. */
+    public synchronized JSONObject getLatestChargingSessionForLiveDisplay(int daysBack) {
+        return getChargingSessionsV2(daysBack, 1, 0, false).optJSONObject(0);
+    }
+
+    private JSONArray getChargingSessionsV2(int daysBack, int limit, int offset,
+                                           boolean includeHistoryMetrics) {
         try {
-            return getChargingSessionsV2Strict(daysBack, limit, offset);
+            return getChargingSessionsV2RangeStrict(chargingHistoryStart(daysBack), Long.MAX_VALUE,
+                    limit, offset, includeHistoryMetrics);
         } catch (java.sql.SQLException e) {
             logger.error("Failed to get charging sessions v2", e);
             try { reconnect(); } catch (Exception ignored) {}
@@ -10453,8 +10466,11 @@ public class SocHistoryDatabase {
     /** Strict API-facing list: storage failure throws; a genuine empty result returns an empty array. */
     public synchronized JSONArray getChargingSessionsV2Strict(
             int daysBack, int limit, int offset) throws java.sql.SQLException {
-        long from = System.currentTimeMillis() - (daysBack * 24L * 60 * 60 * 1000L);
-        return getChargingSessionsV2RangeStrict(from, Long.MAX_VALUE, limit, offset);
+        return getChargingSessionsV2RangeStrict(chargingHistoryStart(daysBack), Long.MAX_VALUE, limit, offset);
+    }
+
+    private static long chargingHistoryStart(int daysBack) {
+        return System.currentTimeMillis() - (daysBack * 24L * 60 * 60 * 1000L);
     }
 
     /**
@@ -10477,6 +10493,11 @@ public class SocHistoryDatabase {
     /** Strict API-facing range list: storage failure is distinct from a valid empty range. */
     public synchronized JSONArray getChargingSessionsV2RangeStrict(
             long fromMs, long toMs, int limit, int offset) throws java.sql.SQLException {
+        return getChargingSessionsV2RangeStrict(fromMs, toMs, limit, offset, true);
+    }
+
+    private JSONArray getChargingSessionsV2RangeStrict(long fromMs, long toMs, int limit, int offset,
+                                                       boolean includeHistoryMetrics) throws java.sql.SQLException {
         JSONArray results = new JSONArray();
         final Connection conn = requireChargingHistoryReadConnection();
         try {
@@ -10488,11 +10509,11 @@ public class SocHistoryDatabase {
                 pstmt.setInt(3, limit);
                 pstmt.setInt(4, offset);
                 try (ResultSet rs = pstmt.executeQuery()) {
-                    while (rs.next()) results.put(chargingRowToJson(rs));
+                    while (rs.next()) results.put(chargingRowToJson(rs, includeHistoryMetrics));
                 }
             }
             noteReadOk();
-            attachKmSinceLastCharge(conn, results);
+            if (includeHistoryMetrics) attachKmSinceLastCharge(conn, results);
             return results;
         } catch (Exception e) {
             if (isSqlFailure(e)) noteReadFailed();
@@ -10520,7 +10541,7 @@ public class SocHistoryDatabase {
             try (PreparedStatement pstmt = conn.prepareStatement(sql)) {
                 pstmt.setLong(1, id);
                 try (ResultSet rs = pstmt.executeQuery()) {
-                    JSONObject result = rs.next() ? chargingRowToJson(rs) : null;
+                    JSONObject result = rs.next() ? chargingRowToJson(rs, true) : null;
                     noteReadOk();
                     if (result != null) {
                         JSONArray one = new JSONArray();

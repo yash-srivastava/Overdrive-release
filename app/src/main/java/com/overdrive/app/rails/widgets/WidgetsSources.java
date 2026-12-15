@@ -184,8 +184,7 @@ final class WidgetsSources {
                 if (!active && live.charging) active = true;
                 if (live.timeToFullMin > 0) out.chargeMinutesLeft = live.timeToFullMin;
                 if (active) {
-                    JSONArray rows = db.getChargingSessionsV2(7, 1, 0);
-                    JSONObject r = rows != null ? rows.optJSONObject(0) : null;
+                    JSONObject r = db.getLatestChargingSessionForLiveDisplay(7);
                     if (r != null && r.optBoolean("inProgress", false) && (r.optBoolean("chargingNow", false) || live.charging)) row = r;
                     double liveKwh = live.sessionKwh > 0 ? live.sessionKwh : 0;
                     boolean poisoned = row != null && "poisoned".equals(row.optString("powerDataQuality", ""));

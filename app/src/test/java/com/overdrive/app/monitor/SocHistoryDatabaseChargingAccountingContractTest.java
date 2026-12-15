@@ -1440,7 +1440,7 @@ public class SocHistoryDatabaseChargingAccountingContractTest {
         String byId = between(source,
                 "public synchronized JSONObject getChargingSessionByIdStrict",
                 "/** Per-session fine-grained");
-        assertTrue(byId.contains("rs.next() ? chargingRowToJson(rs) : null"));
+        assertTrue(byId.contains("rs.next() ? chargingRowToJson(rs, true) : null"));
         assertTrue(byId.contains("throw chargingHistoryReadException"));
 
         String lenient = between(source,
