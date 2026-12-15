@@ -221,6 +221,8 @@ public class PanoramicCameraGpu {
     private volatile int halFpsAsked;
     /** Earliest time (ms, nanoTime) for the next re-ask while the HAL's rate lags what it should be: one ask every 2 s at most. */
     private volatile long halReaskAtMs;
+    /** Whether live HAL rate changes take on this camera, judged from delivered frames (legacy CPU-reader units). */
+    private final HalRateCheck halRateCheck = new HalRateCheck();
 
     /**
      * Even cadence (the HAL at its native rate, {@link CaptureCadenceGate} keeping evenly spaced frames) only while the
@@ -230,12 +232,32 @@ public class PanoramicCameraGpu {
      */
     private boolean evenCadenceNow() {
         GpuMosaicRecorder r = recorder;
-        return CaptureCadenceGate.evenNow(EVEN_CADENCE, OPT_HAL_TARGET, recorderLaneEnabled, r != null && r.isRecording());
+        // A camera that refused a live rate change keeps the HAL at its native rate with even cadence (pre-#2303)
+        // for the rest of its session: the target-rate saving only holds where the HAL follows live changes.
+        return CaptureCadenceGate.evenNow(EVEN_CADENCE, OPT_HAL_TARGET && !halRateCheck.refused(), recorderLaneEnabled,
+            r != null && r.isRecording());
     }
 
     /** Rate to ask the HAL for: its native rate when {@link CaptureCadenceGate} paces instead. */
     private int halFpsFor(int fps) {
         return CaptureCadenceGate.halFps(evenCadenceNow(), fps);
+    }
+
+    /**
+     * GL thread, per frame on legacy CPU-reader units: whether the last live HAL rate change took. setCameraFps's
+     * return value says nothing either way (one DiLink 3 returns false yet applies the rate; some units refuse every
+     * change once a consumer is bound), so the delivered frame spacing decides ({@link HalRateCheck}). A refused change
+     * puts this camera session back on even cadence from the native rate; the next camera open tries again.
+     */
+    private void checkHalRate(long frameNs) {
+        HalRateCheck.Verdict v = halRateCheck.frame(cameraObj, frameNs, halFpsAsked);
+        if (v == HalRateCheck.Verdict.REFUSED) {
+            logger.warn("Camera HAL live rate change refused (asked " + halRateCheck.askedFps() + ", delivering "
+                + halRateCheck.deliveredText() + "): even cadence from 30");
+        } else if (v == HalRateCheck.Verdict.VERIFIED) {
+            logger.info("Camera HAL live rate change verified (asked " + halRateCheck.askedFps() + ", delivering "
+                + halRateCheck.deliveredText() + ")");
+        }
     }
 
     /**
@@ -6435,6 +6457,7 @@ public class PanoramicCameraGpu {
             }
             final long frameNs = nextFrameTimestampNs(image, pickupNs);
             if (captureClockEligible) halCadenceStats.add(frameNs);
+            if (captureClockEligible && EVEN_CADENCE && OPT_HAL_TARGET) checkHalRate(frameNs);
             if (EVEN_CADENCE && OPT_HAL_TARGET) maybeReapplyHalFps();
             if (EVEN_CADENCE && captureClockEligible && evenCadenceNow() && !cadenceGate.admit(frameNs, targetFps)) {
                 return false;  // not due: straight back to the HAL (closed below)
