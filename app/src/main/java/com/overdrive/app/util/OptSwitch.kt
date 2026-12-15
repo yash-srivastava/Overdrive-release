@@ -25,6 +25,9 @@ object OptSwitch {
      */
     const val GRID_ROWS = "grid_rows"
 
+    /** Telemetry: one poll thread re-armed on a rate change, and the slow rate only 30 s after the overlay stops. */
+    const val TELEMETRY_STEADY = "telemetry_steady"
+
     /** True unless [name]'s property is "0". */
     @JvmStatic
     fun on(name: String): Boolean = prop(PREFIX + name) != "0"
