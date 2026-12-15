@@ -4,7 +4,7 @@
     <string name="projection_app_keyboard">Keyboard</string>
     <string name="projection_app_guidance">App tools</string>
     <string name="projection_tools_select_app">Select a cast app first.</string>
-    <string name="projection_tools_daemon_unavailable">The cluster daemon is unavailable. Try again when it is connected.</string>
+    <string name="projection_tools_daemon_unavailable">The camera service is unavailable. Try again when it is connected.</string>
     <string name="projection_tools_save">Save</string>
     <string name="projection_tools_save_failed">Could not save the setting. Please try again.</string>
     <string name="projection_density_description">Density for %1$s on its next cast. Use 0 to keep the display density, or 96–480 DPI.\n\nDensity affects every map and overlay on that display during the cast. After stopping, the previous override is restored when the display is safely available.</string>

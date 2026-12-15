@@ -107,7 +107,7 @@
     <string name="overlay_mode_proximity_cd">Proximity-guard recording</string>
     <string name="overlay_recording_mode_failed">Recording mode change failed</string>
     <string name="overlay_recording_mode_failed_fmt">Recording mode change failed: %1$s</string>
-    <string name="overlay_recording_mode_no_response">the camera daemon is not responding</string>
+    <string name="overlay_recording_mode_no_response">the camera service is not responding</string>
 
     <!-- item_log_entry placeholders (timestamp/tag/message are runtime, but these are
          placeholder/preview text used at design time and visible in some empty states) -->
@@ -118,7 +118,7 @@
     <!-- item_safe_location -->
 
     <!-- item_daemon_card -->
-    <string name="daemon_card_default_name">Daemon Name</string>
+    <string name="daemon_card_default_name">Service name</string>
     <string name="daemon_card_default_status">Status message</string>
     <string name="daemon_card_subprocesses">SUBPROCESSES</string>
 
@@ -167,7 +167,7 @@
     <string name="camera_mode_option_surfacetexture">SurfaceTexture — Atto 2 DM-i</string>
     <string name="camera_mode_current_surfacetexture">Current: SurfaceTexture</string>
     <string name="camera_mode_save">Apply &amp; restart</string>
-    <string name="camera_mode_hint">Changing the mode restarts the camera daemon. If video looks wrong (squished, missing quadrants, red overlay), try the other mode.</string>
+    <string name="camera_mode_hint">Changing the mode restarts the camera service. If video looks wrong (squished, missing quadrants, red overlay), try the other mode.</string>
 
     <!-- DiLink 5 native camera order (only visible in DiLink 5 mode) -->
     <string name="camera_dilink5_mapping_title">DiLink 5 Camera Order</string>
@@ -178,7 +178,7 @@
     <string name="camera_dilink5_mapping_standard">Standard — 0,1,2,3</string>
     <string name="camera_dilink5_mapping_opposite">Swap front/rear + left/right — 2,3,0,1</string>
     <string name="camera_dilink5_mapping_shark">Shark / DMO — 8,9,5,4</string>
-    <string name="camera_dilink5_mapping_hint">The opposite-pairs option is only a candidate for the reported symptom; verify all four previews before applying. Saving restarts the camera daemon.</string>
+    <string name="camera_dilink5_mapping_hint">The opposite-pairs option is only a candidate for the reported symptom; verify all four previews before applying. Saving restarts the camera service.</string>
     <string name="camera_dilink5_mapping_unchanged">Camera order is already selected.</string>
     <string name="camera2_order_title">360 Camera Order</string>
     <string name="camera2_order_subtitle">Order of the four views in the 360 camera image. Keep Auto unless the front, rear, left and right views appear in the wrong places.</string>
@@ -187,13 +187,13 @@
     <string name="camera2_order_auto">Auto — camera default</string>
     <string name="camera2_order_standard">Standard — front, right, left, rear</string>
     <string name="camera2_order_opposite">Swap front/rear + left/right — rear, left, right, front</string>
-    <string name="camera2_order_hint">Applies to recordings, live view, detection and alerts. Saving restarts the camera daemon.</string>
+    <string name="camera2_order_hint">Applies to recordings, live view, detection and alerts. Saving restarts the camera service.</string>
 
     <!-- DiLink 4 compatibility options (only effective in DiLink 4 mode) -->
     <string name="camera_dilink4_tweaks_title">DiLink 4 Compatibility</string>
     <string name="camera_dilink4_tweaks_subtitle">Per-vehicle adjustments for the DiLink 4 path. Only effective when DiLink 4 mode is selected above.</string>
     <string name="camera_dilink4_save">Apply</string>
-    <string name="camera_dilink4_hint">Enable only the compatibility options needed by this vehicle. Daemon restart applies the change.</string>
+    <string name="camera_dilink4_hint">Enable only the compatibility options needed by this vehicle. The change applies when the camera service restarts.</string>
     <string name="camera_dilink4_passive_apa_label">Use passive APA port 0</string>
     <string name="camera_dilink4_passive_apa_subtitle">Leaves the OEM panorama output untouched and records preview port 0 as supplied. Use when forced panorama control opens the red calibration screen. Some models expose two views instead of four.</string>
     <string name="camera_dilink4_red_mask_label">Suppress red calibration overlay (GL)</string>
@@ -210,7 +210,7 @@
     <string name="camera_option_3">Camera 3</string>
     <string name="camera_option_4">Camera 4</string>
     <string name="camera_option_5">Camera 5</string>
-    <string name="camera_selection_hint">Auto picks the right camera for your trim on every boot. Camera 1 = BYD Seal, Camera 0 = Atto trims. Restart the daemon after changing camera ID for the setting to take effect.</string>
+    <string name="camera_selection_hint">Auto picks the right camera for your trim on every boot. Camera 1 = BYD Seal, Camera 0 = Atto trims. Restart the camera service after changing camera ID for the setting to take effect.</string>
 
     <!-- OEM Dashcam camera ID picker (Phase 5: separate forward-sensor pipeline) -->
     <string name="camera_oem_dashcam_title">Windshield camera ID</string>
@@ -221,7 +221,7 @@
     <string name="camera_concurrent_probe_label">Test dual-camera support on next boot</string>
     <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run pano + windshield camera concurrently. Runs once on the next restart while parked. Required to verify All + Windshield in Live View, but not for separate camera views or driving recording. Leave OFF unless you need to verify dual-camera support. The check may briefly interrupt recording.</string>
     <string name="camera_decoupled_lane_label">Decoupled encoder pipeline (reverse-camera fix)</string>
-    <string name="camera_decoupled_lane_subtitle">Copies each camera frame before encoding so a recording stall can never starve the car\'s own reverse-camera view. Legacy camera mode only; costs ~60 MB GPU memory and one extra GPU pass per frame. Takes effect on the next camera restart (ACC cycle or daemon restart).</string>
+    <string name="camera_decoupled_lane_subtitle">Copies each camera frame before encoding so a recording stall can never starve the car\'s own reverse-camera view. Legacy camera mode only; costs ~60 MB GPU memory and one extra GPU pass per frame. Takes effect on the next camera restart (ACC cycle or camera service restart).</string>
     <string name="camera_recording_engine_title">Recording engine</string>
     <string name="camera_recording_engine_label">Record on the CPU while the car is on</string>
     <string name="camera_recording_engine_hint">CPU: the smoothest screen while you drive.\nGPU: the best recordings. Lens correction and the speed/time overlay are always saved in the clip.</string>
@@ -297,7 +297,7 @@
     <string name="camera_role_label">Role mapping</string>
     <string name="camera_candidate_previous">Previous</string>
     <string name="camera_candidate_next">Next</string>
-    <string name="camera_preview_unavailable">Preview unavailable yet. Try another candidate or refresh by reopening the dialog after the daemon restarts.</string>
+    <string name="camera_preview_unavailable">Preview unavailable yet. Try another candidate or refresh by reopening the dialog after the camera service restarts.</string>
     <string name="camera_mapping_save">Save</string>
     <string name="camera_mapping_clear">Clear role</string>
     <string name="camera_mapping_saved">Camera mapping saved.</string>
@@ -314,7 +314,7 @@
     <string name="camera_role_pano_right">360 Right</string>
     <string name="camera_candidate_direct">Direct camera %1$d</string>
     <string name="camera_candidate_slice">Merged slice %1$d</string>
-    <string name="camera_mapping_hint">OverDrive keeps the legacy startup behavior by default, but now lets you calibrate the merged panoramic strip properly. Preview each raw merged slice, map the logical 360 roles to the slice that actually shows front/right/rear/left on your vehicle, and the daemon will reuse that layout for recording, streaming, and AI after restart.</string>
+    <string name="camera_mapping_hint">OverDrive keeps the legacy startup behavior by default, but now lets you calibrate the merged panoramic strip properly. Preview each raw merged slice, map the logical 360 roles to the slice that actually shows front/right/rear/left on your vehicle, and the camera service will reuse that layout for recording, streaming, and AI after restart.</string>
 
     <!-- fragment_dashboard -->
     <string name="dashboard_scan_to_connect">Scan to Connect</string>
@@ -539,7 +539,7 @@
 
     <!-- dialog_zrok_token -->
     <string name="zrok_enable_token_hint">Enable Token</string>
-    <string name="zrok_token_storage_note">Token is stored securely and shared between app and daemon processes.</string>
+    <string name="zrok_token_storage_note">Token is stored securely and shared between the app and its background services.</string>
     <string name="zrok_reset_environment">Reset Zrok Environment</string>
     <string name="zrok_reset_environment_desc">Removes environment and token. You will need to re-enable with your token (uses a device slot).</string>
 
@@ -630,7 +630,7 @@
          otherwise a static body. The library re-polls every 1.5s and
          transitions out automatically once results land. -->
     <string name="recording_lib_building_index_title">Building library index</string>
-    <string name="recording_lib_building_index_body">One moment while the daemon scans your recordings.</string>
+    <string name="recording_lib_building_index_body">One moment while OverDrive scans your recordings.</string>
     <string name="recording_lib_building_index_progress">Indexed %1$d of %2$d clips…</string>
     <!-- Shown when the daemon reports its recordings index is down (the H2
          store closed underneath it). The clips are still on disk, so this must
@@ -844,13 +844,13 @@
     <string name="toast_restarting_camera_daemon">Restarting camera daemon…</string>
     <string name="toast_camera_daemon_restarting">Camera daemon restarting with full probe</string>
     <string name="toast_camera_restart_failed">Config cleared but daemon restart failed. Please restart manually.</string>
-    <string name="toast_camera_settings_saved_restarting">Camera settings saved — restarting camera daemon…</string>
-    <string name="toast_camera_settings_restart_failed">Camera settings were saved, but daemon restart failed. Please restart it manually.</string>
+    <string name="toast_camera_settings_saved_restarting">Camera settings saved — restarting camera service…</string>
+    <string name="toast_camera_settings_restart_failed">Camera settings were saved, but the camera service failed to restart. Please restart it manually.</string>
     <string name="toast_failed_with_message_x">Failed: %1$s</string>
     <string name="toast_soh_reset_success">Battery health estimate reset — it will update from the next reading</string>
     <string name="toast_soh_reset_failed_no_daemon">Reset failed — daemon not responding and file not writable</string>
-    <string name="toast_soh_reset_failed_daemon_unreachable">Reset failed — the OverDrive daemon is not responding</string>
-    <string name="toast_soh_reset_slow_reply">The OverDrive daemon didn\'t answer in time — the reset may still finish</string>
+    <string name="toast_soh_reset_failed_daemon_unreachable">Reset failed — the camera service is not responding</string>
+    <string name="toast_soh_reset_slow_reply">The camera service didn\'t answer in time — the reset may still finish</string>
     <string name="toast_soh_reset_failed_with_message">Reset failed: %1$s</string>
     <string name="toast_select_at_least_one_category">Select at least one category</string>
     <string name="toast_reset_failed_with_error">Reset failed: %1$s</string>
@@ -927,8 +927,8 @@
     <string name="dialog_regenerate_token_title">Regenerate Token</string>
     <string name="dialog_regenerate_token_message">This will invalidate the current token. All active sessions will be logged out. Continue?</string>
     <string name="toast_token_regenerated_logged_out">New token generated. All sessions logged out.</string>
-    <string name="toast_token_regenerated_restart">Token regenerated. Daemon may need restart to apply.</string>
-    <string name="toast_token_regenerated_no_notify">Token regenerated. Could not notify daemon.</string>
+    <string name="toast_token_regenerated_restart">Token regenerated. The camera service may need a restart to apply it.</string>
+    <string name="toast_token_regenerated_no_notify">Token regenerated. Could not notify the camera service.</string>
     <string name="toast_token_regenerated">Token regenerated</string>
     <string name="toast_token_regenerate_failed">Couldn\'t change the token. Nothing changed, so try again.</string>
     <string name="dashboard_no_tunnel">No tunnel running</string>
@@ -968,7 +968,7 @@
     <string name="daemon_status_retry_in">%1$s • retrying in %2$d min</string>
     <string name="cloudflared_no_output">cloudflared produced no output</string>
     <string name="cloudflared_start_cancelled">Cloudflared was stopped before it started</string>
-    <string name="daemon_status_prepare_failed">Could not prepare daemon start: %1$s</string>
+    <string name="daemon_status_prepare_failed">Could not prepare the service to start: %1$s</string>
     <!-- ADB shell failures on the daemon cards; %1$s / %2$s carry raw shell output or error detail. -->
     <string name="adb_error_port_closed">ADB is not enabled (port 5555 closed)</string>
     <string name="adb_error_auth_pending">Waiting for ADB authorization: accept the Android prompt</string>
@@ -1087,7 +1087,7 @@
     <string name="toast_fetching_log">Fetching %1$s log…</string>
     <string name="toast_log_empty_or_missing">Log file is empty or not found</string>
     <string name="toast_log_empty">Log file is empty</string>
-    <string name="toast_daemon_manager_unavailable">Daemon manager not ready, try again in a moment</string>
+    <string name="toast_daemon_manager_unavailable">Background services aren\'t ready yet, try again in a moment</string>
     <string name="toast_log_save_failed">Failed to save log: %1$s</string>
     <string name="toast_log_not_found">Log file not found or unreadable</string>
     <string name="log_share_title">%1$s Log - %2$s</string>
@@ -1170,7 +1170,7 @@
     <string name="setup_traffic_body">The BYD Traffic Monitor blocks third-party apps from reaching the internet. Disabling it lets OverDrive and any other apps you install actually use the network. A hard reboot is required afterwards.</string>
     <string name="setup_traffic_button">Open Traffic Monitor</string>
     <string name="setup_camera_fix_title">Camera feeds black or incorrect?</string>
-    <string name="setup_camera_fix_body">Camera probe, set Camera ID to 0, tap Save, then restart the camera daemon. If the feeds are still wrong, repeat with Camera ID 1. Leave the mapping section untouched.</string>
+    <string name="setup_camera_fix_body">Camera probe, set Camera ID to 0, tap Save, then restart the camera service. If the feeds are still wrong, repeat with Camera ID 1. Leave the mapping section untouched.</string>
 
     <!-- Recording storage path -->
 
@@ -1328,7 +1328,7 @@
 
     <!-- Settings → Privacy pane copy -->
     <string name="settings_privacy_title">Privacy &amp; data</string>
-    <string name="settings_privacy_body">Reset clears recordings index, cached credentials, daemon state, and on-device preferences. The action cannot be undone.</string>
+    <string name="settings_privacy_body">Reset clears recordings index, cached credentials, background service state, and on-device preferences. The action cannot be undone.</string>
 
     <!-- Settings → About pane copy -->
     <string name="settings_about_title">About OverDrive</string>
@@ -1589,7 +1589,7 @@
     <string name="diagnostics_section_battery">Battery health</string>
     <string name="diagnostics_section_module_faults">Module faults</string>
     <string name="diagnostics_module_faults_summary">View available vehicle-reported warnings (partial coverage)</string>
-    <string name="diagnostics_section_daemon_storage">Daemon storage</string>
+    <string name="diagnostics_section_daemon_storage">Service storage</string>
 
     <!-- Diagnostics "Vehicle setup" card: read-only detected vs configured summary -->
     <string name="vehicle_setup_title">Vehicle setup</string>
@@ -1612,7 +1612,7 @@
     <string name="vehicle_setup_differs">Suggested for this head unit: %1$s</string>
     <string name="vehicle_setup_service_offline">Camera service not running</string>
     <string name="vehicle_setup_pending_hint">Setup not finished. Open this card and tap Run vehicle setup.</string>
-    <string name="vehicle_setup_shark_storage_hint">Shark 6 only: if the camera service never starts, turn on Alternate daemon storage in Daemon storage</string>
+    <string name="vehicle_setup_shark_storage_hint">Shark 6 only: if the camera service never starts, turn on Alternate storage folder in Service storage</string>
     <string name="vehicle_setup_details_title">Vehicle setup details</string>
     <string name="vehicle_setup_copy">Copy</string>
     <string name="vehicle_setup_copied">Copied</string>
@@ -1650,24 +1650,24 @@
     <string name="vehicle_setup_row_camera_unsupported">DiLink 5 is not available on this head unit</string>
     <string name="vehicle_setup_row_storage_check">Checked first. If this head unit locks the standard folder (Shark 6), alternate storage is turned on and the app restarts once; settings saved in the standard folder stay there.</string>
     <string name="vehicle_setup_row_storage_repair">Checked first. If this head unit locks the standard folder (Shark 6), the app moves to the folder the camera service already uses and restarts once.</string>
-    <string name="vehicle_setup_row_storage_split">The app and the camera service use different folders. Fix it in Diagnostics → Daemon storage.</string>
+    <string name="vehicle_setup_row_storage_split">The app and the camera service use different folders. Fix it in Diagnostics → Service storage.</string>
     <string name="vehicle_setup_resume_title">Finish setting up your car?</string>
     <string name="vehicle_setup_resume_subtitle">%1$s · %2$s</string>
     <string name="vehicle_setup_discard">Discard</string>
     <string name="vehicle_setup_continue">Continue</string>
-    <string name="vehicle_setup_step_storage_check">Check daemon storage</string>
+    <string name="vehicle_setup_step_storage_check">Check service storage</string>
     <string name="vehicle_setup_storage_not_needed">Not needed on this head unit</string>
-    <string name="vehicle_setup_storage_repair_skipped">Not changed: the standard folder works here. Fix the mismatch in Diagnostics → Daemon storage.</string>
+    <string name="vehicle_setup_storage_repair_skipped">Not changed: the standard folder works here. Fix the mismatch in Diagnostics → Service storage.</string>
     <string name="vehicle_setup_fail_restart_unverifiable">Could not confirm a camera service restart because ADB is not connected. Your choices are saved.</string>
     <string name="vehicle_setup_storage_switched">Switched to alternate storage</string>
     <string name="vehicle_setup_storage_busy">another storage switch is still running</string>
     <string name="vehicle_setup_row_camera_current">Your current choice</string>
     <string name="vehicle_setup_row_camera_default">Default for cars not listed</string>
-    <string name="vehicle_setup_fail_storage_check">Could not check daemon storage over ADB.</string>
+    <string name="vehicle_setup_fail_storage_check">Could not check service storage over ADB.</string>
     <string name="vehicle_setup_camera_choice_title">Camera system</string>
     <string name="vehicle_setup_apply_title">Setting up your car</string>
     <string name="vehicle_setup_apply_subtitle">Keep the car parked. This can take a few minutes.</string>
-    <string name="vehicle_setup_step_storage">Switch to alternate daemon storage</string>
+    <string name="vehicle_setup_step_storage">Switch to the alternate storage folder</string>
     <string name="vehicle_setup_step_service">Wait for the camera service</string>
     <string name="vehicle_setup_step_model">Set the vehicle to %1$s</string>
     <string name="vehicle_setup_step_camera">Switch the camera system to %1$s</string>
@@ -1687,17 +1687,17 @@
     <!-- Daemon storage (scratch root) dialog. Reachable without a running
          daemon: on a head unit whose shell cannot write /data/local/tmp this
          is the only way to bring the daemons up at all. -->
-    <string name="scratch_root_dialog_title">Daemon storage</string>
-    <string name="scratch_root_dialog_intro">OverDrive shares its settings, locks and logs between the app and its background daemons through a folder owned by the ADB shell. On some head units (BYD Shark 6 and other DiLink 5.0 units) the firmware locks that folder down, the shell cannot create files there, and no daemon can start.</string>
+    <string name="scratch_root_dialog_title">Service storage</string>
+    <string name="scratch_root_dialog_intro">OverDrive shares its settings, locks and logs between the app and its background services through a folder owned by the ADB shell. On some head units (BYD Shark 6 and other DiLink 5.0 units) the firmware locks that folder down, the shell cannot create files there, and no background service can start.</string>
     <string name="scratch_root_current_folder">Current folder: %1$s</string>
-    <string name="scratch_root_switch_label">Alternate daemon storage</string>
-    <string name="scratch_root_switch_summary">Only turn this on if the daemons cannot start on this head unit. Nothing is moved or deleted: the app starts with fresh settings in the other folder, and turning it back off returns to the existing ones. Changing it stops all daemons and restarts OverDrive.</string>
+    <string name="scratch_root_switch_label">Alternate storage folder</string>
+    <string name="scratch_root_switch_summary">Only turn this on if the background services cannot start on this head unit. Nothing is moved or deleted: the app starts with fresh settings in the other folder, and turning it back off returns to the existing ones. Changing it stops all background services and restarts OverDrive.</string>
     <string name="scratch_root_paths">Standard: %1$s\nAlternate: %2$s</string>
     <string name="scratch_root_confirm_title">Restart OverDrive?</string>
-    <string name="scratch_root_confirm_enable">All daemons will be stopped, storage will switch to the alternate folder and OverDrive will restart. Camera mode and other settings need to be chosen again afterwards.</string>
-    <string name="scratch_root_confirm_disable">All daemons will be stopped, storage will switch back to the standard folder and OverDrive will restart.</string>
-    <string name="scratch_root_working">Switching daemon storage…</string>
-    <string name="scratch_root_failed">Could not switch daemon storage: %1$s</string>
+    <string name="scratch_root_confirm_enable">All background services will be stopped, storage will switch to the alternate folder and OverDrive will restart. Camera mode and other settings need to be chosen again afterwards.</string>
+    <string name="scratch_root_confirm_disable">All background services will be stopped, storage will switch back to the standard folder and OverDrive will restart.</string>
+    <string name="scratch_root_working">Switching service storage…</string>
+    <string name="scratch_root_failed">Could not switch service storage: %1$s</string>
     <string name="scratch_root_failed_adb">ADB shell is not reachable. Enable USB/wireless debugging and try again.</string>
     <string name="scratch_root_failed_no_ack">the ADB shell did not confirm the change</string>
     <string name="scratch_root_failed_pref">the setting could not be saved</string>
@@ -2015,7 +2015,7 @@
     <string name="settings_privacy_storage_unavailable">Unavailable</string>
     <string name="settings_privacy_storage_count_format">%1$d clip</string>
     <string name="settings_privacy_storage_count_format_plural">%1$d clips</string>
-    <string name="settings_privacy_reset_subtitle">Choose categories: recordings, events, daemon configs, cached telemetry…</string>
+    <string name="settings_privacy_reset_subtitle">Choose categories: recordings, events, background service settings, cached telemetry…</string>
 
     <!-- Diagnostics — log verbosity. On the Privacy pane because logs are on-device
          data and this decides how much gets written. Segment labels are single words;
@@ -2028,8 +2028,8 @@
     <string name="settings_privacy_log_level_error">Errors</string>
 
     <!-- One description per level; swapped as the selection changes. -->
-    <string name="settings_privacy_log_level_debug_desc">Traces every ADB command and daemon check. Use this while diagnosing a fault — it fills the log files quickly, so older entries are discarded sooner.</string>
-    <string name="settings_privacy_log_level_info_desc">Normal operation. Records what the app and its daemons are doing, without the per-command detail.</string>
+    <string name="settings_privacy_log_level_debug_desc">Traces every ADB command and every background service check. Use this while diagnosing a fault — it fills the log files quickly, so older entries are discarded sooner.</string>
+    <string name="settings_privacy_log_level_info_desc">Normal operation. Records what the app and its background services are doing, without the per-command detail.</string>
     <string name="settings_privacy_log_level_warn_desc">Only problems and failures are recorded.</string>
     <string name="settings_privacy_log_level_error_desc">Only failures are recorded. Everything leading up to one is discarded.</string>
 
@@ -2414,7 +2414,7 @@
     <string name="roadsense_map_trip_restored">Trip restored</string>
 
     <!-- Cloudflared paid-tunnel settings -->
-    <string name="cloudflared_token_storage_note">Token is stored encrypted and shared between the app and daemon processes.</string>
+    <string name="cloudflared_token_storage_note">Token is stored encrypted and shared between the app and its background services.</string>
     <string name="cloudflared_token_hint">Enter cloudflared token</string>
     <string name="cloudflare_paid_version">Cloudflare Paid Version</string>
     <string name="dialog_cloudflared_settings_title">Cloudflared Settings</string>
@@ -2436,7 +2436,7 @@
     <string name="projection_status_preview">Preview mode (reduced frame rate on this vehicle).</string>
     <string name="projection_status_none">Nothing is projected yet — choose an app and cast.</string>
     <string name="projection_status_unsupported">Live mirror isn\'t supported on this vehicle. The app is still projected on the cluster.</string>
-    <string name="projection_status_service_down">Mirror service isn\'t ready — restart the app (or the camera daemon) and try again.</string>
+    <string name="projection_status_service_down">Mirror service isn\'t ready — restart the app (or the camera service) and try again.</string>
     <string name="projection_status_connecting">Connecting to the cluster…</string>
     <string name="projection_status_mirror_unavailable">Mirror unavailable</string>
     <string name="projection_fullscreen_enter">Full screen</string>

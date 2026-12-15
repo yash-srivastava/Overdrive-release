@@ -10,7 +10,7 @@
     <string name="wgsetup_status_connecting">Connecting to %1$s…</string>
     <string name="wgsetup_status_reloading">Applying the new configuration…</string>
     <string name="wgsetup_status_error">Error: %1$s</string>
-    <string name="wgsetup_status_unavailable">Status unavailable, the daemon is not reachable</string>
+    <string name="wgsetup_status_unavailable">Status unavailable, the camera service is not reachable</string>
     <string name="wgsetup_handshake_seconds">Last handshake %1$ds ago</string>
     <string name="wgsetup_handshake_minutes">Last handshake %1$dm ago</string>
     <string name="wgsetup_handshake_hours">Last handshake %1$dh ago</string>
