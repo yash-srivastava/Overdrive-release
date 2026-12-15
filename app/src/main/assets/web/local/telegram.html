@@ -280,7 +280,7 @@
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                            <span data-i18n="telegram.daemon_title">Daemon</span>
+                            <span data-i18n="telegram.daemon_title">Bot service</span>
                         </div>
                     </div>
                     <div class="card-body">
@@ -307,7 +307,7 @@
                         </div>
                         <div class="info-box-note" style="margin-top:14px;">
                             <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                            <div id="tgDaemonStartPointer">Manual start / stop of the daemon lives on the <a href="daemons.html" onclick="return TG.openDaemons(event);" style="color:var(--brand-primary);text-decoration:underline;">Background services</a> page in the native app.</div>
+                            <div id="tgDaemonStartPointer">Manual start / stop of the bot lives on the <a href="daemons.html" onclick="return TG.openDaemons(event);" style="color:var(--brand-primary);text-decoration:underline;">Background services</a> page in the car's OverDrive app.</div>
                         </div>
                     </div>
                 </div>
@@ -371,7 +371,7 @@
                 if (!el || !window.BYD || !BYD.i18n) return;
                 var msg = BYD.i18n.t('telegram.daemon_start_pointer');
                 if (msg == null || msg === 'telegram.daemon_start_pointer') return;
-                var label = BYD.i18n.t('nav.daemons') || 'Daemons';
+                var label = BYD.i18n.t('nav.daemons') || 'Background services';
                 var style = 'color:var(--brand-primary);text-decoration:underline;';
                 var anchor = '<a href="daemons.html" onclick="return TG.openDaemons(event);" style="'
                     + style + '">' + esc(label) + '</a>';

@@ -3227,7 +3227,7 @@ BYD.events = {
             }
             const packId = String(data.id || data.packId || '');
             if (!/^[a-f0-9-]{36}$/i.test(packId)) {
-                throw new Error(tEv('events.pack_invalid_id', 'The daemon returned an invalid pack id'));
+                throw new Error(tEv('events.pack_invalid_id', 'OverDrive returned an invalid evidence pack ID'));
             }
             if (BYD.core && BYD.core.toast) {
                 BYD.core.toast(tEv('events.pack_ready', 'Evidence pack ready'), 'success');
