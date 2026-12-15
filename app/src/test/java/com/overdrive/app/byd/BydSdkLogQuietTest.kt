@@ -3,12 +3,14 @@ package com.overdrive.app.byd
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.lang.reflect.InvocationTargetException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Paths
 
 class BydSdkLogQuietTest {
-    private val keys = BydSdkLogQuiet.TAGS.map { "log.tag.$it" }
+    private val tags = BydSdkLogQuiet.TAGS
+    private val keys = tags.map { "log.tag.$it" }
     private val n = keys.size
     private val off = "BYD SDK debug logs: off (debug.od.opt.sdk_logs=0), restored"
 
@@ -22,7 +24,6 @@ class BydSdkLogQuietTest {
 
     @Test
     fun tagListCoversObservedFlood() {
-        val tags = BydSdkLogQuiet.TAGS
         for (tag in listOf(
             "AbsBYDAutoDevice", "BYDAutoOTAdevice", "BYDAutoSpeedDevice", "BYDAutoBodyworkDevice",
             "BYDAutoInstrumentDevice", "BYDAutoPM2p5Device",
@@ -54,7 +55,7 @@ class BydSdkLogQuietTest {
             if (tried.size == 1) throw RuntimeException("denied")
         }, get = { "" })
         assertEquals(keys, tried)
-        assertEquals("BYD SDK debug logs quiet: ${n - 1} of $n tags", line)
+        assertEquals("BYD SDK debug logs quiet: ${n - 1} of $n tags (RuntimeException)", line)
     }
 
     @Test
@@ -75,20 +76,97 @@ class BydSdkLogQuietTest {
     }
 
     @Test
-    fun enabledIsUnchanged() {
-        // On, every tag ends at "I" whatever it held; one already at "I" is not written again (no call to init).
+    fun aTagAlreadyAtALevelIsNotWritten() {
+        // Ours from the last start or ACC on is not written again (no call into init); the "V" stays too.
         val held = keys.withIndex().associate { (i, key) -> key to listOf("I", "V", "")[i % 3] }
-        val atInfo = keys.filter { held[it] == "I" }
-        assertTrue(atInfo.isNotEmpty() && atInfo.size < n)
-        val seen = ArrayList<Pair<String, String>>()
-        val line = BydSdkLogQuiet.apply(
-            enabled = true,
-            set = { key, value -> seen += key to value },
-            get = { held.getValue(it) },
-        )
-        assertEquals(keys.filterNot { it in atInfo }.map { it to "I" }, seen)
-        // A tag already at "I" counts as quiet.
+        val (set, line) = quiet(held)
+        assertEquals(keys.filter { held[it] == "" }, set)
+        assertEquals("BYD SDK debug logs quiet: ${keys.count { held[it] != "V" }} of $n tags", line)
+    }
+
+    @Test
+    fun aTagAtVerboseIsLeftAlone() {
+        // A developer's `setprop log.tag.<tag> V` wins, and that tag is not quiet.
+        val (set, line) = quiet(mapOf(keys[0] to "V"))
+        assertEquals(keys.drop(1), set)
+        assertEquals("BYD SDK debug logs quiet: ${n - 1} of $n tags", line)
+    }
+
+    @Test
+    fun aTagAtWarnIsLeftAlone() {
+        // "I" would bring back the info lines the firmware turned off.
+        val (set, line) = quiet(mapOf(keys[0] to "W"))
+        assertEquals(keys.drop(1), set)
         assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)
+    }
+
+    @Test
+    fun aPersistSuppressIsLeftAlone() {
+        // log.tag.<tag> outranks persist.log.tag.<tag>, so writing it would undo the S.
+        val (set, line) = quiet(mapOf("persist.log.tag.${tags[0]}" to "S"))
+        assertEquals(keys.drop(1), set)
+        assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)
+    }
+
+    @Test
+    fun aQuieterGlobalLevelLeavesEveryTagAlone() {
+        for (global in listOf(mapOf("log.tag" to "W"), mapOf("log.tag" to "WARN"), mapOf("persist.log.tag" to "S"))) {
+            val (set, line) = quiet(global)
+            assertEquals("$global", emptyList<String>(), set)
+            assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)
+        }
+    }
+
+    @Test
+    fun aMoreVerboseGlobalLevelStillGetsInfo() {
+        // log.tag outranks persist.log.tag, so a D over a persist S is still D.
+        for (global in listOf(
+            mapOf("log.tag" to "D"),
+            mapOf("log.tag" to "debug", "persist.log.tag" to "S"),
+            mapOf("persist.log.tag" to "V"),
+        )) {
+            val (set, line) = quiet(global)
+            assertEquals("$global", keys, set)
+            assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)
+        }
+    }
+
+    @Test
+    fun theCountTakesEachTagsLevelFromWhereItIsSet() {
+        val (set, line) = quiet(mapOf(
+            keys[0] to "V", // not quiet
+            keys[1] to "W",
+            "persist.log.tag.${tags[2]}" to "S",
+            keys[3] to "I",
+            "log.tag" to "D", // the rest are set
+        ))
+        assertEquals(keys.drop(4), set)
+        assertEquals("BYD SDK debug logs quiet: ${n - 1} of $n tags", line)
+    }
+
+    @Test
+    fun theLineNamesTheFirstFailuresCause() {
+        // Reflection wraps the property call's own exception: the line names the one underneath, once.
+        var calls = 0
+        val line = BydSdkLogQuiet.apply(enabled = true, set = { _, _ ->
+            when (++calls) {
+                1 -> throw InvocationTargetException(SecurityException("denied"))
+                2 -> throw IllegalStateException("later")
+            }
+        }, get = { "" })
+        assertEquals(n, calls)
+        assertEquals("BYD SDK debug logs quiet: ${n - 2} of $n tags (SecurityException)", line)
+    }
+
+    @Test
+    fun anUnreadableGlobalLevelLeavesTagsAlone() {
+        val seen = ArrayList<String>()
+        val line = BydSdkLogQuiet.apply(enabled = true, set = { key, _ -> seen += key }, get = { key ->
+            if (key == "log.tag") throw InvocationTargetException(SecurityException("denied"))
+            if (key == keys[0]) "W" else ""
+        })
+        assertEquals(emptyList<String>(), seen)
+        assertEquals("BYD SDK debug logs quiet: 1 of $n tags (SecurityException)", line)
     }
 
     @Test
@@ -124,6 +202,16 @@ class BydSdkLogQuietTest {
         assertTrue("ACC-on branch tail not found", last >= 0)
         assertTrue("$call missing at the end of the ACC-on branch", tail.indexOf(call, last) > last)
         assertEquals(2, Regex(Regex.escape(call)).findAll(daemon).count())
+    }
+
+    /** apply() on [props] (unset keys read ""): the keys it set to "I", and its line. */
+    private fun quiet(props: Map<String, String>): Pair<List<String>, String> {
+        val set = ArrayList<String>()
+        val line = BydSdkLogQuiet.apply(enabled = true, set = { key, value ->
+            assertEquals("I", value)
+            set += key
+        }, get = { props[it] ?: "" })
+        return set to line
     }
 
     private fun source(relative: String): String {
