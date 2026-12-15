@@ -569,15 +569,15 @@
                         <div class="setting-row" id="oemDashcamIdUnsetRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="oem_dashcam.id_unset_title">Camera ID not configured</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.id_unset_desc">Open the camera-mapping dialog from the Android settings to pick which AVMCamera id is the windshield camera. Auto = pano XOR 1; on Seal/Han pano is id 1 so the windshield camera defaults to id 0.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.id_unset_desc">Open Diagnostics → Camera mapping to pick which camera ID is the windshield camera. Auto uses the ID the 360 camera does not use; on Seal/Han the 360 camera is ID 1, so the windshield camera defaults to ID 0.</div>
                             </div>
                         </div>
 
                         <div class="setting-row" id="oemRecordingModeRow" style="border-bottom:none;padding-bottom:12px;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="oem_dashcam.recording_mode_title">Recording behaviour</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.recording_mode_desc">Controls when the windshield camera writes dvr_*.mp4 alongside the pano cam_*.mp4 dashcam clips.</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.load_note">Recording both at once shares the head unit's camera and encoder load, so the 360° recording can drop to about half its frame rate on some cars.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.recording_mode_desc">Controls when the windshield camera writes dvr_*.mp4 alongside the 360 recording's cam_*.mp4 clips.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.load_note">Recording both at once shares the car's camera and video processing, so the 360 recording can drop to about half its frame rate on some cars.</div>
                             </div>
                         </div>
                         <div class="mode-selector" role="radiogroup" aria-busy="true" data-hydrating="true" data-i18n-attr="aria-label:oem_dashcam.mode_picker_aria_recording" aria-label="Windshield camera recording mode" aria-controls="oemPipelineStatusHint">
@@ -589,7 +589,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_off">Off</span>
-                                        <span class="mode-desc" id="oemModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_recording">Don't record from the windshield camera. Pano dashcam keeps writing cam_*.mp4 normally.</span>
+                                        <span class="mode-desc" id="oemModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_recording">Don't record from the windshield camera. The 360 recording keeps writing cam_*.mp4 normally.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -602,7 +602,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_continuous">Continuous</span>
-                                        <span class="mode-desc" id="oemModeDesc_continuous" data-i18n="oem_dashcam.mode_continuous_desc_recording">Always record dvr_*.mp4 while OverDrive is running, regardless of what the pano dashcam is doing.</span>
+                                        <span class="mode-desc" id="oemModeDesc_continuous" data-i18n="oem_dashcam.mode_continuous_desc_recording">Always record dvr_*.mp4 while OverDrive is running, regardless of what the 360 recording is doing.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -615,7 +615,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_smart">Smart</span>
-                                        <span class="mode-desc" id="oemModeDesc_smart" data-i18n="oem_dashcam.mode_smart_desc_recording">Mirror the pano dashcam: when pano is recording (Drive Mode / Continuous / Proximity Guard fires), record dvr_*.mp4 too. Pano stops, windshield camera stops.</span>
+                                        <span class="mode-desc" id="oemModeDesc_smart" data-i18n="oem_dashcam.mode_smart_desc_recording">Follow the 360 recording: when it is recording (Drive Mode / Continuous / Proximity Guard fires), record dvr_*.mp4 too. When it stops, the windshield camera stops.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -627,7 +627,7 @@
                         <div class="setting-row" id="oemFpsRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="oem_dashcam.fps_title">Windshield camera frame rate</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.fps_tradeoff">15 fps: half the CPU/encoder load, sharper frames at the same bitrate; 30 fps: smoother motion</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.fps_tradeoff">15 fps: half the processing load, sharper frames at the same bitrate; 30 fps: smoother motion</div>
                                 <div class="setting-desc" id="oemFpsFollowNote"></div>
                                 <div class="setting-desc" data-i18n="oem_dashcam.fps_next_session">Applies from the next windshield camera session; a clip in progress keeps its rate.</div>
                             </div>
@@ -661,7 +661,7 @@
                         <div class="setting-row" id="oemTelemetryOverlayRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="oem_dashcam.telemetry_overlay">Burn-in telemetry on windshield camera clips</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.telemetry_overlay_desc">Stamps speed, GPS, and timestamp into dvr_*.mp4. Independent of the pano overlay setting.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.telemetry_overlay_desc">Stamps speed, GPS, and timestamp into dvr_*.mp4. Independent of the Telemetry Overlay setting for 360 recordings.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
