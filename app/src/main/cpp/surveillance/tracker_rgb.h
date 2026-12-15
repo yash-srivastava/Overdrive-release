@@ -17,11 +17,8 @@ static inline void trackerRgbToGray(const uint8_t* rgb, uint8_t* gray,
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
         for (; x + 16 <= width; x += 16) {
             const uint8x16x3_t p = vld3q_u8(src + x * 3);
-            uint16x8_t lo = vaddl_u8(vget_low_u8(p.val[0]), vget_low_u8(p.val[2]));
-            uint16x8_t hi = vaddl_u8(vget_high_u8(p.val[0]), vget_high_u8(p.val[2]));
-            lo = vaddq_u16(lo, vshll_n_u8(vget_low_u8(p.val[1]), 1));
-            hi = vaddq_u16(hi, vshll_n_u8(vget_high_u8(p.val[1]), 1));
-            vst1q_u8(dst + x, vcombine_u8(vshrn_n_u16(lo, 2), vshrn_n_u16(hi, 2)));
+            const uint8x16_t rb = vhaddq_u8(p.val[0], p.val[2]);
+            vst1q_u8(dst + x, vhaddq_u8(rb, p.val[1]));
         }
 #endif
         for (; x < width; ++x) {

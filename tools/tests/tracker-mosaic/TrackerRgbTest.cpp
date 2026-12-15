@@ -10,21 +10,40 @@ static uint8_t reference(const uint8_t* rgb) {
     return (rgb[0] + (rgb[1] << 1) + rgb[2]) >> 2;
 }
 
-static void check(const uint8_t* src, int w, int h, int stride) {
-    std::vector<uint8_t> gray(w * h + 32, 0xa5);
-    trackerRgbToGray(src, gray.data() + 16, w, h, stride);
+static void check(const uint8_t* src, int w, int h, int stride, int prefix = 16) {
+    std::vector<uint8_t> gray(prefix + w * h + 16, 0xa5);
+    trackerRgbToGray(src, gray.data() + prefix, w, h, stride);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
-            assert(gray[16 + y * w + x] == reference(src + y * stride + x * 3));
+            assert(gray[prefix + y * w + x] == reference(src + y * stride + x * 3));
         }
     }
-    for (int i = 0; i < 16; ++i) {
-        assert(gray[i] == 0xa5);
-        assert(gray[16 + w * h + i] == 0xa5);
+    for (int i = 0; i < prefix; ++i) assert(gray[i] == 0xa5);
+    for (int i = 0; i < 16; ++i) assert(gray[prefix + w * h + i] == 0xa5);
+}
+
+static void checkVectorBoundaries() {
+    // Put both halving steps on even and odd sums, with distinct adjacent lanes.
+    const uint8_t colors[][3] = {
+        {255, 255, 255}, {0, 0, 0}, {255, 1, 0}, {254, 1, 0},
+        {0, 1, 1}, {0, 1, 2}, {255, 254, 254}, {255, 254, 255},
+    };
+    for (int width : {15, 16, 17, 31, 32, 33}) {
+        for (int shift = 0; shift < 16; ++shift) {
+            // Omit trailing RGB padding and vary both source and output alignment.
+            std::vector<uint8_t> rgb(shift + width * 3);
+            for (int x = 0; x < width; ++x) {
+                std::copy_n(colors[(x + shift) % 8], 3, rgb.data() + shift + x * 3);
+            }
+            const auto before = rgb;
+            check(rgb.data() + shift, width, 1, width * 3, 31 - shift);
+            assert(rgb == before);
+        }
     }
 }
 
 int main() {
+    checkVectorBoundaries();
     // Exercise every possible RGB triple, including maximum widened sums.
     std::vector<uint8_t> colors(256 * 256 * 3);
     for (int r = 0; r < 256; ++r) {
@@ -68,5 +87,5 @@ int main() {
         assert(directGray == packedGray);
         check(tile, 320, 240, 640 * 3);
     }
-    std::printf("All 16,777,216 RGB triples, %d stride/tail cases and four mosaic quadrants passed.\n", cases);
+    std::printf("All 16,777,216 RGB triples, 96 alignment cases, %d stride/tail cases and four mosaic quadrants passed.\n", cases);
 }
