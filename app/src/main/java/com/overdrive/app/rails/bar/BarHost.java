@@ -3251,15 +3251,26 @@ public final class BarHost {
         } catch (Throwable t) {
             launch = null;
         }
-        if (launch == null) return BarContract.LAUNCH_NOT_FOUND;
+        int user = BarSystem.currentUser();
+        if (launch == null) {
+            // #2138: this lookup is the shell's (user 0). On a head unit whose driver is another user (Atto 3 EVO), an
+            // app only that user has isn't found here: the activity manager resolves the package's entry in the driver's
+            // user instead. Nothing there either: not found, and the launcher starts it itself.
+            if (user <= 0) {
+                log.info("Bar: " + pkg + " has no launcher entry");
+                return BarContract.LAUNCH_NOT_FOUND;
+            }
+            log.info("Bar: " + pkg + " not in user 0; resolving it in user " + user);
+            launch = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg);
+        }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
         // (A tap on BYD's camera app in the dock opens its view by hand: counted for the camera view watch's line.)
         if (com.overdrive.app.camera.FactoryCameraView.PACKAGE.equals(pkg)) {
             com.overdrive.app.camera.BydCameraViewActions.avcLaunch();
         }
         try {
-            int user = BarSystem.currentUser();
             int r = BarSystem.startActivity(launch, displayZero(), user);
+            if (r < 0) log.warn("Bar: start " + pkg + " refused (" + r + ") in user " + user);
             return r >= 0 ? BarContract.LAUNCH_OK : BarContract.LAUNCH_FAILED;
         } catch (Throwable t) {
             log.warn("Bar: start " + pkg + " failed in process (" + BarSystem.describe(t) + "); trying the shared launcher");
