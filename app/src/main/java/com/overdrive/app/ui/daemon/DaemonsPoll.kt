@@ -3,9 +3,10 @@ package com.overdrive.app.ui.daemon
 /**
  * Cadence of the tunnel status poll: one tick every [intervalMs] for the view model's whole life.
  *
- * Gated, a tick refreshes the cards only while a screen shows them ([Tick.SHOWN]) and otherwise does only the
- * non-display upkeep ([Tick.HIDDEN]). A screen that starts on cards older than one interval is refreshed at
- * once, so cards are never staler than before. Not gated, every tick is the old refresh ([Tick.ALWAYS_ON]).
+ * Gated, a tick refreshes the cards only while a screen shows them ([Tick.SHOWN]) and otherwise does the
+ * non-display upkeep, turning a dead tunnel's card STOPPED ([Tick.HIDDEN]). A screen that starts on cards older
+ * than one interval is refreshed at once, so cards are never staler than before. Not gated, every tick is the old
+ * refresh ([Tick.ALWAYS_ON]).
  *
  * [setShown] and ticks run on the poll's own thread, [start] before its first tick; [stop] from any thread.
  */
