@@ -20,10 +20,8 @@ object HiddenApiBypass {
      * Safe to call multiple times - will only execute once.
      */
     fun bypass(): Boolean {
-        if (bypassed) {
-            Log.d(TAG, "Already bypassed")
-            return true
-        }
+        // Hot callers ask many times a second; only the first call does (and logs) anything.
+        if (bypassed) return true
         
         return try {
             // Double reflection technique:
