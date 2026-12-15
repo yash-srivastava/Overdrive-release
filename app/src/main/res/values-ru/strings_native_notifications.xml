@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="notif_channel_roadsense_overlay">Наложение RoadSense</string>
-    <string name="notif_roadsense_overlay_text">Индикация опасностей активна</string>
+    <string name="notif_channel_roadsense_overlay">Плавающая панель RoadSense</string>
+    <string name="notif_roadsense_overlay_text">Предупреждения об опасностях выводятся на экран</string>
     <string name="notif_channel_roadsense_imu">IMU RoadSense</string>
     <string name="notif_roadsense_imu_text">Контроль состояния дороги активен</string>
     <string name="notif_channel_onscreen_messages">Сообщения на экране</string>
@@ -9,16 +9,16 @@
     <string name="notif_channel_parked_impact">Контроль ударов на стоянке</string>
     <string name="notif_parked_impact_title">Охрана</string>
     <string name="notif_parked_impact_text">Контроль ударов на стоянке</string>
-    <string name="notif_channel_proximity_collector">Запирание по приближению</string>
-    <string name="notif_proximity_collector_title">Приближение</string>
-    <string name="notif_proximity_collector_text">Поиск вашего телефона на стоянке</string>
+    <string name="notif_channel_proximity_collector">Автозапирание по сигналу телефона</string>
+    <string name="notif_proximity_collector_title">Доступ по приближению</string>
+    <string name="notif_proximity_collector_text">На стоянке система проверяет, рядом ли ваш телефон</string>
     <string name="notif_network_hotspot">Сеть и точка доступа</string>
-    <string name="notif_channel_media_playback">Воспроизведение медиа</string>
+    <string name="notif_channel_media_playback">Воспроизведение мультимедиа</string>
     <string name="notif_roadsense_chime_title">Предупреждение RoadSense</string>
     <string name="notif_roadsense_chime_text">Воспроизводится предупреждающий сигнал</string>
     <string name="notif_channel_location">Служба геолокации</string>
     <string name="notif_location_title">Геолокация активна</string>
-    <string name="notif_location_text">Отслеживание GPS работает</string>
+    <string name="notif_location_text">Местоположение отслеживается по GPS</string>
     <string name="notif_vehicle_control">Управление автомобилем</string>
     <string name="notif_media_title">Воспроизводится звук</string>
     <string name="notif_media_text">Автоматизация OverDrive</string>
@@ -26,8 +26,8 @@
     <string name="notif_channel_keepalive_desc">Поддерживает работу фоновых служб</string>
     <string name="notif_channel_summary">Состояние OverDrive</string>
     <string name="notif_channel_summary_desc">Общая строка состояния фоновых служб OverDrive</string>
-    <string name="notif_channel_remote_voice">Удаленный голос</string>
-    <string name="notif_channel_status_overlay">Индикатор состояния</string>
-    <string name="notif_channel_status_overlay_desc">Индикатор состояния записи и поездки</string>
-    <string name="notif_channel_location_desc">GPS-отслеживание для режима охраны</string>
+    <string name="notif_channel_remote_voice">Удалённая голосовая связь</string>
+    <string name="notif_channel_status_overlay">Плавающие индикаторы</string>
+    <string name="notif_channel_status_overlay_desc">Плавающие индикаторы записи и поездки</string>
+    <string name="notif_channel_location_desc">Отслеживание местоположения по GPS в режиме охраны</string>
 </resources>
