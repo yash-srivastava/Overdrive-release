@@ -395,4 +395,52 @@ public class PaneFitTest {
         assertFalse(PaneFit.choosable(5));
         assertFalse(PaneFit.choosable(-1));
     }
+    // ── An upright head unit screen ────────────────────────────────────────────────────────────────────────────────
+
+    /** The Seal's turned screen: 1080x1920 with both bars off it. */
+    private static final int UP_W = 1080;
+    private static final int UP_H = 1690;
+    /** The automatic portrait layout's pane once it takes every row (Glass's portrait frame: 56 px sides). */
+    private static final int[] UPRIGHT_FULL = {968, 1684};
+    /** The same pane when widgets keep the rows below it: wider than tall. */
+    private static final int[] UPRIGHT_HALF = {968, 832};
+
+    private static PaneFit.Plan upright(int[] pane, int shape, int mode) {
+        return PaneFit.plan(pane[0], pane[1], DPI, UP_W, UP_H, DPI, shape, mode);
+    }
+
+    @Test
+    public void autoOnAnUprightScreenGivesAPortraitAppAllOfAnUprightPane() {
+        int[] shapes = {PaneFit.SHAPE_PORTRAIT, PaneFit.SHAPE_ASKS_PORTRAIT, PaneFit.SHAPE_PORTRAIT_FIRST | PaneFit.SHAPE_ASKS_PORTRAIT};
+        for (int shape : shapes) {
+            PaneFit.Plan p = upright(UPRIGHT_FULL, shape, PaneFit.MODE_AUTO);
+            String what = shape + " " + p;
+            assertEquals(what, PaneFit.KIND_PHONE, p.kind);
+            assertEquals(what, UPRIGHT_FULL[0], p.width);
+            assertEquals(what, UPRIGHT_FULL[1], p.height);
+            assertEquals(what, DPI, p.densityDpi);
+            assertFalse(what, p.bands(UPRIGHT_FULL[0], UPRIGHT_FULL[1])); // no blank strips left and right
+        }
+        // any other app keeps its tablet layout there (it already fills the pane)
+        PaneFit.Plan any = upright(UPRIGHT_FULL, 0, PaneFit.MODE_AUTO);
+        assertEquals(PaneFit.KIND_TABLET, any.kind);
+        assertFalse(any.bands(UPRIGHT_FULL[0], UPRIGHT_FULL[1]));
+    }
+
+    @Test
+    public void anUprightScreensWidePaneTheOwnersPhoneChoiceAndALandscapeScreenKeepTheColumn() {
+        // a pane wider than tall (widgets below it) is no portrait window: the phone column, as before
+        PaneFit.Plan wide = upright(UPRIGHT_HALF, PaneFit.SHAPE_PORTRAIT, PaneFit.MODE_AUTO);
+        assertEquals(540, wide.width);
+        assertTrue(wide.bands(UPRIGHT_HALF[0], UPRIGHT_HALF[1]));
+        // the owner's own Phone choice keeps today's phone shape on the tall pane
+        PaneFit.Plan chosen = upright(UPRIGHT_FULL, PaneFit.SHAPE_PORTRAIT, PaneFit.MODE_PHONE);
+        assertEquals(Math.round(UPRIGHT_FULL[1] * PaneFit.PHONE_ASPECT), chosen.width);
+        // a landscape screen is unchanged: its 4-column pane keeps the 540 px column
+        PaneFit.Plan landscape = plan(NARROW[1], PaneFit.SHAPE_PORTRAIT, PaneFit.MODE_AUTO);
+        assertEquals(540, landscape.width);
+        assertTrue(landscape.bands(NARROW[1][0], NARROW[1][1]));
+        // and an unknown head unit size counts as landscape
+        assertEquals(540, PaneFit.plan(600, 846, DPI, 0, 0, 0, PaneFit.SHAPE_PORTRAIT, PaneFit.MODE_AUTO).width);
+    }
 }
