@@ -109,6 +109,12 @@ to omit event photos from new uploads to the rule's destinations. The option is 
 default. Sentry videos and timeline metadata are still backed up according to the rule.
 Local thumbnails and files already uploaded are not deleted by this setting.
 
+In the web Events list, select one or more recordings and choose **Add to SafeKeep queue**
+to request manual uploads, including the paired windshield videos of grouped events. SafeKeep
+must be enabled with storage connected. These requests use the existing manual-upload rules
+without authorizing mobile data; the safety limits still apply. The selection stays available
+for retry if any request fails.
+
 When SafeKeep is enabled, the web Dashboard shows its status, queued backups and
 live transfer progress in a reorderable card. Select its SafeKeep button to open
 the full backup page. The card is hidden and stops polling when SafeKeep is off.

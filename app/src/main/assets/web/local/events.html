@@ -1676,6 +1676,7 @@
             cursor: pointer;
         }
         [dir="rtl"] .select-action-btn { margin: 0 6px 8px 0; }
+        .select-action-btn:disabled { opacity: 0.5; cursor: default; }
         .select-action-btn svg { flex-shrink: 0; margin-right: 6px; }
         [dir="rtl"] .select-action-btn svg { margin-right: 0; margin-left: 6px; }
 
@@ -2060,6 +2061,7 @@
                         <div class="select-actions">
                             <button class="select-action-btn" onclick="BYD.events.selectAll()" data-i18n="common.select_all">Select All</button>
                             <button class="select-action-btn" onclick="BYD.events.deselectAll()" data-i18n="events.deselect">Deselect</button>
+                            <button class="select-action-btn" id="selectSafeKeepBtn" style="display:none;" disabled onclick="BYD.events.batchSafeKeep()" data-i18n="safekeep.queue_selected">Add to SafeKeep queue</button>
                             <button class="select-action-btn cancel" onclick="BYD.events.exitSelectMode()" data-i18n="common.cancel">Cancel</button>
                             <button class="select-action-btn danger" onclick="BYD.events.batchDelete()" data-i18n="common.delete">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -2110,10 +2112,10 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/safekeep-badges.js?v=9-wsvideo1"></script>
+    <script src="../shared/safekeep-badges.js?v=10-wsvideo1"></script>
     <script src="../shared/dashcam-export.js?v=5"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/events.js?v=revamp49-wsvideo2"></script>
+    <script src="../shared/events.js?v=revamp50-wsvideo2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

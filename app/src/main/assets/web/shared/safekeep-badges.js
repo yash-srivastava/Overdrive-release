@@ -77,8 +77,16 @@ window.SafeKeepBadges = (function () {
         if (pending) return;
         pending = setTimeout(function () {
             pending = null;
-            checkEnabled().then(function (on) { if (on) fetchStates(); });
+            checkEnabled().then(function (on) {
+                showQueueButton(on);
+                if (on) fetchStates();
+            });
         }, 250);
+    }
+
+    function showQueueButton(on) {
+        var button = document.getElementById('selectSafeKeepBtn');
+        if (button) button.style.display = on ? '' : 'none';
     }
 
     function badgeEls() {
@@ -153,6 +161,7 @@ window.SafeKeepBadges = (function () {
                 if (refreshTimer !== null) clearTimeout(refreshTimer);
                 refreshTimer = null;
                 hideAll();
+                showQueueButton(false);
                 return;
             }
             if (!r.success) {
@@ -383,7 +392,10 @@ window.SafeKeepBadges = (function () {
         }
         var s = sheet(event && !advanced() ? t('safekeep.page_title', 'SafeKeep') : file, html);
         if (st.link && /^https?:\/\//i.test(st.link)) s.add(t('safekeep.open_cloud', 'Open in cloud'), 'btn-secondary', function () { window.open(st.link, '_blank'); s.close(); });
-        if (st.state !== 'saved' && st.state !== 'uploading') {
+        if (files.some(function (f) {
+            var own = states[f];
+            return !own || (own.state !== 'saved' && own.state !== 'uploading');
+        })) {
             s.add(t('safekeep.upload_now', 'Upload now'), 'btn-primary', function () { upload(files, false, s.close); });
             if (metered) s.add(t('safekeep.upload_mobile', 'Upload now on mobile data'), 'btn-secondary', function () { upload(files, true, s.close); });
         }
@@ -459,6 +471,44 @@ window.SafeKeepBadges = (function () {
         });
     }
 
+    // Send one request at a time: a selection can span many pages and paired videos.
+    // The existing manual-upload path owns routing, deduplication and safety guards.
+    function queueFiles(files) {
+        var accepted = 0, failed = 0, firstError = null;
+        function next(i) {
+            if (i >= files.length) return Promise.resolve();
+            return post('/api/safekeep/upload', { file: files[i], mobileOk: false }).then(function (r) {
+                if (r.success) accepted++;
+                else {
+                    failed++;
+                    if (!firstError) firstError = r;
+                    if (r.httpStatus === 409) {
+                        enabled = false;
+                        showQueueButton(false);
+                        hideAll();
+                        scheduleRefresh();
+                        failed += files.length - i - 1;
+                        return;
+                    }
+                }
+                return next(i + 1);
+            });
+        }
+        return checkEnabled().then(function (on) {
+            if (!on) {
+                toast(t('safekeep.queue_unavailable', 'SafeKeep is unavailable'), 'error');
+                return;
+            }
+            return next(0).then(function () {
+                if (!failed) toast(t('safekeep.queue_accepted', 'Upload requested: {n}', { n: accepted }), 'success');
+                else if (accepted) toast(t('safekeep.queue_partial', 'Upload requested for {accepted} videos; {failed} failed',
+                    { accepted: accepted, failed: failed }), 'warning');
+                else toast(actionError(firstError), 'error');
+                setTimeout(fetchStates, 800);
+            });
+        });
+    }
+
     function toast(msg, type) {
         try { BYD.core.toast(msg, type); } catch (e) { /* no toast container */ }
     }
@@ -467,5 +517,5 @@ window.SafeKeepBadges = (function () {
         if (enabled) scheduleRefresh();
     });
 
-    return { decorate: decorate };
+    return { decorate: decorate, queueFiles: queueFiles };
 })();
