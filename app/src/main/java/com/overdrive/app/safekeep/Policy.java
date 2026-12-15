@@ -165,6 +165,15 @@ public final class Policy {
         return OK;
     }
 
+    /** A configured LAN backup must see an actual, readable Home Wi-Fi name before probing. */
+    static boolean namedHomeWifi(SafeKeepConfig cfg, UploadSignals.Snap s) {
+        if (s.net == null || s.net.transport != NetRoute.Transport.WIFI || s.phoneHotspot) return false;
+        String cur = normalizeSsid(s.ssid);
+        if (!ssidKnown(cur)) return false;
+        for (String h : cfg.limits.homeSsids) if (normalizeSsid(h).equals(cur)) return true;
+        return false;
+    }
+
     public static boolean atHome(SafeKeepConfig cfg, UploadSignals.Snap s, boolean lanReachable) {
         if (s.phoneHotspot) return false;
         if (cfg.limits.homeSsids.isEmpty()) return true;

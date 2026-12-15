@@ -567,7 +567,7 @@ public final class SafeKeepApi {
                 SafeKeepConfig.Destination d = c.destination(destId);
                 if (d == null) continue;
                 JSONObject eff = Policy.effective(r.rule);
-                boolean lan = e.lanReachable(d);
+                boolean lan = Engine.lanHostPort(d) != null;
                 Policy.Verdict media = Policy.rule(eff, c, s, 2, lan, false, false);
                 Policy.Verdict tiny = Policy.rule(eff, c, s, 0, lan, false, false);
                 String hold = null;
@@ -578,6 +578,9 @@ public final class SafeKeepApi {
                 if (hold == null && !guards.ok) hold = guards.reason;
                 if (hold == null && capHit) hold = "mobile_cap";
                 if (hold == null) hold = tinyBp;
+                if (hold == null && (tiny.ok || (media.ok && mediaBp == null))) {
+                    hold = e.lanHoldReason(c, d, s);
+                }
                 Map<String, long[]> m = backlog.get(r.lane.id);
                 long[] pend = m == null ? null : m.get(Ledger.PENDING);
                 JSONObject o = new JSONObject().put("lane", r.lane.id).put("dest", destId).put("destName", d.name)

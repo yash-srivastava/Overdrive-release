@@ -492,6 +492,7 @@ final class Transfer implements Runnable {
                 break;
             case NETWORK:
             default: {
+                engine.invalidateLanProbe(dcfg);
                 int n = Math.min(priorAttempts(e), 6);
                 retryCounted(e, now + Math.min(10 * 60_000L, 10_000L << n), 50);
                 break;

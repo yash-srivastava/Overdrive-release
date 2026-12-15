@@ -1,5 +1,6 @@
 package com.overdrive.app.safekeep;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -14,6 +15,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 
 /** #1748: a LAN-only SafeKeep destination is held while the car can only reach it over mobile data. */
@@ -76,15 +79,72 @@ public class LanDestinationHoldTest {
     @Test
     public void engineHoldsBeforeAnyAttemptAndTheUiSaysWhy() throws Exception {
         String engine = read("app/src/main/java/com/overdrive/app/safekeep/Engine.java");
-        int lan = engine.indexOf("boolean lan = lanReachable(d);");
-        int hold = engine.indexOf("if (!lan && lanHold(d)) {", lan);
-        int manual = engine.indexOf("for (Ledger.Item manual : ledger.eligible(", lan);
-        assertTrue(lan > 0 && hold > lan && manual > hold);
-        assertTrue(engine.contains("whyOut[0] = \"waiting_lan\";"));
+        int planner = engine.indexOf("private Candidate findBest(");
+        int manual = engine.indexOf("for (Ledger.Item manual : ledger.eligible(", planner);
+        int automatic = engine.indexOf("ledger.nextEligible(", manual);
+        int due = engine.indexOf("if (forDest == null) continue;", automatic);
+        int hold = engine.indexOf("String lanWait = lanHoldReason(c, d, s);", due);
+        int select = engine.indexOf("if (forDest.beats(best)) best = forDest;", hold);
+        assertTrue(planner > 0 && manual > planner && automatic > manual && due > automatic
+                && hold > due && select > hold);
+        int gate = engine.indexOf("String gateChunk(");
+        assertTrue(engine.indexOf("String lanWait = lanHoldReason(c, t.dcfg, s);", gate) > gate);
+        int admission = engine.indexOf("String lanHoldReason(");
+        int home = engine.indexOf("!Policy.namedHomeWifi(c, s)", admission);
+        int socket = engine.indexOf("sock.connect(", admission);
+        assertTrue(admission > 0 && home > admission && socket > home);
+        assertTrue(engine.contains("return probe.reachable ? null : \"waiting_lan\";"));
+        String transfer = read("app/src/main/java/com/overdrive/app/safekeep/Transfer.java");
+        assertTrue(transfer.contains("engine.invalidateLanProbe(dcfg);"));
         for (String js : new String[] {"safekeep-badges.js", "safekeep.js"}) {
             assertTrue(js, read("app/src/main/assets/web/shared/" + js).contains("waiting_lan: t('safekeep.r_waiting_lan'"));
         }
         assertTrue(read("app/src/main/assets/web/i18n/en.json").contains("\"r_waiting_lan\""));
+    }
+
+    @Test
+    public void namedHomeRequiresReadableMatchingWifi() throws Exception {
+        JSONObject limits = new JSONObject().put("homeSsids", new JSONArray().put("Home"));
+        SafeKeepConfig cfg = SafeKeepConfig.from(new JSONObject()
+                .put(SafeKeepConfig.SECTION, new JSONObject().put("limits", limits)));
+        UploadSignals.Snap s = new UploadSignals.Snap();
+        s.net = route(NetRoute.Transport.WIFI, "wlan0");
+        s.ssid = "\"Home\"";
+        assertTrue(Policy.namedHomeWifi(cfg, s));
+        for (String ssid : new String[] {"", "WiFi", "<unknown ssid>", "Guest"}) {
+            s.ssid = ssid;
+            assertFalse(ssid, Policy.namedHomeWifi(cfg, s));
+        }
+        s.ssid = "Home";
+        s.phoneHotspot = true;
+        assertFalse(Policy.namedHomeWifi(cfg, s));
+        s.phoneHotspot = false;
+        for (NetRoute.Transport t : new NetRoute.Transport[] {NetRoute.Transport.CELLULAR,
+                NetRoute.Transport.ETHERNET, NetRoute.Transport.NONE}) {
+            s.net = route(t, "other");
+            assertFalse(Policy.namedHomeWifi(cfg, s));
+        }
+    }
+
+    @Test
+    public void probeCacheExpiresAndDoesNotCrossNetworks() throws Exception {
+        UploadSignals.Snap s = new UploadSignals.Snap();
+        s.net = route(NetRoute.Transport.WIFI, "wlan0");
+        s.ssid = "Home";
+        for (boolean reachable : new boolean[] {true, false}) {
+            Engine.LanProbe cached = new Engine.LanProbe(s, reachable, 1000);
+            assertEquals(reachable, cached.reachable);
+            assertTrue(cached.matches(s, 60_999));
+            assertFalse(cached.matches(s, 61_000));
+            assertFalse(cached.matches(s, 999));
+            s.ssid = "Guest";
+            assertFalse(cached.matches(s, 2000));
+            s.ssid = "\"Home\"";
+            assertTrue(cached.matches(s, 2000));
+            s.net = route(NetRoute.Transport.CELLULAR, "rmnet0");
+            assertFalse(cached.matches(s, 2000));
+            s.net = route(NetRoute.Transport.WIFI, "wlan0");
+        }
     }
 
     private static String read(String relativePath) throws Exception {

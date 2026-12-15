@@ -98,12 +98,19 @@ to omit event photos from new uploads to the rule's destinations. The option is 
 default. Sentry videos and timeline metadata are still backed up according to the rule.
 Local thumbnails and files already uploaded are not deleted by this setting.
 
+For local network storage, adding a network under **SafeKeep → Limits → Home Wi-Fi**
+makes queued uploads (including Upload now) wait for a readable, matching Wi-Fi name
+and a responding storage port. If no home networks are listed, local storage can still
+be reached over an available LAN or VPN. SafeKeep keeps pending uploads queued while
+the storage is offline and checks reachability periodically; other destinations
+continue to follow their upload rules.
+
 ### SafeKeep SMB backups
 
 In SafeKeep, add **SMB / Windows share** and enter the server address, share name, optional folder,
-and account credentials. The default port is 445. SMB2/3 requires signing; use a trusted LAN or VPN,
-not an Internet-exposed SMB port. SafeKeep can resume interrupted uploads and restore supported backup
-files from the share. Optional age encryption protects backup contents independently of SMB signing.
+and account credentials. The default port is 445. SMB2/3 requires signing; use a trusted LAN or VPN
+(subject to the Home Wi-Fi setting above), not an Internet-exposed SMB port. SafeKeep can resume
+interrupted uploads and restore supported backup files from the share. Optional age encryption protects backup contents independently of SMB signing.
 If Save & test fails, the detailed SMB error identifies the failed connection or test step and,
 when available, the SMB status or exception type. A Windows share name is the published network
 name (for example, `BYD`), not its local drive path (for example, `G:\BYD`).

@@ -40,6 +40,7 @@ final class Engine {
             "evidence", "archive", "trips", "tripExports", "settings"));
     private static final long TICK_MS = 30_000;
     private static final long NET_WATCH_MS = 5_000;
+    private static final long LAN_PROBE_MS = 60_000L;
     private static final long RECONCILE_DELAY_MS = 2 * 60_000L;
     private static final long RECONCILE_EVERY_MS = 6 * 3600_000L;
     private static final long JANITOR_EVERY_MS = 24 * 3600_000L;
@@ -72,7 +73,7 @@ final class Engine {
     final ConcurrentHashMap<String, Destination> dests = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Long, Transfer> running = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Ledger.DestState> destStates = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, long[]> lanProbe = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, LanProbe> lanProbe = new ConcurrentHashMap<>();
     private final AtomicBoolean planQueued = new AtomicBoolean();
     private ScheduledFuture<?> tick;
     private ScheduledFuture<?> netWatch;
@@ -198,6 +199,7 @@ final class Engine {
         cfg = c;
         retention.configure(c);
         signals.setHomeSsids(c.limits.homeSsids);
+        lanProbe.clear();
         Set<String> live = new HashSet<>();
         for (SafeKeepConfig.Destination d : c.destinations) {
             if (!d.enabled) continue;
@@ -351,12 +353,14 @@ final class Engine {
         if (skipped) rebuildPins();
         int pending = ledger.countWhere("state='" + Ledger.PENDING + "'");
         if (pending == 0 && running.isEmpty()) {
+            lanProbe.clear();
             reason = null;
             cancelTick();
             SafeKeepSignals.publishState("idle", 0);
             return;
         }
         UploadSignals.Snap s = signals.capture(2000);
+        lanProbe.entrySet().removeIf(e -> !e.getValue().sameNetwork(s));
         String why = null;
         if (pausedUntil > now) {
             why = "paused_by_user";
@@ -412,13 +416,9 @@ final class Engine {
                 whyOut[0] = hold;
                 continue;
             }
-            boolean lan = lanReachable(d);
-            // #1748: a LAN-only destination that isn't reachable now and would only be tried over
-            // mobile data is held: not attempted, not a failure, resumed on a later plan.
-            if (!lan && lanHold(d)) {
-                whyOut[0] = "waiting_lan";
-                continue;
-            }
+            // Evaluate rules and due rows first; LAN reachability is required before dispatch.
+            boolean lan = lanHostPort(d) != null;
+            Candidate forDest = null;
             // The first user-requested row that can really go (a Wi-Fi-only one must not block a
             // mobile-confirmed one behind it).
             for (Ledger.Item manual : ledger.eligible(d.id, ALL_LANES, mediaBp == null ? 2 : 0, now, true, 20)) {
@@ -427,16 +427,14 @@ final class Engine {
                 if (v.ok && capHit && !manual.meta().optBoolean("mobileOk", false)) v = Policy.no("mobile_cap");
                 if (v.ok) {
                     Candidate cand = new Candidate(manual, d, mr);
-                    if (cand.beats(best)) best = cand;
+                    if (cand.beats(forDest)) forDest = cand;
                     break;
                 }
                 whyOut[0] = v.reason;
             }
-            if (capHit) {
-                whyOut[0] = "mobile_cap";
-                continue;
-            }
+            if (capHit) whyOut[0] = "mobile_cap";
             for (SafeKeepConfig.Route r : c.routes) {
+                if (capHit) break;
                 if (!r.destIds.contains(d.id)) continue;
                 JSONObject eff = Policy.effective(r.rule);
                 Policy.Verdict all = Policy.rule(eff, c, s, 2, lan, false, false);
@@ -457,8 +455,15 @@ final class Engine {
                 Ledger.Item it = ledger.nextEligible(d.id, Collections.singletonList(r.lane.id), maxClass, now, false);
                 if (it == null) continue;
                 Candidate cand = new Candidate(it, d, r);
-                if (cand.beats(best)) best = cand;
+                if (cand.beats(forDest)) forDest = cand;
             }
+            if (forDest == null) continue;
+            String lanWait = lanHoldReason(c, d, s);
+            if (lanWait != null) {
+                whyOut[0] = lanWait;
+                continue;
+            }
+            if (forDest.beats(best)) best = forDest;
         }
         return best;
     }
@@ -567,8 +572,9 @@ final class Engine {
         if (!g.ok) return g.reason;
         JSONObject eff = Policy.effective(t.route == null ? null : t.route.rule);
         boolean mobileOk = t.item.manual && t.item.meta().optBoolean("mobileOk", false);
-        Policy.Verdict r = t.item.manual ? manualVerdict(t.item, t.route, c, s, lanReachable(t.dcfg))
-                : Policy.rule(eff, c, s, t.item.pclass, lanReachable(t.dcfg), false, false);
+        boolean lan = lanHostPort(t.dcfg) != null;
+        Policy.Verdict r = t.item.manual ? manualVerdict(t.item, t.route, c, s, lan)
+                : Policy.rule(eff, c, s, t.item.pclass, lan, false, false);
         if (!r.ok) return r.reason;
         String bp = governor.backpressure(c, s, t.item.pclass);
         if (bp != null) return bp;
@@ -578,6 +584,8 @@ final class Engine {
             notifier.mobileCap();
             return "mobile_cap";
         }
+        String lanWait = lanHoldReason(c, t.dcfg, s);
+        if (lanWait != null) return lanWait;
         // Link-wide cap is shared by all transfers; a route's own cap binds only its transfer.
         governor.bucket().setRate(Policy.rateBytesPerSec(c, s, null));
         double own = Policy.rateBytesPerSec(c, s, eff);
@@ -729,6 +737,7 @@ final class Engine {
             NetRoute.Snapshot prev = watchedRoute;
             if (prev != null && !now.sameRoute(prev)) {
                 logger.info("Network route changed (" + prev.iface + " → " + now.iface + "); re-planning uploads");
+                lanProbe.clear();
                 for (Transfer t : running.values()) t.cancelForRouteChange();
             }
             watchedRoute = now;
@@ -779,33 +788,71 @@ final class Engine {
         ledger.saveDestState(id, d);
     }
 
-    /** LAN destinations: a cached 1 s TCP probe is the "home" signal (reachability over SSID). */
-    boolean lanReachable(SafeKeepConfig.Destination d) {
+    /** A LAN upload needs a permitted network and a responding storage port. */
+    String lanHoldReason(SafeKeepConfig c, SafeKeepConfig.Destination d, UploadSignals.Snap s) {
         String hostPort = lanHostPort(d);
-        if (hostPort == null) return false;
-        long now = System.currentTimeMillis();
-        long[] c = lanProbe.get(hostPort);
-        if (c != null && now - c[1] < 60_000) return c[0] == 1;
-        boolean ok = false;
-        int colon = hostPort.lastIndexOf(':');
-        try (Socket sock = new Socket()) {
-            sock.connect(new InetSocketAddress(hostPort.substring(0, colon),
-                    Integer.parseInt(hostPort.substring(colon + 1))), 1000);
-            ok = true;
-        } catch (Exception ignored) {
+        if (hostPort == null) return null;
+        if (!c.limits.homeSsids.isEmpty() && !Policy.namedHomeWifi(c, s)) {
+            lanProbe.remove(hostPort);
+            return "waiting_home_wifi";
         }
-        lanProbe.put(hostPort, new long[]{ok ? 1 : 0, now});
-        return ok;
+        if (s.net == null || s.net.transport == NetRoute.Transport.NONE) {
+            lanProbe.remove(hostPort);
+            return "waiting_lan";
+        }
+        LanProbe probe = lanProbe.compute(hostPort, (key, cached) -> {
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (cached != null && cached.matches(s, now)) return cached;
+            boolean ok = false;
+            if (!lanRouteHold(d, hostPort, s.net)) {
+                int colon = hostPort.lastIndexOf(':');
+                try (Socket sock = new Socket(java.net.Proxy.NO_PROXY)) {
+                    sock.connect(new InetSocketAddress(hostPort.substring(0, colon),
+                            Integer.parseInt(hostPort.substring(colon + 1))), 1000);
+                    ok = true;
+                } catch (Exception ignored) {
+                }
+            }
+            return new LanProbe(s, ok, android.os.SystemClock.elapsedRealtime());
+        });
+        return probe.reachable ? null : "waiting_lan";
     }
 
-    /** {@link LanHold}: true when {@code d} is LAN-only and no local route can reach it now. */
-    boolean lanHold(SafeKeepConfig.Destination d) {
+    void invalidateLanProbe(SafeKeepConfig.Destination d) {
         String hostPort = lanHostPort(d);
-        if (hostPort == null) return false;
+        if (hostPort != null) lanProbe.remove(hostPort);
+    }
+
+    /** Both successes and failures expire; a different network cannot reuse a result. */
+    static final class LanProbe {
+        final NetRoute.Snapshot route;
+        final String ssid;
+        final boolean reachable;
+        final long at;
+
+        LanProbe(UploadSignals.Snap s, boolean reachable, long at) {
+            route = s.net;
+            ssid = Policy.normalizeSsid(s.ssid);
+            this.reachable = reachable;
+            this.at = at;
+        }
+
+        boolean sameNetwork(UploadSignals.Snap s) {
+            return route != null && route.sameRoute(s.net)
+                    && ssid.equals(Policy.normalizeSsid(s.ssid));
+        }
+
+        boolean matches(UploadSignals.Snap s, long now) {
+            return sameNetwork(s) && !SafeKeepTiming.intervalDue(now, at, LAN_PROBE_MS);
+        }
+    }
+
+    /** True when no local route can carry a LAN probe (#1748). */
+    private boolean lanRouteHold(SafeKeepConfig.Destination d, String hostPort, NetRoute.Snapshot route) {
         String host = hostPort.substring(0, hostPort.lastIndexOf(':'));
         com.overdrive.app.safekeep.util.NetRoute.Snapshot egress =
                 com.overdrive.app.safekeep.util.NetRoute.probeTo(host);
-        if (egress == null) egress = com.overdrive.app.safekeep.util.NetRoute.probe();
+        if (egress == null) egress = route;
         boolean hold = com.overdrive.app.safekeep.util.LanHold.shouldHold(true, false, egress,
                 com.overdrive.app.safekeep.util.NetRoute.tunnelUp());
         if (hold) logLanHold(d.id, egress);

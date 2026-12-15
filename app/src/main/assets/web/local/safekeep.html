@@ -227,7 +227,7 @@
                         <span data-i18n="safekeep.home_wifi_title">Home Wi-Fi</span>
                     </div></div>
                     <div class="card-body">
-                        <div class="setting-desc" style="margin-bottom:10px;" data-i18n="safekeep.home_wifi_desc">"Home" rules only upload on these networks (or when a NAS on your network answers). Leave empty to treat any Wi-Fi that isn't a phone hotspot as home.</div>
+                        <div class="setting-desc" style="margin-bottom:10px;" data-i18n="safekeep.home_wifi_desc">With Home Wi-Fi networks added, local storage uploads wait for one of these Wi-Fi networks and for the storage to respond. Other destinations follow their upload rules. Leave empty to allow any suitable local network for local storage.</div>
                         <div class="sk-chip-row" id="skHomeSsids"></div>
                         <div class="sk-row-inline" style="margin-top:10px;">
                             <input class="text-input" id="skSsidInput" style="flex:1;min-width:160px;" data-i18n-attr="placeholder:safekeep.ssid_placeholder" placeholder="Network name">
@@ -389,7 +389,7 @@
     <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/safekeep.js?v=19"></script>
+    <script src="../shared/safekeep.js?v=20"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
