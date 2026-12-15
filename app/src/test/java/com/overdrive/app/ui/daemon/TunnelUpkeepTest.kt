@@ -3,6 +3,7 @@ package com.overdrive.app.ui.daemon
 import com.overdrive.app.launcher.ProcessSnapshot
 import com.overdrive.app.launcher.TailscaleLauncher
 import com.overdrive.app.launcher.TunnelLauncher
+import com.overdrive.app.launcher.ZrokLauncher
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,6 +31,13 @@ class TunnelUpkeepTest {
             commands += "cloudflared url"
             TunnelLauncher.resetAutoStartBackoff()  // CloudflaredController does this when its live log has a URL
         }
+        override fun zrokRunning(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) {
+            if (snapshot == null) commands += "ps | grep 'zrok share'"
+            callback(snapshot != null && ZrokLauncher.isShareRunningIn(snapshot))
+        }
+        override fun refreshZrokUrl() {
+            commands += "zrok url"  // the `printf …; tail -n 200` that refreshes last_zrok_url
+        }
         override fun tailscaleNeedsLogin(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) {
             if (tailscaled(snapshot)) commands += "tailscale status"
             callback(false)
@@ -48,8 +56,29 @@ class TunnelUpkeepTest {
             " 2213       00:11 tailscaled --tun userspace-networking --socket 127.0.0.1:8532"
     )!!
 
+    private val zrokShare = ProcessSnapshot.parse(
+        "  PID     ELAPSED ARGS\n" +
+            " 2208       00:11 sh /data/local/tmp/start_zrok.sh\n" +
+            " 2209       00:11 zrok share public http://127.0.0.1:8080 --headless"
+    )!!
+
     @After
     fun clearBackoff() = TunnelLauncher.resetAutoStartBackoff()
+
+    @Test
+    fun aRunningZrokShareKeepsItsCachedUrlFresh() {
+        val tunnels = Tunnels()
+        repeat(3) { TunnelUpkeep.run(tunnels, zrokShare) }  // a restarted share's new URL lands within one tick
+        assertEquals(List(3) { "zrok url" }, tunnels.commands)
+    }
+
+    @Test
+    fun withoutAZrokShareItsUrlIsNotRead() {
+        val tunnels = Tunnels()
+        TunnelUpkeep.run(tunnels, idle)
+        TunnelUpkeep.run(tunnels, running)
+        assertFalse(tunnels.commands.toString(), tunnels.commands.contains("zrok url"))
+    }
 
     @Test
     fun aHealthyCloudflaredStillEndsItsBackoff() {
@@ -80,7 +109,8 @@ class TunnelUpkeepTest {
         armBackoff()
         val tunnels = Tunnels()
         TunnelUpkeep.run(tunnels, null)
-        assertEquals(listOf("ps | grep cloudflared", "pidof tailscaled", "pidof tailscaled"), tunnels.commands)
+        assertEquals(listOf("ps | grep cloudflared", "ps | grep 'zrok share'", "pidof tailscaled", "pidof tailscaled"),
+            tunnels.commands)
         assertTrue(TunnelLauncher.autoStartBackoffArmed())
     }
 
@@ -101,6 +131,7 @@ class TunnelUpkeepTest {
 
         val viewModel = read("app/src/main/java/com/overdrive/app/ui/viewmodel/DaemonsViewModel.kt")
         assertTrue(viewModel.contains("override fun refreshCloudflaredUrl() = cloudflaredController.refreshTunnelUrl()"))
+        assertTrue(viewModel.contains("override fun refreshZrokUrl() = zrokController.refreshTunnelUrl()"))
         assertTrue(viewModel.contains("else TunnelUpkeep.run(upkeepTunnels, snapshot)"))
     }
 

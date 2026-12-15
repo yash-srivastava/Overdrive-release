@@ -153,6 +153,9 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
         override fun cloudflaredRunning(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
             isRunning(cloudflaredController, snapshot, callback)
         override fun refreshCloudflaredUrl() = cloudflaredController.refreshTunnelUrl()
+        override fun zrokRunning(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
+            isRunning(zrokController, snapshot, callback)
+        override fun refreshZrokUrl() = zrokController.refreshTunnelUrl()
         override fun tailscaleNeedsLogin(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
             tailscaleController.needsLogin(snapshot, callback)
         override fun tailscaleRunning(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
