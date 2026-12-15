@@ -1837,7 +1837,7 @@ public final class KeymapApiHandler {
         }
         Thread t = new Thread(() -> {
             try {
-                com.overdrive.app.automation.Automations.runActionList(
+                com.overdrive.app.automation.Automations.runActionListExplicitly(
                         com.overdrive.app.automation.ActionGroups.getActions(id));
             } catch (Throwable e) {
                 logger.error("Keymap action group " + id + " failed", e);

@@ -832,6 +832,18 @@ public class Automations {
                 && !Thread.currentThread().isInterrupted();
     }
 
+    /** Run a group the user started by hand; its variable writes are kept even while no
+     *  automation is enabled. */
+    public static boolean runActionListExplicitly(java.util.List<AutomationAction> actionList) {
+        boolean previous = EXPLICIT_RUN.get();
+        EXPLICIT_RUN.set(true);
+        try {
+            return runActionList(actionList);
+        } finally {
+            EXPLICIT_RUN.set(previous);
+        }
+    }
+
     /**
      * Check whether the delay is an allowed value
      *
