@@ -37,6 +37,15 @@ object OptSwitch {
     /** Logging: no logcat copy from the daemons (stdout is their log file) and only WARN/ERROR in logcat outside debug. */
     const val QUIET_LOGCAT = "quiet_logcat"
 
+    /** OD map on the head unit, parked or driving: 20 fps below the 8155 class, 15 in a small pane (render and motion caps). */
+    const val MAP_FPS = "map_fps"
+
+    /** OD map: no camera move under one pixel or half a degree, and no puck move under half a pixel (they add up). */
+    const val MAP_CAM_PX = "map_cam_px"
+
+    /** Camera (legacy even cadence): the HAL at the target rate while nothing records, native only for recordings. */
+    const val HAL_TARGET = "hal_target"
+
     /** True only when [name]'s property is "1": for diagnostics that stay off unless asked for. */
     @JvmStatic
     fun optedIn(name: String): Boolean = prop(PREFIX + name) == "1"

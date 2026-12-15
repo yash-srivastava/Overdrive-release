@@ -308,4 +308,21 @@ public class CaptureCadenceGateTest {
         for (long t : frames) assertTrue(gate.admit(t, 5));
         assertEquals(frames.length, gate.drainCounts()[0]);
     }
+
+    @Test
+    public void halRunsNativeOnlyWhileSomethingRecords() {
+        // Legacy even-cadence path, saving on: native only for the recorder lane or a live clip.
+        assertTrue(CaptureCadenceGate.evenNow(true, true, true, false));
+        assertTrue(CaptureCadenceGate.evenNow(true, true, false, true));
+        assertFalse(CaptureCadenceGate.evenNow(true, true, false, false));
+        // Switched off: native for every gated target, as before. Off the legacy path: never.
+        assertTrue(CaptureCadenceGate.evenNow(true, false, false, false));
+        assertFalse(CaptureCadenceGate.evenNow(false, true, true, true));
+        // The blind spot alone at 15 fps asks the HAL for 15; recording asks for 30 (the gate keeps every second).
+        assertEquals(15, CaptureCadenceGate.halFps(false, 15));
+        assertEquals(CaptureCadenceGate.NATIVE_FPS, CaptureCadenceGate.halFps(true, 15));
+        // Rates outside the gate's range are asked as they are either way.
+        assertEquals(5, CaptureCadenceGate.halFps(true, 5));
+        assertEquals(30, CaptureCadenceGate.halFps(true, 30));
+    }
 }

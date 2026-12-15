@@ -38,6 +38,38 @@ public class PanoramicCameraGpuLegacyFpsTest {
     }
 
     @Test
+    public void halAsksTheTargetWhileNothingRecordsAndNativeAgainForRecording() throws Exception {
+        PanoramicCameraGpu pipeline = pipeline();
+        FakeCamera camera = new FakeCamera();
+        attach(pipeline, camera);
+        List<Runnable> queued = new ArrayList<>();
+        field("legacyFpsExecutor").set(pipeline, (Executor) queued::add);
+        pipeline.setTargetFps(15);
+        // The recorder lane draws (the default): even cadence, the HAL at its native rate.
+        assertEquals(Integer.valueOf(30), camera.requests.get(camera.requests.size() - 1));
+        // The blind spot kept warm on its own: nothing records, so the HAL is asked for the target.
+        pipeline.setRecorderLaneEnabled(false);
+        call(pipeline, "maybeReapplyHalFps", new Class<?>[] {});
+        runAll(queued);
+        assertEquals(Integer.valueOf(15), camera.requests.get(camera.requests.size() - 1));
+        // Asked once: the next frames don't ask again.
+        int asks = camera.requests.size();
+        call(pipeline, "maybeReapplyHalFps", new Class<?>[] {});
+        runAll(queued);
+        assertEquals(asks, camera.requests.size());
+        // Recording again: native, so the recording keeps its even grid.
+        pipeline.setRecorderLaneEnabled(true);
+        field("halReaskAtMs").set(pipeline, 0L);
+        call(pipeline, "maybeReapplyHalFps", new Class<?>[] {});
+        runAll(queued);
+        assertEquals(Integer.valueOf(30), camera.requests.get(camera.requests.size() - 1));
+    }
+
+    private static void runAll(List<Runnable> queued) {
+        while (!queued.isEmpty()) queued.remove(0).run();
+    }
+
+    @Test
     public void busyInitialAndDeferredCallsCoalesceToTheFinalRate() throws Exception {
         PanoramicCameraGpu pipeline = pipeline();
         FakeCamera camera = new FakeCamera();
