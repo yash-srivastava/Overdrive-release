@@ -1130,6 +1130,10 @@ public final class VoiceIntentExecutor {
             unsupported(plan, "Say louder or quieter.");
             return;
         }
+        if ("media".equals(channel)) {
+            // The turn's saved level comes back first, so "louder" steps from it.
+            com.overdrive.app.server.MediaDuckControl.restoreForVolumeChange();
+        }
         int[] now = streamVolume(channel);
         if (now == null) {
             plan.code = FAILED;

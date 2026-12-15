@@ -3638,6 +3638,12 @@ public class VehicleControlApiHandler {
                 return;
             }
             boolean ok;
+            // A media volume command during a voice turn gets the saved level back first, so it
+            // steps from that and the turn does not lower again.
+            if ((isVolumeStep || isVolume)
+                    && streamForChannel(volumeChannel) == android.media.AudioManager.STREAM_MUSIC) {
+                MediaDuckControl.restoreForVolumeChange();
+            }
             if (isMediaKey) {
                 // Transport control via AudioManager.dispatchMediaKeyEvent — a Binder
                 // call the daemon CAN make (unlike a MediaPlayer track). key = play_pause
