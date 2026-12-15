@@ -28,6 +28,12 @@ object OptSwitch {
     /** Telemetry: one poll thread re-armed on a rate change, and the slow rate only 30 s after the overlay stops. */
     const val TELEMETRY_STEADY = "telemetry_steady"
 
+    /** RoadSense fast dynamics poll: one read a second while the car stands (under 5 km/h), four while it moves. */
+    const val FAST_POLL_STILL = "fast_poll_still"
+
+    /** The ADAS register sweep (24 HAL reads a second while driving) only in debug builds. */
+    const val ADAS_SWEEP = "adas_sweep"
+
     /** True unless [name]'s property is "0". */
     @JvmStatic
     fun on(name: String): Boolean = prop(PREFIX + name) != "0"

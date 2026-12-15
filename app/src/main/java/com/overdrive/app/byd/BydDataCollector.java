@@ -3749,6 +3749,14 @@ public class BydDataCollector {
     /** Fast-poll cadence: 250 ms ≈ event-aligned for ~200 ms jolts without hammering
      *  the SDK (4 Hz on three cheap getters, vs the 5 s full poll). */
     private static final long FAST_POLL_INTERVAL_MS = 250;
+    /** Under this speed (km/h) the car is standing: the fast poll reads once a second, not four times. */
+    static final double FAST_POLL_STILL_KMH = 5.0;
+
+    /** Whether a fast-poll tick may skip its reads: standing still, and not on the 1 Hz tick. */
+    static boolean skipStillTick(boolean enabled, FastDynamics last, long stillTick) {
+        if (!enabled || last == null || Double.isNaN(last.speedKmh) || last.speedKmh < 0) return false;
+        return last.speedKmh < FAST_POLL_STILL_KMH && (stillTick & 0x3L) != 0L;
+    }
 
     static boolean useDiLink5FastRefresh(
             boolean producerActive, boolean schedulerRunning) {
@@ -3857,6 +3865,9 @@ public class BydDataCollector {
             return t;
         });
         final long[] tick = {0L};
+        final long[] stillTick = {0L};
+        // Standing still, four reads a second into BYD's autoservice buy nothing: once a second until it moves.
+        final boolean slowWhenStill = com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.FAST_POLL_STILL);
         fastPollScheduler.scheduleWithFixedDelay(() -> {
             try {
                 if (isDiLink5Vehicle() && !isDiLink5ProducerActive()) return;
@@ -3988,6 +3999,7 @@ public class BydDataCollector {
                     return;
                 }
 
+                if (skipStillTick(slowWhenStill, fastDynamics.get(), stillTick[0]++)) return;
                 double speedKmh = Double.NaN;
                 int accel = BydVehicleData.UNAVAILABLE;
                 int brake = BydVehicleData.UNAVAILABLE;
