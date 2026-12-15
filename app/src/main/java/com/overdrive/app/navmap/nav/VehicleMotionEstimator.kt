@@ -423,7 +423,7 @@ class VehicleMotionEstimator {
          *  onGyroYaw() + the per-fix health assessment still run (cheap, side-effect-free);
          *  only [estimate]'s use of the result is gated, so flipping this true re-enables
          *  the whole path with no other change. */
-        private const val GYRO_FUSION_ENABLED = false
+        internal const val GYRO_FUSION_ENABLED = false
 
         private const val GOOD_ACCURACY_M = 18.0
         private const val MAX_ACCEPTED_ACCURACY_M = 55.0

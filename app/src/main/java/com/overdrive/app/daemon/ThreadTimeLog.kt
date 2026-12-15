@@ -303,7 +303,7 @@ internal class ProcessTimeLog(private val proc: String = "/proc", private val li
             val out = if (p in splitFor) ArrayList<Pair<String, Long>>() else null
             val table = readThreads(p, since, out) ?: continue
             fresh[p.pid] = table.first
-            if (out != null && table.second) split[p] = top(out)
+            if (out != null && table.second) split[p] = top(out, if (p.ours()) OUR_THREADS else THREADS)
         }
         tables = fresh
         if (first) {
@@ -389,10 +389,10 @@ internal class ProcessTimeLog(private val proc: String = "/proc", private val li
     /** utime, stime and the start time are numbers (the children's times may be missing). */
     private fun timesRead() = got[0] >= 0 && got[1] >= 0 && got[4] >= 0
 
-    private fun top(all: List<Pair<String, Long>>): Threads {
+    private fun top(all: List<Pair<String, Long>>, shown: Int): Threads {
         val sorted = all.sortedByDescending { it.second }
-        val rest = sorted.drop(THREADS)
-        return Threads(sorted.take(THREADS), rest.size, rest.sumOf { it.second })
+        val rest = sorted.drop(shown)
+        return Threads(sorted.take(shown), rest.size, rest.sumOf { it.second })
     }
 
     private fun name(p: Proc): String {
@@ -417,6 +417,8 @@ internal class ProcessTimeLog(private val proc: String = "/proc", private val li
         private const val LISTED = 8
         private const val DETAILED = 4
         private const val THREADS = 5
+        /** The app's and the launcher's busiest threads shown: more, to see what fills their share. */
+        internal const val OUR_THREADS = 12
         private const val MIN_CHILDREN_TICKS = 50L
         /** The app's and the launcher's comm: an app's is the last 15 characters of its process name. */
         private val OUR_COMMS = setOf("com.overdrive.app".takeLast(15), "com.overdrive.launcher".takeLast(15))
