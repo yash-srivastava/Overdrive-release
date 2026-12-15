@@ -783,6 +783,7 @@ public class HttpServer {
     private void handleClient(Socket client) {
         OutputStream out = null;
         MarkerHeaderOutputStream marked = null;
+        GrowingBufferedOutputStream responseBuffer = null;
         LargeBodyAdmission largeBody = null;
         int routinePoll = RoutinePollLog.NONE;
         String routineLine = null;
@@ -799,8 +800,8 @@ public class HttpServer {
             BufferedInputStream input = new BufferedInputStream(
                     client.getInputStream(), REQUEST_INPUT_BUFFER_BYTES);
             HttpRequestHead head = new HttpRequestHead(input);
-            out = marked = new MarkerHeaderOutputStream(
-                    new GrowingBufferedOutputStream(client.getOutputStream()));
+            responseBuffer = new GrowingBufferedOutputStream(client.getOutputStream());
+            out = marked = new MarkerHeaderOutputStream(responseBuffer);
 
             String requestLine = head.readRequestLine();
             if (requestLine == null) {
@@ -1557,6 +1558,12 @@ public class HttpServer {
                 catch (Exception ignored) { /* peer may have disconnected */ }
             }
         } catch (Exception e) {
+            if (responseBuffer != null && responseBuffer.isPeerDisconnect(e)) {
+                com.overdrive.app.logging.DaemonLogger.log("CameraDaemon",
+                        "HTTP: peer disconnected during response: " + e.getMessage(),
+                        com.overdrive.app.logging.DaemonLogger.Level.DEBUG);
+                return;
+            }
             CameraDaemon.log("HTTP error: " + e.getMessage());
             if (routed && marked != null && marked.status() < 0) {
                 try {
