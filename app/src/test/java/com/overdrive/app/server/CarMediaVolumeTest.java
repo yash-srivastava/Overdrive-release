@@ -31,6 +31,7 @@ import java.util.function.Supplier;
 public class CarMediaVolumeTest {
 
     private static final int MEDIA = 1;
+    private static final int NAVIGATION = 2;
     private static final int ASSISTANT = 5;
     private static final String BOOT = "3f1a9c2e-5b7d-4a10-9e88-0c2d6f4b1a77";
 
@@ -97,8 +98,8 @@ public class CarMediaVolumeTest {
         assertNull(CarMediaVolume.parseMarker("9", BOOT));
         assertNull(CarMediaVolume.parseMarker("-9 3 " + BOOT, BOOT));
         assertNull(CarMediaVolume.parseMarker("9 -3 " + BOOT, BOOT));
-        assertNull(CarMediaVolume.parseMarker("3 3 " + BOOT, BOOT));
-        assertNull(CarMediaVolume.parseMarker("2 3 " + BOOT, BOOT));
+        assertArrayEquals(new int[] {3, 3}, CarMediaVolume.parseMarker("3 3 " + BOOT, BOOT));
+        assertArrayEquals(new int[] {2, 3}, CarMediaVolume.parseMarker("2 3 " + BOOT, BOOT));
         assertNull(CarMediaVolume.parseMarker("9 3", BOOT));
         assertNull(CarMediaVolume.parseMarker("9 3 1", BOOT));
         assertNull(CarMediaVolume.parseMarker("9 3 " + BOOT + " extra", BOOT));
@@ -222,6 +223,127 @@ public class CarMediaVolumeTest {
     }
 
     @Test
+    public void aVolumeCommandDuringTheLoweringChangesOnlyTheSavedLevel() {
+        assertTrue(CarMediaVolume.lower());
+        assertEquals(12, CarMediaVolume.set("media", 12));
+        assertEquals(3, car.levels.get(MEDIA).intValue());
+        assertEquals(12, CarMediaVolume.level("media")[0]);
+        assertEquals("12 3 " + BOOT, readMarker());
+
+        assertEquals(14, CarMediaVolume.set("media", 14));
+        assertEquals(3, car.levels.get(MEDIA).intValue());
+        assertEquals(14, CarMediaVolume.level("media")[0]);
+        assertEquals(1, car.setCalls);
+
+        CarMediaVolume.recover();
+        assertEquals(14, car.levels.get(MEDIA).intValue());
+        assertFalse(CarMediaVolume.hasMarker());
+    }
+
+    @Test
+    public void aLevelBelowTheLoweredOneStaysAtTheLoweredUntilTheEnd() {
+        assertTrue(CarMediaVolume.lower());
+        assertEquals(1, CarMediaVolume.set("media", 1));
+        assertEquals(3, car.levels.get(MEDIA).intValue());
+        assertEquals("1 3 " + BOOT, readMarker());
+
+        CarMediaVolume.recover();
+        assertEquals(1, car.levels.get(MEDIA).intValue());
+        assertFalse(CarMediaVolume.hasMarker());
+    }
+
+    @Test
+    public void settingExactlyTheLoweredLevelIsStillRestoredAtTheEnd() {
+        assertTrue(CarMediaVolume.lower());
+        assertEquals(3, CarMediaVolume.set("media", 3));
+        assertEquals(3, car.levels.get(MEDIA).intValue());
+        assertEquals(1, car.setCalls);
+
+        CarMediaVolume.recover();
+        assertEquals(3, car.levels.get(MEDIA).intValue());
+        assertFalse(CarMediaVolume.hasMarker());
+    }
+
+    @Test
+    public void nothingLoweredSoSetChangesTheCarAtOnce() {
+        assertEquals(12, CarMediaVolume.set("media", 12));
+        assertEquals(12, car.levels.get(MEDIA).intValue());
+        assertFalse(CarMediaVolume.hasMarker());
+        assertArrayEquals(new int[] {12, 0, 39}, CarMediaVolume.level("media"));
+    }
+
+    @Test
+    public void aDriverMoveDropsTheMarkerAndSetChangesTheCarAtOnce() {
+        assertTrue(CarMediaVolume.lower());
+        car.levels.put(MEDIA, 8);
+        assertEquals(8, CarMediaVolume.level("media")[0]);
+
+        assertEquals(9, CarMediaVolume.set("media", 9));
+        assertEquals(9, car.levels.get(MEDIA).intValue());
+        assertFalse(CarMediaVolume.hasMarker());
+
+        CarMediaVolume.recover();
+        assertEquals(9, car.levels.get(MEDIA).intValue());
+    }
+
+    @Test
+    public void settingNavigationDuringTheLoweringLeavesTheMediaMarkerUntouched() {
+        assertTrue(CarMediaVolume.lower());
+        assertEquals(4, CarMediaVolume.set("navigation", 4));
+        assertEquals(4, car.levels.get(NAVIGATION).intValue());
+        assertEquals(3, car.levels.get(MEDIA).intValue());
+        assertEquals("10 3 " + BOOT, readMarker());
+    }
+
+    @Test
+    public void setClampsToTheGroupsMinAndMax() {
+        car.mins.put(ASSISTANT, 5);
+        car.maxs.put(ASSISTANT, 24);
+        car.mins.put(MEDIA, 0);
+        car.maxs.put(MEDIA, 39);
+
+        assertEquals(5, CarMediaVolume.set("voice", 0));
+        assertEquals(5, car.levels.get(ASSISTANT).intValue());
+        assertEquals(24, CarMediaVolume.set("voice", 99));
+        assertEquals(24, car.levels.get(ASSISTANT).intValue());
+        assertEquals(39, CarMediaVolume.set("media", 99));
+        assertEquals(39, car.levels.get(MEDIA).intValue());
+        assertArrayEquals(new int[] {24, 5, 24}, CarMediaVolume.level("voice"));
+    }
+
+    @Test
+    public void unknownChannelMissingGroupAndFailingCarGiveNoLevelAndNoSet() {
+        assertNull(CarMediaVolume.level("bass"));
+        assertEquals(-1, CarMediaVolume.set("bass", 4));
+
+        car.groups.remove(android.media.AudioAttributes.USAGE_MEDIA);
+        assertNull(CarMediaVolume.level("media"));
+        assertEquals(-1, CarMediaVolume.set("media", 4));
+
+        car.failing = true;
+        assertNull(CarMediaVolume.level("voice"));
+        assertEquals(-1, CarMediaVolume.set("voice", 4));
+    }
+
+    @Test
+    public void usageForChannelMapsTheKnownNames() {
+        assertEquals(android.media.AudioAttributes.USAGE_MEDIA,
+                CarMediaVolume.usageForChannel("media"));
+        assertEquals(android.media.AudioAttributes.USAGE_MEDIA,
+                CarMediaVolume.usageForChannel("  Media "));
+        assertEquals(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE,
+                CarMediaVolume.usageForChannel("navigation"));
+        assertEquals(android.media.AudioAttributes.USAGE_ASSISTANT,
+                CarMediaVolume.usageForChannel("voice"));
+        assertEquals(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION,
+                CarMediaVolume.usageForChannel("phone"));
+        assertEquals(android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION,
+                CarMediaVolume.usageForChannel("call"));
+        assertEquals(-1, CarMediaVolume.usageForChannel("bass"));
+        assertEquals(-1, CarMediaVolume.usageForChannel(null));
+    }
+
+    @Test
     public void deleteMarkerRemovesTheMarker() {
         assertTrue(CarMediaVolume.lower());
         assertTrue(CarMediaVolume.hasMarker());
@@ -255,15 +377,22 @@ public class CarMediaVolumeTest {
     private static final class FakeCar implements CarMediaVolume.Car {
         final Map<Integer, Integer> groups = new HashMap<>();
         final Map<Integer, Integer> levels = new HashMap<>();
+        final Map<Integer, Integer> mins = new HashMap<>();
+        final Map<Integer, Integer> maxs = new HashMap<>();
         final Set<Integer> mutedGroups = new HashSet<>();
         boolean failing;
         int setCalls;
 
         FakeCar() {
             groups.put(android.media.AudioAttributes.USAGE_MEDIA, MEDIA);
+            groups.put(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE, NAVIGATION);
             groups.put(android.media.AudioAttributes.USAGE_ASSISTANT, ASSISTANT);
             levels.put(MEDIA, 10);
+            levels.put(NAVIGATION, 10);
             levels.put(ASSISTANT, 8);
+            maxs.put(MEDIA, 39);
+            maxs.put(NAVIGATION, 10);
+            maxs.put(ASSISTANT, 24);
         }
 
         @Override
@@ -282,7 +411,12 @@ public class CarMediaVolumeTest {
 
         @Override
         public int minVolume(int group) {
-            return 0;
+            return mins.containsKey(group) ? mins.get(group) : 0;
+        }
+
+        @Override
+        public int maxVolume(int group) {
+            return maxs.containsKey(group) ? maxs.get(group) : 0;
         }
 
         @Override

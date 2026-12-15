@@ -3638,12 +3638,6 @@ public class VehicleControlApiHandler {
                 return;
             }
             boolean ok;
-            // A media volume command during a voice turn gets the saved level back first, so it
-            // steps from that and the turn does not lower again.
-            if ((isVolumeStep || isVolume)
-                    && streamForChannel(volumeChannel) == android.media.AudioManager.STREAM_MUSIC) {
-                MediaDuckControl.restoreForVolumeChange();
-            }
             if (isMediaKey) {
                 // Transport control via AudioManager.dispatchMediaKeyEvent — a Binder
                 // call the daemon CAN make (unlike a MediaPlayer track). key = play_pause
@@ -4284,6 +4278,14 @@ public class VehicleControlApiHandler {
      * no context / AudioManager is available.
      */
     private static boolean setChannelVolumeIndex(String channel, int index) {
+        // DiLink 5 fixes the Android streams; the car's volume groups are the real levels.
+        int[] group = MediaDuckControl.channelLevel(channel);
+        if (group != null) {
+            int applied = MediaDuckControl.setChannelLevel(channel, index);
+            logger.info("setChannelVolumeIndex: channel=" + channel + " index=" + applied
+                    + "/" + group[2]);
+            return applied >= 0;
+        }
         try {
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
             if (ctx == null) {
@@ -4347,6 +4349,10 @@ public class VehicleControlApiHandler {
      * adjustStreamVolume so the same authoritative path as the absolute action is used.
      */
     private static boolean stepChannelVolume(String channel, int dir) {
+        int[] level = MediaDuckControl.channelLevel(channel);
+        if (level != null) {
+            return setChannelVolumeIndex(channel, level[0] + (dir >= 0 ? 1 : -1));
+        }
         try {
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
             if (ctx == null) return false;

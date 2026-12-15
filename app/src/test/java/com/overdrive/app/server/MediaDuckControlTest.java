@@ -54,15 +54,6 @@ public class MediaDuckControlTest {
     }
 
     @Test
-    public void endingTheCurrentHoldRefusesTheSameOneAgain() {
-        MediaDuckControl.Holds holds = new MediaDuckControl.Holds();
-        assertTrue(holds.begin(500));
-        holds.endCurrent();
-        assertFalse(holds.begin(500));
-        assertTrue(holds.begin(501));
-    }
-
-    @Test
     public void restoringIsRetriedEveryTwoSecondsThenEveryThirty() {
         assertEquals(2_000, MediaDuckControl.restoreRetryDelayMs(1));
         assertEquals(2_000, MediaDuckControl.restoreRetryDelayMs(30));
