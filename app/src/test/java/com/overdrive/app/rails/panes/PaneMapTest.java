@@ -445,6 +445,88 @@ public class PaneMapTest {
         assertNull(PaneWindows.secureOn(later, 7));
     }
 
+
+    // ── panesecuremirror ──────────────────────────────────────────────────────────────────────────────────────
+
+    @Test
+    public void secureMirrorModesReadTheSwitchLeniently() {
+        assertEquals(PaneSecureMirror.MODE_AUTO, PaneSecureMirror.mode(null));
+        assertEquals(PaneSecureMirror.MODE_AUTO, PaneSecureMirror.mode(""));
+        assertEquals(PaneSecureMirror.MODE_AUTO, PaneSecureMirror.mode("auto"));
+        assertEquals(PaneSecureMirror.MODE_AUTO, PaneSecureMirror.mode("whatever"));
+        assertEquals(PaneSecureMirror.MODE_ALWAYS, PaneSecureMirror.mode(" Always "));
+        assertEquals(PaneSecureMirror.MODE_ALWAYS, PaneSecureMirror.mode("1"));
+        assertEquals(PaneSecureMirror.MODE_OFF, PaneSecureMirror.mode("off"));
+        assertEquals(PaneSecureMirror.MODE_OFF, PaneSecureMirror.mode("0"));
+    }
+
+    @Test
+    public void secureMirrorOnlyOnAndroid10And11() {
+        assertFalse(PaneSecureMirror.supported(28));
+        assertTrue(PaneSecureMirror.supported(29));
+        assertTrue(PaneSecureMirror.supported(30));
+        assertFalse(PaneSecureMirror.supported(31)); // Android 12: only the system may make a secure display
+    }
+
+    @Test
+    public void autoMirrorsOnlyARunningSecureAppPaneDrawingIntoItsOutput() {
+        String auto = PaneSecureMirror.MODE_AUTO;
+        // a secure window in a running app pane: mirrored
+        assertTrue(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, false, false));
+        // no secure window: as before
+        assertFalse(PaneSecureMirror.wanted(auto, 29, false, true, false, false, false, false, false));
+        // not running, a projection receiver, parked, standing in, a probe watching: never
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, false, false, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, true, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, true, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, true, false, false));
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, true, false));
+        // failed before for this app (or Android refused): the full-screen offer instead
+        assertFalse(PaneSecureMirror.wanted(auto, 29, true, true, false, false, false, false, true));
+        // Android 12
+        assertFalse(PaneSecureMirror.wanted(auto, 31, true, true, false, false, false, false, false));
+    }
+
+    @Test
+    public void alwaysMirrorsEveryRunningAppPaneAndOffNone() {
+        assertTrue(PaneSecureMirror.wanted(PaneSecureMirror.MODE_ALWAYS, 30, false, true, false, false, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(PaneSecureMirror.MODE_ALWAYS, 30, false, true, false, true, false, false, false));
+        assertFalse(PaneSecureMirror.wanted(PaneSecureMirror.MODE_OFF, 30, true, true, false, false, false, false, false));
+    }
+
+    @Test
+    public void theMirrorProjectsTheWholeLayerStackOntoTheWholeOutput() {
+        org.junit.Assert.assertArrayEquals(new int[] {0, 0, 1038, 846, 0, 0, 1038, 846},
+                PaneSecureMirror.projection(1038, 846, 1038, 846));
+        // a fixed-size app: the head unit's size into its output of that size (the launcher scales the layer)
+        org.junit.Assert.assertArrayEquals(new int[] {0, 0, 1920, 990, 0, 0, 1920, 990},
+                PaneSecureMirror.projection(1920, 990, 1920, 990));
+        // the frame check reads a small frame of the same shape
+        org.junit.Assert.assertArrayEquals(new int[] {0, 0, 1038, 846, 0, 0, 256, 209},
+                PaneSecureMirror.projection(1038, 846, PaneSecureMirror.checkSize(1038, 846)[0],
+                        PaneSecureMirror.checkSize(1038, 846)[1]));
+        org.junit.Assert.assertArrayEquals(new int[] {0, 0, 1, 1, 0, 0, 1, 1}, PaneSecureMirror.projection(0, 0, 0, 0));
+    }
+
+    @Test
+    public void litShareReadsABlackFrameAsZeroAndAPictureAsLit() {
+        int w = 16, h = 16, stride = w * 4;
+        java.nio.ByteBuffer black = java.nio.ByteBuffer.allocate(stride * h);
+        assertEquals(0f, PaneSecureMirror.litShare(black, w, h, stride, 4), 0.001f);
+        java.nio.ByteBuffer half = java.nio.ByteBuffer.allocate(stride * h);
+        for (int y = 0; y < h / 2; y++) {
+            for (int x = 0; x < w; x++) {
+                int o = y * stride + x * 4;
+                half.put(o, (byte) 200).put(o + 1, (byte) 120).put(o + 2, (byte) 40).put(o + 3, (byte) 255);
+            }
+        }
+        assertEquals(50f, PaneSecureMirror.litShare(half, w, h, stride, 4), 0.001f);
+        // the dark background of a video app (rgb 16,18,24) isn't lit
+        java.nio.ByteBuffer dark = java.nio.ByteBuffer.allocate(stride * h);
+        for (int o = 0; o < stride * h; o += 4) dark.put(o, (byte) 16).put(o + 1, (byte) 18).put(o + 2, (byte) 24);
+        assertEquals(0f, PaneSecureMirror.litShare(dark, w, h, stride, 4), 0.001f);
+    }
+
     private static String read(String relative) throws Exception {
         java.nio.file.Path path = java.nio.file.Paths.get(System.getProperty("user.dir"), relative);
         if (!java.nio.file.Files.exists(path)) path = java.nio.file.Paths.get(System.getProperty("user.dir")).getParent().resolve(relative);

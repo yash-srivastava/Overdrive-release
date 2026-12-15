@@ -26,7 +26,9 @@ import java.util.regex.Pattern;
  * works because it shows the app on the head unit's own display, which is secure.
  *
  * <p>So a pane reads its app's own windows ({@code dumpsys window <package>}, in this process, a few KB and a few ms)
- * when a new screen shows, and tells the launcher. DRM video in a window without FLAG_SECURE is not seen here.
+ * when a new screen shows. On Android 10 and 11 the pane then draws through a secure display of its own
+ * ({@link PaneSecureMirror}), and the video shows; only where that can't be made does it tell the launcher, which
+ * offers full screen. DRM video in a window without FLAG_SECURE is not seen here.
  */
 final class PaneWindows {
     private PaneWindows() {}
