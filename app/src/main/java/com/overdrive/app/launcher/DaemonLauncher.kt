@@ -362,7 +362,16 @@ class DaemonLauncher(
             // and the next run appends to it (#1911: a daemon that exits at once, e.g. on the
             // singleton lock, left one near-empty .log.gz per retry minute).
             "    if [ \"\$LOG_SZ\" -ge $LOG_ARCHIVE_MIN_BYTES ]; then",
-            *logArchiveBeforeStartLines("      ").toTypedArray(),
+            // #1911: a daemon started outside this loop (the bare `nohup … >> log` launch) can
+            // hold the singleton while this loop retries. Moving the log then sends that live
+            // daemon's writes into the archive copy, which the gzip deletes: its whole run is
+            // lost. A log another process still has open is left in place (the co-process of
+            // the live daemon's own loop bounds it).
+            "      if ls -l /proc/[0-9]*/fd 2>/dev/null | awk -v f=\"\$LOG_FILE\" '\$NF == f { o = 1 } END { exit !o }'; then",
+            "        echo \"[\$(date)] Log still open by a running daemon; not archived\" >> \"\$LOG_FILE\"",
+            "      else",
+            *logArchiveBeforeStartLines("        ").toTypedArray(),
+            "      fi",
             "    fi",
             "  fi"
         )
