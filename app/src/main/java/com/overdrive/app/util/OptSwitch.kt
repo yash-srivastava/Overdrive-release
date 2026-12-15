@@ -31,11 +31,15 @@ object OptSwitch {
     /** RoadSense fast dynamics poll: one read a second while the car stands (under 5 km/h), four while it moves. */
     const val FAST_POLL_STILL = "fast_poll_still"
 
-    /** The ADAS register sweep (24 HAL reads a second while driving) only in debug builds. */
+    /** The ADAS register sweep (24 HAL reads a second while driving): off in every build unless set to "1". */
     const val ADAS_SWEEP = "adas_sweep"
 
     /** Logging: no logcat copy from the daemons (stdout is their log file) and only WARN/ERROR in logcat outside debug. */
     const val QUIET_LOGCAT = "quiet_logcat"
+
+    /** True only when [name]'s property is "1": for diagnostics that stay off unless asked for. */
+    @JvmStatic
+    fun optedIn(name: String): Boolean = prop(PREFIX + name) == "1"
 
     /** True unless [name]'s property is "0". */
     @JvmStatic
