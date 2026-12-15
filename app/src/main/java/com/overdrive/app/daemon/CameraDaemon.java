@@ -9507,8 +9507,6 @@ public class CameraDaemon {
                         "WARN: clearing lastDispatchedAccIsOff so next ACC heartbeat re-runs full ACC ON dispatch");
                 }
             }
-            // The BYD SDK's debug log tags quiet again, after recording has been told, so its start never waits.
-            log(com.overdrive.app.byd.BydSdkLogQuiet.apply());
             // OEM Dashcam ACC-on hook. The ACC boundary itself is a state
             // transition for the two-axis resolver — recording-axis modes only
             // arm during ACC ON, surveillance-axis modes only arm during ACC
@@ -9551,6 +9549,8 @@ public class CameraDaemon {
                     false,
                     "WARN: clearing lastDispatchedAccIsOff so next ACC heartbeat re-runs full ACC ON dispatch");
             }
+            // Last, after both recording starts: BYD SDK debug log tags quiet again (no writes if already at info).
+            log(com.overdrive.app.byd.BydSdkLogQuiet.apply());
         }
     }
 

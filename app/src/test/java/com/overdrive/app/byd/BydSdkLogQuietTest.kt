@@ -15,7 +15,7 @@ class BydSdkLogQuietTest {
     @Test
     fun appliesSuppressToEveryTag() {
         val seen = ArrayList<Pair<String, String>>()
-        val line = BydSdkLogQuiet.apply(enabled = true, set = { key, value -> seen += key to value })
+        val line = BydSdkLogQuiet.apply(enabled = true, set = { key, value -> seen += key to value }, get = { "" })
         assertEquals(keys.map { it to "I" }, seen)
         assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)
     }
@@ -52,7 +52,7 @@ class BydSdkLogQuietTest {
         val line = BydSdkLogQuiet.apply(enabled = true, set = { key, _ ->
             tried += key
             if (tried.size == 1) throw RuntimeException("denied")
-        })
+        }, get = { "" })
         assertEquals(keys, tried)
         assertEquals("BYD SDK debug logs quiet: ${n - 1} of $n tags", line)
     }
@@ -76,16 +76,18 @@ class BydSdkLogQuietTest {
 
     @Test
     fun enabledIsUnchanged() {
-        // On, every tag gets "I" whatever it holds, and nothing is read first.
+        // On, every tag ends at "I" whatever it held; one already at "I" is not written again (no call to init).
+        val held = keys.withIndex().associate { (i, key) -> key to listOf("I", "V", "")[i % 3] }
+        val atInfo = keys.filter { held[it] == "I" }
+        assertTrue(atInfo.isNotEmpty() && atInfo.size < n)
         val seen = ArrayList<Pair<String, String>>()
-        var reads = 0
         val line = BydSdkLogQuiet.apply(
             enabled = true,
             set = { key, value -> seen += key to value },
-            get = { reads++; "V" },
+            get = { held.getValue(it) },
         )
-        assertEquals(keys.map { it to "I" }, seen)
-        assertEquals(0, reads)
+        assertEquals(keys.filterNot { it in atInfo }.map { it to "I" }, seen)
+        // A tag already at "I" counts as quiet.
         assertEquals("BYD SDK debug logs quiet: $n of $n tags", line)
     }
 
@@ -116,12 +118,11 @@ class BydSdkLogQuietTest {
         val call = "BydSdkLogQuiet.apply()"
         val start = daemon.substringAfter("DaemonThreads.startSweep();").substringBefore("Looper.loop();")
         assertTrue("$call missing after DaemonThreads.startSweep()", start.contains(call))
-        // On ACC on, only once RecordingModeManager has been told, so the recording start never waits for it.
-        val accOn = daemon.substringAfter("ACC ON - notifying RecordingModeManager...")
-            .substringBefore("OEM Dashcam ACC-on hook")
-        val told = accOn.indexOf("recordingModeManager.onAccStateChanged(true);")
-        assertTrue("RecordingModeManager notify not found", told >= 0)
-        assertTrue("$call missing after the ACC-on RecordingModeManager notify", accOn.indexOf(call, told) > told)
+        // On ACC on, last in the branch: after the RecordingModeManager and OEM Dashcam starts, so neither waits.
+        val tail = daemon.substringAfter("OEM Dashcam ACC ON dispatch failed").substringBefore("lastNotifiedGear")
+        val last = tail.indexOf("recordingModeManager null on ACC ON")
+        assertTrue("ACC-on branch tail not found", last >= 0)
+        assertTrue("$call missing at the end of the ACC-on branch", tail.indexOf(call, last) > last)
         assertEquals(2, Regex(Regex.escape(call)).findAll(daemon).count())
     }
 

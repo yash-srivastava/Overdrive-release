@@ -22,8 +22,9 @@ object BydSdkLogQuiet {
     )
 
     /**
-     * Sets each of [TAGS] to "I" through [set]. With [enabled] false it clears ("") only the tags [get] reads as "I",
-     * so anyone else's value stays. Returns the line to log; never throws.
+     * Sets each of [TAGS] to "I" through [set], skipping those [get] already reads as "I" (a local read, no IPC).
+     * With [enabled] false it clears ("") only the tags at "I", so anyone else's value stays. Returns the line to log;
+     * never throws.
      */
     @JvmStatic
     @JvmOverloads
@@ -36,10 +37,11 @@ object BydSdkLogQuiet {
         for (tag in TAGS) {
             val key = "log.tag.$tag"
             try {
+                val atLevel = get(key) == LEVEL
                 if (enabled) {
-                    set(key, LEVEL)
+                    if (!atLevel) set(key, LEVEL)
                     done++
-                } else if (get(key) == LEVEL) {
+                } else if (atLevel) {
                     set(key, "")
                     done++
                 }
