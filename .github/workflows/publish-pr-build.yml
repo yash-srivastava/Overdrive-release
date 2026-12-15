@@ -1,0 +1,144 @@
+name: Publish official PR build
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+        type: string
+      head_sha:
+        description: Reviewed PR head SHA
+        required: true
+        type: string
+      run_id:
+        description: Completed official build run ID
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  import:
+    if: github.ref == 'refs/heads/main' && vars.PR_TEST_BUILD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: pr-build-integration
+    permissions:
+      pull-requests: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
+      version: ${{ steps.verify.outputs.version }}
+      code: ${{ steps.verify.outputs.code }}
+    steps:
+      - name: Check current PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[1-9][0-9]*$ && "$RUN_ID" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.state, .head.sha] | join(" ")')
+          [[ "$current" == "open $HEAD_SHA" ]]
+      - name: Retrieve reviewed build
+        env:
+          GH_TOKEN: ${{ secrets.PR_TEST_BUILD_TOKEN }}
+          OFFICIAL_REPO: ${{ secrets.PR_TEST_BUILD_REPOSITORY }}
+          OFFICIAL_WORKFLOW: ${{ vars.PR_TEST_BUILD_WORKFLOW }}
+          OFFICIAL_REF: ${{ vars.PR_TEST_BUILD_REF }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          workflow=$(gh api "repos/$OFFICIAL_REPO/actions/workflows/$OFFICIAL_WORKFLOW" --jq .id)
+          run=$(gh api "repos/$OFFICIAL_REPO/actions/runs/$RUN_ID")
+          jq -e --arg id "$workflow" --arg ref "$OFFICIAL_REF" \
+            '(.workflow_id | tostring) == $id and .head_branch == $ref and
+             .event == "workflow_dispatch" and .conclusion == "success"' <<< "$run"
+          artifact=$(gh api "repos/$OFFICIAL_REPO/actions/runs/$RUN_ID/artifacts" --paginate --slurp |
+            jq -r --arg name "overdrive-pr-$PR-$HEAD_SHA" \
+              '[.[].artifacts[] | select(.name == $name and .expired == false)] |
+               if length == 1 then .[0].id else empty end')
+          [[ "$artifact" =~ ^[0-9]+$ ]]
+          gh api "repos/$OFFICIAL_REPO/actions/artifacts/$artifact/zip" > official.zip
+      - name: Verify and stage APK
+        id: verify
+        env:
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          mkdir publish
+          # Only the explicitly designated APK can cross into the public artifact.
+          python3 - <<'PY'
+          import shutil
+          import zipfile
+          with zipfile.ZipFile("official.zip") as archive:
+              assert archive.namelist() == ["overdrive.apk"], "Expected one APK"
+              assert 0 < archive.getinfo("overdrive.apk").file_size <= 512 * 1024 * 1024
+              with archive.open("overdrive.apk") as source, open("publish/overdrive.apk", "wb") as target:
+                  shutil.copyfileobj(source, target)
+          PY
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          fi
+          certs=$("$tools/apksigner" verify --print-certs publish/overdrive.apk)
+          expected='c4469339686b54b0696e62764586213e06b542cb23fc7e8bc249046b8fd410e5'
+          [[ $(grep -c 'certificate SHA-256 digest:' <<< "$certs") == 1 ]]
+          grep -Fx "Signer #1 certificate SHA-256 digest: $expected" <<< "$certs"
+          badging=$("$tools/aapt" dump badging publish/overdrive.apk)
+          package=$(grep -m1 '^package: ' <<< "$badging")
+          pattern="^package: name='com\.overdrive\.app' versionCode='([1-9][0-9]*)' versionName='([0-9]+(\.[0-9]+)*-pr$PR)'"
+          [[ "$package" =~ $pattern ]]
+          code="${BASH_REMATCH[1]}"
+          version="${BASH_REMATCH[2]}"
+          (cd publish && sha256sum overdrive.apk > SHA256SUMS)
+          read -r sha256 _ < publish/SHA256SUMS
+          printf 'sha256=%s\nversion=%s\ncode=%s\n' "$sha256" "$version" "$code" >> "$GITHUB_OUTPUT"
+      - name: Upload official test APK
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: official-pr-${{ inputs.pr }}-${{ inputs.head_sha }}-${{ github.run_attempt }}
+          path: publish/
+          if-no-files-found: error
+          retention-days: 14
+
+  comment:
+    needs: import
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Link signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          ARTIFACT: ${{ needs.import.outputs.artifact }}
+          SHA256: ${{ needs.import.outputs.sha256 }}
+          VERSION: ${{ needs.import.outputs.version }}
+          CODE: ${{ needs.import.outputs.code }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.state, .head.sha] | join(" ")')
+          [[ "$current" == "open $HEAD_SHA" ]] || exit 0
+          body=$(cat <<EOF
+          **Signed Braveheart test build** (official certificate verified)
+
+          PR head: \`$HEAD_SHA\`
+
+          - [Download ZIP without GitHub login](https://nightly.link/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT.zip) (nightly.link)
+          - [GitHub artifact](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts/$ARTIFACT)
+          - Version: \`$VERSION\` (versionCode \`$CODE\`)
+          - APK SHA-256: \`$SHA256\`
+
+          Extract overdrive.apk. Intended to update official Braveheart without uninstalling, provided the installed versionCode is not higher. Back up settings first; this is a reviewed test build, not a stable release. Please report results here.
+
+          Links expire after up to 14 days; check the PR head before installing.
+          EOF
+          )
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body"

@@ -1,0 +1,89 @@
+name: PR build links
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: write
+    outputs:
+      pr: ${{ steps.link.outputs.pr }}
+      head: ${{ steps.link.outputs.head }}
+    steps:
+      # Never check out PR code or download PR artifacts in this job.
+      - name: Link successful CI build
+        id: link
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.id }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          # workflow_run.pull_requests can be empty for forks.
+          prs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" --paginate --slurp \
+            -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" -f per_page=100 |
+            jq -r --arg sha "$HEAD_SHA" --arg repo "$HEAD_REPO" \
+              '[.[][] | select(.head.sha == $sha and (.head.repo.id | tostring) == $repo)]')
+          # Avoid guessing when multiple PRs share a head.
+          if [[ $(jq 'length' <<< "$prs") != 1 ]]; then
+            echo "No unique current open PR for this run."
+            exit 0
+          fi
+          pr=$(jq -r '.[0].number' <<< "$prs")
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --paginate --slurp |
+            jq -r --arg name "pr-oss-debug-$ATTEMPT" \
+              '[.[].artifacts[] | select(.name == $name and .expired == false)] |
+               if length == 1 then .[0].id else empty end')
+          if [[ -z "$artifact" ]]; then
+            echo "No current debug APK artifact."
+            exit 0
+          fi
+          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq '[.state, .head.sha] | join(" ")')
+          [[ "$current" == "open $HEAD_SHA" ]] || exit 0
+          body=$(cat <<EOF
+          **Public CI test APK (OSS debug)**
+
+          PR head: \`$HEAD_SHA\` — [CI run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$ATTEMPT).
+
+          - [Download ZIP without GitHub login](https://nightly.link/$GITHUB_REPOSITORY/actions/artifacts/$artifact.zip) (nightly.link)
+          - [GitHub artifact](https://github.com/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts/$artifact) (login required)
+
+          Extract the arm64 APK. This is an untrusted PR build, not an official update: it cannot replace an official Braveheart installation and does not include all official features. Use a spare test environment. Do not uninstall your existing app to install this APK.
+
+          Links are retained for up to 14 days. A new successful CI run provides a new link.
+          EOF
+          )
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$pr/comments" -f body="$body"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          echo "head=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  request-official:
+    needs: comment
+    if: vars.PR_TEST_BUILD_ENABLED == 'true' && needs.comment.outputs.pr != ''
+    runs-on: ubuntu-latest
+    environment: pr-build-integration
+    steps:
+      - name: Request reviewed official build
+        env:
+          GH_TOKEN: ${{ secrets.PR_TEST_BUILD_TOKEN }}
+          OFFICIAL_REPO: ${{ secrets.PR_TEST_BUILD_REPOSITORY }}
+          OFFICIAL_WORKFLOW: ${{ vars.PR_TEST_BUILD_WORKFLOW }}
+          OFFICIAL_REF: ${{ vars.PR_TEST_BUILD_REF }}
+          PR: ${{ needs.comment.outputs.pr }}
+          HEAD_SHA: ${{ needs.comment.outputs.head }}
+        run: |
+          set -euo pipefail
+          gh workflow run "$OFFICIAL_WORKFLOW" --repo "$OFFICIAL_REPO" --ref "$OFFICIAL_REF" \
+            -f pr="$PR" -f head_sha="$HEAD_SHA"

@@ -209,6 +209,18 @@ Steps to verify the change works correctly.
 ## Screenshots (if applicable)
 ```
 
+### Pull request test APKs
+
+Successful PR CI runs upload an OSS debug APK and post download links on the PR.
+These builds use a different signing key from official Braveheart and are for spare test
+environments only. Do not uninstall an official app to install one.
+
+If the maintainer enables the reviewed official-build integration, the PR also receives
+a separately identified, certificate-verified Braveheart test APK and its SHA-256.
+Extract the APK from the artifact ZIP, check the PR revision, and back up settings
+before testing. An in-place update requires a compatible package, certificate and
+versionCode. Artifacts expire after up to 14 days; no GitHub prerelease is created.
+
 ## Coding Standards
 
 ### Java

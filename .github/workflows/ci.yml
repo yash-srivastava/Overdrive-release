@@ -127,3 +127,11 @@ jobs:
         run: ./gradlew --no-daemon :app:assembleDebug
       - name: Unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest
+      - name: Upload PR debug APK
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-oss-debug-${{ github.run_attempt }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
