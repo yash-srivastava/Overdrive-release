@@ -161,6 +161,14 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
         override fun tailscaleRunning(snapshot: ProcessSnapshot?, callback: (Boolean) -> Unit) =
             isRunning(tailscaleController, snapshot, callback)
         override fun refreshTailscaleUrl(snapshot: ProcessSnapshot?) = tailscaleController.refreshTunnelUrl(snapshot)
+        override fun cards() = POLLED_TUNNELS.mapNotNull { authoritativeStates[it] }
+        override fun runningIn(type: DaemonType, snapshot: ProcessSnapshot) = controllers[type]?.isRunning(snapshot)
+        override fun showStopped(card: DaemonState) {
+            // Only over the card that was judged: a newer launch result is never overwritten.
+            if (authoritativeStates.replace(card.type, card, withIntent(DaemonState.stopped(card.type)))) {
+                _daemonStates.postValue(HashMap(authoritativeStates))
+            }
+        }
     }
 
     init {
@@ -207,8 +215,8 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
         // via binder and steals frames from the native head-unit UI, which is
         // the whole-system lag we're chasing.
         //
-        // Cards refresh only while a screen shows them, from one `ps` per tick;
-        // with none, a tick does only the upkeep. Safe off-main because every status update
+        // Cards refresh only while a screen shows them, from one `ps` per tick; with none, a tick
+        // does the upkeep and turns a dead tunnel's card STOPPED. Safe off-main because every status update
         // goes through LiveData.postValue (thread-safe by contract); the only
         // `.value =` assignment is the init-time seed above, still on main.
         tunnelPollThread = android.os.HandlerThread("DaemonsVM-TunnelPoll").apply { start() }
@@ -232,10 +240,11 @@ class DaemonsViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         // A failed probe (null) leaves each launcher to run its own command, as before.
+        val askedAt = System.currentTimeMillis()  // DaemonState.lastUpdated's clock
         adbLauncher.processSnapshot { snapshot ->
             tunnelPollHandler?.post {
                 if (tick == DaemonsPoll.Tick.SHOWN) POLLED_TUNNELS.forEach { refreshDaemonStatus(it, snapshot = snapshot) }
-                else TunnelUpkeep.run(upkeepTunnels, snapshot)
+                else TunnelUpkeep.run(upkeepTunnels, snapshot, askedAt)
             }
         }
     }
