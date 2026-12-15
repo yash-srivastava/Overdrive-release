@@ -453,6 +453,16 @@ public final class BydFeatureIds {
     public static final int AC_WIND_LEVEL_SET = resolveAnyOrFallback(0x1DE0000C,
             "Ac.AC_WIND_LEVEL_SET", "Ac.WIND_LEVEL_SET");
 
+    // ── Rear HVAC writes (M6/eMax 7, DiLink 3.0, verified live with readback) ──
+    // The SET slots read 0 on firmware that doesn't publish them, so a plain
+    // resolveAnyOrFallback would accept 0 as "resolved" and send id 0. Skip 0
+    // and fall back to the verified 0x4FC000xx write ids instead.
+    // Semantics (M6): wind 1-4; power 0 = ON, 1 = OFF; other values rejected.
+    public static final int AC_REAR_WIND_LEVEL_SET = resolveNonZeroOrFallback(0x4FC00008,
+            "Ac.AC_REAR_WIND_LEVEL_SET");
+    public static final int AC_REAR_POWER_STATE_SET = resolveNonZeroOrFallback(0x4FC0000C,
+            "Ac.AC_REAR_POWER_STATE_SET");
+
     /**
      * Legacy single-id auto-mode axis. There is no safe literal fallback: DiLink 3.0 does not
      * publish this write, and the former 0x4EF01016 guess is outside the platform's AC-write
@@ -633,6 +643,19 @@ public final class BydFeatureIds {
         for (String fieldName : fieldNames) {
             int resolved = resolveOrFallback(fieldName, UNRESOLVED_ID);
             if (resolved != UNRESOLVED_ID) return resolved;
+        }
+        return fallback;
+    }
+
+    /**
+     * Like {@link #resolveAnyOrFallback} but also skips a resolved 0. Some AC SET
+     * slots exist as fields yet read 0 on firmware that doesn't publish them;
+     * 0 is never a sendable feature id, so fall back instead of sending id 0.
+     */
+    private static int resolveNonZeroOrFallback(int fallback, String... fieldNames) {
+        for (String fieldName : fieldNames) {
+            int resolved = resolveOrFallback(fieldName, UNRESOLVED_ID);
+            if (resolved != UNRESOLVED_ID && resolved != 0) return resolved;
         }
         return fallback;
     }

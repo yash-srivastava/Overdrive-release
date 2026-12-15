@@ -2841,6 +2841,20 @@ public class VehicleControlApiHandler {
                 case "defrost_front_off": cmd = new VehicleCommandRouter.FrontDefrostCommand(false); break;
                 case "defrost_rear_on":  cmd = new VehicleCommandRouter.RearDefrostCommand(true);  break;
                 case "defrost_rear_off": cmd = new VehicleCommandRouter.RearDefrostCommand(false); break;
+                // Rear cabin (separate from the front-zone climate entities above).
+                // Offered only where the rear readback answers; the router refuses
+                // otherwise (isRearAcSupported gate in the commands).
+                case "rear_power_on":  cmd = new VehicleCommandRouter.RearAcPowerCommand(true);  break;
+                case "rear_power_off": cmd = new VehicleCommandRouter.RearAcPowerCommand(false); break;
+                case "set_rear_fan": {
+                    Integer rearFanValue = jsonInteger(req, "fan");
+                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > 4) {
+                        sendClimateInputError(out, response, "fan must be an integer from 1 to 4");
+                        return;
+                    }
+                    cmd = new VehicleCommandRouter.RearAcFanCommand(rearFanValue.intValue());
+                    break;
+                }
                 // Front vent mode per side: { side: driver|passenger, mode: free|focus|avoid|swing|off }.
                 case "vent_mode": {
                     int side = climateSide(req);

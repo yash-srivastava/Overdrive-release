@@ -261,6 +261,10 @@ public class BydVehicleData {
     // which is the MEASURED cabin air. Driver = area 1, passenger = area 2.
     public final int acSetpointDriver;
     public final int acSetpointPassenger;
+    // Rear cabin (M6/eMax 7 verified): 1 = on, 0 = off, UNAVAILABLE when the
+    // head unit has no rear readback. Wind 0..4 (0 observed while rear is off).
+    public final int rearAcPower;
+    public final int rearAcFanLevel;
 
     // ==================== SENSOR ====================
     public final double slopeDegrees;
@@ -467,6 +471,8 @@ public class BydVehicleData {
         this.tempUnit = b.tempUnit;
         this.acSetpointDriver = b.acSetpointDriver;
         this.acSetpointPassenger = b.acSetpointPassenger;
+        this.rearAcPower = b.rearAcPower;
+        this.rearAcFanLevel = b.rearAcFanLevel;
         this.slopeDegrees = b.slopeDegrees;
         this.powerLevel = b.powerLevel;
         this.mcuStatus = b.mcuStatus;
@@ -831,6 +837,8 @@ public class BydVehicleData {
             if (tempUnit != UNAVAILABLE) clim.put("tempUnit", tempUnit);
             if (acSetpointDriver != UNAVAILABLE) clim.put("setpointDriver", acSetpointDriver);
             if (acSetpointPassenger != UNAVAILABLE) clim.put("setpointPassenger", acSetpointPassenger);
+            if (rearAcPower != UNAVAILABLE) clim.put("rearPower", rearAcPower);
+            if (rearAcFanLevel != UNAVAILABLE) clim.put("rearFanLevel", rearAcFanLevel);
             j.put("climate", clim);
 
             // Sensor
@@ -1200,6 +1208,8 @@ public class BydVehicleData {
                         climate.optInt("setpointDriver", UNAVAILABLE);
                 b.acSetpointPassenger =
                         climate.optInt("setpointPassenger", UNAVAILABLE);
+                b.rearAcPower = climate.optInt("rearPower", UNAVAILABLE);
+                b.rearAcFanLevel = climate.optInt("rearFanLevel", UNAVAILABLE);
             }
             b.slopeDegrees = json.optDouble("slopeDegrees", NaN);
             b.powerLevel = json.optInt("powerLevel", UNAVAILABLE);
@@ -1489,6 +1499,7 @@ public class BydVehicleData {
         b.acStartState = acStartState; b.acCycleMode = acCycleMode; b.acWindMode = acWindMode; b.acFanLevel = acFanLevel;
         b.tempUnit = tempUnit; b.slopeDegrees = slopeDegrees; b.powerLevel = powerLevel;
         b.acSetpointDriver = acSetpointDriver; b.acSetpointPassenger = acSetpointPassenger;
+        b.rearAcPower = rearAcPower; b.rearAcFanLevel = rearAcFanLevel;
         b.mcuStatus = mcuStatus; b.emergencyAlarmState = emergencyAlarmState;
         b.radarDistances = radarDistances; b.timestamp = timestamp;
         b.availableDevices = availableDevices; b.unavailableDevices = unavailableDevices;
@@ -1580,6 +1591,7 @@ public class BydVehicleData {
         int childPresenceDetection = UNAVAILABLE;
         int acStartState = UNAVAILABLE, acCycleMode = UNAVAILABLE, acWindMode = UNAVAILABLE, acFanLevel = UNAVAILABLE, tempUnit = UNAVAILABLE;
         int acSetpointDriver = UNAVAILABLE, acSetpointPassenger = UNAVAILABLE;
+        int rearAcPower = UNAVAILABLE, rearAcFanLevel = UNAVAILABLE;
         double slopeDegrees = NaN;
         int powerLevel = UNAVAILABLE, mcuStatus = UNAVAILABLE, emergencyAlarmState = UNAVAILABLE;
         long timestamp = System.currentTimeMillis();
@@ -1886,6 +1898,8 @@ public class BydVehicleData {
         public Builder tempUnit(int v) { tempUnit = v; return this; }
         public Builder acSetpointDriver(int v) { acSetpointDriver = v; return this; }
         public Builder acSetpointPassenger(int v) { acSetpointPassenger = v; return this; }
+        public Builder rearAcPower(int v) { rearAcPower = v; return this; }
+        public Builder rearAcFanLevel(int v) { rearAcFanLevel = v; return this; }
         public Builder slopeDegrees(double v) { slopeDegrees = v; return this; }
         public Builder powerLevel(int v) { powerLevel = v; return this; }
         public Builder mcuStatus(int v) { mcuStatus = v; return this; }
