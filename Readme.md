@@ -98,6 +98,10 @@ to omit event photos from new uploads to the rule's destinations. The option is 
 default. Sentry videos and timeline metadata are still backed up according to the rule.
 Local thumbnails and files already uploaded are not deleted by this setting.
 
+When SafeKeep is enabled, the web Dashboard shows its status, queued backups and
+live transfer progress in a reorderable card. Select its SafeKeep button to open
+the full backup page. The card is hidden and stops polling when SafeKeep is off.
+
 ### SafeKeep SMB backups
 
 In SafeKeep, add **SMB / Windows share** and enter the server address, share name, optional folder,
