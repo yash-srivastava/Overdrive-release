@@ -12,6 +12,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.util.Properties;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,9 +33,10 @@ import java.util.regex.Pattern;
  *   <li><b>Core</b> ({@code debug.od.opt.core_aot}): the same once-per-boot refresh for its own APK, and after each of
  *   its updates.</li>
  * </ul>
- * dex2oat runs in installd, in the background cgroup at background priority; nothing starts while the car is driven
- * (it waits {@value #DRIVING_WAIT_MS} ms and looks again). A debuggable build is compiled only as far as Android allows
- * one (verified). {@code setprop debug.od.opt.launcher_aot 0} turns all of it off. Bundle thread only.
+ * dex2oat runs in installd at background priority. Check for driving before each step and defer the remaining
+ * work by {@value #DRIVING_WAIT_MS} ms if needed. A compile already in progress runs to completion.
+ * A debuggable build is compiled only as far as Android allows.
+ * {@code setprop debug.od.opt.launcher_aot 0} turns all of it off. Bundle thread only.
  */
 final class LauncherAot {
     static final String CORE = "com.overdrive.app";
@@ -82,11 +85,11 @@ final class LauncherAot {
      * What a package needs: [installKey] says which install it is (null: not installed), [compiledKey] the install
      * last compiled here; [enabled] a package that is off never runs; [refreshDue] the boot's look is owed.
      */
-    static int plan(String installKey, boolean enabled, String compiledKey, boolean refreshDue, boolean driving) {
+    static int plan(String installKey, boolean enabled, String compiledKey, boolean refreshDue, BooleanSupplier driving) {
         if (installKey == null || !enabled) return NONE;
         boolean fresh = !installKey.equals(compiledKey);
         if (!fresh && !refreshDue) return NONE;
-        if (driving) return WAIT;
+        if (driving.getAsBoolean()) return WAIT;
         return fresh ? FULL : REFRESH;
     }
 
@@ -118,17 +121,20 @@ final class LauncherAot {
      * Compiles what is due for the launcher, then core. Returns how long to wait before looking again (the car is
      * driven), or 0 when nothing more is owed now.
      */
-    long run(Context ctx, String why, boolean driving, int user) {
+    long run(Context ctx, String why, BooleanSupplier driving, int user) {
         if (!OptSwitch.on(OptSwitch.LAUNCHER_AOT)) return 0;
         PackageManager pm = ctx.getPackageManager();
-        boolean wait = false;
         String launcherKey = key(pm, BundleContract.LAUNCHER_PACKAGE);
         int p = plan(launcherKey, enabled(pm, BundleContract.LAUNCHER_PACKAGE),
                 state.getProperty("launcher"), launcherRefreshDue, driving);
-        if (p == WAIT) {
-            wait = true;
-        } else if (p != NONE) {
-            if (compileLauncher(p == FULL, user, why)) state.setProperty("launcher", launcherKey);
+        if (p == WAIT) return waitForPark(why);
+        if (p != NONE) {
+            boolean full = p == FULL;
+            String selected = launcherFilter(full, () -> installProfile(user), driving);
+            if (selected == null) return waitForPark(why);
+            if (compile(BundleContract.LAUNCHER_PACKAGE, selected, full, why)) {
+                state.setProperty("launcher", launcherKey);
+            }
             launcherRefreshDue = false;
             save();
         } else if (launcherKey != null) {
@@ -137,21 +143,30 @@ final class LauncherAot {
         if (OptSwitch.on(OptSwitch.CORE_AOT)) {
             String coreKey = key(pm, CORE);
             int c = plan(coreKey, true, state.getProperty("core"), coreRefreshDue, driving);
-            if (c == WAIT) {
-                wait = true;
-            } else if (c != NONE) {
+            if (c == WAIT) return waitForPark(why);
+            if (c != NONE) {
                 // never forced: core's own profile is what the JIT recorded, compiled once it holds something new
                 if (compile(CORE, "speed-profile", false, why)) state.setProperty("core", coreKey);
                 coreRefreshDue = false;
                 save();
             }
         }
-        if (wait) journal.write("aot-waits", "the car is driven; compiling in " + DRIVING_WAIT_MS / 1000 + " s (" + why + ")");
-        return wait ? DRIVING_WAIT_MS : 0;
+        return 0;
     }
 
-    private boolean compileLauncher(boolean full, int user, String why) {
-        if (!full) return compile(BundleContract.LAUNCHER_PACKAGE, "speed-profile", false, why);
+    private long waitForPark(String why) {
+        journal.write("aot-waits", "the car is driven; compiling in " + DRIVING_WAIT_MS / 1000 + " s (" + why + ")");
+        return DRIVING_WAIT_MS;
+    }
+
+    /** A profile broadcast can outlast the parked interval. A null filter leaves the install due. */
+    static String launcherFilter(boolean full, Supplier<String> installProfile, BooleanSupplier driving) {
+        if (!full) return "speed-profile";
+        String selected = installProfile.get();
+        return driving.getAsBoolean() ? null : selected;
+    }
+
+    private String installProfile(int user) {
         long t0 = SystemClock.elapsedRealtime();
         ShellCmd.Result r = ShellCmd.run(PROFILE_TIMEOUT_MS, "/system/bin/am", "broadcast", "--user", "" + user,
                 "-a", PROFILE_ACTION, "-n", BundleContract.LAUNCHER_PACKAGE + "/" + PROFILE_RECEIVER);
@@ -159,7 +174,7 @@ final class LauncherAot {
         boolean profile = profileReady(code);
         journal.write("aot-profile", (profile ? "the baseline profile is in" : "no baseline profile")
                 + " (result " + code + ", " + (SystemClock.elapsedRealtime() - t0) + " ms)");
-        return compile(BundleContract.LAUNCHER_PACKAGE, filter(profile), true, why);
+        return filter(profile);
     }
 
     private boolean compile(String pkg, String filter, boolean force, String why) {
