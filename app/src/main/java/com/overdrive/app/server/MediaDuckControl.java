@@ -240,9 +240,14 @@ public final class MediaDuckControl {
     /** Ducks (or renews this daemon's duck); a duck someone else holds is left to its owner. */
     private static void duckLocked(long leaseMs, long hold) {
         if (!supportedLocked()) {
-            if (!holds.begin(hold)) return;
+            // Only a lowering hold has an id; a cabin-duck request after a refused duck never lowers.
+            if (hold <= 0 || !holds.begin(hold)) return;
             if (!loweredVolume) {
-                if (!CarMediaVolume.available() || !CarMediaVolume.lower()) return;
+                if (!CarMediaVolume.available() || !CarMediaVolume.lower()) {
+                    // A failed write whose restore also failed leaves the marker behind.
+                    if (CarMediaVolume.hasMarker()) scheduleRestoreRetryLocked(1);
+                    return;
+                }
                 loweredVolume = true;
                 owned = true;
             }
