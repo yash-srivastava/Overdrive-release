@@ -3908,6 +3908,36 @@
                     tyres: { available: false }
                 });
             },
+            initSecurityDigest: function() {
+                var self = this;
+                var timer = null;
+                var lastPoll = null;
+                var interval = 60000;
+                function sync() {
+                    if (timer !== null) clearTimeout(timer);
+                    timer = null;
+                    if (document.hidden) return;
+                    // Keep the remaining minute on short tab switches. A suspended page can miss ticks.
+                    var now = performance.now();
+                    var elapsed = now - lastPoll;
+                    var due = lastPoll === null || elapsed < 0 || elapsed >= interval;
+                    timer = setTimeout(sync, due ? interval : interval - elapsed);
+                    if (due) {
+                        lastPoll = now;
+                        self.refreshSecurityDigest();
+                    }
+                }
+                document.addEventListener('visibilitychange', sync);
+                window.addEventListener('pageshow', sync);
+                window.addEventListener('focus', sync);
+                if (BYD.offline && typeof BYD.offline.onReconnect === 'function') {
+                    BYD.offline.onReconnect(function() {
+                        lastPoll = null;
+                        sync();
+                    });
+                }
+                sync();
+            },
             // Security digest for the glance panel: sentry + proximity
             // clips recorded today, from the H2-backed recordings index.
             // Cheap flat-counter endpoint; polled slowly (60s) since new
@@ -5319,8 +5349,7 @@
             setInterval(function() { if (!document.hidden) BYD.dashboard.refreshWifi(); }, 30000);
             BYD.dashboard.initAiInsight();
             BYD.dashboard.initParkingDrain();
-            BYD.dashboard.refreshSecurityDigest();
-            setInterval(function() { BYD.dashboard.refreshSecurityDigest(); }, 60000);
+            BYD.dashboard.initSecurityDigest();
             // Once, after i18n: the labels are user-authored so they need no translation,
             // and the grid stays hidden when the user has defined no buttons.
             BYD.dashboard.loadCustomCommands();
@@ -5347,7 +5376,6 @@
                     // The rest are polled; read them now. Hidden, the AI and parking reads wait for the return.
                     dash.refreshAiInsight();
                     dash.refreshParkingDrain();
-                    dash.refreshSecurityDigest();
                     dash.refreshWifi();
                     if (BYD.moduleFaultsDashboard && typeof BYD.moduleFaultsDashboard.refresh === 'function') {
                         BYD.moduleFaultsDashboard.refresh();
