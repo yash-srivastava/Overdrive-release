@@ -530,6 +530,21 @@ final class PaneTasks {
     }
 
     /**
+     * paneedit: what made a screen of the pane's app open on the head unit, for the log and the bring-back cap: the
+     * driver's tap in the pane or typing (its keyboard up) within {@code windowMs} before {@code now}, named as the log
+     * says it ("after a tap in the pane 420 ms before", "while its keyboard was up"); null when neither, the app opened
+     * it by itself. {@code touchedAt} and {@code imeAt} are uptime ms, 0 for never.
+     */
+    @Nullable
+    static String refusedCause(long touchedAt, long imeAt, long now, long windowMs) {
+        long sinceTouch = touchedAt > 0 ? now - touchedAt : -1L;
+        if (sinceTouch >= 0 && sinceTouch <= windowMs) return "after a tap in the pane " + sinceTouch + " ms before";
+        long sinceIme = imeAt > 0 ? now - imeAt : -1L;
+        if (sinceIme >= 0 && sinceIme <= windowMs) return "while its keyboard was up";
+        return null;
+    }
+
+    /**
      * panestay: why a screen Android refused on a pane's display and opened on the head unit stays there, for the log;
      * null when it comes back to the pane. It comes back for the pane's own app ({@link #refusedOwn}) while the pane runs
      * it, opens it, or (a moment before the notice) saw it leave; never for a phone projection receiver (its screens move
