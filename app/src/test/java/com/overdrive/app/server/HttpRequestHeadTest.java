@@ -30,6 +30,38 @@ public class HttpRequestHeadTest {
                 source.getBytes(StandardCharsets.UTF_8)));
     }
 
+    private static String source(String relativePath) throws java.io.IOException {
+        java.nio.file.Path current = java.nio.file.Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        while (current != null) {
+            for (java.nio.file.Path c : new java.nio.file.Path[] {current.resolve(relativePath),
+                    current.resolve(relativePath.replaceFirst("^app/", ""))}) {
+                if (java.nio.file.Files.isRegularFile(c)) return new String(java.nio.file.Files.readAllBytes(c), StandardCharsets.UTF_8);
+            }
+            current = current.getParent();
+        }
+        throw new java.io.FileNotFoundException(relativePath);
+    }
+
+    @Test public void highRatePollsAreCountedNotLoggedEach() {
+        assertTrue(RoutinePollLog.kind("GET /api/gps HTTP/1.1") == RoutinePollLog.GPS);
+        assertTrue(RoutinePollLog.kind("POST /api/cluster/guidance HTTP/1.1") == RoutinePollLog.GUIDANCE);
+        assertTrue(RoutinePollLog.kind("POST /api/voice/runtime HTTP/1.1") == RoutinePollLog.VOICE_RUNTIME);
+        assertTrue(RoutinePollLog.kind("POST /api/custom-layouts/bs-slot HTTP/1.1") == RoutinePollLog.BS_SLOT);
+        assertTrue(RoutinePollLog.kind("GET /api/roadsense/hazards?bbox=1,2,3,4 HTTP/1.1") == RoutinePollLog.HAZARDS);
+        assertTrue(RoutinePollLog.kind("POST /api/custom-layouts/heartbeat HTTP/1.1") == RoutinePollLog.HEARTBEAT);
+        // Neighbours of those paths still log a line each.
+        assertTrue(RoutinePollLog.kind("POST /api/gps/start HTTP/1.1") == RoutinePollLog.NONE);
+        assertTrue(RoutinePollLog.kind("GET /api/gpsx HTTP/1.1") == RoutinePollLog.NONE);
+        assertTrue(RoutinePollLog.kind("GET /api/cluster/guidance HTTP/1.1") == RoutinePollLog.NONE);
+    }
+
+    @Test public void locationNeverGoesIntoTheDaemonLog() throws Exception {
+        String api = source("app/src/main/java/com/overdrive/app/server/GpsApiHandler.java");
+        assertTrue("no per-request location line", !api.contains("Sending location"));
+        String mon = source("app/src/main/java/com/overdrive/app/monitor/GpsMonitor.java");
+        assertTrue("the periodic GPS line carries no coordinates", !mon.contains("\": GPS: \" + lat"));
+    }
+
     @Test public void acceptsNormalAndProxyPrefixedRequestHeads() throws Exception {
         HttpRequestHead ordinary = reader("GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
         assertEquals("GET /status HTTP/1.1", ordinary.readRequestLine());
