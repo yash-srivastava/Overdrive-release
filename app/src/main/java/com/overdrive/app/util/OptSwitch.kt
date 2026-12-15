@@ -52,6 +52,15 @@ object OptSwitch {
      */
     const val DAEMONS_POLL = "daemons_poll"
 
+    /**
+     * coldstart: the launcher compiled ahead of time after each install or update and once per boot (its baseline
+     * profile, then `cmd package compile`), never while driving; "0" leaves compiling to Android's idle job.
+     */
+    const val LAUNCHER_AOT = "launcher_aot"
+
+    /** coldstart: core's own APK compiled from its profile once per boot and update, with [LAUNCHER_AOT]; "0" only core's. */
+    const val CORE_AOT = "core_aot"
+
     /** True only when [name]'s property is "1": for diagnostics that stay off unless asked for. */
     @JvmStatic
     fun optedIn(name: String): Boolean = prop(PREFIX + name) == "1"

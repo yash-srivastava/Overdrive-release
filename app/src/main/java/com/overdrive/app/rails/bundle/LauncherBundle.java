@@ -188,6 +188,10 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private boolean otherHomePicked;
 
     private final Runnable retryTask = () -> runCheck("retry", false);
+    /** coldstart: the launcher and core compiled ahead of time ({@link LauncherAot}). */
+    private final LauncherAot aot;
+    private String aotWhy = "daemon start";
+    private final Runnable aotTask = this::aotCheck;
     private final Runnable appChangedTask = () -> runCheck("main app changed", false);
     private final Runnable pollTask = this::poll;
     private final Runnable packagesSettledTask = this::packagesSettled;
@@ -204,6 +208,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         boolean newBoot = boot != null ? !boot.equals(state.lastBoot) : sinceBoot < BootHome.RECENT_BOOT_MS;
         bootArmed = BootHome.arm(newBoot, sinceBoot, state.homeWanted, state.homeTakenAtMs);
         bootPhase = bootArmed ? BootHome.LOOKING : BootHome.NONE;
+        aot = new LauncherAot(journal, newBoot); // coldstart
         if (boot != null && !boot.equals(state.lastBoot)) {
             state.lastBoot = boot;
             journal.save(state.copy());
@@ -258,6 +263,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             handler.postDelayed(bootLookTask, BootHome.FIRST_LOOK_MS);
         }
         handler.postDelayed(() -> runCheck("daemon start", false), START_DELAY_MS);
+        handler.postDelayed(aotTask, LauncherAot.START_DELAY_MS); // coldstart: once the boot's rush is over
         handler.post(this::watchPackages); // lv2-optin: events, or the poll where there are none
         // lv2-fixcore; lv2-optin: its first round decides whether it keeps going (not while the launcher is off).
         homeWatching = true;
@@ -630,6 +636,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
                 ignoreOwnStops(); // lv2-fixcore: the update ended the launcher's process
                 settleEnabled(ctx, fresh, f.enabled, after);
                 lastInstalled = true;
+                aotSoon(fresh ? "launcher installed" : "launcher updated"); // coldstart
                 return new Outcome(BundleContract.RESULT_OK, (fresh ? "installed " : "updated to ") + b.versionName);
             }
             if (o.permanent) return refuse(f, BundleContract.RESULT_FAILED, o.how + ": " + o.detail);
@@ -785,6 +792,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         boolean on = read(ctx).enabled;
         if (on) markOn("turned on in the main app");
         journal.write(on ? "enabled" : "enable-failed", how);
+        if (on) aotSoon("turned on"); // coldstart
         return on ? new Outcome(BundleContract.RESULT_OK, "turned on")
                 : new Outcome(BundleContract.RESULT_FAILED, "still off: " + how);
     }
@@ -1899,6 +1907,31 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         } catch (Throwable t) {
             return 0;
         }
+    }
+
+    /** coldstart: an ahead-of-time look right after what is running now (an install, turning it on). */
+    private void aotSoon(String why) {
+        aotWhy = why;
+        handler.removeCallbacks(aotTask);
+        handler.post(aotTask);
+    }
+
+    /** coldstart: compiles what is due ({@link LauncherAot}); while the car is driven it looks again later. */
+    private void aotCheck() {
+        if (stopped) return;
+        Context ctx = context();
+        if (ctx == null) {
+            handler.postDelayed(aotTask, 10_000);
+            return;
+        }
+        long wait;
+        try {
+            wait = aot.run(ctx, aotWhy, driving(), userId());
+        } catch (Throwable t) {
+            journal.write("aot-crashed", t.toString());
+            return;
+        }
+        if (wait > 0) handler.postDelayed(aotTask, wait);
     }
 
     /**
