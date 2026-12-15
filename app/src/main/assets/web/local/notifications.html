@@ -1450,7 +1450,7 @@
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="telegram.tyre_alerts">Tyre pressure alerts</div>
-                                    <div class="notif-row-note setting-desc" data-i18n="telegram.tyre_alerts_desc">Send a Telegram message when a tyre goes outside your configured pressure range, or when the TPMS reports a leak. Uses the limits set under Tyre pressure limits.</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.tyre_alerts_desc">Send a Telegram message when a tyre goes outside your configured pressure range, or when a tyre sensor reports a leak. Uses the limits set under Tyre pressure limits.</div>
                                 </div>
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="tgPrefTyreAlerts" onchange="TelegramPrefs.save()">
@@ -2454,11 +2454,11 @@
                 { id: 'vehicle.health.tyre.pressure', label: 'Tyre pressure alarm', group: 'Vehicle',
                   defaultEnabled: true, severity: 'warn',
                   defaultClickUrl: '/vehicle-control.html',
-                  note: 'Underpressure or overpressure detected by TPMS' },
+                  note: 'Tyre pressure too low or too high' },
                 { id: 'vehicle.health.tyre.leak', label: 'Tyre leak detected', group: 'Vehicle',
                   defaultEnabled: true, severity: 'auto',
                   defaultClickUrl: '/vehicle-control.html',
-                  note: 'Slow or fast leak detected by TPMS sensor' },
+                  note: 'Slow or fast leak detected by a tyre sensor' },
                 { id: 'vehicle.security.login.success', label: 'New sign-in', group: 'Security',
                   defaultEnabled: true, severity: 'warn',
                   defaultClickUrl: '/sessions.html',
@@ -2555,8 +2555,8 @@
                 'surveillance.motion': 'Fires when Sentry detects motion near the parked car. Severity scales with detection confidence.',
                 'surveillance.proximity': 'Fires when proximity radar detects an object close to the vehicle. RED (<0.5 m) is critical, YELLOW (<0.8 m) is warn.',
                 'surveillance.recording.finalized': 'Fires after a recording is written to disk and is ready to view. Off by default.',
-                'vehicle.health.tyre.pressure': 'Fires when the TPMS reports underpressure or overpressure on any wheel.',
-                'vehicle.health.tyre.leak': 'Fires when the TPMS detects a slow or fast leak. Fast leaks are pushed as critical.',
+                'vehicle.health.tyre.pressure': 'Fires when the pressure of any tyre is too low or too high.',
+                'vehicle.health.tyre.leak': 'Fires when a tyre sensor detects a slow or fast leak. Fast leaks are pushed as critical.',
                 'vehicle.security.login.success': 'Fires when a browser signs in to the web app with the access code.',
                 'vehicle.security.login.failed': 'Fires when a sign-in uses the wrong access code or is paused for too many attempts. At most one alert a minute, plus a critical one for 10 or more attempts.',
                 'vehicle.security.door.opened': 'Fires when a door, hood, or trunk is opened while the car is parked.',

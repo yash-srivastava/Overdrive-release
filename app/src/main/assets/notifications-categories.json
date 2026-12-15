@@ -62,7 +62,7 @@
       "defaultEnabled": true,
       "severity": "warn",
       "defaultClickUrl": "/vehicle-control.html",
-      "note": "Underpressure or overpressure detected by TPMS"
+      "note": "Tyre pressure too low or too high"
     },
     {
       "id": "vehicle.health.tyre.leak",
@@ -71,7 +71,7 @@
       "defaultEnabled": true,
       "severity": "auto",
       "defaultClickUrl": "/vehicle-control.html",
-      "note": "Slow or fast leak detected by TPMS sensor"
+      "note": "Slow or fast leak detected by a tyre sensor"
     },
     {
       "id": "vehicle.health.battery",
