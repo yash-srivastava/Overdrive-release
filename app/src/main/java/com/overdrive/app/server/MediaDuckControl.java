@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.logging.DaemonLogger;
 
 import org.json.JSONObject;
@@ -91,11 +92,6 @@ public final class MediaDuckControl {
             if (hold < current) return false;
             ended = hold;
             return true;
-        }
-
-        /** Ends whatever hold is current. */
-        void endCurrent() {
-            ended = current;
         }
     }
 
@@ -289,24 +285,34 @@ public final class MediaDuckControl {
         logger.info("Media duck: released (" + why + ")");
     }
 
-    /**
-     * A media volume command during the hold: the saved level comes back first so the command
-     * steps from it, the hold does not lower again, and the marker goes so no retry undoes it.
-     */
-    public static void restoreForVolumeChange() {
+    /** {current, min, max} of a channel's car volume group on DiLink 5; null elsewhere, so the caller uses the stream. */
+    public static int[] channelLevel(String channel) {
         try {
+            if (!DiLink5Platform.isSelected()) return null;
             synchronized (lock) {
-                if (supportedLocked()) return;
-                if (loweredVolume) {
-                    holds.endCurrent();
-                    releaseLocked("volume command");
-                } else if (CarMediaVolume.hasMarker()) {
-                    CarMediaVolume.recover();
-                }
-                if (CarMediaVolume.hasMarker()) CarMediaVolume.deleteMarker();
+                return CarMediaVolume.level(channel);
             }
         } catch (Throwable t) {
-            logger.warn("Media volume release for a volume command failed: " + t.getMessage());
+            logger.warn("Media channel level failed: " + t.getMessage());
+            return null;
+        }
+    }
+
+    /** Sets it, clamped; a lowered media level only changes what the turn's end restores. The applied index, or -1. */
+    public static int setChannelLevel(String channel, int index) {
+        try {
+            if (!DiLink5Platform.isSelected()) return -1;
+            synchronized (lock) {
+                int applied = CarMediaVolume.set(channel, index);
+                // No turn owns the marker: apply it now instead of waiting for the restore retry.
+                if (applied >= 0 && !loweredVolume && CarMediaVolume.hasMarker()) {
+                    CarMediaVolume.recover();
+                }
+                return applied;
+            }
+        } catch (Throwable t) {
+            logger.warn("Media channel set failed: " + t.getMessage());
+            return -1;
         }
     }
 

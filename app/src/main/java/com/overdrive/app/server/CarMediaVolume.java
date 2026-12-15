@@ -10,6 +10,7 @@ import java.io.File;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Locale;
 import java.util.function.Supplier;
 
 /**
@@ -28,6 +29,7 @@ final class CarMediaVolume {
         int group(int usage) throws Exception;
         int volume(int group) throws Exception;
         int minVolume(int group) throws Exception;
+        int maxVolume(int group) throws Exception;
         /** Older car services cannot say: false. */
         boolean muted(int group);
         void setVolume(int group, int index) throws Exception;
@@ -59,7 +61,7 @@ final class CarMediaVolume {
 
     /**
      * {saved, lowered} from the marker text, or null unless it is exactly three fields: two
-     * 1-4 digit numbers with lowered < saved, then this boot's id.
+     * 1-4 digit numbers, then this boot's id.
      */
     static int[] parseMarker(String text, String bootId) {
         if (text == null || bootId == null) return null;
@@ -67,9 +69,113 @@ final class CarMediaVolume {
         if (!t.matches("[0-9]{1,4} [0-9]{1,4} \\S+")) return null;
         String[] fields = t.split(" ");
         if (!fields[2].equals(bootId)) return null;
-        int saved = Integer.parseInt(fields[0]);
-        int lowered = Integer.parseInt(fields[1]);
-        return lowered < saved ? new int[] {saved, lowered} : null;
+        return new int[] {Integer.parseInt(fields[0]), Integer.parseInt(fields[1])};
+    }
+
+    /** The AudioAttributes usage for a channel name, or -1 when unknown. */
+    static int usageForChannel(String channel) {
+        if (channel == null) return -1;
+        switch (channel.trim().toLowerCase(Locale.ROOT)) {
+            case "media": return AudioAttributes.USAGE_MEDIA;
+            case "navigation": return AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE;
+            case "voice": return AudioAttributes.USAGE_ASSISTANT;
+            case "phone":
+            case "call": return AudioAttributes.USAGE_VOICE_COMMUNICATION;
+            default: return -1;
+        }
+    }
+
+    /** The marker file's text. */
+    private static String readMarkerText() throws Exception {
+        return new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8);
+    }
+
+    /** The parsed marker for this boot, or null when absent, unreadable or from another boot. */
+    private static int[] markerFor(String boot) {
+        if (boot == null || !hasMarker()) return null;
+        try {
+            return parseMarker(readMarkerText(), boot);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Writes the marker; false when it cannot be written. */
+    private static boolean writeMarker(int saved, int lowered, String boot) {
+        try {
+            Files.write(marker.toPath(), (saved + " " + lowered + " " + boot)
+                    .getBytes(StandardCharsets.UTF_8));
+            return true;
+        } catch (Throwable t) {
+            logger.warn("Media volume marker not written: " + t.getMessage());
+            return false;
+        }
+    }
+
+    /** True when a channel's group is the media group (the group of USAGE_MEDIA). */
+    private static boolean isMediaGroup(int usage, int group) {
+        if (usage == AudioAttributes.USAGE_MEDIA) return true;
+        return group >= 0 && groupFor(AudioAttributes.USAGE_MEDIA) == group;
+    }
+
+    /** {current, min, max} of a channel's car volume group, or null. */
+    static int[] level(String channel) {
+        try {
+            int usage = usageForChannel(channel);
+            if (usage < 0) return null;
+            int group = groupFor(usage);
+            if (group < 0) return null;
+            boolean media = isMediaGroup(usage, group);
+            Car c = car;
+            if (c == null) return null;
+            int min = c.minVolume(group);
+            int max = c.maxVolume(group);
+            if (max <= 0) return null;
+            int current = c.volume(group);
+            if (media) {
+                int[] m = markerFor(bootId.get());
+                if (m != null && current == m[1]) current = m[0];
+            }
+            return new int[] {current, min, max};
+        } catch (Throwable t) {
+            car = null;
+            return null;
+        }
+    }
+
+    /** Clamps {@code index} to the group's range and applies it; the applied index, or -1. */
+    static int set(String channel, int index) {
+        try {
+            int usage = usageForChannel(channel);
+            if (usage < 0) return -1;
+            int group = groupFor(usage);
+            if (group < 0) return -1;
+            boolean media = isMediaGroup(usage, group);
+            Car c = car;
+            if (c == null) return -1;
+            int min = c.minVolume(group);
+            int max = c.maxVolume(group);
+            if (max <= 0) return -1;
+            int applied = Math.max(min, Math.min(max, index));
+            if (media) {
+                String boot = bootId.get();
+                int[] m = markerFor(boot);
+                if (m != null) {
+                    if (c.volume(group) == m[1]) {
+                        if (!writeMarker(applied, m[1], boot)) return -1;
+                        logger.info("Media volume after the turn: " + m[0] + " -> " + applied);
+                        return applied;
+                    }
+                    deleteMarker();
+                }
+            }
+            c.setVolume(group, applied);
+            logger.info("Car volume set: " + channel + " -> " + applied);
+            return applied;
+        } catch (Throwable t) {
+            car = null;
+            return -1;
+        }
     }
 
     /** The kernel's boot id, trimmed, or null when it cannot be read or does not look like one. */
@@ -131,13 +237,7 @@ final class CarMediaVolume {
             int current = c.volume(group);
             int lowered = loweredIndex(current, c.minVolume(group));
             if (lowered >= current) return false;
-            try {
-                Files.write(marker.toPath(), (current + " " + lowered + " " + boot)
-                        .getBytes(StandardCharsets.UTF_8));
-            } catch (Throwable t) {
-                logger.warn("Media volume marker not written: " + t.getMessage());
-                return false;
-            }
+            if (!writeMarker(current, lowered, boot)) return false;
             try {
                 c.setVolume(group, lowered);
             } catch (Throwable t) {
@@ -161,8 +261,7 @@ final class CarMediaVolume {
             if (!file.exists()) return;
             String boot = bootId.get();
             if (boot == null) return;
-            int[] m = parseMarker(new String(Files.readAllBytes(file.toPath()),
-                    StandardCharsets.UTF_8), boot);
+            int[] m = parseMarker(readMarkerText(), boot);
             if (m == null) {
                 deleteMarker();
                 logger.info("Media volume marker from another boot or unreadable; volume left alone");
@@ -243,6 +342,7 @@ final class CarMediaVolume {
         private final Method groupForUsage;
         private final Method groupVolume;
         private final Method groupMinVolume;
+        private final Method groupMaxVolume;
         private final Method setGroupVolume;
         /** Null on car services that predate isVolumeGroupMuted ("not muted" then). */
         private final Method isGroupMuted;
@@ -253,6 +353,7 @@ final class CarMediaVolume {
             groupForUsage = api.getMethod("getVolumeGroupIdForUsage", int.class, int.class);
             groupVolume = api.getMethod("getGroupVolume", int.class, int.class);
             groupMinVolume = api.getMethod("getGroupMinVolume", int.class, int.class);
+            groupMaxVolume = api.getMethod("getGroupMaxVolume", int.class, int.class);
             setGroupVolume = api.getMethod("setGroupVolume", int.class, int.class, int.class, int.class);
             isGroupMuted = mutedMethod(api);
         }
@@ -279,6 +380,11 @@ final class CarMediaVolume {
         @Override
         public int minVolume(int group) throws Exception {
             return number(groupMinVolume.invoke(service, ZONE, group));
+        }
+
+        @Override
+        public int maxVolume(int group) throws Exception {
+            return number(groupMaxVolume.invoke(service, ZONE, group));
         }
 
         @Override
