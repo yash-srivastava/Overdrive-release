@@ -34,6 +34,9 @@ object OptSwitch {
     /** The ADAS register sweep (24 HAL reads a second while driving) only in debug builds. */
     const val ADAS_SWEEP = "adas_sweep"
 
+    /** Logging: no logcat copy from the daemons (stdout is their log file) and only WARN/ERROR in logcat outside debug. */
+    const val QUIET_LOGCAT = "quiet_logcat"
+
     /** True unless [name]'s property is "0". */
     @JvmStatic
     fun on(name: String): Boolean = prop(PREFIX + name) != "0"

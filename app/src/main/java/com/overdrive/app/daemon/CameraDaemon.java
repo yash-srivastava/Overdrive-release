@@ -10703,7 +10703,7 @@ public class CameraDaemon {
         DaemonLogger.Config cfg = DaemonLogger.Config.defaults()
             .withStdoutLog(true)  // Enable stdout for daemon processes
             .withFileLog(true)
-            .withConsoleLog(true);
+            .withConsoleLog(!com.overdrive.app.logging.DaemonLogger.QUIET_LOGS);
         // The default minLevel is INFO and withMinLevel() was never called anywhere, so every
         // logger.debug(...) in the whole daemon was discarded at runtime. That silently gutted the
         // BYD_TELEMETRY capture: the lines explaining WHY a HAL read failed (accessor-width misses,

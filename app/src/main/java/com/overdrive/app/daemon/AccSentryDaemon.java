@@ -1533,7 +1533,7 @@ public class AccSentryDaemon {
         DaemonLogger.configure(DaemonLogger.Config.defaults()
             .withStdoutLog(true)
             .withFileLog(true)
-            .withConsoleLog(true));
+            .withConsoleLog(!com.overdrive.app.logging.DaemonLogger.QUIET_LOGS));
 
         logger = DaemonLogger.getInstance(TAG, PATH_DATA_LOCAL_TMP());
         
