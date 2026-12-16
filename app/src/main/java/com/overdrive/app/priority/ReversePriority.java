@@ -26,8 +26,9 @@ import java.util.ArrayDeque;
  * (its app in front on display 0, from the foreground tracker's task-stack notices, or the camera view watch's look),
  * 2 s after both, and the first 45 s after ACC-on. {@link #reverse()}: the camera view's part of it. What waits: the
  * voice assistant's always-on listening (the app process, told by {@link PriorityWord}), RoadSense's detection
- * (RoadSenseController), and the background jobs that ask {@link #whenFree}. What never waits: recording, Proximity
- * Guard, Sentry, the cluster, the bar, safety alerts, the camera path, anything the driver sees.
+ * (RoadSenseController), the background jobs that ask {@link #whenFree}, and, for the camera view only, the cluster's
+ * roof check (its looks; its last verdict stands). What never waits: recording, Proximity Guard, Sentry, what the
+ * cluster draws, the bar, safety alerts, the camera path, anything the driver sees.
  *
  * <p>Costs nothing between changes: a thread of its own that sleeps until an input (gear edges, the app in front, ACC
  * edges) or the end of a hold; the foreground tracker only runs with ACC on. One log line per change.
@@ -250,14 +251,15 @@ public final class ReversePriority {
     /** The one line per change: "reverse priority on/off: paused …, resumed after N ms". */
     private String line(boolean h, boolean r, boolean wasHeld, boolean wasReverse, int reasons, long now) {
         String what = "voice listening, RoadSense, background work";
+        String reverseWhat = "voice listening, RoadSense, the cluster's roof check, background work";
         if (r && !wasReverse) {
-            return "Reverse priority on (" + ReversePriorityRules.describe(reasons) + "): paused " + what;
+            return "Reverse priority on (" + ReversePriorityRules.describe(reasons) + "): paused " + reverseWhat;
         }
         if (!r && wasReverse) {
             long ms = now - reverseSince;
-            return h ? "Reverse priority off after " + ms + " ms; the start-up hold goes on ("
+            return h ? "Reverse priority off after " + ms + " ms (the roof check resumed); the start-up hold goes on ("
                     + ReversePriorityRules.describe(reasons) + ")"
-                    : "Reverse priority off: resumed " + what + " after " + ms + " ms"
+                    : "Reverse priority off: resumed " + reverseWhat + " after " + ms + " ms"
                             + (waiting.isEmpty() ? "" : "; " + waiting.size() + " waiting job(s) follow");
         }
         if (h && !wasHeld) {

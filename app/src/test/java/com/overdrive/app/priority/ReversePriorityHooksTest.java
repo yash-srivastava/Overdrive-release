@@ -123,21 +123,16 @@ public class ReversePriorityHooksTest {
 
     @Test
     public void whatTheDriverSeesNeverAsks() throws IOException {
-        // Recording, the cluster, the bar and the camera path never look at the priority.
+        // Recording, the bar and the camera path never look at the priority. (The cluster's own roof check, an
+        // invisible input to its scenery, holds its looks with its last verdict standing: the official overlay's
+        // CoverCheck, approved for it; nothing the cluster draws waits.)
         for (String f : new String[] {
                 "recording/RecordingModeManager.java",
                 "surveillance/GpuSurveillancePipeline.java",
                 "camera/PanoramicCameraGpu.java",
                 "rails/bar/BarHost.java",
-                "customlayouts/daemon/CustomLayoutsController.java",
         }) {
-            String src;
-            try {
-                src = read(MAIN + f);
-            } catch (IOException absent) {
-                continue; // (the OSS build's stand-in)
-            }
-            assertFalse(f, src.contains("ReversePriority"));
+            assertFalse(f, read(MAIN + f).contains("ReversePriority"));
         }
     }
 
