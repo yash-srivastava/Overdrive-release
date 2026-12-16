@@ -16,6 +16,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.view.animation.PathInterpolator
@@ -74,6 +75,19 @@ abstract class GlassWidgetView(
     /** The shell's origin in view px, for mapping touches into design units. */
     protected val shellLeftPx get() = PAD_L * d
     protected val shellTopPx get() = PAD_T * d
+    /** The glass's origin in view px, for its blur plate. */
+    internal val glassLeftPx get() = PAD_L * d
+    internal val glassTopPx get() = PAD_T * d
+
+    /**
+     * The host blurs the screen behind this widget's glass where the head unit can (Android 12+, [GlassEnv.blurPx]):
+     * the floating widgets' windows over other apps. Off by default (a home draws its own frost).
+     */
+    var blurBehind = false
+        set(v) { if (field != v) { field = v; syncBlur() } }
+    private var plate: GlassBlurPlate? = null
+    private val plateLoc = IntArray(2)
+    private val syncBlurNow = Runnable { syncBlur() }
 
     /** No fresh data: the object dims and desaturates behind fogged glass. Loops stop, so it all bakes. */
     var stale = false
@@ -87,7 +101,8 @@ abstract class GlassWidgetView(
     private var bakedVersion = -1
     private var bakedW = 0
     private var bakedH = 0
-    private var bakedNight = false
+    // the theme the layers were baked for: a host's theme can change its colours with day or night unchanged
+    private var bakedTheme: GlassTheme? = null
     private var bakedTint = -1f
     private var bakedScale = -1f
     private var bakedStale = false
@@ -113,7 +128,7 @@ abstract class GlassWidgetView(
     private val shadowDst = RectF()
 
     // unit shaders placed with local matrices: re-placed only when the shell changes (a bake, or a morph)
-    private var shaderNight: Boolean? = null
+    private var shaderTheme: GlassTheme? = null
     private var shaderTint = -1f
     private lateinit var bodyLinear: LinearGradient
     private lateinit var bodyRadial: RadialGradient
@@ -126,7 +141,8 @@ abstract class GlassWidgetView(
     private val gm = Matrix()
 
     private var sheenStart = -1L
-    private val startSheen = Runnable { if (!env.hidden) { sheenStart = SystemClock.uptimeMillis(); ticker.kick() } }
+    // a flat card has no sheen to sweep
+    private val startSheen = Runnable { if (!env.hidden && env.theme.sheenA > 0f) { sheenStart = SystemClock.uptimeMillis(); ticker.kick() } }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenMode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     private val sweepEase = PathInterpolator(0.35f, 0.1f, 0.25f, 1f)
@@ -165,6 +181,8 @@ abstract class GlassWidgetView(
         wS.set(w, now); hS.set(h, now); rS.set(if (pill) h / 2f else RADIUS, now)
         if (now) layersChanged()
         requestLayout()
+        // no blur under a shell that changes shape; the settled one gets it
+        if (now) post(syncBlurNow) else plate?.hide()
         ticker.kick()
     }
 
@@ -173,6 +191,7 @@ abstract class GlassWidgetView(
         if (r == rS.target) return
         rS.set(r, instant || env.reduceMotion)
         layersChanged()
+        if (instant || env.reduceMotion) post(syncBlurNow) else plate?.hide()
         ticker.kick()
     }
 
@@ -192,7 +211,8 @@ abstract class GlassWidgetView(
             wS.step(dt); hS.step(dt); rS.step(dt)
             busy = true; smooth = true
             requestLayout()
-            if (!shaping) layersChanged()
+            // the new shape's blur, once it has settled (after its layout)
+            if (!shaping) { layersChanged(); post(syncBlurNow) }
         }
         if (sheenStart >= 0) {
             if (env.hidden || nowMs - sheenStart > SHEEN_MS) sheenStart = -1 else { busy = true; smooth = true }
@@ -225,12 +245,15 @@ abstract class GlassWidgetView(
         removeCallbacks(startSheen)
         if (env.reduceMotion) {
             alpha = 0f; translationY = 0f; scaleX = 1f; scaleY = 1f
-            animate().alpha(1f).setDuration(150).setStartDelay(0).start()
+            syncBlur()
+            // the blur comes once the glass has settled where it stays
+            animate().alpha(1f).setDuration(150).setStartDelay(0).withEndAction(syncBlurNow).start()
             return
         }
         alpha = 0f; translationY = 10f * density; scaleX = 0.985f; scaleY = 0.985f
+        syncBlur()
         animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setStartDelay(delayMs).setDuration(ENTER_MS)
-            .setInterpolator(PathInterpolator(0.2f, 0.8f, 0.2f, 1f)).start()
+            .setInterpolator(PathInterpolator(0.2f, 0.8f, 0.2f, 1f)).withEndAction(syncBlurNow).start()
         postDelayed(startSheen, delayMs + 100)
     }
 
@@ -238,6 +261,8 @@ abstract class GlassWidgetView(
         animate().cancel()
         removeCallbacks(startSheen)
         sheenStart = -1
+        // the blur goes as the glass starts to leave
+        plate?.hide()
         val a = animate().alpha(0f).setStartDelay(0).setDuration(if (env.reduceMotion) 150 else EXIT_MS)
         if (!env.reduceMotion) a.translationY(6f * density).scaleX(0.985f).scaleY(0.985f)
         a.start()
@@ -299,10 +324,10 @@ abstract class GlassWidgetView(
 
     private fun ensureLayers(now: Long) {
         if (width <= 0 || height <= 0) return
-        val night = env.theme.night
-        if (back != null && bakedVersion == version && bakedW == width && bakedH == height && bakedNight == night &&
+        val theme = env.theme
+        if (back != null && bakedVersion == version && bakedW == width && bakedH == height && bakedTheme === theme &&
             bakedTint == env.tint && bakedScale == d && bakedStale == stale && bakedShellW == wS.value && bakedShellH == hS.value) return
-        bakedVersion = version; bakedW = width; bakedH = height; bakedNight = night
+        bakedVersion = version; bakedW = width; bakedH = height; bakedTheme = theme
         bakedTint = env.tint; bakedScale = d; bakedStale = stale; bakedShellW = wS.value; bakedShellH = hS.value
 
         back = reuse(back, width, height).also { bmp ->
@@ -351,15 +376,21 @@ abstract class GlassWidgetView(
 
     private fun ensureShaders() {
         val t = env.theme
-        if (shaderNight == t.night && shaderTint == env.tint) return
-        shaderNight = t.night; shaderTint = env.tint
+        // the theme itself, not its day or night: a host's theme changes colours (an accent, its glass) within either
+        if (shaderTheme === t && shaderTint == env.tint) return
+        shaderTheme = t; shaderTint = env.tint
         val white = 0xFFFFFFFF.toInt()
-        bodyLinear = LinearGradient(0f, 0f, 1f, 0f, intArrayOf(GlassColor.alpha(t.glassTop, env.tint), GlassColor.alpha(t.glassBot, env.tint)), floatArrayOf(0f, 0.72f), Shader.TileMode.CLAMP)
-        bodyRadial = RadialGradient(0f, 0f, 1f, intArrayOf(GlassColor.alpha(t.glassTop, env.tint * 0.75f), GlassColor.clear(t.glassTop)), floatArrayOf(0f, 0.62f), Shader.TileMode.CLAMP)
-        hiLinear = LinearGradient(0f, 0f, 0f, 1f, GlassColor.alpha(white, 0.075f), GlassColor.clear(white), Shader.TileMode.CLAMP)
-        hiRadial = RadialGradient(0f, 0f, 1f, intArrayOf(GlassColor.alpha(white, 0.07f), GlassColor.clear(white)), floatArrayOf(0f, 0.56f), Shader.TileMode.CLAMP)
+        // the body's alpha: the tint itself, or a host's transparency above its legibility floor
+        val fill = t.fill(env.tint)
+        bodyLinear = LinearGradient(0f, 0f, 1f, 0f, intArrayOf(GlassColor.alpha(t.glassTop, fill), GlassColor.alpha(t.glassBot, fill)), floatArrayOf(0f, 0.72f), Shader.TileMode.CLAMP)
+        bodyRadial = RadialGradient(0f, 0f, 1f, intArrayOf(GlassColor.alpha(t.glassTop, fill * 0.75f), GlassColor.clear(t.glassTop)), floatArrayOf(0f, 0.62f), Shader.TileMode.CLAMP)
+        hiLinear = LinearGradient(0f, 0f, 0f, 1f, GlassColor.alpha(white, 0.075f * t.hiA), GlassColor.clear(white), Shader.TileMode.CLAMP)
+        hiRadial = RadialGradient(0f, 0f, 1f, intArrayOf(GlassColor.alpha(white, 0.07f * t.hiA), GlassColor.clear(white)), floatArrayOf(0f, 0.56f), Shader.TileMode.CLAMP)
         thickLinear = LinearGradient(0f, 0f, 0f, 1f, GlassColor.clear(t.edgeDark), GlassColor.alpha(t.edgeDark, t.thickA * 0.45f), Shader.TileMode.CLAMP)
-        outline = LinearGradient(0f, 0f, 1f, 0f, intArrayOf(
+        // a flat card's hairline edge, top to bottom; glass's lit edge fading into its darker one
+        val flatEdge = t.outline
+        outline = if (flatEdge != null) LinearGradient(0f, 0f, 1f, 0f, flatEdge, floatArrayOf(0f, 0.34f, 0.7f, 1f), Shader.TileMode.CLAMP)
+        else LinearGradient(0f, 0f, 1f, 0f, intArrayOf(
             GlassColor.alpha(white, t.outlineHi), GlassColor.alpha(white, t.outlineHi * 0.22f),
             GlassColor.alpha(t.edgeDark, t.outlineLo * 0.5f), GlassColor.alpha(t.edgeDark, t.outlineLo)), floatArrayOf(0f, 0.34f, 0.7f, 1f), Shader.TileMode.CLAMP)
         fogShader = RadialGradient(0f, 0f, 1f, intArrayOf(GlassColor.alpha(t.fog, t.fogA * 0.85f), GlassColor.alpha(t.fog, t.fogA * 1.25f)), floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
@@ -373,6 +404,8 @@ abstract class GlassWidgetView(
     private fun drawBody(c: Canvas) {
         val r = shellRect
         c.drawPath(shellPath, bodyPaint.shade(angle(bodyLinear, 166f, r)))
+        // a flat card has one fill, no lit corner
+        if (env.theme.flat) return
         c.drawPath(shellPath, bodyPaint.shade(ellipse(bodyRadial, r.left + r.width() * 0.06f, r.top - r.height() * 0.12f, r.width() * 1.3f, r.height() * 0.95f)))
     }
 
@@ -383,6 +416,18 @@ abstract class GlassWidgetView(
     private fun drawFrontGlass(c: Canvas) {
         val t = env.theme
         val r = shellRect
+        // a flat card: its hairline edge alone, no lit top or thick bottom
+        if (!t.flat) drawGlassEdges(c, t, r)
+
+        frontPaint.style = Paint.Style.STROKE
+        frontPaint.strokeWidth = 1f * density
+        tmpRect.set(r.left + 0.5f * density, r.top + 0.5f * density, r.right - 0.5f * density, r.bottom - 0.5f * density)
+        c.drawRoundRect(tmpRect, rS.value * d, rS.value * d, frontPaint.shade(angle(outline, 150f, r)))
+        frontPaint.shader = null
+        frontPaint.style = Paint.Style.FILL
+    }
+
+    private fun drawGlassEdges(c: Canvas, t: GlassTheme, r: RectF) {
         c.save()
         c.clipPath(shellPath)
         frontPaint.style = Paint.Style.FILL
@@ -395,13 +440,6 @@ abstract class GlassWidgetView(
         insetEdge(c, 1.2f * d, GlassColor.alpha(0xFFFFFFFF.toInt(), t.litA))
         insetEdge(c, -3f * d, GlassColor.alpha(t.edgeDark, t.thickA))
         c.restore()
-
-        frontPaint.style = Paint.Style.STROKE
-        frontPaint.strokeWidth = 1f * density
-        tmpRect.set(r.left + 0.5f * density, r.top + 0.5f * density, r.right - 0.5f * density, r.bottom - 0.5f * density)
-        c.drawRoundRect(tmpRect, rS.value * d, rS.value * d, frontPaint.shade(angle(outline, 150f, r)))
-        frontPaint.shader = null
-        frontPaint.style = Paint.Style.FILL
     }
 
     /** The CSS inset-shadow trick: the part of the shell not covered by itself moved by [dy]. */
@@ -479,16 +517,61 @@ abstract class GlassWidgetView(
 
     protected open fun onThemeChanged() {}
 
-    /** The host changed [env] (driving, reduce motion, visibility); widgets with gated loops react here. */
-    open fun envChanged() { requestFrames(); invalidate() }
+    /** The host changed [env] (driving, reduce motion, visibility, its blur); widgets with gated loops react here. */
+    open fun envChanged() { requestFrames(); invalidate(); syncBlur() }
 
     /** Detach keeps the baked layers: the host re-adds a kept widget without re-baking it. */
     fun release() {
         ticker.remove(this)
         removeCallbacks(startSheen)
+        removeCallbacks(syncBlurNow)
+        plate?.release(); plate = null
         back?.recycle(); mid?.recycle(); front?.recycle()
         back = null; mid = null; front = null
         bakedVersion = -1
+    }
+
+    // ── blur behind (Android 12+) ────────────────────────────────────────────
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        // a new place in the window (another widget came or went): the plate follows once laid out
+        if (changed && plate != null) post(syncBlurNow)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        post(syncBlurNow)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(syncBlurNow)
+        // the plate is a panel of this window: it goes with it
+        plate?.release(); plate = null
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        syncBlur()
+    }
+
+    /**
+     * The blur plate under the glass as it is now: shown while the widget is still and on screen, hidden while it
+     * enters, leaves, hides or changes shape, gone without a blur (Android 11 and older never have one).
+     */
+    private fun syncBlur() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val radius = if (blurBehind) env.blurPx else 0
+        if (radius <= 0 || !isAttachedToWindow) {
+            plate?.release(); plate = null
+            return
+        }
+        val still = !env.hidden && windowVisibility == VISIBLE && visibility == VISIBLE && alpha >= 0.999f &&
+            translationX == 0f && translationY == 0f && scaleX == 1f && scaleY == 1f && !shaping && width > 0
+        if (!still && plate == null) return
+        val p = plate ?: GlassBlurPlate(context).also { plate = it }
+        p.place(this, radius, still, plateLoc)
     }
 
     companion object {

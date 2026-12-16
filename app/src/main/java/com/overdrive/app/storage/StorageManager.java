@@ -80,7 +80,7 @@ public class StorageManager {
         }
     }
     
-    private static void logWarn(String msg) {
+    static void logWarn(String msg) {
         if (useDaemonLogger && daemonLogger != null) {
             daemonLogger.warn(msg);
         } else {
@@ -682,6 +682,18 @@ public class StorageManager {
 
     private static final ScanProcessStarter DEFAULT_SCAN_PROCESS_STARTER =
         command -> new ProcessBuilder(command).redirectErrorStream(true).start();
+
+    /**
+     * The two indexing calls made in-process ({@link InProcessMediaIndex}); a throw means the shell runs it, and a
+     * missing method or class means it runs for every later clip too.
+     */
+    interface MediaIndexer {
+        /** @return false if the broadcast was sent but did not finish within {@code timeoutMs} */
+        boolean scanBroadcast(String path, long timeoutMs) throws Exception;
+
+        /** Inserts the video row unless the scan the broadcast started adds it within {@code scanWaitMs}. */
+        void insertVideo(String path, long scanWaitMs) throws Exception;
+    }
 
     interface MediaScanAction {
         boolean scan(File file);
@@ -11766,46 +11778,124 @@ public class StorageManager {
      *   (needed for the UI app running as a different UID).
      * Both are waited for and bounded: `am broadcast` holds a system_server Binder thread
      * until the receiver returns, so unwaited bursts exhaust the pool and deadlock MediaProvider.
+     * Each call is made in-process first (each command boots a Java VM); if that throws, the
+     * command runs as before, and one this firmware has no method or class for runs as the
+     * command from then on. In-process, the insert first waits up to MEDIA_SCAN_EXEC_TIMEOUT_MS
+     * for the broadcast's own scan to add the row, and inserts only if it has not: a row
+     * inserted mid-scan fails the scanner's own insert, and the scanner then deletes it.
      *
-     * @return false if a command timed out or could not run
+     * @return false if a command or the in-process broadcast timed out, or could not run
      */
     private boolean broadcastFile(File file) {
-        return broadcastFile(file, Build.VERSION.SDK_INT, DEFAULT_SCAN_PROCESS_STARTER);
+        return broadcastFile(file, Build.VERSION.SDK_INT, DEFAULT_SCAN_PROCESS_STARTER,
+                com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.MEDIA_INDEX)
+                        ? InProcessMediaIndex.INSTANCE : null);
     }
 
     static boolean broadcastFile(File file, int sdkInt, ScanProcessStarter starter) {
+        return broadcastFile(file, sdkInt, starter, null);
+    }
+
+    /** {@code inProcess} null runs only the shell commands. */
+    static boolean broadcastFile(File file, int sdkInt, ScanProcessStarter starter, MediaIndexer inProcess) {
         if (file == null || !RemovableStorageFs.exists(file)) return true;
         
         String path = file.getAbsolutePath();
         if (RemovableStorageFs.isRouted(file)) {
             // The card is mounted only for the driver's user; its MediaStore is reached
-            // through the app (the shell's am/content calls target user 0).
+            // through the app (the shell's `am` targets the current user, `content` user 0).
             RemovableStorageFs.scanMedia(file);
             return true;
         }
         
         // Method 1: FUSE cache refresh via MediaScanner intent
         // Required for File.listFiles() to work on SD card FUSE paths
-        if (!runBoundedScanCommand(starter, new String[]{
-                "am", "broadcast",
-                "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
-                "-d", "file://" + path
-            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "am-broadcast(" + file.getName() + ")")) {
+        if (!sendScanBroadcast(path, file.getName(), starter, inProcess)) {
             return false;
         }
         
         // Method 2: Direct MediaStore insert for cross-UID visibility (Android 10 only;
         // API 30+ MediaProvider indexes the file from the broadcast itself)
-        if (sdkInt < 30 && !runBoundedScanCommand(starter, new String[]{
-                "content", "insert",
-                "--uri", "content://media/external/video/media",
-                "--bind", "_data:s:" + path
-            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "content-insert(" + file.getName() + ")")) {
+        if (sdkInt < 30 && !insertVideoRow(path, file.getName(), starter, inProcess)) {
             return false;
         }
         
         logDebug("Broadcast file to MediaScanner: " + file.getName());
         return true;
+    }
+
+    // An in-process call this firmware has no method or class for (Android 9) never binds: later clips skip it.
+    private static volatile boolean scanBroadcastUnbound;
+    private static volatile boolean videoInsertUnbound;
+
+    static void resetInProcessIndexForTest() {
+        scanBroadcastUnbound = false;
+        videoInsertUnbound = false;
+    }
+
+    private static boolean unbound(Throwable t) {
+        return t instanceof NoSuchMethodException || t instanceof ClassNotFoundException;
+    }
+
+    private static boolean sendScanBroadcast(String path, String name, ScanProcessStarter starter,
+                                             MediaIndexer inProcess) {
+        if (inProcess != null && !scanBroadcastUnbound) {
+            try {
+                if (inProcess.scanBroadcast(path, MEDIA_SCAN_EXEC_TIMEOUT_MS)) return true;
+                // Sent: sending it again through `am` would not finish sooner.
+                logWarn("scan-broadcast(" + name + "): not finished after " + MEDIA_SCAN_EXEC_TIMEOUT_MS + "ms");
+                return false;
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (Throwable t) {
+                if (unbound(t)) {
+                    scanBroadcastUnbound = true;
+                    logWarn("scan-broadcast: no in-process call on this firmware, running am from now on: "
+                            + describeThrowable(t));
+                } else {
+                    logWarn("scan-broadcast(" + name + ") in-process failed, running am: " + describeThrowable(t));
+                }
+            }
+        }
+        return runBoundedScanCommand(starter, new String[]{
+                "am", "broadcast",
+                "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                "-d", "file://" + path
+            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "am-broadcast(" + name + ")");
+    }
+
+    private static boolean insertVideoRow(String path, String name, ScanProcessStarter starter,
+                                          MediaIndexer inProcess) {
+        if (inProcess != null && !videoInsertUnbound) {
+            try {
+                inProcess.insertVideo(path, MEDIA_SCAN_EXEC_TIMEOUT_MS);
+                return true;
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (Throwable t) {
+                if (unbound(t)) {
+                    videoInsertUnbound = true;
+                    logWarn("video-insert: no in-process call on this firmware, running content from now on: "
+                            + describeThrowable(t));
+                } else {
+                    logWarn("video-insert(" + name + ") in-process failed, running content: " + describeThrowable(t));
+                }
+            }
+        }
+        return runBoundedScanCommand(starter, new String[]{
+                "content", "insert",
+                "--uri", "content://media/external/video/media",
+                "--bind", "_data:s:" + path
+            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "content-insert(" + name + ")");
+    }
+
+    /** Names what a reflective call threw, not its InvocationTargetException wrapper. */
+    static String describeThrowable(Throwable t) {
+        Throwable cause = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null
+                ? t.getCause() : t;
+        return cause.getClass().getSimpleName() + ": " + cause.getMessage();
     }
 
     /**

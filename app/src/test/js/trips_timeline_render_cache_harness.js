@@ -78,7 +78,7 @@ for (let i = 0; i < 60; i++) trips.renderTimeline(visible, samples, i);
 assert.strictEqual(visible.resets, resets, 'no backing-store reset during cached scrubs');
 assert.strictEqual(visible.copies, 60);
 assert.ok(visible.lines - baseLines < 600, 'no per-sample paths during cached scrubs');
-assert.ok(visible.texts.includes('SoC: 70.0%'));
+assert.ok(visible.texts.includes('Battery: 70.0%'));
 assert.strictEqual(trips._timelineBase, base);
 assert.strictEqual(elements.tlAccelPct.textContent, '100%');
 

@@ -15,11 +15,17 @@ own license — those licenses, not MIT, govern those components.
 | tailscale | https://github.com/tailscale/tailscale | v1.96.4 | BSD-3-Clause | **Yes** — see "Modifications" below |
 | wgproxy (`libwireguard.so`) | OverDrive's own [`tools/wireguard`](tools/wireguard), built on [wireguard-go](https://git.zx2c4.com/wireguard-go) | pinned in `tools/wireguard/go.mod` | MIT (OverDrive code and wireguard-go); bundles gVisor netstack (Apache-2.0) and golang.org/x/{crypto,net,sys,time} (BSD-3-Clause) | No — upstream modules are used unmodified |
 
+## Java libraries
+
+| Component | Upstream | Version | License | Modified? |
+|-----------|----------|---------|---------|-----------|
+| SMBJ | https://github.com/hierynomus/smbj | 0.14.0 | Apache-2.0 | No |
+
 ## Machine-learning models (`app/src/main/assets/models/`)
 
 | Component | Upstream | License |
 |-----------|----------|---------|
-| YOLO11n (`yolo11n.tflite`) | https://github.com/ultralytics/ultralytics | **AGPL-3.0** |
+| YOLO26n (`yolo26n.tflite`, 640×480 export) | https://github.com/ultralytics/ultralytics | **AGPL-3.0** |
 
 ## Native libraries linked into the app
 
@@ -93,7 +99,7 @@ The following components were modified from their upstream sources:
 
 ## Corresponding source (copyleft components)
 
-**sing-box** is licensed under **GPL-3.0-or-later** and **YOLO11n** under **AGPL-3.0**.
+**sing-box** is licensed under **GPL-3.0-or-later** and **YOLO26n** under **AGPL-3.0**.
 Their complete corresponding source (including any modifications, if applicable) is
 available from the upstream projects linked above.
 

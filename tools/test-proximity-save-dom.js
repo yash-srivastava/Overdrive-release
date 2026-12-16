@@ -51,14 +51,14 @@ async function setup(browser, width = 390) {
                 proximitySafeZoneIds: [], phones: clone(phones.slice(0, 2))
             },
             phones, sequence: 0, requests: [], posts: [], failure: null, hold: null,
-            toasts: [], xhr: null
+            toasts: [], xhr: null, capabilities: {}
         };
         function snapshot() {
             return {
                 success: true, sessionId: 'save-dom-test', sequence: ++fixture.sequence,
                 config: clone(fixture.config), savedConfig: clone(fixture.config),
                 devices: clone(phones), signals: [], signal: { state: 'UNKNOWN', connected: false },
-                events: [], runtime: { active: true }, capabilities: {},
+                events: [], runtime: { active: true }, capabilities: clone(fixture.capabilities),
                 keyFob: { active: true, fresh: false, reason: 'waiting_for_signal', state: 'UNKNOWN' },
                 bluetooth: { state: 'off', available: true, fresh: true, ageMs: 0, maxAgeMs: 15000 }
             };
@@ -187,7 +187,7 @@ async function refresh(page) {
         await edit(page, 'raKeyFobLockSeconds', '11');
         await submit(page);
         result = await feedback(page);
-        assert(!result.hidden && result.error.includes('10-second steps'));
+        assert(!result.hidden && result.error.includes('5-second steps'));
         assert.strictEqual(result.posts, postCount, 'Invalid local draft must not POST');
         assert(result.checked && !result.saved);
         checks.push('Local draft validation appears beside Save without a request');
@@ -205,6 +205,36 @@ async function refresh(page) {
         checks.push('Successful retry clears failure only after saving; in-flight status preserves draft');
         assert.deepStrictEqual(errors, [], 'No browser runtime errors');
         await page.close();
+
+        const walkAway = await setup(browser, 320);
+        const walkAwayPage = walkAway.page;
+        const walkAwayRule = '#raSealion7WalkAwayRule';
+        const walkAwayInput = '#raSealion7RequireAwayBeforeDisconnect';
+        const walkAwayState = () => walkAwayPage.$eval(walkAwayInput, input => ({
+            visible: input.closest('label').getBoundingClientRect().height > 0,
+            checked: input.checked, disabled: input.disabled
+        }));
+        assert.deepStrictEqual(await walkAwayState(), { visible: false, checked: false, disabled: true });
+        await walkAwayPage.evaluate(() => { window.__saveFixture.capabilities.sealion7WalkAwaySupported = true; });
+        await refresh(walkAwayPage);
+        assert.deepStrictEqual(await walkAwayState(), { visible: true, checked: false, disabled: false });
+        await walkAwayPage.click(walkAwayRule + ' strong');
+        await edit(walkAwayPage, 'raAdvancedMode', false);
+        assert.deepStrictEqual(await walkAwayState(), { visible: true, checked: true, disabled: false });
+        await submit(walkAwayPage);
+        await walkAwayPage.waitForFunction(() => window.__saveFixture.config.sealion7RequireAwayBeforeDisconnect === true
+            && !document.getElementById('raSaveBtn').disabled);
+        await walkAwayPage.evaluate(() => { window.__saveFixture.capabilities.sealion7WalkAwaySupported = false; });
+        await refresh(walkAwayPage);
+        assert.deepStrictEqual(await walkAwayState(), { visible: false, checked: true, disabled: true });
+        await submit(walkAwayPage);
+        await walkAwayPage.waitForFunction(() => window.__saveFixture.posts.length === 2
+            && !document.getElementById('raSaveBtn').disabled);
+        assert(await walkAwayPage.evaluate(() => window.__saveFixture.config.sealion7RequireAwayBeforeDisconnect === true
+            && !Object.prototype.hasOwnProperty.call(window.__saveFixture.posts[1], 'sealion7RequireAwayBeforeDisconnect')));
+        assert.deepStrictEqual(walkAway.errors, [], 'No walk-away settings browser runtime errors');
+        checks.push('Sealion 7 opt-in saves in Normal mode and is omitted when hidden on other vehicles');
+        await walkAwayPage.close();
 
         for (const width of [320, 375, 390, 768, 1280]) {
             const fixture = await setup(browser, width);

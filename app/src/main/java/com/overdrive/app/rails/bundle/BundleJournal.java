@@ -54,6 +54,11 @@ final class BundleJournal {
         /** Who took it; null when Android asks which home to use. */
         String homeTakenBy;
         /**
+         * A home picker (Android's settings or role dialog) was on screen when that home took HOME: the owner chose it,
+         * so it is never put back by itself. False for a take recorded before this was kept.
+         */
+        boolean homeTakenPicked;
+        /**
          * lv2-optin: the launcher has been on (turned on or made the home in OverDrive, or seen as the home), so the
          * main app's first-run invitation to try it is over. A state from before it counts an owner's earlier choice.
          */
@@ -78,6 +83,7 @@ final class BundleJournal {
             s.homeWanted = homeWanted;
             s.homeTakenAtMs = homeTakenAtMs;
             s.homeTakenBy = homeTakenBy;
+            s.homeTakenPicked = homeTakenPicked;
             s.everOn = everOn;
             s.lastBoot = lastBoot;
             return s;
@@ -142,6 +148,7 @@ final class BundleJournal {
             s.homeWanted = j.has("homeWanted") && !j.isNull("homeWanted") ? j.optBoolean("homeWanted") : null;
             s.homeTakenAtMs = j.optLong("homeTakenAtMs", 0);
             s.homeTakenBy = j.isNull("homeTakenBy") ? null : j.optString("homeTakenBy", null);
+            s.homeTakenPicked = j.optBoolean("homeTakenPicked", false);
             s.everOn = j.has("everOn") ? j.optBoolean("everOn") : s.wantOn != null || s.homeWanted != null;
             s.lastBoot = j.isNull("lastBoot") ? null : j.optString("lastBoot", null);
         } catch (Throwable t) {
@@ -170,6 +177,7 @@ final class BundleJournal {
             j.put("homeWanted", s.homeWanted == null ? JSONObject.NULL : s.homeWanted);
             j.put("homeTakenAtMs", s.homeTakenAtMs);
             j.put("homeTakenBy", s.homeTakenBy == null ? JSONObject.NULL : s.homeTakenBy);
+            j.put("homeTakenPicked", s.homeTakenPicked);
             j.put("everOn", s.everOn);
             j.put("lastBoot", s.lastBoot == null ? JSONObject.NULL : s.lastBoot);
             File tmp = new File(dir, "state.json.tmp");

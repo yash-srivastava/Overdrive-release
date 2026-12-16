@@ -17,6 +17,7 @@ import android.os.SystemClock;
 import com.overdrive.app.rails.host.RailsExtensions;
 import com.overdrive.app.util.ScratchRoot;
 import com.overdrive.rails.RailsContract;
+import com.overdrive.rails.RailsSigners;
 import com.overdrive.rails.bundle.BundleContract;
 import com.overdrive.rails.bundle.BundleStatus;
 import com.overdrive.rails.bundle.IBundleListener;
@@ -47,6 +48,9 @@ import java.util.function.Supplier;
  *   The head unit's home is never disabled, and turning the launcher off hands HOME back first, so the launcher is
  *   never the only HOME.</li>
  *   <li><b>The main app removed.</b> HOME goes back to the head unit's home and the launcher is turned off.</li>
+ *   <li><b>A contributor's build (lv2-contribcore).</b> A main app that carries no launcher, signed with its own key,
+ *   accepts the official launcher already installed ({@link BundleContract#SIGNER_OFFICIAL}): on, off and HOME as for
+ *   its own, and nothing to install over it.</li>
  *   <li><b>Keeping HOME (lv2-fixcore).</b> Once the launcher is the default HOME, core reads the default every
  *   {@link #HOME_WATCH_MS} ms, for as long as the launcher is on, wanted as the home or a notice is out (a launcher
  *   that is off cannot be a home). When something takes HOME from it (BYD's software does, for one when a phone connects,
@@ -171,8 +175,23 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private volatile boolean homeOursSeen;
     private int bootRestores;
     private final Runnable bootLookTask = this::bootLook;
+    // #home-key: the same window without a restart (the car woke, a Home press on our bar, P after the hand-over).
+    /** When the window opened: the daemon's start for a restart, else the event's time. */
+    private volatile long windowStartedAt = startedAt;
+    /** Only a restart's window holds our bar; the others open with our bar already up. */
+    private volatile boolean windowHoldsBar = true;
+    /** What opened the window, for the journal: "after the restart", "after the car woke", … */
+    private volatile String windowWhen = "after the restart";
+    /** The journal's tag for the window's lines: boot-home for a restart's, home-restore for the others. */
+    private volatile String windowTag = "boot-home";
+    /** A home picker was on screen when another home first had HOME (bundle thread). */
+    private boolean otherHomePicked;
 
     private final Runnable retryTask = () -> runCheck("retry", false);
+    /** coldstart: the launcher and core compiled ahead of time ({@link LauncherAot}). */
+    private final LauncherAot aot;
+    private String aotWhy = "daemon start";
+    private final Runnable aotTask = this::aotCheck;
     private final Runnable appChangedTask = () -> runCheck("main app changed", false);
     private final Runnable pollTask = this::poll;
     private final Runnable packagesSettledTask = this::packagesSettled;
@@ -189,6 +208,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         boolean newBoot = boot != null ? !boot.equals(state.lastBoot) : sinceBoot < BootHome.RECENT_BOOT_MS;
         bootArmed = BootHome.arm(newBoot, sinceBoot, state.homeWanted, state.homeTakenAtMs);
         bootPhase = bootArmed ? BootHome.LOOKING : BootHome.NONE;
+        aot = new LauncherAot(journal, newBoot); // coldstart
         if (boot != null && !boot.equals(state.lastBoot)) {
             state.lastBoot = boot;
             journal.save(state.copy());
@@ -204,6 +224,10 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             LauncherBundle b = new LauncherBundle(com.overdrive.app.daemon.CameraDaemon::getAppContext);
             b.begin();
             instance = b;
+            if (accOnBeforeStart) { // #home-key: the car's first ACC state came before the bundle was up
+                accOnBeforeStart = false;
+                onAccOn();
+            }
         } catch (Throwable t) {
             com.overdrive.app.logging.DaemonLogger.getInstance("LauncherBundle").warn("bundle unavailable: " + t);
         }
@@ -239,6 +263,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             handler.postDelayed(bootLookTask, BootHome.FIRST_LOOK_MS);
         }
         handler.postDelayed(() -> runCheck("daemon start", false), START_DELAY_MS);
+        handler.postDelayed(aotTask, LauncherAot.START_DELAY_MS); // coldstart: once the boot's rush is over
         handler.post(this::watchPackages); // lv2-optin: events, or the poll where there are none
         // lv2-fixcore; lv2-optin: its first round decides whether it keeps going (not while the launcher is off).
         homeWatching = true;
@@ -384,8 +409,11 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             f.installed = false;
         }
         if (f.installed && f.appSigners != null) {
-            f.signer = BundleSource.sameSigners(f.signers, f.appSigners)
-                    ? BundleContract.SIGNER_MATCH : BundleContract.SIGNER_FOREIGN;
+            boolean same = BundleSource.sameSigners(f.signers, f.appSigners);
+            // lv2-contribcore: only a main app that carries no launcher reads the official certificate.
+            boolean carries = f.bundle != null || f.bundleError != null;
+            f.signer = LauncherSigner.of(same, carries, !same && !carries
+                    && RailsSigners.only(RailsSigners.current(pm, LAUNCHER), RailsSigners.OFFICIAL_SHA256));
         }
         f.home = HomeRole.current(pm);
         List<ComponentName> stock = HomeRole.stockHomes(pm, previousHome());
@@ -493,8 +521,12 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         }
         appGoneHandled = false;
         if (f.bundle == null) {
+            // lv2-contribcore: nothing to install, and an official launcher already there is managed as ours.
+            if (f.installed) setSignerOk(LauncherSigner.accepted(f.signer));
             note("no-bundle", f.bundleError != null ? "the bundle is unreadable: " + f.bundleError
-                    : "the main app carries no launcher (" + why + ")");
+                    : "the main app carries no launcher (" + why + ")"
+                    + (f.installed && f.signer == BundleContract.SIGNER_OFFICIAL
+                    ? "; the official launcher " + f.versionCode + " is installed and accepted" : ""));
             return new Outcome(BundleContract.RESULT_NO_BUNDLE, "the main app carries no launcher");
         }
         if (f.installed) {
@@ -604,6 +636,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
                 ignoreOwnStops(); // lv2-fixcore: the update ended the launcher's process
                 settleEnabled(ctx, fresh, f.enabled, after);
                 lastInstalled = true;
+                aotSoon(fresh ? "launcher installed" : "launcher updated"); // coldstart
                 return new Outcome(BundleContract.RESULT_OK, (fresh ? "installed " : "updated to ") + b.versionName);
             }
             if (o.permanent) return refuse(f, BundleContract.RESULT_FAILED, o.how + ": " + o.detail);
@@ -750,7 +783,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Outcome missing = needInstalled(ctx);
         if (missing != null) return missing;
         Facts f = read(ctx);
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         if (f.enabled) {
             markOn("turned on in the main app");
             return new Outcome(BundleContract.RESULT_OK, "already on");
@@ -759,6 +792,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         boolean on = read(ctx).enabled;
         if (on) markOn("turned on in the main app");
         journal.write(on ? "enabled" : "enable-failed", how);
+        if (on) aotSoon("turned on"); // coldstart
         return on ? new Outcome(BundleContract.RESULT_OK, "turned on")
                 : new Outcome(BundleContract.RESULT_FAILED, "still off: " + how);
     }
@@ -773,7 +807,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             setWantOn(false);
             return new Outcome(BundleContract.RESULT_OK, "not installed");
         }
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         setHomeWanted(false, "the launcher is turned off"); // lv2-fixcore
         String home = "";
         if (f.launcherIsHome() || f.homeEligible) {
@@ -802,7 +836,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         clearFailing("BYD home restored");
         Outcome home = handBackHome(ctx, f, "restore requested");
         if (home.result != BundleContract.RESULT_OK) return home;
-        if (!f.installed || f.signer != BundleContract.SIGNER_MATCH) return home;
+        if (!f.installed || !LauncherSigner.accepted(f.signer)) return home;
         Outcome off = disable(ctx);
         return off.result == BundleContract.RESULT_OK
                 ? new Outcome(BundleContract.RESULT_OK, home.detail + "; " + off.detail) : off;
@@ -813,7 +847,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Outcome missing = needInstalled(ctx);
         if (missing != null) return missing;
         Facts f = read(ctx);
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         if (f.launcherIsHome() && f.enabled && f.homeEligible) return new Outcome(BundleContract.RESULT_OK, "already the home");
         StringBuilder how = new StringBuilder();
         if (!f.enabled) how.append("on: ").append(setPackageEnabled(ctx, true)).append("; ");
@@ -840,7 +874,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private Outcome handBackHome(Context ctx, Facts f, String why) {
         ComponentName target = f.stock;
         // With the main app gone its signer cannot be read; the last verdict on the launcher stands.
-        boolean ours = f.installed && (f.signer == BundleContract.SIGNER_MATCH
+        boolean ours = f.installed && (LauncherSigner.accepted(f.signer)
                 || f.signer == BundleContract.SIGNER_UNKNOWN && signerOk());
         if (target == null) {
             if (f.installed && (f.homeEligible || f.launcherIsHome())) {
@@ -901,7 +935,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Outcome missing = needInstalled(ctx);
         if (missing != null) return missing;
         Facts f = read(ctx);
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         StringBuilder how = new StringBuilder();
         if (!f.enabled) how.append("on: ").append(setPackageEnabled(ctx, true)).append("; ");
         if (!f.homeEligible) how.append("home entry: ").append(setAliasEnabled(ctx, true)).append("; ");
@@ -919,7 +953,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private Outcome restartLauncher(Context ctx) {
         Facts f = read(ctx);
         if (!f.installed) return new Outcome(BundleContract.RESULT_NOT_INSTALLED, "the launcher is not installed");
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         ignoreOwnStops();
         clearFailing("restart requested");
         ShellCmd.Result stop = ShellCmd.run(15_000, "/system/bin/am", "force-stop", "--user", "" + userId(), LAUNCHER);
@@ -937,7 +971,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private Outcome resetLauncher(Context ctx) {
         Facts f = read(ctx);
         if (!f.installed) return new Outcome(BundleContract.RESULT_NOT_INSTALLED, "the launcher is not installed");
-        if (f.signer != BundleContract.SIGNER_MATCH) return foreign();
+        if (!LauncherSigner.accepted(f.signer)) return foreign();
         boolean wasHome = f.launcherIsHome() || Boolean.TRUE.equals(homeWanted());
         ignoreOwnStops();
         clearFailing("reset requested");
@@ -1182,6 +1216,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         boolean changed = false;
         Boolean wanted = homeWanted();
         homeOursSeen = ours; // lv2-boothome
+        HomeDrivingYield.watch(ctx); // #2193: the car's block screen over the launcher while driving
         if (ours) {
             // A role request, Android's picker or core made it the home: from now on it is wanted as the home.
             if (!Boolean.TRUE.equals(wanted)) {
@@ -1210,16 +1245,19 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             long now = SystemClock.elapsedRealtime();
             long confirmMs = confirmMs(ctx);
             if (takenAtMs() > 0) {
-                changed |= setTaken(takenAtMs(), by);
+                changed |= setTaken(takenAtMs(), by, takenPicked());
             } else if (otherHomeSince == 0) {
                 otherHomeSince = now;
+                otherHomePicked = pickerInFront(ctx, pm); // #home-key: the owner choosing is never undone
                 // The confirm reads HOME again when it is due, not at the watch's next round.
                 handler.removeCallbacks(homeCheckTask);
                 handler.postDelayed(homeCheckTask, confirmMs + 50);
             } else if (now - otherHomeSince >= confirmMs) {
+                boolean picked = otherHomePicked || pickerInFront(ctx, pm);
                 journal.write("home-taken", (by == null ? "nobody (Android asks)" : by)
-                        + " has HOME now; the main app offers to put the launcher back");
-                changed |= setTaken(System.currentTimeMillis(), by);
+                        + " has HOME now; the main app offers to put the launcher back"
+                        + (picked ? " (chosen in a home picker: never put back by itself)" : ""));
+                changed |= setTaken(System.currentTimeMillis(), by, picked);
             }
         } else {
             changed |= setTaken(0, null);
@@ -1325,13 +1363,21 @@ public final class LauncherBundle extends IRailsBundle.Stub {
 
     /** Records HOME taken at {@code atMs} by {@code by} (0: not taken). Returns whether that changed anything. */
     private boolean setTaken(long atMs, String by) {
+        return setTaken(atMs, by, false);
+    }
+
+    /** {@link #setTaken(long, String)}; {@code picked}: a home picker was on screen as it was taken. */
+    private boolean setTaken(long atMs, String by, boolean picked) {
         boolean changed;
         boolean back;
+        boolean pickedNow = atMs > 0 && picked;
         synchronized (lock) {
-            changed = state.homeTakenAtMs != atMs || !java.util.Objects.equals(state.homeTakenBy, by);
+            changed = state.homeTakenAtMs != atMs || !java.util.Objects.equals(state.homeTakenBy, by)
+                    || state.homeTakenPicked != pickedNow;
             back = state.homeTakenAtMs > 0 && atMs == 0;
             state.homeTakenAtMs = atMs;
             state.homeTakenBy = atMs > 0 ? by : null;
+            state.homeTakenPicked = pickedNow;
         }
         if (!changed) return false;
         saveState();
@@ -1347,7 +1393,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         if (b == null || b.stopped) return null;
         int p = b.bootPhase;
         Boolean wanted = b.homeWanted();
-        if (!BootHome.holds(p, Boolean.TRUE.equals(wanted), b.homeOursSeen)) return null;
+        if (!BootHome.holds(p, Boolean.TRUE.equals(wanted), b.homeOursSeen, b.windowHoldsBar)) return null;
         switch (p) {
             case BootHome.LOOKING: return "waiting for HOME after the restart";
             case BootHome.RESTORING: return "putting OverDrive Launcher back as the home";
@@ -1360,7 +1406,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         if (stopped) return;
         int was = bootPhase;
         if (was == BootHome.NONE || was == BootHome.FAILED) return;
-        long since = SystemClock.elapsedRealtime() - startedAt;
+        long since = SystemClock.elapsedRealtime() - windowStartedAt;
         Context ctx = context();
         if (ctx == null) {
             if (was == BootHome.LOOKING && since > BootHome.LOOK_GIVE_UP_MS) {
@@ -1391,7 +1437,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         String who = l.homePackage != null ? l.homePackage : "nobody (Android would ask)";
         switch (BootHome.step(l)) {
             case OURS:
-                if (was != BootHome.WATCHING) setBootPhase(BootHome.WATCHING, "the launcher is the home after the restart");
+                if (was != BootHome.WATCHING) setBootPhase(BootHome.WATCHING, "the launcher is the home " + windowWhen);
                 break;
             case RESTORE:
                 restoreAtBoot(ctx, who);
@@ -1403,16 +1449,16 @@ public final class LauncherBundle extends IRailsBundle.Stub {
                 return;
             case GIVE_UP:
                 setBootPhase(BootHome.FAILED, who + " keeps HOME after " + bootRestores + " tries; the main app offers the "
-                        + "launcher back, and the bar waits for it");
+                        + "launcher back" + (windowHoldsBar ? ", and the bar waits for it" : ""));
                 watchHomeNow(ctx);
                 return;
             case LEAVE:
-                setBootPhase(BootHome.NONE, l.wanted ? who + " has HOME after the restart; left to the owner ("
+                setBootPhase(BootHome.NONE, l.wanted ? who + " has HOME " + windowWhen + "; left to the owner ("
                         + leaveReason(l, front) + ")" : null);
                 watchHomeNow(ctx);
                 return;
             case DONE:
-                setBootPhase(BootHome.NONE, "the " + BootHome.WINDOW_MS / 60_000 + " min after the start are over; the "
+                setBootPhase(BootHome.NONE, "the " + BootHome.WINDOW_MS / 60_000 + " min " + windowWhen + " are over; the "
                         + "HOME watch carries on as always");
                 return;
             case WAIT:
@@ -1448,10 +1494,11 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             back = false;
         }
         if (!back) {
-            journal.write("boot-home-failed", who + " has HOME after the restart; putting the launcher back failed (try "
+            journal.write(windowTag + "-failed", who + " has HOME " + windowWhen + "; putting the launcher back failed (try "
                     + bootRestores + " of " + BootHome.MAX_RESTORES + "): " + how);
             if (bootRestores >= BootHome.MAX_RESTORES) {
-                setBootPhase(BootHome.FAILED, "the main app offers the launcher back, and the bar waits for it");
+                setBootPhase(BootHome.FAILED, "the main app offers the launcher back"
+                        + (windowHoldsBar ? ", and the bar waits for it" : ""));
                 watchHomeNow(ctx);
             }
             return;
@@ -1466,10 +1513,125 @@ public final class LauncherBundle extends IRailsBundle.Stub {
                 homeActivities(ctx.getPackageManager()))) {
             pressed = "; " + front.flattenToShortString() + " was on screen, Home pressed (" + pressHome().brief() + ")";
         }
-        journal.write("boot-home-restored", who + " had HOME after the restart; the launcher is the home again (" + how
+        journal.write(windowTag + "-restored", who + " had HOME " + windowWhen + "; the launcher is the home again (" + how
                 + ", try " + bootRestores + ")" + pressed);
         setBootPhase(BootHome.WATCHING, null);
         publish(ctx);
+    }
+
+    // ── #home-key: the window without a restart (bundle thread unless noted) ──────────────────────────────────────
+
+    /** An ACC-on edge that came before the bundle started (the first ACC state after a daemon start). */
+    private static volatile boolean accOnBeforeStart;
+
+    /**
+     * The car woke (an ACC-on edge; also the first ACC state after core starts with the car on): HOME is read now and
+     * kept a while, as after a restart. BYD's launcher takes HOME back as the car wakes, without the head unit
+     * restarting. Any thread; returns at once.
+     */
+    public static void onAccOn() {
+        LauncherBundle b = instance;
+        if (b == null) {
+            accOnBeforeStart = true;
+            return;
+        }
+        if (b.stopped) return;
+        b.handler.post(() -> b.armWindow("after the car woke (ACC on)", BootHome.FIRST_LOOK_MS));
+    }
+
+    /**
+     * Our bar's Home press: who has HOME (a package, or "nobody (Android would ask)") when the press should open the
+     * launcher itself ({@link BootHome#barHomeOpensLauncher}); null when Android's HOME should go as always. Any thread:
+     * a few package manager reads; never throws.
+     */
+    public static String homeKeyTarget() {
+        LauncherBundle b = instance;
+        if (b == null || b.stopped) return null;
+        try {
+            Context ctx = b.context();
+            if (ctx == null) return null;
+            PackageManager pm = ctx.getPackageManager();
+            ComponentName home = HomeRole.current(pm);
+            boolean ours = home != null && LAUNCHER.equals(home.getPackageName());
+            boolean wanted = Boolean.TRUE.equals(b.homeWanted());
+            if (!BootHome.barHomeOpensLauncher(wanted, ours, launcherOn(pm), b.signerOk(), aliasOn(pm),
+                    HomeDrivingYield.blocksAppsNow())) {
+                return null;
+            }
+            return home != null ? home.getPackageName() : "nobody (Android would ask)";
+        } catch (Throwable unknown) {
+            return null;
+        }
+    }
+
+    /** Our bar's Home opened the launcher while {@code who} had HOME: HOME is put back (a window). Any thread. */
+    public static void onBarHomeWhileLost(String who) {
+        LauncherBundle b = instance;
+        if (b == null || b.stopped) return;
+        b.handler.post(() -> b.armWindow("after a Home press on the bar (" + who + " had HOME)", 0));
+    }
+
+    /**
+     * Back in P after the driving hand-over (#2193), the head unit's home it brought forward has HOME: it is put back,
+     * and Home is pressed when that home is still on screen. Any thread.
+     */
+    public static void onYieldEndedWithoutHome(String front) {
+        LauncherBundle b = instance;
+        if (b == null || b.stopped) return;
+        b.handler.post(() -> b.armWindow("back in P after the driving hand-over (" + front + " in front)", 0));
+    }
+
+    /**
+     * Opens the window {@code when} (no restart) when the launcher is wanted as the home and nothing the owner chose is
+     * in the way ({@link BootHome#armAgain}); its first look runs after {@code firstLookMs}. A window already open
+     * starts over, its tries back to none, and keeps whether it holds the bar.
+     */
+    private void armWindow(String when, long firstLookMs) {
+        if (stopped) return;
+        Boolean wanted = homeWanted();
+        if (!Boolean.TRUE.equals(wanted)) return;
+        long takenAt;
+        String takenBy;
+        boolean picked;
+        synchronized (lock) {
+            takenAt = state.homeTakenAtMs;
+            takenBy = state.homeTakenBy;
+            picked = state.homeTakenPicked;
+        }
+        Context ctx = context();
+        boolean bySystem = takenBy != null && ctx != null && systemApp(ctx.getPackageManager(), takenBy);
+        if (!BootHome.armAgain(wanted, takenAt, BootHome.takenRestorable(takenBy, bySystem, picked))) {
+            journal.write("home-restore", "not put back " + when + ": " + (takenBy != null ? takenBy : "nobody")
+                    + " took HOME " + (picked ? "while a home picker was on screen" : "and is an app the owner installed")
+                    + "; the main app offers the launcher back");
+            return;
+        }
+        int was = bootPhase;
+        boolean open = was == BootHome.LOOKING || was == BootHome.RESTORING || was == BootHome.WATCHING;
+        windowStartedAt = SystemClock.elapsedRealtime();
+        bootRestores = 0;
+        windowWhen = when;
+        if (!open) {
+            windowHoldsBar = false;
+            windowTag = "home-restore";
+        }
+        journal.write(windowTag, "window opened " + when + " with the launcher wanted as the home: HOME is read now and"
+                + " kept for " + BootHome.WINDOW_MS / 60_000 + " min");
+        if (!open) setBootPhase(BootHome.LOOKING, null);
+        handler.removeCallbacks(bootLookTask);
+        handler.postDelayed(bootLookTask, firstLookMs);
+    }
+
+    /** Whether a home picker (Android's settings or role dialog) is on the head unit's screen now. */
+    private static boolean pickerInFront(Context ctx, PackageManager pm) {
+        ComponentName front = frontActivity(ctx);
+        return front != null && BootHome.picker(front.getPackageName(), isHomeActivity(front, homeActivities(pm)));
+    }
+
+    private boolean takenPicked() {
+        synchronized (lock) {
+            return state.homeTakenPicked;
+        }
     }
 
     /** Moves the restart's restore to {@code p}; the bar host hears when its hold may have changed. */
@@ -1477,7 +1639,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         int was = bootPhase;
         if (was == p) return;
         bootPhase = p;
-        if (why != null) journal.write("boot-home", why + " (" + BootHome.phaseName(was) + " to " + BootHome.phaseName(p) + ")");
+        if (why != null) journal.write(windowTag, why + " (" + BootHome.phaseName(was) + " to " + BootHome.phaseName(p) + ")");
         com.overdrive.app.rails.bar.BarHost.onHomeHoldChanged();
     }
 
@@ -1745,6 +1907,31 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         } catch (Throwable t) {
             return 0;
         }
+    }
+
+    /** coldstart: an ahead-of-time look right after what is running now (an install, turning it on). */
+    private void aotSoon(String why) {
+        aotWhy = why;
+        handler.removeCallbacks(aotTask);
+        handler.post(aotTask);
+    }
+
+    /** coldstart: compiles what is due ({@link LauncherAot}); while the car is driven it looks again later. */
+    private void aotCheck() {
+        if (stopped) return;
+        Context ctx = context();
+        if (ctx == null) {
+            handler.postDelayed(aotTask, 10_000);
+            return;
+        }
+        long wait;
+        try {
+            wait = aot.run(ctx, aotWhy, LauncherBundle::driving, userId());
+        } catch (Throwable t) {
+            journal.write("aot-crashed", t.toString());
+            return;
+        }
+        if (wait > 0) handler.postDelayed(aotTask, wait);
     }
 
     /**

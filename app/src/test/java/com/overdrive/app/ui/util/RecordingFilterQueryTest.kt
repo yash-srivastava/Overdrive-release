@@ -17,12 +17,13 @@ class RecordingFilterQueryTest {
             placeContains = "Bay + café",
             country = "ch",
             storages = linkedSetOf("SD_CARD", "USB"),
-            parkingSessionId = "park_20260105_131415"
+            parkingSessionId = "park_20260105_131415",
+            group = "event"
         )
         val expected = "type=normal%2CoemDashcam&date=2026-01-05" +
             "&class=person%2Cvehicle&severity=alert&proximity=very%20close" +
             "&place=A%26B&placeContains=Bay%20%2B%20caf%C3%A9&country=ch" +
-            "&storage=SD_CARD%2CUSB&parkingSessionId=park_20260105_131415"
+            "&storage=SD_CARD%2CUSB&parkingSessionId=park_20260105_131415&group=event"
         assertEquals(expected, filter.toContextQuery())
         assertEquals("page=3&pageSize=20&$expected", filter.toQuery(3, 20))
     }

@@ -96,17 +96,15 @@ public class PerformanceMonitor {
     // every dashboard sample. null = unresolved (or the last listing failed).
     private java.io.File[] gpuDevfreqDevices = null;
 
-    // Cache the resolved CPU/GPU thermal-zone /temp paths. The original code
-    // re-scanned up to 30 thermal_zone* dirs — opening + reading the /type file
-    // of each — on EVERY sample to rediscover which zone is the CPU/GPU. On the
-    // BYD head-unit (48 zones, slow sysfs) that sweep dominated the sampler's
-    // CPU. The zone topology never changes at runtime, so resolve the matching
-    // /temp file once and just read that single file thereafter. Sentinels:
+    // Cache the resolved CPU/GPU/RAM thermal-zone /temp paths. The zone
+    // topology is stable for the daemon lifetime, so resolve each matching
+    // /temp file once and read that file on later samples. Sentinels:
     // null = not yet resolved; NOT_FOUND = resolved-but-absent (don't re-scan).
     private static final java.io.File TEMP_PATH_NOT_FOUND = new java.io.File("");
     private java.io.File resolvedCpuTempFile = null;
     private java.io.File resolvedGpuTempFile = null;
-    // CPU and GPU temperature discovery share the same thermal-zone topology.
+    private java.io.File resolvedMemoryTempFile = null;
+    // CPU, GPU and RAM temperature discovery share the same thermal-zone topology.
     // Enumerate the actual thermal-zone directory once. BYD firmware exposes
     // 48 zones (including GPU/CPU low-frequency and step zones), so fixed
     // 30/40-entry scans silently omitted part of the device topology.
@@ -556,6 +554,14 @@ public class PerformanceMonitor {
             
         } catch (Exception e) {
             logger.debug("Memory metrics error: " + e.getMessage());
+        }
+
+        // RAM temperature is available only when firmware exposes a DDR/DRAM
+        // thermal zone. Keep the rest of memory sampling independent of it.
+        try {
+            snapshot.memTempCelsius = readMemoryTemperature();
+        } catch (Exception e) {
+            logger.debug("Memory temperature error: " + e.getMessage());
         }
 
         // App memory does not depend on the system meminfo file being readable.
@@ -1093,6 +1099,39 @@ public class PerformanceMonitor {
         return discovery;
     }
     
+    static boolean isMemoryThermalZoneType(String type) {
+        if (type == null) return false;
+        String normalized = type.trim().toLowerCase(java.util.Locale.ROOT);
+        return normalized.contains("ddr") || normalized.contains("dram")
+                || normalized.contains("memory") || normalized.equals("mem")
+                || normalized.startsWith("mem-") || normalized.startsWith("mem_");
+    }
+
+    private double readMemoryTemperature() {
+        // Fast path: use the DDR/DRAM zone resolved on the first sample.
+        if (resolvedMemoryTempFile != null) {
+            if (resolvedMemoryTempFile == TEMP_PATH_NOT_FOUND) return 0;
+            Double t = readTempFile(resolvedMemoryTempFile, true);
+            return t != null ? t : 0;
+        }
+
+        for (int i : getThermalZoneIndices(30)) {
+            String type = getThermalZoneType(i);
+            if (!isMemoryThermalZoneType(type)) continue;
+            java.io.File tempFile = new java.io.File(
+                    "/sys/class/thermal/thermal_zone" + i + "/temp");
+            Double result = readTempFile(tempFile, true);
+            if (result != null) {
+                resolvedMemoryTempFile = tempFile;
+                return result;
+            }
+        }
+
+        // No RAM sensor is exposed on many head units.
+        resolvedMemoryTempFile = TEMP_PATH_NOT_FOUND;
+        return 0;
+    }
+
     private double readGpuTemperature() {
         // Fast path: read the already-resolved zone (topology is static).
         if (resolvedGpuTempFile != null) {
@@ -1207,6 +1246,7 @@ public class PerformanceMonitor {
         public double memTotalMb;
         public double memUsedMb;
         public double memUsagePercent;
+        public double memTempCelsius;
         public double appMemoryMb;
         public double appNativeHeapMb;
         public double appJavaHeapMb;
@@ -1253,6 +1293,7 @@ public class PerformanceMonitor {
                 mem.put("totalMb", round(memTotalMb));
                 mem.put("usedMb", round(memUsedMb));
                 mem.put("usagePercent", round(memUsagePercent));
+                mem.put("tempC", round(memTempCelsius));
                 mem.put("appTotalMb", round(appMemoryMb));
                 mem.put("appNativeMb", round(appNativeHeapMb));
                 mem.put("appJavaMb", round(appJavaHeapMb));

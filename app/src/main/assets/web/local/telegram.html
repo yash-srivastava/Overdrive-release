@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=31"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <!--
       Bottom-tab manifest. Three task-based tabs:
         Bot          — token + connect / test
@@ -25,9 +25,9 @@
             { id: 'preferences', label: 'Preferences', i18n: 'telegram.tab_preferences', svg: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=4"></script>
+    <script src="../shared/app-tabs.js?v=5"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
-    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
         /* Connected bot = Bot-tab summary tile (shared .r-hero). JS owns its inline
            display; [hidden] comes from app-tabs and must beat .r-hero's grid. */
@@ -280,14 +280,14 @@
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                            <span data-i18n="telegram.daemon_title">Daemon</span>
+                            <span data-i18n="telegram.daemon_title">Bot service</span>
                         </div>
                     </div>
                     <div class="card-body">
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="telegram.auto_start_acc_off">Auto-start when vehicle is off</div>
-                                <div class="setting-desc" data-i18n="telegram.auto_start_acc_off_desc">Launch the Telegram bot daemon automatically when the vehicle goes to ACC OFF, so commands work while parked. The daemon stops when the vehicle starts up.</div>
+                                <div class="setting-desc" data-i18n="telegram.auto_start_acc_off_desc">Start the Telegram bot automatically when the car is turned off, so commands work while parked. It stops when the car starts up.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -303,11 +303,11 @@
                              broken. -->
                         <div class="info-box-note" id="tgAlwaysOnNote" style="margin-top:14px;display:none;">
                             <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                            <div data-i18n="telegram.always_on_note">The daemon is enabled on the native Daemons screen, so it keeps running whether or not this toggle is on — including while parked. Turn it off there to stop it.</div>
+                            <div data-i18n="telegram.always_on_note">The bot is enabled on the car's Background services screen, so it keeps running whether or not this toggle is on — including while parked. Turn it off there to stop it.</div>
                         </div>
                         <div class="info-box-note" style="margin-top:14px;">
                             <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                            <div id="tgDaemonStartPointer">Manual start / stop of the daemon lives on the <a href="daemons.html" onclick="return TG.openDaemons(event);" style="color:var(--brand-primary);text-decoration:underline;">Daemons</a> page in the native app.</div>
+                            <div id="tgDaemonStartPointer">Manual start / stop of the bot lives on the <a href="daemons.html" onclick="return TG.openDaemons(event);" style="color:var(--brand-primary);text-decoration:underline;">Background services</a> page in the car's OverDrive app.</div>
                         </div>
                     </div>
                 </div>
@@ -318,7 +318,7 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
@@ -371,7 +371,7 @@
                 if (!el || !window.BYD || !BYD.i18n) return;
                 var msg = BYD.i18n.t('telegram.daemon_start_pointer');
                 if (msg == null || msg === 'telegram.daemon_start_pointer') return;
-                var label = BYD.i18n.t('nav.daemons') || 'Daemons';
+                var label = BYD.i18n.t('nav.daemons') || 'Background services';
                 var style = 'color:var(--brand-primary);text-decoration:underline;';
                 var anchor = '<a href="daemons.html" onclick="return TG.openDaemons(event);" style="'
                     + style + '">' + esc(label) + '</a>';

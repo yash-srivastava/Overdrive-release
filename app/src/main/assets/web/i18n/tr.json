@@ -4663,6 +4663,7 @@
     "confirm_powerOn": "Araç çalıştırılsın mı?",
     "confirm_run": "Bu işlem çalıştırılsın mı?",
     "confirm_config": "Bu değişiklik kaydedilsin mi?",
+    "confirm_backup": "Yedek dışa aktarılsın mı?",
     "confirm_settings": "Koruma ayarları değiştirilsin mi?",
     "confirm_screenControl": "Araç ekranı kontrol edilsin mi?",
     "confirm_keyInject": "Araç ekranına bir tuş gönderilsin mi?",

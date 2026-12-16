@@ -56,6 +56,11 @@
                         <svg viewBox="0 0 24 24"><g class="q2x2"><rect class="qcell" x="3" y="3" width="8" height="8"/><rect class="qcell" x="13" y="3" width="8" height="8"/><rect class="qcell" x="3" y="13" width="8" height="8"/><rect class="qcell lit" x="13" y="13" width="8" height="8"/></g><g class="qdash"><rect class="qcell" x="3" y="3" width="18" height="9"/><rect class="qcell lit" x="3" y="14" width="5" height="7"/><rect class="qcell" x="9.5" y="14" width="5" height="7"/><rect class="qcell" x="16" y="14" width="5" height="7"/></g></svg>
                     </button>
                 </div>
+                <!-- Events: the camera on screen; tap for the other one at the same moment (events.js toggleSource). -->
+                <button type="button" class="vp-src" id="videoSourceBtn" hidden onclick="BYD.events.toggleSource()" data-i18n-attr="title:tlview.sourceSwitch;aria-label:tlview.sourceSwitch" title="Switch camera source" aria-label="Switch camera source">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 16H3m0 0 4 4m-4-4 4-4M17 8h4m0 0-4-4m4 4-4 4M3 16h13M21 8H8"/></svg><span id="videoSourceLabel"></span>
+                </button>
+                <div class="vp-src-hint" id="videoSourceHint" role="status" hidden></div>
             </div>
             <!-- ============================================================
                  Custom transport — lives OUTSIDE .video-player so quadrant
@@ -139,21 +144,23 @@
                         </svg>
                     </button>
                 </div>
-                <!-- Must list exactly what handlePlayerKey + the page keydown handler do. -->
-                <details class="video-shortcuts" id="videoShortcuts">
-                    <summary data-i18n="events.shortcuts_title">Keyboard shortcuts</summary>
-                    <dl>
-                        <dt><kbd>Space</kbd> <kbd>K</kbd></dt><dd data-i18n="events.shortcut_play_pause">Play or pause</dd>
-                        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd data-i18n="events.shortcut_seek_5">Back or forward 5 s</dd>
-                        <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd data-i18n="events.shortcut_seek_10">Back or forward 10 s</dd>
-                        <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd data-i18n="events.shortcut_speed">Slower or faster</dd>
-                        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd data-i18n="events.shortcut_volume">Volume up or down</dd>
-                        <dt><kbd>Shift</kbd>+<kbd>P</kbd> <kbd>Shift</kbd>+<kbd>N</kbd></dt><dd data-i18n="events.shortcut_prev_next">Previous or next recording</dd>
-                        <dt><kbd>0</kbd>–<kbd>4</kbd></dt><dd data-i18n="events.shortcut_cameras">All cameras, front, right, rear, left</dd>
-                        <dt><kbd>F</kbd></dt><dd data-i18n="events.shortcut_fullscreen">Fullscreen</dd>
-                        <dt><kbd>Esc</kbd></dt><dd data-i18n="events.shortcut_close">Close the player</dd>
-                    </dl>
-                </details>
+                <div class="video-disclosures">
+                    <!-- Must list exactly what handlePlayerKey + the page keydown handler do. -->
+                    <details class="video-shortcuts" id="videoShortcuts">
+                        <summary data-i18n="events.shortcuts_title">Keyboard shortcuts</summary>
+                        <dl>
+                            <dt><kbd>Space</kbd> <kbd>K</kbd></dt><dd data-i18n="events.shortcut_play_pause">Play or pause</dd>
+                            <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd data-i18n="events.shortcut_seek_5">Back or forward 5 s</dd>
+                            <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd data-i18n="events.shortcut_seek_10">Back or forward 10 s</dd>
+                            <dt><kbd>[</kbd> <kbd>]</kbd></dt><dd data-i18n="events.shortcut_speed">Slower or faster</dd>
+                            <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd data-i18n="events.shortcut_volume">Volume up or down</dd>
+                            <dt><kbd>Shift</kbd>+<kbd>P</kbd> <kbd>Shift</kbd>+<kbd>N</kbd></dt><dd data-i18n="events.shortcut_prev_next">Previous or next recording</dd>
+                            <dt><kbd>0</kbd>–<kbd>4</kbd></dt><dd data-i18n="events.shortcut_cameras">All cameras, front, right, rear, left</dd>
+                            <dt><kbd>F</kbd></dt><dd data-i18n="events.shortcut_fullscreen">Fullscreen</dd>
+                            <dt><kbd>Esc</kbd></dt><dd data-i18n="events.shortcut_close">Close the player</dd>
+                        </dl>
+                    </details>
+                </div>
             </div>
             <div class="video-details">
                 <div class="video-meta">
@@ -190,6 +197,8 @@
                     </svg>
                     <span data-i18n="common.download">Download</span>
                 </a>
+                <!-- Advanced options (#1656): the event's video on screen alone. -->
+                <button type="button" class="btn btn-danger-ghost vp-delete-one" id="videoDeleteOneBtn" hidden onclick="BYD.events.deleteVideoOnScreen()" data-i18n="events.delete_this_video_only">Delete this video only</button>
             </div>
         </div>
     </div>

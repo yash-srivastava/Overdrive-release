@@ -322,11 +322,18 @@ public class DiLink5AssistOffContractTest {
                 "\"assist_off_cpd\"", "\"assist_off_lda\"", "\"assist_off_elka\"",
                 "\"assist_off_dms\"", "\"assist_off_slw\"", "\"assist_off_confirm_title\"",
                 "\"assist_off_confirm_body\"", "\"assist_off_confirm_unavailable\"",
-                "\"assist_off_saved_on\"", "\"assist_off_saved_off\"",
-                "\"assist_off_save_failed\"", "\"assist_off_unavailable_hint\""}) {
+                "\"assist_off_saved_on\"", "\"assist_off_saved_off\""}) {
             assertTrue("en.json missing " + key, english.contains(key));
             assertTrue("he.json missing " + key, hebrew.contains(key));
         }
+        // New text needs new keys so an old locale cannot mislabel the generic switches.
+        for (String key : new String[] {"startup_assist_save_failed", "startup_assist_confirm_model",
+                "startup_assist_unavailable"}) {
+            assertTrue(key, english.contains("\"" + key + "\""));
+            assertTrue(key, script.contains("surveillance." + key));
+        }
+        assertFalse(script.contains("surveillance.assist_off_save_failed"));
+        assertFalse(html.contains("surveillance.assist_off_unavailable_hint"));
         for (String key : new String[] {
                 "\"assist_off_while_driving\"", "\"assist_off_while_driving_desc\"",
                 "\"assist_off_while_driving_confirm_title\"",

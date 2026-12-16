@@ -178,6 +178,7 @@ final class Enqueuer {
                     boolean isAnchor = f == anchor;
                     Naming.Kind k = isAnchor ? kind : (kind == Naming.Kind.EVENT_CLIP
                             ? Naming.Kind.EVENT_SIDECAR : Naming.Kind.CLIP_SIDECAR);
+                    if (Naming.isSentryThumbnail(k, f.getName()) && !c.includesSentryThumbnails(destId)) continue;
                     Ledger.Item it = new Ledger.Item();
                     it.destId = destId;
                     // The route's own lane: a manual or locked clip may ride the evidence route.

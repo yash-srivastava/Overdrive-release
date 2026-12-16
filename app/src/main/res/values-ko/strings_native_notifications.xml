@@ -7,7 +7,7 @@
     <string name="notif_channel_onscreen_messages">화면 메시지</string>
     <string name="notif_onscreen_message_title">화면 메시지</string>
     <string name="notif_channel_parked_impact">주차 중 충격 감시</string>
-    <string name="notif_parked_impact_title">Sentry</string>
+    <string name="notif_parked_impact_title">보초</string>
     <string name="notif_parked_impact_text">주차 중 충격 감시 중</string>
     <string name="notif_network_hotspot">네트워크 및 핫스팟</string>
     <string name="notif_channel_media_playback">미디어 재생</string>
@@ -27,4 +27,7 @@
     <string name="notif_channel_remote_voice">원격 음성</string>
     <string name="notif_channel_status_overlay">상태 오버레이</string>
     <string name="notif_channel_status_overlay_desc">녹화 및 주행 상태 오버레이</string>
+    <string name="notif_channel_proximity_collector">근접 잠금</string>
+    <string name="notif_proximity_collector_title">근접성</string>
+    <string name="notif_proximity_collector_text">주차 중에 휴대폰을 주시하세요</string>
 </resources>

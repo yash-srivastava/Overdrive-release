@@ -6,6 +6,7 @@ import android.os.Parcelable;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.util.Arrays;
 import java.util.Objects;
 
 /**
@@ -47,7 +48,7 @@ public final class VehicleSnapshot implements Parcelable {
     public static final int GROUP_SENTRY = 1 << 7;
     /** Environment: night by the sun, the car's light sensor. */
     public static final int GROUP_ENV = 1 << 8;
-    /** The selected car model, its paint and name. */
+    /** The selected car model, its paint and name; the car's ambient light colours (lv2-ambientaccent). */
     public static final int GROUP_VEHICLE = 1 << 9;
     /** Core's load: camera recording and SoC thermal level, for the launcher's fidelity gate. */
     public static final int GROUP_FIDELITY = 1 << 10;
@@ -122,7 +123,11 @@ public final class VehicleSnapshot implements Parcelable {
     public int acc;
     /** POWER_* or UNKNOWN. */
     public int powerLevel;
-    /** Signed high-voltage pack power: positive while drawing, negative while regenerating or charging. */
+    /**
+     * Signed high-voltage pack power: positive while drawing, negative while regenerating or charging. DiLink 3/4 have
+     * no pack reading: there it is the engine device's, a battery-electric car's bus power or a plug-in hybrid's drive
+     * power (its cluster's figure).
+     */
     public float packPowerKw;
     /**
      * lv2-drive2: the brakes are on (the pedal is pressed, or the stop lamps are lit), as Custom Layouts reads them;
@@ -216,6 +221,14 @@ public final class VehicleSnapshot implements Parcelable {
      * and passenger), or {@link #UNKNOWN} (not reported, or the car is off).
      */
     public int climateZones;
+    /**
+     * seatcaps (appended on the wire): whether each front seat has a heater, as the car tells core: YES, NO (the car
+     * says it has none, consistently while on), or UNKNOWN (not known yet, or an older core). Indexed SEAT_DRIVER,
+     * SEAT_PASSENGER.
+     */
+    public final int[] seatHeatFitted = new int[2];
+    /** seatcaps (appended on the wire): the same for each front seat's ventilation. */
+    public final int[] seatVentFitted = new int[2];
 
     // ── ADAS ─────────────────────────────────────────────────────────────────────────────────────────────────────
     /** Adaptive cruise engaged. */
@@ -275,6 +288,18 @@ public final class VehicleSnapshot implements Parcelable {
     public int rightHandDrive;
     /** The owner's interior colour for the car pictures, ARGB; 0 for the model's own interior. */
     public int interiorArgb;
+    /**
+     * lv2-ambientaccent (appended on the wire): the colour the car's interior ambient light shows, opaque ARGB, from its
+     * palette; 0 when there is none to show: no ambient light, the light switched off, a palette core doesn't know, or
+     * an older core.
+     */
+    public int ambientArgb;
+    /**
+     * lv2-ambientaccent (appended on the wire): the colours the car's ambient light can show, opaque ARGB in the car's
+     * own order (its colour 1 first); null when core doesn't know them (an older core, or a trim whose palette isn't
+     * known). Shared between snapshots: never change it, replace it.
+     */
+    @Nullable public int[] ambientPalette;
 
     // ── FIDELITY ─────────────────────────────────────────────────────────────────────────────────────────────────
     /** A camera recording is being written. */
@@ -325,6 +350,7 @@ public final class VehicleSnapshot implements Parcelable {
             airDirection = UNKNOWN; fill(seatHeat, UNKNOWN); fill(seatVent, UNKNOWN); steeringHeat = UNKNOWN;
             defrostFront = UNKNOWN; defrostRear = UNKNOWN; cabinTempC = Float.NaN; outsideTempC = Float.NaN;
             pm25In = UNKNOWN; pm25Out = UNKNOWN; climateZones = UNKNOWN;
+            fill(seatHeatFitted, UNKNOWN); fill(seatVentFitted, UNKNOWN); // seatcaps
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = UNKNOWN; accSetKmh = UNKNOWN; laneAssist = UNKNOWN; laneWarn = UNKNOWN;
@@ -345,6 +371,7 @@ public final class VehicleSnapshot implements Parcelable {
         if ((groups & GROUP_VEHICLE) != 0) {
             modelId = null; modelName = null; paintArgb = 0; phev = UNKNOWN; rightHandDrive = UNKNOWN;
             interiorArgb = 0;
+            ambientArgb = 0; ambientPalette = null; // lv2-ambientaccent
         }
         if ((groups & GROUP_FIDELITY) != 0) {
             recording = UNKNOWN; thermalLevel = UNKNOWN; socTempC = Float.NaN;
@@ -385,6 +412,8 @@ public final class VehicleSnapshot implements Parcelable {
             steeringHeat = o.steeringHeat; defrostFront = o.defrostFront; defrostRear = o.defrostRear;
             cabinTempC = o.cabinTempC; outsideTempC = o.outsideTempC; pm25In = o.pm25In; pm25Out = o.pm25Out;
             climateZones = o.climateZones;
+            System.arraycopy(o.seatHeatFitted, 0, seatHeatFitted, 0, 2); // seatcaps
+            System.arraycopy(o.seatVentFitted, 0, seatVentFitted, 0, 2);
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = o.accActive; accSetKmh = o.accSetKmh; laneAssist = o.laneAssist; laneWarn = o.laneWarn;
@@ -406,6 +435,7 @@ public final class VehicleSnapshot implements Parcelable {
         if ((groups & GROUP_VEHICLE) != 0) {
             modelId = o.modelId; modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev;
             rightHandDrive = o.rightHandDrive; interiorArgb = o.interiorArgb;
+            ambientArgb = o.ambientArgb; ambientPalette = o.ambientPalette; // lv2-ambientaccent
         }
         if ((groups & GROUP_FIDELITY) != 0) {
             recording = o.recording; thermalLevel = o.thermalLevel; socTempC = o.socTempC;
@@ -456,7 +486,8 @@ public final class VehicleSnapshot implements Parcelable {
                 || airDirection != o.airDirection || !same(seatHeat, o.seatHeat) || !same(seatVent, o.seatVent)
                 || steeringHeat != o.steeringHeat || defrostFront != o.defrostFront || defrostRear != o.defrostRear
                 || !same(cabinTempC, o.cabinTempC) || !same(outsideTempC, o.outsideTempC) || pm25In != o.pm25In
-                || pm25Out != o.pm25Out || climateZones != o.climateZones) {
+                || pm25Out != o.pm25Out || climateZones != o.climateZones
+                || !same(seatHeatFitted, o.seatHeatFitted) || !same(seatVentFitted, o.seatVentFitted)) { // seatcaps
             mask |= GROUP_CLIMATE;
         }
         if (accActive != o.accActive || accSetKmh != o.accSetKmh || laneAssist != o.laneAssist
@@ -479,7 +510,8 @@ public final class VehicleSnapshot implements Parcelable {
         }
         if (!Objects.equals(modelId, o.modelId) || !Objects.equals(modelName, o.modelName)
                 || paintArgb != o.paintArgb || phev != o.phev || rightHandDrive != o.rightHandDrive
-                || interiorArgb != o.interiorArgb) {
+                || interiorArgb != o.interiorArgb
+                || ambientArgb != o.ambientArgb || !Arrays.equals(ambientPalette, o.ambientPalette)) { // lv2-ambientaccent
             mask |= GROUP_VEHICLE;
         }
         if (recording != o.recording || thermalLevel != o.thermalLevel || !same(socTempC, o.socTempC)) {
@@ -558,6 +590,7 @@ public final class VehicleSnapshot implements Parcelable {
                 p.writeInt(steeringHeat); p.writeInt(defrostFront); p.writeInt(defrostRear);
                 p.writeFloat(cabinTempC); p.writeFloat(outsideTempC); p.writeInt(pm25In); p.writeInt(pm25Out);
                 p.writeInt(climateZones); // appended
+                ParcelGroups.writeInts(p, seatHeatFitted); ParcelGroups.writeInts(p, seatVentFitted); // seatcaps: appended
                 break;
             case GROUP_ADAS:
                 p.writeInt(accActive); p.writeInt(accSetKmh); p.writeInt(laneAssist); p.writeInt(laneWarn);
@@ -578,6 +611,7 @@ public final class VehicleSnapshot implements Parcelable {
             case GROUP_VEHICLE:
                 p.writeString(modelId); p.writeString(modelName); p.writeInt(paintArgb); p.writeInt(phev);
                 p.writeInt(rightHandDrive); p.writeInt(interiorArgb); // appended: older readers skip it
+                p.writeInt(ambientArgb); writePalette(p, ambientPalette); // lv2-ambientaccent: appended
                 break;
             case GROUP_FIDELITY:
                 p.writeInt(recording); p.writeInt(thermalLevel); p.writeFloat(socTempC);
@@ -633,6 +667,8 @@ public final class VehicleSnapshot implements Parcelable {
                 outsideTempC = ParcelGroups.readFloat(p, end, n); pm25In = ParcelGroups.readInt(p, end, u);
                 pm25Out = ParcelGroups.readInt(p, end, u);
                 climateZones = ParcelGroups.readInt(p, end, u);
+                // seatcaps: appended; an older writer leaves them unknown
+                ParcelGroups.readInts(p, end, seatHeatFitted, u); ParcelGroups.readInts(p, end, seatVentFitted, u);
                 break;
             case GROUP_ADAS:
                 accActive = ParcelGroups.readInt(p, end, u); accSetKmh = ParcelGroups.readInt(p, end, u);
@@ -660,6 +696,8 @@ public final class VehicleSnapshot implements Parcelable {
                 paintArgb = ParcelGroups.readInt(p, end, 0); phev = ParcelGroups.readInt(p, end, u);
                 rightHandDrive = ParcelGroups.readInt(p, end, u);
                 interiorArgb = ParcelGroups.readInt(p, end, 0); // appended: an older writer leaves it 0
+                ambientArgb = ParcelGroups.readInt(p, end, 0); // lv2-ambientaccent: an older writer leaves it 0
+                ambientPalette = readPalette(p, end); // and this null
                 break;
             case GROUP_FIDELITY:
                 recording = ParcelGroups.readInt(p, end, u); thermalLevel = ParcelGroups.readInt(p, end, u);
@@ -747,6 +785,29 @@ public final class VehicleSnapshot implements Parcelable {
     private static boolean same(int[] a, int[] b) {
         for (int i = 0; i < a.length; i++) if (a[i] != b[i]) return false;
         return true;
+    }
+
+    /** lv2-ambientaccent: the most colours an ambient palette has (BYD's largest trims have 127). */
+    public static final int AMBIENT_PALETTE_MAX = 128;
+
+    // lv2-ambientaccent: a palette is its length (-1 for none), then its colours
+    private static void writePalette(Parcel p, @Nullable int[] palette) {
+        if (palette == null || palette.length > AMBIENT_PALETTE_MAX) {
+            p.writeInt(-1);
+            return;
+        }
+        p.writeInt(palette.length);
+        ParcelGroups.writeInts(p, palette);
+    }
+
+    // A new array every time: the one read before may be shared with the merged snapshot.
+    @Nullable
+    private static int[] readPalette(Parcel p, int end) {
+        int n = ParcelGroups.readInt(p, end, -1);
+        if (n < 0 || n > AMBIENT_PALETTE_MAX || p.dataPosition() + 4L * n > end) return null;
+        int[] palette = new int[n];
+        ParcelGroups.readInts(p, end, palette, 0);
+        return palette;
     }
 
     private static void fill(int[] a, int v) {

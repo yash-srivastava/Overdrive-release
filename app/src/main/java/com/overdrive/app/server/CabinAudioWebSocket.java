@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.auth.WebAuthnVerifier;
 import com.overdrive.app.communication.CabinAudioController;
 import com.overdrive.app.communication.RemoteCommunicationAvailability;
 import com.overdrive.app.communication.RemoteCommunicationSettings;
@@ -15,6 +16,10 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -28,8 +33,59 @@ public final class CabinAudioWebSocket {
             DaemonLogger.getInstance("CabinAudio");
     private static final AtomicReference<Session> ACTIVE = new AtomicReference<>();
     private static final AtomicBoolean TALK_ACTIVE = new AtomicBoolean(false);
+    private static final long TICKET_TTL_NANOS = TimeUnit.SECONDS.toNanos(60);
+    private static final int MAX_TICKETS = 16;
+    private static final SecureRandom RANDOM = new SecureRandom();
+    // Guarded by itself; insertion order is age order.
+    private static final Map<String, Ticket> TICKETS = new LinkedHashMap<>();
+
+    private static final class Ticket {
+        final String session;
+        final long deadline;
+
+        Ticket(String session, long deadline) {
+            this.session = session;
+            this.deadline = deadline;
+        }
+    }
 
     private CabinAudioWebSocket() {}
+
+    /** One-time listen ticket for this session, minted after the step-up check. */
+    static String issueTicket(String sessionToken) {
+        byte[] raw = new byte[24];
+        RANDOM.nextBytes(raw);
+        String ticket = WebAuthnVerifier.encode(raw);
+        long now = System.nanoTime();
+        synchronized (TICKETS) {
+            Iterator<Ticket> it = TICKETS.values().iterator();
+            while (it.hasNext()) {
+                long deadline = it.next().deadline;
+                if (TICKETS.size() >= MAX_TICKETS || now - deadline >= 0) it.remove();
+            }
+            TICKETS.put(ticket, new Ticket(StepUpGate.sessionHash(sessionToken), now + TICKET_TTL_NANOS));
+        }
+        return ticket;
+    }
+
+    /** Single use: a ticket is gone the first time it is presented, valid or not. */
+    static boolean takeTicket(String ticket, String sessionToken) {
+        if (ticket == null || ticket.isEmpty()) return false;
+        Ticket t;
+        synchronized (TICKETS) {
+            t = TICKETS.remove(ticket);
+        }
+        return t != null && System.nanoTime() - t.deadline < 0
+                && t.session.equals(StepUpGate.sessionHash(sessionToken));
+    }
+
+    /** The upgrade asks for a ticket exactly when the listen-ticket POST would have asked for step-up. */
+    static boolean admits(String ticket) {
+        if (!VehicleControlApiHandler.isRemoteCaller() || !StepUpGate.anyGated()
+                || StepUpGate.callerExempt()) return true;
+        HttpServer.CallerFacts caller = HttpServer.callerFacts();
+        return caller != null && takeTicket(ticket, caller.sessionToken);
+    }
 
     public static boolean isBusy() {
         return ACTIVE.get() != null;
@@ -49,10 +105,6 @@ public final class CabinAudioWebSocket {
     public static void offerPcm(byte[] data, int offset, int length) {
         Session session = ACTIVE.get();
         if (session != null) session.offer(data, offset, length);
-    }
-
-    public static void handle(Socket client, String websocketKey) {
-        handle(client, websocketKey, null);
     }
 
     static void handle(Socket client, String websocketKey, InputStream upgradedInput) {
