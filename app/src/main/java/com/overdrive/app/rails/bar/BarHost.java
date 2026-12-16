@@ -186,6 +186,23 @@ public final class BarHost {
         if (!Objects.equals(before, reason)) onHomeHoldChanged();
     }
 
+    /** Named holds on the top band ({@link #setTopHold}): name to reason. */
+    private static final java.util.concurrent.ConcurrentHashMap<String, String> TOP_HOLDS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Holds the top band off while {@code reason} is set, as {@link #setHold} holds our bar (which never touches the
+     * band): BYD's status bar shows alone, and the band comes back once no hold is left. Null lifts the hold
+     * {@code name}. Any thread; returns at once.
+     */
+    public static void setTopHold(@NonNull String name, @Nullable String reason) {
+        String before = reason == null ? TOP_HOLDS.remove(name) : TOP_HOLDS.put(name, reason);
+        if (Objects.equals(before, reason)) return;
+        BarHost h = instance;
+        if (h == null || h.ended || h.state == null) return;
+        h.state.post(h::topHoldChanged);
+    }
+
     /** The features holding BYD's own bar hidden ({@link #holdBydBarHidden}). */
     private static final BydHideHolds HIDE_HOLDS = new BydHideHolds();
 
@@ -481,6 +498,7 @@ public final class BarHost {
         ui.post(() -> windows = new BarWindows(context, sink));
         // The top band has its own support, whatever this platform says of the bottom bar.
         barTop = new BarTop(topPlatform);
+        barTop.setHeld(!TOP_HOLDS.isEmpty()); // a hold put on before the host was up
         barTop.onScreen(screenOn());
         if (com.overdrive.app.BuildConfig.DEBUG) state.postDelayed(topCoverPoll, TOP_COVER_POLL_MS);
 
@@ -836,6 +854,12 @@ public final class BarHost {
             publishAndSend();
         }
         return true;
+    }
+
+    /** A top band hold changed ({@link #setTopHold}). State thread. */
+    private void topHoldChanged() {
+        if (ended || barTop == null) return;
+        barTop.setHeld(!TOP_HOLDS.isEmpty());
     }
 
     /** lv2-boothome: a hold changed: our bar down while one holds, up again once none does. State thread. */
