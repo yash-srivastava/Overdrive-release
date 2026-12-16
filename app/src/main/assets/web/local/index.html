@@ -3074,7 +3074,7 @@
     <!-- Load Leaflet after the dashboard markup to avoid blocking its parsing
          on slow connections; keep it ahead of the map module. -->
     <script src="../shared/leaflet.js"></script>
-    <script src="../shared/map.js?v=13"></script>
+    <script src="../shared/map.js?v=14"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -5140,8 +5140,8 @@
                     var accuracy = Number(gpsFix.accuracy);
                     if (stale) {
                         setChip('dashGpsChip', fixAge > 0
-                            ? tr('dashboard.chip_gps_cached_age', 'GPS cached · {age}', { age: timeAgo(Date.now() - fixAge) })
-                            : tr('dashboard.chip_gps_cached', 'GPS cached'), 'warn', 'nav');
+                            ? tr('dashboard.chip_gps_cached_age', 'Last GPS position · {age}', { age: timeAgo(Date.now() - fixAge) })
+                            : tr('dashboard.chip_gps_cached', 'Last GPS position'), 'warn', 'nav');
                     } else if (isFinite(accuracy) && accuracy > 0) {
                         var imperial = BYD.units && BYD.units.mode === 'mi';
                         var accText = imperial
@@ -5152,7 +5152,7 @@
                         setChip('dashGpsChip', tr('dashboard.chip_gps_live', 'GPS live'), '', 'nav');
                     }
                 } else {
-                    setChip('dashGpsChip', tr('dashboard.chip_gps_none', 'No GPS fix'), '', 'nav-off');
+                    setChip('dashGpsChip', tr('dashboard.chip_gps_none', 'No GPS signal'), '', 'nav-off');
                 }
                 // Connection chip; setStatusHealth() takes it over while /status is failing.
                 var link = status.network || {};
