@@ -76,11 +76,22 @@ public final class ServiceModeManager {
         String refusal();
     }
 
-    private static volatile StartGuard startGuard;
+    private static final String START_GUARD = "start_guard";
 
-    /** The guard asked before Service Mode starts; null removes it. With none, Service Mode starts as before. */
+    /**
+     * The guard asked before Service Mode starts; null removes it. With none, Service Mode starts as before. Kept for
+     * its callers; it is the {@link ServiceModeParticipants} participant {@code start_guard}.
+     */
     public static void setStartGuard(StartGuard guard) {
-        startGuard = guard;
+        if (guard == null) {
+            ServiceModeParticipants.unregister(START_GUARD);
+            return;
+        }
+        ServiceModeParticipants.register(START_GUARD, new ServiceModeParticipants.Participant() {
+            @Override public String refusal() {
+                return guard.refusal();
+            }
+        });
     }
 
     /** Whether Service Mode is on now (its saved state; false when that can't be read). */
@@ -187,13 +198,7 @@ public final class ServiceModeManager {
                     return failure("service_mode.already_active");
                 }
             }
-            StartGuard guard = startGuard;
-            String refusal = null;
-            try {
-                refusal = guard != null ? guard.refusal() : null;
-            } catch (Throwable t) {
-                logger.warn("Service Mode start guard failed: " + t.getClass().getSimpleName());
-            }
+            String refusal = ServiceModeParticipants.firstRefusal();
             if (refusal != null && !refusal.trim().isEmpty()) {
                 logger.info("Service Mode not started: " + refusal);
                 return failure("service_mode.blocked", refusal);
@@ -484,6 +489,9 @@ public final class ServiceModeManager {
         boolean active = state.optBoolean("enabled", false)
                 && !state.optBoolean("ending", false)
                 && !isExpired(state);
+        boolean hidden = active && state.optBoolean("hidden", false);
+        com.overdrive.app.config.ServiceVisit.apply(hidden, hidden ? state.optJSONObject("keep") : null);
+        ServiceModeParticipants.dispatch(active, hidden);
         boolean wasProximityPaused = ServiceModeFeatureGate.isPaused("proximity");
         boolean wasRoadSensePaused = ServiceModeFeatureGate.isPaused("roadsense");
         boolean wasWidgetsPaused = ServiceModeFeatureGate.isPaused("widgets");
