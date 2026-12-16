@@ -6643,7 +6643,9 @@ var VC = {
 
     // Camp mode (Charging panel, under the V2L row). Backed by /api/vehicle/camp; V2L itself is
     // started and stopped by the V2L row. One write at a time; every answer repaints the whole
-    // card. Refreshes every 10 s while the page is visible and the Charging panel is open.
+    // card. Refreshes every 10 s while the page is visible, the Charging panel is open and the card
+    // is shown with camp mode on or something still to put back: on DiLink 5 each read is a call
+    // over the bridge, so a car with no V2L, or camp mode off, is not read again.
     _campBusy: false,
     _campState: null,
     _campTimer: null,
@@ -6690,17 +6692,26 @@ var VC = {
 
     /**
      * Starts the 10 s refresh the first time the Charging panel opens. It reads only while the
-     * page is visible and that panel is the one showing.
+     * page is visible, that panel is the one showing and the card has something live to show.
      */
     startCampSync: function() {
         var self = this;
         if (this._campTimer) return;
         this._campTimer = setInterval(function() {
             if (document.visibilityState === 'visible'
-                    && self._activePanel === 'panelCharging' && !self._campBusy) {
+                    && self._activePanel === 'panelCharging' && !self._campBusy
+                    && self.campNeedsRefresh()) {
                 self.fetchCamp();
             }
         }, 10 * 1000);
+    },
+
+    /** The card is shown, and camp mode is on, in effect or still has something to put back. */
+    campNeedsRefresh: function() {
+        var camp = this._campState && this._campState.camp;
+        if (!this._campSeen || !camp) return false;
+        return camp.enabled === true || camp.active === true
+            || (camp.applied && camp.applied.length > 0);
     },
 
     /** Translated text with {name} placeholders, falling back to the English given. */
@@ -6797,7 +6808,7 @@ var VC = {
             } else if (sourceKey === 'both') {
                 desc.textContent = this.campText('vehicle_control.camp_mode_desc_both', 'With the car on in Park, switch off what you pick below and start V2L, so only the tray socket and V2L stay on. It all goes back on when the car leaves Park. When the car switches off, camp mode turns itself off too, so turn it on again with the car on each time.');
             } else {
-                desc.textContent = this.campText('vehicle_control.camp_mode_desc', 'While V2L runs with the car off, switch off what you pick below. It all goes back on when V2L stops or the car comes on.');
+                desc.textContent = this.campText('vehicle_control.camp_mode_desc', 'While V2L runs with the car off, switch off what you pick below. Turning this on also starts V2L if the adapter is plugged in. When V2L stops, the light settings go back. The inside lights and screen stay off until the car comes on, so they do not drain the 12 V battery.');
             }
         }
         var socLabel = document.getElementById('vcCampMinSocLabel');
@@ -6832,6 +6843,8 @@ var VC = {
         var error = document.getElementById('vcCampError');
         return fetch('/api/vehicle/camp', { cache: 'no-store' }).then(function(resp) {
             return resp.json().then(function(data) {
+                // A save started meanwhile: its own answer repaints the card, not this older one.
+                if (self._campBusy) return;
                 if (!resp.ok || !data || data.success !== true || !self.applyCamp(data)) {
                     throw new Error('invalid camp response');
                 }
@@ -6846,7 +6859,8 @@ var VC = {
 
     /**
      * Saves one change. Switching camp mode on with the V2L source while V2L is off and the
-     * adapter is in also starts V2L, so one tap sets up the camp.
+     * adapter is in also starts V2L, so one tap sets up the camp; the toggle's text says so. A
+     * refused save shows the server's own reason, as the safety settings do.
      */
     saveCamp: function(patch) {
         var self = this;
@@ -6864,7 +6878,9 @@ var VC = {
         }).then(function(resp) {
             return resp.json().then(function(data) {
                 if (!resp.ok || !data || data.success !== true || !self.applyCamp(data)) {
-                    throw new Error((data && data.error) || 'camp settings were not saved');
+                    var refused = new Error('camp settings were not saved');
+                    refused.reply = data;
+                    throw refused;
                 }
             });
         }).then(function() {
@@ -6876,8 +6892,12 @@ var VC = {
         }, function(e) {
             console.warn('[VC] Failed to save camp mode:', e);
             self._campBusy = false;
-            self.toast(self.translatedText('common.settings_save_failed',
-                'Failed to save settings'), 'error');
+            var reply = e && e.reply;
+            var said = reply && typeof reply.message === 'string' && reply.message ? reply.message
+                : (reply && typeof reply.error === 'string' ? reply.error : '');
+            self.toast(said || self.translatedText('common.settings_save_failed',
+                'Failed to save settings'), self.stepUpToastType(reply));
+            // The save may have landed before its answer was lost, so read it again.
             return self.fetchCamp();
         });
     },

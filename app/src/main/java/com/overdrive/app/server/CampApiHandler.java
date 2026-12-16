@@ -18,7 +18,9 @@ import java.io.OutputStream;
  *   POST /api/vehicle/camp   any subset of enabled, lightsOff, interiorOff, welcomeOff, screenOff,
  *                            keepV2lOn, climateOff (booleans), source (v2l, socket or both) and
  *                            minSocPercent (10 to 90); saves, runs one camp pass, answers like the
- *                            GET. Never starts or stops V2L itself.
+ *                            GET. Never starts or stops V2L itself: the card, switching camp mode
+ *                            on with the V2L source and the adapter in, starts V2L with its own
+ *                            POST /api/vehicle/v2l, and its text says so.
  * </pre>
  *
  * The POST asks for the step up lock like the other settings saves. Switching camp mode off
