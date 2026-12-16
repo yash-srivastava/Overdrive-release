@@ -1216,6 +1216,11 @@ public class AppUpdater {
             String preparedPriorTimestamp = null;
             String preparedPriorDisplayVersion = null;
             try {
+                // A hidden Service Mode visit holds every update (UpdateHold), whoever asked for it.
+                if (UpdateHold.isHeld()) {
+                    postInstallError(callback, Messages.get("service_mode.update_held"));
+                    return;
+                }
                 if (latestDownloadUrl == null) {
                     postInstallError(callback, Messages.get("errors.update_no_download_url"));
                     return;
@@ -1378,6 +1383,13 @@ public class AppUpdater {
                 // camera daemons on an outdated parking observation.
                 if (guard != null && !guard.canInstall()) {
                     postInstallError(callback, "Automatic update deferred: vehicle became active");
+                    return;
+                }
+                // Nor may any install go on once a hidden Service Mode visit began during the download (UpdateHold).
+                // Nothing is stopped or written yet; the visit may last days, so the APK goes now.
+                if (UpdateHold.isHeld()) {
+                    runShell("rm -f " + APK_PATH, NOOP_SHELL);
+                    postInstallError(callback, Messages.get("service_mode.update_held"));
                     return;
                 }
 

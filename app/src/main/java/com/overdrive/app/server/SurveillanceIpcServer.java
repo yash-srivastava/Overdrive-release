@@ -2579,6 +2579,13 @@ public class SurveillanceIpcServer implements Runnable {
             return;
         }
 
+        // A hidden Service Mode visit holds every update (Telegram's and the app's alike).
+        if (com.overdrive.app.updater.UpdateHold.isHeld()) {
+            response.put("success", false);
+            response.put("error", Messages.get("service_mode.update_held"));
+            return;
+        }
+
         // Shared single-install gate (covers web + app-IPC + Telegram-IPC, all
         // in this daemon JVM). Acquire BEFORE prepareInstall/network so a
         // concurrent trigger is rejected early. endInstall() on every pre-spawn

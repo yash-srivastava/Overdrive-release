@@ -108,6 +108,10 @@ public final class AutoUpdateScheduler {
 
     /** Recheck before streaming and before any destructive handoff. */
     private static boolean mayInstall() {
+        if (UpdateHold.isHeld()) {
+            refuse("a hidden Service Mode visit holds updates");
+            return false;
+        }
         if (!mayQueryRelease()) return false;
         if (UnifiedConfigManager.isVehicleOnOnlyMode()) {
             refuse("Vehicle-ON-only mode shuts down when ACC turns off");
