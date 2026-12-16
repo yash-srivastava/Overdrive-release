@@ -750,6 +750,22 @@ public class CameraDaemon {
         // Camera scan disabled — opening/closing all camera IDs can briefly
         // disrupt the BYD dashcam. Camera ID is auto-detected in GpuSurveillancePipeline.init()
 
+        // A Service Mode visit survives a daemon restart: its persisted gates go in here, before anything below that
+        // carries an ACC edge or starts a surface (the TCP, HTTP and IPC servers, the ACC monitor, initSurveillance,
+        // the cluster session owners, the launcher bundle). This only installs the gates and the worker; HttpServer's
+        // own start stays and changes nothing after it. The sound stop listens first, so a sound an earlier run left
+        // playing stops too.
+        try {
+            com.overdrive.app.byd.AudioPlaybackController.installServiceVisitStop();
+        } catch (Throwable error) {
+            log("Service Mode sound stop not installed: " + error.getMessage());
+        }
+        try {
+            com.overdrive.app.server.ServiceModeManager.start();
+        } catch (Throwable error) {
+            log("Service Mode startup failed: " + error.getMessage());
+        }
+
         // === RECOVERY-FIRST STARTUP ===
         // Construct + spawn the HTTP/TCP/IPC servers BEFORE any subsystem that
         // can block on external state (StorageManager mount probes,

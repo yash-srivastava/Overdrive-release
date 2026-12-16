@@ -17,6 +17,7 @@ import android.view.Surface;
 import android.view.WindowManager;
 
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.DaemonBootstrap;
 import com.overdrive.app.logging.DaemonLogger;
@@ -113,6 +114,15 @@ public final class ScreenDeterrent {
     private static final long PREVIEW_CONFIRM_TIMEOUT_MS = INPUT_READY_TIMEOUT_MS + 3_000;
 
     private static volatile ScreenDeterrent instance;
+
+    static {
+        // A hidden Service Mode visit lights no warning (requestSession refuses), and one on screen ends when the
+        // visit starts. Sentry keeps recording; the owner's manual preview stays available.
+        ServiceVisit.addListener(hidden -> {
+            ScreenDeterrent current = instance;
+            if (hidden && current != null) current.cancel();
+        });
+    }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor(
             com.overdrive.app.daemon.DaemonThreads.factory("ScreenDeterrent", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
@@ -483,6 +493,8 @@ public final class ScreenDeterrent {
 
     private int requestSession() {
         if (!hotCacheEnabled) return ScreenDeterrentSession.OFF;
+        // A hidden Service Mode visit: the event still records, but nothing lights the screen.
+        if (ServiceVisit.isHidden()) return ScreenDeterrentSession.OFF;
         // DI5 owner present: surveillance keeps running there, so stay quiet (logged on the edge).
         if (diLink5CarAwake) return ScreenDeterrentSession.OFF;
         if (diLink5OwnerAtCar) return ScreenDeterrentSession.OFF;

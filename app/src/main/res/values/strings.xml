@@ -2111,6 +2111,12 @@
         <item quantity="one">%1$d digit entered</item>
         <item quantity="other">%1$d digits entered</item>
     </plurals>
+    <!-- The PIN pad the on-car exit combo opens during a Service Mode visit that hides OverDrive. -->
+    <string name="pin_lock_service_exit_title">End Service Mode</string>
+    <string name="pin_lock_service_exit_subtitle">Enter your PIN to end the visit.</string>
+    <string name="pin_lock_service_exit_ending">Ending Service Mode…</string>
+    <!-- Shown when the on-car exit combo could not end the visit. Nothing shows on success: OverDrive comes back. -->
+    <string name="service_exit_end_failed">Couldn\'t end Service Mode. Try again.</string>
 
     <!-- Place tagging (reverse geocoding) — recording row chip fallback. -->
     <string name="recording_unknown_location">No location</string>

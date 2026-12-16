@@ -9,6 +9,7 @@ import android.telephony.TelephonyManager;
 import android.util.Log;
 
 import com.overdrive.app.audio.AppAudioCaptureController;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.genai.GenAiConfig;
 import com.overdrive.app.priority.PriorityClient;
@@ -106,6 +107,9 @@ public final class VoiceAssistantRuntime {
             return;
         }
         boolean enabled = VoiceAssistantConfig.isEnabled(root);
+        // A hidden Service Mode visit: no wake word, no sound and no intents. The assistant is off for the visit and
+        // starts again on the first poll after it.
+        if (enabled && ServiceVisit.isHiddenInConfig()) enabled = false;
         enabledSeen = enabled;
         accOnSeen = daemonReachable && accOn;
         // The engine's own stop is debounced; a briefing turn ends on the first poll without ACC.

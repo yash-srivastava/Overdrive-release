@@ -1273,6 +1273,11 @@
         <item quantity="two">הוזנו %1$d ספרות</item>
         <item quantity="other">הוזנו %1$d ספרות</item>
     </plurals>
+    <!-- The on-car exit from a Service Mode visit that hides OverDrive. -->
+    <string name="pin_lock_service_exit_title">סיום מצב שירות</string>
+    <string name="pin_lock_service_exit_subtitle">הזן את קוד ה-PIN כדי לסיים את הביקור.</string>
+    <string name="pin_lock_service_exit_ending">מסיים את מצב השירות…</string>
+    <string name="service_exit_end_failed">לא ניתן היה לסיים את מצב השירות. נסה שוב.</string>
     <string name="recording_unknown_location">ללא מיקום</string>
     <string name="diagnostics_camera_value_camera_n">מצלמה %1$d</string>
     <string name="diagnostics_camera_value_camera_n_manual">מצלמה %1$d (ידני)</string>

@@ -93,6 +93,15 @@ public final class MessageOverlayService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) { stopSelf(); return START_NOT_STICKY; }
+        // A hidden Service Mode visit shows no message. The daemon refuses first; this catches a start it sent just
+        // before the visit began, which would otherwise land after the visit's dismissal (a hold-until-OK dialog
+        // would then stay up through the visit). Stopping also takes down any message still showing.
+        if (com.overdrive.app.config.ServiceVisit.isHiddenInConfig()) {
+            logger.info("Message not shown: OverDrive is hidden by Service Mode");
+            sendAcknowledgement(intent, false, SERVICE_VISIT_REASON);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         String kind = orDefault(intent.getStringExtra("kind"), "toast");
         boolean dialog = "dialog".equalsIgnoreCase(kind);
         // A running-app can't render an overlay without the permission; a shell `am`
@@ -145,6 +154,8 @@ public final class MessageOverlayService extends Service {
             "Display-over-other-apps permission is not granted in the car";
     private static final String FALLBACK_PREFIX =
             "Shown through the Android toast queue: ";
+    /** English detail for the daemon's log, like the reasons above. */
+    private static final String SERVICE_VISIT_REASON = "OverDrive is hidden by Service Mode";
 
     private static boolean hasMessage(Intent intent) {
         return !orDefault(intent.getStringExtra("message"), "").isEmpty();

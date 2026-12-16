@@ -14,7 +14,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * App-UID recovery fallback when the shell-UID camera daemon is down.
  *
  * The app cannot toggle other packages itself; it requests the *same* PM
- * restore operations through its already-supported authenticated ADB bridge.
+ * restore operations through its already-supported authenticated ADB bridge,
+ * and for a hidden visit the app-info icons setting too. OverDrive's own
+ * entry it turns back on itself (ServiceVisitEntry): the shell may not.
  * This does not modify the daemon-owned serviceMode configuration, which the
  * daemon will clear when it next reconciles. A failed ADB connection is safe:
  * package states are retained for the next daemon/boot attempt.
@@ -39,16 +41,10 @@ object ServiceModeAppRecovery {
                     inFlight.set(false)
                     return@execute
                 }
-                val original = state.optJSONArray("originalStates")
-                val commands = ArrayList<String>()
-                if (original != null) for (index in 0 until original.length()) {
-                    val entry = original.optJSONObject(index) ?: continue
-                    val name = entry.optString("package", "")
-                    val previous = entry.optInt("state", -1)
-                    if (!PACKAGE_NAME.matches(name) || name == "com.overdrive.app"
-                        || (previous != 0 && previous != 1)) continue
-                    val operation = if (previous == 0) "default-state" else "enable"
-                    commands.add("pm $operation ${ServiceModeManager.userFlag(ServiceModeManager.targetUser(state))} '$name'")
+                val commands = restoreCommands(state) { wanted ->
+                    val shown = ServiceVisitEntry.show(appContext, wanted)
+                    if (shown.ok) Log.i(TAG, "OverDrive's launcher entry is back (app side)")
+                    else Log.w(TAG, "OverDrive's launcher entry not restored yet: ${shown.error}")
                 }
                 if (commands.isEmpty()) {
                     inFlight.set(false)
@@ -74,6 +70,35 @@ object ServiceModeAppRecovery {
                 inFlight.set(false)
             }
         }
+    }
+
+    /**
+     * What a due visit needs from the app, in End's order: a hidden visit's own entry through [showEntry] (as its
+     * snapshot recorded it), then the shell commands for the rest. Those are the app-info icons setting when the
+     * visit recorded it (deleted again when it was unset), then each captured app.
+     */
+    internal fun restoreCommands(state: JSONObject, showEntry: (Int) -> Unit): List<String> {
+        val commands = ArrayList<String>()
+        if (state.optBoolean("hidden", false)) {
+            showEntry(ServiceModeManager.snapshotEntryState(state))
+            if (ServiceModeManager.hasIconSnapshot(state)) {
+                val setting = ServiceModeManager.SHOW_HIDDEN_ICON_APPS
+                val previous = ServiceModeManager.iconSnapshot(state)
+                commands.add(if (previous == null) "settings delete global $setting"
+                    else "settings put global $setting ${ServiceModeManager.shellQuote(previous)}")
+            }
+        }
+        val original = state.optJSONArray("originalStates")
+        if (original != null) for (index in 0 until original.length()) {
+            val entry = original.optJSONObject(index) ?: continue
+            val name = entry.optString("package", "")
+            val previous = entry.optInt("state", -1)
+            if (!PACKAGE_NAME.matches(name) || name == "com.overdrive.app"
+                || (previous != 0 && previous != 1)) continue
+            val operation = if (previous == 0) "default-state" else "enable"
+            commands.add("pm $operation ${ServiceModeManager.userFlag(ServiceModeManager.targetUser(state))} '$name'")
+        }
+        return commands
     }
 
     private fun isDue(context: Context, state: JSONObject): Boolean {

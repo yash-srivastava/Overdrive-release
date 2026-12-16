@@ -8302,6 +8302,58 @@ public class AccSentryDaemon {
         }
     }
 
+    // A hidden Service Mode visit wants the bot running while the car is on: the owner's /service and the visit's
+    // alerts ride it. Asked for through telegramReconciler, so the start path's own checks apply.
+    private static final ServiceVisitTelegramKeeper serviceVisitTelegram =
+            new ServiceVisitTelegramKeeper(new ServiceVisitTelegramKeeper.Host() {
+                @Override public ServiceVisitTelegramKeeper.Transition latest() {
+                    // One read: the car's state and its generation from the same transition.
+                    SentryTransitionState latest = latestSentryTransition;
+                    return new ServiceVisitTelegramKeeper.Transition(!latest.sentryMode, latest.generation);
+                }
+
+                @Override public org.json.JSONObject savedVisit() throws Exception {
+                    // As saved, ending included: the visit holds the bot until Service Mode clears its section.
+                    return com.overdrive.app.config.UnifiedConfigManager.readDurableConfigStrict()
+                            .optJSONObject("serviceMode");
+                }
+
+                @Override public Boolean telegramEnabled() {
+                    return isTelegramAutoStartEnabled();
+                }
+
+                @Override public Boolean parkedOnly() {
+                    // The config as cached, at every status check: no reload, no lock.
+                    try {
+                        return com.overdrive.app.telegram.config.UnifiedTelegramConfig.isAutoStartAccOff()
+                                && !com.overdrive.app.telegram.config.UnifiedTelegramConfig.isDaemonEnabled();
+                    } catch (Throwable unreadable) {
+                        return null;
+                    }
+                }
+
+                @Override public boolean visitSaved() {
+                    try {
+                        org.json.JSONObject config = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
+                        return ServiceVisitTelegramKeeper.holdsBot(config.optJSONObject("serviceMode"));
+                    } catch (Throwable unreadable) {
+                        return false;
+                    }
+                }
+
+                @Override public void request(long generation, boolean running, boolean force) {
+                    if (force) {
+                        telegramReconciler.requestReapply(generation, running);
+                    } else {
+                        telegramReconciler.request(generation, running);
+                    }
+                }
+
+                @Override public void log(String message) {
+                    AccSentryDaemon.log(message);
+                }
+            });
+
     private static final class TelegramProcessState {
         final boolean daemonRunning;
         final boolean watchdogRunning;
@@ -8764,6 +8816,11 @@ public class AccSentryDaemon {
         }
         if (!parkedOnlyMode) {
             log("Telegram not in parked-only mode, not stopping");
+            return true;
+        }
+        // A hidden Service Mode visit keeps the bot through ACC on, and starts it when it is down; the status
+        // check stops it again once the visit is over.
+        if (serviceVisitTelegram.keepInsteadOfStop(transitionGeneration)) {
             return true;
         }
         if (shouldAbortTelegramReconciliation(
@@ -10610,6 +10667,7 @@ public class AccSentryDaemon {
             public void run() {
                 try {
                     pumpFallbackReconcilerRetries();
+                    serviceVisitTelegram.tick();
                     long uptimeSeconds = (System.currentTimeMillis() - startTime) / 1000;
                     long uptimeMinutes = uptimeSeconds / 60;
                     

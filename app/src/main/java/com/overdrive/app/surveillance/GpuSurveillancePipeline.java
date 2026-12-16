@@ -249,6 +249,10 @@ public class GpuSurveillancePipeline {
     // deadline is armed.
     private final java.util.concurrent.atomic.AtomicBoolean camViewAutoHideFired =
         new java.util.concurrent.atomic.AtomicBoolean(false);
+    // Set while a camera view is being ended for a hidden Service Mode visit, so the
+    // 250ms tick starts only one hide at a time.
+    private final java.util.concurrent.atomic.AtomicBoolean camViewServiceVisitHide =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
     // Which program the lane is CURRENTLY configured for (0=none,1=bs,2=camview), so
     // the arbiter reconfigures (viewMode/calibration/geometry/target) only on a real
     // transition, not every 250ms tick. -1 forces a reconfig on next arbitration.
@@ -8228,6 +8232,20 @@ public class GpuSurveillancePipeline {
             } catch (Throwable t) {
                 sustained = false;
             }
+            // A hidden Service Mode visit paints no card here, for either program: a projection
+            // that became ready after the visit started would otherwise show one until the next
+            // tick. As with a blocked gate below, a transient projection is closed so the gauges
+            // come back; a sustained holder owns its own projection.
+            if (com.overdrive.app.config.ServiceVisit.isHidden()) {
+                logger.info("onClusterProjectionReady: hidden by Service Mode, no card");
+                if (!sustained) {
+                    try {
+                        com.overdrive.app.surveillance.ClusterProjectionController
+                            .getInstance().forceClose("service-visit-hidden");
+                    } catch (Throwable ignored) {}
+                }
+                return;
+            }
             // CONDITIONAL GATE on the cold-open re-show. The clause above deliberately
             // shows the card even when bsLayerVisible is already false (the signal
             // cleared during the 1-3.5s fission materialise), which would otherwise
@@ -8563,8 +8581,49 @@ public class GpuSurveillancePipeline {
         }
     }
 
+    /**
+     * A hidden Service Mode visit: take the blind-spot card or camera view off the screen,
+     * and end a camera view so it doesn't come back after the visit. The blind-spot lane
+     * stays armed. Once nothing is shown, the ticks after that do nothing.
+     */
+    private void hideLaneForServiceVisit() {
+        if (camViewActive && camViewServiceVisitHide.compareAndSet(false, true)) {
+            // Not on this thread: ending a camera view can stop the turn loop this tick
+            // runs on (see camViewTick's auto-hide).
+            Thread t = new Thread(() -> {
+                try {
+                    hideCamView();
+                } catch (Throwable error) {
+                    logger.debug("camera view not ended for Service Mode: " + error.getMessage());
+                } finally {
+                    camViewServiceVisitHide.set(false);
+                }
+            }, "CamViewServiceVisit");
+            t.setDaemon(true);
+            t.start();
+        }
+        com.overdrive.app.surveillance.BsNativeLayer layer = bsLayer;
+        if (bsLayerVisible || (layer != null && layer.isShown())) {
+            boolean cluster = isClusterTarget();
+            setBlindSpotVisible(false);
+            if (cluster) {
+                // Gauges back after the linger, as when a turn signal ends.
+                try {
+                    com.overdrive.app.surveillance.ClusterProjectionController.getInstance()
+                        .requestCloseLingered();
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
     private void bsTurnTick() {
         try {
+            // A hidden Service Mode visit shows no blind-spot card and no camera view: this
+            // tick is the one place both are drawn. The first tick after the visit runs as usual.
+            if (com.overdrive.app.config.ServiceVisit.isHidden()) {
+                hideLaneForServiceVisit();
+                return;
+            }
             // ── Arbiter (Option A, blind-spot priority) ──────────────────────────
             // The single shared lane serves whichever program is active. Blind-spot
             // wins whenever it is enabled: its turn-signal / debug-preview logic runs

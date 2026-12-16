@@ -10,6 +10,8 @@ import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand;
+import com.overdrive.app.config.ServiceModeFeatureGate;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.genai.GenAiRoutineLearner;
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection;
@@ -237,8 +239,42 @@ public class VehicleControlApiHandler {
         context.start();
     }
 
+    /** POST routes that stay open to every caller during a hidden Service Mode visit: the app's own feeds and stops. */
+    private static final java.util.Set<String> OPEN_DURING_SERVICE_VISIT = new java.util.HashSet<>(
+            java.util.Arrays.asList(
+                    "/api/vehicle/drive-mode-window/resumed",
+                    "/api/vehicle/di5-diag",
+                    "/api/vehicle/stop-audio",
+                    "/api/vehicle/cluster-stop",
+                    "/api/vehicle/cluster-mirror-publish"));
+
+    /**
+     * Whether a hidden Service Mode visit refuses this request. OverDrive does nothing to the car or the head unit by
+     * itself during one, so a POST that acts must come from the owner's phone (any caller off the car screen). It is
+     * refused from an automation or a timer (in-process, no caller), and from a mapped key, the voice assistant, the
+     * Glass widgets, the launcher or the car screen (OverDrive's own apps over loopback). Reads, the app's own feeds
+     * and the stops stay open. Outside a hidden visit nothing is refused.
+     */
+    static boolean refusedDuringServiceVisit(String method, String cleanPath, HttpServer.CallerFacts caller) {
+        if (!ServiceVisit.isHidden() || !"POST".equals(method)) return false;
+        if (!cleanPath.startsWith("/api/vehicle/") && !"/api/system/ivi-reboot".equals(cleanPath)) return false;
+        if (OPEN_DURING_SERVICE_VISIT.contains(cleanPath)) return false;
+        return caller == null || StepUpGate.fromCarScreen(caller);
+    }
+
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
         String cleanPath = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
+
+        // A hidden Service Mode visit: nothing OverDrive asks of the car by itself goes through; the owner's phone
+        // commands still do.
+        if (refusedDuringServiceVisit(method, cleanPath, HttpServer.callerFacts())) {
+            logger.info("Refused during a hidden Service Mode visit: " + method + " " + cleanPath);
+            JSONObject refused = new JSONObject();
+            refused.put("success", false);
+            refused.put("error", Messages.get("service_mode.paused_hidden"));
+            HttpResponse.sendJson(out, 423, refused.toString());
+            return true;
+        }
 
         if (cleanPath.equals("/api/system/ivi-reboot")
                 && method.equals("POST")) {
@@ -3164,6 +3200,15 @@ public class VehicleControlApiHandler {
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
+            // Service Mode's Seat Positions pause covers the car's own seat memory too: a recall moves the seat and a
+            // save rewrites its slot. The router refuses them on every other route.
+            if (("position".equals(action) || "save".equals(action))
+                    && ServiceModeFeatureGate.isPaused("seat_positions")) {
+                response.put("success", false);
+                response.put("error", Messages.get("errors.seatpos_paused_by_service_mode"));
+                HttpResponse.sendJson(out, 423, response.toString());
+                return;
+            }
             Integer positionValue = jsonInteger(req, "position");
             if (positionValue == null || positionValue.intValue() < 1 || positionValue.intValue() > 2) {
                 response.put("success", false);
@@ -3746,6 +3791,8 @@ public class VehicleControlApiHandler {
             // Remote speech in the cabin makes voice refuse gated intents for a while.
             boolean ok = com.overdrive.app.byd.AudioPlaybackController.speak(text, channel, queue);
             response.put("success", ok);
+            String refused = ok ? null : com.overdrive.app.byd.AudioPlaybackController.refusal();
+            if (refused != null) response.put("error", refused);
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("speak failed: " + e.getMessage());
@@ -4232,7 +4279,10 @@ public class VehicleControlApiHandler {
             response.put("success", ok);
             response.put("path", resolved);
             response.put("channel", channel);
-            if (!ok) response.put("error", Messages.get("errors.vehicle_play_audio_failed"));
+            if (!ok) {
+                String refused = com.overdrive.app.byd.AudioPlaybackController.refusal();
+                response.put("error", refused != null ? refused : Messages.get("errors.vehicle_play_audio_failed"));
+            }
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("play-audio failed: " + e.getMessage());

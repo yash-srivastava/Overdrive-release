@@ -1,5 +1,6 @@
 package com.overdrive.app.byd;
 
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.Messages;
 
@@ -48,6 +49,13 @@ public final class MessageOverlayController {
      */
     private static final int ACK_TIMEOUT_MS = 5000;
 
+    static {
+        // A hidden Service Mode visit shows no message (each entry point refuses), and one already on screen goes.
+        ServiceVisit.addListener(hidden -> {
+            if (hidden) dismiss();
+        });
+    }
+
     private MessageOverlayController() {}
 
     public static final class DisplayResult {
@@ -92,6 +100,10 @@ public final class MessageOverlayController {
             logger.warn("showToast: empty message");
             return false;
         }
+        if (ServiceVisit.isHidden()) {
+            logger.info("showToast: not shown, OverDrive is hidden by Service Mode");
+            return false;
+        }
         exec(toastCommand(message, duration, position, severity, ""));
         logger.info("showToast: dispatched to MessageOverlayService");
         return true;
@@ -116,6 +128,10 @@ public final class MessageOverlayController {
         if ((title == null || title.trim().isEmpty())
                 && (message == null || message.trim().isEmpty())) {
             logger.warn("showDialog: empty title+message");
+            return false;
+        }
+        if (ServiceVisit.isHidden()) {
+            logger.info("showDialog: not shown, OverDrive is hidden by Service Mode");
             return false;
         }
         exec(dialogCommand(title, message, button, severity, timeoutSec, ""));
@@ -150,6 +166,10 @@ public final class MessageOverlayController {
     }
 
     private static DisplayResult dispatchAcknowledged(CommandFactory factory) {
+        // Refused at once during a hidden Service Mode visit, so the caller doesn't wait out the acknowledgement.
+        if (ServiceVisit.isHidden()) {
+            return DisplayResult.failed(Messages.get("service_mode.paused_hidden"));
+        }
         try (ServerSocket server = new ServerSocket()) {
             server.setReuseAddress(true);
             server.bind(new InetSocketAddress(
