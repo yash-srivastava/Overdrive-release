@@ -247,6 +247,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     /** Core says this map's pane is hidden (pane map only, [MapPaneVisibility]): guidance goes on, drawing doesn't. */
     private val paneShown = MapPaneVisibility.State()
     private var paneReceiver: android.content.BroadcastReceiver? = null
+    /** BYD's camera view over the head unit hides the pane too (core's priority word); pane map only. */
+    private val cameraWord = com.overdrive.app.priority.PriorityClient.Listener { _, reverse ->
+        mainHandler.post { paneBehindCamera(reverse) }
+    }
+    private var cameraFollowed = false
     /** Map frames rendered while the pane was hidden (about 0), for the log. */
     private val paneHiddenFrames = java.util.concurrent.atomic.AtomicInteger()
     /** Nothing to draw for: behind another app (or the screen off), or in a hidden pane. */
@@ -733,6 +738,18 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             paneReceiver = r
         } catch (t: Throwable) {
             Log.w("RoadSenseMap", "pane visibility not followed: ${t.javaClass.simpleName}")
+        }
+        // BYD's camera view: as this process knows it now (a map started behind the view hides at once, whatever
+        // became of the pane's word, which can come before this receiver), then each change.
+        com.overdrive.app.priority.PriorityClient.register(applicationContext, mainHandler)
+        com.overdrive.app.priority.PriorityClient.addListener(cameraWord)
+        cameraFollowed = true
+        paneBehindCamera(com.overdrive.app.priority.PriorityClient.reverse())
+    }
+
+    private fun paneBehindCamera(up: Boolean) {
+        if (paneShown.camera(up, android.os.SystemClock.uptimeMillis())) {
+            onPaneShownChanged(if (up) "BYD's camera view" else "BYD's camera view closed")
         }
     }
 
@@ -7488,6 +7505,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         com.overdrive.app.overlay.HomeFront.removeLookListener(homeLookListener)
         paneReceiver?.let { try { unregisterReceiver(it) } catch (_: Throwable) {} }
         paneReceiver = null
+        if (cameraFollowed) com.overdrive.app.priority.PriorityClient.removeListener(cameraWord)
+        cameraFollowed = false
         // Dismiss any open place-action sheet so its Activity-parented window doesn't
         // leak if the Activity is finished out from under a showing sheet (e.g. the
         // cluster-finish poll's finishAndRemoveTask). Null the listener first so the
