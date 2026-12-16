@@ -619,12 +619,12 @@
 
     <!-- v5 redesign: SOTA empty state with CTA + tile type badges -->
     <string name="recording_lib_empty_title">No recordings match</string>
-    <string name="recording_lib_empty_body">Try adjusting your date range or chip filters.</string>
+    <string name="recording_lib_empty_body">Try adjusting your date range or filters.</string>
     <string name="recording_lib_empty_clear_filters">Clear filters</string>
     <!-- Shown on the empty-state body when there are zero clips on disk
          (no filter is active). Sets a friendlier tone than "No recordings match". -->
     <string name="recording_lib_empty_disk_title">Nothing recorded yet</string>
-    <string name="recording_lib_empty_disk_body">Captures will appear here as soon as the dashcam or Sentry saves a clip.</string>
+    <string name="recording_lib_empty_disk_body">Recordings will appear here as soon as the dashcam or Sentry saves a clip.</string>
     <!-- Shown while the daemon is warming the H2 recording index on cold
          start. Includes a progress counter when the daemon reports done/total,
          otherwise a static body. The library re-polls every 1.5s and
@@ -785,8 +785,8 @@
     <string name="toast_checking_for_updates">Checking for updates…</string>
     <string name="toast_app_up_to_date">App is up to date (%1$s)</string>
     <string name="toast_update_check_failed">Update check failed: %1$s</string>
-    <string name="update_check_error_github_http">GitHub API error: HTTP %1$d</string>
-    <string name="update_check_error_no_apk">No APK found in release</string>
+    <string name="update_check_error_github_http">GitHub returned an error (HTTP %1$d)</string>
+    <string name="update_check_error_no_apk">No app file to install was found in this release</string>
     <string name="update_check_error_unreachable">Couldn\'t reach GitHub. Check the internet connection and try again.</string>
 
     <!-- Update dialog + version picker -->
@@ -1840,7 +1840,7 @@
     <string name="settings_quick_language_label">Language</string>
 
     <!-- Section row subtitles (portrait) -->
-    <string name="settings_section_recording_subtitle">Pre/post buffers, codec, storage limits.</string>
+    <string name="settings_section_recording_subtitle">Time recorded before and after an event, video format, storage limits.</string>
     <string name="settings_section_surveillance_subtitle">Arm mode, safe locations, deterrent.</string>
     <string name="settings_section_storage_subtitle">Where recordings go, space limits, BYD dashcam cleanup.</string>
     <string name="settings_section_daemons_subtitle">Cloudflared, Zrok, Telegram, MQTT runners.</string>
@@ -2062,8 +2062,8 @@
     <string name="settings_security_autolock_5min">After 5 minutes</string>
     <string name="settings_security_autolock_15min">After 15 minutes</string>
     <string name="settings_security_autolock_never">Never auto-lock by time</string>
-    <string name="settings_security_recovery_title">ADB recovery</string>
-    <string name="settings_security_recovery_body">Forgotten PIN can be cleared from a host machine over USB debugging without a factory reset. Run this command, then reopen the app.</string>
+    <string name="settings_security_recovery_title">Recover from a computer</string>
+    <string name="settings_security_recovery_body">A forgotten PIN can be cleared from a computer over USB debugging, without a factory reset. Run this command, then reopen the app.</string>
     <!-- Verbatim ADB command. translatable=false so the i18n pipeline
          doesn't localize the literal path/command — translators following
          Crowdin would otherwise risk breaking the only recovery path. -->
@@ -2557,11 +2557,11 @@
     <string name="network_warn_cancel">Cancel</string>
     <!-- Hotspot state line when it is off after a failure, and failure toasts. -->
     <string name="network_hotspot_err_data_limit">data limit reached</string>
-    <string name="network_hotspot_err_keepalive">could not suppress the WiFi keep-alive</string>
+    <string name="network_hotspot_err_keepalive">couldn\'t stop OverDrive from turning WiFi back on</string>
     <string name="network_hotspot_err_start_failed">start failed</string>
     <string name="network_hotspot_err_ap_failed">access point failed</string>
     <string name="network_hotspot_toast_data_limit">data limit reached — raise or reset the limit first</string>
-    <string name="network_hotspot_toast_prepare_failed">could not prepare the radio — try again</string>
+    <string name="network_hotspot_toast_prepare_failed">couldn\'t get WiFi ready — try again</string>
     <string name="network_hotspot_toast_start_failed">could not start the hotspot</string>
     <string name="network_hotspot_toast_stop_failed">stop reported a failure</string>
     <string name="network_hotspot_limit_title">Hotspot data limit reached</string>
