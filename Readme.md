@@ -548,6 +548,35 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v71.1: Video in Panes, Save Clips as One Video & a Lighter App
+
+#### 🏠 OverDrive Launcher
+
+- **Video in panes** — Streaming apps that protect their video now play inside a pane on Android 10 and 11. Where they still can't, the pane offers Watch full screen.
+- **Faster start** — A cold start shows the home at once, and the launcher is compiled ahead of time after updates and once per boot, only while parked.
+- **Lighter** — The drive scene rests when nothing changes, ambient animations pause while driving, and the map draws at 20 fps on lower-end head units (15 in small panes).
+- **Upright screens** — A portrait app fills its whole pane, and a pane with nothing below it grows down to the bar.
+- **Fixes** — The bar over BYD's camera view matches BYD's bar height, bar apps start in the driver's user on multi-user head units, the Bluetooth chip opens BYD's own Bluetooth screen, and screens you open from a pane come back to it.
+- **Languages** — Updated Russian and Italian.
+
+#### 🚗 OverDrive Core
+
+- **Save as one video** — In Events, join a time range or picked clips into one 2×2 grid video, with or without sound and without re-encoding. It runs on the car while parked and lands at the top of Replays.
+- **SafeKeep** — Backup progress on the web dashboard, Add to SafeKeep queue for selected clips in Events, edit a storage server without losing its queue, clearer SMB errors, and uploads keep going while a normal event records.
+- **DiLink 5 voice** — Replies play on the assistant's channel, and with Pause media off the music turns down while it's active. "Louder", "quieter" and "set the volume" work, and play, stop and song search now see when music is playing.
+- **Automations** — On DiLink 5, saving the media volume to a variable reads the real level, and variables set by an action group you run by hand are kept.
+- **Recordings** — A restarted recording no longer starts with old video or a stale clock in the telemetry band.
+- **China cloud** — Shared cars on China accounts pass the PIN step, and remote control works.
+- **Privacy** — Support exports and logs no longer include your network locations or GPS coordinates.
+- **Less CPU** — Quieter logs, fewer vehicle reads while standing, service status checked only while the app is on screen, clips indexed in-process, faster grid copies, and the camera asks the hardware only for the frame rate it needs.
+- **Performance page** — Shows the RAM temperature where the car has a sensor.
+- **Clearer English** — "Background services" instead of daemons, battery health and level instead of SOH and SoC, and plainer automation, tyre, camera and cluster texts.
+- **Languages** — Updated Russian and Italian.
+
+#### 🙏 Thanks
+
+Thanks to [batista16](https://github.com/batista16) for Save as one video, [Obegg](https://github.com/Obegg) for the SafeKeep additions, the privacy fix and the RAM temperature, [K02ncha1K0](https://github.com/K02ncha1K0) for the DiLink 5 voice and automation fixes, [JSanchezFDZ](https://github.com/JSanchezFDZ) for the recording, telemetry and launcher fixes, [Kiroha](https://github.com/Kiroha) for the clearer English, [rad182](https://github.com/rad182) for the rear AC groundwork, [codeineget](https://github.com/codeineget) for Russian and [stecekk](https://github.com/stecekk) for Italian.
+
 ### v71.0: Launcher Pro Is Live, Phone Projection in Panes, SMB Backups & 40+ Improvements
 
 #### 🏠 OverDrive Launcher
