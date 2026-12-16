@@ -81,6 +81,9 @@ interface ServiceModePlatform {
     /** The platform boot counter, -1 when unreadable. */
     long bootCount();
 
+    /** The head unit's Android API level. */
+    int sdkInt();
+
     /** Throws a LocalizedFailure until the daemon's package context is ready. */
     void requireContext(int user);
 
@@ -245,6 +248,11 @@ interface ServiceModePlatform {
             } catch (Throwable ignored) {
                 return -1L;
             }
+        }
+
+        @Override
+        public int sdkInt() {
+            return android.os.Build.VERSION.SDK_INT;
         }
 
         @Override

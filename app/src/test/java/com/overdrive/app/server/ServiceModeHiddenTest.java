@@ -596,6 +596,50 @@ public class ServiceModeHiddenTest {
     // ---- The app-info icons setting ----
 
     @Test
+    public void globalSkippedBelowAndroid10() throws Exception {
+        // Android 9 adds no "App info" icons (LauncherApps does so from Android 10): there is nothing to suppress,
+        // so the setting is never read, written, restored or put in the rescue script.
+        fake.sdk = 28;
+        fake.global = "1";
+        fake.addApp(APP, 0);
+        JSONObject result = startHidden(new JSONArray().put(APP), null);
+        assertTrue(result.toString(), result.optBoolean("success"));
+        JSONObject snapshot = saved().getJSONObject("snapshot");
+        assertFalse(snapshot.getBoolean("globalApplies"));
+        assertFalse(snapshot.has("showHiddenIconApps"));
+        assertTrue(ServiceModeManager.getStatus().getBoolean("entryHidden"));
+        String guard = guardCommand();
+        assertFalse(guard, guard.contains("settings "));
+
+        ServiceModeManager.tickForTest();
+        assertTrue(ServiceModeManager.endServiceMode().optBoolean("success"));
+        assertFalse(saved().getBoolean("enabled"));
+        assertEquals(0, fake.entry);
+        for (String call : fake.calls) {
+            assertFalse(call, call.contains("Global"));
+        }
+        assertEquals("1", fake.global);
+    }
+
+    @Test
+    public void globalUsedFromAndroid10() throws Exception {
+        fake.sdk = 29;
+        fake.global = null;
+        JSONObject result = startHidden(new JSONArray(), null);
+        assertTrue(result.toString(), result.optBoolean("success"));
+        JSONObject snapshot = saved().getJSONObject("snapshot");
+        assertTrue(snapshot.getBoolean("globalApplies"));
+        assertTrue(snapshot.has("showHiddenIconApps") && snapshot.isNull("showHiddenIconApps"));
+        assertTrue(fake.calls.contains("putGlobal:" + GLOBAL + "=0"));
+        assertTrue(guardCommand().contains("settings delete global " + GLOBAL));
+
+        assertTrue(ServiceModeManager.endServiceMode().optBoolean("success"));
+        assertTrue(fake.calls.contains("deleteGlobal:" + GLOBAL));
+        assertEquals(null, fake.global);
+        assertFalse(saved().getBoolean("enabled"));
+    }
+
+    @Test
     public void globalReadUsesDaemonSafePath() throws Exception {
         // A UID-2000 daemon's own resolver can't reach SettingsProvider: the head unit reads through its external
         // access as the shell (BarSystem.globalGet), which answers null only for an unset value and throws when the
@@ -1131,6 +1175,8 @@ public class ServiceModeHiddenTest {
         int readFailures;
         /** When set, the global setting goes through it (a Device with test primitives). */
         ServiceModePlatform globals;
+        /** The head unit's Android API level. */
+        int sdk = 30;
         boolean gatedAtHide;
         boolean gatesOffAtShow;
         Boolean automationsPaused;
@@ -1240,6 +1286,7 @@ public class ServiceModeHiddenTest {
         @Override public long now() { return now; }
         @Override public long elapsedRealtime() { return elapsed; }
         @Override public long bootCount() { return bootCount; }
+        @Override public int sdkInt() { return sdk; }
         @Override public void requireContext(int user) { }
 
         @Override

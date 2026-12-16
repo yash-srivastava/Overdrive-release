@@ -37,8 +37,8 @@ import java.util.concurrent.TimeUnit;
  * Mode, and its launcher entry only by a hidden visit.</p>
  *
  * <p>A hidden visit ("Hide OverDrive") pauses every feature, asks the app to
- * turn its own launcher entry off (the shell may not change one component) and
- * sets the global app-info icons setting to 0. It records both before the first
+ * turn its own launcher entry off (the shell may not change one component) and,
+ * from Android 10, sets the global app-info icons setting to 0. It records both before the first
  * change, re-asserts them on every tick, and restores each exactly at the end,
  * retrying until each is verified.</p>
  *
@@ -55,6 +55,9 @@ public final class ServiceModeManager {
     /** Launchers show an "App info" icon for an app without a launcher entry unless this global is 0. */
     static final String SHOW_HIDDEN_ICON_APPS = "show_hidden_icon_apps_enabled";
     private static final String SNAPSHOT_ICONS = "showHiddenIconApps";
+    private static final String SNAPSHOT_GLOBAL_APPLIES = "globalApplies";
+    /** Those "App info" icons, and the setting, exist from Android 10 (LauncherApps, Q). */
+    private static final int SDK_APP_INFO_ICONS = 29;
     /** Every feature a visit can pause, in the page's order. A hidden visit pauses them all. */
     private static final String[] FEATURES = {
             "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions"};
@@ -960,22 +963,28 @@ public final class ServiceModeManager {
     }
 
     /**
-     * Records OverDrive's entry state and the app-info icons setting before a hidden visit changes either; "" or
-     * why they could not be read. An entry already off can only be left over from a visit whose state was lost, so
-     * End turns it on.
+     * Records OverDrive's entry state and, from Android 10, the app-info icons setting before a hidden visit
+     * changes either; "" or why they could not be read. An entry already off can only be left over from a visit
+     * whose state was lost, so End turns it on.
      */
     private static String snapshotLocked(JSONObject state, int user) throws JSONException {
         int entry = platform.entryState(user);
-        String icons;
-        try {
-            icons = platform.getGlobal(SHOW_HIDDEN_ICON_APPS);
-        } catch (Throwable unreadable) {
-            String why = unreadable.getMessage();
-            return why == null || why.isEmpty() ? unreadable.getClass().getSimpleName() : why;
+        // Android 9 adds no "App info" icon, so there is nothing to suppress: the setting is never read, changed,
+        // restored or put in the rescue script.
+        boolean globalApplies = platform.sdkInt() >= SDK_APP_INFO_ICONS;
+        String icons = null;
+        if (globalApplies) {
+            try {
+                icons = platform.getGlobal(SHOW_HIDDEN_ICON_APPS);
+            } catch (Throwable unreadable) {
+                String why = unreadable.getMessage();
+                return why == null || why.isEmpty() ? unreadable.getClass().getSimpleName() : why;
+            }
         }
         JSONObject snapshot = new JSONObject();
         snapshot.put("entryState", isEnabledState(entry) ? entry : PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
-        snapshot.put(SNAPSHOT_ICONS, icons == null ? JSONObject.NULL : icons);
+        snapshot.put(SNAPSHOT_GLOBAL_APPLIES, globalApplies);
+        if (globalApplies) snapshot.put(SNAPSHOT_ICONS, icons == null ? JSONObject.NULL : icons);
         state.put("snapshot", snapshot);
         return "";
     }
@@ -985,6 +994,9 @@ public final class ServiceModeManager {
         JSONObject shown = new JSONObject();
         if (snapshot == null) return shown;
         if (snapshot.has("entryState")) shown.put("entryState", snapshot.optInt("entryState"));
+        if (snapshot.has(SNAPSHOT_GLOBAL_APPLIES)) {
+            shown.put(SNAPSHOT_GLOBAL_APPLIES, snapshot.optBoolean(SNAPSHOT_GLOBAL_APPLIES));
+        }
         if (snapshot.has(SNAPSHOT_ICONS)) shown.put(SNAPSHOT_ICONS, snapshot.opt(SNAPSHOT_ICONS));
         return shown;
     }
@@ -1036,9 +1048,10 @@ public final class ServiceModeManager {
         return isEnabledState(recorded) ? recorded : PackageManager.COMPONENT_ENABLED_STATE_DEFAULT;
     }
 
+    /** Whether the visit recorded the app-info icons setting: only then is it changed, restored or rescued. */
     private static boolean hasIconSnapshot(JSONObject state) {
         JSONObject snapshot = state.optJSONObject("snapshot");
-        return snapshot != null && snapshot.has(SNAPSHOT_ICONS);
+        return snapshot != null && snapshot.optBoolean(SNAPSHOT_GLOBAL_APPLIES, true) && snapshot.has(SNAPSHOT_ICONS);
     }
 
     /** The app-info icons setting before the visit; null when it was unset. */
