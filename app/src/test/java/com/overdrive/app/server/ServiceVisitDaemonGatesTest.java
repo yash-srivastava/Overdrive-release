@@ -39,6 +39,7 @@ public class ServiceVisitDaemonGatesTest {
     private static final String IMPACT = SRC + "surveillance/impact/ParkedImpactController.java";
     private static final String AUDIO = SRC + "byd/AudioPlaybackController.java";
     private static final String HTTP_SERVER = SRC + "server/HttpServer.java";
+    private static final String CAMERA_DAEMON = SRC + "daemon/CameraDaemon.java";
     private static final String VEHICLE_API = SRC + "server/VehicleControlApiHandler.java";
     private static final String AUDIO_API = SRC + "server/AudioApiHandler.java";
     private static final String ROADSENSE_API = SRC + "server/RoadSenseApiHandler.java";
@@ -235,6 +236,40 @@ public class ServiceVisitDaemonGatesTest {
                 + "String body) throws Exception {"), "AudioPlaybackController.play(f.getAbsolutePath(), channel)");
         assertReportsRefusal(body(read(ROADSENSE_API), "static void handleTestChime(OutputStream out, String body, "
                 + "ChimeDispatcher dispatcher)"), "dispatcher.dispatch(res, channel, vol)");
+    }
+
+    @Test
+    public void gatesInstalledBeforeIpcAndSurveillance() throws Exception {
+        // A daemon restart mid-visit: the persisted gates are in before anything that carries an ACC edge or starts a
+        // surface. The TCP, HTTP and IPC servers bring ACC edges and requests, initSurveillance builds recording and
+        // Sentry, and the cluster session owners and the launcher bundle read the visit as they start.
+        String main = body(read(CAMERA_DAEMON), "public static void main(String[] args) {");
+        int clusterListener = main.indexOf("AccMonitor.markClusterRecoveryOwner();");
+        int config = main.indexOf("UnifiedConfigManager.init();");
+        int sound = main.indexOf("AudioPlaybackController.installServiceVisitStop();");
+        int gates = main.indexOf("ServiceModeManager.start();");
+        assertEquals("the camera daemon applies the persisted visit once, early", 1,
+                count(main, "ServiceModeManager.start();"));
+        assertTrue("after the config is ready and the cluster listens for the visit",
+                clusterListener >= 0 && config > clusterListener && sound > config);
+        assertTrue("the sound stop listens before the gates go in", gates > sound);
+        assertTrue("in its own try, so a failure there can't skip the gates",
+                main.substring(sound, gates).contains("catch (Throwable"));
+        assertTrue("and the gates' own failure can't stop the daemon",
+                main.substring(gates, main.indexOf("new TcpCommandServer(")).contains("catch (Throwable"));
+        for (String later : new String[] {
+                "new TcpCommandServer(", "new HttpServer(", "new SurveillanceIpcServer(", "new AccMonitor()",
+                "new Thread(ipcServer", "CustomLayoutsController.init(", "initSurveillance();", "accMonitor.start(",
+                "LauncherBundle.start();"}) {
+            int at = main.indexOf(later);
+            assertTrue(later + " comes after the persisted gates", at > gates);
+        }
+
+        // HttpServer keeps its own start for the gates before the first request: a no-op once they are in.
+        String http = body(read(HTTP_SERVER), "public void start() {");
+        assertEquals(1, count(http, "ServiceModeManager.start();"));
+        assertTrue(http.indexOf("AudioPlaybackController.installServiceVisitStop();")
+                < http.indexOf("ServiceModeManager.start();"));
     }
 
     @Test
