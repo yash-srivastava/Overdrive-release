@@ -8296,29 +8296,28 @@ public class AccSentryDaemon {
     // alerts ride it. Asked for through telegramReconciler, so the start path's own checks apply.
     private static final ServiceVisitTelegramKeeper serviceVisitTelegram =
             new ServiceVisitTelegramKeeper(new ServiceVisitTelegramKeeper.Host() {
-                @Override public boolean carOn() {
-                    return !latestSentryTransition.sentryMode;
+                @Override public ServiceVisitTelegramKeeper.Transition latest() {
+                    // One read: the car's state and its generation from the same transition.
+                    SentryTransitionState latest = latestSentryTransition;
+                    return new ServiceVisitTelegramKeeper.Transition(!latest.sentryMode, latest.generation);
                 }
 
-                @Override public long generation() {
-                    return latestSentryTransition.generation;
-                }
-
-                @Override public boolean hiddenVisit() {
-                    try {
-                        return com.overdrive.app.config.ServiceVisit.isHiddenInConfig();
-                    } catch (Throwable t) {
-                        log("Service visit check failed: " + t.getMessage());
-                        return false;
-                    }
+                @Override public org.json.JSONObject savedVisit() throws Exception {
+                    // As saved, ending included: the visit holds the bot until Service Mode clears its section.
+                    return com.overdrive.app.config.UnifiedConfigManager.readDurableConfigStrict()
+                            .optJSONObject("serviceMode");
                 }
 
                 @Override public Boolean telegramEnabled() {
                     return isTelegramAutoStartEnabled();
                 }
 
-                @Override public void request(long generation, boolean running) {
-                    telegramReconciler.request(generation, running);
+                @Override public void request(long generation, boolean running, boolean force) {
+                    if (force) {
+                        telegramReconciler.requestReapply(generation, running);
+                    } else {
+                        telegramReconciler.request(generation, running);
+                    }
                 }
 
                 @Override public void log(String message) {
