@@ -161,17 +161,24 @@ public final class DashcamViewExporter {
 
     /**
      * @param camera null for the Dashcam view, else the role ("front", "right", "rear", "left") whose
-     *        2x2 tile fills the whole output at its recorded size; followers are then ignored.
+     *        2x2 tile fills the whole output at its recorded size; followers are then ignored, every leader
+     *        needs its grid, and the clips are joined back to back (gaps between them are left out).
      * @param withAudio false leaves the output without sound
      */
     public static Result run(List<Item> leaders, List<Item> followers, String camera, boolean withAudio,
                              long fromWall, long toWall, float strength, File output, int encodersInUse,
                              int decodersInUse, Abort abort, Listener listener) throws ExportException {
         if (leaders.isEmpty()) throw new ExportException("unavailable", "No grid clips in range");
+        if (camera != null) {
+            for (Item it : leaders) if (it.grid == null) throw new ExportException("no_tiles", "Grid clip without tiles");
+        }
         Session session = new Session(leaders, camera != null ? java.util.Collections.<Item>emptyList() : followers,
                 fromWall, toWall, strength, output, listener);
         session.camera = camera;
         session.withAudio = withAudio;
+        long played = 0;
+        for (Item it : leaders) played += Math.max(0L, it.toWall - it.fromWall);
+        session.playMs = camera != null ? played : toWall - fromWall;
         session.encodersInUse = encodersInUse;
         session.decodersInUse = decodersInUse;
         session.abort = abort != null ? abort : new Abort();
@@ -558,10 +565,11 @@ public final class DashcamViewExporter {
         FloatBuffer quad;
         int aPosition, aTexCoord, uGridTex, uDvrTex, uStGrid, uStDvr, uK, uAspect, uHalfTexel, uStrip, uSplit, uCropY,
                 uDvrReady, uCell0, uCell1, uCell2, uTile;
-        // Single camera: its role, and the grid of clips without a sidecar grid block (size from the track).
         String camera;
         boolean withAudio = true;
-        Grid plainGrid;
+        // Single camera: wall time skipped between leaders (subtracted from every timestamp), and the played total.
+        long gapUs;
+        long playMs;
 
         final VideoIn leader = new VideoIn();
         final VideoIn follower = new VideoIn();
@@ -601,7 +609,12 @@ public final class DashcamViewExporter {
             boolean ok = false;
             try {
                 setUp();
+                long prevTo = -1;
                 for (Item item : leaders) {
+                    if (camera != null) {
+                        if (prevTo >= 0 && item.fromWall > prevTo) gapUs += (item.fromWall - prevTo) * 1000L;
+                        prevTo = item.toWall;
+                    }
                     renderLeader(item);
                 }
                 finishEncoding();
@@ -787,8 +800,6 @@ public final class DashcamViewExporter {
 
         private void setUp() throws Exception {
             Grid g0 = leaders.get(0).grid;
-            int trackW = 0;
-            int trackH = 0;
             // Frame rate and audio format come from the first leader clip.
             int fps = 15;
             MediaExtractor probe = new MediaExtractor();
@@ -798,15 +809,9 @@ public final class DashcamViewExporter {
                     MediaFormat f = probe.getTrackFormat(i);
                     String mime = f.getString(MediaFormat.KEY_MIME);
                     if (mime == null) continue;
-                    if (mime.startsWith("video/")) {
-                        if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                            int r = safeInt(f, MediaFormat.KEY_FRAME_RATE);
-                            if (r >= 1 && r <= 60) fps = r;
-                        }
-                        if (trackW == 0) {
-                            trackW = safeInt(f, MediaFormat.KEY_WIDTH);
-                            trackH = safeInt(f, MediaFormat.KEY_HEIGHT);
-                        }
+                    if (mime.startsWith("video/") && f.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                        int r = safeInt(f, MediaFormat.KEY_FRAME_RATE);
+                        if (r >= 1 && r <= 60) fps = r;
                     } else if (mime.startsWith("audio/") && audioFormat == null && withAudio) {
                         audioFormat = f;
                     }
@@ -817,14 +822,6 @@ public final class DashcamViewExporter {
 
             checkCodecRoom();
             encoder = createCodec(MediaFormat.MIMETYPE_VIDEO_AVC, true);
-            if (camera != null && g0 == null) {
-                if (trackW < 32 || trackH < 32) throw new ExportException("source", "Unreadable grid clip");
-                plainGrid = new Grid();
-                plainGrid.width = trackW;
-                plainGrid.height = trackH;
-                plainGrid.aspect = (float) trackH / trackW;
-                g0 = plainGrid;
-            }
             // Single camera: one tile at its recorded size.
             int srcW = camera != null ? g0.width / 2 : g0.width;
             int srcH = camera != null ? g0.height / 2 : g0.height;
@@ -973,9 +970,9 @@ public final class DashcamViewExporter {
                     stGrid.updateTexImage();
                     stGrid.getTransformMatrix(mGrid);
                     advanceFollower(wallUs);
-                    long ptsUs = wallUs - fromWall * 1000L;
+                    long ptsUs = wallUs - fromWall * 1000L - gapUs;
                     if (ptsUs <= lastVideoPtsUs) continue;
-                    draw(item.grid != null ? item.grid : plainGrid);
+                    draw(item.grid);
                     egl.swapBuffersWithTimestamp(eglSurface, ptsUs * 1000L);
                     lastVideoPtsUs = ptsUs;
                     paceFrame();
@@ -983,7 +980,7 @@ public final class DashcamViewExporter {
                     drainEncoder(false);
                     pumpAudio(wallUs);
                     if (listener != null) {
-                        listener.onProgress((float) (wallUs / 1000L - fromWall) / Math.max(1L, toWall - fromWall));
+                        listener.onProgress((float) (ptsUs / 1000L) / Math.max(1L, playMs));
                     }
                 }
             } finally {
@@ -1287,7 +1284,7 @@ public final class DashcamViewExporter {
                     }
                     if (wallUs >= audioFromUs) {
                         int size = audio.readSampleData(audioBuffer, 0);
-                        long pts = wallUs - fromWall * 1000L;
+                        long pts = wallUs - fromWall * 1000L - gapUs;
                         if (size > 0 && pts > lastAudioPtsUs) {
                             audioInfo.set(0, size, pts, MediaCodec.BUFFER_FLAG_KEY_FRAME);
                             muxer.writeSampleData(audioTrack, audioBuffer, audioInfo);

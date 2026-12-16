@@ -193,6 +193,8 @@ public final class DashcamViewExportApi {
         long bytes;
         /** Single camera: the role whose tile is saved; null otherwise. */
         String camera;
+        /** Single camera: the clips' played time; gaps between them are left out of the video. */
+        long playMs;
 
         Plan(long from, long to) {
             this.from = from;
@@ -335,7 +337,12 @@ public final class DashcamViewExportApi {
         DashcamViewExporter.Grid g = null;
         if (plan.camera != null) {
             g = cameraGrid(c, file);
-            if (g == NOT_TILED) throw new Refusal("unavailable", "One camera can't be cut out of these recordings.");
+            if (g == null) throw new Refusal("no_tiles", "One camera can't be cut out of these recordings.");
+            DashcamViewExporter.Grid first = plan.leaders.isEmpty() ? g : plan.leaders.get(0).grid;
+            if (g.width != first.width || g.height != first.height) {
+                throw new Refusal("mixed_sizes", "The recordings were saved at different sizes.");
+            }
+            plan.playMs += to - from;
         }
         plan.leaders.add(new DashcamViewExporter.Item(file, c.start, from, to, g));
         long span = c.end != null ? c.end - c.start : 0L;
@@ -343,24 +350,9 @@ public final class DashcamViewExportApi {
                 : c.sizeBytes;
     }
 
-    // cameraGrid: the clip is not a plain 2x2 grid (dashcam layout, or raw tiles without geometry).
-    static final DashcamViewExporter.Grid NOT_TILED = new DashcamViewExporter.Grid();
-
-    /**
-     * Geometry for cutting one camera out of a grid clip: the sidecar grid block when there is one,
-     * null for a plain recorder grid (Front TL, Right TR, Rear BL, Left BR; size from the track),
-     * {@link #NOT_TILED} when its tiles are not known.
-     */
+    /** The clip's tiles for cutting one camera out: only its sidecar grid block proves them (cached). */
     static DashcamViewExporter.Grid cameraGrid(TimelineData.ClipRef c, File mp4) {
-        if ("dashcam".equals(c.layout)) return NOT_TILED;
-        JSONObject side = readSidecar(mp4);
-        if (side == null) return null;
-        if ("dashcam".equals(side.optString("layout", ""))) return NOT_TILED;
-        if (side.has("grid")) {
-            DashcamViewExporter.Grid g = gridFor(mp4);
-            return g != null ? g : NOT_TILED;
-        }
-        return side.has("lens") ? NOT_TILED : null;
+        return "dashcam".equals(c.layout) ? null : gridFor(mp4);
     }
 
     private static boolean isOem(TimelineData.ClipRef c) {
@@ -528,7 +520,7 @@ public final class DashcamViewExportApi {
     private static boolean cameraReady(String id) {
         try {
             TimelineData.ClipRef c = TimelineData.clip(id);
-            return cameraGrid(c, new File(c.absPath)) != NOT_TILED;
+            return cameraGrid(c, new File(c.absPath)) != null;
         } catch (Throwable t) {
             return false;
         }
@@ -700,16 +692,11 @@ public final class DashcamViewExportApi {
     static long estimateBytes(Plan plan) {
         if (plan.copy) return plan.bytes + plan.bytes / 50 + 1_048_576L;
         DashcamViewExporter.Grid g = plan.leaders.get(0).grid;
-        // A plain grid's size is only known once the clip is opened: assume the 1920x1080 recorder grid.
-        int gw = g != null ? g.width : 1920;
-        int gh = g != null ? g.height : 1080;
-        if (plan.camera != null) {
-            gw /= 2;
-            gh /= 2;
-        }
+        int gw = plan.camera != null ? g.width / 2 : g.width;
+        int gh = plan.camera != null ? g.height / 2 : g.height;
         int w = Math.min(gw, DashcamViewExporter.MAX_OUTPUT_WIDTH);
         int h = Math.round((float) w * gh / gw);
-        long seconds = (plan.to - plan.from + 999) / 1000;
+        long seconds = ((plan.camera != null ? plan.playMs : plan.to - plan.from) + 999) / 1000;
         long video = (long) DashcamViewExporter.bitrateFor(w, h, 30) / 8L * seconds;
         return video + video / 10 + 24_000L * seconds + 1_048_576L;
     }
@@ -1111,7 +1098,8 @@ public final class DashcamViewExportApi {
             JSONObject root = new JSONObject();
             root.put("version", 3);
             if (camera != null) {
-                root.put("layout", "single");
+                // Not "single": the index reads that as windshield footage.
+                root.put("layout", "camera");
                 root.put("camera", camera);
             } else if (gridSource == null) {
                 root.put("layout", "dashcam");

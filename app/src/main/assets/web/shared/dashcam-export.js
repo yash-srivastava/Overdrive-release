@@ -35,11 +35,14 @@ window.DashcamExport = (function () {
         if (window.BYD && BYD.core && BYD.core.toast) BYD.core.toast(msg, type || 'info', 6000);
     }
 
-    function errorText(j, stopped) {
+    function errorText(j, stopped, layout) {
         var code = j && j.code ? String(j.code).replace(/[^a-z_]/g, '') : '';
-        var failed = t('events.dv_failed', "Couldn't save the Dashcam view video");
+        var video = isGrid({ layout: layout });
+        var failed = video ? t('events.dv_grid_failed', "Couldn't save the video")
+            : t('events.dv_failed', "Couldn't save the Dashcam view video");
         // The daemon's error text is English (kept for its log): a coded failure shows catalog text only.
         if (!code) return (j && j.error) || failed;
+        if (video && code === 'unavailable') return t('events.dv_grid_unavailable', "This recording can't be saved as one video.");
         var reason = t('events.dv_err_' + code, failed);
         return stopped ? t('events.dv_stopped_' + code, reason) : reason;
     }
@@ -231,7 +234,7 @@ window.DashcamExport = (function () {
             lines.lastChild.textContent = t('events.dv_pending_where', 'It will appear in Replays when it is done.');
         } else {
             lines.firstChild.textContent = t('events.dv_kept_title', 'Video not saved yet');
-            lines.lastChild.textContent = errorText({ code: kept.code }, true);
+            lines.lastChild.textContent = errorText({ code: kept.code }, true, kept.req && kept.req.layout);
         }
     }
 
@@ -432,7 +435,7 @@ window.DashcamExport = (function () {
             if (!j || j.success !== true || !j.job) {
                 // Refused for a passing reason: keep it to try again rather than lose the picks.
                 if (j && retryable(j.code)) { keep(req, j.code); showReplays(); paintPending(); }
-                toast(errorText(j), 'error');
+                toast(errorText(j, false, req.layout), 'error');
                 return;
             }
             job = j.job;
@@ -470,14 +473,14 @@ window.DashcamExport = (function () {
                 if (job.state === 'done' && window.BYD && BYD.events && BYD.events.loadRecordings) BYD.events.loadRecordings(true);
                 if (job.state === 'done' && job.note === 'storage_nearly_full') {
                     toast(t('events.dv_export_ready_full', 'Saved — note: storage is nearly full, older clips may be removed. Tap the button again to download.'), 'warning');
-                } else if (job.state === 'done' && !job.sourceId) {
+                } else if (job.state === 'done' && (!job.sourceId || isGrid(job))) {
                     toast(t('events.dv_grid_ready', 'Video saved. It is at the top of Replays.'), 'success');
                 } else if (job.state === 'done') {
                     toast(t('events.dv_export_ready', 'Dashcam view saved to Replays. Tap the button again to download.'), 'success');
                 } else if (job.state === 'cancelled') {
                     toast(t('events.dv_export_cancelled', 'Export cancelled.'), 'info');
                 } else {
-                    toast(errorText(job, true), 'error');
+                    toast(errorText(job, true, job.layout), 'error');
                 }
             });
         }, 1500);
