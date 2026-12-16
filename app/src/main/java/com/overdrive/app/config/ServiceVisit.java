@@ -125,6 +125,7 @@ public final class ServiceVisit {
                 return;
             }
             configRead = true;
+            // The same rule as LauncherVisit.hiddenIn (rails/bundle/LauncherVisit.java): keep the two in step.
             boolean next = section != null
                     && section.optBoolean("enabled", false)
                     && section.optBoolean("hidden", false)
