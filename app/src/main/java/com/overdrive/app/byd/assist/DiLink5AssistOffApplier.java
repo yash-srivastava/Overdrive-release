@@ -11,6 +11,7 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffPlan.Action;
 import com.overdrive.app.byd.assist.DiLink5AssistOffPlan.Motion;
 import com.overdrive.app.byd.assist.DiLink5AssistOffStatus.State;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
 
@@ -135,6 +136,9 @@ public final class DiLink5AssistOffApplier {
         // Cheapest gates first: a volatile read off DiLink 5, one long compare when this cycle
         // was already evaluated. Neither allocates.
         if (!DiLink5Platform.isSelected() || context == null) return;
+        // A hidden Service Mode visit changes nothing on the car by itself. Asked before the cycle is marked, so a
+        // visit doesn't use it up.
+        if (ServiceVisit.isHiddenInConfig()) return;
         synchronized (LOCK) {
             if (evaluatedCycle == cycle) return;
             evaluatedCycle = cycle;
@@ -198,6 +202,8 @@ public final class DiLink5AssistOffApplier {
          * ahead; otherwise the reason. Fail-closed: an unreadable config denies.
          */
         String denial(Control control) {
+            // A hidden Service Mode visit that started during this run: no further writes.
+            if (ServiceVisit.isHiddenInConfig()) return "paused by Service Mode";
             boolean selected = DiLink5Platform.isSelected();
             try {
                 JSONObject vehicle = UnifiedConfigManager.getVehicle();
