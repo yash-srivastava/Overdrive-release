@@ -7,6 +7,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.communication.RemoteCommunicationAvailability;
 import com.overdrive.app.communication.RemoteCommunicationForTest;
 import com.overdrive.app.communication.RemoteCommunicationSettings;
@@ -61,6 +62,11 @@ public class ServiceVisitCarActionsTest {
     private static final String OEM_API = SRC + "server/OemDashcamApiHandler.java";
     private static final String CABIN_SOCKET = SRC + "server/CabinAudioWebSocket.java";
     private static final String CABIN_SERVICE = SRC + "services/CabinAudioCaptureService.java";
+    private static final String CATALOG = SRC + "mqtt/VehicleControlCatalog.java";
+    private static final String MQTT_ROUTER = SRC + "mqtt/MqttCommandRouter.java";
+    private static final String AUTOMATION_CONTROL = SRC + "automation/action/VehicleControlAction.java";
+    private static final String DAEMONS_FRAGMENT = SRC + "ui/fragment/DaemonsFragment.kt";
+    private static final String WIFI_API = SRC + "server/WifiClientApiHandler.java";
 
     /** The owner's commands from the phone that act on the car. */
     private static final String[] OWNER_COMMANDS = {
@@ -205,14 +211,25 @@ public class ServiceVisitCarActionsTest {
 
     @Test
     public void seatRecallHonoursPause() throws Exception {
-        ServiceModeFeatureGate.apply(new JSONArray().put("seat_positions")); // a visit that pauses Seat Positions
-        String recall = vehicle("POST", "/api/vehicle/seat",
-                new JSONObject().put("action", "position").put("position", 1).toString());
-        assertTrue("the car's own seat memory is not recalled: " + recall, recall.startsWith("HTTP/1.1 423"));
+        String recallBody = new JSONObject().put("action", "position").put("position", 1).toString();
         String seatPaused = Messages.withLocale("en", () -> Messages.get("errors.seatpos_paused_by_service_mode"));
+        assertFalse("no pause: a recall goes on as before",
+                vehicle("POST", "/api/vehicle/seat", recallBody).startsWith("HTTP/1.1 423"));
+
+        ServiceModeFeatureGate.apply(new JSONArray().put("seat_positions")); // a visit that pauses Seat Positions
+        String recall = vehicle("POST", "/api/vehicle/seat", recallBody);
+        assertTrue("the car's own seat memory is not recalled: " + recall, recall.startsWith("HTTP/1.1 423"));
         assertTrue("with the Seat Positions reason", recall.contains(seatPaused));
         assertTrue("the positions API says the same",
                 read(POSITIONS_API).contains("Messages.get(\"errors.seatpos_paused_by_service_mode\")"));
+        for (String climate : new String[] {"heating", "ventilation"}) {
+            // The route's own checks turn this one away (a level out of range), so no car call runs; the pause,
+            // which comes first, would have answered 423.
+            String reply = vehicle("POST", "/api/vehicle/seat", new JSONObject().put("action", climate)
+                    .put("position", 1).put("level", 9).toString());
+            assertFalse(climate + " is judged on its own under the pause: " + reply,
+                    reply.startsWith("HTTP/1.1 423") || reply.contains(seatPaused));
+        }
 
         String seat = body(read(VEHICLE_API), "private static void handleSeat(OutputStream out, String body) throws Exception {");
         int gate = seat.indexOf("ServiceModeFeatureGate.isPaused(\"seat_positions\")");
@@ -223,6 +240,92 @@ public class ServiceVisitCarActionsTest {
                 gate < seat.indexOf("new VehicleCommandRouter.SeatMemoryCommand(position, false)")
                         && gate < seat.indexOf("VehicleCommandRouter.getInstance().execute(cmd)"));
         assertTrue(seat.substring(gate, seat.indexOf("return;", gate)).contains("HttpResponse.sendJson(out, 423,"));
+    }
+
+    @Test
+    public void seatSaveHonoursPause() throws Exception {
+        String saveBody = new JSONObject().put("action", "save").put("position", 1).toString();
+        String seatPaused = Messages.withLocale("en", () -> Messages.get("errors.seatpos_paused_by_service_mode"));
+        assertFalse("no pause: a save goes on as before",
+                vehicle("POST", "/api/vehicle/seat", saveBody).startsWith("HTTP/1.1 423"));
+
+        ServiceModeFeatureGate.apply(new JSONArray().put("seat_positions"));
+        String save = vehicle("POST", "/api/vehicle/seat", saveBody);
+        assertTrue("a save would rewrite the car's slot, so it waits too: " + save, save.startsWith("HTTP/1.1 423"));
+        assertTrue(save.contains(seatPaused));
+        VehicleCommandRouter.CommandResult routed =
+                VehicleCommandRouter.getInstance().execute(new VehicleCommandRouter.SeatMemoryCommand(1, true));
+        assertEquals("and on every other route", VehicleCommandRouter.Outcome.NOT_SUPPORTED, routed.outcome);
+        assertEquals(seatPaused, routed.displayMessage);
+
+        String seat = body(read(VEHICLE_API), "private static void handleSeat(OutputStream out, String body) throws Exception {");
+        int gate = seat.indexOf("ServiceModeFeatureGate.isPaused(\"seat_positions\")");
+        assertTrue(seat.substring(seat.lastIndexOf("if (", gate), gate).contains("\"save\".equals(action)"));
+        assertTrue("before the save is built", gate < seat.indexOf("new VehicleCommandRouter.SeatMemoryCommand(position, true)"));
+    }
+
+    @Test
+    public void seatRecallPausedOnEveryRoute() throws Exception {
+        String seatPaused = Messages.withLocale("en", () -> Messages.get("errors.seatpos_paused_by_service_mode"));
+        VehicleCommandRouter router = VehicleCommandRouter.getInstance();
+        VehicleCommandRouter.SeatMemoryCommand recall = new VehicleCommandRouter.SeatMemoryCommand(1);
+
+        ServiceModeFeatureGate.apply(new JSONArray().put("seat_positions"));
+        for (VehicleCommandRouter.CommandResult routed : new VehicleCommandRouter.CommandResult[] {
+                router.execute(recall), router.executeSdkOnly(recall), router.executeCloudOnly(recall)}) {
+            assertEquals("every router entry refuses the recall", VehicleCommandRouter.Outcome.NOT_SUPPORTED,
+                    routed.outcome);
+            assertEquals("with the Seat Positions reason", seatPaused, routed.displayMessage);
+        }
+        JSONObject key = KeymapApiHandler.runBoundAction(new JSONObject().put("kind", "catalog")
+                .put("key", "seat_memory_driver").put("payload", "PRESS")); // a catalog button's press
+        assertFalse("a key or quick control bound to the seat-memory button: " + key, key.optBoolean("success", true));
+        assertEquals(seatPaused, key.optString("message"));
+
+        ServiceModeFeatureGate.apply(new JSONArray().put("keymap").put("automations"));
+        assertFalse("other paused features leave the seat memory alone",
+                seatPaused.equals(router.executeSdkOnly(recall).displayMessage));
+        ServiceModeFeatureGate.apply(null);
+        assertFalse("no pause: the router goes on as before",
+                seatPaused.equals(router.executeSdkOnly(recall).displayMessage));
+
+        String code = withoutComments(read(ROUTER));
+        for (String entry : new String[] {"public CommandResult execute(VehicleCommand cmd) {",
+                "public CommandResult executeSdkOnly(VehicleCommand cmd) {",
+                "public CommandResult executeCloudOnly(VehicleCommand cmd) {"}) {
+            String method = body(code, entry);
+            int paused = method.indexOf("servicePauseRefusal(cmd)");
+            assertTrue(entry + " asks first, like its other refusals",
+                    paused >= 0 && paused < method.indexOf("missingEquipmentRefusal(cmd)"));
+        }
+        String refusal = body(code, "private static CommandResult servicePauseRefusal(VehicleCommand cmd) {");
+        assertTrue(refusal.contains("cmd instanceof SeatMemoryCommand"));
+        assertTrue(refusal.contains("ServiceModeFeatureGate.isPaused(\"seat_positions\")"));
+        assertTrue(refusal.contains("Messages.get(\"errors.seatpos_paused_by_service_mode\")"));
+        assertTrue("the catalog's button (keys, quick controls, automations, HA) is a SeatMemoryCommand",
+                read(CATALOG).contains("ControlAction.of(new VehicleCommandRouter.SeatMemoryCommand(1))"));
+        assertTrue("which automations hand to the router",
+                read(AUTOMATION_CONTROL).contains("VehicleCommandRouter.getInstance().execute(action.command)"));
+        assertTrue("and so does HA", read(MQTT_ROUTER).contains("router.execute(command) : router.executeSdkOnly(command)"));
+    }
+
+    @Test
+    public void wifiSwitchDoesNotUseKeymapRoute() throws Exception {
+        String fragment = read(DAEMONS_FRAGMENT);
+        assertEquals("the car screen's Wi-Fi switch doesn't ride the key-mapping route, which a pause refuses",
+                0, count(withoutComments(fragment), "/api/keymap/fire"));
+        String set = body(fragment, "private fun setWifiEnabledThroughDaemon(enabled: Boolean): Boolean {");
+        assertTrue("it posts to the daemon's Wi-Fi route, like the web page",
+                set.contains("DaemonHttpClient.open(\"/api/network/wifi\", \"POST\", 2000, 7000)"));
+        assertTrue("with that route's body", set.contains("JSONObject().put(\"enabled\", enabled)"));
+        assertTrue("a refused or failed request still reads as not saved",
+                set.contains("if (connection.responseCode !in 200..299) return false")
+                        && set.contains(".optBoolean(\"success\", false)") && set.contains("} catch (_: Throwable) {"));
+        String wifi = read(WIFI_API);
+        assertTrue("which sets the radio as the key step did",
+                body(wifi, "static boolean handle(String method, String path, String body, OutputStream out) "
+                        + "throws Exception {").contains("RadioControl.set(RadioControl.Radio.WIFI, (Boolean) requested)"));
+        assertFalse("and no Service Mode pause refuses it", wifi.contains("ServiceModeFeatureGate"));
     }
 
     @Test
@@ -398,11 +501,15 @@ public class ServiceVisitCarActionsTest {
             assertFalse("reads stay open", refused("GET", "/api/vehicle/state", null));
             assertFalse(refused("GET", "/api/vehicle/driving-safety/screenMedia", carScreen));
             for (String feed : new String[] {"/api/system/background-access", "/api/vehicle/di5-diag",
-                    "/api/vehicle/drive-mode-window", "/api/vehicle/drive-mode-window/resumed",
+                    "/api/vehicle/drive-mode-window/resumed",
                     "/api/vehicle/stop-audio", "/api/vehicle/cluster-stop", "/api/vehicle/cluster-mirror-publish"}) {
                 assertFalse("the app's own feeds and the stops stay open: " + feed, refused("POST", feed, carScreen));
                 assertFalse(refused("POST", feed, null));
             }
+            assertTrue("the drive-mode window switch is an opt-in, not a feed",
+                    refused("POST", "/api/vehicle/drive-mode-window", carScreen));
+            assertTrue(refused("POST", "/api/vehicle/drive-mode-window", null));
+            assertFalse(refused("POST", "/api/vehicle/drive-mode-window", phone));
 
             String lock = vehicle("POST", "/api/vehicle/lock", "");
             assertTrue("an in-process lock is refused before it reaches the router: " + lock,
@@ -428,6 +535,11 @@ public class ServiceVisitCarActionsTest {
                 .contains("Messages.get(\"service_mode.paused_hidden\")"));
         assertEquals("the system keys, screenshot and moves are reached only through it", 2,
                 count(withoutComments(vehicle), "handleSystem("));
+        String code = withoutComments(vehicle);
+        int list = code.indexOf("OPEN_DURING_SERVICE_VISIT = ");
+        String open = code.substring(list, code.indexOf("));", list));
+        assertEquals("only the app's own feeds and the stops are open", 5, count(open, "\"/api/"));
+        assertFalse(open.contains("\"/api/vehicle/drive-mode-window\""));
         assertFalse("the owner's other paths (MQTT, the cloud) go through the router, which stays open",
                 read(ROUTER).contains("ServiceVisit"));
     }

@@ -242,7 +242,6 @@ public class VehicleControlApiHandler {
     /** POST routes that stay open to every caller during a hidden Service Mode visit: the app's own feeds and stops. */
     private static final java.util.Set<String> OPEN_DURING_SERVICE_VISIT = new java.util.HashSet<>(
             java.util.Arrays.asList(
-                    "/api/vehicle/drive-mode-window",
                     "/api/vehicle/drive-mode-window/resumed",
                     "/api/vehicle/di5-diag",
                     "/api/vehicle/stop-audio",
@@ -3201,8 +3200,10 @@ public class VehicleControlApiHandler {
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
-            // Service Mode's Seat Positions pause covers the car's own seat memory too: a recall moves the seat.
-            if ("position".equals(action) && ServiceModeFeatureGate.isPaused("seat_positions")) {
+            // Service Mode's Seat Positions pause covers the car's own seat memory too: a recall moves the seat and a
+            // save rewrites its slot. The router refuses them on every other route.
+            if (("position".equals(action) || "save".equals(action))
+                    && ServiceModeFeatureGate.isPaused("seat_positions")) {
                 response.put("success", false);
                 response.put("error", Messages.get("errors.seatpos_paused_by_service_mode"));
                 HttpResponse.sendJson(out, 423, response.toString());
