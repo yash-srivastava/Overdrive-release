@@ -337,6 +337,13 @@ public class HttpServer {
         // Initialize auth system
         AuthManager.initialize();
         CameraDaemon.log("Auth system initialized");
+        // Listening before the persisted gates below are applied, a hidden Service Mode visit also stops a sound an
+        // earlier daemon run left playing.
+        try {
+            com.overdrive.app.byd.AudioPlaybackController.installServiceVisitStop();
+        } catch (Throwable error) {
+            CameraDaemon.log("Service Mode sound stop not installed: " + error.getMessage());
+        }
         // Apply persisted pause gates before the first HTTP request can dispatch actions.
         try {
             ServiceModeManager.start();

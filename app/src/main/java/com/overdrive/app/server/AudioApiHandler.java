@@ -359,7 +359,10 @@ public class AudioApiHandler {
         }
         boolean ok = com.overdrive.app.byd.AudioPlaybackController.play(f.getAbsolutePath(), channel);
         resp.put("success", ok);
-        if (!ok) resp.put("error", Messages.get("errors.audio_library_play_failed"));
+        if (!ok) {
+            String refused = com.overdrive.app.byd.AudioPlaybackController.refusal();
+            resp.put("error", refused != null ? refused : Messages.get("errors.audio_library_play_failed"));
+        }
         HttpResponse.sendJson(out, resp.toString());
     }
 
