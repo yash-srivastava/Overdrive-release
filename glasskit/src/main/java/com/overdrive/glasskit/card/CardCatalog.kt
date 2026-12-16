@@ -107,18 +107,19 @@ object CardCatalog {
     /** The app tile: one kind for every package. */
     val APP = Kind(APP_PREFIX, R.string.glass_card_app, Group.NEW, TILES, span(1, 1), maxCols = 4, maxRows = 2, face = { AppTileFace(it, "") })
 
-    private val VALUE_SHAPES = setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.SQUARE, GlassShape.CARD)
+    private val VALUE_SHAPES = setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.SQUARE, GlassShape.CARD, GlassShape.LARGE)
 
     /**
-     * Car values: one kind for every reading, as small as a pill and as large as a card; a square when added. Its glass
-     * can go ([CardStyle.Option.GLASS]), as for the cards of large figures.
+     * Car values: one kind for every reading, as small as a pill and as large as a 4×4 gauge; a square when added. Which
+     * spans a tile takes is its style's and shape's (com.overdrive.glasskit.car.CarTileSpans); this is all of them.
+     * Its glass can go ([CardStyle.Option.GLASS]) and its figures take the accent ([CardStyle.Option.COLOUR]).
      */
-    val VALUE = Kind(VALUE_PREFIX, R.string.glass_card_car_value, Group.NEW, VALUE_SHAPES, span(2, 2), maxCols = 6, maxRows = 2,
-        styles = BARE, face = { ValueFace(it, "") })
+    val VALUE = Kind(VALUE_PREFIX, R.string.glass_card_car_value, Group.NEW, VALUE_SHAPES, span(2, 2), maxCols = 6, maxRows = 4,
+        styles = setOf(CardStyle.Option.GLASS, CardStyle.Option.COLOUR), face = { ValueFace(it, "") })
 
-    /** Car controls: one kind for every control, sized like the car-control tiles; a 2×2 square when added. */
+    /** Car controls: one kind for every control, 1×1 to 3×2 (CarTileSpans); a 2×2 square when added. */
     val CONTROL = Kind(CONTROL_PREFIX, R.string.glass_card_car_control, Group.NEW, setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.SQUARE, GlassShape.CARD),
-        span(2, 2), maxCols = 6, maxRows = 2, face = { ControlFace(it, "") })
+        span(2, 2), maxCols = 3, maxRows = 2, styles = setOf(CardStyle.Option.GLASS, CardStyle.Option.COLOUR), face = { ControlFace(it, "") })
 
     private val byId = KINDS.associateBy { it.id }
 
