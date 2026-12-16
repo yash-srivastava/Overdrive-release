@@ -197,6 +197,12 @@ object KeyMapDispatcher {
     // Guarded by `this`; cleared alongside the other transient maps in refresh()/teardown().
     private val downPassedThrough = HashSet<Int>()
 
+    // Keycodes whose DOWN went on to the OEM while Service Mode paused key mapping: their UP goes on too, whatever the
+    // pause says by then (the snapshot refreshes off the key path and can lift between the two), or the OEM's handler
+    // would keep a stuck DOWN. Unlike the maps above, no refresh clears it: only the UP and [teardown]. Concurrent, so
+    // the UP's check costs no lock while nothing is in it.
+    private val pausedPassOn: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     // A camera-view mapping that was ineligible because the native panorama app
     // was not active must let the complete firmware key burst reach the OEM. The
     // first passed-through DOWN may itself open that app; without this short grace
@@ -418,9 +424,12 @@ object KeyMapDispatcher {
         // event can leave the cached pause flag stuck after Service Mode ends.
         val current = cache
         if (current?.serviceModePaused == true) {
+            if (isDown) pausedPassOn.add(keyCode) else pausedPassOn.remove(keyCode)
             maybeRefresh()
             return false
         }
+        // The UP of a DOWN passed on while paused takes the same route, before anything below could take it.
+        if (!isDown && pausedPassOn.isNotEmpty() && pausedPassOn.remove(keyCode)) return false
 
         // Capture mode: the Key Mapping "press a button to capture it" box (in the
         // WebView) can't see hardware keys — they arrive HERE, not as WebView DOM
@@ -948,6 +957,7 @@ object KeyMapDispatcher {
      * enabled→disabled edge, which is where it was started.)
      */
     fun teardown() {
+        pausedPassOn.clear()
         synchronized(this) {
             pending.clear(); pendingEpoch.clear(); suppressLongUntilUp.clear()
             // Also drop per-keycode DOWN timestamps and completed-cycle flags so a
