@@ -59,6 +59,8 @@ public class LauncherVisitSuspendTest {
         /** The launcher knows setIconEntry (an older one answers null). */
         boolean iconMethod = true;
         boolean providerAnswers = true;
+        /** The icon's method answers (false: it fails while the HOME entry's still answers). */
+        boolean iconAnswers = true;
         boolean launcherInFront = true;
         boolean homeInFront;
         boolean driving;
@@ -121,7 +123,9 @@ public class LauncherVisitSuspendTest {
         @Override
         public ShellCmd.Result entry(String method, String arg) {
             change(method + " " + arg);
-            if (!providerAnswers) return new ShellCmd.Result(1, "Error while accessing provider", false);
+            if (!providerAnswers || !iconAnswers && LauncherVisit.SET_ICON_ENTRY.equals(method)) {
+                return new ShellCmd.Result(1, "Error while accessing provider", false);
+            }
             boolean wantOn = "on".equals(arg);
             if (LauncherVisit.SET_HOME_ENTRY.equals(method)) {
                 homeEntry = wantOn ? ENABLED : DISABLED;
@@ -801,7 +805,7 @@ public class LauncherVisitSuspendTest {
         assertEquals("nothing of an off launcher is touched (the bundle's own notice goes, as at every start)",
                 Collections.singletonList("clearNotice"), car.changes);
         v.onVisit(false, false);
-        // Turned on after the visit: its entries come back as they were, the HOME entry staying off.
+        // Turned on after the visit: nothing of the visit's comes back over it, the HOME entry staying off.
         car.on = true;
         v.tick();
         assertFalse(car.changes.toString(), car.changes.contains("setHomeEntry on"));
@@ -834,10 +838,12 @@ public class LauncherVisitSuspendTest {
         assertEquals(Collections.emptyList(), head.changes);
         assertNull("the bars are back", head.bars);
         assertFalse("nothing holds still for it", v.mutes());
+        assertFalse("the visit changed nothing of it: done at End, nothing deferred", v.active());
+        assertFalse(file.exists());
         for (int round = 0; round < 3; round++) v.tick();
         assertEquals("no retries while it stays off", Collections.emptyList(), head.changes);
         assertNull(head.bars);
-        assertEquals(LauncherVisit.HOME_DEFERRED, v.homeCode(Boolean.TRUE));
+        assertEquals(LauncherVisit.HOME_NONE, v.homeCode(Boolean.TRUE));
 
         // The bundle reads on/off in the driver's user: through the shell's dumpsys there when core has no package
         // manager for that user (below Android 11).
@@ -888,6 +894,160 @@ public class LauncherVisitSuspendTest {
         assertEquals(2, car.entryReads);
         assertEquals(LAUNCHER_HOME, car.home);
         v.onVisit(false, false);
+    }
+
+    @Test
+    public void makeDefaultAfterAnOffVisitIsKept() throws Exception {
+        // The default: the bundled launcher installed and kept off, not wanted as the home. A visit comes and goes.
+        offAndUnwanted();
+        LauncherVisit v = visit();
+        v.onVisit(true, false);
+        v.onVisit(false, false);
+        // Then the owner's Make default home (LauncherBundle.makeDefault): the package on, its HOME entry on, HOME the
+        // launcher's, homeWanted; the HOME watch's round right after the request ticks the visit first.
+        car.on = true;
+        car.homeEntry = ENABLED;
+        car.home = LAUNCHER_HOME;
+        car.homeWanted = Boolean.TRUE;
+        car.changes.clear();
+        homeWatchRound(v);
+        assertEquals("nothing of the visit's comes back over it", Collections.emptyList(), car.changes);
+        assertEquals(ENABLED, car.homeEntry);
+        assertEquals(LAUNCHER_HOME, car.home);
+        assertEquals("still wanted as the home", Boolean.TRUE, car.homeWanted);
+        homeWatchRound(v);
+        assertEquals(Collections.emptyList(), car.changes);
+        assertEquals(Boolean.TRUE, car.homeWanted);
+
+        // Prepare (the launcher then asks Android for the HOME role itself): on, with its HOME entry on, HOME as it was.
+        offAndUnwanted();
+        LauncherVisit prepared = visit();
+        prepared.onVisit(true, false);
+        prepared.onVisit(false, false);
+        car.on = true;
+        car.homeEntry = ENABLED;
+        car.changes.clear();
+        homeWatchRound(prepared);
+        assertEquals(Collections.emptyList(), car.changes);
+        assertEquals("still a HOME candidate for the role request", ENABLED, car.homeEntry);
+
+        // The HOME watch ticks the visit before its own reading of a HOME entry off as the owner's choice.
+        assertOrdered(body(read(BUNDLE), "private boolean watchHomeNow(Context ctx) {"), "visit.tick();",
+                "setHomeWanted(false, \"the launcher's own Use as home is off\");");
+    }
+
+    @Test
+    public void untouchedLauncherFinishesAtEnd() throws Exception {
+        // Off at the start and at the end: the visit changed nothing of it. End has nothing to put back and nothing to
+        // wait for: the file goes, the bars come back, and no round asks about it again.
+        offAndUnwanted();
+        LauncherVisit v = visit();
+        v.onVisit(true, false);
+        assertTrue("on file for the visit all the same", file.exists());
+        v.onVisit(false, false);
+        assertFalse(v.active());
+        assertFalse(v.mutes());
+        assertFalse(file.exists());
+        assertNull(car.bars);
+        assertEquals(LauncherVisit.HOME_NONE, v.homeCode(Boolean.TRUE));
+        car.changes.clear();
+        for (int round = 0; round < 3; round++) v.tick();
+        car.on = true;
+        v.tick();
+        assertEquals(Collections.emptyList(), car.changes);
+
+        // On, with nothing to hide: HOME BYD's, both entries off already. Nothing changed, nothing put back.
+        car.icon = DISABLED;
+        car.homeEntry = DISABLED;
+        LauncherVisit idle = visit();
+        idle.onVisit(true, false);
+        car.changes.clear();
+        idle.onVisit(false, false);
+        assertEquals(Collections.emptyList(), car.changes);
+        assertFalse(idle.active());
+        assertFalse(file.exists());
+        assertNull(car.bars);
+        assertEquals(DISABLED, car.icon);
+    }
+
+    @Test
+    public void anEntryPutBackStaysTheOwners() throws Exception {
+        LauncherVisit v = visit();
+        v.onVisit(true, false);
+        // At the end the icon's call fails: the HOME entry and HOME are back, the icon is tried again each round.
+        car.iconAnswers = false;
+        v.onVisit(false, false);
+        assertEquals(ENABLED, car.homeEntry);
+        assertEquals(LAUNCHER_HOME, car.home);
+        assertTrue(v.mutes());
+        // Meanwhile the owner turns the launcher's own "Use as home" off: its HOME entry is the owner's again.
+        car.homeEntry = DISABLED;
+        car.iconAnswers = true;
+        car.changes.clear();
+        v.tick();
+        assertEquals(Collections.singletonList("setIconEntry on"), car.changes);
+        assertEquals(DISABLED, car.homeEntry);
+        assertFalse(v.active());
+        assertFalse(file.exists());
+    }
+
+    @Test
+    public void anOlderFileStillPutsBackWhatWasOn() throws Exception {
+        // A visit's file written before what the visit changed was recorded (a car updated mid-visit): what it says
+        // was on comes back as before.
+        Files.write(file.toPath(), ("{\"atMs\":1,\"home\":\"" + LAUNCHER_HOME + "\",\"homeEntryOn\":true,"
+                + "\"iconOn\":true,\"homeWanted\":true,\"iconMethod\":true,\"ended\":false,\"homeOwed\":false,"
+                + "\"homeTries\":0}").getBytes(StandardCharsets.UTF_8));
+        car.home = BYD_HOME;
+        car.homeEntry = DISABLED;
+        car.icon = DISABLED;
+        car.launcherInFront = false;
+        LauncherVisit v = visit();
+        assertTrue(v.mutes());
+        v.onVisit(false, false);
+        assertEquals(ENABLED, car.homeEntry);
+        assertEquals(DEFAULT, car.icon);
+        assertEquals(LAUNCHER_HOME, car.home);
+        assertFalse(file.exists());
+
+        // What it says was off is never turned off: the owner may have turned it on since.
+        Files.write(file.toPath(), ("{\"atMs\":1,\"home\":\"" + BYD_HOME + "\",\"homeEntryOn\":false,"
+                + "\"iconOn\":true,\"homeWanted\":false,\"ended\":true}").getBytes(StandardCharsets.UTF_8));
+        car.homeWanted = Boolean.FALSE;
+        car.home = BYD_HOME;
+        car.homeEntry = ENABLED;
+        car.icon = DISABLED;
+        car.changes.clear();
+        visit().tick();
+        assertFalse(car.changes.toString(), car.changes.contains("setHomeEntry off"));
+        assertEquals(ENABLED, car.homeEntry);
+        assertEquals(DEFAULT, car.icon);
+        assertFalse(file.exists());
+    }
+
+    /** The default: the bundled launcher installed and kept off, its HOME entry off, not wanted; BYD's home has HOME. */
+    private void offAndUnwanted() {
+        car.on = false;
+        car.homeWanted = Boolean.FALSE;
+        car.home = BYD_HOME;
+        car.homeEntry = DISABLED;
+        car.icon = DEFAULT;
+        car.launcherInFront = false;
+    }
+
+    /**
+     * A round of the bundle's HOME watch (watchHomeNow): the visit's own round first; once it no longer mutes the
+     * watch, the watch's rule that a launcher wanted as the home whose HOME entry is off (so no home any more) had
+     * its "Use as home" turned off by the owner: homeWanted goes.
+     */
+    private void homeWatchRound(LauncherVisit v) {
+        if (v.active()) {
+            v.tick();
+            if (v.mutes()) return;
+        }
+        if (Boolean.TRUE.equals(car.homeWanted) && car.on() && !LauncherVisit.entryOn(car.homeEntry, false)) {
+            car.homeWanted = Boolean.FALSE;
+        }
     }
 
     @Test

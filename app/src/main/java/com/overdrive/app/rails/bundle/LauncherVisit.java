@@ -25,11 +25,13 @@ import java.nio.file.Files;
  * watch, its notices and its restore windows hold still ({@link #mutes()}), which would otherwise put the launcher
  * back or take its HOME entry being off for the owner's choice.
  *
- * <p>After the visit the entries come back as they were, then HOME, when the launcher had it and is still wanted as
- * the home. Home is pressed for it only in P; out of P {@link HomeDrivingYield} presses it once P is reached, so the
- * car's block screen never meets the launcher. The bars come back last: core's bar opens the launcher through its
- * icon, so while an entry can't be put back yet (the launcher's provider not answering) they stay held and every HOME
- * watch round tries again. A launcher turned off meanwhile gets its entries back when it is on again.
+ * <p>After the visit what it changed comes back, and nothing else: the entries it turned off, on again, then HOME, when
+ * the visit took it from the launcher and the launcher is still wanted as the home. A launcher the visit never changed
+ * (off at the start, say) has nothing to put back, and End is done at once. Home is pressed for it only in P; out of P
+ * {@link HomeDrivingYield} presses it once P is reached, so the car's block screen never meets the launcher. The bars
+ * come back last: core's bar opens the launcher through its icon, so while an entry can't be put back yet (the
+ * launcher's provider not answering) they stay held and every HOME watch round tries again. A launcher turned off
+ * meanwhile gets its entries back when it is on again. An entry once back is the owner's again: never put back twice.
  *
  * <p>Everything is read and changed in one user: the one the launcher's provider changes its entries in and HOME is
  * set for (the driver's, on a head unit whose system user runs headless, while core itself runs in user 0). The
@@ -163,6 +165,15 @@ final class LauncherVisit {
         boolean iconOn;
         /** homeWanted as saved then (it stays so; for the journal). */
         @Nullable Boolean homeWanted;
+        // What the visit itself changed, recorded before each change. The visit only ever turns entries off, so End
+        // turns one on again when the visit turned it off and it was on before; one that was off is left as it is (as
+        // the visit left it, or as the owner set it since). Cleared once it is back.
+        /** The visit turned the HOME entry off. */
+        boolean homeEntryChanged;
+        /** The visit turned the icon off. */
+        boolean iconChanged;
+        /** The visit handed HOME to the head unit's home. */
+        boolean homeChanged;
         /** The launcher knows setIconEntry; false: too old for it (its icon stays on); null: not asked yet. */
         @Nullable Boolean iconMethod;
         /** The visit is over and this is being put back. */
@@ -176,6 +187,20 @@ final class LauncherVisit {
             return isLauncher(home);
         }
 
+        /** End still turns the HOME entry on: the visit turned it off, and it was on before. */
+        boolean homeEntryOwed() {
+            return homeEntryChanged && homeEntryOn;
+        }
+
+        /** End still turns the icon on (a launcher too old for its method never had it changed). */
+        boolean iconOwed() {
+            return iconChanged && iconOn && !Boolean.FALSE.equals(iconMethod);
+        }
+
+        boolean entriesOwed() {
+            return homeEntryOwed() || iconOwed();
+        }
+
         JSONObject toJson() throws Exception {
             JSONObject j = new JSONObject();
             j.put("atMs", atMs);
@@ -184,6 +209,9 @@ final class LauncherVisit {
             j.put("iconOn", iconOn);
             j.put("homeWanted", homeWanted == null ? JSONObject.NULL : homeWanted);
             j.put("iconMethod", iconMethod == null ? JSONObject.NULL : iconMethod);
+            j.put("homeEntryChanged", homeEntryChanged);
+            j.put("iconChanged", iconChanged);
+            j.put("homeChanged", homeChanged);
             j.put("ended", ended);
             j.put("homeOwed", homeOwed);
             j.put("homeTries", homeTries);
@@ -199,6 +227,10 @@ final class LauncherVisit {
             s.iconOn = j.optBoolean("iconOn", true);
             s.homeWanted = j.has("homeWanted") && !j.isNull("homeWanted") ? j.optBoolean("homeWanted") : null;
             s.iconMethod = j.has("iconMethod") && !j.isNull("iconMethod") ? j.optBoolean("iconMethod") : null;
+            // A file from before these were recorded: what it says was on counts as changed, so it comes back.
+            s.homeEntryChanged = j.has("homeEntryChanged") ? j.optBoolean("homeEntryChanged") : s.homeEntryOn;
+            s.iconChanged = j.has("iconChanged") ? j.optBoolean("iconChanged") : s.iconOn;
+            s.homeChanged = j.has("homeChanged") ? j.optBoolean("homeChanged") : s.homeWasOurs();
             s.ended = j.optBoolean("ended", false);
             s.homeOwed = j.optBoolean("homeOwed", false);
             s.homeTries = j.optInt("homeTries", 0);
@@ -401,6 +433,11 @@ final class LauncherVisit {
                     + " HOME entry for the visit");
         }
         if (moveHome) {
+            // (Each change is on file before it is made: a restart in between still puts it back.)
+            if (!s.homeChanged) {
+                s.homeChanged = true;
+                save(s);
+            }
             String r;
             try {
                 r = env.setHome(stock);
@@ -413,16 +450,26 @@ final class LauncherVisit {
             boolean asWanted = true;
             // Never the last HOME entry off: with no other home the launcher keeps it.
             if (homeEntry && stock != null) {
+                if (!s.homeEntryChanged) {
+                    s.homeEntryChanged = true;
+                    save(s);
+                }
                 ShellCmd.Result r = env.entry(SET_HOME_ENTRY, "off");
                 add(how, "HOME entry off: " + r.brief());
                 if (answer(r, false) != Answer.DONE) asWanted = false;
             }
             if (!Boolean.FALSE.equals(s.iconMethod) && entryOn(env.iconEntryState(), true)) {
+                boolean was = s.iconChanged;
+                if (!was) {
+                    s.iconChanged = true;
+                    save(s);
+                }
                 ShellCmd.Result r = env.entry(SET_ICON_ENTRY, "off");
                 Answer a = answer(r, false);
                 add(how, "icon off: " + r.brief());
                 if (a == Answer.UNKNOWN_METHOD) {
                     s.iconMethod = false;
+                    s.iconChanged = was;
                     save(s);
                     add(how, "this launcher is too old to hide its icon; it stays");
                 } else if (a == Answer.DONE && s.iconMethod == null) {
@@ -473,10 +520,15 @@ final class LauncherVisit {
         }
         if (!s.ended) {
             s.ended = true;
-            // HOME goes back only to a launcher that had it, and that is still wanted as the home.
-            s.homeOwed = s.homeWasOurs() && Boolean.TRUE.equals(env.homeWanted());
+            // HOME goes back only to a launcher the visit took it from, and that is still wanted as the home.
+            s.homeOwed = s.homeChanged && s.homeWasOurs() && Boolean.TRUE.equals(env.homeWanted());
+            if (!s.homeOwed && !s.entriesOwed()) {
+                // Nothing of it is the visit's to put back (off at the start, say): nothing to wait for either.
+                finish("nothing of the launcher to put back (before the visit: " + describe(s) + ")");
+                return;
+            }
             save(s);
-            env.journal("service-visit-over", "putting back " + describe(s));
+            env.journal("service-visit-over", "putting back " + owed(s) + " (" + describe(s) + ")");
         }
         restore();
     }
@@ -501,6 +553,10 @@ final class LauncherVisit {
                 s.homeOwed = false;
                 save(s);
             }
+            if (!s.entriesOwed()) {
+                finish("OverDrive Launcher is off, and no entry of it is the visit's to put back");
+                return;
+            }
             if (phase != DEFERRED) {
                 phase = DEFERRED;
                 env.holdBars(null);
@@ -511,8 +567,8 @@ final class LauncherVisit {
         }
         phase = RESTORING;
         StringBuilder how = new StringBuilder();
-        boolean homeEntry = put(s, SET_HOME_ENTRY, s.homeEntryOn, how);
-        boolean icon = put(s, SET_ICON_ENTRY, s.iconOn, how);
+        boolean homeEntry = putBack(s, SET_HOME_ENTRY, how);
+        boolean icon = putBack(s, SET_ICON_ENTRY, how);
         boolean home = !s.homeOwed;
         if (s.homeOwed && !Boolean.TRUE.equals(env.homeWanted())) {
             // The owner gave HOME away meanwhile (kept the home that has it, say): that stands.
@@ -542,27 +598,42 @@ final class LauncherVisit {
         finish(how.length() > 0 ? how.toString() : "nothing had changed");
     }
 
-    /** One entry as the file has it; true when it is. */
-    private boolean put(Snapshot s, String method, boolean wantOn, StringBuilder how) {
+    /**
+     * One entry the visit turned off, on again; true when it is, or when it isn't the visit's to put back (it never
+     * changed it, or it was off before). Once back it is the owner's: not put back again.
+     */
+    private boolean putBack(Snapshot s, String method, StringBuilder how) {
         boolean icon = SET_ICON_ENTRY.equals(method);
-        // A launcher too old for the icon's method never had it changed.
-        if (icon && Boolean.FALSE.equals(s.iconMethod)) return true;
+        if (!(icon ? s.iconOwed() : s.homeEntryOwed())) return true;
         // The icon on again is always asked for, and its reply (read back by the launcher, in its user) decides: no
         // read that says it is on already may leave it off for good.
-        if (!(icon && wantOn)) {
-            int state = icon ? env.iconEntryState() : env.homeEntryState();
-            if (state >= 0 && entryOn(state, icon) == wantOn) return true;
+        if (!icon) {
+            int state = env.homeEntryState();
+            if (state >= 0 && entryOn(state, false)) {
+                back(s, false);
+                return true;
+            }
         }
-        ShellCmd.Result r = env.entry(method, wantOn ? "on" : "off");
-        Answer a = answer(r, wantOn);
-        add(how, (icon ? "icon " : "HOME entry ") + (wantOn ? "on" : "off") + ": " + r.brief());
-        if (a == Answer.DONE) return true;
+        ShellCmd.Result r = env.entry(method, "on");
+        Answer a = answer(r, true);
+        add(how, (icon ? "icon" : "HOME entry") + " on: " + r.brief());
+        if (a == Answer.DONE) {
+            back(s, icon);
+            return true;
+        }
         if (icon && a == Answer.UNKNOWN_METHOD) {
             s.iconMethod = false;
-            save(s);
+            back(s, true);
             return true;
         }
         return false;
+    }
+
+    /** An entry the visit turned off is on again. */
+    private void back(Snapshot s, boolean icon) {
+        if (icon) s.iconChanged = false;
+        else s.homeEntryChanged = false;
+        save(s);
     }
 
     /** HOME back to the launcher; Home pressed only in P, else once P is reached. True once HOME is the launcher's. */
@@ -680,6 +751,9 @@ final class LauncherVisit {
             s.home = Boolean.TRUE.equals(s.homeWanted) ? HOME_ALIAS : null;
             s.homeEntryOn = Boolean.TRUE.equals(s.homeWanted);
             s.iconOn = true;
+            s.homeEntryChanged = s.homeEntryOn;
+            s.iconChanged = true;
+            s.homeChanged = s.homeWasOurs();
             env.journal("service-visit-file-unreadable", t.getClass().getSimpleName() + ": " + t.getMessage()
                     + "; taken as " + describe(s));
             return s;
@@ -712,6 +786,15 @@ final class LauncherVisit {
         return "HOME " + (s.home == null ? "unset" : s.home) + ", HOME entry " + (s.homeEntryOn ? "on" : "off")
                 + ", icon " + (s.iconOn ? "on" : "off") + (Boolean.TRUE.equals(s.homeWanted)
                 ? ", wanted as the home" : "");
+    }
+
+    /** What End still puts back, for the journal. */
+    private static String owed(Snapshot s) {
+        StringBuilder b = new StringBuilder();
+        if (s.homeEntryOwed()) add(b, "the HOME entry on");
+        if (s.iconOwed()) add(b, "the icon on");
+        if (s.homeOwed) add(b, "HOME to the launcher");
+        return b.length() == 0 ? "nothing" : b.toString();
     }
 
     private static void add(StringBuilder how, String part) {
