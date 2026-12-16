@@ -483,6 +483,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     private val motionModel = com.overdrive.app.navmap.motion.NavMotionModel()
     private val cameraRig = com.overdrive.app.navmap.motion.NavCameraRig()
+    /** The way the car drives, for heading-up: held standing, backing up and over gaps; kept across resets. */
+    private val travelHeading = com.overdrive.app.navmap.motion.TravelHeading()
+    /** Free drive on the head unit: once the car drives off, the follow camera keeps it in the middle, its way up. */
+    private var freeDriveCamera = false
     private var motionTrack: com.overdrive.app.navmap.motion.RouteTrack? = null
     private var hud: com.overdrive.app.navmap.ui.NavHudController? = null
     /** The map controls' Glass kit: follows the map's day/night (onStyleLoaded) and size class (applyChromeSizing). */
@@ -783,7 +787,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         paneShownAt = now
         startGyroFusion()
         startHeadUnitProjectionPoll()
-        if (navigating) {
+        if (navigating || freeDriveCamera) {
             // The camera eases from the frame left on screen to the car, unless it went far meanwhile (a jump then).
             val pose = currentCameraPose()
             val fix = lastFix
@@ -791,6 +795,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 cameraRig.mode == com.overdrive.app.navmap.motion.NavCameraRig.Mode.FOLLOW &&
                 guidance.haversineMeters(pose.lat, pose.lng, fix.lat, fix.lng) <= SHOW_EASE_MAX_M
             ) cameraRig.follow(android.os.SystemClock.elapsedRealtime(), pose, SHOW_EASE_MS)
+        }
+        if (navigating) {
             // The HUD and banner skipped their updates while hidden: a tick now brings them up to date.
             mainHandler.removeCallbacks(guidanceRunnable)
             mainHandler.post(guidanceRunnable)
@@ -1299,7 +1305,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                     // leaves the camera alone when idle; only the follow below moves it.
                     feedMotionTruth(fix)
                     startMotionFollow()   // idempotent; 30/200ms adaptive tick
-                    if (idleFollowCamera && !wasPending && !idleFollowHeld()) followIdleCamera(fix.lat, fix.lng)
+                    // (in free drive the frame loop keeps the car in the middle)
+                    if (idleFollowCamera && !wasPending && !idleFollowHeld() && !freeDriveCamera) {
+                        followIdleCamera(fix.lat, fix.lng)
+                    }
                 }
             }
             mainHandler.postDelayed(this, GUIDANCE_TICK_MS)
@@ -2109,6 +2118,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         snapCandidate = null
         motionEstimator.reset()
         motionModel.reset()
+        // (which way the car faces there is anyone's guess until it drives)
+        travelHeading.clear()
     }
 
     /** A far fix waiting for a second, nearby one before the shown pose jumps there. */
@@ -5372,13 +5383,18 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         val target = lastFix?.let { LatLng(it.lat, it.lng) }
             ?: pts.firstOrNull()?.let { LatLng(it.lat, it.lng) }
             ?: return
-        // Heading-up bearing: aim down the first route segment so the view faces the
+        // Heading-up bearing: aim down the route's first stretch so the view faces the
         // direction of travel even before the car moves (GPS bearing is noise at 0
-        // speed). Fall back to the last camera bearing for a degenerate 1-pt route.
-        val bearing = if (pts.size >= 2)
-            NavGeometry.bearing(pts[0].lat, pts[0].lng, pts[1].lat, pts[1].lng) else lastBearing
+        // speed); the way it drives if it already does (a route that begins with a U-turn).
+        // Over 20 m, not the first segment: two near-identical first points point anywhere.
+        // Fall back to the last camera bearing for a degenerate 1-pt route.
+        val routeBearing = trackFor(route)?.chordBearing(0.0, 0.0, START_BEARING_M)
+        val bearing = if (travelHeading.isLive(android.os.SystemClock.elapsedRealtime())) travelHeading.degrees
+            else routeBearing ?: lastBearing
         lastBearing = bearing
         motionModel.seedBearing(bearing)
+        // (guidance's camera from here; free drive's ends)
+        freeDriveCamera = false
         cameraRig.reset()
         mainHandler.removeCallbacks(recenterAfterFree)
         // With a fix the frame loop eases into the follow view; without one, show the immersive view now.
@@ -5429,8 +5445,15 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         findViewById<View>(R.id.mapControlsTop)?.visibility = View.VISIBLE
         // The toolbar back chevron is back — retire the immersive back FAB.
         findViewById<View>(R.id.fabNavBack)?.visibility = View.GONE
+        // Still driving: free drive follows on from guidance, levelled and zoomed out as below, the way of travel kept up
+        // (the trip's plan goes with it, a place sheet would keep the camera).
+        val mp = map ?: return
+        if (openPlaceSheet == null && travelHeading.isLive(android.os.SystemClock.elapsedRealtime())) {
+            followFreeDrive(mp.cameraPosition.zoom.coerceIn(DEFAULT_ZOOM, FOLLOW_ZOOM), 0.0)
+            return
+        }
         // Level the camera back to top-down north-up, dropping the follow camera's puck anchor padding.
-        map?.let { m ->
+        mp.let { m ->
             val pos = org.maplibre.android.camera.CameraPosition.Builder()
                 .target(m.cameraPosition.target)
                 .tilt(0.0)
@@ -5497,13 +5520,17 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             kotlin.math.abs(pose.bearing - last.bearing) < 1e-3 && kotlin.math.abs(pose.paddingTop - last.paddingTop) < 0.5
         ) return cameraRig.transitioning
         // Sub-pixel camera moves can't be seen: let them add up (the rig is time-based) instead of rendering each one.
+        // A turn counts in pixels too, at the corner furthest from the puck it turns about.
         if (optCamPx && !last.lat.isNaN() && !cameraRig.transitioning) {
             val mpp = com.overdrive.app.navmap.motion.NavFrameLoop.metersPerPixel(pose.lat, pose.zoom, resources.displayMetrics.density)
             val movedPx = guidance.haversineMeters(last.lat, last.lng, pose.lat, pose.lng) / mpp
             var dB = kotlin.math.abs(pose.bearing - last.bearing) % 360.0
             if (dB > 180.0) dB = 360.0 - dB
+            val minDeg = com.overdrive.app.navmap.motion.NavFrameLoop.minVisibleTurnDeg(
+                mapView.width, mapView.height, (mapView.height + pose.paddingTop) / 2.0)
             if (!com.overdrive.app.navmap.motion.NavFrameLoop.cameraMoveVisible(movedPx, dB, kotlin.math.abs(pose.zoom - last.zoom),
-                    kotlin.math.abs(pose.tilt - last.tilt), kotlin.math.abs(pose.paddingTop - last.paddingTop))) return false
+                    kotlin.math.abs(pose.tilt - last.tilt), kotlin.math.abs(pose.paddingTop - last.paddingTop),
+                    minDeg = minDeg)) return false
         }
         mp.moveCamera(
             CameraUpdateFactory.newCameraPosition(
@@ -5698,8 +5725,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             mainHandler.postDelayed(recenterAfterFree, com.overdrive.app.navmap.motion.NavCameraRig.RECENTER_AFTER_MS)
             return
         }
-        // idle: the driver took the map
-        if (!navigating && !clusterMode) idleFollowCamera = false
+        // idle: the driver took the map (free drive with it)
+        if (!navigating && !clusterMode) {
+            idleFollowCamera = false
+            freeDriveCamera = false
+        }
         if (!navigating || clusterMode) return
         cameraRig.free(android.os.SystemClock.elapsedRealtime())
         val h = hud
@@ -6021,6 +6051,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     }
 
     private fun feedMotionTruth(fix: RoadSenseHazardApiClient.LatLngFix) {
+        // The gear rides on every daemon fix, the direct ones in between have none: the travel heading reads it here.
+        fix.gear?.let { gearRead = it; gearReadAt = android.os.SystemClock.elapsedRealtime() }
         val ts = fix.timestampMs
         // Drop a duplicate OR OUT-OF-ORDER re-poll (ts <= last fed) so we don't re-anchor
         // the dead-reckon clock. Equality covers the 4s re-send of the same fix; the <=
@@ -6066,6 +6098,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         lastTruthElapsedMs = ingestMono
         lastFixCaptureMonoMs = ingestMono
         lastAcceptedFixMonoMs = ingestMono   // daemon feed is accepted (ingest=now > baseline)
+        // (the daemon resends its last fix, and keeps a bearing from a while back: only a fresh fix is a course)
+        val measured = if (fix.measuredAtMono > 0L) fix.measuredAtMono else ingestMono
+        if (ingestMono - measured <= com.overdrive.app.navmap.motion.TravelHeading.STALE_MS) {
+            travelHeading.onFix(measured, fix.lat, fix.lng, fix.bestSpeedMps, fix.bearing, fix.accuracy, drivingForward())
+        }
         motionEstimator.onTruthPoint(
             lat = fix.lat, lng = fix.lng,
             // Prefer the smooth BYD CAN wheel speed over noisy GPS speed (falls back to
@@ -6229,6 +6266,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             // the noisy GPS speed; fall back to the fix's own speed, else 0.
             val canMps = lastFix?.canSpeedKmh?.let { it / 3.6 }
             val speedMps = canMps ?: (if (loc.hasSpeed()) loc.speed.toDouble() else 0.0)
+            // The heading-up reference takes every real fix, accepted below or not (the estimator's baseline is its own).
+            travelHeading.onFix(
+                captureMono, loc.latitude, loc.longitude, speedMps,
+                if (loc.hasBearing()) loc.bearing.toDouble() else null,
+                if (loc.hasAccuracy()) loc.accuracy.toDouble() else null, drivingForward()
+            )
             val result = motionEstimator.onTruthPoint(
                 lat = loc.latitude, lng = loc.longitude,
                 speedMps = speedMps,
@@ -6293,9 +6336,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             return false
         }
         trackFor(if (navigating) guidance.activeRoute() else null)
+        val headingLive = travelHeading.isLive(nowMono)
         motionModel.update(
             nowMono, m.lat, m.lng, m.speedMps, m.bearingDeg, lastAcceptedFixMonoMs,
-            if (navigating) routeSnap else null
+            if (navigating) routeSnap else null, travelHeading.degrees, headingLive
         )
         if (navigating && motionModel.onRoute) {
             trafficTraveledM = motionModel.routeS
@@ -6303,8 +6347,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         lastBearing = motionModel.puckBearing
         updateLocationPuckAt(motionModel.lat, motionModel.lng, motionModel.puckBearing)
-        // Puck only while idle-browsing on the head unit: the camera stays where the user put it.
-        val cameraMoving = (navigating || clusterMode) && driveCamera(nowMono)
+        // Idle on the head unit the camera stays where the driver put it, until free drive follows the car.
+        val cameraMoving = if (navigating || clusterMode) driveCamera(nowMono) else freeDriveFrame(nowMono, headingLive)
         hud?.let { h ->
             if (!lastCameraPose.lat.isNaN() && cameraRig.mode != com.overdrive.app.navmap.motion.NavCameraRig.Mode.FREE) {
                 h.setCompass(lastCameraPose.bearing, cameraRig.northUp)
@@ -6329,6 +6373,37 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             ?.let { Log.i("NavPerf", it) }
         if (!keep) motionFollowActive = false
         return keep
+    }
+
+    // ---- Free drive (head unit, no trip) --------------------------------------
+    // The idle map is a calm north-up view while the car stands. Once it drives off forward, the frame loop follows it
+    // with the camera: the car in the middle at the driver's zoom and tilt, its way of travel up (or north up, as the
+    // compass was set). Standing again holds the view; panning, a route preview or a place sheet hands it back.
+
+    // The idle follow is the driver's to have: not taken by a pan, not held by a plan or a place on screen.
+    private fun freeDriveFollows(): Boolean =
+        !navigating && !clusterMode && idleFollowCamera && !idleFollowHeld() && !recenterPending
+
+    /** One frame of free drive; true while the camera still moves. */
+    private fun freeDriveFrame(nowMono: Long, headingLive: Boolean): Boolean {
+        if (!freeDriveFollows()) {
+            freeDriveCamera = false
+            return false
+        }
+        if (!freeDriveCamera) {
+            if (!headingLive) return false
+            val cp = map?.cameraPosition ?: return false
+            followFreeDrive(cp.zoom, cp.tilt)
+        }
+        return driveCamera(nowMono)
+    }
+
+    // Free drive from the next frame at [zoom] and [tilt], easing in from where the camera is.
+    private fun followFreeDrive(zoom: Double, tilt: Double) {
+        if (!freeDriveCamera) Log.i("RoadSenseMap", "free drive: the camera follows the car")
+        freeDriveCamera = true
+        cameraRig.freeDrive(zoom, tilt)
+        startMotionFollow()
     }
 
     /** Elapsed-realtime stamp captured when lastFix was set, to convert the daemon
@@ -6694,6 +6769,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     private fun clearOfLastStop(): Boolean = tripDest()?.let { tripStops.clearOfLastStop(it.lat, it.lng) } ?: true
 
     private fun gearKnown(): Boolean = gearRead != null && android.os.SystemClock.elapsedRealtime() - gearReadAt <= GEAR_HOLD_MS
+
+    // Whether a fix's course is the way the car faces: a forward gear (true), R (false), else not known (N, P, none).
+    private fun drivingForward(): Boolean? =
+        if (gearKnown()) com.overdrive.app.navmap.motion.TravelHeading.forwardOf(gearRead) else null
 
     private fun clearLeftAt() {
         leftAtDest = false
@@ -7065,14 +7144,24 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 if (fix != null) {
                     lastFix = fix
                     recenterPending = false
-                    // Center on the live fix at street zoom with a gentle north-up
-                    // RESTING TILT so the idle map reads as a modern 3D perspective
-                    // (buildings/road casings gain depth) instead of a flat top-down
-                    // sheet. North-up (bearing 0) keeps it a calm "where am I" view —
-                    // heading-up + steep tilt is reserved for active guidance. The tilt
-                    // is suppressed on the non-touch cluster (its follow loop owns the
-                    // camera) and while navigating (guidance owns it).
-                    centreOn(fix.lat, fix.lng)
+                    // Driving on (no trip, head unit): the follow camera takes the car, its way of travel up, at
+                    // street zoom with the resting tilt.
+                    if (!navigating && !clusterMode && !idleFollowHeld() &&
+                        travelHeading.isLive(android.os.SystemClock.elapsedRealtime())
+                    ) {
+                        followFreeDrive(FOLLOW_ZOOM, restingTilt())
+                    } else {
+                        // Center on the live fix at street zoom with a gentle north-up
+                        // RESTING TILT so the idle map reads as a modern 3D perspective
+                        // (buildings/road casings gain depth) instead of a flat top-down
+                        // sheet. North-up (bearing 0) keeps it a calm "where am I" view
+                        // while the car stands; heading-up + steep tilt is reserved for
+                        // active guidance, free drive turns the map once it drives off. The
+                        // tilt is suppressed on the non-touch cluster (its follow loop owns
+                        // the camera) and while navigating (guidance owns it).
+                        freeDriveCamera = false
+                        centreOn(fix.lat, fix.lng)
+                    }
                     updateLocationPuck(fix)
                     MapTilePrefetcher.schedulePrefetch(
                         applicationContext, STYLE_URL, fix.lat, fix.lng, resources.displayMetrics.density
@@ -7089,12 +7178,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
      * Draw/move the location puck: MapLibre's native location-indicator layer with the
      * directional arrow over a soft ground shadow. Its pose is a paint property, so it moves
      * in the same frame as the camera (a GeoJSON source is re-tiled on a worker and lands a
-     * frame late). Falls back to the last bearing when the fix has none. Created lazily on
-     * the first fix, above the hazard layers.
+     * frame late). Points the travel heading while it is current, else the last one shown (a fix's own
+     * bearing points out of the rear while backing up). Created lazily on the first fix, above the hazard layers.
      */
     private fun updateLocationPuck(fix: RoadSenseHazardApiClient.LatLngFix) {
-        val bearing = fix.bearing?.takeIf { fix.bestSpeedMps > IMMERSIVE_MIN_SPEED_MPS } ?: lastBearing
-        updateLocationPuckAt(fix.lat, fix.lng, bearing)
+        val live = travelHeading.isLive(android.os.SystemClock.elapsedRealtime())
+        updateLocationPuckAt(fix.lat, fix.lng, if (live) travelHeading.degrees else lastBearing)
     }
 
     private var puckLayer: org.maplibre.android.style.layers.Layer? = null
@@ -7359,6 +7448,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             // direct fix then re-pins both and the gate re-engages normally.
             lastDirectFixSeenMonoMs = 0L
             lastAcceptedFixMonoMs = 0L
+            // (the shown headings stay what the screen shows; the first fix driving forward turns them at once)
         }
         // Subscribe to the platform location provider directly (low-latency truth feed;
         // see startDirectGps). Idempotent + permission-safe; the daemon poll below stays
@@ -7471,6 +7561,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     /** Animate the camera zoom by [delta] levels (+in / -out), clamped by the map. */
     private fun zoomBy(delta: Double) {
         val mlMap = map ?: return
+        // Free drive moves the camera every frame, which would cut the zoom's own ease short: it eases there itself.
+        if (freeDriveCamera && freeDriveFollows()) {
+            cameraRig.zoomFreeDrive((cameraRig.freeDriveZoom + delta).coerceIn(mlMap.minZoomLevel, mlMap.maxZoomLevel))
+            startMotionFollow()
+            return
+        }
         val target = mlMap.cameraPosition.zoom + delta
         mlMap.animateCamera(CameraUpdateFactory.zoomTo(target), 300)
     }
@@ -7826,7 +7922,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         const val IMMERSIVE_TILT = NavCameraRig.GUIDANCE_TILT
         const val RESTING_TILT = NavCameraRig.RESTING_TILT
         const val IMMERSIVE_ZOOM = 17.5
-        const val IMMERSIVE_MIN_SPEED_MPS = 1.5 // below this, GPS bearing is noise → hold last
+        /** The route's first metres a trip's view starts out facing down. */
+        const val START_BEARING_M = 20.0
 
         /** Cluster keep-warm repaint interval (ms): bounds how long a silently-recreated
          *  WHEN_DIRTY surface can stay black before a triggerRepaint() repaints it. ~3s is

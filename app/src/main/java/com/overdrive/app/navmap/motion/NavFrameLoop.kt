@@ -141,6 +141,22 @@ class NavFrameLoop(
                 density.coerceAtLeast(0.5f)
 
         /**
+         * The smallest camera turn (degrees) that moves something on a [widthPx] × [heightPx] map by a pixel: the
+         * camera turns about the puck at [pivotYPx] from the top, so the corner furthest from it moves the most
+         * (about 0.05° on a 1920 × 720 head unit, where a flat 0.5° stepped its corners some 9 px a frame).
+         */
+        @JvmStatic
+        fun minVisibleTurnDeg(widthPx: Int, heightPx: Int, pivotYPx: Double): Double {
+            if (widthPx <= 0 || heightPx <= 0) return MAX_TURN_STEP_DEG
+            val y = pivotYPx.coerceIn(0.0, heightPx.toDouble())
+            val r = kotlin.math.hypot(widthPx / 2.0, kotlin.math.max(y, heightPx - y))
+            return Math.toDegrees(1.0 / r).coerceIn(MIN_TURN_STEP_DEG, MAX_TURN_STEP_DEG)
+        }
+
+        private const val MIN_TURN_STEP_DEG = 0.02
+        private const val MAX_TURN_STEP_DEG = 0.5
+
+        /**
          * True when a camera change would show: [movedPx] of travel at least [minPx], a bearing turn of [minDeg], or a
          * zoom, tilt or top-padding change big enough for a frame. Smaller changes add up until they show.
          */
