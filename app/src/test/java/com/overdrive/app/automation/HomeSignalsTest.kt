@@ -86,10 +86,12 @@ class HomeSignalsTest {
 
     @Test
     fun relayedSignalsShowAtOnce() {
-        // the call state is relayed and stored whatever reads it: the map is always its latest word
-        Automations.publishExternalEvent("callState", "ringing")
-        HomeSignals.set(setOf(BydEvent.CALL_STATE))
-        assertEquals("ringing", (HomeSignals.read(BydEvent.CALL_STATE) as StringValue).value)
+        // the call state is relayed and stored whatever reads it (forceStore): the map is always its latest word. (A
+        // probe of its type: the seed test owns the plain call state's first value in this JVM.)
+        val relayed = EventData(BydEvent.CALL_STATE.type, mapOf("probe" to "home"))
+        Automations.update(relayed, "ringing", true)
+        HomeSignals.set(setOf(relayed))
+        assertEquals("ringing", (HomeSignals.read(relayed) as StringValue).value)
     }
 
     @Test
