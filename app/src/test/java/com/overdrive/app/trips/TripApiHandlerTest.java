@@ -121,6 +121,33 @@ public class TripApiHandlerTest {
         assertEquals(8.5, points.getJSONArray(0).getDouble(1), 0);
     }
 
+    @Test
+    public void fuelFillRoutesCheckTheVerbTheDatabaseAndTheBody() throws Exception {
+        TrackingManager manager = new TrackingManager();
+        TripApiHandler handler = new TripApiHandler(manager);
+        assertStatus(handler, "/api/trips/fuel-fills", "GET", 500);
+        assertStatus(handler, "/api/trips/fuel-fills/7", "DELETE", 500);
+        assertStatus(handler, "/api/trips/fuel-fills", "PUT", 405);
+        assertStatus(handler, "/api/trips/fuel-fills/7", "GET", 405);
+        assertStatus(handler, "/api/trips/fuel-fills/abc", "DELETE", 404);
+
+        // a database with no store open: reads are empty, a missing fill is a 404, bad input a 400
+        manager.database = new TrackingDatabase();
+        JSONObject list = handler.handleRequest("/api/trips/fuel-fills", "GET", null, null);
+        assertTrue(list.getBoolean("success"));
+        assertEquals(0, list.getJSONArray("fills").length());
+        assertEquals(1.75, list.getDouble("currentPricePerL"), 0);
+        assertEquals("USD", list.getString("currency"));
+        assertStatus(handler, "/api/trips/fuel-fills/7", "DELETE", 404);
+        for (String body : new String[]{"not json", "{}", "{\"litres\":40}", "{\"litres\":-1,\"totalCost\":9}"}) {
+            JSONObject response = handler.handleRequest("/api/trips/fuel-fills", "POST", null, body);
+            assertEquals(body, 400, response.getInt("_status"));
+        }
+        JSONObject unsaved = handler.handleRequest("/api/trips/fuel-fills", "POST", null,
+                "{\"litres\":40,\"totalCost\":120}");
+        assertEquals(500, unsaved.getInt("_status"));
+    }
+
     private static void assertStatus(TripApiHandler handler, String uri, String method, int status)
             throws Exception {
         JSONObject response = handler.handleRequest(uri, method, null, null);
