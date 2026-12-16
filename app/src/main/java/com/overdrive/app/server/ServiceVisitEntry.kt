@@ -18,7 +18,9 @@ import org.json.JSONObject
  * RailsRegistrationProvider, as LauncherBundle asks the launcher for its HOME alias:
  * `content call --uri content://com.overdrive.app.rails --method serviceVisit --arg hide|show|state
  * [--extra state:i:N] [--extra keep:s:JSON]`. Only the shell and root may ask. The answer is a Bundle
- * `{ok, state, error?}`: whether it was done, MainActivity's component state now, and why not.
+ * `{ok, state, error?}`: whether it was done, MainActivity's component state now, and why not. Beside `ok`, an
+ * error tells what else went wrong: the tasks a hide could not remove from Recents (the daemon asks again), or the
+ * saved visit a state could not read.
  *
  * - `hide`: finishes the app's tasks and removes them from Recents, then turns MainActivity off;
  * - `show`: sets it back to `state`, an enabled state (DEFAULT when none is given);
@@ -51,6 +53,10 @@ object ServiceVisitEntry {
     @Volatile
     private var refusedLogged = false
 
+    /** The self-heal's reasons for leaving MainActivity as it is that this process has warned about (guarded by itself). */
+    private val warnedReasons = HashSet<String>()
+    private const val STAYS_OFF = "MainActivity is off and stays off:"
+
     /** What the app's package and activity managers and its saved config do for this; JVM tests install a fake. */
     internal interface Host {
         /** Finishes every task of this app and removes it from Recents. */
@@ -67,6 +73,9 @@ object ServiceVisitEntry {
 
         /** Wall clock, ms. */
         fun now(): Long
+
+        /** Logs a warning. */
+        fun warn(message: String)
     }
 
     /** The answer the daemon gets: whether it was done, MainActivity's state now (-1: unknown), and why not. */
@@ -145,26 +154,47 @@ object ServiceVisitEntry {
 
     /**
      * MainActivity off with no hidden visit on: back to DEFAULT. Only a successful config read that shows no hidden
-     * visit may turn it on; a failed read does nothing, and so does a hide or show that comes in meanwhile.
+     * visit may turn it on; a failed read does nothing, and so does a hide or show that comes in meanwhile. Whenever
+     * it leaves MainActivity as it is for a reason other than its being on, it warns why, once per reason in this
+     * process ([warned]).
      */
-    internal fun selfHeal(host: Host): Boolean {
+    internal fun selfHeal(host: Host, warned: MutableSet<String> = warnedReasons): Boolean {
         val seen = synchronized(lock) { changes }
-        // The normal case: MainActivity is on, and nothing is read or changed.
-        val now = try { host.entryState() } catch (unreadable: Throwable) { return false }
+        val now = try {
+            host.entryState()
+        } catch (unreadable: Throwable) {
+            return leftAsIs(host, warned, "entry", "Entry check: MainActivity's state can't be read (${describe(unreadable)})")
+        }
+        // The normal case: MainActivity is on, and nothing is read, changed or logged.
         if (now != DISABLED) return false
-        val section = try { host.readVisit() } catch (unreadable: Throwable) { return false }
-        if (hiddenVisitOn(section, host.now())) return false
+        val section = try {
+            host.readVisit()
+        } catch (unreadable: Throwable) {
+            return leftAsIs(host, warned, "config",
+                "$STAYS_OFF the saved Service Mode state can't be read (${describe(unreadable)})")
+        }
+        if (hiddenVisitOn(section, host.now())) {
+            return leftAsIs(host, warned, "visit", "$STAYS_OFF a hidden Service Mode visit is on")
+        }
         synchronized(lock) {
             // A hide since (a new visit, saved before its hide) or a show has the last word.
-            if (changes != seen) return false
-            return try {
-                host.setEntryState(DEFAULT, PackageManager.DONT_KILL_APP)
-                changes++
-                true
-            } catch (failed: Throwable) {
-                false
+            if (changes != seen) {
+                return leftAsIs(host, warned, "raced", "Entry check: a hide or show came in meanwhile and has the last word")
             }
+            try {
+                host.setEntryState(DEFAULT, PackageManager.DONT_KILL_APP)
+            } catch (failed: Throwable) {
+                return leftAsIs(host, warned, "change", "$STAYS_OFF turning it on failed (${describe(failed)})")
+            }
+            changes++
+            return true
         }
+    }
+
+    /** Warns why the self-heal leaves MainActivity as it is, once per [reason] in this process; always false. */
+    private fun leftAsIs(host: Host, warned: MutableSet<String>, reason: String, message: String): Boolean {
+        if (synchronized(warned) { warned.add(reason) }) host.warn(message)
+        return false
     }
 
     private fun trusted(uid: Int): Boolean = uid == RailsContract.SHELL_UID || uid == ROOT_UID
@@ -191,12 +221,17 @@ object ServiceVisitEntry {
 
     /**
      * Reports MainActivity's state, and tells this process again what the saved visit is: read straight from the
-     * config, and not at all when it can't be read or when a hide or show came in meanwhile (theirs is newer).
+     * config, and not at all when it can't be read (the answer then says so) or when a hide or show came in
+     * meanwhile (theirs is newer).
      */
     private fun state(host: Host): Answer {
         val seen = synchronized(lock) { changes }
         val now = try { host.entryState() } catch (unreadable: Throwable) { return Answer(false, -1, describe(unreadable)) }
-        val section = try { host.readVisit() } catch (unreadable: Throwable) { return Answer(true, now, null) }
+        val section = try {
+            host.readVisit()
+        } catch (unreadable: Throwable) {
+            return Answer(true, now, "the saved visit can't be read: ${describe(unreadable)}")
+        }
         synchronized(lock) {
             if (changes == seen) ServiceVisit.applyInApp(hiddenVisitOn(section, host.now()), section?.optJSONObject("keep"))
         }
@@ -276,5 +311,9 @@ object ServiceVisitEntry {
         override fun readVisit(): JSONObject? = UnifiedConfigManager.readDurableConfigStrict().optJSONObject(SECTION)
 
         override fun now(): Long = System.currentTimeMillis()
+
+        override fun warn(message: String) {
+            Log.w(TAG, message)
+        }
     }
 }

@@ -289,6 +289,29 @@ public class ServiceModeHiddenTest {
         assertEquals("0", fake.global);
     }
 
+    @Test
+    public void taskRemovalFailureIsRetried() throws Exception {
+        // The app turned its entry off, but a task of it stayed in Recents.
+        fake.taskFailures = 1;
+        startHidden(new JSONArray(), null);
+
+        JSONObject status = ServiceModeManager.getStatus();
+        assertTrue("the icon counts as hidden", status.getBoolean("entryHidden"));
+        assertTrue(status.getString("lastError"), status.getString("lastError").contains(FakePlatform.TASK_ERROR));
+        assertEquals(1, count(fake.calls, "entry:hide"));
+
+        // The entry already reads off, yet the next tick asks again (hide is idempotent); now every task goes.
+        ServiceModeManager.tickForTest();
+        assertEquals(2, count(fake.calls, "entry:hide"));
+        status = ServiceModeManager.getStatus();
+        assertTrue(status.getBoolean("entryHidden"));
+        assertEquals("", status.getString("lastError"));
+
+        // Done: it stops asking.
+        ServiceModeManager.tickForTest();
+        assertEquals(2, count(fake.calls, "entry:hide"));
+    }
+
     // ---- End ----
 
     @Test
@@ -336,6 +359,20 @@ public class ServiceModeHiddenTest {
         assertEquals(3, count(fake.calls, "entry:show:0"));
         assertEquals(0, fake.entry);
         assertEquals("", ServiceModeManager.getStatus().getString("lastError"));
+    }
+
+    @Test
+    public void endSendsShowWhenStateUnknown() throws Exception {
+        startHidden(new JSONArray(), null);
+        // The app can't say what state its entry is in: End asks it to show anyway, and takes its answer.
+        fake.entryUnknown = true;
+
+        JSONObject result = ServiceModeManager.endServiceMode();
+
+        assertTrue(result.toString(), result.optBoolean("success"));
+        assertEquals(1, count(fake.calls, "entry:show:0"));
+        assertEquals(0, fake.entry);
+        assertFalse(saved().getBoolean("enabled"));
     }
 
     @Test
@@ -1169,6 +1206,11 @@ public class ServiceModeHiddenTest {
         int entry = 0;
         int entryFailures;
         int showFailures;
+        /** Hides that turn the entry off but leave a task in Recents, reporting {@link #TASK_ERROR}. */
+        int taskFailures;
+        static final String TASK_ERROR = "tasks: IllegalArgumentException: task gone";
+        /** The app can't say what state its entry is in (the state question gets no answer). */
+        boolean entryUnknown;
         /** Shell commands starting with this fail. */
         String failingCommand;
         /** Reads of the serviceMode section that fail before one succeeds. */
@@ -1196,6 +1238,8 @@ public class ServiceModeHiddenTest {
             entry = 0;
             entryFailures = 0;
             showFailures = 0;
+            taskFailures = 0;
+            entryUnknown = false;
             failingCommand = null;
         }
 
@@ -1245,7 +1289,7 @@ public class ServiceModeHiddenTest {
         @Override
         public int entryState(int user) {
             log("entryState");
-            return entry;
+            return entryUnknown ? -1 : entry;
         }
 
         /** The saved Service Mode state when the app was last told [action]: what its next config read sees. */
@@ -1271,6 +1315,10 @@ public class ServiceModeHiddenTest {
                     return new Entry(false, entry, "the app did not answer");
                 }
                 entry = 2;
+                if (taskFailures > 0) {
+                    taskFailures--;
+                    return new Entry(true, entry, TASK_ERROR);
+                }
             } else {
                 log("entry:show:" + state);
                 gatesOffAtShow = !ServiceVisit.isHidden();

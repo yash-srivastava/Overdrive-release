@@ -2924,6 +2924,7 @@
     "invalid_preset": "Invalid Service Mode preset value: {0}",
     "snapshot_failed": "Could not read the head unit's current settings, so nothing was changed: {0}",
     "entry_hide_failed": "OverDrive's icon is not hidden yet: {0}",
+    "entry_tasks_failed": "OverDrive is still in Recents: {0}",
     "entry_restore_failed": "OverDrive's icon is not back yet: {0}",
     "icon_setting_failed": "The app-info icon setting is not changed yet: {0}",
     "icon_setting_restore_failed": "The app-info icon setting is not restored yet: {0}"

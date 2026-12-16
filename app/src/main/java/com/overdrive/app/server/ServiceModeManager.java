@@ -62,6 +62,8 @@ public final class ServiceModeManager {
     private static final String[] FEATURES = {
             "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions"};
     private static final int ENTRY_OFF = PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+    /** Saved while the app reports a task it could not remove from Recents: each tick asks it again. */
+    private static final String ENTRY_TASKS_LEFT = "entryTasksLeft";
     /** Why a visit ended: by hand, from the phone page, from Telegram, by the on-car combo, or by its end date. */
     public static final String END_MANUAL = "manual";
     public static final String END_PHONE = "phone";
@@ -1003,16 +1005,24 @@ public final class ServiceModeManager {
 
     /**
      * A hidden visit's own steps, each verified: OverDrive's entry off, then the app-info icons setting at 0 (only
-     * with its old value recorded). Returns whether the verified entry state changed.
+     * with its old value recorded). Returns whether the verified entry state, or a task still to remove from
+     * Recents, changed.
      */
     private static boolean hideLocked(JSONObject state, List<String> failures) throws JSONException {
         int user = targetUser(state);
         boolean entryHidden = platform.entryState(user) == ENTRY_OFF;
-        if (!entryHidden) {
+        boolean tasksLeft = state.optBoolean(ENTRY_TASKS_LEFT, false);
+        // Asked again while the app still reports a task it could not remove from Recents (hide is idempotent).
+        if (!entryHidden || tasksLeft) {
             ServiceModePlatform.Entry result = platform.entry(user, "hide", ENTRY_OFF);
-            entryHidden = result.ok && result.state == ENTRY_OFF;
-            if (entryHidden) {
-                logger.info("OverDrive's launcher entry is off for the visit");
+            if (result.ok && result.state == ENTRY_OFF) {
+                if (!entryHidden) logger.info("OverDrive's launcher entry is off for the visit");
+                entryHidden = true;
+                // Off, but a task stayed in Recents: status says so, and the next tick asks again.
+                tasksLeft = !result.error.isEmpty();
+                if (tasksLeft) failures.add(Messages.get("service_mode.entry_tasks_failed", result.error));
+            } else if (entryHidden) {
+                failures.add(Messages.get("service_mode.entry_tasks_failed", describe(result)));
             } else {
                 failures.add(Messages.get("service_mode.entry_hide_failed", describe(result)));
             }
@@ -1023,8 +1033,11 @@ public final class ServiceModeManager {
                 failures.add(Messages.get("service_mode.icon_setting_failed", settingError));
             }
         }
-        boolean changed = state.optBoolean("entryHidden", false) != entryHidden;
+        boolean changed = state.optBoolean("entryHidden", false) != entryHidden
+                || state.optBoolean(ENTRY_TASKS_LEFT, false) != tasksLeft;
         state.put("entryHidden", entryHidden);
+        if (tasksLeft) state.put(ENTRY_TASKS_LEFT, true);
+        else state.remove(ENTRY_TASKS_LEFT);
         return changed;
     }
 

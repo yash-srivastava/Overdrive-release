@@ -1,6 +1,5 @@
 package com.overdrive.app.server;
 
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.SystemClock;
@@ -41,7 +40,10 @@ interface ServiceModePlatform {
         }
     }
 
-    /** The app's answer to an entry change: whether it was done, MainActivity's component state now, and why not. */
+    /**
+     * The app's answer to an entry change: whether it was done, MainActivity's component state now, and why not. A
+     * hide that was done may still carry an error: the tasks it could not remove from Recents.
+     */
     final class Entry {
         final boolean ok;
         final int state;
@@ -64,7 +66,7 @@ interface ServiceModePlatform {
 
     boolean deleteGlobal(String name);
 
-    /** MainActivity's component enabled state for [user], -1 when it can't be read. */
+    /** MainActivity's component enabled state for [user] as the app itself reports it, -1 when it doesn't answer. */
     int entryState(int user);
 
     /**
@@ -119,8 +121,6 @@ interface ServiceModePlatform {
     /** The head unit: the daemon's context, its shell and the unified config. */
     final class Device implements ServiceModePlatform {
         private static final DaemonLogger logger = DaemonLogger.getInstance("ServiceMode");
-        private static final String APP_PACKAGE = "com.overdrive.app";
-        private static final String MAIN_ACTIVITY = "com.overdrive.app.ui.MainActivity";
         /** The app's provider, whose serviceVisit method changes the app's own entry (ServiceVisitEntry). */
         private static final String ENTRY_URI = "content://" + com.overdrive.rails.RailsContract.AUTHORITY;
         /** How `content call` prints the provider's answer. */
@@ -138,25 +138,39 @@ interface ServiceModePlatform {
          */
         static final GlobalReader HEAD_UNIT_GLOBALS = BarSystem::globalGet;
 
-        private final Function<String, Shell> shell;
+        /** Runs a command with sh, waiting at most [timeoutMs]. */
+        interface ShellRunner {
+            Shell run(String command, long timeoutMs);
+        }
+
+        private static final long SHELL_TIMEOUT_MS = 8_000L;
+        /** The app's provider calls: a cold app start can take longer (LauncherBundle's setHomeEntry waits as long). */
+        private static final long PROVIDER_TIMEOUT_MS = 20_000L;
+
+        private final ShellRunner shell;
         private final GlobalReader globals;
 
         private Device() {
             this(Device::runShell, HEAD_UNIT_GLOBALS);
         }
 
-        /** Tests: this shell and settings provider in place of the head unit's. */
+        /** Tests: this shell (whatever the deadline) and settings provider in place of the head unit's. */
         Device(Function<String, Shell> shell, GlobalReader globals) {
+            this((command, timeoutMs) -> shell.apply(command), globals);
+        }
+
+        /** Tests: this shell, told each command's deadline, and this settings provider. */
+        Device(ShellRunner shell, GlobalReader globals) {
             this.shell = shell;
             this.globals = globals;
         }
 
         @Override
         public Shell shell(String command) {
-            return shell.apply(command);
+            return shell.run(command, SHELL_TIMEOUT_MS);
         }
 
-        private static Shell runShell(String command) {
+        private static Shell runShell(String command, long timeoutMs) {
             Process process = null;
             InputStream input = null;
             ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -182,7 +196,7 @@ interface ServiceModePlatform {
                 reader.setDaemon(true);
                 reader.start();
 
-                boolean finished = process.waitFor(8L, TimeUnit.SECONDS);
+                boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
                 if (!finished) {
                     process.destroyForcibly();
                     return new Shell(false, Messages.get("service_mode.command_timed_out"));
@@ -218,19 +232,17 @@ interface ServiceModePlatform {
 
         @Override
         public int entryState(int user) {
-            try {
-                return context(user).getPackageManager().getComponentEnabledSetting(
-                        new ComponentName(APP_PACKAGE, MAIN_ACTIVITY));
-            } catch (Throwable unreadable) {
-                return -1;
-            }
+            // The app's own answer, from the user its entry changes in: this daemon's context for [user] may fall
+            // back to its own user, where the state read would not be the owner's.
+            Entry answer = entryAnswer(shell.run(entryCommand(user, "state", 0), PROVIDER_TIMEOUT_MS));
+            return answer.ok ? answer.state : -1;
         }
 
         @Override
         public Entry entry(int user, String action, int state) {
             // Only the app may change its own component: its shell-only provider does it as the app, the way
             // LauncherBundle has the launcher flip its own HOME alias.
-            return entryAnswer(shell(entryCommand(user, action, state)));
+            return entryAnswer(shell.run(entryCommand(user, action, state), PROVIDER_TIMEOUT_MS));
         }
 
         /** The content call for [action] in [user]: show carries the state to restore, hide the visit's keep options. */
@@ -267,7 +279,7 @@ interface ServiceModePlatform {
          * The app's answer as `content call` prints it: "Result: Bundle[{ok=true, state=2}]". The command exits 0
          * even when the provider can't be reached or answers null, so nothing else counts. A Bundle prints its keys
          * in hash order (ok, error, state): the first "ok=" and the last "state=" are the app's, whatever its error
-         * text says.
+         * text says. An error beside ok=true comes back too (a hide's tasks left in Recents).
          */
         private static Entry entryAnswer(Shell result) {
             int start = result.out.indexOf(ANSWER);
@@ -288,13 +300,13 @@ interface ServiceModePlatform {
                     state = -1;
                 }
             }
-            boolean ok = reply.equals("ok=true") || reply.startsWith("ok=true, ");
-            if (ok && state >= 0) return new Entry(true, state, "");
-            if (ok) return new Entry(false, -1, "unexpected answer: " + reply);
             int error = reply.indexOf("error=");
             int errorEnd = reply.lastIndexOf(", state=");
-            String why = error < 0 ? reply
+            String why = error < 0 ? ""
                     : reply.substring(error + "error=".length(), errorEnd > error ? errorEnd : reply.length());
+            boolean ok = reply.equals("ok=true") || reply.startsWith("ok=true, ");
+            if (ok && state >= 0) return new Entry(true, state, why);
+            if (ok) return new Entry(false, -1, "unexpected answer: " + reply);
             return new Entry(false, state, why.isEmpty() ? reply : why);
         }
 

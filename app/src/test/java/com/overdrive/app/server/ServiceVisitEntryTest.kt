@@ -10,6 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -53,6 +54,8 @@ class ServiceVisitEntryTest {
 
         assertTrue(answer.ok)
         assertEquals(DISABLED, host.entry)
+        // The task left in Recents is reported, so the daemon asks again.
+        assertTrue(answer.error, answer.error!!.contains("task already gone"))
     }
 
     @Test
@@ -171,6 +174,7 @@ class ServiceVisitEntryTest {
         val answer = ServiceVisitEntry.call(host, SHELL, "state", null, null)!!
         assertTrue(answer.ok)
         assertEquals(DISABLED, answer.state)
+        assertNull(answer.error)
         assertTrue(ServiceVisit.isHidden())
         assertTrue(ServiceVisit.keeps(ServiceVisit.KEEP_CABIN_AUDIO))
 
@@ -179,10 +183,13 @@ class ServiceVisitEntryTest {
         assertTrue(ServiceVisitEntry.call(host, SHELL, "state", null, null)!!.ok)
         assertFalse(ServiceVisit.isHidden())
 
-        // The config can't be read: it hears nothing, and the last value stays.
+        // The config can't be read: it hears nothing, the last value stays, and the answer says why.
         ServiceVisit.applyInApp(true, null)
         host.visitFailure = IllegalStateException("config busy")
-        assertTrue(ServiceVisitEntry.call(host, SHELL, "state", null, null)!!.ok)
+        val unreadable = ServiceVisitEntry.call(host, SHELL, "state", null, null)!!
+        assertTrue("its state is still known", unreadable.ok)
+        assertEquals(DISABLED, unreadable.state)
+        assertTrue(unreadable.error, unreadable.error!!.contains("config busy"))
         assertTrue(ServiceVisit.isHidden())
         assertTrue("state never changes the entry", host.changes.isEmpty())
     }
@@ -259,7 +266,120 @@ class ServiceVisitEntryTest {
         assertFalse(host.changes.toString(), host.changes.contains("set:$DEFAULT/$DONT_KILL_APP"))
     }
 
+    @Test
+    fun selfHealLogsWhenItCannotAct() {
+        val warned = HashSet<String>()
+        host.entry = DISABLED
+
+        // The config can't be read (here its lock file is not there yet).
+        host.visitFailure = IllegalStateException("Stable config lock overdrive_config.json.lock is absent")
+        assertFalse(ServiceVisitEntry.selfHeal(host, warned))
+        assertEquals(1, host.warnings.size)
+        assertTrue(host.warnings[0], host.warnings[0].contains("overdrive_config.json.lock is absent"))
+        // Once per reason in a process: the next start-up check adds nothing.
+        assertFalse(ServiceVisitEntry.selfHeal(host, warned))
+        assertEquals(1, host.warnings.size)
+
+        // A hidden visit is still on.
+        host.visitFailure = null
+        host.visit = visit()
+        assertFalse(ServiceVisitEntry.selfHeal(host, warned))
+        assertEquals(2, host.warnings.size)
+        assertTrue(host.warnings[1], host.warnings[1].contains("hidden"))
+
+        // Turning it on throws.
+        host.visit = null
+        host.setFailure = SecurityException("refused")
+        assertFalse(ServiceVisitEntry.selfHeal(host, warned))
+        assertEquals(3, host.warnings.size)
+        assertTrue(host.warnings[2], host.warnings[2].contains("refused"))
+
+        // MainActivity is on: nothing to say.
+        host.setFailure = null
+        host.entry = DEFAULT
+        assertFalse(ServiceVisitEntry.selfHeal(host, warned))
+        assertEquals(3, host.warnings.size)
+    }
+
+    @Test
+    fun bootReceiverAlsoSelfHeals() {
+        // Not only once per process start: also on each BootReceiver launch, beside the app-side recovery.
+        val boot = source("app/src/main/java/com/overdrive/app/receiver/BootReceiver.kt")
+        val launch = boot.substring(boot.indexOf("private fun launchStack("))
+        val next = launch.indexOf("private fun ", 1)
+        val body = if (next < 0) launch else launch.substring(0, next)
+        assertTrue(body, body.contains("ServiceModeAppRecovery.tryRestore(appCtx)"))
+        assertTrue(body, body.contains("ServiceVisitEntry.selfHeal(appCtx)"))
+        val application = source("app/src/main/java/com/overdrive/app/OverdriveApplication.kt")
+        assertTrue(application.contains("ServiceVisitEntry.selfHeal(this)"))
+    }
+
     // ---- The camera daemon's call ----
+
+    @Test
+    fun entryStateUsesProviderWithUserFlag() {
+        val commands = mutableListOf<String>()
+        var reply = "Result: Bundle[{ok=true, state=2}]"
+        val device = ServiceModePlatform.Device(
+            java.util.function.Function { command ->
+                commands.add(command)
+                ServiceModePlatform.Shell(true, reply)
+            },
+            ServiceModePlatform.Device.GlobalReader { null })
+
+        // The app's own answer, from the user the visit changes.
+        assertEquals(DISABLED, device.entryState(10))
+        assertEquals(listOf("content call --user 10 --uri content://com.overdrive.app.rails --method serviceVisit" +
+                " --arg 'state'"), commands)
+
+        // It answers but could not read the saved visit: its state still counts.
+        reply = "Result: Bundle[{ok=true, error=the saved visit can't be read: config busy, state=0}]"
+        assertEquals(DEFAULT, device.entryState(10))
+
+        // No answer: unknown.
+        reply = "Result: null"
+        assertEquals(-1, device.entryState(10))
+
+        // No user recorded: no --user flag, so `content` uses its own default user.
+        commands.clear()
+        reply = "Result: Bundle[{ok=true, state=0}]"
+        assertEquals(DEFAULT, device.entryState(-1))
+        assertEquals(listOf("content call --uri content://com.overdrive.app.rails --method serviceVisit" +
+                " --arg 'state'"), commands)
+    }
+
+    @Test
+    fun providerCallsWaitTwentySeconds() {
+        // A cold app start can outlast an ordinary command; only the provider calls get the longer deadline.
+        val deadlines = mutableListOf<Long>()
+        val device = ServiceModePlatform.Device(
+            ServiceModePlatform.Device.ShellRunner { _, timeoutMs ->
+                deadlines.add(timeoutMs)
+                ServiceModePlatform.Shell(true, "Result: Bundle[{ok=true, state=0}]")
+            },
+            ServiceModePlatform.Device.GlobalReader { null })
+
+        device.entry(0, "show", DEFAULT)
+        device.entryState(0)
+        device.shell("pm default-state --user 0 'com.example.app'")
+        device.putGlobal("show_hidden_icon_apps_enabled", "0")
+
+        assertEquals(listOf(20_000L, 20_000L, 8_000L, 8_000L), deadlines)
+    }
+
+    @Test
+    fun deviceEntryCarriesTheTasksLeftInRecents() {
+        val hidden = ServiceModePlatform.Device(
+            java.util.function.Function {
+                ServiceModePlatform.Shell(true,
+                    "Result: Bundle[{ok=true, error=tasks: IllegalArgumentException: task gone, state=2}]")
+            },
+            ServiceModePlatform.Device.GlobalReader { null }).entry(0, "hide", DISABLED)
+
+        assertTrue(hidden.ok)
+        assertEquals(DISABLED, hidden.state)
+        assertEquals("tasks: IllegalArgumentException: task gone", hidden.error)
+    }
 
     @Test
     fun deviceEntryAsksTheAppProvider() {
@@ -296,7 +416,7 @@ class ServiceVisitEntryTest {
         assertEquals(listOf("content call --user 10 --uri content://com.overdrive.app.rails --method serviceVisit" +
                 " --arg 'show' --extra 'state:i:1'"), commands)
 
-        // A visit saved without its user goes to the current one.
+        // No user recorded (-1): no --user flag, so `content` uses its own default user.
         commands.clear()
         reply = "Result: Bundle[{ok=true, state=0}]"
         assertTrue(device.entry(-1, "show", DEFAULT).ok)
@@ -360,6 +480,17 @@ class ServiceVisitEntryTest {
         ServiceVisit::class.java.getDeclaredMethod(name).apply { isAccessible = true }.invoke(null)
     }
 
+    /** A repository file, found from the test's working directory up. */
+    private fun source(path: String): String {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null) {
+            val candidate = File(dir, path)
+            if (candidate.isFile) return candidate.readText()
+            dir = dir.parentFile
+        }
+        throw AssertionError("Missing $path")
+    }
+
     /** The app's package and activity managers and its saved config, in memory. */
     private class FakeHost : ServiceVisitEntry.Host {
         var entry = DEFAULT
@@ -372,6 +503,11 @@ class ServiceVisitEntryTest {
         var onVisitRead: (() -> Unit)? = null
         /** removeTasks and every setEntryState, in order, as "set:state/flags". */
         val changes = mutableListOf<String>()
+        val warnings = mutableListOf<String>()
+
+        override fun warn(message: String) {
+            warnings.add(message)
+        }
 
         override fun removeTasks() {
             changes.add("removeTasks")
