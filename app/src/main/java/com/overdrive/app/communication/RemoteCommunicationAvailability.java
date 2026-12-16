@@ -11,7 +11,10 @@ public final class RemoteCommunicationAvailability {
     public static final String SETTINGS_PATH =
             "Settings > Status overlay > Remote communication";
 
-    /** Talk refused during a hidden Service Mode visit; shown with the catalog's service_mode.paused_hidden. */
+    /**
+     * Talk refused during a hidden Service Mode visit, and cabin listening unless the visit keeps cabin audio; shown
+     * with the catalog's service_mode.paused_hidden.
+     */
     public static final String PAUSED_HIDDEN = "paused_hidden";
 
     public static final class Result {
@@ -75,6 +78,8 @@ public final class RemoteCommunicationAvailability {
             boolean carKnownOff,
             RemoteCommunicationSettings.Snapshot settings,
             boolean busy) {
+        // A hidden Service Mode visit opens no cabin mic unless the owner kept cabin audio for it.
+        if (ServiceVisit.suppresses(ServiceVisit.KEEP_CABIN_AUDIO)) return pausedHidden();
         if (carKnownOff) return carOff();
         if (settings.emergencyDisabled) return emergencyDisabled();
         if (!settings.listenerEnabled) {

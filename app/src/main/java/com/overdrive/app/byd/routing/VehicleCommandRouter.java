@@ -2525,6 +2525,21 @@ public final class VehicleCommandRouter {
     }
 
     /**
+     * Service Mode's Seat Positions pause holds the car's own seat memory too, for every surface (the
+     * API, keys and quick controls, automations, HA): a recall moves the seat and a save rewrites its
+     * slot.
+     */
+    private static CommandResult servicePauseRefusal(VehicleCommand cmd) {
+        if (!(cmd instanceof SeatMemoryCommand)
+                || !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("seat_positions")) {
+            return null;
+        }
+        logger.info("Refused " + cmd.name() + ": Seat Positions are paused by Service Mode");
+        return CommandResult.notSupported(
+                com.overdrive.app.server.Messages.get("errors.seatpos_paused_by_service_mode"));
+    }
+
+    /**
      * Safety net behind the HTTP gates: with the Face ID / fingerprint lock on, a remote request that
      * reaches a gated command without an approval on its thread is refused.
      */
@@ -2557,6 +2572,8 @@ public final class VehicleCommandRouter {
         // a still-earlier message-ingress snapshot, so an already-queued open cannot overtake
         // a STOP while its per-connection worker is busy.
         long tailgateOpenStopGeneration = tailgateOpenStopGeneration(cmd);
+        CommandResult paused = servicePauseRefusal(cmd);
+        if (paused != null) return paused;
         CommandResult missing = missingEquipmentRefusal(cmd);
         if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
@@ -3007,6 +3024,8 @@ public final class VehicleCommandRouter {
         // See execute(): this must happen before checkDrivingSafety() in the
         // unserialized helper so STOP invalidates an already-entered request.
         long tailgateOpenStopGeneration = tailgateOpenStopGeneration(cmd);
+        CommandResult paused = servicePauseRefusal(cmd);
+        if (paused != null) return paused;
         CommandResult missing = missingEquipmentRefusal(cmd);
         if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
@@ -3147,6 +3166,8 @@ public final class VehicleCommandRouter {
         if (cmd instanceof NativeVehicleCommand) {
             return CommandResult.notSupported("Manual native vehicle commands require owner action");
         }
+        CommandResult paused = servicePauseRefusal(cmd);
+        if (paused != null) return paused;
         CommandResult missing = missingEquipmentRefusal(cmd);
         if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
