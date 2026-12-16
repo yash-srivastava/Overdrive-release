@@ -166,6 +166,83 @@ public class DiLink5AssistOffStatusTest {
     }
 
     @Test
+    public void nextWakeKeepsPriorResultsEvenWhenGenerationRepeatsAfterRestart() throws Exception {
+        File dir = Files.createTempDirectory("assist-cycle-history").toFile();
+        File file = DiLink5AssistOffStatus.statusFile(dir);
+        try {
+            DiLink5AssistOffProfile profile = new DiLink5AssistOffProfile(true, false, false, true);
+            DiLink5AssistOffStatus preheat = new DiLink5AssistOffStatus(
+                    1, 7, "ACC ON", "sealion7", 100, profile);
+            preheat.retainPreviousCycle(file);
+            preheat.recordReadinessPoll(42, true, 1, 0.0, 1, false);
+            preheat.update(Control.CPD, State.VERIFIED, 1, 102, 1, 2, "readback confirmed off");
+            preheat.update(Control.DMS, State.REQUEST_SENT, 1, 103, NA, NA, "no readback");
+            preheat.finished(104);
+            assertTrue(DiLink5AssistOffStatus.write(file, preheat.toJson()));
+
+            DiLink5AssistOffStatus next = new DiLink5AssistOffStatus(
+                    1, 7, "ACC ON", "sealion7", 500, profile);
+            next.retainPreviousCycle(file);
+            assertTrue(DiLink5AssistOffStatus.write(file, next.toJson()));
+            next.recordReadinessPoll(445, false, NA, Double.NaN, -1, false);
+            assertTrue(DiLink5AssistOffStatus.write(file, next.toJson()));
+            JSONObject now = DiLink5AssistOffStatus.read(file, DiLink5AssistOffStatus.MAX_FILE_BYTES);
+            assertEquals(500, now.getLong("startedAt"));
+            JSONObject prior = now.getJSONObject("previousCycle");
+            assertEquals(104, prior.getLong("finishedAt"));
+            assertFalse(prior.has("previousCycle"));
+            JSONObject priorControls = prior.getJSONObject("controls");
+            assertEquals(2, priorControls.getJSONObject("cpd").getInt("after"));
+            assertEquals("request_sent", priorControls.getJSONObject("dms").getString("state"));
+            JSONObject firstPoll = prior.getJSONObject("lastReadinessPoll");
+            assertEquals(42, firstPoll.getLong("elapsedRealtimeMs"));
+            assertTrue(firstPoll.getBoolean("adapterAndCpdReady"));
+            assertEquals(1, firstPoll.getInt("cpd"));
+            assertEquals(0.0, firstPoll.getDouble("speedKmh"), 0.0);
+            assertEquals(1, firstPoll.getInt("gearMode"));
+            assertFalse(firstPoll.getBoolean("whileDrivingAllowed"));
+            JSONObject latestPoll = now.getJSONObject("lastReadinessPoll");
+            for (String key : new String[] {"cpd", "speedKmh", "gearMode"}) {
+                assertTrue(key, latestPoll.has(key) && latestPoll.isNull(key));
+            }
+
+            // A killed worker leaves an unfinished snapshot. Keep its actual progress on restart.
+            DiLink5AssistOffStatus restarted = new DiLink5AssistOffStatus(
+                    0, -1, "producer start", "sealion7", 600, profile);
+            restarted.retainPreviousCycle(file);
+            assertTrue(DiLink5AssistOffStatus.write(file, restarted.toJson()));
+            prior = DiLink5AssistOffStatus.read(file, DiLink5AssistOffStatus.MAX_FILE_BYTES)
+                    .getJSONObject("previousCycle");
+            assertEquals(500, prior.getLong("startedAt"));
+            assertEquals(0, prior.getLong("finishedAt"));
+            assertFalse(prior.has("previousCycle"));
+        } finally {
+            file.delete();
+            dir.delete();
+        }
+    }
+
+    @Test
+    public void handlesLegacyOrDamagedStatusAtFirstPublish() throws Exception {
+        File file = File.createTempFile("assist-off-legacy", ".status");
+        try {
+            DiLink5AssistOffProfile profile = DiLink5AssistOffProfile.disabled();
+            DiLink5AssistOffStatus next = new DiLink5AssistOffStatus(2, 4, "ACC ON", "sealion7", 100, profile);
+            JSONObject legacy = new JSONObject().put("startedAt", 10).put("controls", new JSONObject());
+            assertTrue(DiLink5AssistOffStatus.write(file, legacy));
+            next.retainPreviousCycle(file);
+            assertEquals(10, next.toJson().getJSONObject("previousCycle").getLong("startedAt"));
+            Files.write(file.toPath(), new byte[]{'{'});
+            DiLink5AssistOffStatus recovered = new DiLink5AssistOffStatus(3, 5, "ACC ON", "sealion7", 200, profile);
+            recovered.retainPreviousCycle(file);
+            assertFalse(recovered.toJson().has("previousCycle"));
+            assertTrue(DiLink5AssistOffStatus.write(file, recovered.toJson()));
+        } finally {
+            file.delete();
+        }
+    }
+
+    @Test
     public void daemonCandidatesPointAtTheAppExternalFilesDirectory() {
         File[] candidates = DiLink5AssistOffStatus.daemonReadCandidates();
         assertEquals(2, candidates.length);

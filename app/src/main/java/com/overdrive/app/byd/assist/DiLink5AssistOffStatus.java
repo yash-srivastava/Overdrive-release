@@ -13,15 +13,17 @@ import java.util.Map;
 import org.json.JSONObject;
 
 /**
- * Diagnostic status of the current assist-off cycle, written by the app process and read by the
- * daemon behind {@code GET /api/vehicle/di5-assist-off}. Additive surface: nothing else consumes it
+ * Diagnostic status of the current and preceding assist-off runs. The app process publishes it to
+ * the daemon behind {@code GET /api/vehicle/di5-assist-off}. Additive surface: nothing else consumes it
  * and it feeds no vehicle-state vocabulary.
  *
  * <p>Shape: {@code {cycleGeneration, accGeneration, trigger, modelId, startedAt,
  * readinessObservedAt, finishedAt, updatedAt, skipReason, controls: {cpd: {state, attempts,
  * lastAttemptAt, before, after, detail}, lda: {...}, elka: {...}, dms: {state, attempts,
- * lastAttemptAt, detail}, slw: {...}}}}. States: {@code disabled / pending / applied / verified /
- * failed / request_sent / skipped}. DMS has no readback and is never {@code verified} or
+ * lastAttemptAt, detail}, slw: {...}}, lastReadinessPoll, previousCycle}}. The previous cycle is
+ * its last published snapshot, which can be unfinished after a process restart. States:
+ * {@code disabled / pending / applied / verified / failed / request_sent / skipped}. DMS has no
+ * readback and is never {@code verified} or
  * {@code applied}; {@link #update} rejects both.
  *
  * <p>Location: the app UID cannot create files in the shell-owned scratch root, so — exactly like
@@ -33,6 +35,10 @@ public final class DiLink5AssistOffStatus {
 
     /** File name inside the app's external files directory. */
     public static final String FILE_NAME = "overdrive_di5_assist_off.status";
+
+    // The existing daemon read budget is per cycle. Allow the same budget for its predecessor.
+    private static final long MAX_CYCLE_BYTES = 64L * 1024L;
+    static final long MAX_FILE_BYTES = 2L * MAX_CYCLE_BYTES + ",\"previousCycle\":".length();
 
     public enum State {
         DISABLED("disabled"),
@@ -89,6 +95,8 @@ public final class DiLink5AssistOffStatus {
     private long readinessObservedAtMs;
     private long finishedAtMs;
     private String skipReason = "";
+    private JSONObject previousCycle;
+    private JSONObject lastReadinessPoll;
     private final Map<Control, ControlStatus> controls = new EnumMap<>(Control.class);
 
     public DiLink5AssistOffStatus(
@@ -118,6 +126,34 @@ public final class DiLink5AssistOffStatus {
     public State stateOf(Control control) {
         ControlStatus cs = controls.get(control);
         return cs == null ? null : cs.state;
+    }
+
+    /** Called once by the serial worker before its first publish, including after process restart. */
+    void retainPreviousCycle(File target) {
+        JSONObject prior = read(target, MAX_FILE_BYTES);
+        if (prior == null || !prior.has("startedAt") || prior.optJSONObject("controls") == null) return;
+        prior.remove("previousCycle");
+        String encoded = prior.toString();
+        if (encoded != null && encoded.getBytes(StandardCharsets.UTF_8).length <= MAX_CYCLE_BYTES) {
+            previousCycle = prior;
+        }
+    }
+
+    /** Evidence from the existing readiness poll. Elapsed time correlates with vehicle event traces. */
+    void recordReadinessPoll(long elapsedMs, boolean ready, int cpd, double speedKmh,
+            int gearMode, boolean whileDriving) {
+        JSONObject poll = new JSONObject();
+        try {
+            poll.put("elapsedRealtimeMs", elapsedMs);
+            poll.put("adapterAndCpdReady", ready);
+            poll.put("cpd", ControlStatus.readbackValue(cpd));
+            poll.put("speedKmh", Double.isFinite(speedKmh) ? speedKmh : JSONObject.NULL);
+            poll.put("gearMode", DiLink5AssistOffPlan.isKnownGear(gearMode) ? gearMode : JSONObject.NULL);
+            poll.put("whileDrivingAllowed", whileDriving);
+            lastReadinessPoll = poll;
+        } catch (org.json.JSONException ignored) {
+            // Diagnostics must not interrupt the worker.
+        }
     }
 
     public void readinessObserved(long nowMs) {
@@ -218,6 +254,8 @@ public final class DiLink5AssistOffStatus {
                 perControl.put(c.key(), controls.get(c).toJson(c != Control.DMS));
             }
             json.put("controls", perControl);
+            json.put("lastReadinessPoll", lastReadinessPoll);
+            json.put("previousCycle", previousCycle);
         } catch (Throwable ignored) {
             // Fixed keys with primitive/String/JSONObject values cannot fail to serialize.
         }
@@ -302,9 +340,9 @@ public final class DiLink5AssistOffStatus {
     }
 
     /** Newest readable status (first candidate that parses), or null. Never throws. */
-    public static JSONObject readLatest(long maxBytes) {
+    public static JSONObject readLatest() {
         for (File candidate : daemonReadCandidates()) {
-            JSONObject parsed = read(candidate, maxBytes);
+            JSONObject parsed = read(candidate, MAX_FILE_BYTES);
             if (parsed != null) return parsed;
         }
         return null;
