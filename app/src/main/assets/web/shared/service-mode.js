@@ -42,6 +42,8 @@
         draftKeys: null,
         mappedKeys: [],
         mappedKeysLoaded: false,
+        // The last visit's apps: selected only once the app list has loaded, and only those still in it.
+        presetPackages: null,
         dateInitialized: false,
         busy: false,
         statusTimer: null,
@@ -170,6 +172,10 @@
                 this.appsLoaded = true;
                 // A selection that is no longer listed can't be started.
                 const listed = new Set(this.apps.map(app => app && app.package));
+                if (this.presetPackages) {
+                    this.presetPackages.forEach(pkg => { if (listed.has(pkg)) this.selectedPackages.add(pkg); });
+                    this.presetPackages = null;
+                }
                 Array.from(this.selectedPackages).forEach(pkg => {
                     if (!listed.has(pkg)) this.selectedPackages.delete(pkg);
                 });
@@ -259,7 +265,8 @@
             this.byId('smKeepCabinAudio').checked = keep.cabin_audio === true;
             this.byId('smKeepAlerts').checked = keep.alerts !== false;
             this.ownFeatures = new Set((preset.disabledFeatures || []).filter(f => FEATURES[f]));
-            (preset.hiddenPackages || []).forEach(pkg => this.selectedPackages.add(pkg));
+            // Shown selected (and so sent) only once the list loads: see loadApps.
+            this.presetPackages = (preset.hiddenPackages || []).slice();
             this.exitKeys = this.validKeys(preset.exitKeys) ? preset.exitKeys.slice() : DEFAULT_EXIT_KEYS.slice();
             this.applyHideState();
             this.renderCombo();
@@ -356,6 +363,24 @@
             this.byId('smComboEdit').hidden = open;
             if (open) this.renderKeys(this.byId('smComboDraft'), this.draftKeys);
             if (open && !this.mappedKeysLoaded) this.loadMappedKeys();
+            if (open) this.revealAboveStartBar(this.byId('smComboSave'));
+        },
+
+        // Scrolls [element] up until it clears the floating Start bar (and, on a phone, the bottom nav under it).
+        // By hand: the car's Chrome 74 ignores scroll margins in scrollIntoView here.
+        revealAboveStartBar(element) {
+            const bar = this.byId('smStartBar');
+            const limit = (bar && !bar.hidden ? bar.getBoundingClientRect().top : window.innerHeight) - 24;
+            const overlap = element.getBoundingClientRect().bottom - limit;
+            if (overlap <= 0) return;
+            let scroller = element.parentElement;
+            while (scroller && scroller !== document.body) {
+                const overflow = window.getComputedStyle(scroller).overflowY;
+                if ((overflow === 'auto' || overflow === 'scroll') && scroller.scrollHeight > scroller.clientHeight) break;
+                scroller = scroller.parentElement;
+            }
+            if (scroller && scroller !== document.body) scroller.scrollTop += overlap;
+            else window.scrollBy(0, overlap);
         },
 
         changeDraft(change) {

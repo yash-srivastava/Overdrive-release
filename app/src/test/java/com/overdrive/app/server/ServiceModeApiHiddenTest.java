@@ -179,6 +179,26 @@ public class ServiceModeApiHiddenTest {
         assertFalse(car.calls.toString(), car.calls.contains("write:serviceModePreset"));
     }
 
+    @Test
+    public void presetRejectsShortCombo() throws Exception {
+        // Fewer than three presses could end a hidden visit by chance; codes are whole numbers only.
+        for (String keys : new String[] {"[87]", "[88,88]", "[87,87,\"88\"]", "[87,87,88.5]", "[87,87,true]",
+                "[87,87,0]", "[87,87,1001]", "[]"}) {
+            Reply reply = call("POST", "/api/service-mode/preset", "{\"exitKeys\":" + keys + "}");
+            assertEquals(keys + " -> " + reply, 400, reply.status);
+            assertFalse(keys, reply.json.optBoolean("success", true));
+        }
+        assertFalse(car.calls.toString(), car.calls.contains("write:serviceModePreset"));
+
+        Reply saved = call("POST", "/api/service-mode/preset", "{\"exitKeys\":[87,87,88]}");
+        assertEquals(saved.toString(), 200, saved.status);
+        assertEquals("[87,87,88]", saved.json.getJSONObject("preset").getJSONArray("exitKeys").toString());
+        // A shorter combo stored before is never offered: the default comes back instead.
+        car.sections.put("serviceModePreset", new JSONObject().put("exitKeys", new JSONArray().put(87)));
+        assertEquals("[87,87,87,88,88,88]", call("GET", "/api/service-mode/preset", null).json
+                .getJSONObject("preset").getJSONArray("exitKeys").toString());
+    }
+
     // ---- end ----
 
     @Test

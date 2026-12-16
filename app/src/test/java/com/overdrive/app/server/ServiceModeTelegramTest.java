@@ -209,28 +209,14 @@ public class ServiceModeTelegramTest {
     }
 
     @Test
-    public void registeredBesideTheManagerAndTheBotStaysUpForTheVisit() throws Exception {
+    public void registeredBesideTheManager() throws Exception {
         String http = read("app/src/main/java/com/overdrive/app/server/HttpServer.java");
         String start = body(http, "public void start() {", "    ");
         int gates = start.indexOf("ServiceModeManager.start();");
         int telegram = start.indexOf("ServiceModeTelegram.register();");
         assertTrue(gates > 0 && telegram > gates);
         assertTrue(telegram < start.indexOf("while (running"));
-
-        String acc = read("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
-        String stop = body(acc, "private static boolean stopTelegramDaemonIfAutoStarted(", "    ");
-        int parkedOnly = stop.indexOf("isTelegramParkedOnlyMode()");
-        int visit = stop.indexOf("isTelegramKeptForServiceVisit()");
-        int stopping = stop.indexOf("Stopping Telegram daemon (vehicle on)");
-        assertTrue(parkedOnly > 0 && visit > parkedOnly && stopping > visit);
-        String kept = body(acc, "private static boolean isTelegramKeptForServiceVisit()", "    ");
-        assertTrue(kept.contains("com.overdrive.app.config.ServiceVisit.isHiddenInConfig()"));
-        assertTrue("only at ACC on", kept.contains("latestSentryTransition.sentryMode"));
-        // Once the visit is over, the parked-only stop runs again while the car is still on.
-        String after = body(acc, "private static void reapplyTelegramStopAfterServiceVisit()", "    ");
-        assertTrue(after.contains("telegramReconciler.requestReapply(latest.generation, false)"));
-        String status = body(acc, "private static void startStatusMonitoring()", "    ");
-        assertTrue(status.contains("reapplyTelegramStopAfterServiceVisit();"));
+        // Keeping the bot up for the visit is AccSentryDaemon's: ServiceVisitTelegramKeeperTest.
     }
 
     // ---- helpers ----

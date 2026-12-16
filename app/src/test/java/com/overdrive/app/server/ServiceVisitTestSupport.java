@@ -48,11 +48,9 @@ final class ServiceVisitTestSupport {
 
     /** The visit predicate, the participants and the feature gates as a fresh daemon has them. */
     static void resetShared() throws Exception {
-        // Let every queued listener call finish first: a reset alone may leave one running into the next test.
+        // Let every queued participant call finish first: that reset alone may leave one running into the next test.
+        // ServiceVisit's own reset drains its listener calls.
         ServiceModeParticipants.drainForTest();
-        Method drain = ServiceVisit.class.getDeclaredMethod("drainForTest");
-        drain.setAccessible(true);
-        drain.invoke(null);
         ServiceModeParticipants.resetForTest();
         Method reset = ServiceVisit.class.getDeclaredMethod("resetForTest");
         reset.setAccessible(true);

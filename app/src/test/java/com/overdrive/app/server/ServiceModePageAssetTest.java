@@ -19,8 +19,9 @@ public class ServiceModePageAssetTest {
     @Test
     public void scriptVersionIsBumped() throws Exception {
         String html = read(HTML);
-        assertTrue(html.contains("../shared/service-mode.js?v=6\""));
+        assertTrue(html.contains("../shared/service-mode.js?v=7\""));
         assertFalse(html.contains("service-mode.js?v=5"));
+        assertFalse(html.contains("service-mode.js?v=6"));
     }
 
     @Test
@@ -103,6 +104,34 @@ public class ServiceModePageAssetTest {
         assertTrue(js.contains("status.entryHidden"));
         assertTrue(js.contains("status.home"));
         assertTrue(js.contains("status.lastError"));
+    }
+
+    @Test
+    public void presetAppsAreSelectedOnlyFromTheLoadedList() throws Exception {
+        String js = read(JS);
+        String preset = js.substring(js.indexOf("async loadPreset()"), js.indexOf("savePresetSoon() {"));
+        assertFalse("the preset never selects apps by itself", preset.contains("selectedPackages"));
+        assertTrue(preset.contains("this.presetPackages = (preset.hiddenPackages || []).slice();"));
+        String apps = js.substring(js.indexOf("async loadApps()"), js.indexOf("renderApps() {"));
+        int loaded = apps.indexOf("const listed = new Set(");
+        int merged = apps.indexOf("if (listed.has(pkg)) this.selectedPackages.add(pkg);");
+        assertTrue("merged on the success path, against the loaded list", loaded > 0 && merged > loaded
+                && merged < apps.indexOf("} catch (error) {"));
+        // The page is executed by node in CI: app/src/test/js/service_mode_preset_apps_harness.js.
+        assertTrue(read(".github/workflows/ci.yml").contains(
+                "run: node app/src/test/js/service_mode_preset_apps_harness.js"));
+    }
+
+    @Test
+    public void comboEditorOpensClearOfTheStartBar() throws Exception {
+        String js = read(JS);
+        String edit = js.substring(js.indexOf("editCombo(open) {"), js.indexOf("changeDraft(change) {"));
+        assertTrue(edit.contains("if (open) this.revealAboveStartBar(this.byId('smComboSave'));"));
+        // By hand, not scrollIntoView: Chrome 74 ignores scroll margins there.
+        String reveal = edit.substring(edit.indexOf("revealAboveStartBar(element) {"));
+        assertFalse(reveal.contains("scrollIntoView"));
+        assertTrue(reveal.contains("scroller.scrollTop += overlap;"));
+        assertTrue(reveal.contains("window.scrollBy(0, overlap);"));
     }
 
     @Test

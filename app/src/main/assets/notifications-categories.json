@@ -237,8 +237,9 @@
       "group": "Security",
       "defaultEnabled": true,
       "severity": "auto",
+      "bypassQuietHours": true,
       "defaultClickUrl": "/service-mode",
-      "note": "While OverDrive is hidden for a service visit: when the visit starts and ends, when the car is switched on or driven, and any problem putting everything back."
+      "note": "While OverDrive is hidden for a service visit: when the visit starts and ends, when the car is switched on or driven, and any problem putting everything back. Delivered during quiet hours too."
     },
     {
       "id": "network.hotspot.limit",

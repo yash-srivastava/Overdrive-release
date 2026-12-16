@@ -297,6 +297,17 @@ public class ServiceVisitAlertsTest {
     }
 
     @Test
+    public void serviceVisitCategoryBypassesQuietHours() throws Exception {
+        // The car switched on or driven overnight at the dealer is when it matters most.
+        CategoryRegistry registry = CategoryRegistry.parse(read("app/src/main/assets/notifications-categories.json"));
+        assertTrue(registry.get(CategoryRegistry.SERVICE_VISIT).bypassQuietHours);
+        // Web Push skips quiet hours for a category that says so, whatever the event's severity.
+        String push = read("app/src/main/java/com/overdrive/app/notifications/sinks/PushSink.java");
+        assertTrue(push.contains("categoryBypassesQuiet = meta.bypassQuietHours;"));
+        assertTrue(push.contains("&& !categoryBypassesQuiet) {"));
+    }
+
+    @Test
     public void theCarsEdgesAreHooked() throws Exception {
         String acc = read("app/src/main/java/com/overdrive/app/monitor/AccMonitor.java");
         String edge = body(acc, "private static void notifyAccEdge(boolean isAccOn) {", "    ");

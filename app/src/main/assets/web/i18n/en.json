@@ -1732,7 +1732,7 @@
       "storage_write_error": "The SD card or USB drive keeps refusing to save files (failing or corrupted). Recordings, Sentry clips and trips meant for it are saved to internal storage until it works again. At most once an hour.",
       "vehicle_security_login_success": "Shows the browser and the address it came from.",
       "vehicle_security_login_failed": "The address can be spoofed through some tunnels, so the connecting address is shown too.",
-      "service_visit": "While OverDrive is hidden for a service visit: when the visit starts and ends, when the car is switched on or driven, and any problem putting everything back."
+      "service_visit": "While OverDrive is hidden for a service visit: when the visit starts and ends, when the car is switched on or driven, and any problem putting everything back. Delivered during quiet hours too."
     },
     "category_descriptions": {
       "surveillance_motion": "Fires when Sentry detects motion near the parked car. Severity scales with detection confidence.",
