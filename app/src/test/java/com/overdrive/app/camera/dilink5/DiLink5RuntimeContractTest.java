@@ -1087,12 +1087,17 @@ public class DiLink5RuntimeContractTest {
                 "-keep class com.overdrive.app.camera.dilink5.DiLink5QCarCamBackend"));
         assertTrue(proguard.contains(
                 "public static void onNativeFrameAvailable(long);"));
-        assertOrdered(
-                gpu.substring(gpu.indexOf("public void setTargetFps(int fps)")),
+        int setter = gpu.indexOf("public void setTargetFps(int fps)");
+        assertTrue(setter >= 0);
+        String setTargetFps = gpu.substring(setter, gpu.indexOf("\n    }", setter));
+        assertOrdered(setTargetFps,
                 "if (USE_DILINK5_QCARCAM_PATH) {",
                 ".setOutputFps(fps);",
                 "} else if (cam != null) {",
-                "AvmCameraHelper.setCameraFps(cam, halFpsFor(fps));");
+                "int requested = halFpsFor(fps);",
+                "AvmCameraHelper.setCameraFps(cam, requested);",
+                "if (cam == cameraObj) halFpsAsked = requested;");
+        assertTrue(setTargetFps.indexOf("halFpsFor(") == setTargetFps.lastIndexOf("halFpsFor("));
     }
 
     @Test
