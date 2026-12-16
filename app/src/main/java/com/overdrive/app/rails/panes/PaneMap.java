@@ -53,8 +53,9 @@ final class PaneMap {
     static final long NEVER = Long.MAX_VALUE;
 
     /**
-     * How long a hidden pane renders before it parks (its display stops and its app stops) at FidelityGate level
-     * {@code fidelity}: two minutes, five seconds under pressure (the owner's recording, a warm SoC), one when hot.
+     * How long a hidden pane renders before it parks (its display stops and its app stops) at core's FidelityGate
+     * level {@code fidelity}: two minutes, recording and a warm SoC included (owner, 2026-12-17: a quick trip to
+     * another app must not cost Waze a restart), and one second only when hot while recording (MINIMAL).
      * OverDrive Map told it is hidden ({@code map}) never parks: it draws nothing meanwhile
      * ({@link com.overdrive.app.navmap.MapPaneVisibility}), so parking it saves no work, hot or not, and only gives
      * back its window's buffers (about 24 MB in a 1048x944 pane). Woken, its activity starts again and builds its GL
@@ -64,7 +65,6 @@ final class PaneMap {
     static long parkAfterMs(int fidelity, boolean map) {
         if (map) return NEVER;
         if (fidelity >= PanesContract.FIDELITY_MINIMAL) return 1_000L;
-        if (fidelity >= PanesContract.FIDELITY_REDUCED) return 5_000L;
         return 120_000L;
     }
 
