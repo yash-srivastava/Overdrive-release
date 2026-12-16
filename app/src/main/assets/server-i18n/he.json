@@ -687,6 +687,8 @@
     "service_home_handing": "מסך הבית: OverDrive Launcher, עדיין לא הועבר, מנסה שוב.",
     "service_home_kept": "מסך הבית: OverDrive Launcher. אין ברכב הזה מסך בית אחר, ולכן הוא נשאר במהלך הביקור.",
     "service_home_restoring": "מסך הבית: OverDrive Launcher חוזר, מנסה שוב.",
+    "service_cluster_stock": "לוח המחוונים: של BYD.",
+    "service_cluster_overdrive": "לוח המחוונים: של OverDrive, עדיין נסגר.",
     "service_home_deferred": "מסך הבית: OverDrive Launcher כבוי. הוא יחזור כשיופעל שוב.",
     "service_home_launcher": "מסך הבית: OverDrive Launcher.",
     "proximity": {
