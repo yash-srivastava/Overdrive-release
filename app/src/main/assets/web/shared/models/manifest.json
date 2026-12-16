@@ -1,5 +1,5 @@
 {
-  "version": 18,
+  "version": 19,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -112,6 +112,25 @@
         "configuration": "European Comfort 71.8 kWh",
         "sourceUrl": "https://www.byd.com/content/dam/byd-site/hu/pdfs/seal-u/BYD_SEAL_U_arlista_20250101.pdf",
         "verifiedOn": "2026-08-02"
+      },
+      "nominalKwh": 71.8
+    },
+    {
+      "id": "song-plus-ev",
+      "forwardAxis": "+Z",
+      "name": "BYD Song Plus EV",
+      "file": "seal-u.glb",
+      "sizeBytes": 1808308,
+      "sha256": "e41eebdbc2ceaa0d196e7f09348bb11f1bd8c9430fd04abc830cfb40321de9fd",
+      "bundled": false,
+      "batteryChemistry": "lfp",
+      "batteryChemistryEvidence": {
+        "authority": "BYD",
+        "technology": "blade",
+        "nominalKwh": 71.8,
+        "configuration": "Seal U, the Song Plus EV's export name: European Comfort 71.8 kWh",
+        "sourceUrl": "https://www.byd.com/content/dam/byd-site/hu/pdfs/seal-u/BYD_SEAL_U_arlista_20250101.pdf",
+        "verifiedOn": "2026-12-16"
       },
       "nominalKwh": 71.8
     },
