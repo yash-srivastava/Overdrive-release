@@ -346,10 +346,13 @@ class GlassCardView internal constructor(
                 downId = face.hit(e.x, e.y)
                 tracking = true
                 longFired = false
-                if (downId >= 0) { face.pressedId = downId; invalidate() }
+                if (downId >= 0) { face.pressedId = downId; face.pressedAt = downAt; invalidate() }
                 // lv2-fixmisc: a key with its own long press keeps the gesture (the home's edit mode stands down)
                 if (downId >= 0 && face.takesLongPress(downId)) parent?.requestDisallowInterceptTouchEvent(true)
-                postDelayed(longPress, longPressMs)
+                // car controls: a hold to confirm runs its own time, and its ring fills meanwhile
+                val hold = if (downId >= 0) face.holdMs(downId) else 0L
+                if (hold > 0L) frames()
+                postDelayed(longPress, if (hold > 0L) hold else longPressMs)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -394,7 +397,7 @@ class GlassCardView internal constructor(
     }
 
     private fun clearPress() {
-        if (face.pressedId >= 0) { face.pressedId = -1; invalidate() }
+        if (face.pressedId >= 0) { face.pressedId = -1; face.pressedAt = 0L; invalidate() }
         downId = -1
     }
 

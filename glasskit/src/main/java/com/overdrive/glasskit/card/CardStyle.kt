@@ -12,6 +12,7 @@ package com.overdrive.glasskit.card
  * @property date the Clock's date line.
  * @property amPm the Clock's AM/PM, in 12 hours.
  * @property accent the Clock's time in the accent instead of the ink.
+ * @property tile a Car value or Car control tile's own options ([CardTile]).
  */
 data class CardStyle(
     val glass: Boolean = true,
@@ -20,6 +21,7 @@ data class CardStyle(
     val date: Boolean = true,
     val amPm: Boolean = true,
     val accent: Boolean = false,
+    val tile: CardTile = CardTile.DEFAULT,
 ) {
     enum class Weight { LIGHT, REGULAR, BOLD }
 
@@ -31,5 +33,22 @@ data class CardStyle(
 
     companion object {
         @JvmField val DEFAULT = CardStyle()
+    }
+}
+
+/**
+ * A Car value or Car control tile's options (its placement's flat config): how a value draws ([style], one of
+ * com.overdrive.glasskit.car.CarValueFormat's styles; null: its reading's default), the owner's [label] instead of the
+ * reading's name (null: the name), its [decimals] (-1: the reading's own), and for a control [hold]: a hold confirms
+ * every press (a risky control always needs one).
+ */
+data class CardTile(
+    val style: String? = null,
+    val label: String? = null,
+    val decimals: Int = -1,
+    val hold: Boolean = false,
+) {
+    companion object {
+        @JvmField val DEFAULT = CardTile()
     }
 }
