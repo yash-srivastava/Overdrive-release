@@ -1536,6 +1536,8 @@ public class GpuSurveillancePipeline {
         if (dilink5) {
             rec.setRedMaskEnabled(false);
             rec.setApaCenterInset(0.0f);
+            // Its passthrough frame is the native 2x2 (DiLink5MosaicLayout): clips get the grid tag.
+            rec.setPassthroughGrid(layoutMode == 1);
             // DiLink 5 hands over the raw circular fisheyes as a 2x2 on the
             // full-frame path, where the legacy rectify never runs. Its own
             // setting (recording.dilink5FisheyeStrength, Tang only, default off)

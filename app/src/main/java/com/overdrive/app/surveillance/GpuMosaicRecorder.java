@@ -1751,6 +1751,15 @@ public class GpuMosaicRecorder {
     // 0: grid since construction. A new recorder always gets a new encoder (empty pre-record
     // ring), so no earlier frame of another layout can land in its clips.
     private volatile long gridChangedAtMs = 0L;
+    // DiLink 5: the full-frame passthrough is the native 2x2 in the same order as the 4-camera grid.
+    private volatile boolean passthroughGrid;
+
+    /** DiLink 5 only: the full-frame (APA) passthrough carries the native Front/Right/Rear/Left 2x2. */
+    public void setPassthroughGrid(boolean grid) {
+        if (grid == passthroughGrid) return;
+        passthroughGrid = grid;
+        noteGridState();
+    }
 
     private void noteGridState() {
         gridChangedAtMs = System.currentTimeMillis();
@@ -1758,6 +1767,8 @@ public class GpuMosaicRecorder {
 
     /** True while frames are the 4-camera 2x2 grid: TL front, TR right, BL rear, BR left. */
     boolean recordsGrid() {
+        // The passthrough branch runs before the dashcam composition: its frames stay the 2x2.
+        if (cameraLayout == 1) return passthroughGrid && !cpuEngine;
         return cameraLayout == 0 && recordLayout == 0;
     }
 
