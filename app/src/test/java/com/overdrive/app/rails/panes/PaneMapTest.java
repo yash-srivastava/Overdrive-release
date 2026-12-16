@@ -170,9 +170,9 @@ public class PaneMapTest {
 
     @Test
     public void aHiddenMapThatKnowsItIsHiddenNeverParks() {
-        // Other apps: two minutes, five seconds under pressure (recording, a warm SoC), one when hot.
+        // Other apps: two minutes, recording and a warm SoC included; one second only when hot while recording.
         assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_FULL, false));
-        assertEquals(5_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_REDUCED, false));
+        assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_REDUCED, false));
         assertEquals(1_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, false));
         // OverDrive Map told it is hidden keeps its last frame whatever the pressure: parked, it took seconds to draw
         // again on the car, and the pane showed black meanwhile.
