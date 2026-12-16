@@ -2279,7 +2279,7 @@
     <string name="roadsense_map_confirmed_toast">Hazard confirmed</string>
     <string name="roadsense_map_deleted_toast">Hazard removed</string>
     <string name="roadsense_map_action_failed">Could not reach RoadSense. Try again.</string>
-    <string name="roadsense_map_no_location">Waiting for GPS fix…</string>
+    <string name="roadsense_map_no_location">Waiting for GPS…</string>
     <!-- Navigation: search + routing + turn-by-turn -->
     <string name="roadsense_map_search_hint">Search destination</string>
     <string name="roadsense_map_search_action">Search</string>

@@ -275,10 +275,10 @@ public final class ParkingNotifier {
     }
 
     String gpsLabel(String quality) {
-        if (ParkingSession.GPS_FRESH.equals(quality)) return msg("parking.notify.gps_fresh", "GPS fresh");
-        if (ParkingSession.GPS_RECENT.equals(quality)) return msg("parking.notify.gps_recent", "GPS recent");
-        if (ParkingSession.GPS_STALE.equals(quality)) return msg("parking.notify.gps_stale", "GPS stale — garage?");
-        return msg("parking.notify.gps_unknown", "No GPS fix");
+        if (ParkingSession.GPS_FRESH.equals(quality)) return msg("parking.notify.gps_fresh", "Location was current when parked");
+        if (ParkingSession.GPS_RECENT.equals(quality)) return msg("parking.notify.gps_recent", "Location was a few minutes old when parked");
+        if (ParkingSession.GPS_STALE.equals(quality)) return msg("parking.notify.gps_stale", "Location may be old — garage?");
+        return msg("parking.notify.gps_unknown", "No GPS signal");
     }
 
     String sentryLabel(String state) {
