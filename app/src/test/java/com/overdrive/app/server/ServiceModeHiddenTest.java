@@ -616,12 +616,15 @@ public class ServiceModeHiddenTest {
     @Test
     public void alertsNeverRunOnCallerThread() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
+        // Counted down once the alert thread holds the first alert: the visit's own threads never wait for it.
+        CountDownLatch firstHeld = new CountDownLatch(1);
         List<String> seen = new CopyOnWriteArrayList<>();
         Set<String> threads = Collections.synchronizedSet(new HashSet<>());
         ServiceVisitAlerts.sinkForTest(new ServiceVisitAlerts.Sink() {
             private void hold(String alert) {
                 threads.add(Thread.currentThread().getName());
                 seen.add(alert);
+                firstHeld.countDown();
                 try {
                     release.await(10, TimeUnit.SECONDS);
                 } catch (InterruptedException stop) {
@@ -641,8 +644,10 @@ public class ServiceModeHiddenTest {
         ServiceModeManager.tickForTest();
         long tookMs = (System.nanoTime() - begin) / 1_000_000L;
 
-        // Start, a failed End and its retry all finished while the sink was stuck on the first alert.
+        // Start, a failed End and its retry all finished while the sink was stuck on the first alert. The alert thread
+        // may reach the sink only now: wait (bounded) until it holds that first alert, then nothing else has arrived.
         assertFalse(saved().getBoolean("enabled"));
+        assertTrue("the first alert reached the sink", firstHeld.await(10, TimeUnit.SECONDS));
         assertEquals(Collections.singletonList("started"), seen);
         assertTrue("the visit waited " + tookMs + " ms for its alerts", tookMs < 5_000L);
 
