@@ -591,6 +591,8 @@ public final class DashcamViewExporter {
         boolean muxerStarted;
         long lastVideoPtsUs = -1;
         long lastAudioPtsUs = -1;
+        // Single camera: keeps the joined audio contiguous (holes at the joins get silence).
+        AacGapFill audioGap;
         int outW;
         int outH;
 
@@ -983,6 +985,8 @@ public final class DashcamViewExporter {
                         listener.onProgress((float) (ptsUs / 1000L) / Math.max(1L, playMs));
                     }
                 }
+                // Single camera: the clip's audio after its last frame, so the join starts no hole.
+                if (camera != null) pumpAudio(item.toWall * 1000L);
             } finally {
                 leader.close();
                 closeAudio();
@@ -1199,6 +1203,7 @@ public final class DashcamViewExporter {
                     }
                     muxer.start();
                     muxerStarted = true;
+                    if (camera != null && audioTrack >= 0) audioGap = newAudioGap();
                     continue;
                 }
                 if (write) muxer.writeSampleData(videoTrack, encStage, muxInfo);
@@ -1255,6 +1260,22 @@ public final class DashcamViewExporter {
             }
         }
 
+        private AacGapFill newAudioGap() {
+            try {
+                ByteBuffer c = audioFormat.getByteBuffer("csd-0");
+                byte[] csd0 = null;
+                if (c != null) {
+                    csd0 = new byte[c.remaining()];
+                    c.duplicate().get(csd0);
+                }
+                return new AacGapFill(muxer, audioTrack,
+                        AacGapFill.silentFrame(csd0, audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)),
+                        audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE), -1L);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
         private static boolean sameAudio(MediaFormat a, MediaFormat b) {
             try {
                 String ma = a.getString(MediaFormat.KEY_MIME), mb = b.getString(MediaFormat.KEY_MIME);
@@ -1286,6 +1307,10 @@ public final class DashcamViewExporter {
                         int size = audio.readSampleData(audioBuffer, 0);
                         long pts = wallUs - fromWall * 1000L - gapUs;
                         if (size > 0 && pts > lastAudioPtsUs) {
+                            if (audioGap != null) {
+                                audioGap.fillSilenceBefore(pts);
+                                audioGap.lastPtsUs = pts;
+                            }
                             audioInfo.set(0, size, pts, MediaCodec.BUFFER_FLAG_KEY_FRAME);
                             muxer.writeSampleData(audioTrack, audioBuffer, audioInfo);
                             lastAudioPtsUs = pts;

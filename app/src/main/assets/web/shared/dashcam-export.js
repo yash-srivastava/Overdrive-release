@@ -319,7 +319,10 @@ window.DashcamExport = (function () {
             toast(t('events.dv_err_busy', 'An export is already running.'), 'warning');
             return;
         }
-        choose(null, ['grid', 'camera']).then(function (opt) {
+        // One camera only when every picked clip's sidecar proves its tiles (per /available).
+        var oneCamera = true;
+        for (var j = 0; j < ids.length; j++) if (camera[ids[j]] !== true) oneCamera = false;
+        choose(null, oneCamera ? ['grid', 'camera'] : ['grid']).then(function (opt) {
             if (!opt) return;
             start(request({ ids: ids }, opt));
             if (window.BYD && BYD.events && BYD.events.exitSelectMode) BYD.events.exitSelectMode();
