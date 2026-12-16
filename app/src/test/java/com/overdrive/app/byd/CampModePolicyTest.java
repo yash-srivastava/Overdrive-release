@@ -115,8 +115,14 @@ public class CampModePolicyTest {
         car.acc = Acc.ON;
         policy.tick(car);
         assertEquals(List.of("headlights 4", "drl on", "reading on", "welcome on"), car.commands);
-        assertTrue(policy.applied().isEmpty());
+        assertEquals("the selector waits for a reading", List.of("headlights"), policy.applied());
+        assertEquals(CampModePolicy.LOOP_MS, policy.nextPassMs());
         assertFalse(policy.active());
+
+        car.commands.clear();
+        policy.tick(car);
+        assertTrue("the reading with the car on confirms it", car.commands.isEmpty());
+        assertTrue(policy.applied().isEmpty());
         assertEquals("V2L is not touched with the car on", 0, car.stops + car.starts);
     }
 
@@ -134,8 +140,9 @@ public class CampModePolicyTest {
 
         car.failing.clear();
         policy.tick(car);
-        assertTrue(policy.applied().isEmpty());
         assertEquals(CampModePolicy.HEADLIGHT_AUTO, car.headlightMode);
+        policy.tick(car);
+        assertTrue(policy.applied().isEmpty());
     }
 
     @Test
@@ -159,8 +166,9 @@ public class CampModePolicyTest {
     }
 
     @Test
-    public void v2lStoppingPutsThingsBackAfterThirtySeconds() {
-        car.settings = settings(true);
+    public void v2lStoppingPutsTheSettingsBackAfterThirtySecondsAndTheLightsWhenTheCarIsOn() {
+        car.settings = new Settings(true, true, true, true, true, true, 25);
+        car.screen = true;
         running(200 * MIN);
         policy.tick(car);
         car.commands.clear();
@@ -172,10 +180,99 @@ public class CampModePolicyTest {
         assertTrue("still inside the grace", car.commands.isEmpty());
         car.now += 20_000L;
         policy.tick(car);
-        assertEquals(List.of("headlights 2", "drl on", "ambient on", "reading on", "welcome on"),
-                car.commands);
+        assertEquals(List.of("headlights 2", "drl on", "welcome on"), car.commands);
+        assertEquals("what lights up waits for the car, the selector for a reading",
+                List.of("headlights", "ambient", "reading", "screen"), policy.applied());
         assertFalse(policy.active());
         assertEquals("stopped with plenty of time left: never started again", 0, car.starts);
+
+        car.commands.clear();
+        car.now += CampModePolicy.IDLE_AFTER_MS;
+        policy.tick(car);
+        assertTrue("nothing is sent again with the car off", car.commands.isEmpty());
+
+        car.acc = Acc.ON;
+        policy.noteWake();
+        policy.tick(car);
+        assertEquals(List.of("ambient on", "reading on", "screen on"), car.commands);
+        assertTrue(policy.applied().isEmpty());
+    }
+
+    @Test
+    public void theHeadlightsStaySavedUntilAReadingWithTheCarOnShowsTheSelector() {
+        car.settings = settings(true);
+        running(200 * MIN);
+        policy.tick(car);
+        car.state = CampModePolicy.V2L_OFF;
+        policy.tick(car);
+        car.now += 31_000L;
+        policy.tick(car);
+        assertTrue(car.commands.contains("headlights 2"));
+        assertTrue(policy.applied().contains("headlights"));
+
+        // the car did not keep the write: with the car on it reads off and is sent again
+        car.headlightMode = CampModePolicy.HEADLIGHT_OFF;
+        car.commands.clear();
+        car.acc = Acc.ON;
+        policy.tick(car);
+        assertEquals("headlights 2", car.commands.get(0));
+        assertTrue(policy.applied().contains("headlights"));
+        policy.tick(car);
+        assertTrue(policy.applied().isEmpty());
+
+        // a selector that cannot be read waits for the car, and is then taken on the write
+        CampModePolicy unreadable = new CampModePolicy();
+        car.acc = Acc.OFF;
+        car.modeReadable = false;
+        car.lowBeam = true;
+        car.headlightMode = CampModePolicy.HEADLIGHT_AUTO;
+        running(200 * MIN);
+        unreadable.tick(car);
+        car.state = CampModePolicy.V2L_OFF;
+        unreadable.tick(car);
+        car.now += 31_000L;
+        car.commands.clear();
+        unreadable.tick(car);
+        assertFalse(car.commands.contains("headlights 2"));
+        car.acc = Acc.ON;
+        unreadable.tick(car);
+        assertTrue(car.commands.contains("headlights 2"));
+        assertTrue(unreadable.applied().isEmpty());
+    }
+
+    @Test
+    public void aFailedRestoreWithTheCarOffThinsOutAndStopsAtThe12VoltFloor() {
+        car.settings = settings(true);
+        running(200 * MIN);
+        policy.tick(car);
+        car.state = CampModePolicy.V2L_OFF;
+        car.failing.add("drl on");
+        policy.tick(car);
+        car.now += 31_000L;
+        policy.tick(car);
+        assertEquals(CampModePolicy.NOTE_RESTORE_FAILED, policy.noteKey());
+        assertEquals(CampModePolicy.LOOP_MS, policy.nextPassMs());
+
+        car.now += CampModePolicy.IDLE_AFTER_MS;
+        policy.tick(car);
+        assertEquals("still to put back, but the car is off and V2L is not running",
+                CampModePolicy.IDLE_LOOP_MS, policy.nextPassMs());
+
+        car.aux = 11.7;
+        int sent = car.commands.size();
+        policy.tick(car);
+        assertEquals(CampModePolicy.NO_PASS, policy.nextPassMs());
+        assertEquals(CampModePolicy.NOTE_AUX_LOW, policy.noteKey());
+        assertEquals("nothing sent with the 12 V battery low", sent, car.commands.size());
+
+        // the car coming on puts it all back
+        car.failing.clear();
+        car.acc = Acc.ON;
+        policy.noteWake();
+        policy.tick(car);
+        assertTrue(car.commands.contains("drl on"));
+        assertTrue(car.commands.contains("ambient on"));
+        assertTrue(policy.applied().isEmpty());
     }
 
     @Test
@@ -188,7 +285,8 @@ public class CampModePolicyTest {
         policy.tick(car);
         car.now += 31_000L;
         policy.tick(car);
-        assertTrue(policy.applied().isEmpty());
+        assertEquals(List.of("headlights 2", "drl on", "welcome on"), car.commands);
+        assertFalse(policy.active());
     }
 
     @Test
@@ -199,9 +297,18 @@ public class CampModePolicyTest {
         car.commands.clear();
         car.settings = settings(false);
         policy.tick(car);
-        assertEquals(5, car.commands.size());
-        assertTrue(policy.applied().isEmpty());
+        assertEquals("the owner's own switch puts back the lights too", 5, car.commands.size());
+        assertEquals(List.of("headlights"), policy.applied());
         assertFalse(policy.active());
+        assertEquals("camp mode off with the car off: no pass until it comes on",
+                CampModePolicy.NO_PASS, policy.nextPassMs());
+
+        car.commands.clear();
+        car.acc = Acc.ON;
+        policy.noteWake();
+        policy.tick(car);
+        assertTrue(car.commands.isEmpty());
+        assertTrue(policy.applied().isEmpty());
     }
 
     @Test
@@ -245,6 +352,7 @@ public class CampModePolicyTest {
         car.acc = Acc.ON;
         restarted.tick(car);
         assertTrue(car.commands.contains("headlights 3"));
+        restarted.tick(car);
         assertTrue(restarted.applied().isEmpty());
     }
 
@@ -335,6 +443,26 @@ public class CampModePolicyTest {
         car.now += CampModePolicy.NOT_RUNNING_GRACE_MS;
         slow.tick(car);
         assertFalse(slow.userStopped());
+    }
+
+    @Test
+    public void anOwnerStopDuringTheRestartIsNeverUndone() {
+        car.settings = settings(true);
+        running(2 * MIN);
+        car.onStop = () -> policy.noteUserStop(car.now);
+        policy.tick(car);
+        assertEquals(1, car.stops);
+        assertEquals("the owner's stop came in while camp mode cycled V2L", 0, car.starts);
+        assertEquals(CampModePolicy.V2L_OFF, car.state);
+        assertTrue(policy.userStopped());
+
+        car.onStop = null;
+        for (int i = 0; i < 4; i++) {
+            car.now += 20_000L;
+            policy.tick(car);
+        }
+        assertEquals(0, car.starts);
+        assertTrue(policy.userStopped());
     }
 
     @Test
@@ -616,6 +744,8 @@ public class CampModePolicyTest {
         Boolean screen = false;
         Double aux;
         boolean startWorks = true;
+        /** Runs inside a stop, as an owner tapping Stop at that moment would. */
+        Runnable onStop;
         int v2lReads;
         int stops;
         int starts;
@@ -680,6 +810,7 @@ public class CampModePolicyTest {
             stops++;
             state = CampModePolicy.V2L_OFF;
             remaining = null;
+            if (onStop != null) onStop.run();
             return true;
         }
 
