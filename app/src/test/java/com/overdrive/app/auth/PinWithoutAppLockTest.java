@@ -44,15 +44,18 @@ public class PinWithoutAppLockTest {
     public void serviceModeAsksItsGuardBeforeItChangesAnything() throws Exception {
         String src = read("src/main/java/com/overdrive/app/server/ServiceModeManager.java");
         String start = body(src, "public static JSONObject startServiceMode(");
-        int guard = start.indexOf("refusal = guard != null ? guard.refusal() : null;");
+        int guard = start.indexOf("String refusal = ServiceModeParticipants.firstRefusal();");
         int refused = start.indexOf("return failure(\"service_mode.blocked\", refusal);");
         assertTrue(guard > 0 && refused > guard);
         // Before the end date is read, any package is looked at, the recovery copy is made or anything is saved.
         assertTrue(refused < start.indexOf("parseEndDate(endDate)"));
         assertTrue(refused < start.indexOf("ensureRecoveryGuard(state)"));
         assertTrue(refused < start.indexOf("persist(state);"));
-        // A guard that fails lets Service Mode start, as before.
-        assertTrue(start.contains("logger.warn(\"Service Mode start guard failed: \""));
+        // A guard that fails lets Service Mode start, as before: the registry skips a throwing participant.
+        String participants = read("src/main/java/com/overdrive/app/server/ServiceModeParticipants.java");
+        String first = body(participants, "public static String firstRefusal() {");
+        assertTrue(first.contains("} catch (Throwable error) {"));
+        assertTrue(first.contains("warn(\"refusal of \""));
     }
 
     private static String body(String src, String declaration) {
