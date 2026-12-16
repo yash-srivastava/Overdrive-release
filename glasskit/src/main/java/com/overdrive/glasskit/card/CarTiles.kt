@@ -38,6 +38,7 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
     private val labelFit = Fit()
     private val track = RectF()
     private val arc = RectF()
+    private val ring = RectF()
     private val valueP = textPaint()
     private val unitP = textPaint()
     private val nameP = textPaint()
@@ -55,8 +56,8 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
         bigSize = when {
             shape == GlassShape.PILL && cols <= 1 -> 24f
             one -> 30f
-            shape == GlassShape.SQUARE -> if (style == CarValueFormat.STYLE_GAUGE) 30f else 46f
-            else -> if (style == CarValueFormat.STYLE_GAUGE) 34f else 54f
+            shape == GlassShape.SQUARE -> if (style == CarValueFormat.STYLE_GAUGE) 38f else 46f
+            else -> if (style == CarValueFormat.STYLE_GAUGE) 46f else 54f
         }
         type(nameP, BOLD, if (shape == GlassShape.PILL && cols <= 1) 10f else 12f, 0.12f); nameP.color = t.ink3
         val th = 10f * u
@@ -80,6 +81,8 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
             }
         }
         arcP.strokeWidth = 9f * u
+        val inset = arcP.strokeWidth / 2f
+        if (arc.isEmpty) ring.setEmpty() else ring.set(arc.left + inset, arc.top + inset, arc.right - inset, arc.bottom - inset)
         reformat()
     }
 
@@ -120,9 +123,15 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
         val narrow = shape == GlassShape.PILL && cols <= 1
         val bar = style == CarValueFormat.STYLE_BAR || style == CarValueFormat.STYLE_GAUGE
         if (narrow) {
-            val vt = valueFit.of(shown.text, valueP, w - pad * 2)
             val cy = if (bar) h * .42f else h * .46f
-            c.drawText(vt, 0, vt.length, w / 2f - valueFit.width / 2f, valueP.baselineFor(cy), valueP)
+            val room = w - pad * 2
+            if (shown.known && shown.unit.isNotEmpty() && bigWidthOf() < room) {
+                // the reading and its unit, centred
+                drawValue(c, w / 2f - bigWidthOf() / 2f, valueP.baselineFor(cy), room)
+            } else {
+                val vt = valueFit.of(shown.text, valueP, room)
+                c.drawText(vt, 0, vt.length, w / 2f - valueFit.width / 2f, valueP.baselineFor(cy), valueP)
+            }
             val nm = labelFit.of(labelText, nameP, w - pad * 1.2f)
             c.drawText(nm, 0, nm.length, w / 2f - labelFit.width / 2f, nameP.baselineFor(h - padY - nameP.textSize * .3f), nameP)
             return
@@ -150,10 +159,11 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
                 drawValue(c, w / 2f - vw / 2f, valueP.baselineFor(cy), w - pad * 2)
             }
             CarValueFormat.STYLE_ONOFF -> {
-                val cy = (top + h - padY) / 2f + 4f * u
+                // at the foot, as the other readings sit: the light centred on the word's capitals
+                val base = h - padY - valueP.textSize * .08f
                 val r = min(12f * u, (h - top - padY) * .18f)
-                drawLight(c, pad + r, cy, r)
-                drawValue(c, pad + r * 2f + 14f * u, valueP.baselineFor(cy), w - pad * 2 - r * 2f - 14f * u)
+                drawLight(c, pad + r, base - valueP.textSize * .36f, r)
+                drawValue(c, pad + r * 2f + 14f * u, base, w - pad * 2 - r * 2f - 14f * u)
             }
             CarValueFormat.STYLE_BAR -> {
                 val base = track.top - 14f * u
@@ -174,14 +184,20 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
     /** The width the reading and its unit take (fitted to the tile's room). */
     private fun bigWidthOf(): Float {
         val vw = valueP.measureText(shown.text)
-        val uw = if (shown.unit.isEmpty()) 0f else unitP.measureText(shown.unit) + unitP.textSize * .2f
-        return min(vw + uw, w - pad * 2)
+        return min(vw + unitWidth(), w - pad * 2)
     }
+
+    /** A degree unit (°, °C, °F) rides high against the figure, as the bar's temperatures do; others follow a space. */
+    private val raisedUnit: Boolean get() = shown.unit.startsWith("\u00B0")
+
+    private fun unitGap() = if (raisedUnit) unitP.textSize * .06f else unitP.textSize * .2f
+
+    private fun unitWidth() = if (shown.unit.isEmpty()) 0f else unitP.measureText(shown.unit) + unitGap()
 
     /** The reading at [x] on [baseline], its unit after it (a currency before it), within [room]. */
     private fun drawValue(c: Canvas, x: Float, baseline: Float, room: Float) {
         val unit = shown.unit
-        val uw = if (unit.isEmpty()) 0f else unitP.measureText(unit) + unitP.textSize * .2f
+        val uw = unitWidth()
         val vt = valueFit.of(shown.text, valueP, max(0f, room - uw))
         if (shown.unitFirst && unit.isNotEmpty()) {
             val ut = unitFit.of(unit, unitP, uw)
@@ -191,7 +207,9 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
             c.drawText(vt, 0, vt.length, x, baseline, valueP)
             if (unit.isNotEmpty() && shown.known) {
                 val ut = unitFit.of(unit, unitP, uw)
-                c.drawText(ut, 0, ut.length, x + valueFit.width + unitP.textSize * .2f, baseline, unitP)
+                // a degree's top meets the figure's: both by their capitals (about .7 of the size)
+                val ub = if (raisedUnit) baseline - (valueP.textSize - unitP.textSize) * .7f else baseline
+                c.drawText(ut, 0, ut.length, x + valueFit.width + unitGap(), ub, unitP)
             }
         }
     }
@@ -203,16 +221,14 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
     }
 
     private fun drawGauge(c: Canvas) {
-        if (arc.isEmpty) return
-        val inset = arcP.strokeWidth / 2f
-        val r = RectF(arc.left + inset, arc.top + inset, arc.right - inset, arc.bottom - inset)
+        if (ring.isEmpty) return
         arcP.shader = null
         arcP.color = t.ink4
-        c.drawArc(r, START, SWEEP, false, arcP)
+        c.drawArc(ring, START, SWEEP, false, arcP)
         val f = if (shown.fraction.isNaN()) 0f else shown.fraction
         if (f > 0f) {
             arcP.color = t.accent
-            c.drawArc(r, START, SWEEP * f, false, arcP)
+            c.drawArc(ring, START, SWEEP * f, false, arcP)
         }
     }
 
@@ -281,6 +297,8 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
     private val nameP = textPaint()
     private val stateP = textPaint()
     private val stepP = textPaint()
+    private val capsP = textPaint()
+    private val capsFit = Fit()
     private val glyph: CardIcon = iconOf(control?.icon)
     private var name = ""
 
@@ -292,11 +310,13 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         val own = cardStyle.tile.label?.trim()?.takeIf { it.isNotEmpty() }
         name = own ?: str(labelRes)
         if (own != null) labelText = own.uppercase(GlassStrings.locale)
-        val small = shape == GlassShape.PILL
+        val small = shape == GlassShape.PILL && cols <= 1
         type(nameP, SEMIBOLD, if (small) 13f else 16f); nameP.color = t.ink
         type(stateP, SEMIBOLD, if (small) 12f else 14f); stateP.color = t.ink3
         val one = shape == GlassShape.PILL || shape == GlassShape.STRIP
-        if (one) type(stepP, SEMIBOLD, if (shape == GlassShape.PILL) 14f else 20f) else type(stepP, MEDIUM, 30f, -0.02f)
+        if (one) type(stepP, SEMIBOLD, if (shape == GlassShape.PILL) 16f else 20f) else type(stepP, MEDIUM, 30f, -0.02f)
+        // a step in one row names itself over its value, as the value tiles' names read
+        type(capsP, BOLD, 10f, 0.12f); capsP.color = t.ink3
         if (control?.kind == CarControls.Kind.STEP) {
             val k = min(h - padY * 2, 56f * u).coerceAtLeast(28f * u)
             val top = h - padY - k
@@ -391,7 +411,8 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         return when (c.kind) {
             CarControls.Kind.TAP -> if (s != null && st != null) str(if (st == 1.0) s.yesRes else s.noRes) else ""
             CarControls.Kind.TOGGLE -> when {
-                st == null -> CarValueFormat.DASH
+                // a control the car reports no state of says nothing until it was used (never a dash)
+                st == null -> if (s == null) "" else CarValueFormat.DASH
                 s != null && s.type == CarSignals.Type.BOOL -> str(if (st == 1.0) s.yesRes else s.noRes)
                 else -> str(if (st == 1.0) R.string.glass_card_on else R.string.glass_card_off)
             }
@@ -401,6 +422,7 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
                     i >= 0 && i < c.options.size -> str(c.options[i].labelRes)
                     // a state outside the control's own choices (the car in Forced EV, say): the reading's word
                     s != null && values[s.key] != null -> s.option(values[s.key])?.let { str(it.labelRes) } ?: CarValueFormat.DASH
+                    s == null -> ""
                     else -> CarValueFormat.DASH
                 }
             }
@@ -408,7 +430,8 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
                 if (s == null) return CarValueFormat.DASH
                 val f = CarValueFormat.format(s, values[s.key], CarValueFormat.Units(env.miles, env.fahrenheit, env.units, currency),
                     { str(it) }, -1, GlassStrings.decimalSeparator)
-                if (f.known && f.unit.isNotEmpty()) f.text + " " + f.unit else f.text
+                // a degree sits against its figure ("21.5°C"), other units after a space
+                if (!f.known || f.unit.isEmpty()) f.text else if (f.unit.startsWith("\u00B0")) f.text + f.unit else f.text + " " + f.unit
             }
         }
     }
@@ -447,14 +470,18 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         }
     }
 
-    override fun holdMs(id: Int): Long {
-        val c = control ?: return 0L
-        if (!enabled()) return 0L
-        val arg = argFor(id) ?: return 0L
-        return if (cardStyle.tile.hold || c.needsHold(arg)) HOLD_MS else 0L
+    /** A press of [id] now asks for a hold: the control's risky direction, or every press when the owner chose so. */
+    private fun wantsHold(id: Int): Boolean {
+        val c = control ?: return false
+        val arg = argFor(id) ?: return false
+        return cardStyle.tile.hold || c.needsHold(arg)
     }
 
-    override fun takesLongPress(id: Int): Boolean = holdMs(id) > 0L
+    // a refused press says why at once (no ring to fill first)
+    override fun holdMs(id: Int): Long = if (enabled() && wantsHold(id)) HOLD_MS else 0L
+
+    // the hold stays the tile's even while it can't send (driving, say): it says why, and Edit home doesn't open
+    override fun takesLongPress(id: Int): Boolean = wantsHold(id)
 
     override fun onTap(id: Int) {
         if (holdMs(id) > 0L) {
@@ -465,7 +492,7 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
     }
 
     override fun onLongPress(id: Int): Boolean {
-        if (holdMs(id) <= 0L) return false
+        if (!wantsHold(id)) return false
         press(id)
         return true
     }
@@ -539,21 +566,28 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         drawFeedback(c, main, cardRadius, ID_MAIN, nowMs)
         drawHold(c, main, cardRadius, ID_MAIN, nowMs)
         icon.color = ink
-        when (shape) {
-            GlassShape.PILL -> {
+        when {
+            shape == GlassShape.PILL && cols <= 1 -> {
+                // one cell: the glyph and the name (lit while on); a note takes the name's place for a moment
                 val s = min(30f * u, min(w, h) * .4f)
                 glyph.drawCentered(c, w / 2f, h * .42f, s, icon)
-                val st = stateFit.of(stateText.ifEmpty { name }, stateP, w - pad)
-                c.drawText(st, 0, st.length, w / 2f - stateFit.width / 2f, stateP.baselineFor(h - padY - stateP.textSize * .2f), stateP)
+                val line = if (note.isNotEmpty()) note else name
+                val p = if (note.isNotEmpty()) stateP else nameP
+                val st = stateFit.of(line, p, w - pad)
+                c.drawText(st, 0, st.length, w / 2f - stateFit.width / 2f, p.baselineFor(h - padY - p.textSize * .2f), p)
             }
-            GlassShape.STRIP -> {
+            shape == GlassShape.PILL || shape == GlassShape.STRIP -> {
                 val s = min(30f * u, h * .5f)
                 glyph.draw(c, pad, h / 2f - s / 2f, s, icon)
                 val x = pad + s + 14f * u
                 val nm = nameFit.of(name, nameP, w - x - pad)
-                c.drawText(nm, 0, nm.length, x, h / 2f - 3f * u, nameP)
-                val st = stateFit.of(stateText, stateP, w - x - pad)
-                c.drawText(st, 0, st.length, x, h / 2f + stateP.textSize + 1f * u, stateP)
+                if (stateText.isEmpty()) {
+                    c.drawText(nm, 0, nm.length, x, nameP.baselineFor(h / 2f), nameP)
+                } else {
+                    c.drawText(nm, 0, nm.length, x, h / 2f - 3f * u, nameP)
+                    val st = stateFit.of(stateText, stateP, w - x - pad)
+                    c.drawText(st, 0, st.length, x, h / 2f + stateP.textSize + 1f * u, stateP)
+                }
             }
             else -> {
                 val s = min(40f * u, h * .34f)
@@ -573,10 +607,21 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         drawKeyGlass(c, plus, ID_PLUS, CardIcons.plus, en, ink, nowMs)
         val l = minus.right + 10f * u
         val r = plus.left - 10f * u
-        if (shape != GlassShape.PILL && shape != GlassShape.STRIP) drawLabel(c, false)
+        val row = shape == GlassShape.PILL || shape == GlassShape.STRIP
+        if (!row) drawLabel(c, false)
         stepP.color = if (note.isNotEmpty()) t.warn else if (en) t.ink else CardColor.fade(t.ink3, .8f)
         val st = stateFit.of(stateText, stepP, max(0f, r - l))
-        c.drawText(st, 0, st.length, (l + r) / 2f - stateFit.width / 2f, stepP.baselineFor(minus.centerY()), stepP)
+        var cy = minus.centerY()
+        if (row) {
+            // its name over the value, between the keys
+            val nm = capsFit.of(labelText, capsP, max(0f, r - l))
+            val gap = 3f * u
+            val total = capsP.textSize + gap + stepP.textSize
+            val top = minus.centerY() - total / 2f
+            c.drawText(nm, 0, nm.length, (l + r) / 2f - capsFit.width / 2f, capsP.baselineFor(top + capsP.textSize / 2f), capsP)
+            cy = top + capsP.textSize + gap + stepP.textSize / 2f
+        }
+        c.drawText(st, 0, st.length, (l + r) / 2f - stateFit.width / 2f, stepP.baselineFor(cy), stepP)
     }
 
     private fun drawKeyGlass(c: Canvas, r: RectF, rid: Int, ic: CardIcon, en: Boolean, ink: Int, nowMs: Long) {
