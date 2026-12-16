@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import com.overdrive.app.R
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.util.AppLocaleContext
 import com.overdrive.rails.bundle.BundleContract
 
@@ -29,6 +30,12 @@ object HomeNotices {
     fun onCoreNotice(context: Context?, notice: Int, homePackage: String?) {
         val ctx = context?.applicationContext ?: return
         try {
+            // A hidden Service Mode visit hands HOME to BYD's launcher on purpose: no notice, so no sound, and one
+            // left from before goes.
+            if (ServiceVisit.isHiddenInConfig()) {
+                cancel(ctx)
+                return
+            }
             when (notice) {
                 BundleContract.NOTICE_HOME_TAKEN -> post(ctx, taken = true, homePackage = homePackage)
                 BundleContract.NOTICE_HOME_FAILING -> post(ctx, taken = false, homePackage = null)

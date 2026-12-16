@@ -3746,6 +3746,8 @@ public class VehicleControlApiHandler {
             // Remote speech in the cabin makes voice refuse gated intents for a while.
             boolean ok = com.overdrive.app.byd.AudioPlaybackController.speak(text, channel, queue);
             response.put("success", ok);
+            String refused = ok ? null : com.overdrive.app.byd.AudioPlaybackController.refusal();
+            if (refused != null) response.put("error", refused);
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("speak failed: " + e.getMessage());
@@ -4232,7 +4234,10 @@ public class VehicleControlApiHandler {
             response.put("success", ok);
             response.put("path", resolved);
             response.put("channel", channel);
-            if (!ok) response.put("error", Messages.get("errors.vehicle_play_audio_failed"));
+            if (!ok) {
+                String refused = com.overdrive.app.byd.AudioPlaybackController.refusal();
+                response.put("error", refused != null ? refused : Messages.get("errors.vehicle_play_audio_failed"));
+            }
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("play-audio failed: " + e.getMessage());

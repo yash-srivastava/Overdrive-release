@@ -1,5 +1,7 @@
 package com.overdrive.app.communication;
 
+import com.overdrive.app.config.ServiceVisit;
+
 /**
  * Android-free availability policy shared by HTTP status, PTT, messages, and
  * unit tests. The first matching result is the user-visible root cause.
@@ -8,6 +10,9 @@ public final class RemoteCommunicationAvailability {
 
     public static final String SETTINGS_PATH =
             "Settings > Status overlay > Remote communication";
+
+    /** Talk refused during a hidden Service Mode visit; shown with the catalog's service_mode.paused_hidden. */
+    public static final String PAUSED_HIDDEN = "paused_hidden";
 
     public static final class Result {
         public final boolean ready;
@@ -30,6 +35,8 @@ public final class RemoteCommunicationAvailability {
             RemoteCommunicationSettings.Snapshot settings,
             boolean busy,
             Boolean overlayPermission) {
+        // A hidden Service Mode visit plays nothing in the cabin, whatever else holds.
+        if (ServiceVisit.isHidden()) return pausedHidden();
         if (carKnownOff) return carOff();
         if (settings.emergencyDisabled) return emergencyDisabled();
         if (!settings.voiceEnabled) {
@@ -120,6 +127,13 @@ public final class RemoteCommunicationAvailability {
                 "car_off",
                 "The car is off, so remote communication is unavailable",
                 "Turn the car on and wait for the infotainment system to finish starting.");
+    }
+
+    private static Result pausedHidden() {
+        return unavailable(
+                PAUSED_HIDDEN,
+                "Paused while OverDrive is hidden by Service Mode.",
+                "");
     }
 
     private static Result emergencyDisabled() {
