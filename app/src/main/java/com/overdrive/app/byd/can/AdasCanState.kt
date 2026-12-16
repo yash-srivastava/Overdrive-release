@@ -59,9 +59,10 @@ class AdasCanState internal constructor(
         } else -1
         var reading: AdasCanReading? = null
         var readings: List<AdasCanReading> = emptyList()
-        if (frame.size >= CanKey.HEADER_BYTES + AdasCanDecoder.PAYLOAD_BYTES && frame[5].toInt() == 0) {
+        val data = CanKey.dataOffset(frame)
+        if (frame.size >= data + AdasCanDecoder.PAYLOAD_BYTES && frame[5].toInt() == 0) {
             val payload = PAYLOAD.get()!!
-            System.arraycopy(frame, CanKey.HEADER_BYTES, payload, 0, AdasCanDecoder.PAYLOAD_BYTES)
+            System.arraycopy(frame, data, payload, 0, AdasCanDecoder.PAYLOAD_BYTES)
             val mux = frame[4].toInt() and 0xff
             if (id == AdasCanDecoder.LANE_LINES_LEGACY) readings = AdasCanDecoder.decode(id, mux, payload)
             else reading = AdasCanDecoder.single(id, mux, payload)
