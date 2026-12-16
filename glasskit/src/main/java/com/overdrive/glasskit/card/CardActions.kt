@@ -10,6 +10,12 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
     override fun toString() = "CardAction(${name(type)} $arg/$arg2 $value ${text ?: ""})"
 
     /**
+     * Car values: the car's own words for how it ended, as the host heard them before its outcome ("Climate is off"),
+     * for a Car control tile to say instead of its own; null when there are none.
+     */
+    var reply: String? = null
+
+    /**
      * It changes the car (or what OverDrive does with it), so it goes through core: the body, the climate, charging and
      * Sentry, a shortcut's automation, a saved seat position. While the car's readings aren't live such an action is
      * refused in place and never sent, nor sent later ([CardOutcome.WAITING]). Opening an app or a page, media keys, a

@@ -677,18 +677,16 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         note = ""; noteUntil = 0L
         wantArg = if (c.kind == CarControls.Kind.TOGGLE || c.kind == CarControls.Kind.CYCLE) arg else Int.MIN_VALUE
         heldAt = 0L
-        act(region, CardAction(CardAction.CONTROL, arg, text = id)) { outcome ->
+        val action = CardAction(CardAction.CONTROL, arg, text = id)
+        act(region, action) { outcome ->
             when (outcome) {
                 CardOutcome.CONFIRMED -> {
                     if (wantArg != Int.MIN_VALUE) heldAt = SystemClock.uptimeMillis()
                     if (signal == null && (c.kind == CarControls.Kind.TOGGLE || c.kind == CarControls.Kind.CYCLE)) lastArg = arg
                 }
                 CardOutcome.WAITING -> { wantArg = Int.MIN_VALUE; say(str(R.string.glass_card_waiting_core), refused = false); noticeOff() }
-                CardOutcome.BLOCKED -> { wantArg = Int.MIN_VALUE; say(str(R.string.glass_card_parked_only), flash = false) }
-                CardOutcome.LOCKED -> { wantArg = Int.MIN_VALUE; say(str(R.string.ct_locked), flash = false) }
-                CardOutcome.UNSUPPORTED -> { wantArg = Int.MIN_VALUE; say(str(R.string.glass_card_not_on_car), flash = false) }
-                CardOutcome.UNAVAILABLE -> { wantArg = Int.MIN_VALUE; say(str(R.string.glass_card_not_connected), flash = false) }
-                else -> { wantArg = Int.MIN_VALUE; say(str(R.string.glass_card_not_confirmed), flash = false) }
+                CardOutcome.REQUESTED -> {}
+                else -> { wantArg = Int.MIN_VALUE; say(noteOf(outcome, action.reply) { str(it) }, flash = false) }
             }
             refresh()
         }
@@ -852,6 +850,22 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         private const val NOTE_MS = 3_000L
         /** After the car confirmed, how long the tile shows what was asked while the next reading is awaited. */
         private const val HOLD_STATE_MS = 6_000L
+
+        /**
+         * What a refused control's tile says for [outcome]: the car's own words ([reply]: one line, at most 64
+         * characters, no links) when it gave some, else the tile's for that outcome ([words] reads a string resource).
+         */
+        fun noteOf(outcome: CardOutcome, reply: String?, words: (Int) -> String): String {
+            val own = reply?.replace(Regex("\\p{Cc}"), " ")?.trim()
+            if (!own.isNullOrEmpty() && own.length <= 64 && !own.contains("://")) return own
+            return words(when (outcome) {
+                CardOutcome.BLOCKED -> R.string.glass_card_parked_only
+                CardOutcome.LOCKED -> R.string.ct_locked
+                CardOutcome.UNSUPPORTED -> R.string.glass_card_not_on_car
+                CardOutcome.UNAVAILABLE -> R.string.glass_card_not_connected
+                else -> R.string.glass_card_not_confirmed
+            })
+        }
 
         /** A control's glyph. */
         fun iconOf(i: CarControls.Icon?): CardIcon = when (i) {
