@@ -1060,6 +1060,12 @@
                         <div class="metric-subtitle" id="memUsedTotal">--</div>
                         <div class="metric-subtitle" data-i18n="performance.system_ram_basis">Used = total − available; reclaimable cache is excluded.</div>
                         <div class="metric-bar"><div class="metric-bar-fill" id="memBar" style="width: 0%"></div></div>
+                        <div class="stats-row">
+                            <div class="stat-item">
+                                <span class="stat-label" data-i18n="performance.card_temperature">Temperature</span>
+                                <span class="stat-value" id="memTemp">--°C</span>
+                            </div>
+                        </div>
                         <div class="memory-breakdown" data-i18n-attr="title:performance.app_memory_basis">
                             <div class="breakdown-item">
                                 <div class="breakdown-value" id="appMemTotal">--</div>
@@ -1458,7 +1464,7 @@
     <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/performance.js?v=34"></script>
+    <script src="../shared/performance.js?v=35"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
