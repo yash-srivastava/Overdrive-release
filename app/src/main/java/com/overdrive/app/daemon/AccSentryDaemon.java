@@ -101,7 +101,7 @@ public class AccSentryDaemon {
             controlledRecoveryRequested =
             new java.util.concurrent.atomic.AtomicBoolean();
     private static volatile int lastPowerLevel = -1;
-    private static int lastMcuStatus = -1;
+    private static volatile int lastMcuStatus = -1;
     // Set to true once a bodywork listener has been successfully registered
     // with the BYD HAL. The slow-retry thread spins until this flips true,
     // and the periodic ACC heartbeat is gated on it as well — there's no
@@ -1425,7 +1425,11 @@ public class AccSentryDaemon {
         if (device == null) return -1;
         
         try {
-            return device.getMcuStatus();
+            int status = device.getMcuStatus();
+            if (status != -1) {
+                lastMcuStatus = status;
+            }
+            return status;
         } catch (Exception e) {
             log("getMcuStatus error: " + e.getMessage());
             return -1;
