@@ -96,6 +96,13 @@ public final class ServiceModeManager {
     private static volatile boolean guardInitialized;
     private static final long MAX_DURATION_MS = TimeUnit.DAYS.toMillis(366);
     private static final long POLL_INTERVAL_SECONDS = 15L;
+    /**
+     * A hidden visit's entry found off is asked again (a content call, an app_process, under LOCK) after this long;
+     * at the very next tick after any hide or failure.
+     */
+    static final long ENTRY_VERIFY_MS = 60_000L;
+    // When the entry was last found off (elapsed, ms), -1 when it must be asked at the next tick. Guarded by LOCK.
+    private static long entryVerifiedAtMs = -1L;
     private static final DaemonLogger logger = DaemonLogger.getInstance(TAG);
     private static final Object LOCK = new Object();
     private static volatile ScheduledExecutorService scheduler;
@@ -1027,10 +1034,17 @@ public final class ServiceModeManager {
      */
     private static boolean hideLocked(JSONObject state, List<String> failures) throws JSONException {
         int user = targetUser(state);
-        boolean entryHidden = platform.entryState(user) == ENTRY_OFF;
         boolean tasksLeft = state.optBoolean(ENTRY_TASKS_LEFT, false);
+        long now = platform.elapsedRealtime();
+        // Found off less than a minute ago, with nothing left to do: not asked again yet.
+        boolean verified = !tasksLeft && state.optBoolean("entryHidden", false) && entryVerifiedAtMs >= 0L
+                && now >= entryVerifiedAtMs && now - entryVerifiedAtMs < ENTRY_VERIFY_MS;
+        boolean entryHidden = verified || platform.entryState(user) == ENTRY_OFF;
+        if (!verified && entryHidden && !tasksLeft) entryVerifiedAtMs = now;
         // Asked again while the app still reports a task it could not remove from Recents (hide is idempotent).
         if (!entryHidden || tasksLeft) {
+            // Whatever it answers, the next tick checks it.
+            entryVerifiedAtMs = -1L;
             ServiceModePlatform.Entry result = platform.entry(user, "hide", ENTRY_OFF);
             if (result.ok && result.state == ENTRY_OFF) {
                 if (!entryHidden) logger.info("OverDrive's launcher entry is off for the visit");
@@ -1060,6 +1074,8 @@ public final class ServiceModeManager {
 
     /** Puts OverDrive's entry back as the snapshot recorded it; "" once verified. */
     private static String restoreEntryLocked(JSONObject state) {
+        // Always asked here: the visit is over, and a next one starts from a fresh check.
+        entryVerifiedAtMs = -1L;
         int user = targetUser(state);
         int wanted = snapshotEntryState(state);
         if (platform.entryState(user) == wanted) return "";
@@ -1469,6 +1485,7 @@ public final class ServiceModeManager {
             platform = test == null ? ServiceModePlatform.DEVICE : test;
             manualTicks = test != null;
             guardInitialized = false;
+            entryVerifiedAtMs = -1L;
             if (scheduler != null) {
                 scheduler.shutdownNow();
                 scheduler = null;

@@ -276,14 +276,63 @@ public class ServiceModeHiddenTest {
         assertEquals(hides, count(fake.calls, "entry:hide"));
         assertEquals(puts, count(fake.calls, "putGlobal:" + GLOBAL + "=0"));
 
-        // Something turned both back; the next tick hides them again.
+        // Something turned both back: the setting is put back at the next tick, the entry once it is checked again
+        // (at most a minute after it was last found off).
         fake.entry = 0;
         fake.global = null;
+        fake.elapsed += ServiceModeManager.ENTRY_VERIFY_MS;
         ServiceModeManager.tickForTest();
         assertEquals(hides + 1, count(fake.calls, "entry:hide"));
         assertEquals(puts + 1, count(fake.calls, "putGlobal:" + GLOBAL + "=0"));
         assertEquals(2, fake.entry);
         assertEquals("0", fake.global);
+    }
+
+    @Test
+    public void entryIsVerifiedAboutOnceAMinute() throws Exception {
+        // Each check is a content call (an app_process) under the manager's lock: once found off it is asked again
+        // after a minute, and at the very next tick after any hide or failure.
+        startHidden(new JSONArray(), null);
+        fake.calls.clear();
+        tickAfter(15_000L);
+        assertEquals("right after its hide, checked again", 1, count(fake.calls, "entryState"));
+        tickAfter(15_000L);
+        tickAfter(15_000L);
+        tickAfter(15_000L);
+        assertEquals("found off 45 s ago: not asked", 1, count(fake.calls, "entryState"));
+        tickAfter(15_000L);
+        assertEquals("a minute on", 2, count(fake.calls, "entryState"));
+        assertTrue(ServiceModeManager.getStatus().getBoolean("entryHidden"));
+
+        // Turned back on meanwhile: that check finds it, it is hidden again, and checked again at the next tick.
+        fake.entry = 0;
+        tickAfter(ServiceModeManager.ENTRY_VERIFY_MS);
+        assertEquals(3, count(fake.calls, "entryState"));
+        assertEquals(1, count(fake.calls, "entry:hide"));
+        tickAfter(15_000L);
+        assertEquals(4, count(fake.calls, "entryState"));
+        assertEquals(1, count(fake.calls, "entry:hide"));
+
+        // A hide that fails is asked again at the next tick.
+        fake.entry = 0;
+        fake.entryFailures = 1;
+        tickAfter(ServiceModeManager.ENTRY_VERIFY_MS);
+        assertEquals(2, count(fake.calls, "entry:hide"));
+        assertFalse(ServiceModeManager.getStatus().getString("lastError").isEmpty());
+        tickAfter(15_000L);
+        assertEquals(3, count(fake.calls, "entry:hide"));
+        assertEquals(2, fake.entry);
+        assertEquals("", ServiceModeManager.getStatus().getString("lastError"));
+        // End always asks: the entry is put back whatever was last verified.
+        fake.calls.clear();
+        ServiceModeManager.endServiceMode("phone");
+        assertTrue(fake.calls.contains("entryState"));
+        assertEquals(0, fake.entry);
+    }
+
+    private void tickAfter(long ms) {
+        fake.elapsed += ms;
+        ServiceModeManager.tickForTest();
     }
 
     @Test
