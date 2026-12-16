@@ -2085,7 +2085,7 @@ const TRIPS = {
         const socCapsule = this.hasSocPair(trip)
             ? metric('', '<rect x="3" y="6" width="16" height="12" rx="2"/><path d="M21 10v4"/>',
                 socStart + '<span class="rtl-flip-arrow">→</span>' + socEnd + '%',
-                tRC('charge.metric_soc', 'SoC'))
+                tRC('charge.metric_soc', 'Battery level'))
             : '';
         // Odometer capsule: absolute start→end readings (unit-aware). Gated on
         // both being present (>0) — recovered trips and HALs that don't report
@@ -4862,7 +4862,7 @@ const TRIPS = {
             const socAtPoint = socTrack ? socTrack.at[highlightIdx] : NaN;
             if (isFinite(socAtPoint)) {
                 ctx.fillStyle = 'rgba(245,158,11,0.8)';
-                ctx.fillText(this._labelValue(tl('trip.timeline.soc', 'SoC'), BYD.units.num(socAtPoint, 1) + '%'), tx + 8, ty + 60);
+                ctx.fillText(this._labelValue(tl('trip.timeline.soc', 'Battery'), BYD.units.num(socAtPoint, 1) + '%'), tx + 8, ty + 60);
             }
         }
         if (!reused || highlightIdx === undefined) {

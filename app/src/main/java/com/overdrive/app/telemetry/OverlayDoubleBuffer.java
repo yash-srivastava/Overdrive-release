@@ -1,69 +1,68 @@
 package com.overdrive.app.telemetry;
 
-import android.graphics.Bitmap;
+import java.util.function.Consumer;
 
-/**
- * Double-buffer for overlay bitmap rendering.
- * Background thread writes to the back bitmap, GL thread reads the front bitmap.
- * Thread safety: swapReady is volatile, swap operation uses synchronized block.
- */
-class OverlayDoubleBuffer {
+/** A single reader swaps in a completed raster, while one raster worker owns the back buffer. */
+final class OverlayDoubleBuffer<T> {
+    private final Consumer<T> recycle;
+    private T front;
+    private T back;
+    private long generation;
+    private boolean writing;
+    private boolean ready;
+    private boolean released;
 
-    private Bitmap frontBitmap;
-    private Bitmap backBitmap;
-    private volatile boolean swapReady = false;
-
-    /**
-     * Creates both front and back bitmaps at the specified dimensions.
-     */
-    public OverlayDoubleBuffer(int width, int height) {
-        frontBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        backBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    OverlayDoubleBuffer(T front, T back, Consumer<T> recycle) {
+        this.front = front;
+        this.back = back;
+        this.recycle = recycle;
     }
 
-    /**
-     * Returns the back bitmap for Canvas rendering by the background thread.
-     */
-    public Bitmap getBackForWriting() {
-        return backBitmap;
+    synchronized long generation() {
+        return generation;
     }
 
-    /**
-     * Signals that the back bitmap has been fully rendered and is ready to swap.
-     */
-    public void markBackReady() {
-        swapReady = true;
+    synchronized void invalidate() {
+        generation++;
+        ready = false;
     }
 
-    /**
-     * If swapReady, atomically swaps front/back references and returns the new front.
-     * If not ready, returns null (no new content to upload).
-     * 
-     * Returning null when no swap occurred allows the GL thread to skip the
-     * expensive texImage2D upload — the previously uploaded texture is still valid.
-     */
-    public synchronized Bitmap swapAndGetFront() {
-        if (swapReady) {
-            Bitmap temp = frontBitmap;
-            frontBitmap = backBitmap;
-            backBitmap = temp;
-            swapReady = false;
-            return frontBitmap;
+    synchronized T getBackForWriting(long frameGeneration) {
+        if (released || writing || frameGeneration != generation) return null;
+        writing = true;
+        // A pending bitmap cannot be swapped out once the next draw begins.
+        ready = false;
+        return back;
+    }
+
+    synchronized void finishWriting(long frameGeneration, boolean complete) {
+        writing = false;
+        if (released) {
+            recycle.accept(back);
+            back = null;
+            return;
         }
-        return null;
+        ready = complete && frameGeneration == generation;
     }
 
-    /**
-     * Recycles both bitmaps and sets references to null.
-     */
-    public void release() {
-        if (frontBitmap != null) {
-            frontBitmap.recycle();
-            frontBitmap = null;
-        }
-        if (backBitmap != null) {
-            backBitmap.recycle();
-            backBitmap = null;
+    synchronized T swapAndGetFront() {
+        if (!ready) return null;
+        T previous = front;
+        front = back;
+        back = previous;
+        ready = false;
+        return front;
+    }
+
+    synchronized void release() {
+        if (released) return;
+        released = true;
+        ready = false;
+        recycle.accept(front);
+        front = null;
+        if (!writing) {
+            recycle.accept(back);
+            back = null;
         }
     }
 }

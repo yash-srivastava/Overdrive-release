@@ -1,6 +1,8 @@
 // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
-// "Save as one video" (Dashcam view export) action on Recordings cards whose clip can be recomposed
-// from the grid + windshield recordings. Silent when nothing is available.
+// "Save as one video": picked clips from the selection bar joined as the recorded grid, or, on a card,
+// the Dashcam view (clips that can be recomposed from the grid + windshield recordings). A single grid
+// clip gets no card button: joining one clip would only repeat Download. While a save runs, a row above
+// the list shows its progress and the list moves to Replays, where the video will appear.
 window.DashcamExport = (function () {
     'use strict';
 
@@ -53,6 +55,7 @@ window.DashcamExport = (function () {
     function decorate() {
         var cards = document.querySelectorAll('.recording-card[data-recording-key]');
         var ask = [];
+        paintPending();
         for (var i = 0; i < cards.length; i++) {
             var id = cardId(cards[i]);
             if (!id) continue;
@@ -62,7 +65,7 @@ window.DashcamExport = (function () {
         if (!resumed) {
             resumed = true;
             getJson(API + 'export').then(function (j) {
-                if (j && j.job && j.job.state === 'running') { job = j.job; schedulePoll(); }
+                if (j && j.job && j.job.state === 'running') { job = j.job; paintAll(); schedulePoll(); }
             });
         }
         if (!ask.length || asking) return;
@@ -99,21 +102,30 @@ window.DashcamExport = (function () {
         if (mine && job.state === 'running') {
             btn.innerHTML = '<span style="font-size:10px;font-weight:600">' + (job.paused ? '||' : Math.floor((job.progress || 0) * 100) + '%') + '</span>';
             title = job.paused ? t('events.dv_export_paused', 'Paused while the cameras are busy')
+                : isGrid(job) ? t('events.dv_grid_running', 'Saving video… tap to cancel')
                 : t('events.dv_export_running', 'Saving Dashcam view… tap to cancel');
         } else if (mine && job.state === 'done' && job.videoUrl) {
             btn.innerHTML = ICON;
             btn.classList.add('dv-ready');
-            title = t('events.dv_export_download', 'Download the Dashcam view video');
+            title = isGrid(job) ? t('events.dv_grid_download', 'Download the video')
+                : t('events.dv_export_download', 'Download the Dashcam view video');
         } else {
             btn.innerHTML = ICON;
             btn.classList.remove('dv-ready');
-            title = t('events.dv_export', 'Save as one video') + ' — ' + hintFor(id);
+            title = t('events.dv_export', 'Save as one video') + ' — ' + hintFor(id, 'dashcam');
         }
         btn.title = title;
         btn.setAttribute('aria-label', title);
     }
 
-    function hintFor(id) {
+    function isGrid(j) {
+        return !!j && j.layout === 'grid';
+    }
+
+    function hintFor(id, layout) {
+        if (layout === 'grid') {
+            return t('events.dv_grid_hint', 'Joins the recording as it was recorded, all cameras, without re-encoding. Runs on the car while parked; up to 60 minutes.');
+        }
         var hint = t('events.dv_export_hint', 'Combines the windshield camera and the 360° view into a single file you can share. Runs on the car while parked and may take a few minutes.');
         if (capped[id]) hint += ' ' + t('events.dv_export_capped', 'This clip is longer than 5 minutes: only the first 5 minutes are saved.');
         return hint;
@@ -122,6 +134,134 @@ window.DashcamExport = (function () {
     function paintAll() {
         var btns = document.querySelectorAll('[data-dv-export]');
         for (var i = 0; i < btns.length; i++) paint(btns[i], btns[i].getAttribute('data-dv-export'));
+        paintPending();
+    }
+
+    // A save stopped by something that passes (recording, ACC on, live view, busy cameras) is kept in
+    // this browser as a "not saved yet" row with Try now / Discard, instead of being lost.
+    var KEEP_KEY = 'od.dvExport.pending';
+    var ACTIVE_KEY = 'od.dvExport.active';
+    var RETRYABLE = ['recording', 'acc_on', 'live_view', 'cameras_busy', 'camera_busy', 'codecs_busy',
+        'storage_not_ready', 'index', 'busy'];
+
+    function store(key, value) {
+        try {
+            if (value) localStorage.setItem(key, JSON.stringify(value));
+            else localStorage.removeItem(key);
+        } catch (e) { /* private mode: the row just doesn't survive a reload */ }
+    }
+
+    function load(key) {
+        var v = null;
+        try { v = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { v = null; }
+        if (!v || !v.req || (v.req.layout !== 'grid' && v.req.layout !== 'dashcam')) return null;
+        var ids = v.req.ids;
+        if (ids && (!ids.length || ids.length > 500)) return null;
+        for (var i = 0; ids && i < ids.length; i++) if (!ID_RE.test(ids[i])) return null;
+        if (!ids && !ID_RE.test(v.req.id || '')) return null;
+        return v;
+    }
+
+    function retryable(code) {
+        return RETRYABLE.indexOf(String(code || '')) >= 0;
+    }
+
+    function keep(req, code) {
+        store(KEEP_KEY, { req: { id: req.id, ids: req.ids, layout: req.layout, audio: req.audio !== false }, code: code });
+    }
+
+    /** Row above the list (it survives list re-renders): a running save, or one kept to try again. */
+    function paintPending() {
+        var row = document.getElementById('dvPending');
+        var running = job && job.state === 'running';
+        var kept = running ? null : load(KEEP_KEY);
+        if (!running && !kept) {
+            if (row && row.parentNode) row.parentNode.removeChild(row);
+            return;
+        }
+        var list = document.getElementById('recordingsList');
+        if (!list || !list.parentNode) return;
+        var mode = running ? 'running' : 'kept';
+        if (row && row.getAttribute('data-mode') !== mode) {
+            row.parentNode.removeChild(row);
+            row = null;
+        }
+        if (!row) {
+            row = document.createElement('div');
+            row.id = 'dvPending';
+            row.setAttribute('data-mode', mode);
+            row.setAttribute('role', 'status');
+            row.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 12px 0;padding:12px 14px;' +
+                'border:1px dashed var(--border-color, rgba(128,128,128,.5));border-radius:12px';
+            var text = document.createElement('div');
+            text.style.cssText = 'flex:1;min-width:180px;font-size:14px;line-height:1.4';
+            var title = document.createElement('div');
+            title.style.fontWeight = '600';
+            var where = document.createElement('div');
+            where.style.cssText = 'opacity:.75;font-size:13px';
+            text.appendChild(title);
+            text.appendChild(where);
+            row.appendChild(text);
+            if (running) {
+                row.appendChild(rowButton(t('common.cancel', 'Cancel'), 'btn btn-secondary', cancelJob));
+            } else {
+                row.appendChild(rowButton(t('events.dv_discard', 'Discard'), 'btn btn-secondary', function () {
+                    store(KEEP_KEY, null);
+                    paintPending();
+                }));
+                row.appendChild(rowButton(t('events.dv_try_now', 'Try now'), 'btn btn-primary', tryKept));
+            }
+            list.parentNode.insertBefore(row, list);
+        }
+        var lines = row.firstChild;
+        if (running) {
+            lines.firstChild.textContent = job.paused
+                ? t('events.dv_export_paused', 'Paused while the cameras are busy')
+                : t('events.dv_pending', 'Saving video… {pct}%', { pct: Math.floor((job.progress || 0) * 100) });
+            lines.lastChild.textContent = t('events.dv_pending_where', 'It will appear in Replays when it is done.');
+        } else {
+            lines.firstChild.textContent = t('events.dv_kept_title', 'Video not saved yet');
+            lines.lastChild.textContent = errorText({ code: kept.code }, true);
+        }
+    }
+
+    function rowButton(text, cls, onClick) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = cls;
+        b.textContent = text;
+        b.addEventListener('click', onClick);
+        return b;
+    }
+
+    function tryKept() {
+        var kept = load(KEEP_KEY);
+        if (!kept) { paintPending(); return; }
+        if (job && job.state === 'running') {
+            toast(t('events.dv_err_busy', 'An export is already running.'), 'warning');
+            return;
+        }
+        start(kept.req);
+    }
+
+    function cancelJob() {
+        getJson(API + 'cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    }
+
+    /** Shows Replays for every date, where the saved video lands. */
+    function showReplays() {
+        var ev = window.BYD && BYD.events;
+        if (!ev || !ev.setFilter) return;
+        if (ev.selectedDate) {
+            ev.selectedDate = null;
+            var days = document.querySelectorAll('.calendar-day.selected');
+            for (var i = 0; i < days.length; i++) {
+                days[i].classList.remove('selected');
+                days[i].setAttribute('aria-pressed', 'false');
+            }
+            if (ev.updateCalendarButton) ev.updateCalendarButton();
+        }
+        ev.setFilter('replay');
     }
 
     function download(url) {
@@ -135,7 +275,7 @@ window.DashcamExport = (function () {
 
     function onTap(id) {
         if (job && job.sourceId === id && job.state === 'running') {
-            getJson(API + 'cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            cancelJob();
             return;
         }
         if (job && job.sourceId === id && job.state === 'done' && job.videoUrl) {
@@ -146,29 +286,118 @@ window.DashcamExport = (function () {
             toast(t('events.dv_err_busy', 'An export is already running.'), 'warning');
             return;
         }
-        var hint = hintFor(id);
-        var ask = (window.BYD && BYD.utils && BYD.utils.confirmDialog)
-            ? BYD.utils.confirmDialog({
-                title: t('events.dv_export', 'Save as one video'),
-                body: hint,
-                confirmLabel: t('events.dv_export_confirm', 'Save video'),
-                cancelLabel: t('common.cancel', 'Cancel')
-            })
-            : Promise.resolve(window.confirm(t('events.dv_export', 'Save as one video') + '\n\n' + hint));
-        Promise.resolve(ask).then(function (ok) {
-            if (ok) start(id);
+        choose(id, ['dashcam']).then(function (opt) {
+            if (opt) start({ id: id, layout: opt.layout, audio: opt.audio });
         });
     }
 
-    function start(id) {
+    /** Several picked recordings (selection bar), joined as the grid. */
+    function joinSelected(keys) {
+        var ids = [];
+        for (var i = 0; i < keys.length; i++) {
+            var k = String(keys[i] || '').toLowerCase();
+            if (ID_RE.test(k) && ids.indexOf(k) < 0) ids.push(k);
+        }
+        if (!ids.length) return;
+        if (job && job.state === 'running') {
+            toast(t('events.dv_err_busy', 'An export is already running.'), 'warning');
+            return;
+        }
+        choose(null, ['grid']).then(function (opt) {
+            if (!opt) return;
+            start({ ids: ids, layout: 'grid', audio: opt.audio });
+            if (window.BYD && BYD.events && BYD.events.exitSelectMode) BYD.events.exitSelectMode();
+        });
+    }
+
+    /** Layout (when there is a choice) and sound; resolves to {layout, audio} or null. */
+    function choose(id, layouts) {
+        return new Promise(function (resolve) {
+            var back = document.createElement('div');
+            back.className = 'modal-backdrop';
+            back.style.display = 'flex';
+            var card = document.createElement('div');
+            card.className = 'modal-card';
+            card.setAttribute('role', 'dialog');
+            card.setAttribute('aria-modal', 'true');
+            var h = document.createElement('h3');
+            h.className = 'soh-modal-title';
+            h.textContent = t('events.dv_export', 'Save as one video');
+            card.appendChild(h);
+            var hint = document.createElement('p');
+            hint.style.cssText = 'margin:0 0 12px 0;font-size:14px;line-height:1.5;color:var(--text-secondary, var(--text-primary))';
+            card.appendChild(hint);
+            var picked = layouts[0];
+            function label(text, input) {
+                var l = document.createElement('label');
+                l.style.cssText = 'display:flex;align-items:center;gap:8px;margin:0 0 10px 0;font-size:14px';
+                l.appendChild(input);
+                l.appendChild(document.createTextNode(text));
+                card.appendChild(l);
+                return input;
+            }
+            function update() {
+                hint.textContent = hintFor(id, picked);
+            }
+            if (layouts.length > 1) {
+                for (var i = 0; i < layouts.length; i++) {
+                    var r = document.createElement('input');
+                    r.type = 'radio';
+                    r.name = 'dvLayout';
+                    r.value = layouts[i];
+                    r.checked = i === 0;
+                    r.addEventListener('change', function (e) { picked = e.target.value; update(); });
+                    label(layouts[i] === 'grid' ? t('events.dv_layout_grid', 'All cameras (2×2 grid)')
+                        : t('events.dv_layout_dashcam', 'Dashcam view'), r);
+                }
+            }
+            var sound = document.createElement('input');
+            sound.type = 'checkbox';
+            sound.checked = true;
+            label(t('events.dv_audio', 'Include sound (when recorded)'), sound);
+            update();
+            var actions = document.createElement('div');
+            actions.className = 'soh-modal-actions';
+            var cancel = document.createElement('button');
+            cancel.type = 'button';
+            cancel.className = 'btn btn-secondary';
+            cancel.textContent = t('common.cancel', 'Cancel');
+            var ok = document.createElement('button');
+            ok.type = 'button';
+            ok.className = 'btn btn-primary';
+            ok.textContent = t('events.dv_export_confirm', 'Save video');
+            actions.appendChild(cancel);
+            actions.appendChild(ok);
+            card.appendChild(actions);
+            back.appendChild(card);
+            function done(v) {
+                if (back.parentNode) back.parentNode.removeChild(back);
+                resolve(v);
+            }
+            cancel.addEventListener('click', function () { done(null); });
+            ok.addEventListener('click', function () { done({ layout: picked, audio: sound.checked }); });
+            back.addEventListener('click', function (e) { if (e.target === back) done(null); });
+            document.body.appendChild(back);
+            try { ok.focus(); } catch (e) { /* focus is best effort */ }
+        });
+    }
+
+    function start(req) {
         getJson(API + 'export', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: id })
+            body: JSON.stringify(req)
         }).then(function (j) {
-            if (!j || j.success !== true || !j.job) { toast(errorText(j), 'error'); return; }
+            if (!j || j.success !== true || !j.job) {
+                // Refused for a passing reason: keep it to try again rather than lose the picks.
+                if (j && retryable(j.code)) { keep(req, j.code); showReplays(); paintPending(); }
+                toast(errorText(j), 'error');
+                return;
+            }
             job = j.job;
-            toast(t('events.dv_export_started', 'Saving the Dashcam view. This may take a few minutes.'), 'info');
+            store(KEEP_KEY, null);
+            store(ACTIVE_KEY, { req: req });
+            showReplays();
             paintAll();
             schedulePoll();
         });
@@ -191,8 +420,17 @@ window.DashcamExport = (function () {
                     return;
                 }
                 if (!was || was.state !== 'running') return;
+                var active = load(ACTIVE_KEY);
+                store(ACTIVE_KEY, null);
+                if (job.state === 'failed' && active && retryable(job.code)) {
+                    keep(active.req, job.code);
+                    paintPending();
+                }
+                if (job.state === 'done' && window.BYD && BYD.events && BYD.events.loadRecordings) BYD.events.loadRecordings(true);
                 if (job.state === 'done' && job.note === 'storage_nearly_full') {
                     toast(t('events.dv_export_ready_full', 'Saved — note: storage is nearly full, older clips may be removed. Tap the button again to download.'), 'warning');
+                } else if (job.state === 'done' && !job.sourceId) {
+                    toast(t('events.dv_grid_ready', 'Video saved. It is at the top of Replays.'), 'success');
                 } else if (job.state === 'done') {
                     toast(t('events.dv_export_ready', 'Dashcam view saved to Replays. Tap the button again to download.'), 'success');
                 } else if (job.state === 'cancelled') {
@@ -204,5 +442,5 @@ window.DashcamExport = (function () {
         }, 1500);
     }
 
-    return { decorate: decorate };
+    return { decorate: decorate, joinSelected: joinSelected };
 })();

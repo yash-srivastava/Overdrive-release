@@ -1,5 +1,13 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.byd.assist.D50fDmsOffApplier;
+import com.overdrive.app.byd.assist.DiLink5AssistOffGate;
+import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
+import com.overdrive.app.byd.assist.DiLink5AssistOffProfile;
+import com.overdrive.app.byd.assist.ParkedAssistOff;
+import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.UnifiedConfigManager;
+import com.overdrive.app.config.VehicleModelSelection;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import com.overdrive.app.daemon.CameraDaemon;
@@ -14,6 +22,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.OutputStream;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * Surveillance API Handler - manages surveillance configuration and status.
@@ -25,7 +36,94 @@ import java.io.OutputStream;
 public class SurveillanceApiHandler {
     
     private static final String UNIFIED_CONFIG_FILE = com.overdrive.app.util.ScratchRoot.path("overdrive_config.json");
-    
+
+    /** Reject the entire patch if the dialog was opened for a different profile or capability. */
+    static Map<String, Object> startupPatch(JSONObject request, String scope, boolean dedicated,
+            boolean d50f, EnumSet<Control> parked) {
+        String active = dedicated ? "sealion7" : d50f ? "d50f" : "parked";
+        if (!active.equals(scope) || request.length() == 0) return null;
+        Map<String, Object> values = new LinkedHashMap<>();
+        for (Control control : DiLink5AssistOffGate.Control.values()) {
+            if (!request.has(control.key())) continue;
+            Object value = request.opt(control.key());
+            if (!(value instanceof Boolean)) return null;
+            String key = control.configKey();
+            if (!dedicated && !d50f) {
+                if (!parked.contains(control)) return null;
+                key = ParkedAssistOff.key(control);
+            } else if (!dedicated && control != Control.SLW && control != Control.DMS) {
+                return null;
+            }
+            values.put(key, value);
+        }
+        Object driving = request.opt(DiLink5AssistOffProfile.JSON_WHILE_DRIVING);
+        if (dedicated && driving instanceof Boolean) {
+            values.put(DiLink5AssistOffProfile.KEY_WHILE_DRIVING, driving);
+        }
+        return values.size() == request.length() ? values : null;
+    }
+
+    /** Turns Sentry off or decides when it stays off: asks like /disable. Sensitivity saves don't. */
+    static boolean mayTurnSentryOff(JSONObject data) {
+        // A schedule that is switched off leaves Sentry always on.
+        boolean scheduleOff = Boolean.FALSE.equals(data.opt("scheduleEnabled"));
+        return turnsOff(data, "surveillanceEnabled") || turnsOff(data, "di5ParkedKeepAlive")
+                || turnsOff(data, "byd100fParkedSentry")
+                || (!scheduleOff && (data.has("scheduleEnabled") || data.has("scheduleRules")))
+                || "onOnly".equals(data.optString("operatingMode", ""));
+    }
+
+    /** The low-battery cutoff (%) handleConfigPost stores from this body, or -1 when it sets none. */
+    static int requestedLowSocCutoff(JSONObject data) {
+        if (!data.has("lowSocCutoffPercent")) return -1;
+        int pct = data.optInt("lowSocCutoffPercent", 10);
+        return Math.max(0, Math.min(30, pct));
+    }
+
+    /** A higher cutoff stops Sentry sooner on a low battery (0 = never). */
+    static boolean raisesLowSocCutoff(JSONObject data, int currentPercent) {
+        int next = requestedLowSocCutoff(data);
+        return next >= 0 && next > currentPercent;
+    }
+
+    /** The stored cutoff; 0 when unreadable, so any cutoff in the request counts as a raise. */
+    private static int currentLowSocCutoff() {
+        try {
+            JSONObject power = com.overdrive.app.config.UnifiedConfigManager.loadConfig().optJSONObject("power");
+            return power != null ? power.optInt("lowSocCutoffPercent", 10) : 10;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** The step-up text a /api/surveillance/config body asks with, or null when it doesn't ask. */
+    static String configStepUpKey(JSONObject data, int currentCutoff) {
+        if (mayTurnSentryOff(data)) return "stepup.turn_off_sentry";
+        return raisesLowSocCutoff(data, currentCutoff) ? "stepup.stop_sentry_sooner" : null;
+    }
+
+    private static String configStepUpText(JSONObject data) {
+        return configStepUpKey(data, currentLowSocCutoff());
+    }
+
+    /** A /api/surveillance/config body that turns Sentry off or makes it stop sooner. */
+    static boolean configMayStopSentry(JSONObject data) {
+        return configStepUpText(data) != null;
+    }
+
+    private static boolean turnsOff(JSONObject data, String key) {
+        return data.has(key) && !data.optBoolean(key, false);
+    }
+
+    // A body that doesn't parse is refused by handleConfigPost.
+    private static JSONObject parseOrEmpty(String body) {
+        try {
+            return new JSONObject(body);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
     /**
      * Handle surveillance API requests.
      * @return true if handled
@@ -39,6 +137,8 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/config") && method.equals("POST")) {
+            String ask = configStepUpText(parseOrEmpty(body));
+            if (ask != null && !StepUpGate.requireBundle("config", Messages.get(ask), out)) return true;
             handleConfigPost(out, body);
             return true;
         }
@@ -89,6 +189,7 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/disable")) {
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.turn_off_sentry"), out)) return true;
             handleDisable(out);
             return true;
         }
@@ -114,6 +215,8 @@ public class SurveillanceApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/surveillance/prepare-restart") && method.equals("POST")) {
+            // Keeps Sentry off until a restart; its callers (updater, app, Telegram bot) are local.
+            if (!StepUpGate.loopbackOnly(out)) return true;
             handlePrepareRestart(out, body);
             return true;
         }
@@ -684,6 +787,10 @@ public class SurveillanceApiHandler {
         config.put("impactDeterrentAction", survConfig.optString("impactDeterrentAction", "silent"));
         config.put("screenDeterrentEnabled", survConfig.optBoolean("screenDeterrentEnabled", false));
         config.put("screenDeterrentDurationSeconds", survConfig.optInt("screenDeterrentDurationSeconds", 8));
+        config.put("screenDeterrentTrigger", survConfig.optString("screenDeterrentTrigger", "any"));
+        config.put("screenDeterrentZone", survConfig.optString("screenDeterrentZone", "follow"));
+        config.put("screenDeterrentMaxSessionSeconds", survConfig.optInt("screenDeterrentMaxSessionSeconds", 0));
+        config.put("screenDeterrentCooldownSeconds", survConfig.optInt("screenDeterrentCooldownSeconds", 0));
         config.put("screenDeterrentMessage", survConfig.optString("screenDeterrentMessage", ""));
         // ACC-OFF mode: "smart" (motion + YOLO) | "continuous" (plain rolling).
         // Branched at SurveillanceEngineGpu.enable(). Default smart.
@@ -752,11 +859,10 @@ public class SurveillanceApiHandler {
                 com.overdrive.app.camera.DiLink100Platform.isByd100f());
         config.put("byd100fParkedSentry", survConfig.optBoolean(
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false));
-        // Opt-in DiLink 5 assist-off profile (per control, all default OFF). The
-        // preferences live in the "vehicle" section next to the model selection
-        // they depend on. assistOffAvailable is true only in DiLink 5 mode with
-        // the model EXPLICITLY confirmed as the Sealion 7 (never the
-        // modelSource=unset renderer default); the toggles stay disabled otherwise.
+        // Test switch (#1911): lifts the parked window's 4-min cap. Shown only with the opt-in on.
+        config.put("byd100fParkedNoTimeLimit", survConfig.optBoolean(
+                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false));
+        // Shared rows use separate preferences for parked-only startup requests.
         org.json.JSONObject vehicleConfig =
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
         org.json.JSONObject assistOffJson = com.overdrive.app.byd.assist.DiLink5AssistOffProfile
@@ -764,16 +870,26 @@ public class SurveillanceApiHandler {
         assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                         .whileDrivingFromVehicle(vehicleConfig));
+        boolean di5 = DiLink5Platform.isSelected();
+        String model = vehicleConfig.optString("modelId");
+        String source = vehicleConfig.optString("modelSource");
+        config.put("assistOffAvailable", DiLink5AssistOffGate.modelConfirmedForProfile(di5, model, source));
+        config.put("assistOffDmsAvailable", D50fDmsOffApplier.available());
+        config.put("assistOffConfirmModel", di5 && !D50fDmsOffApplier.available()
+                && !VehicleModelSelection.SOURCE_USER.equals(VehicleModelSelection.normalizeSource(source, model)));
+        JSONObject parkedControls = new JSONObject();
+        for (Control control : ParkedAssistOff.supported(vehicleConfig)) {
+            parkedControls.put(control.key(), true);
+        }
+        // Keep the selected parked preferences visible even if the SDK is temporarily unavailable.
+        if (!config.optBoolean("assistOffAvailable") && !config.optBoolean("assistOffDmsAvailable")) {
+            for (Control control : new Control[]{Control.SLW, Control.LDA, Control.CPD}) {
+                assistOffJson.put(control.key(), Boolean.TRUE.equals(vehicleConfig.opt(ParkedAssistOff.key(control))));
+            }
+        }
+        config.put("assistOffParked", parkedControls);
+        config.put("assistOffSlwOnly", parkedControls.length() == 1 && parkedControls.has("slw"));
         config.put("assistOff", assistOffJson);
-        config.put("assistOffAvailable",
-                com.overdrive.app.byd.assist.DiLink5AssistOffGate.modelConfirmedForProfile(
-                        com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected(),
-                        vehicleConfig.optString("modelId", ""),
-                        vehicleConfig.optString("modelSource", "")));
-        // D50F head units, any ingestion mode: only the DMS and SLW toggles apply
-        // (D50fDmsOffApplier).
-        config.put("assistOffDmsAvailable",
-                com.overdrive.app.byd.assist.D50fDmsOffApplier.available());
         // HV-battery SoC surveillance cutoff (%). Lives in the "power" section
         // (the key SocCutoffMonitor reads), NOT "surveillance" — surface it on
         // the surveillance config so the General-tab slider can hydrate. 0=Off.
@@ -813,6 +929,7 @@ public class SurveillanceApiHandler {
             config.put("detectionZone", sentryConfig.getDetectionZone());
             config.put("loiteringTime", sentryConfig.getLoiteringTimeSeconds());
             config.put("approachTrigger", sentryConfig.getApproachTriggerSeconds());
+            config.put("criticalDwell", sentryConfig.getCriticalDwellSeconds());
             boolean[] cameras = sentryConfig.getCameraEnabled();
             config.put("cameraFront", cameras[0]);
             config.put("cameraRight", cameras[1]);
@@ -985,6 +1102,7 @@ public class SurveillanceApiHandler {
             config.put("detectionZone", "normal");
             config.put("loiteringTime", 3);
             config.put("approachTrigger", 2);
+            config.put("criticalDwell", 0);
             config.put("cameraFront", true);
             config.put("cameraRight", true);
             config.put("cameraLeft", true);
@@ -1573,6 +1691,33 @@ public class SurveillanceApiHandler {
                 screenDeterrentUpdates.put("screenDeterrentDurationSeconds", dur);
             }
 
+            // Which motion may light the screen; "any" / "follow" add no filter. Invalid values are ignored.
+            String screenTrigger = configJson.optString("screenDeterrentTrigger", "");
+            if ("any".equals(screenTrigger) || "person".equals(screenTrigger)
+                    || "person_or_vehicle".equals(screenTrigger)) {
+                screenDeterrentUpdates.put("screenDeterrentTrigger", screenTrigger);
+            }
+            String screenZone = configJson.optString("screenDeterrentZone", "");
+            if ("follow".equals(screenZone) || "close".equals(screenZone)
+                    || "normal".equals(screenZone) || "extended".equals(screenZone)) {
+                screenDeterrentUpdates.put("screenDeterrentZone", screenZone);
+            }
+            // Seconds, 0 = off: longest continuous warning, and the pause before the next one.
+            // The cap takes 0 or 10-60 (the warning activity ends every session at 60 s, and a
+            // shorter cap relaunches it every few seconds); the pause takes 0-3600.
+            for (String limitKey : new String[]{"screenDeterrentMaxSessionSeconds",
+                    "screenDeterrentCooldownSeconds"}) {
+                Object limit = configJson.opt(limitKey);
+                if (limit instanceof Number && ((Number) limit).intValue() >= 0
+                        && ((Number) limit).intValue() <= 3600
+                        && ((Number) limit).intValue() == ((Number) limit).doubleValue()
+                        && (!"screenDeterrentMaxSessionSeconds".equals(limitKey)
+                            || com.overdrive.app.surveillance.ScreenDeterrentPolicy
+                                    .isValidSessionCapSeconds(((Number) limit).intValue()))) {
+                    screenDeterrentUpdates.put(limitKey, ((Number) limit).intValue());
+                }
+            }
+
             if (configJson.has("screenDeterrentMessage")) {
                 String msg = configJson.optString("screenDeterrentMessage", "");
                 if (msg.length() > 120) msg = msg.substring(0, 120);
@@ -1856,6 +2001,36 @@ public class SurveillanceApiHandler {
                         + optIn + " (applies from the next switch-off)");
             }
 
+            // BYD100F parked test switch (#1911): lifts the 4-min parked window cap. Pure
+            // persist, read fresh on every window check. Only a real boolean is accepted.
+            if (configJson.has(com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT)) {
+                Object raw = configJson.opt(
+                        com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT);
+                if (!(raw instanceof Boolean)) {
+                    HttpResponse.sendJsonError(out,
+                            "BYD100F parked time-limit test setting must be a boolean");
+                    return;
+                }
+                boolean noLimit = (Boolean) raw;
+                boolean persisted =
+                        com.overdrive.app.config.UnifiedConfigManager.updateValues(
+                                "surveillance",
+                                java.util.Collections.singletonMap(
+                                        com.overdrive.app.camera.Byd100fParkedSentryGate
+                                                .KEY_NO_TIME_LIMIT,
+                                        noLimit));
+                if (!persisted) {
+                    CameraDaemon.log("Failed to persist "
+                            + com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT
+                            + "=" + noLimit);
+                    HttpResponse.sendJsonError(out,
+                            "Failed to save BYD100F parked time-limit test setting");
+                    return;
+                }
+                CameraDaemon.log("BYD100F parked test: 4-minute limit lifted set to: " + noLimit
+                        + " (#1911)");
+            }
+
             // DiLink 5 parked keep-alive (Experimental). Pure persist: the lease
             // in acc_sentry_daemon re-reads this on its next 10 s parked tick (so
             // OFF releases within one tick) and on the next ACC-OFF transition.
@@ -1891,9 +2066,7 @@ public class SurveillanceApiHandler {
             // early-returns on pct<=0 before the cutoff compare, so it never
             // arms). Out-of-range is clamped, not rejected.
             if (configJson.has("lowSocCutoffPercent")) {
-                int pct = configJson.optInt("lowSocCutoffPercent", 10);
-                if (pct < 0) pct = 0;
-                if (pct > 30) pct = 30;
+                int pct = requestedLowSocCutoff(configJson);
                 boolean persisted = com.overdrive.app.config.UnifiedConfigManager.updateValues(
                         "power", java.util.Collections.singletonMap("lowSocCutoffPercent", pct));
                 if (!persisted) {
@@ -1906,47 +2079,33 @@ public class SurveillanceApiHandler {
                         + " (SocCutoffMonitor reads live on next SoC tick)");
             }
 
-            // Opt-in DiLink 5 assist-off profile: {assistOff: {cpd|lda|elka|dms|slw|whileDriving: bool}}.
-            // Pure persist into the "vehicle" section; the app-process applier re-reads
-            // it on the next ACC-ON transition and itself gates on DiLink 5 mode plus an
-            // explicitly confirmed Sealion 7 selection, so an off-platform preference is
-            // inert. Only the named controls change; absent keys are left alone.
+            // Persist only the requested controls. The vehicle process applies them at startup.
             if (configJson.has("assistOff")) {
-                org.json.JSONObject assistOff = configJson.optJSONObject("assistOff");
-                java.util.Map<String, Object> assistOffValues = new java.util.LinkedHashMap<>();
-                if (assistOff != null) {
-                    for (com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control control
-                            : com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control.values()) {
-                        if (assistOff.has(control.key())) {
-                            assistOffValues.put(
-                                    com.overdrive.app.byd.assist.DiLink5AssistOffProfile
-                                            .keyFor(control),
-                                    assistOff.optBoolean(control.key(), false));
-                        }
-                    }
-                    String whileDriving =
-                            com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING;
-                    if (assistOff.has(whileDriving)) {
-                        assistOffValues.put(
-                                com.overdrive.app.byd.assist.DiLink5AssistOffProfile
-                                        .KEY_WHILE_DRIVING,
-                                assistOff.optBoolean(whileDriving, false));
-                    }
-                }
-                if (assistOffValues.isEmpty()) {
+                JSONObject assistOff = configJson.optJSONObject("assistOff");
+                if (assistOff == null || assistOff.length() == 0) {
                     HttpResponse.sendJsonError(out,
                             "assistOff must name at least one of cpd, lda, elka, dms, slw, whileDriving");
                     return;
                 }
-                boolean persisted = com.overdrive.app.config.UnifiedConfigManager
-                        .updateValues("vehicle", assistOffValues);
+                String scope = configJson.optString("assistOffScope");
+                // Keep the live equipment read outside the configuration lock.
+                boolean cpdEquipped = "parked".equals(scope) && assistOff.has("cpd")
+                        && com.overdrive.app.byd.BydDataCollector.getInstance().hasChildPresenceDetection();
+                // Validate and save against the same selection, even if another tab changes the model.
+                boolean persisted = UnifiedConfigManager.runUnderConfigLock(() -> {
+                    JSONObject vehicle = UnifiedConfigManager.getVehicle();
+                    boolean dedicated = DiLink5AssistOffGate.modelConfirmedForProfile(DiLink5Platform.isSelected(),
+                            vehicle.optString("modelId"), vehicle.optString("modelSource"));
+                    boolean d50f = D50fDmsOffApplier.available();
+                    EnumSet<Control> parked = ParkedAssistOff.supported(vehicle, cpdEquipped);
+                    Map<String, Object> assistOffValues = startupPatch(assistOff, scope, dedicated, d50f, parked);
+                    return assistOffValues != null && UnifiedConfigManager.updateValues("vehicle", assistOffValues);
+                });
                 if (!persisted) {
-                    CameraDaemon.log("Failed to persist assistOff=" + assistOffValues);
+                    CameraDaemon.log("Startup assistance settings rejected or not saved");
                     HttpResponse.sendJsonError(out, Messages.get("errors.surveillance_assist_off_save_failed"));
                     return;
                 }
-                CameraDaemon.log("DI5 assist-off profile set to: " + assistOffValues
-                        + " (the app process applies it on the next ignition cycle)");
             }
 
             if (configJson.has("clearScreenDeterrentImage") && configJson.optBoolean("clearScreenDeterrentImage", false)) {
@@ -2055,6 +2214,12 @@ public class SurveillanceApiHandler {
                 int seconds = configJson.optInt("approachTrigger", 2);
                 sentryConfig.setApproachTriggerSeconds(seconds);
                 if (sentry != null) sentry.setV2ApproachTrigger(seconds);
+                configChanged = true;
+            }
+            if (configJson.has("criticalDwell")) {
+                int seconds = configJson.optInt("criticalDwell", 0);
+                sentryConfig.setCriticalDwellSeconds(seconds);
+                if (sentry != null) sentry.setCriticalDwell(sentryConfig.getCriticalDwellSeconds());
                 configChanged = true;
             }
             if (configJson.has("shadowFilter")) {

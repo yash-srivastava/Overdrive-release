@@ -11,7 +11,7 @@
       "track": "etch", "glow": 1, "motion": "liquid" },
     { "type": "text", "name": "Percent", "x": 80, "y": 103, "align": "center", "size": 32, "weight": 600, "text": "{soc}", "unit": "%", "color": "text", "motion": "number" },
     { "type": "text", "name": "Caption", "x": 80, "y": 146, "align": "center", "size": 13, "weight": 600,
-      "text": "=is_charging && known(is_dcfc) ? (is_dcfc ? 'DC' : 'AC') : 'SoC'", "color": "text3" },
+      "text": "=is_charging && known(is_dcfc) ? (is_dcfc ? 'DC' : 'AC') : 'Battery'", "color": "text3" },
     { "type": "text", "name": "Label", "x": 158, "y": 63, "size": 15, "weight": 500, "text": "=is_charging ? 'Charging' : 'Range'", "color": "text2" },
     { "type": "text", "name": "Value", "x": 158, "y": 105, "size": 32, "weight": 600,
       "text": "=is_charging ? fmt(charge_power, 1) : fmt(dist(ev_range_km))", "unit": "=is_charging ? 'kW' : dist_unit", "color": "text" },

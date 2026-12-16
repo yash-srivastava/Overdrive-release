@@ -380,7 +380,7 @@
         modal.innerHTML =
             '<h2>' + escapeHtml(t('backup.restored', 'Settings restored')) + '</h2>' +
             '<div class="bk-sub">' + escapeHtml(t('backup.restart_hint',
-                'Restart the camera daemon (Daemons → Camera → Restart) to make sure every restored setting is applied.')) + '</div>' +
+                'Turn the Camera service off and on again in Background services to make sure every restored setting is applied.')) + '</div>' +
             warnHtml +
             '<div class="bk-actions">' +
               '<button class="bk-btn bk-btn-primary" id="bkDone">' + escapeHtml(t('common.ok', 'OK')) + '</button>' +

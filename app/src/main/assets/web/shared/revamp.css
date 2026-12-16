@@ -1043,7 +1043,7 @@ html .leaflet-container .leaflet-control-attribution a { color: var(--primary); 
 @media (hover: hover) {
     .soh-modal-actions > .btn.btn-secondary:hover { background: var(--state-hover); }
 }
-.soh-modal-actions > .btn.btn-danger { border: 0; background: var(--danger); color: var(--on-danger, #fff); }
+.soh-modal-actions > .btn.btn-danger { border: 0; background: var(--danger); color: var(--on-error); }
 :root[data-android-embed="1"] .soh-modal-actions > .btn { min-height: 56px; padding: 0 24px; }
 
 /* Choice cards (mock "Parked recording"): a pick-one .btn-group shown as cards with an icon chip,

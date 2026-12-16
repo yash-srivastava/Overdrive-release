@@ -9,6 +9,8 @@
 // Destinations inside the peers' AllowedIPs go through the tunnel. Everything
 // else is dialled directly, so a public broker keeps working while the proxy
 // is enabled. With AllowedIPs = 0.0.0.0/0 everything goes through the tunnel.
+// Loopback, unspecified, link-local and multicast addresses outside the
+// tunnel are refused.
 package main
 
 import (
@@ -410,10 +412,21 @@ func (r *runner) dialAddr(ctx context.Context, dst netip.AddrPort) (net.Conn, er
 	if r.inTunnel(dst.Addr()) {
 		return r.tnet.DialContextTCPAddrPort(ctx, dst)
 	}
+	if !allowedOutside(dst.Addr()) {
+		return nil, errNotAllowed
+	}
 	if r.upstream != "" {
 		return dialViaConnect(ctx, r.upstream, dst.String())
 	}
 	return direct.DialContext(ctx, "tcp", dst.String())
+}
+
+// allowedOutside mirrors CellularRelay.isAllowedDestination: outside the
+// tunnel only internet egress, never loopback, unspecified, link-local or
+// multicast addresses. Private LAN addresses stay reachable.
+func allowedOutside(a netip.Addr) bool {
+	a = a.Unmap()
+	return !(a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsMulticast())
 }
 
 // newSystemResolver works around a static Go binary on Android: there is no

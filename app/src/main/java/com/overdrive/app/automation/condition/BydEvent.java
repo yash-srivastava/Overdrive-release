@@ -60,6 +60,8 @@ public class BydEvent {
     public static final EventData LOCK = new EventData("lock");
     /** Trusted-phone proximity presence, independent of the vehicle lock actuator. */
     public static final EventData PROXIMITY_PRESENCE = new EventData("proximityPresence");
+    /** Physical key fob evidence, separate from trusted-phone proximity. */
+    public static final EventData KEY_FOB_PROXIMITY = new EventData("keyFobProximity");
     // "fob" for 2 minutes after a key-fob unlock press, and for the rest of a drive started in that
     // time; otherwise "none". DiLink 3 only (BydDataCollector key fob channel).
     public static final EventData UNLOCK_SOURCE = new EventData("unlockSource");
@@ -1451,10 +1453,14 @@ public class BydEvent {
             if (v != BydVehicleData.UNAVAILABLE) Automations.update(AUTO_WIPER, v == 1 ? "on" : "off");
         }
         if (Automations.isEventReferenced(WIPER_ACTIVE) || Automations.editorSeedActive()) {
-            int v = collector.readWiperActiveNow();
+            // Held across the still motor between intermittent strokes (WiperActivityHold).
+            int v = WIPER_HOLD.next(collector.readWiperActiveNow());
             if (v != BydVehicleData.UNAVAILABLE) Automations.update(WIPER_ACTIVE, v == 1 ? "on" : "off");
         }
     }
+
+    private static final WiperActivityHold WIPER_HOLD =
+            new WiperActivityHold(android.os.SystemClock::elapsedRealtime);
 
     /**
      * Publish documented safety/ADAS states. The raw bodywork "emergency alarm" enum is

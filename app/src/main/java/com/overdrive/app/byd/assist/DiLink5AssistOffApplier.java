@@ -682,6 +682,19 @@ public final class DiLink5AssistOffApplier {
         return read == UNAVAILABLE ? "n/a" : Integer.toString(read);
     }
 
+    /** Both SLW frames matter. During startup a disconnected adapter can report zero. */
+    static Boolean readParkedSlw(Context context, BydDataCollector collector) {
+        Object dp = collector.diLink5DiPilotDeviceForAssistOff();
+        if (dp == null || !BydDeviceHelper.isDiLink5AdapterReady(context, dp, ASSIST_ADAPTER_GETTER)) {
+            return null;
+        }
+        int state = readControlState(dp, DiLink5AssistOffControls.SLW);
+        if (state == 1) return true;
+        if (state == 0 && DiLink5AssistOffControls.isReadinessRead(
+                readInt(dp, DiLink5AssistOffControls.CPD.getter))) return false;
+        return null;
+    }
+
     private static int readControlState(Object dp, DiLink5AssistOffControls.Spec spec) {
         if (spec.fallbackGetter != null) {
             return DiLink5AssistOffControls.combineBinaryRead(

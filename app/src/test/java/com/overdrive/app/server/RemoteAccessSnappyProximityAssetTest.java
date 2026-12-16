@@ -26,6 +26,22 @@ public class RemoteAccessSnappyProximityAssetTest {
     private static final String DOCS = "docs/remote-access.md";
 
     @Test
+    public void departureRuleFollowsBluetoothSupportAndPreservesSavedPreferences() throws Exception {
+        String handler = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/RemoteAccessApiHandler.java");
+        assertTrue(handler.contains("boolean connectedRssi = BluetoothPlatformSupport.connectedRssiSupported()"));
+        assertTrue(handler.contains(".put(\"sealion7WalkAwaySupported\", connectedRssi)"));
+        assertTrue(handler.contains("return settings.optBoolean(RemoteAccessSettings.SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT);"));
+        assertTrue(readRepositoryFile(SCRIPT).contains("capabilities.sealion7WalkAwaySupported === true"));
+        String html = readRepositoryFile(PAGE);
+        String description = new JSONObject(readRepositoryFile(EN)).getJSONObject("remote_access")
+                .getString("bluetooth_walk_away_desc");
+        assertTrue(description.contains("after repeated weak readings"));
+        assertTrue(html.contains("data-i18n=\"remote_access.bluetooth_walk_away_desc\">" + description + "<"));
+        assertFalse(html.contains("remote_access.sealion7_walk_away_desc"));
+    }
+
+    @Test
     public void advancedTimingFieldsCarryTheNewDefaultsAndFloors() throws IOException {
         String html = readRepositoryFile(PAGE);
         assertTrue(html.contains("id=\"raNearWindowSeconds\" min=\"2\" max=\"60\" step=\"1\" value=\"2\" required"));
@@ -50,7 +66,7 @@ public class RemoteAccessSnappyProximityAssetTest {
         assertFalse(html.contains("three consecutive"));
         assertTrue(html.contains("data-i18n=\"remote_access.timing_defaults_hint\">Defaults: 2 s unlock window, 1 s unlock confirmation, 6 s departure window, 2 s lock confirmation, 10 s cooldown."));
         assertTrue(html.contains("data-i18n=\"remote_access.grace_quiet_hint\">"));
-        assertEquals(1, count(html, "remote-access.js?v=44")); // 18 Oct bumped to 24; 19 Oct (fob trigger switch) to 25; 20 Oct (snappy locks) to 26; 22 Oct (car-on pause) to 27; 2 Nov (fob car-on pause; Hebrew i18n) to 28; 7 Nov (roster awaiting connection) to 29; 15 Nov (phone priority, key inside) to 30; 18 Nov (parked Bluetooth safe zones) to 31; 26 Nov (parked phone audio, #1084) to 32; 27 Nov (safe-zone Bluetooth after an unlocked walk-away) to 33; connectionless BLE probe to 34; nested server-text codes to 35; repeated BLE diagnostics to 36; key-fob-only BLE diagnostics to 37; key-fob-only setup to 38; localized request errors and key fob source to 40; event times in the app language to 41; D50F keyfob experiment (#1860) to 42; reconnect reasons and native-check plural to 43; label/value punctuation and key fob window sentence to 44
+        assertEquals(1, count(html, "remote-access.js?v=48")); // 18 Oct bumped to 24; 19 Oct (fob trigger switch) to 25; 20 Oct (snappy locks) to 26; 22 Oct (car-on pause) to 27; 2 Nov (fob car-on pause; Hebrew i18n) to 28; 7 Nov (roster awaiting connection) to 29; 15 Nov (phone priority, key inside) to 30; 18 Nov (parked Bluetooth safe zones) to 31; 26 Nov (parked phone audio, #1084) to 32; 27 Nov (safe-zone Bluetooth after an unlocked walk-away) to 33; connectionless BLE probe to 34; nested server-text codes to 35; repeated BLE diagnostics to 36; key-fob-only BLE diagnostics to 37; key-fob-only setup to 38; localized request errors and key fob source to 40; event times in the app language to 41; D50F keyfob experiment (#1860) to 42; reconnect reasons and native-check plural to 43; label/value punctuation and key fob window sentence to 44; Sealion 7 walk-away option to 45; BYD100F cloud fallback switch stays live to 48
     }
 
     @Test

@@ -370,7 +370,8 @@ final class MediaSessionControl {
         String[] lines = dump.substring(at + 1).split("\r?\n");
         for (int i = 1; i < lines.length; i++) {
             String line = lines[i];
-            if (!line.startsWith("  ID:")) break;
+            // "  ID:…" on older Android, "  AudioPlaybackConfiguration piid:…" on Android 11 (DiLink 5).
+            if (!line.startsWith("  ID:") && !line.startsWith("  AudioPlaybackConfiguration ")) break;
             if (line.contains(owner) && line.contains("state:started")) return true;
         }
         return false;

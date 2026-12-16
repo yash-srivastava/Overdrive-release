@@ -25,10 +25,14 @@ import java.util.Calendar;
  * and {@code light1} … {@code light5} (the light sensor's level, bright to dark), lv2-rotate: {@code norotate} (a car with
  * no route for the Rotate screen key), {@code rotatefail} (its setter refuses) and {@code rotatestuck} (the screen stays
  * put); otherwise a turn turns the emulator's display. lv2-seatvent: {@code novent} is a car without ventilated seats
- * (no ventilation level, and the command not supported). lv2-seatmem: {@code nomemory} is a car without seat memory,
+ * (no ventilation level, and the command not supported); seatcaps: {@code noheat} likewise for seat heating, and both
+ * tell the launcher the seats lack it (VehicleSnapshot.seatHeatFitted). lv2-seatmem: {@code nomemory} is a car without seat memory,
  * {@code seatoff} one that is off for a recall, {@code seatmoving} one whose seat is moving; a recall within 2 s of the
  * last is "just sent". lv2-power: {@code bus} is a DiLink 3/4 battery-electric car: its power reaches the snapshot as the
  * engine device's bus power through core's own reading of it (the collector's 5 s poll), not as the scene's figure.
+ * lv2-ambientaccent: {@code ambient1} … {@code ambient31} lights the car's ambient light in that colour of BYD's 31,
+ * {@code ambientoff} switches it off (its colours stay known), {@code ambient7of7} is a 7-colour DiLink 5 car's colour 7
+ * of its named seven, and {@code ambientunknown} a trim whose palette isn't known; without one, the real collector's.
  * It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
@@ -200,6 +204,12 @@ public final class DebugCar implements DebugCarHooks {
         o.seatHeat[0] = seatHeatDriver; o.seatHeat[1] = seatHeatPassenger;
         o.seatVent[0] = seatVentDriver; o.seatVent[1] = seatVentPassenger;
         if (has("novent")) { o.seatVent[0] = VehicleSnapshot.UNKNOWN; o.seatVent[1] = VehicleSnapshot.UNKNOWN; }
+        // seatcaps: what the seats have, as core would tell it ("noheat", "novent": the car says the seats lack it)
+        if (has("noheat")) { o.seatHeat[0] = VehicleSnapshot.UNKNOWN; o.seatHeat[1] = VehicleSnapshot.UNKNOWN; }
+        for (int i = 0; i < 2; i++) {
+            o.seatHeatFitted[i] = has("noheat") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+            o.seatVentFitted[i] = has("novent") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+        }
         o.steeringHeat = steering ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
@@ -229,9 +239,38 @@ public final class DebugCar implements DebugCarHooks {
         // lv2-drive2: the modifiers
         if (phev) o.phev = VehicleSnapshot.YES; // (the bundled Seal stays the model: nothing to download)
         if (has("rhd")) o.rightHandDrive = VehicleSnapshot.YES;
+        ambient(o); // lv2-ambientaccent
         o.recording = VehicleSnapshot.NO;
         o.thermalLevel = VehicleSnapshot.THERMAL_NORMAL;
         o.socTempC = 52f;
+    }
+
+    /** lv2-ambientaccent: the scene's ambient light ("ambient12", "ambientoff", "ambient3of7", "ambientunknown"). */
+    private void ambient(VehicleSnapshot o) {
+        String sc = scene;
+        if (sc == null) return;
+        for (String w : sc.split("\\s+")) {
+            if (!w.startsWith("ambient")) continue;
+            String v = w.substring(7);
+            if (v.equals("unknown")) {
+                o.ambientPalette = null;
+                o.ambientArgb = 0;
+                return;
+            }
+            boolean seven = v.endsWith("of7");
+            int[] palette = seven ? com.overdrive.app.byd.light.AmbientPalette.carPalette(7, true, null)
+                    : com.overdrive.app.byd.light.AmbientPalette.AMBIENT_ARGB;
+            int index = -1;
+            try {
+                index = v.equals("off") ? 0 : Integer.parseInt(seven ? v.substring(0, v.length() - 3) : v);
+            } catch (NumberFormatException notOne) {
+                continue;
+            }
+            o.ambientPalette = palette;
+            o.ambientArgb = com.overdrive.app.byd.light.AmbientPalette.shownArgb(index > 0, index, index > 0 ? 1 : 0,
+                    palette);
+            return;
+        }
     }
 
     // lv2-power: the "bus" car's collector readings, made again at the collector's 5 s poll (feed thread only)
@@ -284,6 +323,7 @@ public final class DebugCar implements DebugCarHooks {
             }
             if (!heat && !"ventilation".equals(action)) return reply(false, "not_supported", "Not on the debug car");
             if (!heat && has("novent")) return reply(false, "not_supported", "No ventilated seats");
+            if (heat && has("noheat")) return reply(false, "not_supported", "No heated seats"); // seatcaps
             // what the car was asked, for the emulator check of seats and sides
             android.util.Log.i("DebugCar", "seat " + action + " position=" + pos + " level=" + level);
             later(() -> {

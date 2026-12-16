@@ -267,6 +267,8 @@ class VehicleSetupCard(private val fragment: Fragment) {
         val rows = listOf(
             "Head unit" to null,
             "ro.vehicle.type" to (s.vehicleType ?: "(not readable)"),
+            "car.type" to (s.carType ?: "(not readable)"),
+            "vehicle_40d_code" to (s.code40d ?: "(not readable)"),
             "manufacturer" to s.manufacturer,
             "model" to s.model,
             "product" to s.product,

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_cluster_back">Zurück</string>
+    <string name="projection_cluster_home">Startseite</string>
+    <string name="projection_cluster_volume_down">Lautstärke −</string>
+    <string name="projection_cluster_volume_up">Lautstärke +</string>
+    <string name="projection_cluster_control_unavailable">Kombiinstrument-Steuerung nicht verfügbar. Prüfen Sie die aktive Übertragung und starten Sie den Daemon nach dem Update neu.</string>
+</resources>

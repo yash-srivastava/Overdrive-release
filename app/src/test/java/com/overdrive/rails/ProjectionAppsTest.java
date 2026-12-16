@@ -15,6 +15,8 @@ public class ProjectionAppsTest {
         assertTrue(ProjectionApps.isProjection("com.byd.carplay.ui"));
         assertTrue(ProjectionApps.isProjection("com.byd.androidauto"));
         assertTrue(ProjectionApps.isProjection("com.google.android.projection.sink"));
+        // DiLink 5's own Android Auto receiver (it ran in a pane as an ordinary app)
+        assertTrue(ProjectionApps.isProjection("com.ts.androidauto.app"));
         assertFalse(ProjectionApps.isProjection("com.google.android.apps.maps"));
         assertFalse(ProjectionApps.isProjection("com.byd.carplay"));
         assertFalse(ProjectionApps.isProjection(""));
@@ -30,6 +32,7 @@ public class ProjectionAppsTest {
         assertFalse(ProjectionApps.needsHandOver("com.byd.carplay.ui", "com.byd.carplay.ui"));
         // Android Auto gives its screen back by itself when it stops
         assertFalse(ProjectionApps.needsHandOver("com.byd.androidauto", "com.overdrive.launcher"));
+        assertFalse(ProjectionApps.needsHandOver("com.ts.androidauto.app", "com.overdrive.launcher"));
         // CarPlay elsewhere (the cluster) or not running: nothing to hand over
         assertFalse(ProjectionApps.needsHandOver("com.overdrive.launcher", "com.google.android.apps.maps"));
         assertFalse(ProjectionApps.needsHandOver(null, "com.overdrive.launcher"));
@@ -40,6 +43,7 @@ public class ProjectionAppsTest {
         // Glass 116 and Clear 104 over BYD's 90 px bar
         assertEquals(90, ProjectionApps.bandFor("com.byd.carplay.ui", 116, 90));
         assertEquals(90, ProjectionApps.bandFor("com.byd.androidauto", 104, 90));
+        assertEquals(90, ProjectionApps.bandFor("com.ts.androidauto.app", 104, 90));
         assertEquals(116, ProjectionApps.bandFor("com.google.android.apps.maps", 116, 90));
         assertEquals(116, ProjectionApps.bandFor(null, 116, 90));
         // BYD's bar unknown, or not shorter than ours: our band stays
@@ -70,8 +74,44 @@ public class ProjectionAppsTest {
         assertEquals("com.google.android.projection.sink.ui.AAPVideoActivity", ProjectionApps.screenOf("com.byd.androidauto"));
         assertEquals("com.google.android.projection.sink.ui.AAPVideoActivity",
                 ProjectionApps.screenOf("com.google.android.projection.sink"));
+        // DiLink 5's: its launcher entry is its video screen (the pane's start ran it there)
+        assertEquals("com.ts.androidauto.app.display.AapActivity", ProjectionApps.screenOf("com.ts.androidauto.app"));
         assertNull(ProjectionApps.screenOf("com.google.android.apps.maps"));
         assertNull(ProjectionApps.screenOf(null));
+    }
+
+    @Test
+    public void diLink5sCarPlayIsAProjectionAppKnownByAnyOfItsOwnActivities() {
+        assertTrue(ProjectionApps.isProjection("com.ts.carplay.app"));
+        assertTrue(ProjectionApps.isCarPlay("com.ts.carplay.app"));
+        assertTrue(ProjectionApps.isCarPlay("com.byd.carplay.ui"));
+        assertFalse(ProjectionApps.isCarPlay("com.ts.androidauto.app"));
+        assertFalse(ProjectionApps.isCarPlay("com.byd.androidauto"));
+        assertFalse(ProjectionApps.isCarPlay(null));
+        // Its screen's name isn't known: any activity of its own package is its screen
+        assertNull(ProjectionApps.screenOf("com.ts.carplay.app"));
+        assertTrue(ProjectionApps.isScreen("com.ts.carplay.app", "com.ts.carplay.app", "com.ts.carplay.app.MainActivity"));
+        assertFalse(ProjectionApps.isScreen("com.ts.carplay.app", "com.ts.androidauto.app",
+                "com.ts.androidauto.app.display.AapActivity"));
+        assertFalse(ProjectionApps.isScreen("com.ts.carplay.app", "com.ts.carplay.app", null));
+        assertFalse(ProjectionApps.isScreen("com.ts.carplay.app", "com.ts.carplay.app", ""));
+        // The others: only the screen they name, in their own package
+        assertTrue(ProjectionApps.isScreen("com.byd.carplay.ui", "com.byd.carplay.ui", "com.byd.carplay.ui.VideoActivity"));
+        assertFalse(ProjectionApps.isScreen("com.byd.carplay.ui", "com.byd.carplay.ui", "com.byd.carplay.ui.MainActivity"));
+        assertTrue(ProjectionApps.isScreen("com.byd.androidauto", "com.byd.androidauto",
+                "com.google.android.projection.sink.ui.AAPVideoActivity"));
+        assertTrue(ProjectionApps.isScreen("com.ts.androidauto.app", "com.ts.androidauto.app",
+                "com.ts.androidauto.app.display.AapActivity"));
+        assertFalse(ProjectionApps.isScreen("com.ts.androidauto.app", "com.ts.androidauto.app",
+                "com.ts.androidauto.app.SettingsActivity"));
+        assertFalse(ProjectionApps.isScreen("com.byd.carplay.ui", "com.example.other", "com.byd.carplay.ui.VideoActivity"));
+        // Not a receiver: never
+        assertFalse(ProjectionApps.isScreen("com.google.android.apps.maps", "com.google.android.apps.maps",
+                "com.google.android.maps.MapsActivity"));
+        assertFalse(ProjectionApps.isScreen(null, null, "com.ts.carplay.app.MainActivity"));
+        // BYD's hand-over is for BYD's CarPlay only; BYD's bar height over it, as over the others
+        assertFalse(ProjectionApps.needsHandOver("com.ts.carplay.app", "com.overdrive.launcher"));
+        assertEquals(90, ProjectionApps.bandFor("com.ts.carplay.app", 104, 90));
     }
 
     @Test

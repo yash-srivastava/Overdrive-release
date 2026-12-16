@@ -341,6 +341,14 @@ final class Engine {
         if (stopping || !ledger.isOpen()) return;
         SafeKeepConfig c = cfg;
         long now = System.currentTimeMillis();
+        // Also catches retried rows and transfers that stood down after a rules change.
+        boolean skipped = false;
+        for (SafeKeepConfig.Destination d : c.destinations) {
+            if (c.includesSentryThumbnails(d.id)) continue;
+            for (Ledger.Item it : ledger.sentryThumbnailSessions(d.id)) abandonSession(it);
+            if (ledger.skipSentryThumbnails(d.id) > 0) skipped = true;
+        }
+        if (skipped) rebuildPins();
         int pending = ledger.countWhere("state='" + Ledger.PENDING + "'");
         if (pending == 0 && running.isEmpty()) {
             reason = null;
@@ -357,7 +365,8 @@ final class Engine {
             if (!g.ok) why = g.reason;
         }
         if (why == null) {
-            int slots = governor.maxWorkers(c, s) - running.size();
+            int workers = UploadSignals.recorderSnapshot().eventActive ? 1 : governor.maxWorkers(c, s);
+            int slots = workers - running.size();
             Candidate best = null;
             boolean searched = false;
             while (true) {
@@ -394,11 +403,14 @@ final class Engine {
             return null;
         }
         String mediaBp = governor.backpressure(c, s, 1);
+        boolean eventActive = UploadSignals.recorderSnapshot().eventActive;
         boolean capHit = !s.unmetered() && mobileCapHit(c);
         if (capHit) notifier.mobileCap();
         Candidate best = null;
         for (SafeKeepConfig.Destination d : c.destinations) {
-            if (!d.enabled || !dests.containsKey(d.id)) continue;
+            Destination drv = dests.get(d.id);
+            if (!d.enabled || drv == null) continue;
+            boolean wholeFileHold = eventActive && !drv.caps().resumable;
             String hold = destHold(destState(d.id), now);
             if (hold != null) {
                 whyOut[0] = hold;
@@ -411,9 +423,11 @@ final class Engine {
                 whyOut[0] = "waiting_lan";
                 continue;
             }
+            if (wholeFileHold) whyOut[0] = "event_recording";
             // The first user-requested row that can really go (a Wi-Fi-only one must not block a
             // mobile-confirmed one behind it).
-            for (Ledger.Item manual : ledger.eligible(d.id, ALL_LANES, mediaBp == null ? 2 : 0, now, true, 20)) {
+            for (Ledger.Item manual : ledger.eligible(d.id, ALL_LANES,
+                    mediaBp == null && !wholeFileHold ? 2 : 0, now, true, 20, eventActive)) {
                 SafeKeepConfig.Route mr = c.route(SafeKeepConfig.Lane.parse(manual.lane), d.id);
                 Policy.Verdict v = manualVerdict(manual, mr, c, s, lan);
                 if (v.ok && capHit && !manual.meta().optBoolean("mobileOk", false)) v = Policy.no("mobile_cap");
@@ -446,9 +460,20 @@ final class Engine {
                     maxClass = 0;
                     whyOut[0] = mediaBp;
                 }
-                Ledger.Item it = ledger.nextEligible(d.id, Collections.singletonList(r.lane.id), maxClass, now, false);
-                if (it == null) continue;
-                Candidate cand = new Candidate(it, d, r);
+                if (wholeFileHold) {
+                    maxClass = 0;
+                    whyOut[0] = "event_recording";
+                }
+                List<Ledger.Item> eligible = ledger.eligible(d.id, Collections.singletonList(r.lane.id),
+                        maxClass, now, false, 1, eventActive);
+                if (eligible.isEmpty()) {
+                    if (eventActive && maxClass > 0 && ledger.nextEligible(d.id,
+                            Collections.singletonList(r.lane.id), maxClass, now, false) != null) {
+                        whyOut[0] = "event_recording";
+                    }
+                    continue;
+                }
+                Candidate cand = new Candidate(eligible.get(0), d, r);
                 if (cand.beats(best)) best = cand;
             }
         }
@@ -487,17 +512,32 @@ final class Engine {
         if (it == null || it.sessionJson == null || it.sessionJson.isEmpty()) return;
         final Destination drv = dests.get(it.destId);
         if (drv == null) return;
-        runAux(() -> {
-            try {
-                UploadJob job = new UploadJob(it.id, it.remotePath, it.logicalKey, it.sizeBytes,
-                        null, new JSONObject(it.sessionJson), offset -> {
-                            throw new java.io.IOException("no source");
-                        }, NOOP_HOOKS, null);
-                drv.abandon(job);
-                drv.release(job);
-            } catch (Throwable ignored) {
-            }
-        });
+        runAux(() -> abandonSession(drv, it));
+    }
+
+    static void abandonSession(Destination drv, Ledger.Item it) {
+        try {
+            UploadJob job = new UploadJob(it.id, it.remotePath, it.logicalKey, it.sizeBytes,
+                    null, new JSONObject(it.sessionJson), offset -> {
+                        throw new java.io.IOException("no source");
+                    }, NOOP_HOOKS, null);
+            drv.abandon(job);
+            drv.release(job);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** On the control thread: no new transfers can dispatch while the old ones drain. */
+    void drainConnection(String id) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        for (Transfer t : running.values()) if (id.equals(t.item.destId)) t.cancel();
+        while (true) {
+            boolean busy = false;
+            for (Transfer t : running.values()) if (id.equals(t.item.destId)) busy = true;
+            if (!busy) return;
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("timeout");
+            Thread.sleep(50);
+        }
     }
 
     private static final UploadJob.Hooks NOOP_HOOKS = new UploadJob.Hooks() {
@@ -547,6 +587,8 @@ final class Engine {
         if (stopping) return "stopping";
         long now = System.currentTimeMillis();
         SafeKeepConfig c = cfg;
+        if (Naming.isSentryThumbnail(Naming.Kind.parse(t.item.kind), t.item.logicalKey)
+                && !c.includesSentryThumbnails(t.item.destId)) return Ledger.SKIP_UNROUTED;
         UploadSignals.Snap s = signals.capture(2000);
         accrueParked(s, true);
         if (t.isPauseRequested() || pausedUntil > now) return "paused_by_user";
@@ -560,7 +602,7 @@ final class Engine {
         Policy.Verdict r = t.item.manual ? manualVerdict(t.item, t.route, c, s, lanReachable(t.dcfg))
                 : Policy.rule(eff, c, s, t.item.pclass, lanReachable(t.dcfg), false, false);
         if (!r.ok) return r.reason;
-        String bp = governor.backpressure(c, s, t.item.pclass);
+        String bp = Governor.interactiveBackpressure(c, s, t.item.pclass);
         if (bp != null) return bp;
         boolean metered = !s.unmetered();
         t.setMetered(metered);
@@ -629,10 +671,43 @@ final class Engine {
             new com.overdrive.app.safekeep.util.TokenBucket(8 * 1024 * 1024);
 
     /** Card reads for uploads and re-hashes stay behind the recorder on the same card. */
-    void diskPace(int n, java.util.function.BooleanSupplier cancelled) throws InterruptedException {
-        UploadSignals.Snap s = signals.capture(5000);
-        diskBucket.setRate(s.writing ? 2 * 1024 * 1024 : 8 * 1024 * 1024);
-        diskBucket.acquire(n, () -> stopping || cancelled.getAsBoolean());
+    void diskPace(int n, Transfer t, boolean reReading) throws InterruptedException {
+        java.util.function.BooleanSupplier stop = () -> diskStopped(t, reReading);
+        if (stop.getAsBoolean()) return;
+        diskBucket.acquire(n, stop);
+        stop.getAsBoolean();
+    }
+
+    /** Recheck during token waits, keeping the source and upload session open on short holds. */
+    boolean diskStopped(Transfer t, boolean reReading) {
+        long started = android.os.SystemClock.elapsedRealtime();
+        while (true) {
+            if (stopping) t.pauseForRecorder("stopping");
+            if (t.diskCancelled(reReading)) return true;
+            String hold;
+            boolean canWait;
+            synchronized (governor) {
+                UploadSignals.Snap s = UploadSignals.recorderSnapshot();
+                long now = android.os.SystemClock.elapsedRealtime();
+                boolean restricted = reReading || t.eventRestricted();
+                diskBucket.setRate(Governor.diskRate(s));
+                hold = governor.recorderBackpressure(s, t.item.pclass, restricted, now);
+                canWait = Governor.canWaitForRecorder(s, t.item.pclass, restricted, now, started);
+            }
+            if (hold == null) return t.diskCancelled(reReading);
+            if (!canWait) {
+                t.pauseForRecorder(hold);
+                return true;
+            }
+            // Do not hold the governor or token bucket lock while the recorder recovers.
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                t.pauseForRecorder(hold);
+                return true;
+            }
+        }
     }
 
     /** Post-upload bookkeeping: unpin, remember content hashes, notify, signal. */
@@ -819,9 +894,9 @@ final class Engine {
         try {
             String host;
             int port;
-            if ("sftp".equals(d.type)) {
+            if ("sftp".equals(d.type) || "smb".equals(d.type)) {
                 host = d.params.optString("host", "");
-                port = d.params.optInt("port", 22);
+                port = d.params.optInt("port", "smb".equals(d.type) ? 445 : 22);
             } else {
                 String url = d.params.optString("url", d.params.optString("endpoint", ""));
                 if (url.isEmpty()) return null;

@@ -15,6 +15,7 @@
 
     function paint(cfg, status) {
         if (!cfg) return;
+        ParkingSettings.config = cfg;
         setChecked('parkingEnabled', !!cfg.enabled);
         setChecked('parkingSnapshots', cfg.snapshots !== false);
         setChecked('parkingNeighbours', cfg.neighbours !== false);
@@ -35,6 +36,12 @@
             // Same treatment as the RoadSense hints: the row it explains sits above it.
             note.style.marginTop = '8px';
         }
+        changed();
+    }
+
+    // The Surveillance page counts these settings in its "Custom settings active" note.
+    function changed() {
+        try { if (window.SurvSettings) SurvSettings.reportCustomized(); } catch (e) { /* must not break the card */ }
     }
 
     // ---- Address lookup (geocoding.parking flow) ----
@@ -47,6 +54,7 @@
     function paintGeocoding(p) {
         if (!p) return;
         geo = { enabled: !!p.enabled, allowOnline: !!p.allowOnline, inherited: !!p.inherited };
+        ParkingSettings.geocoding = geo;
         setChecked('parkingGeocodingEnabled', geo.enabled);
         setChecked('parkingGeocodingOnline', geo.allowOnline);
         var online = $('parkingGeocodingOnline'); if (online) online.disabled = !geo.enabled;
@@ -56,6 +64,7 @@
             hint.style.display = geo.inherited ? '' : 'none';
             hint.style.marginTop = '8px';
         }
+        changed();
     }
 
     function loadGeocoding() {
@@ -104,6 +113,9 @@
     var ParkingSettings = {
         /** Optional page hook: called with the saved config after every successful write. */
         onSaved: null,
+        /** Last server state painted (parking section, address lookup flow); null until loaded. */
+        config: null,
+        geocoding: null,
         paint: paint,
         /** Pages that fetch /api/parking/status themselves call this instead of init(). */
         loadGeocoding: loadGeocoding,

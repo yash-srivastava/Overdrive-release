@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_security_byd_tools_title">Menús de servicio de BYD</string>
+    <string name="settings_security_byd_tools_description">Abre las herramientas de configuración integradas de la unidad central.</string>
+    <string name="settings_security_byd_adb_title">ADB / Opciones de desarrollador</string>
+    <string name="settings_security_byd_adb_hint">Abre las opciones de desarrollador y activa la depuración USB allí.</string>
+    <string name="settings_security_byd_adb_unavailable">Los ajustes de ADB no están disponibles en este firmware.</string>
+    <string name="settings_security_country_code_title">Código de país</string>
+    <string name="settings_security_country_code_warning">Esto abre los ajustes de país/región de BYD. Cambiar el código de país puede afectar los servicios regionales o requerir reiniciar la unidad central. Continúa solo estacionado.</string>
+    <string name="settings_security_country_code_open">Abrir ajustes</string>
+    <string name="settings_security_country_code_unavailable">El código de país no está disponible en esta unidad central.</string>
+</resources>

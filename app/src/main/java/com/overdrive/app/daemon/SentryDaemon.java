@@ -44,7 +44,7 @@ public class SentryDaemon {
         DaemonLogger.configure(DaemonLogger.Config.defaults()
             .withStdoutLog(true)
             .withFileLog(true)
-            .withConsoleLog(true));
+            .withConsoleLog(!com.overdrive.app.logging.DaemonLogger.QUIET_LOGS));
         
         // Initialize logger based on UID
         String logDir = (myUid == 1000) 
@@ -61,7 +61,7 @@ public class SentryDaemon {
 
         // "Vehicle ON only" parked gate. While the parked-shutdown marker exists the
         // stack is intentionally terminated for the parked window; this daemon would
-        // otherwise switch Wi-Fi on and run a `dumpsys` every 15 s on a car that is
+        // otherwise switch Wi-Fi on and probe the location service every 15 s on a car that is
         // meant to sleep. The marker is erased by acc_sentry_daemon (the ACC judge) on
         // the real ACC-on or by a recovery trigger, after which the normal launch path
         // starts us again. An explicit user Start erases it before launching, so the
@@ -90,24 +90,26 @@ public class SentryDaemon {
             if (context != null) {
                 log("Got context: " + context);
                 appContext = context;
-                
-                // Write PID file for external kill
-                writePidFile();
-                
-                // Start control socket for clean shutdown
-                startControlSocket();
-                
-                // Do not acquire ACC protection here: raising camera priority can
-                // deprive the vehicle's factory dashcam of its AVM feed.
-                // Keep WiFi enabled
-                enableWifi();
             } else {
                 log("WARNING: Running without context - using shell fallbacks");
-                writePidFile();
-                startControlSocket();
-                enableWifi();
             }
-            
+
+            // Claim the port before writing the PID or changing device state. A
+            // second launcher can pass the PING check before the first socket is
+            // ready; the bind is the atomic singleton decision.
+            if (!startControlSocket()) {
+                log("Control socket unavailable; refusing to start another SentryDaemon instance.");
+                System.exit(1);
+                return;
+            }
+
+            // Write the PID only after this process owns the control socket.
+            writePidFile();
+
+            // Do not acquire ACC protection here: raising camera priority can
+            // deprive the vehicle's factory dashcam of its AVM feed.
+            enableWifi();
+
             log("=== Setup complete, daemon running ===");
             
             // Start Location Sidecar monitor to keep GPS service alive when app is killed
@@ -379,30 +381,36 @@ public class SentryDaemon {
     
     /**
      * Start control socket for clean shutdown.
-     * Listens on localhost:19876 for "STOP" command.
+     * Listens on localhost:19879 for daemon control commands.
      */
-    private static void startControlSocket() {
+    private static boolean startControlSocket() {
+        try {
+            controlSocket = new java.net.ServerSocket(CONTROL_PORT, 1,
+                    java.net.InetAddress.getByName("127.0.0.1"));
+        } catch (Exception e) {
+            log("Failed to start control socket: " + e.getMessage());
+            return false;
+        }
+
         new Thread(() -> {
             try {
-                controlSocket = new java.net.ServerSocket(CONTROL_PORT, 1, 
-                    java.net.InetAddress.getByName("127.0.0.1"));
                 log("Control socket listening on port " + CONTROL_PORT);
-                
+
                 while (running) {
                     try {
                         java.net.Socket client = controlSocket.accept();
                         client.setSoTimeout(5000);
-                        
+
                         BufferedReader reader = new BufferedReader(
                             new InputStreamReader(client.getInputStream()));
                         java.io.PrintWriter writer = new java.io.PrintWriter(
                             client.getOutputStream(), true);
-                        
+
                         String command = reader.readLine();
                         if (command != null) {
                             command = command.trim().toUpperCase();
                             log("Control command: " + command);
-                            
+
                             switch (command) {
                                 case "STOP":
                                 case "KILL":
@@ -412,7 +420,7 @@ public class SentryDaemon {
                                     shutdown();
                                     break;
                                 case "STATUS":
-                                    writer.println("OK:RUNNING:PID=" + android.os.Process.myPid() + 
+                                    writer.println("OK:RUNNING:PID=" + android.os.Process.myPid() +
                                         ":LOCATION_MONITOR=" + (locationMonitorEnabled ? "ON" : "OFF"));
                                     break;
                                 case "PING":
@@ -434,7 +442,7 @@ public class SentryDaemon {
                                     writer.println("ERROR:UNKNOWN_COMMAND");
                             }
                         }
-                        
+
                         client.close();
                     } catch (java.net.SocketTimeoutException e) {
                         // Ignore timeout
@@ -445,11 +453,14 @@ public class SentryDaemon {
                     }
                 }
             } catch (Exception e) {
-                log("Failed to start control socket: " + e.getMessage());
+                if (running) {
+                    log("Control socket error: " + e.getMessage());
+                }
             }
         }, "ControlSocket").start();
+        return true;
     }
-    
+
     /**
      * Write PID file for external kill scripts.
      */
@@ -505,7 +516,33 @@ public class SentryDaemon {
     private static String APP_PKG() { return APP_PACKAGE_NAME(); }
     private static final long LOCATION_CHECK_INTERVAL_MS = 15000; // 15 seconds
     private static volatile boolean locationMonitorEnabled = false;
-    
+
+    private static volatile boolean binderMissLogged = false;
+
+    /**
+     * True only when ActivityManager lists the location service with a live process; false means
+     * "ask dumpsys". A plain binder call, bounded by the system_server watchdog rather than execShell's cap.
+     */
+    private static boolean isLocationServiceListedRunning() {
+        try {
+            Context c = appContext;
+            Object service = c == null ? null : c.getSystemService(Context.ACTIVITY_SERVICE);
+            if (!(service instanceof android.app.ActivityManager)) return false;
+            java.util.List<android.app.ActivityManager.RunningServiceInfo> list =
+                    ((android.app.ActivityManager) service).getRunningServices(Integer.MAX_VALUE);
+            if (list == null) return false;
+            return list.stream().anyMatch(info -> info != null && info.service != null
+                    && isLocationService(info.service.flattenToShortString(), info.pid));
+        } catch (Throwable unavailable) {
+            return false;
+        }
+    }
+
+    /** The location service runs when it is listed with a process (pid > 0, i.e. app=ProcessRecord). */
+    static boolean isLocationService(String component, int pid) {
+        return pid > 0 && LOCATION_SERVICE_NAME.equals(component);
+    }
+
     /**
      * Start Location Sidecar monitoring thread.
      * Checks every 15 seconds if LocationSidecarService is running and restarts it if needed.
@@ -544,12 +581,19 @@ public class SentryDaemon {
                         return;
                     }
 
-                    // Check if Location service is running
-                    String result = execShell("dumpsys activity services " + LOCATION_SERVICE_NAME + " 2>/dev/null");
-                    
-                    boolean isRunning = result.contains("ServiceRecord") &&
-                                       result.contains("app=ProcessRecord") &&
-                                       !result.contains("app=null");
+                    // One binder call answers "running" without a shell; only a negative
+                    // (or no ActivityManager) pays for the dumpsys check before any restart.
+                    boolean isRunning = isLocationServiceListedRunning();
+                    if (!isRunning) {
+                        String result = execShell("dumpsys activity services " + LOCATION_SERVICE_NAME + " 2>/dev/null");
+                        isRunning = result.contains("ServiceRecord") &&
+                                    result.contains("app=ProcessRecord") &&
+                                    !result.contains("app=null");
+                        if (isRunning && !binderMissLogged) {
+                            binderMissLogged = true;
+                            log("Location Monitor: ActivityManager list misses the location service; using dumpsys");
+                        }
+                    }
 
                     if (!isRunning) {
                         // GATE (G6): in "Vehicle ON only" mode, don't re-exec shell +

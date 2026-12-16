@@ -18,6 +18,12 @@ import com.overdrive.rails.RailsContract;
  * {@code Application.onCreate} finishes, so it touches nothing else in the app.
  */
 public final class RailsRegistrationProvider extends ContentProvider {
+    /**
+     * Core's bar: the launcher (re)attached and draws its top band, and has none of the main app's status chips until
+     * they change; the main app sends them again ({@link com.overdrive.app.overlay.StatusOverlayService}).
+     */
+    public static final String METHOD_STATUS_AGAIN = "bar.statusAgain";
+
     private static final String TAG = "RailsBroker";
     private static volatile boolean refusedLogged;
 
@@ -37,6 +43,10 @@ public final class RailsRegistrationProvider extends ContentProvider {
             return null;
         }
         if (extras == null) return null;
+        if (METHOD_STATUS_AGAIN.equals(method)) {
+            com.overdrive.app.overlay.StatusOverlayService.sendHomeStatusAgain();
+            return Bundle.EMPTY;
+        }
         // lv2-fixcore: core's HOME watch asks the app to show (or clear) its home notice.
         if (com.overdrive.rails.bundle.BundleContract.METHOD_HOME_NOTICE.equals(method)) {
             com.overdrive.app.rails.bundle.HomeNotices.onCoreNotice(getContext(),
