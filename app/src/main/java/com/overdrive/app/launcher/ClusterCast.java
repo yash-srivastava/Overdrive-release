@@ -1056,7 +1056,10 @@ public final class ClusterCast {
                 castPkg = null;
 
                 com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.CAST);
-                return refuse(userReason("legacy_busy"));
+                // A hidden Service Mode visit refused it: the owner's phone is told that, not that the cluster is busy.
+                return refuse(ClusterProjectionController.pausedForServiceVisit()
+                        ? com.overdrive.app.server.Messages.get("service_mode.paused_hidden")
+                        : userReason("legacy_busy"));
             }
         } catch (Throwable t) {
             logger.warn("cluster cast: acquireSustained failed: " + t.getMessage());
