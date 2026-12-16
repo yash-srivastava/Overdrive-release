@@ -19,6 +19,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 /**
  * Everything ServiceModeManager does outside itself: shell commands, a global setting, OverDrive's own launcher
@@ -116,10 +117,31 @@ interface ServiceModePlatform {
         private static final String APP_PACKAGE = "com.overdrive.app";
         private static final String MAIN_ACTIVITY = "com.overdrive.app.ui.MainActivity";
 
-        private Device() {}
+        /** A global setting from the settings provider: null when it is unset; throws when it can't be read. */
+        interface GlobalReader {
+            String get(String name) throws Exception;
+        }
+
+        private final Function<String, Shell> shell;
+        private final GlobalReader globals;
+
+        private Device() {
+            this(Device::runShell, name -> android.provider.Settings.Global.getString(
+                    context(com.overdrive.app.util.ShellUser.targetUserId()).getContentResolver(), name));
+        }
+
+        /** Tests: this shell and settings provider in place of the head unit's. */
+        Device(Function<String, Shell> shell, GlobalReader globals) {
+            this.shell = shell;
+            this.globals = globals;
+        }
 
         @Override
         public Shell shell(String command) {
+            return shell.apply(command);
+        }
+
+        private static Shell runShell(String command) {
             Process process = null;
             InputStream input = null;
             ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -163,14 +185,12 @@ interface ServiceModePlatform {
 
         @Override
         public String getGlobal(String name) throws Exception {
-            Shell result = shell("settings get global " + name);
-            if (!result.ok) {
-                throw new IllegalStateException(result.out.isEmpty() ? "settings get failed" : result.out);
-            }
-            // `settings get` prints "null" for a setting that is not set.
-            return "null".equals(result.out) ? null : result.out;
+            // In-process from the settings provider, as the boot count is read: never parsed out of a
+            // command's output, where a stray stderr line would be taken for the value.
+            return globals.get(name);
         }
 
+        /** Writes go through the settings command; only its exit code counts, whatever it prints. */
         @Override
         public boolean putGlobal(String name, String value) {
             return shell("settings put global " + name + " " + ServiceModeManager.shellQuote(value)).ok;

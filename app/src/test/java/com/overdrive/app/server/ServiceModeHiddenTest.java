@@ -38,6 +38,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A hidden Service Mode visit ("Hide OverDrive") on a fake head unit: what it records before it changes anything,
@@ -51,7 +53,8 @@ public class ServiceModeHiddenTest {
             "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions");
 
     private FakePlatform fake;
-    private final List<String> alerts = new CopyOnWriteArrayList<>();
+    private static final long DAY = 24L * 60 * 60 * 1000;
+    private final List<String> recorded = new CopyOnWriteArrayList<>();
 
     @Before
     public void setUp() throws Exception {
@@ -60,17 +63,17 @@ public class ServiceModeHiddenTest {
         fake = new FakePlatform();
         ServiceModeManager.platformForTest(fake);
         ServiceVisitAlerts.sinkForTest(new ServiceVisitAlerts.Sink() {
-            @Override public void started(long endsAtEpochMs) { alerts.add("started:" + endsAtEpochMs); }
-            @Override public void ended(String reason) { alerts.add("ended:" + reason); }
-            @Override public void expired() { alerts.add("expired"); }
-            @Override public void restoreFailed(String error) { alerts.add("restoreFailed:" + error); }
+            @Override public void started(long endsAtEpochMs) { recorded.add("started:" + endsAtEpochMs); }
+            @Override public void ended(String reason) { recorded.add("ended:" + reason); }
+            @Override public void expired() { recorded.add("expired"); }
+            @Override public void restoreFailed(String error) { recorded.add("restoreFailed:" + error); }
         });
     }
 
     @After
     public void tearDown() throws Exception {
         ServiceModeManager.platformForTest(null);
-        ServiceVisitAlerts.sinkForTest(null);
+        ServiceVisitAlerts.resetForTest();
         resetShared();
         LocaleManager.invalidateCaches();
     }
@@ -178,14 +181,14 @@ public class ServiceModeHiddenTest {
                 .put("snapshot", new JSONObject().put("entryState", 0).put("showHiddenIconApps", JSONObject.NULL))
                 .put("entryHidden", true)
                 .put("lastError", ""));
-        alerts.clear();
+        alerts().clear();
         JSONObject result = startHidden(new JSONArray(), null);
         assertTrue(result.toString(), result.optBoolean("success"));
         JSONObject atShow = fake.savedAtEntry("show");
         assertTrue(atShow.getBoolean("ending"));
         assertEquals("expired", atShow.getString("endReason"));
-        assertEquals("expired", alerts.get(0));
-        assertTrue(alerts.get(1).startsWith("started:"));
+        assertEquals("expired", alerts().get(0));
+        assertTrue(alerts().get(1).startsWith("started:"));
         assertTrue(ServiceVisit.isHidden());
     }
 
@@ -393,11 +396,11 @@ public class ServiceModeHiddenTest {
 
         ServiceModeManager.endServiceMode("telegram");
         assertEquals("telegram", saved().getString("endReason"));
-        assertTrue(alerts.toString(), alerts.get(alerts.size() - 1).startsWith("restoreFailed:"));
+        assertTrue(alerts().toString(), alerts().get(alerts().size() - 1).startsWith("restoreFailed:"));
 
         ServiceModeManager.tickForTest();
         assertFalse(saved().getBoolean("enabled"));
-        assertEquals("ended:telegram", alerts.get(alerts.size() - 1));
+        assertEquals("ended:telegram", alerts().get(alerts().size() - 1));
 
         try {
             ServiceModeManager.endServiceMode("bogus");
@@ -411,14 +414,14 @@ public class ServiceModeHiddenTest {
     public void expiryEndsTheVisitWithOneExpiredAlert() throws Exception {
         JSONObject result = startHidden(new JSONArray(), null);
         long endsAt = result.getLong("endsAtEpochMs");
-        assertEquals("started:" + endsAt, alerts.get(0));
+        assertEquals("started:" + endsAt, alerts().get(0));
 
         fake.now = endsAt + 1L;
         fake.elapsed += 3L * 24 * 60 * 60 * 1000;
         ServiceModeManager.tickForTest();
 
         assertFalse(saved().getBoolean("enabled"));
-        assertEquals(Arrays.asList("started:" + endsAt, "expired"), alerts);
+        assertEquals(Arrays.asList("started:" + endsAt, "expired"), alerts());
         assertEquals(0, fake.entry);
         assertEquals(null, fake.global);
         assertFalse(ServiceVisit.isHidden());
@@ -494,7 +497,7 @@ public class ServiceModeHiddenTest {
                     }
                 }
             }
-            assertTrue(alerts.toString(), alerts.isEmpty());
+            assertTrue(alerts().toString(), alerts().isEmpty());
         }
     }
 
@@ -502,23 +505,7 @@ public class ServiceModeHiddenTest {
 
     @Test
     public void startRestoresHiddenGateBeforeAnyRequest() throws Exception {
-        long endsAt = fake.now + 2L * 24 * 60 * 60 * 1000;
-        fake.sections.put("serviceMode", new JSONObject()
-                .put("enabled", true)
-                .put("ending", false)
-                .put("hidden", true)
-                .put("keep", new JSONObject().put("dashcam", false))
-                .put("startedAtEpochMs", fake.now)
-                .put("endsAtEpochMs", endsAt)
-                .put("startedAtElapsedMs", fake.elapsed)
-                .put("endsAtElapsedMs", fake.elapsed + (endsAt - fake.now))
-                .put("bootCount", fake.bootCount)
-                .put("hiddenPackages", new JSONArray())
-                .put("disabledFeatures", new JSONArray(ALL_SIX))
-                .put("originalStates", new JSONArray())
-                .put("snapshot", new JSONObject().put("entryState", 0).put("showHiddenIconApps", JSONObject.NULL))
-                .put("entryHidden", true)
-                .put("lastError", ""));
+        fake.sections.put("serviceMode", savedHiddenVisit(fake.now + 2L * DAY));
 
         ServiceModeManager.start();
         assertTrue(ServiceVisit.isHidden());
@@ -527,6 +514,122 @@ public class ServiceModeHiddenTest {
         // Only the saved state was read: nothing was changed to get there.
         assertTrue(fake.shells.isEmpty());
         assertFalse(fake.calls.contains("entry:hide"));
+    }
+
+    @Test
+    public void startRetriesAfterReadError() throws Exception {
+        // A hidden visit saved before the restart, while the first reads of it fail.
+        fake.sections.put("serviceMode", savedHiddenVisit(fake.now + 2L * DAY));
+        fake.readFailures = 2;
+
+        ServiceModeManager.start();
+        assertFalse("nothing was read yet", ServiceVisit.isHidden());
+        assertEquals(2_000L, ServiceModeManager.pendingReadRetryMsForTest());
+
+        assertTrue(ServiceModeManager.runReadRetryForTest());
+        assertFalse(ServiceVisit.isHidden());
+        assertEquals(2_000L, ServiceModeManager.pendingReadRetryMsForTest());
+
+        assertTrue(ServiceModeManager.runReadRetryForTest());
+        assertTrue("read at last: the gates are on", ServiceVisit.isHidden());
+        assertTrue(ServiceModeFeatureGate.isPaused("keymap"));
+        assertEquals(-1L, ServiceModeManager.pendingReadRetryMsForTest());
+        assertFalse(ServiceModeManager.runReadRetryForTest());
+    }
+
+    @Test
+    public void readRetrySlowsDownAfterAMinute() throws Exception {
+        fake.readFailures = 1_000;
+        ServiceModeManager.start();
+        for (int i = 0; i < 30; i++) {
+            assertEquals("retry " + i, 2_000L, ServiceModeManager.pendingReadRetryMsForTest());
+            assertTrue(ServiceModeManager.runReadRetryForTest());
+        }
+        // Then at the worker's own interval, until it reads.
+        assertEquals(15_000L, ServiceModeManager.pendingReadRetryMsForTest());
+        fake.readFailures = 0;
+        assertTrue(ServiceModeManager.runReadRetryForTest());
+        assertEquals(-1L, ServiceModeManager.pendingReadRetryMsForTest());
+    }
+
+    // ---- Alerts ----
+
+    @Test
+    public void alertsNeverRunOnCallerThread() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        List<String> seen = new CopyOnWriteArrayList<>();
+        Set<String> threads = Collections.synchronizedSet(new HashSet<>());
+        ServiceVisitAlerts.sinkForTest(new ServiceVisitAlerts.Sink() {
+            private void hold(String alert) {
+                threads.add(Thread.currentThread().getName());
+                seen.add(alert);
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException stop) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            @Override public void started(long endsAtEpochMs) { hold("started"); }
+            @Override public void ended(String reason) { hold("ended:" + reason); }
+            @Override public void expired() { hold("expired"); }
+            @Override public void restoreFailed(String error) { hold("restoreFailed"); }
+        });
+
+        long begin = System.nanoTime();
+        startHidden(new JSONArray(), null);
+        fake.showFailures = 1;
+        ServiceModeManager.endServiceMode("phone");
+        ServiceModeManager.tickForTest();
+        long tookMs = (System.nanoTime() - begin) / 1_000_000L;
+
+        // Start, a failed End and its retry all finished while the sink was stuck on the first alert.
+        assertFalse(saved().getBoolean("enabled"));
+        assertEquals(Collections.singletonList("started"), seen);
+        assertTrue("the visit waited " + tookMs + " ms for its alerts", tookMs < 5_000L);
+
+        release.countDown();
+        ServiceVisitAlerts.drainForTest();
+        assertEquals(Arrays.asList("started", "restoreFailed", "ended:phone"), seen);
+        assertEquals(Collections.singleton("ServiceVisitAlerts"), threads);
+    }
+
+    // ---- The app-info icons setting ----
+
+    @Test
+    public void globalReadDoesNotUseShell() throws Exception {
+        String platform = read("app/src/main/java/com/overdrive/app/server/ServiceModePlatform.java");
+        String device = platform.substring(platform.indexOf("final class Device implements ServiceModePlatform {"));
+        String getGlobal = body(device, "public String getGlobal(String name)", "        ");
+        assertFalse(getGlobal, getGlobal.contains("shell"));
+        // The head unit's reader is the settings provider, as for the boot count.
+        assertTrue(device.contains("android.provider.Settings.Global.getString("));
+    }
+
+    @Test
+    public void endReadBackSurvivesNoisyWrite() throws Exception {
+        // The settings command prints a linker warning (its stderr is merged) and still works: only its exit code
+        // counts, and the value is read back from the settings provider, never from that output.
+        Map<String, String> provider = new HashMap<>();
+        provider.put(GLOBAL, "1");
+        String warning = "WARNING: linker: libandroid_runtime.so: unused DT entry";
+        fake.globals = new ServiceModePlatform.Device(command -> {
+            String[] words = command.split(" ");
+            if (command.startsWith("settings put global ")) provider.put(words[3], unquote(words[4]));
+            if (command.startsWith("settings delete global ")) provider.remove(words[3]);
+            if (command.startsWith("settings get global ")) {
+                return new ServiceModePlatform.Shell(true, warning + "\n" + provider.get(words[3]));
+            }
+            return new ServiceModePlatform.Shell(true, warning);
+        }, provider::get);
+
+        JSONObject result = startHidden(new JSONArray(), null);
+        assertTrue(result.toString(), result.optBoolean("success"));
+        assertEquals("0", provider.get(GLOBAL));
+        assertEquals("1", saved().getJSONObject("snapshot").getString("showHiddenIconApps"));
+
+        JSONObject end = ServiceModeManager.endServiceMode();
+        assertTrue(end.toString(), end.optBoolean("success"));
+        assertEquals("1", provider.get(GLOBAL));
     }
 
     // ---- Status ----
@@ -548,14 +651,14 @@ public class ServiceModeHiddenTest {
         assertEquals(0, snapshot.getInt("entryState"));
         assertTrue(snapshot.has("showHiddenIconApps") && snapshot.isNull("showHiddenIconApps"));
         assertTrue(ServiceModeManager.isHiddenVisit());
-        assertTrue("alerts off: none sent", alerts.isEmpty());
+        assertTrue("alerts off: none sent", alerts().isEmpty());
 
         ServiceModeManager.endServiceMode();
         status = ServiceModeManager.getStatus();
         assertFalse(status.getBoolean("hidden"));
         assertFalse(status.getBoolean("entryHidden"));
         assertFalse(ServiceModeManager.isHiddenVisit());
-        assertTrue(alerts.isEmpty());
+        assertTrue(alerts().isEmpty());
     }
 
     // ---- Preset ----
@@ -602,6 +705,77 @@ public class ServiceModeHiddenTest {
             try {
                 ServiceModeManager.savePreset(bad);
                 fail("refused: " + bad);
+            } catch (IllegalArgumentException expected) {
+                // refused
+            }
+        }
+    }
+
+    @Test
+    public void partialStartKeepsPresetKeep() throws Exception {
+        fake.addApp(APP, 0);
+        ServiceModeManager.savePreset(new JSONObject()
+                .put("keep", new JSONObject().put("cabin_audio", true).put("alerts", false)));
+
+        ServiceModeManager.startServiceMode(tomorrow(), new JSONArray().put(APP), new JSONArray());
+        JSONObject keep = ServiceModeManager.getPreset().getJSONObject("keep");
+        assertTrue(keep.getBoolean("cabin_audio"));
+        assertFalse(keep.getBoolean("alerts"));
+        ServiceModeManager.endServiceMode();
+
+        // A hidden start without keep options runs on the defaults, and the saved choice still stays.
+        startHidden(new JSONArray(), null);
+        assertFalse(ServiceModeManager.getStatus().getJSONObject("keep").getBoolean("cabin_audio"));
+        keep = ServiceModeManager.getPreset().getJSONObject("keep");
+        assertTrue(keep.getBoolean("cabin_audio"));
+        assertFalse(keep.getBoolean("alerts"));
+        assertTrue(ServiceModeManager.getPreset().getBoolean("hidden"));
+        ServiceModeManager.endServiceMode();
+
+        // A start that carries keep options saves them.
+        startHidden(new JSONArray(), new JSONObject().put("dashcam", false));
+        keep = ServiceModeManager.getPreset().getJSONObject("keep");
+        assertFalse(keep.getBoolean("dashcam"));
+        assertFalse(keep.getBoolean("cabin_audio"));
+        assertTrue(keep.getBoolean("alerts"));
+    }
+
+    @Test
+    public void savePresetDuringVisitAcceptsVisitApps() throws Exception {
+        fake.addApp(APP, 0);
+        fake.addApp("com.example.other", 0);
+        startHidden(new JSONArray().put(APP), null);
+        assertFalse("a hidden app is not launchable now", fake.isLaunchable(APP));
+
+        JSONObject preset = ServiceModeManager.savePreset(new JSONObject()
+                .put("hiddenPackages", new JSONArray().put(APP).put("com.example.other")));
+        assertEquals(Arrays.asList(APP, "com.example.other"), strings(preset.getJSONArray("hiddenPackages")));
+        ServiceModeManager.endServiceMode();
+
+        // An app already in the preset stays acceptable while something else keeps it disabled.
+        fake.addApp("com.example.parked", 3);
+        fake.sections.put("serviceModePreset", new JSONObject()
+                .put("hiddenPackages", new JSONArray().put("com.example.parked")));
+        preset = ServiceModeManager.savePreset(new JSONObject()
+                .put("hiddenPackages", new JSONArray().put("com.example.parked")));
+        assertEquals(Collections.singletonList("com.example.parked"), strings(preset.getJSONArray("hiddenPackages")));
+
+        // An app nobody chose must still be launchable.
+        fake.sections.remove("serviceModePreset");
+        try {
+            ServiceModeManager.savePreset(new JSONObject()
+                    .put("hiddenPackages", new JSONArray().put("com.example.unknown")));
+            fail("refused: an app that is neither launchable nor chosen");
+        } catch (IllegalArgumentException expected) {
+            // refused
+        }
+        // OverDrive's own never pass, not even as a stale entry of the saved preset.
+        for (String refused : Arrays.asList("com.overdrive.launcher", "com.overdrive.app")) {
+            fake.sections.put("serviceModePreset", new JSONObject()
+                    .put("hiddenPackages", new JSONArray().put(refused)));
+            try {
+                ServiceModeManager.savePreset(new JSONObject().put("hiddenPackages", new JSONArray().put(refused)));
+                fail("refused: " + refused);
             } catch (IllegalArgumentException expected) {
                 // refused
             }
@@ -675,6 +849,44 @@ public class ServiceModeHiddenTest {
     }
 
     // ---- Helpers ----
+
+    /** The alerts told so far, once the alert thread has delivered them. */
+    private List<String> alerts() {
+        ServiceVisitAlerts.drainForTest();
+        return recorded;
+    }
+
+    /** A hidden visit saved before a restart, ending at [endsAt] in this boot. */
+    private JSONObject savedHiddenVisit(long endsAt) throws Exception {
+        return new JSONObject()
+                .put("enabled", true)
+                .put("ending", false)
+                .put("hidden", true)
+                .put("keep", new JSONObject().put("dashcam", false))
+                .put("startedAtEpochMs", fake.now)
+                .put("endsAtEpochMs", endsAt)
+                .put("startedAtElapsedMs", fake.elapsed)
+                .put("endsAtElapsedMs", fake.elapsed + (endsAt - fake.now))
+                .put("bootCount", fake.bootCount)
+                .put("hiddenPackages", new JSONArray())
+                .put("disabledFeatures", new JSONArray(ALL_SIX))
+                .put("originalStates", new JSONArray())
+                .put("snapshot", new JSONObject().put("entryState", 0).put("showHiddenIconApps", JSONObject.NULL))
+                .put("entryHidden", true)
+                .put("lastError", "");
+    }
+
+    /** A method's body in [src]: from [declaration] to its closing brace at [indent]. */
+    private static String body(String src, String declaration, String indent) {
+        int from = src.indexOf(declaration);
+        assertTrue("not found: " + declaration, from >= 0);
+        int next = src.indexOf("\n" + indent + "}\n", from);
+        return src.substring(from, next < 0 ? src.length() : next);
+    }
+
+    private static String unquote(String quoted) {
+        return quoted.startsWith("'") && quoted.endsWith("'") ? quoted.substring(1, quoted.length() - 1) : quoted;
+    }
 
     private JSONObject startHidden(JSONArray packages, JSONObject keep) throws Exception {
         JSONObject options = new JSONObject().put("hidden", true);
@@ -853,6 +1065,10 @@ public class ServiceModeHiddenTest {
         int showFailures;
         /** Shell commands starting with this fail. */
         String failingCommand;
+        /** Reads of the serviceMode section that fail before one succeeds. */
+        int readFailures;
+        /** When set, the global setting goes through it (a Device with test primitives). */
+        ServiceModePlatform globals;
         boolean gatedAtHide;
         boolean gatesOffAtShow;
         Boolean automationsPaused;
@@ -895,8 +1111,9 @@ public class ServiceModeHiddenTest {
         }
 
         @Override
-        public String getGlobal(String name) {
+        public String getGlobal(String name) throws Exception {
             log("getGlobal:" + name);
+            if (globals != null) return globals.getGlobal(name);
             if (!globalReadable) throw new IllegalStateException("settings: no answer");
             return global;
         }
@@ -904,6 +1121,7 @@ public class ServiceModeHiddenTest {
         @Override
         public boolean putGlobal(String name, String value) {
             log("putGlobal:" + name + "=" + value);
+            if (globals != null) return globals.putGlobal(name, value);
             global = value;
             return true;
         }
@@ -911,6 +1129,7 @@ public class ServiceModeHiddenTest {
         @Override
         public boolean deleteGlobal(String name) {
             log("deleteGlobal:" + name);
+            if (globals != null) return globals.deleteGlobal(name);
             global = null;
             return true;
         }
@@ -974,6 +1193,7 @@ public class ServiceModeHiddenTest {
         public JSONArray launchableApps() {
             JSONArray list = new JSONArray();
             for (String pkg : apps.keySet()) {
+                if (!isLaunchable(pkg)) continue;
                 try {
                     list.put(new JSONObject().put("package", pkg).put("label", pkg));
                 } catch (Exception impossible) {
@@ -983,11 +1203,20 @@ public class ServiceModeHiddenTest {
             return list;
         }
 
-        @Override public boolean isLaunchable(String pkg) { return apps.containsKey(pkg); }
+        /** As PackageManager: a disabled app has no launcher entry to offer. */
+        @Override
+        public boolean isLaunchable(String pkg) {
+            Integer state = apps.get(pkg);
+            return state != null && (state == 0 || state == 1);
+        }
         @Override public boolean exists(String path) { return true; }
 
         @Override
         public JSONObject readSection(String name) throws org.json.JSONException {
+            if ("serviceMode".equals(name) && readFailures > 0) {
+                readFailures--;
+                throw new org.json.JSONException("config busy");
+            }
             JSONObject section = sections.get(name);
             return section == null ? null : new JSONObject(section.toString());
         }

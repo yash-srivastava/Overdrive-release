@@ -93,6 +93,16 @@ public final class ServiceModeManager {
     private static volatile ServiceModePlatform platform = ServiceModePlatform.DEVICE;
     // Tests run the worker's ticks themselves (tickForTest) instead of a background thread.
     private static volatile boolean manualTicks;
+    // A start() that could not read the state reads it again: every 2 s for a minute, then at the
+    // worker's interval, until it reads. Otherwise a visit saved before a restart would neither be
+    // gated nor re-asserted nor expire until something called start() again. Guarded by LOCK.
+    private static final long READ_RETRY_MS = 2_000L;
+    private static final int FAST_READ_RETRIES = 30;
+    private static ScheduledExecutorService readRetryScheduler;
+    private static java.util.concurrent.ScheduledFuture<?> readRetry;
+    private static int failedReads;
+    // Tests (ticks by hand): the delay of the re-read asked for, run by runReadRetryForTest; -1 when none.
+    private static long manualReadRetryMs = -1L;
 
     private ServiceModeManager() {}
 
@@ -176,7 +186,13 @@ public final class ServiceModeManager {
                         break;
                     case "hiddenPackages":
                         if (!(value instanceof JSONArray)) throw invalidPreset(key);
-                        preset.put(key, normalizePackages((JSONArray) value, launchablePackages()));
+                        // A visit's own apps are disabled, so no longer launchable: they stay acceptable,
+                        // as does an app the preset already holds.
+                        Set<String> chosen = new HashSet<>();
+                        addAll(chosen, preset.optJSONArray("hiddenPackages"));
+                        JSONObject visit = readSectionQuietly();
+                        if (visit.optBoolean("enabled", false)) addAll(chosen, visit.optJSONArray("hiddenPackages"));
+                        preset.put(key, normalizePackages((JSONArray) value, launchablePackages(), chosen));
                         break;
                     case "disabledFeatures":
                         if (!(value instanceof JSONArray)) throw invalidPreset(key);
@@ -213,25 +229,77 @@ public final class ServiceModeManager {
             if (readError) {
                 // Preserve the last-known worker and feature gates during a transient
                 // config read failure; stopping here could strand an active schedule.
-            } else if (active) {
-                if (!manualTicks && (scheduler == null || scheduler.isShutdown())) {
-                    scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
-                        Thread thread = new Thread(runnable, "ServiceModeExpiry");
-                        thread.setDaemon(true);
-                        return thread;
-                    });
-                    scheduler.scheduleWithFixedDelay(
-                            ServiceModeManager::tickSafely,
-                            0L, POLL_INTERVAL_SECONDS, TimeUnit.SECONDS);
+                // Read again shortly instead of waiting for the next start() call.
+                scheduleReadRetryLocked();
+            } else {
+                readSucceededLocked();
+                if (active) {
+                    if (!manualTicks && (scheduler == null || scheduler.isShutdown())) {
+                        scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+                            Thread thread = new Thread(runnable, "ServiceModeExpiry");
+                            thread.setDaemon(true);
+                            return thread;
+                        });
+                        scheduler.scheduleWithFixedDelay(
+                                ServiceModeManager::tickSafely,
+                                0L, POLL_INTERVAL_SECONDS, TimeUnit.SECONDS);
+                    }
+                } else if (scheduler != null) {
+                    scheduler.shutdownNow();
+                    scheduler = null;
                 }
-            } else if (scheduler != null) {
-                scheduler.shutdownNow();
-                scheduler = null;
             }
             // App context is not necessarily ready on the HTTP-server thread.
             // Install persisted gates before it can accept its first request;
             // the background worker alone needs package-manager context.
             refreshFeatureGates(state);
+        }
+    }
+
+    /** One re-read at a time: 2 s apart for the first minute, then at the worker's interval. */
+    private static void scheduleReadRetryLocked() {
+        if (readRetry != null || manualReadRetryMs >= 0L) return;
+        long delayMs = failedReads++ < FAST_READ_RETRIES
+                ? READ_RETRY_MS : TimeUnit.SECONDS.toMillis(POLL_INTERVAL_SECONDS);
+        if (manualTicks) {
+            manualReadRetryMs = delayMs;
+            return;
+        }
+        if (readRetryScheduler == null) {
+            readRetryScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "ServiceModeReadRetry");
+                thread.setDaemon(true);
+                return thread;
+            });
+        }
+        readRetry = readRetryScheduler.schedule(
+                ServiceModeManager::retryRead, delayMs, TimeUnit.MILLISECONDS);
+    }
+
+    private static void retryRead() {
+        synchronized (LOCK) {
+            readRetry = null;
+            manualReadRetryMs = -1L;
+        }
+        try {
+            start();
+        } catch (Throwable error) {
+            logger.warn("Service Mode state re-read failed: " + error.getMessage());
+        }
+    }
+
+    /** The state was read: no re-read is due, and its thread may go. */
+    private static void readSucceededLocked() {
+        failedReads = 0;
+        manualReadRetryMs = -1L;
+        if (readRetry != null) {
+            readRetry.cancel(false);
+            readRetry = null;
+        }
+        if (readRetryScheduler != null) {
+            // Not shutdownNow: this may run on that very thread, which must not be interrupted mid-start.
+            readRetryScheduler.shutdown();
+            readRetryScheduler = null;
         }
     }
 
@@ -305,6 +373,7 @@ public final class ServiceModeManager {
                         existing.put("ending", true);
                         if (!existing.has("endReason")) existing.put("endReason", END_EXPIRED);
                         persist(existing);
+                        refreshFeatureGates(existing);
                     }
                     JSONObject restored = restoreLocked(existing);
                     if (!restored.optBoolean("success", false)) {
@@ -394,7 +463,10 @@ public final class ServiceModeManager {
             }
             // Persist original state before the first external package-manager action.
             persist(state);
-            savePresetQuietly(hidden, keep, hiddenPackages, chosenFeatures, presetDays(endDate, now));
+            // The preset's keep choices change only when this start chose them.
+            boolean keepChosen = options != null && options.has("keep");
+            savePresetQuietly(hidden, keepChosen ? keep : null, hiddenPackages, chosenFeatures,
+                    presetDays(endDate, now));
             ensureWorkerRunning();
             String applyError = applyActiveModeLocked(state);
             // Not when the apply already had to end it (its recovery marker was gone).
@@ -751,6 +823,15 @@ public final class ServiceModeManager {
 
     static JSONArray normalizePackages(
             JSONArray requested, Set<String> allowedPackages) throws JSONException {
+        return normalizePackages(requested, allowedPackages, java.util.Collections.<String>emptySet());
+    }
+
+    /**
+     * [chosen]: apps a visit or the preset already holds. They need not be launchable now (a visit
+     * disables them), but OverDrive's own apps never pass.
+     */
+    private static JSONArray normalizePackages(
+            JSONArray requested, Set<String> allowedPackages, Set<String> chosen) throws JSONException {
         JSONArray normalized = new JSONArray();
         Set<String> seen = new HashSet<>();
         if (requested == null) return normalized;
@@ -765,7 +846,8 @@ public final class ServiceModeManager {
                 throw new IllegalArgumentException(
                         Messages.get("service_mode.overdrive_dedicated_option"));
             }
-            if (!allowedPackages.contains(pkg) || !platform.isLaunchable(pkg)) {
+            boolean alreadyChosen = chosen.contains(pkg) && !OverDriveApps.LAUNCHER.equals(pkg);
+            if (!alreadyChosen && (!allowedPackages.contains(pkg) || !platform.isLaunchable(pkg))) {
                 throw new IllegalArgumentException(
                         Messages.get("service_mode.app_not_eligible", pkg));
             }
@@ -1015,7 +1097,7 @@ public final class ServiceModeManager {
         for (int i = 0; savedPackages != null && i < savedPackages.length(); i++) {
             String pkg = savedPackages.optString(i, "");
             if (pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+") && !APP_PACKAGE.equals(pkg)
-                    && !contains(packages, pkg)) packages.put(pkg);
+                    && !OverDriveApps.LAUNCHER.equals(pkg) && !contains(packages, pkg)) packages.put(pkg);
         }
         preset.put("hiddenPackages", packages);
         JSONArray features = new JSONArray();
@@ -1062,8 +1144,9 @@ public final class ServiceModeManager {
     }
 
     /**
-     * A start's choices become the preset; the exit combo stays. Best effort: an unreadable preset is left as it
-     * is rather than overwritten, and a failed write only loses the preset.
+     * A start's choices become the preset; the exit combo stays, and so do the keep choices when [keep] is null.
+     * Best effort: an unreadable preset is left as it is rather than overwritten, and a failed write only loses
+     * the preset.
      */
     private static void savePresetQuietly(boolean hidden, JSONObject keep, JSONArray packages,
                                           JSONArray features, int days) {
@@ -1071,7 +1154,7 @@ public final class ServiceModeManager {
             JSONObject stored = platform.readSection(PRESET_SECTION);
             JSONObject preset = presetFrom(stored == null ? new JSONObject() : stored);
             preset.put("hidden", hidden);
-            preset.put("keep", keep);
+            if (keep != null) preset.put("keep", keep);
             preset.put("hiddenPackages", copyArray(packages));
             preset.put("disabledFeatures", copyArray(features));
             preset.put("days", days);
@@ -1108,6 +1191,14 @@ public final class ServiceModeManager {
             }
         }
         return -1;
+    }
+
+    private static void addAll(Set<String> into, JSONArray values) {
+        if (values == null) return;
+        for (int i = 0; i < values.length(); i++) {
+            String value = values.optString(i, "");
+            if (!value.isEmpty()) into.add(value);
+        }
     }
 
     private static boolean contains(JSONArray values, String wanted) {
@@ -1329,11 +1420,28 @@ public final class ServiceModeManager {
                 scheduler.shutdownNow();
                 scheduler = null;
             }
+            readSucceededLocked();
         }
     }
 
     /** Tests: one reconciliation tick, as the worker runs it. */
     static void tickForTest() {
         tickSafely();
+    }
+
+    /** Tests: the delay of the re-read a failed read asked for, or -1 when none is due. */
+    static long pendingReadRetryMsForTest() {
+        synchronized (LOCK) {
+            return manualReadRetryMs;
+        }
+    }
+
+    /** Tests: runs the re-read that is due, as its thread would; false when none is. */
+    static boolean runReadRetryForTest() {
+        synchronized (LOCK) {
+            if (manualReadRetryMs < 0L) return false;
+        }
+        retryRead();
+        return true;
     }
 }
