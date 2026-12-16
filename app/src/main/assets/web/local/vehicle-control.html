@@ -396,14 +396,14 @@
                              independently rejected server-side unless the vehicle is parked. -->
                         <div class="vc-panel-row" id="panelSystem" style="display:none;">
                             <button class="vc-tile" id="btnIviReboot"
-                                    title="Reboot IVI (parked only)" data-i18n-attr="title:vehicle.ivi_reboot_title"
+                                    title="Restart head unit (parked only)" data-i18n-attr="title:vehicle.ivi_reboot_title"
                                     style="color:var(--status-danger);border-color:var(--status-danger);">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                      stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M20 11a8.1 8.1 0 1 1-2.3-5.7"/>
                                     <path d="M20 4v7h-7"/>
                                 </svg>
-                                <span data-i18n="vehicle.ivi_reboot">Reboot IVI</span>
+                                <span data-i18n="vehicle.ivi_reboot">Restart head unit</span>
                             </button>
                         </div>
                         <!-- Seats controls -->
@@ -726,7 +726,7 @@
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </div>
-                                <div class="vc-safety-fixed" data-i18n="automation.safety_always_on">Vehicle power on/off and IVI reboot always require the car to be parked. These guards cannot be turned off.</div>
+                                <div class="vc-safety-fixed" data-i18n="automation.safety_always_on">Vehicle power on/off and head unit restart always require the car to be parked. These guards cannot be turned off.</div>
                             </div>
                             <!-- Face ID / fingerprint lock. Stays hidden until /api/stepup/status answers. -->
                             <div class="vc-stepup" id="vcStepUp" style="display:none;">
@@ -983,7 +983,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite67');
+            chain.push('../shared/vehicle-control.js?v=vclite68');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];
