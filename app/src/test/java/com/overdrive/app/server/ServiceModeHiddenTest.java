@@ -596,13 +596,75 @@ public class ServiceModeHiddenTest {
     // ---- The app-info icons setting ----
 
     @Test
-    public void globalReadDoesNotUseShell() throws Exception {
+    public void globalReadUsesDaemonSafePath() throws Exception {
+        // A UID-2000 daemon's own resolver can't reach SettingsProvider: the head unit reads through its external
+        // access as the shell (BarSystem.globalGet), which answers null only for an unset value and throws when the
+        // provider can't be reached. Writes stay on the settings command.
         String platform = read("app/src/main/java/com/overdrive/app/server/ServiceModePlatform.java");
         String device = platform.substring(platform.indexOf("final class Device implements ServiceModePlatform {"));
+        assertTrue(device.contains("static final GlobalReader HEAD_UNIT_GLOBALS = BarSystem::globalGet;"));
+        assertTrue(body(device, "private Device() {", "        ").contains("HEAD_UNIT_GLOBALS"));
+        assertFalse(platform.contains("Settings.Global.getString("));
         String getGlobal = body(device, "public String getGlobal(String name)", "        ");
+        assertTrue(getGlobal, getGlobal.contains("globals.get(name)"));
         assertFalse(getGlobal, getGlobal.contains("shell"));
-        // The head unit's reader is the settings provider, as for the boot count.
-        assertTrue(device.contains("android.provider.Settings.Global.getString("));
+        String bar = read("app/src/main/java/com/overdrive/app/rails/bar/BarSystem.java");
+        String globalGet = body(bar, "public static String globalGet(String name) throws Exception {", "    ");
+        assertTrue(globalGet, globalGet.contains("settingsCall(\"GET_global\", name, null)"));
+        assertTrue(bar.contains("throw new IllegalStateException(\"SettingsProvider unavailable\");"));
+    }
+
+    @Test
+    public void unreadableGlobalThrowsNotUnset() throws Exception {
+        // The head unit's own reader, where SettingsProvider can't be reached (off a head unit): it throws, it never
+        // answers "unset".
+        try {
+            String value = ServiceModePlatform.Device.HEAD_UNIT_GLOBALS.get(GLOBAL);
+            fail("an unreachable SettingsProvider must throw, not read as " + value);
+        } catch (Exception expected) {
+            // unreadable
+        }
+
+        Map<String, String> provider = new HashMap<>();
+        provider.put(GLOBAL, "1");
+        List<String> written = new ArrayList<>();
+        boolean[] reachable = {false};
+        fake.globals = new ServiceModePlatform.Device(command -> {
+            written.add(command);
+            String[] words = command.split(" ");
+            if (command.startsWith("settings put global ")) provider.put(words[3], unquote(words[4]));
+            if (command.startsWith("settings delete global ")) provider.remove(words[3]);
+            return new ServiceModePlatform.Shell(true, "");
+        }, name -> {
+            if (!reachable[0]) throw new IllegalStateException("SettingsProvider unavailable");
+            return provider.get(name);
+        });
+
+        // Unreadable before the visit: the start is refused and nothing is recorded, so no End can put back "unset".
+        JSONObject refused = startHidden(new JSONArray(), null);
+        assertFalse(refused.optBoolean("success"));
+        assertEquals(Messages.get("service_mode.snapshot_failed", "SettingsProvider unavailable"),
+                refused.optString("error"));
+        assertFalse(fake.sections.containsKey("serviceMode"));
+        assertTrue(written.toString(), written.isEmpty());
+        assertEquals("1", provider.get(GLOBAL));
+
+        // Unreadable during End: the old value is written back, but only a read verifies it; until then it retries,
+        // and the value that was set is never deleted.
+        reachable[0] = true;
+        assertTrue(startHidden(new JSONArray(), null).optBoolean("success"));
+        assertEquals("1", saved().getJSONObject("snapshot").getString("showHiddenIconApps"));
+        assertEquals("0", provider.get(GLOBAL));
+        reachable[0] = false;
+        assertFalse(ServiceModeManager.endServiceMode().optBoolean("success"));
+        assertTrue(saved().getBoolean("ending"));
+        reachable[0] = true;
+        ServiceModeManager.tickForTest();
+        assertFalse(saved().getBoolean("enabled"));
+        assertEquals("1", provider.get(GLOBAL));
+        for (String command : written) {
+            assertFalse(command, command.startsWith("settings delete global"));
+        }
     }
 
     @Test

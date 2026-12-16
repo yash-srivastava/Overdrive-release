@@ -10,6 +10,7 @@ import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.launcher.AppLauncher;
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.rails.bar.BarSystem;
 import com.overdrive.app.util.ScratchRoot;
 
 import org.json.JSONArray;
@@ -55,7 +56,7 @@ interface ServiceModePlatform {
     /** Runs [command] with sh as this daemon (8 s at most). */
     Shell shell(String command);
 
-    /** A global setting's value, null when it is unset. Throws when it can't be read. */
+    /** A global setting's value, null only when it is unset. Throws when it can't be read. */
     String getGlobal(String name) throws Exception;
 
     boolean putGlobal(String name, String value);
@@ -122,12 +123,18 @@ interface ServiceModePlatform {
             String get(String name) throws Exception;
         }
 
+        /**
+         * The head unit's reader: SettingsProvider's external access as the shell. This daemon's own ContentResolver
+         * can't reach SettingsProvider, and Settings.Global.getString would answer null (unset) for a failed call;
+         * this answers null only for an unset value and throws when the provider can't be reached.
+         */
+        static final GlobalReader HEAD_UNIT_GLOBALS = BarSystem::globalGet;
+
         private final Function<String, Shell> shell;
         private final GlobalReader globals;
 
         private Device() {
-            this(Device::runShell, name -> android.provider.Settings.Global.getString(
-                    context(com.overdrive.app.util.ShellUser.targetUserId()).getContentResolver(), name));
+            this(Device::runShell, HEAD_UNIT_GLOBALS);
         }
 
         /** Tests: this shell and settings provider in place of the head unit's. */
@@ -185,8 +192,8 @@ interface ServiceModePlatform {
 
         @Override
         public String getGlobal(String name) throws Exception {
-            // In-process from the settings provider, as the boot count is read: never parsed out of a
-            // command's output, where a stray stderr line would be taken for the value.
+            // From SettingsProvider, never parsed out of a command's output (where a stray stderr line would be
+            // taken for the value), and never null for a failure: End must not delete a value that was set.
             return globals.get(name);
         }
 
