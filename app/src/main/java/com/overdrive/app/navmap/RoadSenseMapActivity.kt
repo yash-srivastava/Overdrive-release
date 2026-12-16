@@ -5520,13 +5520,17 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             kotlin.math.abs(pose.bearing - last.bearing) < 1e-3 && kotlin.math.abs(pose.paddingTop - last.paddingTop) < 0.5
         ) return cameraRig.transitioning
         // Sub-pixel camera moves can't be seen: let them add up (the rig is time-based) instead of rendering each one.
+        // A turn counts in pixels too, at the corner furthest from the puck it turns about.
         if (optCamPx && !last.lat.isNaN() && !cameraRig.transitioning) {
             val mpp = com.overdrive.app.navmap.motion.NavFrameLoop.metersPerPixel(pose.lat, pose.zoom, resources.displayMetrics.density)
             val movedPx = guidance.haversineMeters(last.lat, last.lng, pose.lat, pose.lng) / mpp
             var dB = kotlin.math.abs(pose.bearing - last.bearing) % 360.0
             if (dB > 180.0) dB = 360.0 - dB
+            val minDeg = com.overdrive.app.navmap.motion.NavFrameLoop.minVisibleTurnDeg(
+                mapView.width, mapView.height, (mapView.height + pose.paddingTop) / 2.0)
             if (!com.overdrive.app.navmap.motion.NavFrameLoop.cameraMoveVisible(movedPx, dB, kotlin.math.abs(pose.zoom - last.zoom),
-                    kotlin.math.abs(pose.tilt - last.tilt), kotlin.math.abs(pose.paddingTop - last.paddingTop))) return false
+                    kotlin.math.abs(pose.tilt - last.tilt), kotlin.math.abs(pose.paddingTop - last.paddingTop),
+                    minDeg = minDeg)) return false
         }
         mp.moveCamera(
             CameraUpdateFactory.newCameraPosition(
