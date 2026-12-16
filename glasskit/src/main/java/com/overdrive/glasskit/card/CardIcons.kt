@@ -307,5 +307,13 @@ object CardIcons {
     val bookmark by i { p("M7 4h10v16l-5-3.5L7 20z") }
     val spark by i { p("M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8") }
     val check by i { p("M5 12.5l4.5 4.5L19 7.5") }
+    // car controls: the tiles' own glyphs
+    val sunroof by i { p("M6 4.5h12a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V6A1.5 1.5 0 0 1 6 4.5z"); p("M8 8h8v4.5H8z") }
+    val mirror by i { p("M4 9.5c0-2 1.6-3.5 3.6-3.5H17a3 3 0 0 1 3 3v3a3 3 0 0 1-3 3h-6.5L4 13z"); p("M10.5 15v3.5") }
+    val beam by i { p("M10.6 6.3H9.2a5.7 5.7 0 0 0 0 11.4h1.4z"); p("M14 8h6M14 12h6M14 16h6") }
+    val sync by i { p("M5 9a7 7 0 0 1 12.2-2.8L19 8"); p("M19 4v4h-4"); p("M19 15a7 7 0 0 1-12.2 2.8L5 16"); p("M5 20v-4h4") }
+    val leaf by i { p("M5 19c0-8 5-13 14-14-1 9-6 14-14 14z"); p("M5 19l7-7") }
+    val regen by i { p("M5.5 13.5A6.5 6.5 0 1 0 8 7.4"); p("M8 3.5v4H4"); p("M12.5 9l-2 3.5h3l-2 3.5") }
+    val auto by i { p("M7 18 12 6l5 12M9 14h6") }
     val cross by i { p("M6 6l12 12M18 6 6 18") }
 }

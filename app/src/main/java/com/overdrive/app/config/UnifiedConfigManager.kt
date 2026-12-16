@@ -1423,8 +1423,9 @@ object UnifiedConfigManager {
             if (isCacheFresh(configFile)) {
                 return cached
             }
-            if (android.os.Process.myUid() == SHELL_DAEMON_UID
-                    && revalidateCacheByContent(configFile, cached)) {
+            // Both processes: the app's 10 s pollers would otherwise reparse on every tick.
+            // A pending backup promotion keeps reparsing, since only a reparse retries it.
+            if (pendingRootPromotion == null && revalidateCacheByContent(configFile, cached)) {
                 return cached
             }
         }

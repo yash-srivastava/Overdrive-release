@@ -12,6 +12,10 @@ import kotlin.math.sqrt
  * in a step; the step is absorbed by a critically damped offset that keeps the shown position and its
  * velocity continuous, so corrections ease in instead of jumping. On the route the car advances by
  * along-route distance and steers by a chord of the route, so heading turns smoothly through bends.
+ *
+ * Heading-up: off the route the puck and camera turn to the travel heading ([TravelHeading]) by the
+ * short way round, and hold while it is held (standing, backing up, a gap). On the route they take the
+ * route's direction, standing too, unless the car drives against it. A reset keeps the shown headings.
  */
 class NavMotionModel {
 
@@ -61,21 +65,30 @@ class NavMotionModel {
     private val camera = AngleSpring(CAMERA_OMEGA)
     private val tmp = DoubleArray(2)
     private val proj = DoubleArray(2)
+    // Fixes in a row the travel heading has pointed against the route.
+    private var againstFixes = 0
 
     fun setTrack(t: RouteTrack?) {
         if (t === track) return
         track = t
+        againstFixes = 0
         // Leave route mode; the next on-route frame re-enters from the shown position.
         if (onRoute) leaveRoute()
     }
 
+    /**
+     * Starts the shown pose afresh from the next estimate. The headings stay where they are, still: the
+     * screen shows them, and a first fix after a pause (or with no bearing) is no reason to swing the view.
+     */
     fun reset() {
         seeded = false
         onRoute = false
         routeS = Double.NaN
         lastTruth = Long.MIN_VALUE
+        againstFixes = 0
         along.clear(); lateral.clear(); offE.clear(); offN.clear()
-        puck.clear(); camera.clear()
+        if (puck.isSet) puck.snap(puck.degrees)
+        if (camera.isSet) camera.snap(camera.degrees)
         shownVe = 0.0; shownVn = 0.0
     }
 
@@ -91,21 +104,24 @@ class NavMotionModel {
             abs(puck.rateDegPerS) < 0.5 && abs(camera.rateDegPerS) < 0.5
 
     /**
-     * Advances to [nowMs] from the estimate (rawLat, rawLng, rawSpeed, rawBearing). [truthStamp] changes
-     * whenever the estimator accepted a new fix; [snap] maps a position to the route (null = off route).
+     * Advances to [nowMs] from the estimate (rawLat, rawLng, rawSpeed, rawBearing: the way it moves, for the
+     * position). [truthStamp] changes whenever the estimator accepted a new fix; [snap] maps a position to the
+     * route (null = off route). [headingDeg] is the travel heading (NaN while none is known yet) and
+     * [headingLive] whether it is current (driving forward) rather than held.
      */
     fun update(
         nowMs: Long,
         rawLat: Double, rawLng: Double, rawSpeed: Double, rawBearing: Double,
         truthStamp: Long,
-        snap: ((Double, Double, Snap) -> Boolean)?
+        snap: ((Double, Double, Snap) -> Boolean)?,
+        headingDeg: Double, headingLive: Boolean
     ) {
         val dt = if (seeded) ((nowMs - lastNowMs).coerceAtLeast(0L)) / 1000.0 else 0.0
         lastNowMs = nowMs
         val newTruth = truthStamp != lastTruth
         lastTruth = truthStamp
         speedMps = if (!seeded) rawSpeed else speedMps + (rawSpeed - speedMps) * (1.0 - exp(-dt / SPEED_TAU_S))
-        val moving = rawSpeed >= MOVING_MPS
+        val live = headingLive && !headingDeg.isNaN()
 
         val prevLat = lat
         val prevLng = lng
@@ -115,7 +131,7 @@ class NavMotionModel {
         val predLng = tmp[1]
 
         if (!seeded || dt > RESEED_GAP_S) {
-            hardSeed(rawLat, rawLng, rawSpeed, rawBearing)
+            hardSeed(rawLat, rawLng, rawSpeed, rawBearing, headingDeg, live)
             return
         }
 
@@ -127,7 +143,13 @@ class NavMotionModel {
             val s = Snap()
             val ok = snap(rawLat, rawLng, s)
             val off = abs(s.offsetM)
-            routeNow = ok && if (onRoute) off <= SNAP_EXIT_M else off <= SNAP_ENTER_M
+            // Driving against the route (a U-turn it asks for, a wrong way along it): its direction would put
+            // the way the car goes at the bottom of the screen, so the travel heading leads instead.
+            val against = ok && live && abs(AngleSpring.shortestArc(
+                t.chordBearing(s.alongM, PUCK_CHORD_BACK_M, PUCK_CHORD_FWD_M), headingDeg)) > AGAINST_DEG
+            againstFixes = if (against) againstFixes + 1 else 0
+            routeNow = ok && againstFixes < AGAINST_FIXES &&
+                (if (onRoute) off <= SNAP_EXIT_M else off <= SNAP_ENTER_M && !against)
             if (routeNow) {
                 if (!onRoute) enterRoute(t, s.alongM, rawLat, rawLng, rawSpeed, predLat, predLng)
                 else reanchor(s.alongM, rawLat, rawLng, rawSpeed, dt)
@@ -160,13 +182,11 @@ class NavMotionModel {
                 outLat = tmp[0]; outLng = tmp[1]
             }
             setShown(outLat, outLng, prevLat, prevLng, dt)
-            if (moving) {
-                puck.step(tangent, dt)
-                val lead = (CAMERA_LEAD_BASE_M + CAMERA_LEAD_S * speedMps).coerceIn(CAMERA_LEAD_MIN_M, CAMERA_LEAD_MAX_M)
-                camera.step(t.chordBearing(s, 0.0, lead), dt)
-            } else {
-                puck.hold(dt); camera.hold(dt)
-            }
+            // The route's direction is free of GPS noise, so it leads standing (or backing up) too: a view
+            // held off it at the start or after a resume turns to the way the route goes.
+            puck.step(tangent, dt)
+            val lead = (CAMERA_LEAD_BASE_M + CAMERA_LEAD_S * speedMps).coerceIn(CAMERA_LEAD_MIN_M, CAMERA_LEAD_MAX_M)
+            camera.step(t.chordBearing(s, 0.0, lead), dt)
         } else {
             if (newTruth) {
                 // Keep the shown point and velocity where they were; the offset decays toward the new estimate.
@@ -180,8 +200,8 @@ class NavMotionModel {
             RouteTrack.offset(rawLat, rawLng, offE.x, offN.x, tmp)
             setShown(tmp[0], tmp[1], prevLat, prevLng, dt)
             routeS = Double.NaN
-            if (moving) {
-                puck.step(rawBearing, dt)
+            if (live) {
+                puck.step(headingDeg, dt)
                 camera.step(puck.degrees, dt)
             } else {
                 puck.hold(dt); camera.hold(dt)
@@ -191,7 +211,9 @@ class NavMotionModel {
         cameraBearing = camera.degrees
     }
 
-    private fun hardSeed(rawLat: Double, rawLng: Double, rawSpeed: Double, rawBearing: Double) {
+    private fun hardSeed(
+        rawLat: Double, rawLng: Double, rawSpeed: Double, rawBearing: Double, headingDeg: Double, live: Boolean
+    ) {
         seeded = true
         onRoute = false
         routeS = Double.NaN
@@ -199,8 +221,14 @@ class NavMotionModel {
         lat = rawLat; lng = rawLng
         shownVe = 0.0; shownVn = 0.0
         speedMps = rawSpeed
-        if (!puck.isSet || rawSpeed >= MOVING_MPS) puck.snap(rawBearing)
-        if (!camera.isSet || rawSpeed >= MOVING_MPS) camera.snap(puck.degrees)
+        when {
+            // Driving on: the heading now.
+            live -> { puck.snap(headingDeg); camera.snap(headingDeg) }
+            // The very first pose: the held heading, else the estimate's (a guess either way until it drives).
+            !puck.isSet -> puck.snap(if (headingDeg.isNaN()) rawBearing else headingDeg)
+            // Else the headings shown stay (a stale or missing bearing in the first fix never swings the view).
+        }
+        if (!camera.isSet) camera.snap(puck.degrees)
         puckBearing = puck.degrees
         cameraBearing = camera.degrees
         // Force the next frame to re-test the route with a fresh snap.
@@ -279,8 +307,10 @@ class NavMotionModel {
         private const val PUCK_OMEGA = 12.0
         private const val CAMERA_OMEGA = 2.6
         private const val SPEED_TAU_S = 0.6
-        private const val MOVING_MPS = 1.5
         private const val STOPPED_MPS = 0.3
+        // The travel heading this far off the route's direction, two fixes running, is driving against it.
+        private const val AGAINST_DEG = 110.0
+        private const val AGAINST_FIXES = 2
         private const val RESEED_GAP_S = 2.5
         private const val SNAP_ENTER_M = 32.0
         private const val SNAP_EXIT_M = 48.0

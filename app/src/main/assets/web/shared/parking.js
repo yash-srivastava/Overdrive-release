@@ -34,7 +34,8 @@
         'parking.no_sessions_range': 'No parking sessions in this range.', 'parking.disabled_title': 'Parking Intelligence is off',
         'parking.disabled_body': 'When on, every switch-off opens a parking session: where the car is, a four-camera still after you walk away, which vehicles arrived or left next to you while Sentry watched, and a "Back at car" summary when you return.',
         'parking.unknown_place': 'Location unavailable', 'parking.events_n': '{n} events', 'parking.neighbours_n': '{n} neighbours',
-        'parking.gps_fresh': 'GPS fresh', 'parking.gps_recent': 'GPS recent', 'parking.gps_stale': 'GPS stale · garage?', 'parking.gps_unknown': 'No GPS',
+        'parking.gps_fresh': 'Location was current when parked', 'parking.gps_recent': 'Location was a few minutes old when parked', 'parking.gps_stale': 'Location may be old — garage?', 'parking.gps_unknown': 'No GPS signal',
+        'parking.gps_short_fresh': 'Current when parked', 'parking.gps_short_recent': 'A few minutes old', 'parking.gps_short_stale': 'May be old — garage?', 'parking.gps_short_unknown': 'No signal',
         'parking.sentry_armed': 'Sentry armed', 'parking.sentry_lock_wait': 'Waiting for lock', 'parking.sentry_pipeline_down': 'Camera off',
         'parking.sentry_suppressed_safe_zone': 'Safe zone', 'parking.sentry_suppressed_schedule': 'Outside schedule',
         'parking.sentry_surveillance_off': 'Sentry off', 'parking.sentry_vehicle_on_only': 'Vehicle-on only', 'parking.sentry_unknown': 'Sentry unknown',
@@ -163,9 +164,12 @@
             '<div class="park-metric-copy"><div class="park-metric-value">' + esc(value) + '</div>' +
             '<div class="park-metric-label">' + esc(label) + '</div></div></div>';
     }
+    // Short value under a "GPS" label; the hero line keeps the full text.
+    // shortcut: English only until the translation sheets add parking.gps_short_*; other languages keep their full label.
+    function gpsShort(q) { return t(((lang() || 'en') === 'en' ? 'parking.gps_short_' : 'parking.gps_') + q.toLowerCase()); }
     function gpsText(s) {
         var q = gpsQuality(s);
-        var label = t('parking.gps_' + q.toLowerCase());
+        var label = gpsShort(q);
         // Same hint as the notification: a coarse (cell / Wi-Fi) fix gets its radius.
         var acc = s.gps && s.gps.accuracy;
         if (q !== 'UNKNOWN' && acc >= 100) label += ' (±' + Math.round(acc) + ' m)';
@@ -589,7 +593,7 @@
                     (hasEnergy(s) ? stat(fmtEnergy(s), energyLabel(s), true) : '') +
                     stat(String(s.eventCount || 0), t('parking.events')) +
                     stat(String((d.neighbours || []).length), t('parking.neighbours')) +
-                    stat(t('parking.gps_' + gpsQuality(s).toLowerCase()), t('parking.gps_label'), true) +
+                    stat(gpsShort(gpsQuality(s)), t('parking.gps_label'), true) +
                     stat(t('parking.sentry_' + (s.sentryState || 'unknown')), t('parking.sentry_label'), true) +
                     (s.endTrigger ? stat(triggerLabel(s.endTrigger), t('parking.trigger'), true) : '') +
                 '</div>' +

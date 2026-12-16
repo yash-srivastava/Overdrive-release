@@ -544,6 +544,16 @@ public class StatusOverlayService extends Service {
         com.overdrive.app.briefing.app.TripBriefingPrompt.setPollNow(this::rescheduleImmediatePoll);
     }
 
+    /**
+     * OverDrive steps back, or goes on (the daemon's word, {@link com.overdrive.app.priority.PriorityClient}): the
+     * voice assistant's listening follows at once. Over, from the broadcast (main thread), it polls now too, so an
+     * assistant held back at ACC-on starts within the second; from a poll, that same tick reconciles it.
+     */
+    private final com.overdrive.app.priority.PriorityClient.Listener priorityChanged = (held, reverse) -> {
+        com.overdrive.app.voice.VoiceAssistantRuntime.onPriority(held);
+        if (!held && running.get() && Looper.myLooper() == Looper.getMainLooper()) rescheduleImmediatePoll();
+    };
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         activeInstance = this;
@@ -591,6 +601,9 @@ public class StatusOverlayService extends Service {
         // The MIC segment follows the microphone as it opens, closes and hears (idempotent across restarts).
         com.overdrive.app.audio.AppAudioCaptureController.setMicListener(micChanged);
         com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(micChanged);
+        // OverDrive steps back for BYD's camera view and the ACC-on start-up: the daemon's word (idempotent).
+        com.overdrive.app.priority.PriorityClient.register(this, handler);
+        com.overdrive.app.priority.PriorityClient.addListener(priorityChanged);
 
         // Theme refresh — caller flipped the app's day/night setting.
         // Rebuild the overlay against the new uiMode. rebuildOverlay() also
@@ -1155,6 +1168,8 @@ public class StatusOverlayService extends Service {
         running.set(false);
         com.overdrive.app.audio.AppAudioCaptureController.setMicListener(null);
         com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(null);
+        // (the word's receiver stays for the process: OverDrive Map in a pane follows it too)
+        com.overdrive.app.priority.PriorityClient.removeListener(priorityChanged);
         handler.removeCallbacksAndMessages(null);
         // No more polls: a Trip Briefing card can't learn the gear, so it goes now.
         com.overdrive.app.briefing.app.TripBriefingPrompt.setPollNow(null);
@@ -1846,6 +1861,8 @@ public class StatusOverlayService extends Service {
                     consecutivePollFailures++;
                     if (consecutivePollFailures >= UNREACHABLE_THRESHOLD) {
                         daemonReachable = false;
+                        // No daemon to say OverDrive steps back: its last word doesn't outlive it.
+                        com.overdrive.app.priority.PriorityClient.free();
                     }
                     // else: keep daemonReachable as-is (grace period)
                 }
@@ -1871,6 +1888,7 @@ public class StatusOverlayService extends Service {
                 consecutivePollFailures++;
                 if (consecutivePollFailures >= UNREACHABLE_THRESHOLD) {
                     daemonReachable = false;
+                    com.overdrive.app.priority.PriorityClient.free();
                 }
                 // Even on poll failure, run reconcile so a stale capture
                 // gets torn down when the daemon goes away.
@@ -2066,6 +2084,8 @@ public class StatusOverlayService extends Service {
     }
 
     private void parseStatus(JSONObject status, long fetchStartElapsedMs) {
+        // Before the voice reconcile this tick runs: whether OverDrive steps back now (a missed broadcast's catch-up).
+        com.overdrive.app.priority.PriorityClient.fromStatus(status);
         try {
             // Suppress configuredMode overwrites while the user's
             // optimistic pick is still settling. Without this, an

@@ -297,7 +297,7 @@ public class ParkingControllerLifecycleTest {
         assertEquals("parking:" + s.sessionId, started.tag);
         assertEquals("/parking.html#/session/" + s.sessionId, started.clickUrl);
         assertTrue(started.body.contains("Mid Valley"));
-        assertTrue(started.body.contains("GPS fresh"));
+        assertTrue(started.body.contains("Location was current when parked"));
         assertFalse("armed sentry adds no warning", started.body.contains("Sentry not armed"));
         // Push banner + Telegram photo + maps button ride the data blob.
         assertTrue(started.data.getString("snapshot").startsWith("/parking/asset/" + s.sessionId + "/arrived_front.jpg?t="));
@@ -699,8 +699,8 @@ public class ParkingControllerLifecycleTest {
         env.now += 90_000;
         controller.arrivedAttempt(s.sessionId, 1);
         String body = env.published.get(0).body;
-        assertFalse(body, body.contains("GPS fresh"));
-        assertTrue(body, body.contains("GPS stale"));
+        assertFalse(body, body.contains("Location was current when parked"));
+        assertTrue(body, body.contains("Location may be old"));
         assertTrue("map button still offered on the honest label",
                 env.published.get(0).data.getJSONArray("telegramButtons").length() > 0);
     }
@@ -717,7 +717,7 @@ public class ParkingControllerLifecycleTest {
         env.now += 90_000;
         controller.arrivedAttempt(s.sessionId, 1);
         String body = env.published.get(0).body;
-        assertTrue(body, body.contains("GPS fresh (±150 m)"));
+        assertTrue(body, body.contains("Location was current when parked (±150 m)"));
     }
 
     // ==================== ADDRESS LOOKUP ====================

@@ -10,6 +10,12 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
     override fun toString() = "CardAction(${name(type)} $arg/$arg2 $value ${text ?: ""})"
 
     /**
+     * Car values: the car's own words for how it ended, as the host heard them before its outcome ("Climate is off"),
+     * for a Car control tile to say instead of its own; null when there are none.
+     */
+    var reply: String? = null
+
+    /**
      * It changes the car (or what OverDrive does with it), so it goes through core: the body, the climate, charging and
      * Sentry, a shortcut's automation, a saved seat position. While the car's readings aren't live such an action is
      * refused in place and never sent, nor sent later ([CardOutcome.WAITING]). Opening an app or a page, media keys, a
@@ -86,11 +92,17 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
         /** lv2-fixmisc: the owner taps the Tyres card's unit: show pressures in the next unit. */
         const val TYRE_UNIT = 103
 
+        /**
+         * Car controls: runs control [text] (com.overdrive.glasskit.car.CarControls' id) with [arg] (a toggle's 1 or 0, a
+         * cycle's option index, a step's notches or target), through core.
+         */
+        const val CONTROL = 110
+
         /** See [CardAction.toCar]. */
         fun toCar(type: Int): Boolean = when (type) {
             LOCK, UNLOCK, TRUNK_OPEN, TRUNK_CLOSE, WINDOWS_CLOSE, WINDOWS_VENT, FIND_CAR, FLASH_LIGHTS,
             CLIMATE_POWER, FAN_STEP, TEMP_STEP, SEAT_HEAT, SEAT_VENT, STEERING_HEAT, DEFROST, RECIRC, AUTO, FAN_SET,
-            CHARGE_TARGET, BATTERY_WARM, SENTRY, RUN_SHORTCUT, APPLY_SEAT -> true
+            CHARGE_TARGET, BATTERY_WARM, SENTRY, RUN_SHORTCUT, APPLY_SEAT, CONTROL -> true
             else -> false
         }
 
@@ -103,6 +115,7 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
             MEDIA_PLAY_PAUSE -> "play-pause"; MEDIA_NEXT -> "next"; MEDIA_PREV -> "prev"; MEDIA_OPEN -> "open-player"
             DIAL -> "dial"; OPEN_PHONE -> "open-phone"; NAVIGATE -> "navigate"; OPEN_NAV -> "open-nav"; LAUNCH -> "launch"
             OPEN_CORE -> "open-core"; GRANT -> "grant"; RUN_SHORTCUT -> "shortcut"; APPLY_SEAT -> "seat-position"; EDIT_SHORTCUT -> "edit-shortcut"; TYRE_UNIT -> "tyre-unit"
+            CONTROL -> "control"
             else -> "action-$type"
         }
     }
@@ -120,6 +133,10 @@ enum class CardOutcome {
     UNSUPPORTED,
     /** No connection to the car right now. */
     UNAVAILABLE,
+    /** Car controls: the car's driving gate refused it (it waits for P). */
+    BLOCKED,
+    /** Car controls: a Launcher Mode locks it (the host said which). */
+    LOCKED,
     /**
      * Not sent: the car's readings aren't live (the host waits for core). Nothing goes out now or later; the card says
      * so in place, gently.

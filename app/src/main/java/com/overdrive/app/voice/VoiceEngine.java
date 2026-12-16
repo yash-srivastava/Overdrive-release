@@ -144,6 +144,11 @@ final class VoiceEngine implements PcmSink {
     private volatile boolean wantsCapture;
     /** A turn runs (any phase but armed): the assistant hears a command, not only its wake word. */
     private volatile boolean hearing;
+    /**
+     * OverDrive steps back (BYD's camera view, the ACC-on start-up: {@link com.overdrive.app.priority.PriorityClient}):
+     * no wake word, the microphone closed while armed, models kept; a press still starts a turn.
+     */
+    private volatile boolean paused;
 
     final AtomicInteger triggers = new AtomicInteger();
     final AtomicInteger wakes = new AtomicInteger();
@@ -719,7 +724,34 @@ final class VoiceEngine implements PcmSink {
 
     /** Called from the poll tick: re-asserts the mic demand while capture is wanted. */
     void ensureCapture() {
-        if (wakeLoaded || wantsCapture) captureOn();
+        if ((wakeLoaded && !paused) || wantsCapture) captureOn();
+    }
+
+    /**
+     * Pauses or resumes the always-on listening (any thread; applied on the engine thread). A turn under way runs to
+     * its end, and the microphone closes then; resuming opens it at once.
+     */
+    void setPaused(boolean pause) {
+        if (pause == paused) return;
+        paused = pause;
+        post(this::applyPause);
+    }
+
+    /** Engine thread: the capture follows the pause while armed. */
+    private void applyPause() {
+        if (phase != ARMED) return;
+        verifyDueAt = -1;
+        if (paused) {
+            wantsCapture = false;
+            captureOff();
+            Log.i(TAG, "Wake word paused: OverDrive steps back");
+        } else if (wake != null) {
+            wake.reset();
+            refractoryUntil = SystemClock.elapsedRealtime() + REFRACTORY_MS;
+            ring.skipToLatest();
+            captureOn();
+            Log.i(TAG, "Wake word listening again");
+        }
     }
 
     void pushToTalk() {
@@ -994,7 +1026,7 @@ final class VoiceEngine implements PcmSink {
                 wakeLoaded = false;
             }
             if (wake != null) {
-                captureOn();
+                if (!paused) captureOn();
                 host.onStatus("listening", null);
             } else {
                 host.onStatus("push_to_talk", null);
@@ -1014,7 +1046,9 @@ final class VoiceEngine implements PcmSink {
                 }
                 tick(now);
                 tellHearing();
-                if (n == 0) ring.awaitData(20_000_000L);
+                // Paused and armed nothing is captured: wake for posted events (they unpark) or every 200 ms.
+                if (n == 0) ring.awaitData(paused && phase == ARMED && promptQueue.isEmpty()
+                        ? 200_000_000L : 20_000_000L);
             }
         } catch (Throwable t) {
             Log.e(TAG, "Voice engine stopped: " + t.getMessage(), t);
@@ -1198,7 +1232,7 @@ final class VoiceEngine implements PcmSink {
                 wake = null;
                 wakeLoaded = false;
             } else {
-                captureOn();
+                if (!paused) captureOn();
                 host.onStatus("listening", null);
             }
         }
@@ -1314,7 +1348,7 @@ final class VoiceEngine implements PcmSink {
                 return;
             }
             boolean fired = false;
-            if (wake != null && now >= refractoryUntil) {
+            if (wake != null && now >= refractoryUntil && !paused) {
                 fired = wake.process(chunk, 0, n);
                 noteStage1(fired, now);
             }
@@ -1478,13 +1512,13 @@ final class VoiceEngine implements PcmSink {
         }
         if (briefAsrPending && now > briefAsrDeadline) onBriefTranscript(turn, briefReplyId, utteranceLen, null, 0, true);
         if (phase == ARMED) {
-            maybeStartEnroll();
+            if (!paused) maybeStartEnroll();
         } else if (phase == ENROLL) {
             tickEnroll(now);
         }
         // Only when none of our own cues or prompts can be what is playing (the isMusicActive()
         // fallback would hear them); one daemon call at a time, on the io executor.
-        if (phase == ARMED && !ducked && now >= mutedUntil && now - mediaPolledAt >= MEDIA_POLL_MS
+        if (phase == ARMED && !paused && !ducked && now >= mutedUntil && now - mediaPolledAt >= MEDIA_POLL_MS
                 && !mediaPollBusy) {
             mediaPolledAt = now;
             pollMediaState(false);
@@ -2060,7 +2094,7 @@ final class VoiceEngine implements PcmSink {
             lastWakeAtMs = System.currentTimeMillis();
             host.onActivity();
         }
-        if (wake == null) {
+        if (wake == null || paused) {
             wantsCapture = true;
             if (!captureOn()) {
                 wantsCapture = false;
@@ -3115,7 +3149,7 @@ final class VoiceEngine implements PcmSink {
         if (wake != null) wake.reset();
         if (now < promptEndsAt || !promptQueue.isEmpty()) unduckWhenQuiet = true;
         else unduck();
-        if (wake == null && wantsCapture) {
+        if ((wake == null && wantsCapture) || paused) {
             wantsCapture = false;
             captureOff();
         }
@@ -3146,7 +3180,8 @@ final class VoiceEngine implements PcmSink {
         boolean clip = ask.promptClip != null && prompts.has(ask.promptClip, locale());
         // (a follow-up nothing can say would only open a silent window: the screen asks it alone)
         boolean unsaid = ask.followUp && !ai && !sayLocally && !clip;
-        boolean busy = phase != ARMED || now < promptEndsAt || !promptQueue.isEmpty() || session != null
+        // (paused: OverDrive steps back for BYD's camera view; the card asks instead)
+        boolean busy = phase != ARMED || paused || now < promptEndsAt || !promptQueue.isEmpty() || session != null
                 || AppAudioCaptureController.fieldCaptureRunning() || (!(localEar() && localSpeaks) && !ai)
                 || deadline - now < BRIEF_LOCAL_MIN_MS || unsaid;
         if (!busy && wake == null) {
@@ -4013,7 +4048,7 @@ final class VoiceEngine implements PcmSink {
         }
         if (now < promptEndsAt || !promptQueue.isEmpty()) unduckWhenQuiet = true;
         else unduck();
-        if (wake == null && wantsCapture) {
+        if ((wake == null && wantsCapture) || paused) {
             wantsCapture = false;
             captureOff();
         }
@@ -4514,6 +4549,10 @@ final class VoiceEngine implements PcmSink {
         refractoryUntil = now + REFRACTORY_MS;
         ring.skipToLatest();
         unduck();
+        if (paused) {
+            wantsCapture = false;
+            captureOff();
+        }
         host.onActivity();
     }
 

@@ -166,18 +166,113 @@ public class PaneMapTest {
         assertEquals(1, body.split("surfaceChanged\\(", -1).length - 1);
     }
 
-    // ── mapcam: a hidden map draws nothing, so it parks after the full while ────────────────────────────────────
+    // ── mapcam: a hidden map draws nothing, so it never parks (panewake) ───────────────────────────────────────────
 
     @Test
-    public void aHiddenMapThatKnowsItIsHiddenParksAfterTheFullWhileEvenWhenRecording() {
-        // Other apps: two minutes, five seconds under pressure (recording, a warm SoC), one when hot.
+    public void aHiddenMapThatKnowsItIsHiddenNeverParks() {
+        // Other apps: two minutes, recording and a warm SoC included; one second only when hot while recording.
         assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_FULL, false));
-        assertEquals(5_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_REDUCED, false));
+        assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_REDUCED, false));
         assertEquals(1_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, false));
-        // OverDrive Map told it is hidden keeps its last frame for the full while; hot, it parks as every pane does.
-        assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_FULL, true));
-        assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_REDUCED, true));
-        assertEquals(1_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, true));
+        // OverDrive Map told it is hidden keeps its last frame whatever the pressure: parked, it took seconds to draw
+        // again on the car, and the pane showed black meanwhile.
+        for (int level = PanesContract.FIDELITY_FULL; level <= PanesContract.FIDELITY_MINIMAL; level++) {
+            assertEquals(PaneMap.NEVER, PaneMap.parkAfterMs(level, true));
+        }
+        // the host's look over hours of hiding never reaches it
+        long hiddenSince = 1_000L;
+        long now = hiddenSince + 24L * 3_600_000L;
+        assertFalse(now - hiddenSince >= PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, true));
+    }
+
+    // ── panewake: a pane is never revealed on its display's backdrop alone ───────────────────────────────────────
+
+    private static final int LAUNCH = PaneLayers.PROBE_LAUNCH;
+    private static final int RESIZE = PaneLayers.PROBE_RESIZE;
+    private static final int WAKE = PaneLayers.PROBE_WAKE;
+
+    private static int look(int kind, long ageMs, int frames, long lastFrameAgo, long contentAge, boolean bare) {
+        long start = 10_000L;
+        long now = start + ageMs;
+        return PaneLayers.verdict(kind, now, start, start + PaneLayers.Probe.deadlineMs(kind), frames,
+                frames == 0 ? 0L : now - lastFrameAgo, contentAge < 0 ? 0L : now - contentAge, bare);
+    }
+
+    @Test
+    public void aWokenPaneThatDrewNothingKeepsItsCoverPastTheDeadline() {
+        // The car, 2026-12-16 17:18: "settled wake in 1546 ms after 1 frame(s) (no content yet)": the one frame
+        // composed as the display woke, the backdrop alone. It is waited for now, not revealed as a black pane.
+        assertEquals(PaneLayers.LOOK_AGAIN, look(WAKE, 1_000, 1, 990, -1, true));
+        assertEquals(PaneLayers.AWAIT_DRAWING, look(WAKE, 1_500, 1, 1_490, -1, true));
+        assertEquals(PaneLayers.AWAIT_DRAWING, look(WAKE, 9_000, 1, 8_990, -1, true));
+        // nothing composed at all yet waits too
+        assertEquals(PaneLayers.AWAIT_DRAWING, look(WAKE, 1_600, 0, 0, -1, true));
+        // the longest wait ends it as things stand
+        assertEquals(PaneLayers.SETTLE, look(WAKE, PaneLayers.AWAIT_MS, 1, 19_990, -1, true));
+    }
+
+    @Test
+    public void aWokenPaneSettlesOnceItsAppDraws() {
+        // its content back and quiet: settled, within the deadline or past it
+        assertEquals(PaneLayers.SETTLE, look(WAKE, 400, 6, 60, 300, false));
+        assertEquals(PaneLayers.LOOK_AGAIN, look(WAKE, 400, 6, 20, 300, false));
+        assertEquals(PaneLayers.SETTLE, look(WAKE, 6_000, 3, 100, 120, false));
+        // a dark app (the map at night, a black video) shows no content by the samples, yet isn't the backdrop: it
+        // settles at the deadline as before
+        assertEquals(PaneLayers.SETTLE, look(WAKE, 1_500, 9, 300, -1, false));
+        // the first frame of the app after a wait: the look it brings settles
+        assertEquals(PaneLayers.SETTLE, look(WAKE, 7_016, 2, 16, -1, false));
+    }
+
+    @Test
+    public void aLaunchAndroidHeldBackIsCoveredUntilItsAppDraws() {
+        // A start held back after HOME (or behind BYD's camera view) still had nothing at the 6 s deadline (the car,
+        // 17:17:53, "settled launch in 6014 ms after 1 frame(s) (no content yet)"): covered, not revealed black.
+        assertEquals(PaneLayers.LOOK_AGAIN, look(LAUNCH, 5_000, 1, 4_990, -1, true));
+        assertEquals(PaneLayers.AWAIT_DRAWING, look(LAUNCH, 6_000, 1, 5_990, -1, true));
+        // its starting window comes: settled
+        assertEquals(PaneLayers.SETTLE, look(LAUNCH, 8_000, 2, 16, -1, false));
+        assertEquals(PaneLayers.SETTLE, look(LAUNCH, 700, 3, 16, 200, false));
+        // the old app's frame under a replacing launch is no backdrop: as before
+        assertEquals(PaneLayers.SETTLE, look(LAUNCH, 6_000, 1, 5_990, -1, false));
+        assertEquals(PaneLayers.SETTLE, look(LAUNCH, PaneLayers.AWAIT_MS + 1, 1, 6_000, -1, true));
+    }
+
+    @Test
+    public void aResizeSettlesAsItStandsWhateverItShows() {
+        assertEquals(PaneLayers.LOOK_AGAIN, look(RESIZE, 100, 1, 30, -1, true));
+        assertEquals(PaneLayers.SETTLE, look(RESIZE, 100, 1, 70, -1, true));
+        assertEquals(PaneLayers.SETTLE, look(RESIZE, 700, 0, 0, -1, true));
+    }
+
+    /** A 64x48 RGBA frame of {@code argb}, with {@code spots} {x, y, argb} pixels over it. */
+    private static java.nio.ByteBuffer frame(int argb, int[]... spots) {
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(64 * 48 * 4);
+        for (int i = 0; i < 64 * 48; i++) put(b, i * 4, argb);
+        for (int[] s : spots) put(b, (s[1] * 64 + s[0]) * 4, s[2]);
+        return b;
+    }
+
+    private static void put(java.nio.ByteBuffer b, int o, int argb) {
+        b.put(o, (byte) (argb >> 16)).put(o + 1, (byte) (argb >> 8)).put(o + 2, (byte) argb).put(o + 3, (byte) 255);
+    }
+
+    @Test
+    public void onlyAFrameOfTheBackdropItselfIsBare() {
+        int clearNight = 0xFF14181B;
+        // the backdrop alone, give or take the composition's rounding
+        assertTrue(PaneLayers.backdropOnly(frame(clearNight), 64, 48, 64 * 4, 4, clearNight));
+        assertTrue(PaneLayers.backdropOnly(frame(0xFF15191C), 64, 48, 64 * 4, 4, clearNight));
+        // OverDrive Map at night: its land is a shade off the pane's colour (the car's colours, 2026-12-16)
+        assertFalse(PaneLayers.backdropOnly(frame(0xFF0E1519), 64, 48, 64 * 4, 4, clearNight));
+        // a black frame (a secure window, a video), and one sample of the app on the backdrop
+        assertFalse(PaneLayers.backdropOnly(frame(0xFF000000), 64, 48, 64 * 4, 4, clearNight));
+        assertFalse(PaneLayers.backdropOnly(frame(clearNight, new int[] {36, 27, 0xFF55E9C0}), 64, 48, 64 * 4, 4,
+                clearNight));
+        // a day pane's backdrop with the day map's land on it
+        assertFalse(PaneLayers.backdropOnly(frame(0xFFF5F5F0), 64, 48, 64 * 4, 4, 0xFFE9ECEE));
+        // nothing readable is never bare
+        assertFalse(PaneLayers.backdropOnly(java.nio.ByteBuffer.allocate(0), 64, 48, 64 * 4, 4, clearNight));
     }
 
     @Test
@@ -221,6 +316,46 @@ public class PaneMapTest {
         assertTrue(s.core(6, true, 6, 9_000L));
         assertFalse(s.getHidden());
         assertEquals(8_000L, s.getHiddenAt());
+    }
+
+    @Test
+    public void bydsCameraViewHidesTheMapsPaneWhateverBecameOfThePanesWord() {
+        com.overdrive.app.navmap.MapPaneVisibility.State s = new com.overdrive.app.navmap.MapPaneVisibility.State();
+        // The map started behind BYD's view: the pane's "hidden" came before its receiver; the priority word didn't.
+        assertTrue(s.camera(true, 1_000L));
+        assertTrue(s.getHidden());
+        assertEquals(1_000L, s.getHiddenAt());
+        // a start on its display doesn't show it while the view is up
+        assertFalse(s.shownBy(4, 2_000L, false));
+        assertTrue(s.getHidden());
+        // the pane's own word comes too: still hidden; the view closes: the pane's word decides
+        assertFalse(s.core(4, false, 4, 3_000L));
+        assertFalse(s.camera(false, 4_000L));
+        assertTrue(s.getHidden());
+        // the next view, over a pane already hidden by its word; the pane in view again means the view went too
+        // (the priority word's "over" comes after a short hold)
+        assertFalse(s.camera(true, 5_000L));
+        assertTrue(s.core(4, true, 4, 6_000L));
+        assertFalse(s.getHidden());
+        assertFalse(s.getBehindCamera());
+        // the priority word over: shown at once, the pane's word lost or not
+        assertTrue(s.camera(true, 7_000L));
+        assertTrue(s.camera(false, 8_000L));
+        assertFalse(s.getHidden());
+        // a touch means the owner sees it
+        assertTrue(s.camera(true, 9_000L));
+        assertTrue(s.shownBy(4, 10_000L, true));
+        assertFalse(s.getHidden());
+    }
+
+    @Test
+    public void theMapsPaneFollowsThePriorityWordFromItsStart() throws Exception {
+        String map = read("app/src/main/java/com/overdrive/app/navmap/RoadSenseMapActivity.kt");
+        String register = body(map, "private fun registerPaneVisibility()");
+        // the value as the process knows it now, before any change is heard
+        assertTrue(register.contains("paneBehindCamera(com.overdrive.app.priority.PriorityClient.reverse())"));
+        assertTrue(register.contains("PriorityClient.addListener(cameraWord)"));
+        assertTrue(body(map, "private fun paneBehindCamera(").contains("onPaneShownChanged("));
     }
 
     @Test

@@ -1560,7 +1560,7 @@ var RemoteAccess = (function () {
         if (!lastAction || !lastAction.status) { text('raLockState', tr('state_unknown', 'Unknown')); return; }
         var lock = lastAction.action === 'lock' || lastAction.action === 'lock_car';
         var status = lastAction.status;
-        var english = { confirmed: '{action} confirmed', accepted: '{action} sent · awaiting readback',
+        var english = { confirmed: '{action} confirmed', accepted: '{action} sent · waiting for the car to confirm',
             unconfirmed: '{action} sent · unconfirmed', cloud_acknowledged: '{action} sent · cloud acknowledged, unconfirmed locally',
             sent: '{action} sent · vehicle confirmation off', dry_run: '{action} observed · learning',
             blocked: '{action} blocked', failed: '{action} failed' };

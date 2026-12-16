@@ -51,6 +51,18 @@ public interface DebugCarHooks {
     /** Widgets action thread: an extension action against the scene. */
     void act(int action, int arg, @Nullable String text);
 
+    /**
+     * Car values, widgets worker: the scene's readings of the catalog {@code keys} (glasskit CarSignals, core's own) into
+     * {@code out}: a Double in the catalog's unit, a Boolean, an option's word or text; a key it leaves out has no
+     * reading. None by default.
+     */
+    default void values(String[] keys, java.util.Map<String, Object> out, long nowUptimeMs) {}
+
+    /** Car controls: whether the scene's car has control {@code id} (glasskit CarControls); all of them by default. */
+    default boolean controlSupported(String id) {
+        return true;
+    }
+
     /** The debug car, or null (always null in a release build). */
     @Nullable
     static DebugCarHooks get() {

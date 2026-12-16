@@ -112,4 +112,23 @@ class MotionSpringsTest {
         // Further from the equator a pixel spans less ground.
         assertTrue(NavFrameLoop.metersPerPixel(60.0, 17.0, 1.5f) < mpp * 0.51)
     }
+
+    @Test
+    fun aCameraTurnCountsInPixelsAtTheCornerFurthestFromThePuck() {
+        // 1920 x 720 head unit, the puck two thirds down: the far corner is ~1071 px away, a pixel is ~0.054°.
+        val hu = NavFrameLoop.minVisibleTurnDeg(1920, 720, 0.66 * 720)
+        assertEquals(Math.toDegrees(1.0 / Math.hypot(960.0, 475.2)), hu, 1e-9)
+        assertTrue(hu < 0.06)
+        // so a 0.2° step turns the corners ~4 px: it shows, where the old flat 0.5° held it back
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.2, 0.0, 0.0, 0.0, minDeg = hu))
+        assertFalse(NavFrameLoop.cameraMoveVisible(0.0, 0.2, 0.0, 0.0, 0.0))
+        assertFalse(NavFrameLoop.cameraMoveVisible(0.0, 0.04, 0.0, 0.0, 0.0, minDeg = hu))
+        // a small pane turns about its middle: a pixel is a larger angle there
+        val pane = NavFrameLoop.minVisibleTurnDeg(480, 400, 200.0)
+        assertEquals(Math.toDegrees(1.0 / Math.hypot(240.0, 200.0)), pane, 1e-9)
+        // unknown sizes and silly ones stay in bounds
+        assertEquals(0.5, NavFrameLoop.minVisibleTurnDeg(0, 720, 360.0), 0.0)
+        assertEquals(0.5, NavFrameLoop.minVisibleTurnDeg(20, 20, 10.0), 0.0)
+        assertEquals(0.02, NavFrameLoop.minVisibleTurnDeg(20_000, 20_000, -5.0), 0.0)
+    }
 }

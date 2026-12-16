@@ -256,9 +256,88 @@ final class BarNativeScreens {
      */
     static int overBand(int mode, int windowBand, int bydBand, int appBand, int bydBarPx, boolean compact) {
         int band = shownBand(windowBand, bydBand, appBand);
-        if (mode == MODE_SHOWN && compact && bydBarPx > 0 && band - bydBarPx > FIT_SLACK_PX) return bydBarPx;
+        if (fits(mode, band, bydBarPx, compact)) return bydBarPx;
         return band;
     }
+
+    /** Shown, a compact bar, BYD's bar's height known and ours taller than it by more than {@link #FIT_SLACK_PX}. */
+    private static boolean fits(int mode, int band, int bydBarPx, boolean compact) {
+        return mode == MODE_SHOWN && compact && bydBarPx > 0 && band - bydBarPx > FIT_SLACK_PX;
+    }
+
+    // ── lv2-reverseseam: our band meets BYD's camera view, nothing of BYD's bar between ───────────────────────
+
+    /**
+     * lv2-reverseseam: the band over BYD's screen (shown, or the cover) for a launcher that draws its bar at BYD's
+     * bar's height along the band's bottom, its own ground above ({@link BarContract#VERSION_BAR_FIT}). BYD's bar stays
+     * parked at the top of the band in force when the view came (its writes wait), over the view's picture, which is
+     * laid out for BYD's bar at the panel's bottom edge. lv2-reversefit's band, cut to BYD's bar's height, left the top
+     * {@code bydBand - bydBarPx} px of BYD's own bar showing above ours: a grey strip over the picture's bottom rows
+     * (the owner's photo, 2026-12-16; 14 px at medium over the Seal's 90 px bar, 29 at large). So ours covers BYD's bar
+     * whole again ({@code shownBand}, {@link #shownBand}), which hides none of the view that BYD's bar doesn't, and
+     * reaches higher where the window manager says (display px, -1 for not read): the top of BYD's bar's own frame
+     * ({@code bydTop}: taller than its inset on some head units) or the bottom of the view's visible frame ({@code
+     * viewBottom}: a gap under the view). Our band's bottom edge is {@code bottom}. A read below the band's top, or
+     * more than half of BYD's bar ({@code bydBarPx}) above it, is not taken: no frame nor gap is that tall, and a BYD
+     * bar our policy hides is laid out a whole bar above the band. Nothing written to display 0.
+     */
+    static int meetBand(int shownBand, int bottom, int bydTop, int viewBottom, int bydBarPx) {
+        int band = Math.max(0, shownBand);
+        int top = bottom - band;
+        int most = Math.max(0, bydBarPx) / 2;
+        int reach = Math.min(reached(bydTop, top, most), reached(viewBottom, top, most));
+        return band + (top - reach);
+    }
+
+    /** Where a read edge {@code y} takes the band's top: up to it, when it lies above it by {@code most} px at most. */
+    private static int reached(int y, int top, int most) {
+        return y >= 0 && y < top && top - y <= Math.max(0, most) ? y : top;
+    }
+
+    /**
+     * lv2-reverseseam: how tall our bar is drawn along the bottom of {@link #meetBand}'s band
+     * ({@code BarState.fitPx}): BYD's bar's own height wherever lv2-reversefit cut the band itself to it (shown, a
+     * compact bar, ours taller by more than {@link #FIT_SLACK_PX}), so the keys sit where they sat then and the band
+     * above them is our bar's own ground; else 0, our bar filling its band (the small size over a 90 px BYD bar, the
+     * cover, no hold).
+     */
+    static int fitPx(int mode, int band, int bydBarPx, boolean compact) {
+        return fits(mode, band, bydBarPx, compact) ? bydBarPx : 0;
+    }
+
+    /**
+     * lv2-reverseseam: the top of BYD's own navigation bar's frame on display 0, from {@code dumpsys window
+     * NavigationBar}: the first window titled so on display 0 with a surface the policy shows; -1 when there is none
+     * (unread, hidden by our policy, gone).
+     */
+    static int bydBarTop(@Nullable String navigationDump) {
+        if (navigationDump == null) return -1;
+        for (TopDumps.Block b : TopDumps.blocks(navigationDump)) {
+            if (!b.title.startsWith(NAVIGATION_BAR) || !b.onDisplay(0) || !b.shown()) continue;
+            android.graphics.Rect f = b.frame();
+            if (f != null && !TopDumps.empty(f)) return f.top;
+        }
+        return -1;
+    }
+
+    /**
+     * lv2-reverseseam: the bottom of BYD's screen's own window on display 0 ({@code pkg}'s activity, from
+     * {@code dumpsys window pkg}): its visible frame (Android 10's Frames lines), else its frame; -1 when there is none
+     * shown.
+     */
+    static int viewBottom(@Nullable String viewDump, @Nullable String pkg) {
+        if (viewDump == null || pkg == null) return -1;
+        for (TopDumps.Block b : TopDumps.blocks(viewDump)) {
+            if (!b.title.startsWith(pkg + "/") || !b.onDisplay(0) || !b.shown()) continue;
+            android.graphics.Rect f = b.visibleFrame();
+            if (f == null) f = b.frame();
+            if (f != null && !TopDumps.empty(f)) return f.bottom;
+        }
+        return -1;
+    }
+
+    /** BYD's navigation bar window's title on Android 10, "NavigationBar" then the display ("NavigationBar0"). */
+    static final String NAVIGATION_BAR = "NavigationBar";
 
     /**
      * lv2-reverse: where BYD's own bar shows in our band while BYD's screen holds the bar. BYD's writes wait then, so a

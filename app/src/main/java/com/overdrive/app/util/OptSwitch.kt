@@ -43,7 +43,7 @@ object OptSwitch {
     /** OD map: no camera move under one pixel or half a degree, and no puck move under half a pixel (they add up). */
     const val MAP_CAM_PX = "map_cam_px"
 
-    /** Camera (legacy even cadence): the HAL at the target rate while nothing records, native only for recordings. */
+    /** Camera (legacy CPU-reader units): the HAL at the target rate in every state; 0 = native with even cadence as before. */
     const val HAL_TARGET = "hal_target"
 
     /**
