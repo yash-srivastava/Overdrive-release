@@ -676,9 +676,6 @@ public class CameraDaemon {
         }
         log("PID: " + android.os.Process.myPid() + ", UID: " + android.os.Process.myUid());
 
-        // Grant all manifest permissions via shell (supplements PermissionBypassContext)
-        PermissionGranter.grantAllPermissions(APP_PACKAGE_NAME());
-
         // Global exception handler - NEVER let the daemon die from uncaught exceptions
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             if (!(throwable instanceof ThreadDeath)) {
@@ -826,6 +823,9 @@ public class CameraDaemon {
                 sharedAppContext = createAppContext();
             } catch (Throwable ignored) {}
         }
+        // Grant all manifest permissions via shell (supplements PermissionBypassContext). After the context: its
+        // package manager says which permissions pm grant could ever change, so the rest cost no process.
+        PermissionGranter.grantAllPermissions(APP_PACKAGE_NAME(), packageManagerOf(sharedAppContext));
         // BYD SDK vehicle events on their own thread, bound before the first device is made (BydEventThread): on the
         // main thread they fell minutes behind on a drive (2026-12-05).
         if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
@@ -11039,6 +11039,17 @@ public class CameraDaemon {
             e.printStackTrace();
         } catch (LinkageError e) {
             log("Failed to initialize Vehicle Data Monitor: " + e);
+        }
+    }
+
+    /** {@code context}'s package manager, or null without a context or when it has none. */
+    @androidx.annotation.Nullable
+    private static android.content.pm.PackageManager packageManagerOf(
+            @androidx.annotation.Nullable android.content.Context context) {
+        try {
+            return context != null ? context.getPackageManager() : null;
+        } catch (Throwable unavailable) {
+            return null;
         }
     }
 
