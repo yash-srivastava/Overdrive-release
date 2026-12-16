@@ -35,6 +35,9 @@ public class ServiceVisitOverlayGatesTest {
     private static final String MESSAGE_CONTROLLER = SRC + "byd/MessageOverlayController.java";
     private static final String DEFERRED_NAV = SRC + "telenav/DeferredNavManager.kt";
     private static final String CLUSTER_TEXT = SRC + "services/ClusterTextInputService.java";
+    private static final String CLUSTER_TEXT_ACTIVITY = SRC + "ui/ClusterTextInputActivity.kt";
+    private static final String NAV_PROMPT = SRC + "telenav/NavPromptOverlay.kt";
+    private static final String MESSAGE_SERVICE = SRC + "overlay/MessageOverlayService.java";
     private static final String GLASS_OVERLAY = SRC + "overlay/GlassWidgetsOverlayService.kt";
     private static final String GLASS_API = SRC + "server/GlassWidgetsApiHandler.java";
     private static final String SERVER_EN = "app/src/main/assets/server-i18n/en.json";
@@ -72,9 +75,14 @@ public class ServiceVisitOverlayGatesTest {
         assertTrue(hide.contains("setBsCloseVisible(false);"));
 
         String reconcile = body(service, "private void reconcileCloseButtons() {");
-        int closeGate = reconcile.indexOf("ServiceVisit.isHiddenInConfig()");
+        int closeGate = reconcile.indexOf(
+                "boolean hiddenVisit = com.overdrive.app.config.ServiceVisit.isHiddenInConfig();");
         assertTrue("a close-button edge or a poll can't bring a close button back during the visit",
                 closeGate >= 0 && closeGate < reconcile.indexOf("setBsCloseVisible("));
+        assertTrue("the blind-spot close button",
+                reconcile.contains("boolean bsVisible = bsCardWantsClose && !hiddenVisit;"));
+        assertTrue("the camera-view close button",
+                reconcile.contains("boolean camVisible = camViewWantsClose && !bsCardWantsClose && !hiddenVisit;"));
 
         assertFalse("the poll keeps running: it drives the cabin audio, the voice assistant and ACC edges",
                 body(service, "private void pollStatus() {").contains("ServiceVisit"));
@@ -271,6 +279,51 @@ public class ServiceVisitOverlayGatesTest {
         int hiddenOnly = sync.indexOf("if (hidden)");
         assertTrue("a message on screen goes when the visit starts",
                 hiddenOnly >= 0 && sync.indexOf("MessageOverlayService.class") > hiddenOnly);
+    }
+
+    @Test
+    public void onScreenPromptsDismissedOnHide() throws Exception {
+        String changed = body(read(STATUS), "private void onServiceVisitChanged(boolean hidden) {");
+        int hiddenOnly = changed.indexOf("if (hidden)");
+        int navPrompt = changed.indexOf("handler.post(com.overdrive.app.telenav.NavPromptOverlay::dismiss)");
+        assertTrue("the \"navigate in the car?\" prompt goes when the visit starts, not 20 s later",
+                hiddenOnly >= 0 && navPrompt > hiddenOnly);
+        assertTrue("its dismiss takes the window down",
+                body(read(NAV_PROMPT), "fun dismiss() {").contains("wm?.removeView(v)"));
+
+        String keyboard = read(CLUSTER_TEXT_ACTIVITY);
+        String listener = withoutComments(keyboard);
+        int declared = listener.indexOf("private val serviceVisitListener = ServiceVisit.Listener { hidden ->");
+        assertTrue("the cluster keyboard listens for the visit", declared >= 0);
+        String onHide = listener.substring(declared, listener.indexOf("\n    }", declared));
+        assertTrue("and closes itself on the UI thread when it starts",
+                onHide.contains("if (hidden) runOnUiThread") && onHide.contains("finish()"));
+        String onCreate = body(keyboard, "override fun onCreate(savedInstanceState: Bundle?) {");
+        int listens = onCreate.indexOf("ServiceVisit.addListener(serviceVisitListener)");
+        int alreadyHidden = onCreate.indexOf("if (ServiceVisit.isHidden())", listens);
+        int prepares = onCreate.indexOf("prepare(intent.getLongExtra(EXTRA_TARGET, 0L))");
+        assertTrue("it listens, then checks, before it asks for a field: no gap for a visit that just started",
+                listens >= 0 && alreadyHidden > listens && alreadyHidden < prepares);
+        assertTrue(onCreate.substring(alreadyHidden, prepares).contains("finish()"));
+        assertTrue("and stops listening when it goes", body(keyboard, "override fun onDestroy() {")
+                .contains("ServiceVisit.removeListener(serviceVisitListener)"));
+    }
+
+    @Test
+    public void messageOverlayServiceRefusesWhileHidden() throws Exception {
+        String start = body(read(MESSAGE_SERVICE),
+                "@Override public int onStartCommand(Intent intent, int flags, int startId) {");
+        int gate = start.indexOf("ServiceVisit.isHiddenInConfig()");
+        assertTrue("the app side refuses a message that started before the visit began", gate >= 0);
+        for (String show : new String[] {"showDialog(intent)", "showToast(intent)",
+                "showStyledToastFallback(intent)"}) {
+            assertTrue(show + " comes after the visit gate", start.indexOf(show) > gate);
+        }
+        String refused = start.substring(gate, start.indexOf('}', gate));
+        assertTrue("the daemon hears at once, rather than waiting out its acknowledgement",
+                refused.contains("sendAcknowledgement(intent, false,"));
+        assertTrue("and the service stops", refused.contains("stopSelf();"));
+        assertTrue(refused.contains("return START_NOT_STICKY;"));
     }
 
     /** A check, not new code: the widgets already pause with the "widgets" feature, which a hidden visit includes. */

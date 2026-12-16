@@ -24,6 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
 import com.overdrive.app.R
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.services.ClusterTextInputService
 import com.overdrive.app.util.AppLocaleContext
 
@@ -36,6 +37,10 @@ class ClusterTextInputActivity : Activity() {
     private var targetId = 0L
     private var preparedService: ClusterTextInputService? = null
     private var requestGeneration = 0L
+    // A hidden Service Mode visit closes the keyboard: nothing of OverDrive's stays on the head unit through it.
+    private val serviceVisitListener = ServiceVisit.Listener { hidden ->
+        if (hidden) runOnUiThread { if (!isFinishing && !isDestroyed) finish() }
+    }
 
     companion object {
         private const val EXTRA_TARGET = "cluster_text_target"
@@ -129,6 +134,12 @@ class ClusterTextInputActivity : Activity() {
             (resources.displayMetrics.widthPixels * 0.65).toInt(),
             WindowManager.LayoutParams.WRAP_CONTENT
         )
+        // Listen first, then check: a visit that began a moment ago is caught either way.
+        ServiceVisit.addListener(serviceVisitListener)
+        if (ServiceVisit.isHidden()) {
+            finish()
+            return
+        }
         prepare(intent.getLongExtra(EXTRA_TARGET, 0L))
     }
 
@@ -223,6 +234,7 @@ class ClusterTextInputActivity : Activity() {
     }
 
     override fun onDestroy() {
+        ServiceVisit.removeListener(serviceVisitListener)
         requestGeneration++
         super.onDestroy()
     }

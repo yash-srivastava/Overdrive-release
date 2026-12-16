@@ -2259,8 +2259,9 @@ public class StatusOverlayService extends Service {
 
     /**
      * A hidden Service Mode visit started ({@code hidden}) or ended. The pill and the home's chips follow at once
-     * rather than a poll later, a Trip Briefing card on screen goes, and so do the services of the features the visit
-     * pauses ({@link #syncPausedServices}). Any thread.
+     * rather than a poll later; a Trip Briefing card and a "navigate in the car?" prompt on screen go (the prompt
+     * would otherwise stay up to 20 s); and so do the services of the features the visit pauses
+     * ({@link #syncPausedServices}). Any thread.
      */
     private void onServiceVisitChanged(boolean hidden) {
         if (!running.get()) return;
@@ -2271,7 +2272,10 @@ public class StatusOverlayService extends Service {
         } catch (java.util.concurrent.RejectedExecutionException stopping) {
             return; // onDestroy shut the poll down
         }
-        if (hidden) handler.post(com.overdrive.app.briefing.app.TripBriefingPrompt::dismiss);
+        if (hidden) {
+            handler.post(com.overdrive.app.briefing.app.TripBriefingPrompt::dismiss);
+            handler.post(com.overdrive.app.telenav.NavPromptOverlay::dismiss);
+        }
         handler.post(this::rescheduleImmediatePoll);
     }
 
