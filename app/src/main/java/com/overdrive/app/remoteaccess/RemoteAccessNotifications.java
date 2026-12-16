@@ -92,14 +92,14 @@ public final class RemoteAccessNotifications {
                     "Proximity " + verb + " confirmed");
             body = text(lock ? "notifications.remote_access_lock_confirmed_body"
                     : "notifications.remote_access_unlock_confirmed_body",
-                    "Driver-door lock state is " + (lock ? "locked" : "unlocked") + ".");
+                    "The driver's door is " + (lock ? "locked" : "unlocked") + ".");
         } else if ("unconfirmed".equals(outcome)) {
             title = text(lock ? "notifications.remote_access_lock_unconfirmed_title"
                     : "notifications.remote_access_unlock_unconfirmed_title",
                     "Proximity " + verb + " unconfirmed");
             body = text(lock ? "notifications.remote_access_lock_unconfirmed_body"
                     : "notifications.remote_access_unlock_unconfirmed_body",
-                    "The " + verb + " command was accepted; the vehicle state was not confirmed.");
+                    "The " + verb + " command was accepted, but the door state was not confirmed.");
         } else {
             title = text(lock ? "notifications.remote_access_lock_failed_title"
                     : "notifications.remote_access_unlock_failed_title",
