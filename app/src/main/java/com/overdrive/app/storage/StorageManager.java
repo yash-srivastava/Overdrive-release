@@ -269,6 +269,11 @@ public class StorageManager {
     // pulls the live filesystem total minus a safety reserve.
     private static final long MAX_LIMIT_MB_FALLBACK = 100000;  // 100GB
 
+    // Clamp ceiling for a limit whose external volume is not mounted (load and setters).
+    // Must stay above any real card so an absent card never cuts the user's limit, and
+    // small enough that the MB->bytes math (x 1024 x 1024) cannot overflow a long.
+    private static final long UNMOUNTED_EXTERNAL_CEILING_MB = 1L << 30;  // 1 PB
+
     // NOTE (2026-06, per-category share removed): there used to be a
     // PER_CATEGORY_SHARE = 0.40 here that capped EACH category's slider max at
     // 40% of the volume so the four categories sharing one FS couldn't overcommit
@@ -2025,9 +2030,9 @@ public class StorageManager {
                 logInfo(targetClass + " already mounted via /proc/mounts: " + sdCardPath);
                 if (isSd) initSdCardDirectories(); else initUsbDirectories();
                 updateActiveDirectories();
-                // Re-clamp any persisted limit that was inflated to the unmounted-
-                // external sentinel down to this now-mounted card's real ceiling, so
-                // the slider max and the enforced limit reflect the actual capacity.
+                // Re-clamp any persisted limit above this now-mounted card's capacity
+                // down to its real ceiling, so the slider max and the enforced limit
+                // reflect the actual capacity.
                 reclampLimitsToMountedCeilings();
                 return true;
             }
@@ -6577,9 +6582,9 @@ public class StorageManager {
                     // boot (not swapped), don't shrink the user's persisted limit down
                     // to internal's ceiling — that would silently lose their large
                     // external limit with no re-expansion on remount. Preserve the
-                    // persisted intent (clamp only to the absolute sentinel); runtime
-                    // enforcement is already bounded to internal capacity by
-                    // effectiveReapLimitBytes during the fallback. See loadTimeCeilingMb.
+                    // persisted intent (no cap while unmounted); runtime enforcement is
+                    // already bounded to internal capacity by effectiveReapLimitBytes
+                    // during the fallback. See loadTimeCeilingMb.
                     recordingsLimitMb = recordingsLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(recordingsStorageType),   recordingsLimitMb));
                     surveillanceLimitMb = surveillanceLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(surveillanceStorageType), surveillanceLimitMb));
                     proximityLimitMb = proximityLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(recordingsStorageType), proximityLimitMb));  // proximity follows recordings (ACC-ON) volume
@@ -8702,7 +8707,7 @@ public class StorageManager {
      * Shrink-or-hold only (see {@link #reclampTargetMb}): when the persisted limit exceeds
      * the mounted card's ceiling (a larger card was swapped for a smaller one, or an
      * oversized value was persisted while the card was absent — loadConfig/the setters
-     * clamp through loadTimeCeilingMb, which returns the 100GB sentinel for an unmounted
+     * clamp through loadTimeCeilingMb, which does not cap a limit for an unmounted
      * external), this shrinks it to the real ceiling so the slider max and the enforced
      * limit match the actual capacity and the card can't fill to physical-full. A limit at
      * or below the card ceiling (the user's deliberate choice) is left untouched — reclamp
@@ -8843,23 +8848,20 @@ public class StorageManager {
     }
 
     /**
-     * Load-time clamp ceiling (MB) for a configured storage type. Same as
-     * {@link #getEffectiveMaxLimitMb} EXCEPT that an UNMOUNTED external volume yields
-     * the absolute {@link #MAX_LIMIT_MB_FALLBACK} sentinel rather than internal's
-     * ceiling — so a persisted external limit isn't silently shrunk to internal size
-     * just because the card happens to be absent at boot (there is no upward
-     * re-clamp on remount). When the external IS mounted we use the real ceiling, so
-     * a genuine card SWAP to a smaller volume is still clamped correctly. The save
-     * setters ({@link #setRecordingsLimitMb} etc.) keep using the strict
-     * {@link #getEffectiveMaxLimitMb} so a user can't PERSIST an oversized value, and
-     * runtime enforcement during a fallback stays bounded by
-     * {@link #effectiveReapLimitBytes} regardless of this persisted number.
+     * Clamp ceiling (MB) used by loadConfig and the limit setters for a configured
+     * storage type. Same as {@link #getEffectiveMaxLimitMb} EXCEPT that an UNMOUNTED
+     * external volume yields {@link #UNMOUNTED_EXTERNAL_CEILING_MB}, which is above any
+     * real card, so a persisted external limit is kept as is while the card is absent
+     * (there is no upward re-clamp on remount). When the external IS mounted we use the
+     * real ceiling, so a genuine card SWAP to a smaller volume is still clamped.
+     * Runtime enforcement stays bounded by {@link #effectiveReapLimitBytes} during a
+     * fallback and by {@link #activeExternalReapLimitBytes} on the mounted card.
      */
     private long loadTimeCeilingMb(StorageType type) {
         if (type == StorageType.INTERNAL) return getEffectiveMaxLimitMb(StorageType.INTERNAL);
         boolean mounted = (type == StorageType.SD_CARD) ? sdCardAvailable
                         : (type == StorageType.USB) ? usbAvailable : false;
-        return mounted ? getEffectiveMaxLimitMb(type) : MAX_LIMIT_MB_FALLBACK;
+        return mounted ? getEffectiveMaxLimitMb(type) : UNMOUNTED_EXTERNAL_CEILING_MB;
     }
 
     /**
@@ -8884,7 +8886,7 @@ public class StorageManager {
         if (type == StorageType.INTERNAL) return getEffectiveMaxLimitMb(StorageType.INTERNAL);
         boolean mounted = (type == StorageType.SD_CARD) ? sdCardAvailable
                         : (type == StorageType.USB) ? usbAvailable : false;
-        if (!mounted) return MAX_LIMIT_MB_FALLBACK; // unmounted: preserve persisted limit (no shrink)
+        if (!mounted) return currentLimitMb; // unmounted: capacity unknown, keep the persisted limit
         long liveTotal = liveVolumeTotalBytes(type);
         if (liveTotal <= 0) return currentLimitMb; // mounted but transient StatFs 0: don't shrink
         // Reuse the read that just passed the guard — do NOT call getEffectiveMaxLimitMb(type),
@@ -8902,8 +8904,8 @@ public class StorageManager {
      * <p>SHRINK-OR-HOLD ONLY: {@code min(reclampCeilingMb, current)}, floored at MIN. This
      * preserves a deliberately-small user limit (it's at/below the card ceiling, so {@code
      * min} keeps it) and still down-clamps an OVERSIZED persisted limit to the card's real
-     * ceiling when a smaller card is mounted, while never widening against the unmounted
-     * sentinel or a transient StatFs 0. The same {@code min(ceiling, current)} contract is
+     * ceiling when a smaller card is mounted, while holding the limit when the card is
+     * unmounted or reads a transient StatFs 0. The same {@code min(ceiling, current)} contract is
      * used by loadConfig, the limit setters, and the storage-type setters — reclamp must
      * not be the lone path that diverges.
      *
@@ -9158,9 +9160,9 @@ public class StorageManager {
         // Active EXTERNAL (SD/USB), no fallback: mirror ensureSpace's active-external
         // clamp so the periodic 90% gate / HARD escape / deferred-drain measure against
         // the SAME card-capacity-bounded limit the reaper enforces. Without this the
-        // gate would compare the real card pool against an oversized persisted limit
-        // (up to the 100 GB sentinel), never trip, and the reaper would never be
-        // invoked even though it would now reap correctly once called.
+        // gate would compare the real card pool against an oversized persisted limit,
+        // never trip, and the reaper would never be invoked even though it would now
+        // reap correctly once called.
         StorageType activeType = activeTypeForCategory(category);
         if (activeType != StorageType.INTERNAL) {
             return activeExternalReapLimitBytes(activeType, configuredMb);
@@ -11046,12 +11048,12 @@ public class StorageManager {
         } else if (activeType != StorageType.INTERNAL) {
             // Active EXTERNAL volume (SD/USB), active == configured (no fallback).
             // A limit persisted while the card was absent — or carried over from a
-            // larger card before a swap — can be up to the 100 GB MAX_LIMIT_MB_FALLBACK
-            // sentinel (loadConfig + the set*LimitMb setters both clamp through
-            // loadTimeCeilingMb, which returns that sentinel for an unmounted external).
+            // larger card before a swap — can exceed the card (loadConfig + the
+            // set*LimitMb setters both clamp through loadTimeCeilingMb, which does
+            // not cap a limit for an unmounted external).
             // reclampLimitsToMountedCeilings() only re-clamps on SOME remount paths,
             // so an oversized value can survive on a now-mounted small card. Without a
-            // clamp here the reaper target stays at that sentinel on e.g. a 32 GB card,
+            // clamp here the reaper target stays at that value on e.g. a 32 GB card,
             // currentSize never exceeds it, the reaper deletes nothing, and the card
             // fills to physical-full — the configured limit silently un-enforced.
             // Bound the enforced target to the active card's real capacity using the
