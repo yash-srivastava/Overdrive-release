@@ -6886,9 +6886,13 @@ public class AccSentryDaemon {
      * finds no connection the gap doubles each time, up to 30 minutes, and a connected read
      * puts it back. With no saved network there is nothing to join, so nothing is scanned.
      * It never touches a saved network or the radio, and stands down while a user rule or
-     * the hotspot holds Wi-Fi off.
+     * the hotspot holds Wi-Fi off. Android 11 and up only: below it the shell user is refused
+     * {@code cmd wifi}, so every read would be unknown and the checks would never back off.
      */
     private static void nudgeParkedWifiRejoin(long transitionGeneration, long parkedSinceMs) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            return;
+        }
         if (com.overdrive.app.config.UnifiedConfigManager.isWifiKeepAliveSuppressed()) {
             return;
         }

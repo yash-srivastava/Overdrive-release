@@ -37,6 +37,11 @@ public class ParkedWifiRejoinWiringTest {
                 daemon.indexOf("private static void recordParkedWifiRejoin("));
         String rules = read(RULES);
 
+        // below Android 11 the shell is refused cmd wifi, so nothing runs before this check
+        int sdkGuard = method.indexOf("if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {");
+        assertTrue(sdkGuard > 0);
+        assertTrue(sdkGuard < method.indexOf("UnifiedConfigManager.isWifiKeepAliveSuppressed()"));
+        assertTrue(sdkGuard < method.indexOf("execShellResult("));
         assertTrue(method.contains("UnifiedConfigManager.isWifiKeepAliveSuppressed()"));
         assertTrue(method.contains("ParkedWifiRejoin.CMD_STATUS"));
         assertTrue(method.contains("ParkedWifiRejoin.CMD_SCAN"));
@@ -66,6 +71,8 @@ public class ParkedWifiRejoinWiringTest {
         assertTrue(handler.contains(".put(\"readOnly\", true)"));
         assertFalse(handler.contains("ParkedWifiRejoin.CMD_SCAN)"));
         assertTrue(router.contains("path.equals(\"/api/network/wifi/diagnostics\")"));
+        // main's saved network routes still reach the same handler
+        assertTrue(router.contains("WifiClientApiHandler.isManualPath(path)"));
     }
 
     private static String read(String relativePath) throws IOException {
