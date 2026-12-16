@@ -180,6 +180,96 @@ public class PaneMapTest {
         assertEquals(1_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, true));
     }
 
+    // ── panewake: a pane is never revealed on its display's backdrop alone ───────────────────────────────────────
+
+    private static final int LAUNCH = PaneLayers.PROBE_LAUNCH;
+    private static final int RESIZE = PaneLayers.PROBE_RESIZE;
+    private static final int WAKE = PaneLayers.PROBE_WAKE;
+
+    private static int look(int kind, long ageMs, int frames, long lastFrameAgo, long contentAge, boolean bare) {
+        long start = 10_000L;
+        long now = start + ageMs;
+        return PaneLayers.verdict(kind, now, start, start + PaneLayers.Probe.deadlineMs(kind), frames,
+                frames == 0 ? 0L : now - lastFrameAgo, contentAge < 0 ? 0L : now - contentAge, bare);
+    }
+
+    @Test
+    public void aWokenPaneThatDrewNothingKeepsItsCoverPastTheDeadline() {
+        // The car, 2026-12-16 17:18: "settled wake in 1546 ms after 1 frame(s) (no content yet)": the one frame
+        // composed as the display woke, the backdrop alone. It is waited for now, not revealed as a black pane.
+        assertEquals(PaneLayers.LOOK_AGAIN, look(WAKE, 1_000, 1, 990, -1, true));
+        assertEquals(PaneLayers.AWAIT_DRAWING, look(WAKE, 1_500, 1, 1_490, -1, true));
+        assertEquals(PaneLayers.AWAIT_DRAWING, look(WAKE, 9_000, 1, 8_990, -1, true));
+        // nothing composed at all yet waits too
+        assertEquals(PaneLayers.AWAIT_DRAWING, look(WAKE, 1_600, 0, 0, -1, true));
+        // the longest wait ends it as things stand
+        assertEquals(PaneLayers.SETTLE, look(WAKE, PaneLayers.AWAIT_MS, 1, 19_990, -1, true));
+    }
+
+    @Test
+    public void aWokenPaneSettlesOnceItsAppDraws() {
+        // its content back and quiet: settled, within the deadline or past it
+        assertEquals(PaneLayers.SETTLE, look(WAKE, 400, 6, 60, 300, false));
+        assertEquals(PaneLayers.LOOK_AGAIN, look(WAKE, 400, 6, 20, 300, false));
+        assertEquals(PaneLayers.SETTLE, look(WAKE, 6_000, 3, 100, 120, false));
+        // a dark app (the map at night, a black video) shows no content by the samples, yet isn't the backdrop: it
+        // settles at the deadline as before
+        assertEquals(PaneLayers.SETTLE, look(WAKE, 1_500, 9, 300, -1, false));
+        // the first frame of the app after a wait: the look it brings settles
+        assertEquals(PaneLayers.SETTLE, look(WAKE, 7_016, 2, 16, -1, false));
+    }
+
+    @Test
+    public void aLaunchAndroidHeldBackIsCoveredUntilItsAppDraws() {
+        // A start held back after HOME (or behind BYD's camera view) still had nothing at the 6 s deadline (the car,
+        // 17:17:53, "settled launch in 6014 ms after 1 frame(s) (no content yet)"): covered, not revealed black.
+        assertEquals(PaneLayers.LOOK_AGAIN, look(LAUNCH, 5_000, 1, 4_990, -1, true));
+        assertEquals(PaneLayers.AWAIT_DRAWING, look(LAUNCH, 6_000, 1, 5_990, -1, true));
+        // its starting window comes: settled
+        assertEquals(PaneLayers.SETTLE, look(LAUNCH, 8_000, 2, 16, -1, false));
+        assertEquals(PaneLayers.SETTLE, look(LAUNCH, 700, 3, 16, 200, false));
+        // the old app's frame under a replacing launch is no backdrop: as before
+        assertEquals(PaneLayers.SETTLE, look(LAUNCH, 6_000, 1, 5_990, -1, false));
+        assertEquals(PaneLayers.SETTLE, look(LAUNCH, PaneLayers.AWAIT_MS + 1, 1, 6_000, -1, true));
+    }
+
+    @Test
+    public void aResizeSettlesAsItStandsWhateverItShows() {
+        assertEquals(PaneLayers.LOOK_AGAIN, look(RESIZE, 100, 1, 30, -1, true));
+        assertEquals(PaneLayers.SETTLE, look(RESIZE, 100, 1, 70, -1, true));
+        assertEquals(PaneLayers.SETTLE, look(RESIZE, 700, 0, 0, -1, true));
+    }
+
+    /** A 64x48 RGBA frame of {@code argb}, with {@code spots} {x, y, argb} pixels over it. */
+    private static java.nio.ByteBuffer frame(int argb, int[]... spots) {
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(64 * 48 * 4);
+        for (int i = 0; i < 64 * 48; i++) put(b, i * 4, argb);
+        for (int[] s : spots) put(b, (s[1] * 64 + s[0]) * 4, s[2]);
+        return b;
+    }
+
+    private static void put(java.nio.ByteBuffer b, int o, int argb) {
+        b.put(o, (byte) (argb >> 16)).put(o + 1, (byte) (argb >> 8)).put(o + 2, (byte) argb).put(o + 3, (byte) 255);
+    }
+
+    @Test
+    public void onlyAFrameOfTheBackdropItselfIsBare() {
+        int clearNight = 0xFF14181B;
+        // the backdrop alone, give or take the composition's rounding
+        assertTrue(PaneLayers.backdropOnly(frame(clearNight), 64, 48, 64 * 4, 4, clearNight));
+        assertTrue(PaneLayers.backdropOnly(frame(0xFF15191C), 64, 48, 64 * 4, 4, clearNight));
+        // OverDrive Map at night: its land is a shade off the pane's colour (the car's colours, 2026-12-16)
+        assertFalse(PaneLayers.backdropOnly(frame(0xFF0E1519), 64, 48, 64 * 4, 4, clearNight));
+        // a black frame (a secure window, a video), and one sample of the app on the backdrop
+        assertFalse(PaneLayers.backdropOnly(frame(0xFF000000), 64, 48, 64 * 4, 4, clearNight));
+        assertFalse(PaneLayers.backdropOnly(frame(clearNight, new int[] {36, 27, 0xFF55E9C0}), 64, 48, 64 * 4, 4,
+                clearNight));
+        // a day pane's backdrop with the day map's land on it
+        assertFalse(PaneLayers.backdropOnly(frame(0xFFF5F5F0), 64, 48, 64 * 4, 4, 0xFFE9ECEE));
+        // nothing readable is never bare
+        assertFalse(PaneLayers.backdropOnly(java.nio.ByteBuffer.allocate(0), 64, 48, 64 * 4, 4, clearNight));
+    }
+
     @Test
     public void theMapHearsEachChangeAndAgainWhenItStartsAnew() {
         assertTrue(PaneMap.mustTell(null, -1, false, 85));

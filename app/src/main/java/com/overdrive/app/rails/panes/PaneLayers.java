@@ -131,13 +131,85 @@ final class PaneLayers {
     /** Listens to a probe's verdict on the host thread. */
     interface ProbeListener {
         void onSettled(Probe probe, boolean content);
+
+        /** panewake: past its deadline with the backdrop alone to show: it waits for the app ({@link #AWAIT_MS}). */
+        void onAwaiting(Probe probe);
     }
+
+    /** A probe's look: look again in a frame, settle now, or wait for the app's first drawing (frames bring it). */
+    static final int LOOK_AGAIN = 0;
+    static final int SETTLE = 1;
+    static final int AWAIT_DRAWING = 2;
+
+    /**
+     * panewake: how long after it starts a launch or wake probe waits at most, past its deadline, for a frame that
+     * shows anything of its app: a pane is not revealed on a frame of nothing but its display's backdrop.
+     */
+    static final long AWAIT_MS = 20_000L;
+
+    /**
+     * One look of a probe of {@code kind} at {@code now} (uptime ms): {@link #SETTLE}, {@link #LOOK_AGAIN} or
+     * {@link #AWAIT_DRAWING}. {@code frames} came so far, the last at {@code lastFrameAt}, the first with content at
+     * {@code contentAt} (0: none); {@code bare}: the last one (or none yet) is the display's backdrop alone. Pure.
+     */
+    static int verdict(int kind, long now, long startedAt, long deadline, int frames, long lastFrameAt, long contentAt,
+                       boolean bare) {
+        boolean settled;
+        switch (kind) {
+            case PROBE_LAUNCH:
+                // The first app frame (its starting window counts) plus a moment for the next.
+                settled = contentAt > 0L && (frames >= 3 || now - contentAt >= 120L);
+                break;
+            case PROBE_RESIZE:
+                // At least one frame at the new size, then 64 ms without a new one: the relayout is drawn.
+                settled = frames >= 1 && now - lastFrameAt >= 64L && now - startedAt >= 48L;
+                break;
+            default:
+                settled = contentAt > 0L && now - lastFrameAt >= 48L;
+                break;
+        }
+        if (settled) return SETTLE;
+        if (now < deadline) return LOOK_AGAIN;
+        // panewake: past the deadline it settles as things stand, unless they stand at the display's backdrop alone
+        // (its app drew nothing yet, or nothing since the display woke): then the launcher's cover stays until the app
+        // draws. Revealed, that frame was the black pane (2026-12-16: a woken OverDrive Map drew nothing for seconds
+        // on the car, "settled wake in 1546 ms after 1 frame(s) (no content yet)").
+        return kind != PROBE_RESIZE && bare && now - startedAt < AWAIT_MS ? AWAIT_DRAWING : SETTLE;
+    }
+
+    /**
+     * panewake: whether a frame's 64 samples ({@code b}: RGBA rows of {@code rowStride} bytes, {@code pixelStride} a
+     * pixel) are all the backdrop {@code backdropArgb} itself: the display composed nothing of its app. A dark app
+     * (OverDrive Map at night, a black video) doesn't match it: its colours differ from the pane's. Pure.
+     */
+    static boolean backdropOnly(ByteBuffer b, int width, int height, int rowStride, int pixelStride, int backdropArgb) {
+        int br = (backdropArgb >> 16) & 255, bg = (backdropArgb >> 8) & 255, bb = backdropArgb & 255;
+        int read = 0;
+        for (int gy = 0; gy < 8; gy++) {
+            int y = (int) ((gy + 0.5f) * height / 8f);
+            for (int gx = 0; gx < 8; gx++) {
+                int x = (int) ((gx + 0.5f) * width / 8f);
+                int o = y * rowStride + x * pixelStride;
+                if (o + 2 >= b.limit()) continue;
+                read++;
+                boolean backdrop = Math.abs((b.get(o) & 255) - br) <= BACKDROP_SLACK
+                        && Math.abs((b.get(o + 1) & 255) - bg) <= BACKDROP_SLACK
+                        && Math.abs((b.get(o + 2) & 255) - bb) <= BACKDROP_SLACK;
+                if (!backdrop) return false;
+            }
+        }
+        return read > 0;
+    }
+
+    /** panewake: how far (per channel) a sample may be from the backdrop and still be it (composition rounding). */
+    private static final int BACKDROP_SLACK = 2;
 
     /**
      * Watches the frames of a pane display for a while and calls back once: after a launch when the app drew
      * something other than the backdrop; after a resize when the frames went quiet (the app relayouted); after a wake
-     * when content is back and quiet. Each kind has a deadline, after which it settles anyway. Pixels are sampled on a
-     * coarse 8×8 grid; nothing is copied.
+     * when content is back and quiet. Each kind has a deadline, after which it settles anyway, unless the display still
+     * shows nothing but its backdrop: then it waits for the app's first frame ({@link #verdict}), the frames bringing
+     * each look, no polling, up to {@link #AWAIT_MS}. Pixels are sampled on a coarse 8×8 grid; nothing is copied.
      */
     static final class Probe implements ImageReader.OnImageAvailableListener {
         final int kind;
@@ -153,6 +225,12 @@ final class PaneLayers {
         private long contentAt;
         int frames;
         private boolean done;
+        /** panewake: the last frame (or none yet) is the display's backdrop alone. */
+        boolean bare = true;
+        /** panewake: past its deadline, waiting for a frame of its app: that frame brings the next look. */
+        private boolean awaiting;
+        /** panewake: it waited so (for the log). */
+        boolean waited;
 
         Probe(int kind, int width, int height, int backdropArgb, Handler handler, ProbeListener listener) {
             this.kind = kind;
@@ -161,13 +239,18 @@ final class PaneLayers {
             this.handler = handler;
             this.listener = listener;
             this.backdropArgb = backdropArgb;
-            this.deadline = startedAt + (kind == PROBE_LAUNCH ? 6_000L : kind == PROBE_RESIZE ? 700L : 1_500L);
+            this.deadline = startedAt + deadlineMs(kind);
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
             reader.setOnImageAvailableListener(this, handler);
             handler.postDelayed(checker, 16L);
         }
 
         private final Runnable checker = this::check;
+
+        /** How long a probe of {@code kind} looks before it settles as things stand (see {@link #verdict}). */
+        static long deadlineMs(int kind) {
+            return kind == PROBE_LAUNCH ? 6_000L : kind == PROBE_RESIZE ? 700L : 1_500L;
+        }
 
         Surface surface() {
             return reader.getSurface();
@@ -190,33 +273,37 @@ final class PaneLayers {
                 frames++;
                 lastFrameAt = SystemClock.uptimeMillis();
                 if (contentAt == 0L && hasContent(img)) contentAt = lastFrameAt;
+                if (kind != PROBE_RESIZE) bare = isBare(img); // panewake
             } finally {
                 img.close();
+            }
+            if (awaiting && !done && !bare) {
+                // panewake: the app drew at last: the next look settles
+                awaiting = false;
+                handler.removeCallbacks(checker);
+                handler.postDelayed(checker, 16L);
             }
         }
 
         private void check() {
             if (done) return;
             long now = SystemClock.uptimeMillis();
-            boolean settled;
-            switch (kind) {
-                case PROBE_LAUNCH:
-                    // The first app frame (its starting window counts) plus a moment for the next.
-                    settled = contentAt > 0L && (frames >= 3 || now - contentAt >= 120L);
-                    break;
-                case PROBE_RESIZE:
-                    // At least one frame at the new size, then 64 ms without a new one: the relayout is drawn.
-                    settled = frames >= 1 && now - lastFrameAt >= 64L && now - startedAt >= 48L;
-                    break;
+            switch (verdict(kind, now, startedAt, deadline, frames, lastFrameAt, contentAt, bare)) {
+                case SETTLE:
+                    finish(contentAt > 0L || (kind == PROBE_RESIZE && frames >= 1));
+                    return;
+                case AWAIT_DRAWING:
+                    // panewake: no polling meanwhile: the app's next frame looks again, or this at the end of the wait
+                    if (!awaiting) {
+                        awaiting = true;
+                        waited = true;
+                        listener.onAwaiting(this);
+                    }
+                    handler.postDelayed(checker, Math.max(16L, startedAt + AWAIT_MS - now));
+                    return;
                 default:
-                    settled = contentAt > 0L && now - lastFrameAt >= 48L;
-                    break;
+                    handler.postDelayed(checker, 16L);
             }
-            if (settled || now >= deadline) {
-                finish(settled || contentAt > 0L);
-                return;
-            }
-            handler.postDelayed(checker, 16L);
         }
 
         private void finish(boolean content) {
@@ -274,6 +361,18 @@ final class PaneLayers {
                 return true;
             }
             return false;
+        }
+
+        /** panewake: whether the frame is the display's backdrop alone ({@link #backdropOnly}). */
+        private boolean isBare(Image img) {
+            try {
+                Image.Plane plane = img.getPlanes()[0];
+                return backdropOnly(plane.getBuffer(), img.getWidth(), img.getHeight(), plane.getRowStride(),
+                        plane.getPixelStride(), backdropArgb);
+            } catch (Throwable unreadable) {
+                // Not bare: never hold a pane covered on an unreadable buffer.
+                return false;
+            }
         }
     }
 }
