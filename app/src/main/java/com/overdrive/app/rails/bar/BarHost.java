@@ -288,6 +288,8 @@ public final class BarHost {
      */
     private boolean slidingOut;
     private boolean expanded;
+    /** portrait: what the open sheet was last shown over, so it follows the screen turning ({@link #layoutSheet}). */
+    private final BarSheetFrame sheetFrame = new BarSheetFrame();
     private int sysUiVisibility;
     /** The foreground app when the last system UI visibility arrived: whose fullscreen flag {@code apps} holds. */
     @Nullable private String fullscreenFor;
@@ -1297,6 +1299,9 @@ public final class BarHost {
                 log.warn("Bar relayout failed: " + BarSystem.describe(t));
             }
         });
+        // portrait: an open sheet goes with it (a turn, or a BYD bar write that moved the origin), after the band, so
+        // the launcher has the band's keys where they are now when its panel lays out
+        layoutSheet(origin);
     }
 
     /**
@@ -2115,6 +2120,7 @@ public final class BarHost {
             Rect full = new Rect(0, 0, dispW, dispH);
             int sysUi = apps.fullscreen ? View.SYSTEM_UI_FLAG_FULLSCREEN : 0;
             Point origin = originNow(); // lv2-portrait2
+            sheetFrame.opened(dispW, dispH, origin.x, origin.y); // portrait: what a turn is measured against
             ui.post(() -> {
                 try {
                     windows.setSystemUi(BarContract.SURFACE_SHEET, sysUi);
@@ -2128,11 +2134,33 @@ public final class BarHost {
                 }
             });
         } else {
+            sheetFrame.closed();
             ui.post(() -> windows.hide(BarContract.SURFACE_SHEET));
         }
         updateAutoHide();
         if (!open) updatePark();
         publishAndSend();
+    }
+
+    /**
+     * portrait: the open sheet follows the screen ({@link BarSheetFrame}): shown again over the whole display as it
+     * stands, from {@code origin} (where the bar's windows are placed from now), so its surface turns with the screen
+     * and the launcher hears the new size at once, as it does the band's. Nothing to do while closed or unchanged.
+     */
+    private void layoutSheet(@NonNull Point origin) {
+        if (!expanded || !sheetFrame.follow(dispW, dispH, origin.x, origin.y)) return;
+        Rect full = new Rect(0, 0, dispW, dispH);
+        log.info("Bar: the open sheet follows the screen (" + dispW + "x" + dispH + ")");
+        ui.post(() -> {
+            try {
+                // (closed meanwhile: it stays hidden)
+                if (windows.isShown(BarContract.SURFACE_SHEET)) {
+                    windows.show(BarContract.SURFACE_SHEET, full, origin.x, origin.y);
+                }
+            } catch (Throwable t) {
+                log.warn("Bar sheet relayout failed: " + BarSystem.describe(t));
+            }
+        });
     }
 
     // ── Renewing a surface ───────────────────────────────────────────────────────────────────────────────────────
@@ -2515,6 +2543,9 @@ public final class BarHost {
                     // first frame, on the screen's bottom as it stands then
                     layoutBar();
                 }
+                // portrait: an open sheet turns with the screen whatever hosts it (the top band alone, without the
+                // bottom bar, opens it too); done already where layoutBar ran
+                if ((w != dispW || h != dispH || turned) && expanded) layoutSheet(originNow());
                 // lv2-portrait2: BYD's bar may be another height upright, and a parked one sits on the band less it
                 if (turned && platform == BarContract.PLATFORM_OK) {
                     state.removeCallbacks(redetectByd);
