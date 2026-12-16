@@ -748,6 +748,12 @@ html.video-modal-open #bydThemePicker {
 .video-player.dashcam.zoom-rear  video { transform-origin: 50% 100%;  transform: scale(3, 3.33333); }
 .video-player.dashcam.zoom-right video { transform-origin: 100% 100%; transform: scale(3, 3.33333); }
 
+/* A saved one-camera video (sidecar layout "camera") has no quadrants: never zoomed. */
+.video-player.one-camera.zoom-front video,
+.video-player.one-camera.zoom-right video,
+.video-player.one-camera.zoom-rear  video,
+.video-player.one-camera.zoom-left  video { transform: none; }
+
 /* Playback-time lens dewarp canvas. events.js adds .lens-dewarp on the
    wrap when a raw CPU-engine clip is open; the canvas then covers the
    <video>, which stays visible underneath so taps reach it and an

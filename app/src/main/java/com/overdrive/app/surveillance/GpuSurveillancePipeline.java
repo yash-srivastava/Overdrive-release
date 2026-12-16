@@ -1521,6 +1521,9 @@ public class GpuSurveillancePipeline {
         if (rec == null) return;
         int layoutMode = camera != null ? camera.getCameraLayoutMode() : 0;
         boolean dilink5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isEnabled();
+        // DiLink 5's passthrough frame is the native 2x2 (DiLink5MosaicLayout): clips get the grid tag.
+        // Set before the layout so a fresh recorder stays grid throughout (no pre-roll restart).
+        rec.setPassthroughGrid(dilink5 && layoutMode == 1);
         rec.setCameraLayout(layoutMode);
         if (layoutMode == 3 && !dilink5) {
             rec.setProducerLayout(

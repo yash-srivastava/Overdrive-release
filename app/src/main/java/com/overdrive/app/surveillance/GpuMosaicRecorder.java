@@ -1742,8 +1742,9 @@ public class GpuMosaicRecorder {
     public void setRecordingLayout(int layout) {
         int v = (layout == 1) ? 1 : 0;
         if (v == this.recordLayout) return;
+        boolean wasGrid = recordsGrid();
         this.recordLayout = v;
-        noteGridState();
+        noteGridState(wasGrid);
         this.recordLayoutUniformDirty.set(true);
     }
 
@@ -1751,13 +1752,27 @@ public class GpuMosaicRecorder {
     // 0: grid since construction. A new recorder always gets a new encoder (empty pre-record
     // ring), so no earlier frame of another layout can land in its clips.
     private volatile long gridChangedAtMs = 0L;
+    // DiLink 5: the full-frame passthrough is the native 2x2 in the same order as the 4-camera grid.
+    private volatile boolean passthroughGrid;
 
-    private void noteGridState() {
-        gridChangedAtMs = System.currentTimeMillis();
+    /** DiLink 5 only: the full-frame (APA) passthrough carries the native Front/Right/Rear/Left 2x2. */
+    public void setPassthroughGrid(boolean grid) {
+        if (grid == passthroughGrid) return;
+        boolean wasGrid = recordsGrid();
+        passthroughGrid = grid;
+        noteGridState(wasGrid);
+    }
+
+    // Only a real switch between grid and other frames restarts the pre-roll window, so a
+    // drive/Sentry layout switch under the DiLink 5 passthrough keeps clips tagged.
+    private void noteGridState(boolean wasGrid) {
+        if (wasGrid != recordsGrid()) gridChangedAtMs = System.currentTimeMillis();
     }
 
     /** True while frames are the 4-camera 2x2 grid: TL front, TR right, BL rear, BR left. */
     boolean recordsGrid() {
+        // The passthrough branch runs before the dashcam composition: its frames stay the 2x2.
+        if (cameraLayout == 1) return passthroughGrid && !cpuEngine;
         return cameraLayout == 0 && recordLayout == 0;
     }
 
@@ -1800,9 +1815,10 @@ public class GpuMosaicRecorder {
      */
     public void setCameraLayout(int layout) {
         if (layout == this.cameraLayout) return;
+        boolean wasGrid = recordsGrid();
         this.apaMode = (layout == 1);
         this.cameraLayout = layout;
-        noteGridState();
+        noteGridState(wasGrid);
         // Defer the actual glUniform1f to the next drawFrame on the
         // encoder GL thread; we don't own that context here.
         this.apaModeUniformDirty.set(true);
