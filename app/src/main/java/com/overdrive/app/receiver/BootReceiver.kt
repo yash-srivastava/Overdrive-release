@@ -51,12 +51,6 @@ class BootReceiver : BroadcastReceiver() {
             else -> BootAction.LAUNCH_MAIN
         }
 
-        /**
-         * Whether a launch that found no MainActivity runs its work without it: only when MainActivity reads
-         * DISABLED, which only a hidden Service Mode visit's hide sets (ServiceVisitEntry). MainActivity also can't
-         * be opened before the user is unlocked (it is not direct-boot aware), and that stays as before: only logged.
-         * [entryState] is MainActivity's component enabled state, -1 when unreadable.
-         */
         /** The broadcasts the boot branch handles ([bootAction]). */
         private val BOOT_ACTIONS = setOf(Intent.ACTION_BOOT_COMPLETED, "android.intent.action.LOCKED_BOOT_COMPLETED",
             "android.intent.action.QUICKBOOT_POWERON", "com.htc.intent.action.QUICKBOOT_POWERON")
@@ -75,6 +69,12 @@ class BootReceiver : BroadcastReceiver() {
                 BootAction.SKIP -> false
             }
 
+        /**
+         * Whether a launch that found no MainActivity runs its work without it: only when MainActivity reads
+         * DISABLED, which only a hidden Service Mode visit's hide sets (ServiceVisitEntry). MainActivity also can't
+         * be opened before the user is unlocked (it is not direct-boot aware), and that stays as before: only logged.
+         * [entryState] is MainActivity's component enabled state, -1 when unreadable.
+         */
         @JvmStatic
         fun launchFailureFallsBack(entryState: Int): Boolean =
             entryState == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
