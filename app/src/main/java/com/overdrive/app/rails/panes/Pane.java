@@ -1453,10 +1453,10 @@ final class Pane implements PaneLayers.ProbeListener {
         mapTold = shown;
         mapToldTask = taskId;
         logger.info("Pane " + key + ": told OverDrive Map it " + (shown ? "shows"
-                : "is hidden (it stops drawing; parks after " + PaneMap.parkAfterMs(host.fidelity(), true) / 1000 + " s)"));
+                : "is hidden (it stops drawing; not parked, so its last frame is there when it shows)"));
     }
 
-    /** OverDrive Map runs here and knows its pane is hidden: it draws nothing, so pressure doesn't park it early. */
+    /** OverDrive Map runs here and knows its pane is hidden: it draws nothing, so it never parks ({@link PaneMap}). */
     boolean mapQuiet() {
         return !shown && Boolean.FALSE.equals(mapTold) && state.phase == PanesContract.PHASE_RUNNING
                 && PanesContract.APP_OVERDRIVE_MAP.equals(state.packageName);

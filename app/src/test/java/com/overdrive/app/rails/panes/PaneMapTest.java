@@ -166,18 +166,23 @@ public class PaneMapTest {
         assertEquals(1, body.split("surfaceChanged\\(", -1).length - 1);
     }
 
-    // ── mapcam: a hidden map draws nothing, so it parks after the full while ────────────────────────────────────
+    // ── mapcam: a hidden map draws nothing, so it never parks (panewake) ───────────────────────────────────────────
 
     @Test
-    public void aHiddenMapThatKnowsItIsHiddenParksAfterTheFullWhileEvenWhenRecording() {
+    public void aHiddenMapThatKnowsItIsHiddenNeverParks() {
         // Other apps: two minutes, five seconds under pressure (recording, a warm SoC), one when hot.
         assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_FULL, false));
         assertEquals(5_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_REDUCED, false));
         assertEquals(1_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, false));
-        // OverDrive Map told it is hidden keeps its last frame for the full while; hot, it parks as every pane does.
-        assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_FULL, true));
-        assertEquals(120_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_REDUCED, true));
-        assertEquals(1_000L, PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, true));
+        // OverDrive Map told it is hidden keeps its last frame whatever the pressure: parked, it took seconds to draw
+        // again on the car, and the pane showed black meanwhile.
+        for (int level = PanesContract.FIDELITY_FULL; level <= PanesContract.FIDELITY_MINIMAL; level++) {
+            assertEquals(PaneMap.NEVER, PaneMap.parkAfterMs(level, true));
+        }
+        // the host's look over hours of hiding never reaches it
+        long hiddenSince = 1_000L;
+        long now = hiddenSince + 24L * 3_600_000L;
+        assertFalse(now - hiddenSince >= PaneMap.parkAfterMs(PanesContract.FIDELITY_MINIMAL, true));
     }
 
     // ── panewake: a pane is never revealed on its display's backdrop alone ───────────────────────────────────────
