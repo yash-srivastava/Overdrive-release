@@ -678,6 +678,8 @@
     "service_home_handing": "Tela inicial: OverDrive Launcher, ainda não entregue, tentando de novo.",
     "service_home_kept": "Tela inicial: OverDrive Launcher. Este carro não tem outra tela inicial, então ele continua durante a visita.",
     "service_home_restoring": "Tela inicial: o OverDrive Launcher está voltando, tentando de novo.",
+    "service_cluster_stock": "Painel de instrumentos: o da BYD.",
+    "service_cluster_overdrive": "Painel de instrumentos: o do OverDrive, ainda fechando.",
     "service_home_deferred": "Tela inicial: o OverDrive Launcher está desligado. Ele volta quando for ligado de novo.",
     "service_home_launcher": "Tela inicial: OverDrive Launcher."
   },

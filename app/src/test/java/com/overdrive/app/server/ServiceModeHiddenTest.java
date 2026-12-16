@@ -567,6 +567,36 @@ public class ServiceModeHiddenTest {
                 new JSONArray().put(new JSONObject().put("package", APP).put("state", 0)), -1), guard);
     }
 
+    @Test
+    public void rescueBringsOverDrivesOwnEntryBack() throws Exception {
+        // OverDrive still installed but its daemon down: run by hand, the rescue asks the app to show its own entry
+        // again, in the visit's user. Uninstalled, the call just fails: it never fails the rescue.
+        String show = "content call --uri content://com.overdrive.app.rails --method serviceVisit --arg show"
+                + " >/dev/null 2>&1";
+        fake.addApp(APP, 0);
+        startHidden(new JSONArray().put(APP), null);
+        String guard = guardCommand();
+        assertTrue(guard, guard.contains(show));
+        assertFalse(guard, guard.contains(show + " || code=1"));
+        assertTrue(guard, guard.indexOf(show) < guard.indexOf("exit $code"));
+        ServiceModeManager.endServiceMode();
+
+        fake.reset();
+        fake.user = 10;
+        fake.addApp(APP, 0);
+        startHidden(new JSONArray().put(APP), null);
+        assertTrue(guardCommand().contains("content call --user 10 --uri content://com.overdrive.app.rails --method"
+                + " serviceVisit --arg show >/dev/null 2>&1"));
+        ServiceModeManager.endServiceMode();
+
+        // A visit without Hide OverDrive never touched the entry.
+        fake.reset();
+        fake.addApp(APP, 0);
+        assertTrue(ServiceModeManager.startServiceMode(
+                tomorrow(), new JSONArray().put(APP), new JSONArray().put("keymap")).optBoolean("success"));
+        assertFalse(guardCommand().contains("serviceVisit"));
+    }
+
     // ---- A visit without Hide OverDrive ----
 
     @Test
@@ -1478,5 +1508,6 @@ public class ServiceModeHiddenTest {
         @Override public void featurePauseChanged(String feature) { log("featurePauseChanged:" + feature); }
         @Override public void setAutomationsPaused(boolean paused) { automationsPaused = paused; }
         @Override public JSONObject launcherHome() { return launcherHome; }
+        @Override public Boolean clusterStock() { return null; }
     }
 }

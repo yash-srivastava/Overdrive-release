@@ -217,6 +217,31 @@ public class ServiceModeTelegramTest {
     }
 
     @Test
+    public void statusSaysWhetherTheClusterIsStock() throws Exception {
+        visits.status.put("enabled", true).put("active", true).put("hidden", true).put("entryHidden", true)
+                .put("endsAtEpochMs", System.currentTimeMillis() + 86_400_000L);
+        visits.status.put("cluster", "stock");
+        String stock = run("/service", "status");
+        assertTrue(stock, stock.contains(TelegramMessages.get("service_cluster_stock")));
+        assertMarkdownSafe(stock);
+        visits.status.put("cluster", "overdrive");
+        String overdrive = run("/service", "status");
+        assertTrue(overdrive, overdrive.contains(TelegramMessages.get("service_cluster_overdrive")));
+        assertMarkdownSafe(overdrive);
+        // Not known: no line rather than a guess.
+        visits.status.put("cluster", JSONObject.NULL);
+        String unknown = run("/service", "status");
+        assertFalse(unknown, unknown.contains(TelegramMessages.get("service_cluster_stock")));
+        assertFalse(unknown, unknown.contains(TelegramMessages.get("service_cluster_overdrive")));
+        // While the visit ends the cluster is OverDrive's to take back: no line.
+        visits.status.put("active", false).put("restoring", true).put("cluster", "overdrive");
+        assertFalse(run("/service", "status").contains(TelegramMessages.get("service_cluster_overdrive")));
+        // A visit without Hide OverDrive has none either.
+        visits.status.put("active", true).put("restoring", false).put("hidden", false).put("cluster", "stock");
+        assertFalse(run("/service", "status").contains(TelegramMessages.get("service_cluster_stock")));
+    }
+
+    @Test
     public void unknownSubcommandShowsTheHelp() throws Exception {
         String help = run("/service", "bogus");
         assertEquals(TelegramMessages.get("service_help"), help);

@@ -19,10 +19,60 @@ public class ServiceModePageAssetTest {
     @Test
     public void scriptVersionIsBumped() throws Exception {
         String html = read(HTML);
-        assertTrue(html.contains("../shared/service-mode.js?v=8\""));
-        assertFalse(html.contains("service-mode.js?v=5"));
-        assertFalse(html.contains("service-mode.js?v=6"));
-        assertFalse(html.contains("service-mode.js?v=7"));
+        assertTrue(html.contains("../shared/service-mode.js?v=9\""));
+        for (int old = 5; old <= 8; old++) assertFalse(html.contains("service-mode.js?v=" + old + "\""));
+    }
+
+    @Test
+    public void stillVisibleListNamesTheNotificationShade() throws Exception {
+        String html = read(HTML);
+        String list = html.substring(html.indexOf("id=\"smStillVisible\""), html.indexOf("</ul>", html.indexOf("id=\"smStillVisible\"")));
+        assertTrue(list, list.contains("data-i18n=\"service_mode.hide_still_notifications\""));
+        JSONObject serviceMode = new JSONObject(read("app/src/main/assets/web/i18n/en.json")).getJSONObject("service_mode");
+        String line = serviceMode.getString("hide_still_notifications");
+        assertTrue(line, line.contains("notifications") && line.contains("pull-down shade"));
+    }
+
+    @Test
+    public void comboAsksForAnOwnerPinWhenThereIsNone() throws Exception {
+        String html = read(HTML);
+        int combo = html.indexOf("id=\"smExitCombo\"");
+        int note = html.indexOf("id=\"smComboPinNote\"");
+        assertTrue("next to the combo", combo > 0 && note > combo && note < html.indexOf("id=\"smComboEdit\""));
+        assertTrue(html.contains("data-i18n=\"service_mode.hide_combo_no_pin\""));
+        assertEquals("Set an owner PIN so the combo can't end the visit by accident.", new JSONObject(
+                read("app/src/main/assets/web/i18n/en.json")).getJSONObject("service_mode").getString("hide_combo_no_pin"));
+        String js = read(JS);
+        // From the preset's answer: shown only when the car says no PIN is set.
+        assertTrue(js.contains("this.ownerPin = typeof data.ownerPin === 'boolean' ? data.ownerPin : null;"));
+        assertTrue(js.contains("this.byId('smComboPinNote').hidden = this.ownerPin !== false;"));
+    }
+
+    @Test
+    public void statusShowsTheClusterDuringAHiddenVisit() throws Exception {
+        String js = read(JS);
+        String label = js.substring(js.indexOf("clusterLabel(cluster) {"), js.indexOf("renderHiddenRows(details, status) {"));
+        assertTrue(label.contains("cluster === 'stock'"));
+        assertTrue(label.contains("cluster === 'overdrive'"));
+        for (String key : new String[] {"hide_cluster_stock", "hide_cluster_overdrive", "hide_home_unknown"}) {
+            assertTrue(key, label.contains("this.t('" + key + "'"));
+        }
+        String rows = js.substring(js.indexOf("renderHiddenRows(details, status) {"), js.indexOf("renderStatus(status) {"));
+        int back = rows.indexOf("if (back) return;");
+        int cluster = rows.indexOf("this.t('hide_status_cluster', 'Cluster'), this.clusterLabel(status.cluster)");
+        assertTrue("only while the visit holds: as it ends the cluster is OverDrive's again", back > 0 && cluster > back);
+    }
+
+    @Test
+    public void adbHintCoversHiddenVisitsWithoutTheDownloadsCopy() throws Exception {
+        String js = read(JS);
+        String render = js.substring(js.indexOf("renderStatus(status) {"), js.indexOf("async loadStatus() {"));
+        assertTrue(render.contains("hint.hidden = !(status.enabled && (packages.length || hidden));"));
+        assertTrue(render.contains("this.t('manual_recovery_hidden',"));
+        JSONObject serviceMode = new JSONObject(read("app/src/main/assets/web/i18n/en.json")).getJSONObject("service_mode");
+        String hiddenHint = serviceMode.getString("manual_recovery_hidden");
+        assertTrue(hiddenHint, hiddenHint.contains("{command}"));
+        assertFalse("a hidden visit writes no Downloads copy", hiddenHint.contains("Downloads"));
     }
 
     @Test

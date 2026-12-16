@@ -360,12 +360,39 @@ public final class ServiceModeManager {
         result.put("entryHidden", hidden && state.optBoolean("entryHidden", false));
         result.put("snapshot", hidden ? publicSnapshot(state.optJSONObject("snapshot")) : new JSONObject());
         result.put("alertsKept", hidden && keep.getBoolean(ServiceVisit.KEEP_ALERTS));
-        // Who has HOME, and OverDrive Launcher's part in it: only during a hidden visit, which hands HOME over.
-        if (hidden) result.put("home", launcherHomeQuietly());
+        // Who has HOME, and OverDrive Launcher's part in it: only during a hidden visit, which hands HOME over. And
+        // whether the cluster shows the car's own: "stock", or "overdrive" while a takeover is still closing.
+        if (hidden) {
+            result.put("home", launcherHomeQuietly());
+            result.put("cluster", clusterQuietly());
+        }
         result.put("serverLocalDate", formatServerLocalDate());
         result.put("timeZoneId", TimeZone.getDefault().getID());
         result.put("rescueScriptPath", privateRescueScript());
         return result;
+    }
+
+    /** "stock", "overdrive", or JSON null when the cluster's state can't be told. */
+    private static Object clusterQuietly() {
+        try {
+            Boolean stock = platform.clusterStock();
+            return stock == null ? JSONObject.NULL : (stock ? "stock" : "overdrive");
+        } catch (Throwable unknown) {
+            return JSONObject.NULL;
+        }
+    }
+
+    /**
+     * Whether an owner PIN is set (the app lock's, or one set without it): the page asks the owner to set one, so
+     * the on-car exit combo can't end a visit by accident. Only this answer leaves the car.
+     */
+    public static boolean ownerPinSet() {
+        try {
+            return com.overdrive.app.auth.PinManager.hasPinIn(
+                    platform.readSection(com.overdrive.app.auth.PinManager.CONFIG_SECTION));
+        } catch (Throwable unreadable) {
+            return false;
+        }
     }
 
     /** The launcher bundle's word on HOME for the status, or JSON null when it can't be had. */
@@ -1398,11 +1425,18 @@ public final class ServiceModeManager {
         }
         // And OverDrive Launcher's icon, which the visit hides. Always: harmless when the launcher is absent or its
         // icon is on, so it never fails the rescue. Never its HOME entry: HOME falls back to the head unit's own home.
+        // Then OverDrive's own entry, which only the app may change: run by hand while OverDrive is installed but its
+        // daemon is down, the app shows it again (an uninstalled app doesn't answer, which fails nothing either).
         if (hidden) {
             String user = userFlag(targetUser(state));
-            recovery.append("content call").append(user.isEmpty() ? "" : " " + user)
+            String call = "content call" + (user.isEmpty() ? "" : " " + user);
+            recovery.append(call)
                     .append(" --uri content://").append(BundleContract.LAUNCHER_HOME_AUTHORITY)
                     .append(" --method setIconEntry --arg on >/dev/null 2>&1\n");
+            recovery.append(call)
+                    .append(" --uri content://").append(com.overdrive.rails.RailsContract.AUTHORITY)
+                    .append(" --method ").append(ServiceVisit.PROVIDER_METHOD)
+                    .append(" --arg show >/dev/null 2>&1\n");
         }
         recovery.append("exit $code\n");
         // Atomic mkdir is available even on older Android builds without flock.

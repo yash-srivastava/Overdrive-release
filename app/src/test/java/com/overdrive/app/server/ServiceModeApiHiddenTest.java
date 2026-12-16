@@ -278,6 +278,57 @@ public class ServiceModeApiHiddenTest {
     }
 
     @Test
+    public void statusTellsWhetherTheClusterIsStock() throws Exception {
+        assertFalse("no visit: status as before", call("GET", "/api/service-mode/status", null).json.has("cluster"));
+        start(new JSONObject().put("hidden", false).put("hiddenPackages", new JSONArray().put(APP)));
+        assertFalse(call("GET", "/api/service-mode/status", null).json.has("cluster"));
+        call("POST", "/api/service-mode/end", "");
+
+        // A hidden visit: BYD's own cluster, or OverDrive's takeover still closing, or not known.
+        start(new JSONObject().put("hidden", true));
+        car.clusterStock = Boolean.TRUE;
+        assertEquals("stock", call("GET", "/api/service-mode/status", null).json.getString("cluster"));
+        car.clusterStock = Boolean.FALSE;
+        assertEquals("overdrive", call("GET", "/api/service-mode/status", null).json.getString("cluster"));
+        car.clusterStock = null;
+        JSONObject status = call("GET", "/api/service-mode/status", null).json;
+        assertTrue(status.toString(), status.has("cluster") && status.isNull("cluster"));
+        car.clusterFailure = new IllegalStateException("no projection controller");
+        assertTrue(call("GET", "/api/service-mode/status", null).json.isNull("cluster"));
+        car.clusterFailure = null;
+
+        // From the public cluster state the visit closes: the DiLink 3/4 projection, a DiLink 5 session, the
+        // cluster session owners' seam (stubbed in the open-source build).
+        String device = ServiceVisitTestSupport.read("app/src/main/java/com/overdrive/app/server/ServiceModePlatform.java");
+        String stock = device.substring(device.indexOf("public Boolean clusterStock() {"));
+        stock = stock.substring(0, stock.indexOf("\n        }\n") + 10);
+        for (String source : new String[] {"ClusterProjectionController.clusterAdasState()",
+                "ClusterTransport.usesHostedProjectionService()", "DiLink5ClusterCast.clusterAdasState()",
+                "CustomLayoutsController.ownsCluster()"}) {
+            assertTrue(source, stock.contains(source));
+        }
+    }
+
+    @Test
+    public void presetSaysWhetherAnOwnerPinIsSet() throws Exception {
+        // The page nudges the owner to set a PIN, so the exit combo can't end a visit by accident.
+        assertFalse(call("GET", "/api/service-mode/preset", null).json.getBoolean("ownerPin"));
+        JSONObject pin = new JSONObject().put("hash", "aGFzaA==").put("salt", "c2FsdA==").put("iterations", 1);
+        car.sections.put("pinLock", new JSONObject(pin.toString()).put("enabled", true));
+        assertTrue("the app lock's PIN", call("GET", "/api/service-mode/preset", null).json.getBoolean("ownerPin"));
+        car.sections.put("pinLock", new JSONObject(pin.toString()).put("pinWithoutAppLock", true));
+        assertTrue("a PIN set without the app lock", call("GET", "/api/service-mode/preset", null).json
+                .getBoolean("ownerPin"));
+        car.sections.put("pinLock", new JSONObject(pin.toString()).put("enabled", false));
+        assertFalse("turned off", call("GET", "/api/service-mode/preset", null).json.getBoolean("ownerPin"));
+        car.sections.put("pinLock", new JSONObject().put("enabled", true));
+        assertFalse("no PIN material", call("GET", "/api/service-mode/preset", null).json.getBoolean("ownerPin"));
+        // Only whether one is set leaves the car: never the PIN's material.
+        String body = call("GET", "/api/service-mode/preset", null).json.toString();
+        assertFalse(body, body.contains("hash") || body.contains("salt"));
+    }
+
+    @Test
     public void unknownRoutesStayUnknown() throws Exception {
         assertEquals(404, call("PUT", "/api/service-mode/preset", "{}").status);
         assertEquals(404, call("DELETE", "/api/service-mode/preset", null).status);

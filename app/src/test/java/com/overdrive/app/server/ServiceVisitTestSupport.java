@@ -170,6 +170,10 @@ public final class ServiceVisitTestSupport {
         JSONObject launcherHome;
         /** When set, asking the launcher bundle about HOME throws it. */
         RuntimeException launcherHomeFailure;
+        /** Nothing of OverDrive's on the cluster (true), OverDrive's takeover still on it (false); null: unknown. */
+        Boolean clusterStock = Boolean.TRUE;
+        /** When set, asking about the cluster throws it. */
+        RuntimeException clusterFailure;
 
         @Override public Shell shell(String command) {
             calls.add("shell");
@@ -272,6 +276,11 @@ public final class ServiceVisitTestSupport {
         @Override public JSONObject launcherHome() {
             if (launcherHomeFailure != null) throw launcherHomeFailure;
             return launcherHome;
+        }
+
+        @Override public Boolean clusterStock() {
+            if (clusterFailure != null) throw clusterFailure;
+            return clusterStock;
         }
 
         /** The saved Service Mode state. */

@@ -139,6 +139,9 @@ public final class ServiceModeTelegram {
                         : (entryHidden ? "service_icon_hidden" : "service_icon_pending")));
                 String home = homeKey(s.optJSONObject("home"), restoring);
                 if (home != null) reply.append('\n').append(tr(home));
+                // While the visit holds: as it ends, the cluster is OverDrive's to take back.
+                String cluster = restoring ? null : clusterKey(s.opt("cluster"));
+                if (cluster != null) reply.append('\n').append(tr(cluster));
             }
             JSONArray apps = s.optJSONArray("hiddenPackages");
             if (apps != null && apps.length() > 0) reply.append('\n').append(tr("service_apps", appList(apps)));
@@ -174,6 +177,13 @@ public final class ServiceModeTelegram {
                 if (Boolean.FALSE.equals(stock)) return restoring ? "service_home_launcher" : "service_home_handing";
                 return null;
         }
+    }
+
+    /** The status' {@code cluster} ("stock" or "overdrive") as a line's key; null when it isn't known. */
+    static String clusterKey(Object cluster) {
+        if ("stock".equals(cluster)) return "service_cluster_stock";
+        if ("overdrive".equals(cluster)) return "service_cluster_overdrive";
+        return null;
     }
 
     private static String off() {

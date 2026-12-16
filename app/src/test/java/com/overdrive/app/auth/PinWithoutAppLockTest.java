@@ -32,7 +32,9 @@ public class PinWithoutAppLockTest {
         // verify and hasPin take either; the backoff is the same code path.
         assertTrue(body(pin, "public static synchronized VerifyResult verify(String candidate) {")
                 .contains("if (section == null || !pinUsable(section)) {"));
-        assertTrue(body(pin, "public static synchronized boolean hasPin() {").contains("pinUsable(section)"));
+        assertTrue(body(pin, "public static synchronized boolean hasPin() {").contains("return hasPinIn(loadSection());"));
+        // (The rule itself, which the Service Mode page also asks with no side effect.)
+        assertTrue(body(pin, "public static boolean hasPinIn(JSONObject section) {").contains("pinUsable(section)"));
         // Turning the app lock off and the adb recovery clear the PIN either way.
         assertTrue(body(pin, "public static synchronized boolean disable() {")
                 .contains("delta.put(KEY_PIN_ONLY, false);"));

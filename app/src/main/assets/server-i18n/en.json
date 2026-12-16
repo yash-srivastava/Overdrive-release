@@ -1017,6 +1017,8 @@
     "service_home_handing": "Home screen: OverDrive Launcher, not handed over yet, retrying.",
     "service_home_kept": "Home screen: OverDrive Launcher. This car has no other home screen, so it stays for the visit.",
     "service_home_restoring": "Home screen: OverDrive Launcher is coming back, retrying.",
+    "service_cluster_stock": "Cluster: BYD's own.",
+    "service_cluster_overdrive": "Cluster: OverDrive's, still closing.",
     "service_home_deferred": "Home screen: OverDrive Launcher is off. It comes back when it is turned on again.",
     "service_home_launcher": "Home screen: OverDrive Launcher."
   },

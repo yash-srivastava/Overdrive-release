@@ -132,6 +132,12 @@ interface ServiceModePlatform {
      */
     JSONObject launcherHome();
 
+    /**
+     * Whether the cluster shows the car's own (true) or still a takeover of OverDrive's (false), for a hidden visit's
+     * status; null when that can't be told.
+     */
+    Boolean clusterStock();
+
     ServiceModePlatform DEVICE = new Device();
 
     /** The head unit: the daemon's context, its shell and the unified config. */
@@ -520,6 +526,25 @@ interface ServiceModePlatform {
                         .put("state", home.code)
                         .put("stockHome", home.stockHome == null ? JSONObject.NULL : home.stockHome);
             } catch (JSONException impossible) {
+                return null;
+            }
+        }
+
+        @Override
+        public Boolean clusterStock() {
+            // OverDrive's takeovers as the public cluster code keeps them: the DiLink 3/4 projection (open, closing or
+            // recovering), a DiLink 5 session (active or busy), and the cluster session owners' seam.
+            try {
+                com.overdrive.app.surveillance.ClusterAdasLifecycle.Source legacy =
+                        com.overdrive.app.surveillance.ClusterProjectionController.clusterAdasState();
+                if (legacy.active || legacy.busy) return false;
+                if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()) {
+                    com.overdrive.app.surveillance.ClusterAdasLifecycle.Source hosted =
+                            com.overdrive.app.launcher.DiLink5ClusterCast.clusterAdasState();
+                    if (hosted.active || hosted.busy) return false;
+                }
+                return !com.overdrive.app.customlayouts.daemon.CustomLayoutsController.ownsCluster();
+            } catch (Throwable unknown) {
                 return null;
             }
         }

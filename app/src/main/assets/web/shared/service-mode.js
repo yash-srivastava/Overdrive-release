@@ -50,6 +50,8 @@
         presetTimer: null,
         lastStatus: null,
         appsLoaded: false,
+        // Whether an owner PIN guards the on-car exit, as the car says (null: not known).
+        ownerPin: null,
 
         async request(path, options) {
             const response = await fetch(path, Object.assign({
@@ -256,6 +258,7 @@
             try {
                 const data = await this.request('/api/service-mode/preset');
                 preset = data.preset || {};
+                this.ownerPin = typeof data.ownerPin === 'boolean' ? data.ownerPin : null;
             } catch (_) {
                 // The defaults below.
             }
@@ -270,6 +273,8 @@
             this.exitKeys = this.validKeys(preset.exitKeys) ? preset.exitKeys.slice() : DEFAULT_EXIT_KEYS.slice();
             this.applyHideState();
             this.renderCombo();
+            // A status shown before this answer came gets its combo note too.
+            if (this.lastStatus) this.renderStatus(this.lastStatus);
         },
 
         // The Hide OverDrive choices are what Telegram's /service on starts from: saved as they change.
@@ -320,6 +325,8 @@
 
         renderCombo() {
             this.renderKeys(this.byId('smExitCombo'), this.exitKeys);
+            // No owner PIN: the combo alone ends a visit, so the page asks for one (only when the car says so).
+            this.byId('smComboPinNote').hidden = this.ownerPin !== false;
             if (this.draftKeys) this.renderKeys(this.byId('smComboDraft'), this.draftKeys);
             this.renderKeyPicker();
         },
@@ -445,6 +452,13 @@
             return kept.length ? kept.join(', ') : this.t('hide_kept_none', 'Nothing');
         },
 
+        // status.cluster: "stock" (the car's own) or "overdrive" (a takeover of OverDrive's still closing).
+        clusterLabel(cluster) {
+            if (cluster === 'stock') return this.t('hide_cluster_stock', 'BYD\'s own');
+            if (cluster === 'overdrive') return this.t('hide_cluster_overdrive', 'OverDrive\'s, still closing');
+            return this.t('hide_home_unknown', 'Not known yet');
+        },
+
         // What a hidden visit shows: OverDrive hidden, its icon checked off, who has HOME, what it keeps, the exit.
         // While it ends, the same rows say what is back yet.
         renderHiddenRows(details, status) {
@@ -465,11 +479,18 @@
             details.appendChild(this.row(this.t('hide_status_home', 'Home screen'), this.homeLabel(status.home, back)));
             details.appendChild(this.row(this.t('hide_status_kept', 'Kept'), this.keptLabel(keep)));
             if (back) return;
+            details.appendChild(this.row(this.t('hide_status_cluster', 'Cluster'), this.clusterLabel(status.cluster)));
             const exit = this.row(this.t('hide_combo', 'On-car exit'));
             const chips = document.createElement('div');
             chips.className = 'sm-combo';
             this.renderKeys(chips, this.exitKeys);
             exit.querySelector('.setting-info').appendChild(chips);
+            if (this.ownerPin === false) {
+                const note = document.createElement('div');
+                note.className = 'setting-desc';
+                note.textContent = this.t('hide_combo_no_pin', 'Set an owner PIN so the combo can\'t end the visit by accident.');
+                exit.querySelector('.setting-info').appendChild(note);
+            }
             details.appendChild(exit);
         },
 
@@ -528,10 +549,15 @@
             errorBox.hidden = !status.lastError;
             errorBox.querySelector('.info-note').textContent = status.lastError || '';
 
+            // The ADB rescue: for hidden apps, and for a hidden visit (it also brings OverDrive's own icon back), which
+            // writes no Downloads copy.
             const hint = this.byId('smRecoveryHint');
-            hint.hidden = !(status.enabled && packages.length);
-            this.fill(hint.querySelector('.info-note'), this.t('manual_recovery',
-                'If OverDrive is uninstalled before restoration, use a trusted ADB shell to run {command}. Do not execute the editable Downloads copy.'),
+            hint.hidden = !(status.enabled && (packages.length || hidden));
+            this.fill(hint.querySelector('.info-note'), hidden
+                ? this.t('manual_recovery_hidden',
+                    'If OverDrive can\'t end the visit itself, or is uninstalled before restoration, use a trusted ADB shell to run {command}.')
+                : this.t('manual_recovery',
+                    'If OverDrive is uninstalled before restoration, use a trusted ADB shell to run {command}. Do not execute the editable Downloads copy.'),
                 '{command}', 'sh ' + (status.rescueScriptPath || '/data/local/tmp/overdrive-service-mode-rescue.sh'), 'sm-path');
 
             this.byId('smEndActions').hidden = !active;

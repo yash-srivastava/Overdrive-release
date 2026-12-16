@@ -186,6 +186,7 @@
                                         <div class="setting-name" data-i18n="service_mode.hide_combo">On-car exit</div>
                                         <div class="setting-desc" data-i18n="service_mode.hide_combo_desc">Press these steering-wheel keys within 8 seconds to end the visit from the car. The owner PIN is asked first when one is set.</div>
                                         <div class="sm-combo" id="smExitCombo" aria-live="polite"></div>
+                                        <div class="setting-desc" id="smComboPinNote" data-i18n="service_mode.hide_combo_no_pin" hidden>Set an owner PIN so the combo can't end the visit by accident.</div>
                                     </div>
                                     <div class="setting-control">
                                         <button class="btn btn-secondary" id="smComboEdit" type="button" data-i18n="service_mode.hide_combo_change">Change</button>
@@ -212,6 +213,7 @@
                                         <ul class="sm-visible-list">
                                             <li data-i18n="service_mode.hide_still_settings">OverDrive in Android Settings: Apps, Accessibility, Notification access and Display over other apps.</li>
                                             <li data-i18n="service_mode.hide_still_recordings">The Overdrive recordings folder in the car's storage.</li>
+                                            <li data-i18n="service_mode.hide_still_notifications">OverDrive's background notifications, which may still show in the pull-down shade.</li>
                                         </ul>
                                     </div>
                                 </div>
@@ -369,7 +371,7 @@
     <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/service-mode.js?v=8"></script>
+    <script src="../shared/service-mode.js?v=9"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

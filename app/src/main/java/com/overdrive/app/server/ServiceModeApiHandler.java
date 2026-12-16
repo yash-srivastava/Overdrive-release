@@ -19,7 +19,8 @@ import java.util.Iterator;
  *   <li>{@code GET apps}: the apps a visit may hide.</li>
  *   <li>{@code POST start {endDate, hiddenPackages, disabledFeatures, hidden, keep}}: {@code hidden} (Hide
  *       OverDrive) and {@code keep}'s options are booleans only; any other key is refused.</li>
- *   <li>{@code GET|POST preset}: what Telegram's /service on starts from, saved as a start checks it.</li>
+ *   <li>{@code GET|POST preset}: what Telegram's /service on starts from, saved as a start checks it; GET also says
+ *       whether an owner PIN is set ({@code ownerPin}).</li>
  *   <li>{@code POST end {reason}}: {@code phone} (the default) or {@code combo} (the on-car key combo).</li>
  * </ul>
  */
@@ -75,6 +76,8 @@ public final class ServiceModeApiHandler {
             HttpResponse.sendJsonNoCors(out, new JSONObject()
                     .put("success", true)
                     .put("preset", ServiceModeManager.getPreset())
+                    // Whether an owner PIN guards the on-car exit (never anything of the PIN itself).
+                    .put("ownerPin", ServiceModeManager.ownerPinSet())
                     .toString());
             return true;
         }
