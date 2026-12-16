@@ -792,8 +792,8 @@ public final class PaneHost {
     }
 
     /**
-     * Hidden panes stop rendering after a while; the owner's recording and the SoC's heat shorten the while, except for
-     * OverDrive Map told it is hidden, which draws nothing meanwhile ({@link PaneMap#parkAfterMs}).
+     * Hidden panes stop rendering after a while; the owner's recording and the SoC's heat shorten the while. OverDrive
+     * Map told it is hidden draws nothing meanwhile and never parks ({@link PaneMap#parkAfterMs}).
      */
     private void park(long now) {
         int level = fidelity();
