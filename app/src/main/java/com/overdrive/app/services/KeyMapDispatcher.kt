@@ -85,7 +85,7 @@ object KeyMapDispatcher {
     // time (>>100ms) — still promotes. ~90ms comfortably clears the mechanical burst
     // span yet sits far below a real inter-tap gap. Distinct from FIRE_DEBOUNCE_MS
     // (400ms), which cannot be reused here: 400ms > 300ms would swallow real doubles.
-    private const val BURST_COALESCE_MS = 90L
+    internal const val BURST_COALESCE_MS = 90L
     // When a "long" binding co-exists with a "single" on the same keycode we must
     // defer the single until we know the hold didn't cross the platform long-press
     // timeout (~400-500 ms, longer than DOUBLE_WINDOW_MS). We park the single for
@@ -247,6 +247,8 @@ object KeyMapDispatcher {
      */
     fun warmUp() {
         io.submit { refresh() }
+        // A hidden Service Mode visit already on is known before the first key (ServiceVisitExit).
+        ServiceVisitExit.warmUp()
     }
 
     /**
@@ -407,6 +409,10 @@ object KeyMapDispatcher {
      * @param repeatCount KeyEvent.getRepeatCount() (>0 ⇒ held → long-press)
      */
     fun onKey(keyCode: Int, isDown: Boolean, repeatCount: Int): Boolean {
+        // A hidden Service Mode visit: the key goes to the on-car exit combo first and always passes on untouched,
+        // so the technician's keys keep working. Before the pause check below, as a hidden visit pauses mapping too.
+        if (ServiceVisitExit.watch(keyCode, isDown, repeatCount)) return false
+
         // Service Mode pauses mapping without consuming hardware keys. Keep the
         // throttled refresh alive while paused: otherwise a missed FileObserver
         // event can leave the cached pause flag stuck after Service Mode ends.
@@ -952,6 +958,8 @@ object KeyMapDispatcher {
             nativeCameraDefaultGesture.clear()
             injectGuard.clear(); injectGuardUntilMs.clear()
         }
+        // The hidden-visit watcher's presses under way end too.
+        ServiceVisitExit.teardown()
         foregroundPackage = null
         topApp = null
         windowEventAtMs = 0L

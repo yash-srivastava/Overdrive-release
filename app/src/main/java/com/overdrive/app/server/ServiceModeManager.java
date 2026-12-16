@@ -71,13 +71,14 @@ public final class ServiceModeManager {
     public static final String END_TELEGRAM = "telegram";
     public static final String END_COMBO = "combo";
     public static final String END_EXPIRED = "expired";
+    // The exit combo's rules; the app's on-car watcher (ExitCombo) keeps a copy, which ServiceModeExitKeysTest checks.
     /** The on-car exit combo by default: Next three times, then Previous three times. */
-    private static final int[] DEFAULT_EXIT_KEYS = {87, 87, 87, 88, 88, 88};
+    static final int[] DEFAULT_EXIT_KEYS = {87, 87, 87, 88, 88, 88};
     /** At least this many presses: fewer would let anyone in the car end a hidden visit by chance. */
-    private static final int MIN_EXIT_KEYS = 3;
-    private static final int MAX_EXIT_KEYS = 16;
+    static final int MIN_EXIT_KEYS = 3;
+    static final int MAX_EXIT_KEYS = 16;
     // Key Mapping accepts key codes up to 1000 (KeymapApiHandler).
-    private static final int MAX_KEY_CODE = 1000;
+    static final int MAX_KEY_CODE = 1000;
     private static final int DEFAULT_PRESET_DAYS = 7;
     private static final int MAX_DAYS = 366;
     // Rescue instructions live outside OverDrive's APK/data, so an uninstall
