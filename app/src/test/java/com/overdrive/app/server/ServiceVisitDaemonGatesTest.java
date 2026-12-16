@@ -411,7 +411,8 @@ public class ServiceVisitDaemonGatesTest {
 
     @Test
     public void voiceOff() throws Exception {
-        String reconcile = body(read(VOICE),
+        String voice = read(VOICE);
+        String reconcile = body(voice,
                 "public static void reconcile(Context context, boolean daemonReachable, boolean accOn) {");
         int settings = reconcile.indexOf("VoiceAssistantConfig.isEnabled(root)");
         int gate = reconcile.indexOf("ServiceVisit.isHiddenInConfig()");
@@ -419,10 +420,21 @@ public class ServiceVisitDaemonGatesTest {
         assertEquals("a disabled assistant reads nothing more; a visit counts as off",
                 "if (enabled && ServiceVisit.isHiddenInConfig()) enabled = false",
                 reconcile.substring(reconcile.lastIndexOf("if (", gate), reconcile.indexOf(';', gate)));
-        for (String effect : new String[] {"enabledSeen = enabled;", "stopLocked(\"off\");", "new VoiceEngine(",
-                "engine.start();", "engine.ensureCapture();"}) {
+        // The engine is made and started in startLocked: reconcile's start, or what it held back for OverDrive's
+        // step-back (the ACC-on start-up, BYD's camera view), comes after the visit gate.
+        for (String effect : new String[] {"enabledSeen = enabled;", "stopLocked(\"off\");", "heldBack = cfg;",
+                "startLocked(cfg, false);", "engine.ensureCapture();"}) {
             assertTrue(effect + " comes after the visit gate", reconcile.indexOf(effect) > gate);
         }
+        String start = body(voice, "private static void startLocked(VoiceAssistantConfig cfg, boolean paused) {");
+        assertTrue(start.contains("engine = new VoiceEngine(") && start.contains("engine.start();"));
+        assertEquals("only reconcile and a press start it (and its own definition)", 3,
+                count(withoutComments(voice), "startLocked("));
+        // A press starts it only for what reconcile held back with the assistant seen on: never during a visit, as
+        // the gate turns it off there and the off stop drops what was held back.
+        String press = body(voice, "public static void pushToTalk() {");
+        assertTrue(press, press.contains("if (e == null && heldBack != null && enabledSeen && accOnSeen"));
+        assertTrue(body(voice, "private static void stopLocked(String state) {").contains("heldBack = null;"));
         int off = reconcile.indexOf("if (!enabled) {");
         assertTrue("off closes the engine: its wake word, speech, ducking and intents",
                 off > gate && reconcile.indexOf("stopLocked(\"off\");", off) > off);
