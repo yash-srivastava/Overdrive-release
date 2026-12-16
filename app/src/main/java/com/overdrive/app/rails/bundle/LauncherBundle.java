@@ -1926,7 +1926,9 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         }
         long wait;
         try {
-            wait = aot.run(ctx, aotWhy, LauncherBundle::driving, userId());
+            // (and not while OverDrive steps back: dex2oat would land on BYD's camera view or the ACC-on start-up)
+            wait = aot.run(ctx, aotWhy, () -> driving() || com.overdrive.app.priority.ReversePriority.held(),
+                    userId());
         } catch (Throwable t) {
             journal.write("aot-crashed", t.toString());
             return;

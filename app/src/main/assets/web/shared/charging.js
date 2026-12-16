@@ -2260,7 +2260,7 @@ var CHARGING = {
         }
         var title = this._t('charge.quality_info_title', 'Why was this data excluded?');
         var body = this._t('charge.quality_info_body',
-            'OverDrive identified an explicit AC session whose stored peak power is at least 25 kW, which contradicts that connection type and matches a known legacy telemetry fault. The original session, samples, cost and totals remain unchanged. OverDrive only hides that session\'s charging energy, average power and peak power from the affected displays so the invalid readings are not presented as evidence.\n\nThe LFP calibration candidate badge is separate: it requires a completed charge from 10% or lower to 99% or higher and an LFP battery declared by the configured physical vehicle model. It does not make the hidden power readings valid.');
+            'OverDrive identified an explicit AC session whose stored peak power is at least 25 kW, which contradicts that connection type and matches a known fault in older charging data. The original session, samples, cost and totals remain unchanged. OverDrive only hides that session\'s charging energy, average power and peak power from the affected displays so the invalid readings are not presented as evidence.\n\nThe LFP calibration candidate badge is separate: it requires a completed charge from 10% or lower to 99% or higher and an LFP battery declared by the configured physical vehicle model. It does not make the hidden power readings valid.');
         if (window.BYD && BYD.utils && typeof BYD.utils.alertDialog === 'function') {
             return BYD.utils.alertDialog({ title: title, body: body });
         }

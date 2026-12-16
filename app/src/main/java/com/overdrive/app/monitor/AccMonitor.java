@@ -377,6 +377,10 @@ public class AccMonitor {
         try {
             ParkedPosition.get().onAccEdge(isAccOn);
         } catch (Throwable ignored) {}
+        try {
+            // ACC-on starts the start-up hold for non-critical work; ACC-off ends every hold (posts and returns).
+            com.overdrive.app.priority.ReversePriority.onAcc(isAccOn);
+        } catch (Throwable ignored) {}
         // Camp mode puts back what it switched off as soon as the car comes on.
         try {
             com.overdrive.app.byd.CampMode.onAccEdge(isAccOn);

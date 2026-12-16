@@ -176,6 +176,8 @@ final class Pane implements PaneLayers.ProbeListener {
     /** panenav: until when (uptime ms) the launch waits for Android to let a held-back start through. */
     private long heldUntil;
     private int heldTries;
+    /** A held-back start that waits for the pane to show ({@link #setShown}); null when none. Host thread. */
+    @Nullable private Runnable heldForShown;
     /** panenav: roots moved (or tried) off the display from under the pane's app, by root id, with the time. */
     private final java.util.HashMap<Integer, Long> outTried = new java.util.HashMap<>(4);
     /**
@@ -467,6 +469,7 @@ final class Pane implements PaneLayers.ProbeListener {
     private int newApp() {
         heldUntil = 0L;
         heldTries = 0;
+        heldForShown = null;
         outTried.clear();
         openedUntil = 0L; // paneapps
         openedTakes = 0;
@@ -701,6 +704,15 @@ final class Pane implements PaneLayers.ProbeListener {
                 heldUntil = 0L; // Android ran the held start after all
                 return;
             }
+        }
+        if (!shown) {
+            // Hidden (BYD's camera view over the home, which is what holds the starts back): the app would start out of
+            // sight on a busy head unit (OverDrive Map's cold start under the view, car log 2026-12-16). It waits as
+            // starting and asks again as soon as the pane shows.
+            heldUntil = Long.MAX_VALUE;
+            heldForShown = () -> retryHeldStart(intent, seq);
+            logger.info("Pane " + key + ": held start of " + pkg + " waits for the pane to show");
+            return;
         }
         int r = PaneTasks.start(intent, displayId, ownerUid / 100_000);
         logger.info("Pane " + key + ": held start of " + pkg + " asked again -> " + r);
@@ -1280,8 +1292,21 @@ final class Pane implements PaneLayers.ProbeListener {
             retireBefore(gen);
             updateMirror("the display settled"); // panesecuremirror
         }, 32L);
+        String waited = !p.waited ? "" : p.bare ? ", still its backdrop alone after the longest wait" : ", once it drew";
         logger.info("Pane " + key + ": settled " + kindName(p.kind) + " in " + p.ageMs() + " ms after " + p.frames
-                + " frame(s)" + (content ? "" : " (no content yet)") + ", output gen " + gen);
+                + " frame(s)" + (content ? "" : " (no content yet)") + waited + ", output gen " + gen);
+    }
+
+    /**
+     * panewake: the display still shows nothing but its backdrop at the probe's deadline: the launcher keeps its cover
+     * until the app draws ({@link PaneLayers#verdict}). Revealed, that frame was a black pane.
+     */
+    @Override
+    public void onAwaiting(PaneLayers.Probe p) {
+        if (p != probe) return;
+        logger.info("Pane " + key + ": " + state.packageName + " drew nothing in " + p.ageMs() + " ms of a "
+                + kindName(p.kind) + " (" + p.frames + " frame(s), the backdrop alone); covered until it draws, "
+                + "at most " + PaneLayers.AWAIT_MS / 1000 + " s");
     }
 
     private void adopt(PaneLayers.Output target) {
@@ -1328,6 +1353,13 @@ final class Pane implements PaneLayers.ProbeListener {
             return;
         }
         wake();
+        Runnable held = heldForShown;
+        if (held != null) {
+            // The start that waited for the pane to show asks now (Android may still hold it a moment: it waits again).
+            heldForShown = null;
+            heldUntil = SystemClock.uptimeMillis() + HELD_MS;
+            handler.post(held);
+        }
         // Showing a promoted pane brings its app home from full screen.
         if (state.phase == PanesContract.PHASE_PROMOTED && promotedTask > 0) demote(-2, null);
     }
@@ -1352,7 +1384,9 @@ final class Pane implements PaneLayers.ProbeListener {
      * resize makes. panes: switching the woken display back to the output it rendered into before parking left the
      * launcher's picture frozen about half the time on the emulator (the display composed again, its app drew, but
      * that layer never got another frame until a resize gave the display a new one). The launcher covers the pane
-     * ("returning") from the parked state until the new generation's first frame, so no stale frame shows.
+     * ("returning") from the parked state until the new generation's first frame, so no stale frame shows. panewake: a
+     * first frame that shows its app: one of the display's backdrop alone is named only after the longest wait
+     * ({@link PaneLayers#verdict}), so a pane its app is slow to draw again stays covered instead of black.
      */
     private void wake() {
         // panezoom: standing in for the head unit, the display renders nothing until an app comes back (standDown).
@@ -1419,10 +1453,10 @@ final class Pane implements PaneLayers.ProbeListener {
         mapTold = shown;
         mapToldTask = taskId;
         logger.info("Pane " + key + ": told OverDrive Map it " + (shown ? "shows"
-                : "is hidden (it stops drawing; parks after " + PaneMap.parkAfterMs(host.fidelity(), true) / 1000 + " s)"));
+                : "is hidden (it stops drawing; not parked, so its last frame is there when it shows)"));
     }
 
-    /** OverDrive Map runs here and knows its pane is hidden: it draws nothing, so pressure doesn't park it early. */
+    /** OverDrive Map runs here and knows its pane is hidden: it draws nothing, so it never parks ({@link PaneMap}). */
     boolean mapQuiet() {
         return !shown && Boolean.FALSE.equals(mapTold) && state.phase == PanesContract.PHASE_RUNNING
                 && PanesContract.APP_OVERDRIVE_MAP.equals(state.packageName);

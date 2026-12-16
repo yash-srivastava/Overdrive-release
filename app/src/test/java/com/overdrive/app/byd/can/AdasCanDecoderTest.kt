@@ -34,6 +34,31 @@ class AdasCanDecoderTest {
     }
 
     @Test
+    fun aDiLink5ClockPrefixIsSkippedAndClassicPayloadsAreUnchanged() {
+        // #2337, Song Plus EV on DiLink 5: every report is 12 payload bytes, a big-endian millisecond clock and then
+        // the CAN data. At 18:47:21 the clock's byte 1 was 0x89 (old reading: left 1, right 2) with both mirrors off.
+        val clock = byteArrayOf(0x1E, 0x89.toByte(), 0x00, 0x12)
+        fun prefixed(data1: Int) = frame(0x418, 0, Payload()).copyOf(CanKey.HEADER_BYTES) + clock +
+            byteArrayOf(0xFD.toByte(), data1.toByte(), 0x55, 0xF0.toByte(), 0, 0, 0, 0)
+        assertEquals(CanKey.HEADER_BYTES + CanKey.CLOCK_PREFIX_BYTES, CanKey.dataOffset(prefixed(0x80)))
+        val levels = mapOf(0x80 to BlindSpotLevels(0, 0), 0x81 to BlindSpotLevels(1, 0), 0x84 to BlindSpotLevels(0, 1))
+        for ((data1, expected) in levels) {
+            assertEquals(expected, (decode(prefixed(data1)).single() as AdasCanReading.BlindSpot).levels)
+        }
+        // A classic 8-byte payload still reads byte 1, and no other length moves the data.
+        val classic = frame(0x418, 0, Payload().put(8, 2, 1).put(10, 2, 2))
+        assertEquals(CanKey.HEADER_BYTES, CanKey.dataOffset(classic))
+        assertEquals(BlindSpotLevels(1, 2), (decode(classic).single() as AdasCanReading.BlindSpot).levels)
+        for (extra in listOf(1, 3, 5, 8)) {
+            assertEquals(CanKey.HEADER_BYTES, CanKey.dataOffset(classic + ByteArray(extra)))
+        }
+        // Every report shares the prefix: the ACC set speed decodes from the data, not the clock.
+        val acc = Payload().put(44, 4, 5).put(0, 9, 200)
+        val accPrefixed = frame(0x32d, 0, Payload()).copyOf(CanKey.HEADER_BYTES) + clock + acc.bytes
+        assertEquals(100f, (decode(accPrefixed).single() as AdasCanReading.Acc).state.setKmh)
+    }
+
+    @Test
     fun accReportsActiveStatesSetSpeedOnlyWhileActiveAndTheGap() {
         for (state in 0..15) for (gapRaw in 0..7) {
             val payload = Payload(noise = true).put(44, 4, state).put(0, 9, 200).put(13, 3, gapRaw)

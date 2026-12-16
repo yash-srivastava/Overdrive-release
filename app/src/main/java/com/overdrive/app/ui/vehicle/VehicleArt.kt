@@ -20,8 +20,9 @@ object VehicleArt {
         // stand-in its 3D views draw (its manifest entry points at the bundled seal.glb).
         "seal", "seal6ev" -> R.drawable.vehicle_seal
         "sealion7" -> R.drawable.vehicle_sealion7
-        // Same body as the Seal U; only the drivetrain differs.
-        "sealu", "sealudmi" -> R.drawable.vehicle_seal_u
+        // Same body as the Seal U; only the drivetrain differs. The Song Plus EV is the Seal U's
+        // home-market name (#2336).
+        "sealu", "sealudmi", "songplusev" -> R.drawable.vehicle_seal_u
         "dolphin" -> R.drawable.vehicle_dolphin
         "atto3" -> R.drawable.vehicle_atto3
         "atto3evo" -> R.drawable.vehicle_atto3_evo

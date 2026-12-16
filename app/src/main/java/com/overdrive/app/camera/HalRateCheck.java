@@ -2,18 +2,19 @@ package com.overdrive.app.camera;
 
 /**
  * Whether a live camera HAL rate change took, judged from the frames that arrive, never from
- * {@code setCameraFps}'s return value: one DiLink 3 returns false and applies the rate anyway, while
- * some units refuse every change once a consumer is bound. Fed every frame's capture stamp with
+ * {@code setCameraFps}'s return value: DiLink 3 returns false and applies the rate anyway, while
+ * some units may refuse every change once a consumer is bound. Fed every frame's capture stamp with
  * the rate last asked; when the asked rate changes, it lets the HAL settle, measures the delivered
- * rate over a couple of seconds and compares it with the rate before the change. A change counts as
- * refused only when the delivered rate is well off the asked one and also didn't move toward it, so
- * a HAL that delivers less than asked under load (13-23 fps at a 30 ask while driving) is not
- * mistaken for a refusal. A refusal holds for the camera session; a new camera object starts over.
+ * rate over a couple of seconds and compares it with the rate before the change. Only a lower ask
+ * can be refused: load never keeps the delivered rate up, while a busy HAL delivers less than a
+ * higher ask (about 14 fps at a 30 ask while driving), so a higher ask that falls short is slow,
+ * not refused. A refusal holds for the camera session; a new camera object starts over.
  * GL thread, except {@link #refused()}.
  */
 final class HalRateCheck {
 
-    enum Verdict { NONE, VERIFIED, REFUSED }
+    /** SLOW: a higher rate asked and not reached (a busy camera); never held against the camera. */
+    enum Verdict { NONE, VERIFIED, REFUSED, SLOW }
 
     /** Time the HAL gets to apply a new rate before frames count. */
     static final long SETTLE_NS = 400_000_000L;
@@ -107,7 +108,8 @@ final class HalRateCheck {
 
     /**
      * Whether a change from {@code from} to {@code to} fps took, given the delivered rate before it and
-     * after it. NONE when there's nothing to judge (no change, no baseline, no frames).
+     * after it. NONE when there's nothing to judge (no change, no baseline, no frames). A higher ask
+     * that wasn't reached is SLOW, never REFUSED: asking native again couldn't speed up a busy camera.
      */
     static Verdict judge(int from, int to, double before, double after) {
         if (from <= 0 || to <= 0 || from == to || !(after > 0)) return Verdict.NONE;
@@ -116,10 +118,10 @@ final class HalRateCheck {
         if (!(before > 0)) return Verdict.NONE;
         double expected = (double) to / from;
         double moved = after / before;
-        boolean towards = expected > 1.0
-            ? moved >= 1.0 + MOVED * (expected - 1.0)
-            : moved <= 1.0 - MOVED * (1.0 - expected);
-        return towards ? Verdict.VERIFIED : Verdict.REFUSED;
+        if (expected > 1.0) {
+            return moved >= 1.0 + MOVED * (expected - 1.0) ? Verdict.VERIFIED : Verdict.SLOW;
+        }
+        return moved <= 1.0 - MOVED * (1.0 - expected) ? Verdict.VERIFIED : Verdict.REFUSED;
     }
 
     private void push(long frameNs) {

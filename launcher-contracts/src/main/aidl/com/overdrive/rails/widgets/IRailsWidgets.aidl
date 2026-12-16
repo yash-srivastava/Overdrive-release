@@ -50,4 +50,30 @@ interface IRailsWidgets {
      * it fails the call, read as none.
      */
     ParcelFileDescriptor sentryStill(String eventId);
+
+    /**
+     * Car values (WidgetsContract.VERSION 8): the catalog keys the attached launcher's Home shows now that only core
+     * reads (glasskit CarSignals with source CORE), at most WidgetsContract.VALUE_KEYS_MAX; an empty list while Home is
+     * hidden or covered. Core reads only the keys some launcher asks for, once each, and sends their values in
+     * WidgetsState.SECTION_VALUES. Added last: an older core ignores it.
+     */
+    oneway void setValueKeys(IWidgetsCallback callback, in String[] keys);
+
+    /**
+     * Car controls (version 8): this car's controls as JSON, {"controls":[{"id":…,"ok":true|false}, …]} in the catalog's
+     * order (glasskit CarControls), ok false for one this car can't do; null when refused. A control core doesn't list
+     * is one it doesn't know. WidgetsState.valuesControls moves when the answer may have changed.
+     */
+    String controlsJson();
+
+    /**
+     * Car controls (version 8): runs control {@code id} for an attached callback with {@code arg} (a toggle's
+     * WidgetsContract.CONTROL_ON or CONTROL_OFF, a cycle's option index, a step's notches or target). Core runs it
+     * through the automation action behind it, so every safety rule of the car's own paths applies. A
+     * RailsContract.STATUS_OK return means its progress follows on callback.onResult with requestId: REQUESTED, then
+     * CONFIRMED (the car's path took it) or REVERTED with a CommandResult REASON_* (BLOCKED while driving, REFUSED by a
+     * Launcher Mode, STEP_UP, UNSUPPORTED, …). For a control, onResult's message is what its tile may say: the car's
+     * own short words for a refusal ("Climate is off"; one line, at most 64 characters, no links), or empty.
+     */
+    int runControl(IWidgetsCallback callback, long requestId, String id, int arg);
 }

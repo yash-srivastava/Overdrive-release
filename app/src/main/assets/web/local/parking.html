@@ -597,7 +597,7 @@
                             <div class="setting-row">
                                 <div class="setting-info">
                                     <div class="setting-name" data-i18n="parking.settings_enabled">Enable Parking Intelligence</div>
-                                    <div class="setting-desc" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and GPS freshness, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while Sentry watched, and two notifications ("Parked", "Back at car"). Off = no threads, no store, no compute.</div>
+                                    <div class="setting-desc" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and how recent it is, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while Sentry watched, and two notifications ("Parked", "Back at car"). When off, no session is saved and nothing runs in the background.</div>
                                 </div>
                                 <div class="setting-control">
                                     <label class="toggle-switch">
@@ -660,7 +660,7 @@
                                 <div class="setting-row">
                                     <div class="setting-info">
                                         <div class="setting-name" data-i18n="parking.settings_geocoding">Address lookup</div>
-                                        <div class="setting-desc" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS fix into a district / street label for the Parked message and the session list. Until you set it here, parking follows your Sentry or dashcam place-tagging choice.</div>
+                                        <div class="setting-desc" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS position into a district / street label for the Parked message and the session list. Until you set it here, parking follows your Sentry or dashcam place-tagging choice.</div>
                                     </div>
                                     <div class="setting-control">
                                         <label class="toggle-switch">
@@ -725,7 +725,7 @@
     <script src="../shared/parking-settings.js?v=8"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
     <script src="../shared/events.js?v=revamp50-wsvideo2"></script>
-    <script src="../shared/parking.js?v=28"></script>
+    <script src="../shared/parking.js?v=29"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

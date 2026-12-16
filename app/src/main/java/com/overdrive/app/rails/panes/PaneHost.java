@@ -792,20 +792,17 @@ public final class PaneHost {
     }
 
     /**
-     * Hidden panes stop rendering after a while; the owner's recording and the SoC's heat shorten the while, except for
-     * OverDrive Map told it is hidden, which draws nothing meanwhile ({@link PaneMap#parkAfterMs}).
+     * Hidden panes stop rendering after two minutes, after one second only when the SoC is hot while recording. The
+     * launcher's own level (Reduce motion, its recording look) shapes its drawing, never how long a pane app stays
+     * ready, so it isn't read here. OverDrive Map told it is hidden draws nothing meanwhile and never parks
+     * ({@link PaneMap#parkAfterMs}).
      */
     private void park(long now) {
-        int level = fidelity();
+        int level = coreFidelity;
         for (int i = 0; i < panes.size(); i++) {
             Pane p = panes.valueAt(i);
             if (!p.shown && !p.parked() && now - p.hiddenSince >= PaneMap.parkAfterMs(level, p.mapQuiet())) p.park();
         }
-    }
-
-    /** FidelityGate's level now: core's and the launcher's, whichever is lower. Host thread. */
-    int fidelity() {
-        return Math.max(coreFidelity, launcherFidelity);
     }
 
     /** odmap: tells OverDrive Map on pane display {@code displayId} whether it shows. False when it wasn't sent. */
