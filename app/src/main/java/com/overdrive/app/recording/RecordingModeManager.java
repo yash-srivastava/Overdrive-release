@@ -122,6 +122,10 @@ public class RecordingModeManager {
         this.context = context;
         this.pipeline = pipeline;
         this.proximityController = new ProximityGuardController(context, pipeline);
+        // Back to monitoring, the camera drops to the monitor rate at once. Off the controller's lock and its trigger
+        // scheduler: a profile change can call the vendor HAL inline.
+        proximityController.setCameraProfileListener(
+                () -> cameraProfileExecutor.execute(this::reconcileCameraProfile));
         this.avcWarmup = new AvcHalWarmup();
 
         // Tell the pipeline to consult us before idle-shutdown tears it down.
@@ -3129,6 +3133,11 @@ public class RecordingModeManager {
     // pipeline setters are volatile + idempotent, so cross-reconcile coherence is
     // the only requirement). Always innermost — reconcile takes no other lock.
     private final Object reconcileLock = new Object();
+    // Reconciles asked by the proximity controller (see its setCameraProfileListener).
+    private final java.util.concurrent.Executor cameraProfileExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(
+                    com.overdrive.app.daemon.DaemonThreads.factory("CameraProfile",
+                            com.overdrive.app.daemon.DaemonThreads.Work.CONTROL));
 
     private void reconcileCameraProfile() {
         // Serialize against peer reconciles so the setter group (lane/stride/

@@ -3,8 +3,8 @@ package com.overdrive.app.setup;
 import java.util.Locale;
 
 /**
- * Names the car from BYD's numeric car-type code when the build model is the generic
- * "BYD AUTO" and so names nothing. Display and fallback evidence only: the model the owner
+ * Names the car from BYD's numeric car-type code when the build model is generic ("BYD AUTO",
+ * or "DiLink5.0 For BYD AUTO" on DiLink 5) and so names nothing. Display and fallback evidence only: the model the owner
  * picked always wins, and nothing here writes a setting.
  *
  * <p>The code space is not documented by BYD, so every row is one code seen on one car,
@@ -43,6 +43,11 @@ public final class BydCarTypeCodes {
         // persist.sys.car.type=191, persist.sys.vehicle_40d_code=191,
         // persist.sys.model_variant.model=qin. Both Malaysian trims carry the 56.64 kWh Blade.
         new Entry(191, 3, "seal6-ev", 56.64),
+        // #2336: 2025 BYD Song Plus EV, 520 km CLTC / 71.8 kWh, Braveheart v71.1, HU
+        // 23.1.83.2602236.1: ro.product.model=DiLink5.0 For BYD AUTO, ro.build.product=DiLink5.0,
+        // persist.sys.car.type=243, persist.sys.vehicle_40d_code=0. Seen on the 71.8 kWh trim only;
+        // the 605 km trim (87.04 kWh) is unconfirmed, and the owner can set the capacity.
+        new Entry(243, 5, "song-plus-ev", 71.8),
     };
 
     private BydCarTypeCodes() {}
@@ -79,7 +84,8 @@ public final class BydCarTypeCodes {
     static boolean isGenericModel(String buildModel) {
         if (buildModel == null) return false;
         String m = buildModel.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+", " ");
-        return m.equals("byd auto");
+        // "DiLink5.0 For BYD AUTO" (#2336) names only the head unit; "D50F_LC for BYD AUTO" names the car.
+        return m.equals("byd auto") || m.matches("dilink[0-9]\\.[0-9] for byd auto");
     }
 
     static int parseCode(String raw) {

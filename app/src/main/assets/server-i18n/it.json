@@ -448,7 +448,10 @@
     "charging_tariff_longitude_range": "Longitudine fuori intervallo",
     "charging_tariff_label_too_long": "L'etichetta è troppo lunga",
     "charging_tariff_reprice_queue_failed": "La tariffa è stata salvata, ma non è stato possibile mettere in coda il ricalcolo dei prezzi della cronologia",
-    "vehicle_seat_level_range": "Il livello deve essere un numero intero da 0 a {0}"
+    "vehicle_seat_level_range": "Il livello deve essere un numero intero da 0 a {0}",
+    "bydcloud_login_pin_step_refused": "Login riuscito ma il cloud BYD ha rifiutato la verifica del PIN di controllo (codice {0}).",
+    "bydcloud_login_pin_step_refused_with_detail": "Login riuscito ma il cloud BYD ha rifiutato la verifica del PIN di controllo (codice {0}: {1}).",
+    "post_required": "Questa azione richiede una richiesta POST."
   },
   "notifications": {
     "charging_started": "Ricarica avviata",
@@ -567,7 +570,9 @@
       "close_up_view": "vista ravvicinata",
       "deterrent_triggered": "Deterrente attivato: {0}",
       "deterrent_screen": "Schermo",
-      "deterrent_cloud": "Cloud"
+      "deterrent_cloud": "Cloud",
+      "title_impact": "Impatto da parcheggiata",
+      "body_impact": "Urto o colpo registrato — tocca per rivedere"
     },
     "remote_access_lock_confirmed_title": "Blocco per prossimità confermato",
     "remote_access_unlock_confirmed_title": "Sblocco per prossimità confermato",
@@ -856,7 +861,8 @@
         "actor_camera": "{0} *{1} a {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Moto alla {1}*",
-        "detected": "{0} *Rilevato movimento*"
+        "detected": "{0} *Rilevato movimento*",
+        "impact": "{0} *Impatto da parcheggiata*"
       },
       "proximity": {
         "very_close": "Molto vicino",
@@ -876,7 +882,10 @@
       },
       "recording_in_progress": "_Registrazione in corso_",
       "detected_at": "🕒 _Rilevato {0}_",
-      "cleared_no_event": "✅ Motion cleared — nessun evento registrato (filtrato come un falso avviso non-actor)."
+      "cleared_no_event": "✅ Motion cleared — nessun evento registrato (filtrato come un falso avviso non-actor).",
+      "body": {
+        "impact": "Urto o colpo registrato — tocca per rivedere"
+      }
     },
     "media": {
       "video_too_large": "📹 *Clip troppo grande per inviare*\n`{0}` ({1} MB)\nView it on the device — it exceeds the 50 MB Telegram limit.",
@@ -1871,7 +1880,21 @@
     "hard_brake_description": "Si attiva una volta ogni volta che l'auto frena bruscamente: rallenta di almeno 0,45 g per almeno 0,3 secondi, calcolato dalla velocità. Il valore è la frenata più intensa, in centesimi di g (57 = 0,57 g), e torna a 0 un minuto dopo. Aggiungi una condizione come \"almeno 60\" per attivarlo solo con frenate più decise.",
     "hard_accel": "Accelerazione brusca",
     "hard_accel_description": "Si attiva una volta ogni volta che l'auto accelera bruscamente: di almeno 0,35 g per almeno 0,3 secondi, calcolato dalla velocità. Il valore è l'accelerazione più intensa, in centesimi di g (40 = 0,40 g), e torna a 0 un minuto dopo. Aggiungi una condizione come \"almeno 50\" per attivarlo solo con accelerazioni più decise.",
-    "hundredths_g": "Centesimi di g"
+    "hundredths_g": "Centesimi di g",
+    "key_fob_proximity": "Prossimità telecomando",
+    "key_fob_proximity_description": "Indica se il telecomando fisico è stato rilevato di recente vicino all'auto, tramite il rilevamento di prossimità (non in modalità Apprendimento). Vicino può restare valido brevemente dopo lo sblocco per l'ingresso (fino a 15 secondi dal rilevamento). Lontano richiede un rapporto recente dall'auto che la chiave non c'è più; le letture vecchie vengono ignorate (la condizione smette di corrispondere) e non attivano un nuovo trigger. Non usare questa condizione da sola per spegnere o bloccare il veicolo.",
+    "launcher_accent": "Accento Launcher",
+    "launcher_accent_description": "Imposta il colore di accento di OverDrive Launcher, oppure fagli seguire di nuovo la luce ambiente dell'auto. Mentre segue la luce ambiente, un'automazione che cambia il colore ambiente ricolora anche la home.",
+    "launcher_accent_colour": "Accento",
+    "launcher_accent_ambient": "Abbina la luce ambiente",
+    "launcher_accent_mint": "Menta",
+    "launcher_accent_sky": "Blu",
+    "launcher_accent_amber": "Ambra",
+    "launcher_accent_coral": "Corallo",
+    "launcher_accent_violet": "Viola",
+    "launcher_accent_silver": "Argento",
+    "launcher_accent_paint": "Abbina vernice auto",
+    "launcher_accent_car_colours": "I colori ambiente dell'auto"
   },
   "messages": {
     "logged_out": "Disconnesso",
@@ -2333,7 +2356,15 @@
     "draft_forbidden_action": "La bozza validata contiene un'azione vietata.",
     "draft_incomplete_signal": "Il passaggio \"{0}\" della bozza usa il segnale incompleto \"{1}\". Ogni variabile dell'evento è obbligatoria, ad es. variable:name=MyFlag o speed:units=kmph.",
     "automation_missing_or_forbidden": "L'automazione è mancante o contiene un'azione vietata.",
-    "automation_schema_mismatch": "L'automazione non corrisponde allo schema di OverDrive."
+    "automation_schema_mismatch": "L'automazione non corrisponde allo schema di OverDrive.",
+    "config_headers_invalid": "Le intestazioni aggiuntive devono essere un oggetto JSON di nomi e valori.",
+    "config_headers_too_many": "Troppe intestazioni aggiuntive (massimo 16).",
+    "config_header_name_invalid": "I nomi delle intestazioni possono contenere solo lettere, cifre e trattini.",
+    "config_header_reserved": "Authorization, Content-Type e altre intestazioni di trasporto vengono impostate automaticamente.",
+    "config_header_value_too_long": "Il valore di un'intestazione è troppo lungo.",
+    "config_header_value_invalid": "Il valore di un'intestazione contiene caratteri non supportati.",
+    "config_headers_unprotected": "Impossibile proteggere i valori delle intestazioni su questo dispositivo.",
+    "config_headers_too_large": "Le intestazioni aggiuntive sono troppo lunghe."
   },
   "remote_access": {
     "server": {
@@ -2533,7 +2564,18 @@
     "speak_in_the_car": "Parlare nell'auto",
     "switch_v2l": "Attivare o disattivare V2L",
     "unlock_car": "Sbloccare l'auto",
-    "a_quick_control": "un controllo rapido"
+    "a_quick_control": "un controllo rapido",
+    "change_safekeep_uploads": "Modifica i caricamenti SafeKeep",
+    "create_a_share_link": "Crea un link di condivisione",
+    "delete_old_dashcam_files": "Elimina i vecchi file della dashcam BYD",
+    "delete_recordings": "Elimina registrazioni",
+    "format_the_sd_card": "Formatta la scheda SD",
+    "listen_to_the_cabin": "Ascolta il microfono dell'abitacolo",
+    "record_cabin_audio": "Registra l'audio dell'abitacolo nelle clip",
+    "stop_sentry_sooner": "Interrompi Sentry prima con batteria scarica",
+    "turn_off_emergency_disable": "Disattiva Disattivazione di emergenza",
+    "turn_on_cabin_listener": "Attiva l'ascoltatore dell'abitacolo",
+    "turn_off_sentry": "Disattiva Sentry"
   },
   "module_faults": {
     "notice": "Questa è una panoramica parziale degli avvisi in tempo reale, non una scansione DTC delle ECU. Non vengono inviati comandi diagnostici e non viene modificato alcuno stato del veicolo.",

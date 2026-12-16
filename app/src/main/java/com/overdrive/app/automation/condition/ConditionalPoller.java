@@ -17,7 +17,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 /**
- * A fixed-delay poll that exists only while an enabled automation references its signal.
+ * A fixed-delay poll that exists only while an enabled automation references its signal, or a Car value tile on the
+ * OverDrive Launcher's Home shows it (HomeSignals). Wanted by the Home alone it runs at its home pace (at least once a
+ * second by default: a tile needs no more), at its own pace again as soon as a rule references it.
  *
  * <p>A small shared scheduler dispatches each signal to its own single-thread worker.
  * A blocked vehicle read therefore cannot starve another signal, and the in-flight guard
@@ -45,11 +47,14 @@ final class ConditionalPoller {
 
     private final String name;
     private final long periodMs;
+    /** The pace while only the Home's tiles want it; never faster than [periodMs]. */
+    private final java.util.function.LongSupplier homePeriodMs;
     private final BooleanSupplier shouldRun;
     private final Runnable task;
     private final boolean vehicleState;
 
     private ScheduledFuture<?> future;
+    private long scheduledPeriod;
     private ExecutorService worker;
     private final AtomicBoolean inFlight = new AtomicBoolean(false);
     private final AtomicBoolean previouslyFailed = new AtomicBoolean(false);
@@ -63,23 +68,55 @@ final class ConditionalPoller {
     ConditionalPoller(
             String name, long periodMs, BooleanSupplier shouldRun, Runnable task,
             boolean vehicleState) {
+        this(name, periodMs, shouldRun, task, vehicleState, () -> periodMs);
+    }
+
+    /** As the others, with [homePeriodMs] the pace while the Home's tiles alone want it. */
+    ConditionalPoller(
+            String name, long periodMs, BooleanSupplier shouldRun, Runnable task,
+            boolean vehicleState, java.util.function.LongSupplier homePeriodMs) {
         if (periodMs <= 0L) throw new IllegalArgumentException("periodMs must be positive");
         this.name = name;
         this.periodMs = periodMs;
         this.shouldRun = shouldRun;
         this.task = task;
         this.vehicleState = vehicleState;
+        this.homePeriodMs = homePeriodMs;
+    }
+
+    /** The pace now: its own while a rule wants it, else its home pace (never faster than its own). */
+    long currentPeriod() {
+        boolean rules;
+        try {
+            rules = Automations.rulesOnly(shouldRun);
+        } catch (Throwable t) {
+            rules = true;
+        }
+        if (rules) return periodMs;
+        long home;
+        try {
+            home = homePeriodMs.getAsLong();
+        } catch (Throwable t) {
+            home = periodMs;
+        }
+        return Math.max(periodMs, home);
     }
 
     /** Start, keep, or cancel this poll according to its current reference predicate. */
     void refresh() {
         boolean wanted = safelyWanted();
+        long period = wanted ? currentPeriod() : periodMs;
         synchronized (this) {
             if (!wanted) {
                 cancelLocked();
                 return;
             }
-            if (future != null && !future.isDone() && !future.isCancelled()) return;
+            if (future != null && !future.isDone() && !future.isCancelled()) {
+                if (scheduledPeriod == period) return;
+                // a new pace (a rule now references it, or only the Home's tiles do): start again at it
+                cancelLocked();
+            }
+            scheduledPeriod = period;
 
             long token = ++generation;
             AtomicBoolean first = new AtomicBoolean(true);
@@ -143,7 +180,7 @@ final class ConditionalPoller {
                     inFlight.set(false);
                     logger.error(name + " poll dispatch failed", dispatchFailed);
                 }
-            }, 0L, periodMs, TimeUnit.MILLISECONDS);
+            }, 0L, period, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -184,5 +221,9 @@ final class ConditionalPoller {
 
     synchronized long generationForTest() {
         return generation;
+    }
+
+    synchronized long scheduledPeriodForTest() {
+        return future != null && !future.isDone() && !future.isCancelled() ? scheduledPeriod : 0L;
     }
 }

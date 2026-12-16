@@ -224,8 +224,8 @@
     <string name="camera_decoupled_lane_subtitle">Copies each camera frame before it is recorded, so a recording stall can never starve the car\'s own reverse-camera view. Default camera mode only; uses about 60 MB of GPU memory and one extra GPU step per frame. Takes effect on the next camera restart (the car turned off and on again, or a camera service restart).</string>
     <string name="camera_recording_engine_title">Recording engine</string>
     <string name="camera_recording_engine_label">Record on the CPU while the car is on</string>
-    <string name="camera_recording_engine_hint">CPU: the smoothest screen while you drive.\nGPU: the best recordings. Lens correction and the speed/time overlay are always saved in the clip.</string>
-    <string name="camera_recording_engine_subtitle">On the CPU with lens correction on, clips have no speed/time overlay and are corrected only when you play them in OverDrive. Copies sent to Telegram, backed up to the cloud or downloaded stay uncorrected. When the car is off, Sentry records on the GPU so its AI keeps the CPU. On by default on DiLink 3. Changing it restarts the camera service.</string>
+    <string name="camera_recording_engine_hint">CPU: the smoothest screen while you drive.\nGPU: the best recordings. Lens correction and the car data overlay are always saved in the clip.</string>
+    <string name="camera_recording_engine_subtitle">On the CPU with lens correction on, clips have no car data overlay and are corrected only when you play them in OverDrive. Copies sent to Telegram, backed up to the cloud or downloaded stay uncorrected. When the car is off, Sentry records on the GPU so its AI keeps the CPU. On by default on DiLink 3. Changing it restarts the camera service.</string>
     <string name="camera_fast_ai_copy_title">AI frame copy</string>
     <string name="camera_fast_ai_copy_label">Fast frame copy for AI detection</string>
     <string name="camera_fast_ai_copy_hint">Passes camera frames to the AI detector about twice as fast, so Sentry uses less CPU while it watches the car. Recordings are not affected.</string>
@@ -554,17 +554,17 @@
     <string name="reset_cat_soh">Battery health calibration</string>
     <string name="reset_cat_soh_desc">Re-detects the rated capacity and restarts the estimate from the car\'s battery data</string>
     <string name="reset_cat_abrp_token">ABRP token</string>
-    <string name="reset_cat_abrp_token_desc">Disables ABRP telemetry until re-paired</string>
+    <string name="reset_cat_abrp_token_desc">Disables ABRP live data until re-paired</string>
     <string name="reset_cat_byd_cloud">BYD Cloud credentials</string>
     <string name="reset_cat_byd_cloud_desc">Username, login key, VIN — re-login required</string>
     <string name="reset_cat_recordings">Recordings (videos)</string>
     <string name="reset_cat_recordings_desc">All MP4s in the recordings folder</string>
     <string name="reset_cat_sentry_events">Sentry events</string>
-    <string name="reset_cat_sentry_events_desc">Sentry event clips and JSON sidecars</string>
+    <string name="reset_cat_sentry_events_desc">Sentry event clips and their detail files</string>
     <string name="reset_cat_proximity">Proximity recordings</string>
     <string name="reset_cat_proximity_desc">Radar-triggered event MP4s</string>
-    <string name="reset_cat_trip_files">Trip telemetry files</string>
-    <string name="reset_cat_trip_files_desc">Per-trip JSON telemetry on disk</string>
+    <string name="reset_cat_trip_files">Detailed trip data</string>
+    <string name="reset_cat_trip_files_desc">Detailed data saved for each trip</string>
 
     <!-- fragment_abrp_settings -->
 
@@ -619,12 +619,12 @@
 
     <!-- v5 redesign: SOTA empty state with CTA + tile type badges -->
     <string name="recording_lib_empty_title">No recordings match</string>
-    <string name="recording_lib_empty_body">Try adjusting your date range or chip filters.</string>
+    <string name="recording_lib_empty_body">Try adjusting your date range or filters.</string>
     <string name="recording_lib_empty_clear_filters">Clear filters</string>
     <!-- Shown on the empty-state body when there are zero clips on disk
          (no filter is active). Sets a friendlier tone than "No recordings match". -->
     <string name="recording_lib_empty_disk_title">Nothing recorded yet</string>
-    <string name="recording_lib_empty_disk_body">Captures will appear here as soon as the dashcam or Sentry saves a clip.</string>
+    <string name="recording_lib_empty_disk_body">Recordings will appear here as soon as the dashcam or Sentry saves a clip.</string>
     <!-- Shown while the daemon is warming the H2 recording index on cold
          start. Includes a progress counter when the daemon reports done/total,
          otherwise a static body. The library re-polls every 1.5s and
@@ -785,8 +785,8 @@
     <string name="toast_checking_for_updates">Checking for updates…</string>
     <string name="toast_app_up_to_date">App is up to date (%1$s)</string>
     <string name="toast_update_check_failed">Update check failed: %1$s</string>
-    <string name="update_check_error_github_http">GitHub API error: HTTP %1$d</string>
-    <string name="update_check_error_no_apk">No APK found in release</string>
+    <string name="update_check_error_github_http">GitHub returned an error (HTTP %1$d)</string>
+    <string name="update_check_error_no_apk">No app file to install was found in this release</string>
     <string name="update_check_error_unreachable">Couldn\'t reach GitHub. Check the internet connection and try again.</string>
 
     <!-- Update dialog + version picker -->
@@ -914,7 +914,7 @@
     <string name="reset_label_recordings">Recordings</string>
     <string name="reset_label_sentry_events">Sentry events</string>
     <string name="reset_label_proximity">Proximity recordings</string>
-    <string name="reset_label_trip_files">Trip telemetry files</string>
+    <string name="reset_label_trip_files">Detailed trip data</string>
 
     <!-- ROI dialog -->
 
@@ -1376,7 +1376,7 @@
     <string name="settings_backup_restore_confirm_msg">This replaces your current Overdrive settings with the backup and reloads services. It only works on the same head unit the backup was made on.</string>
     <string name="settings_backup_restore_confirm_btn">Restore</string>
     <string name="settings_backup_restart_hint">Settings restored. Turn the Camera service off and on again in Background services to make sure every restored setting is applied.</string>
-    <string name="settings_backup_trips_prompt">Include your trip history (distance, energy, cost, scores, start/end locations)? Detailed per-trip telemetry is not included. The file will contain your location history — keep it private.</string>
+    <string name="settings_backup_trips_prompt">Include your trip history (distance, energy, cost, scores, start/end locations)? Detailed route and chart data for each trip is not included. The file will contain your location history — keep it private.</string>
     <string name="settings_backup_settings_only">Settings only</string>
     <string name="settings_backup_with_trips">Include trips</string>
     <!-- Support-development section: tiered options, low-cost first.
@@ -1749,7 +1749,7 @@
     <string name="integrations_status_not_set_up">Not set up</string>
     <string name="integrations_telegram_desc">Send drive summaries, motion alerts, and SOS notifications to your private Telegram bot.</string>
     <string name="integrations_abrp_desc">Push live battery and route data to A Better Routeplanner for charging predictions.</string>
-    <string name="integrations_mqtt_desc">Publish vehicle telemetry to Home Assistant or any MQTT broker.</string>
+    <string name="integrations_mqtt_desc">Publish vehicle data to Home Assistant or any MQTT broker.</string>
     <string name="integrations_byd_cloud_desc">Connect your BYD app account to enable remote commands like door lock, flash lights, and horn.</string>
     <string name="nav_page_safekeep">SafeKeep</string>
     <string name="integrations_safekeep_desc">Keep a safe copy of Sentry clips, dashcam recordings and trips in your own Google Drive, OneDrive, NAS or S3 storage.</string>
@@ -1840,7 +1840,7 @@
     <string name="settings_quick_language_label">Language</string>
 
     <!-- Section row subtitles (portrait) -->
-    <string name="settings_section_recording_subtitle">Pre/post buffers, codec, storage limits.</string>
+    <string name="settings_section_recording_subtitle">Time recorded before and after an event, video format, storage limits.</string>
     <string name="settings_section_surveillance_subtitle">Arm mode, safe locations, deterrent.</string>
     <string name="settings_section_storage_subtitle">Where recordings go, space limits, BYD dashcam cleanup.</string>
     <string name="settings_section_daemons_subtitle">Cloudflared, Zrok, Telegram, MQTT runners.</string>
@@ -2007,7 +2007,7 @@
     <!-- Privacy pane — stance + storage summary + reset               -->
     <!-- ============================================================ -->
     <string name="settings_privacy_stance_title">On-device by default</string>
-    <string name="settings_privacy_stance_body">OverDrive runs entirely on the head unit. No telemetry leaves your car except via the tunnels and integrations you explicitly configure.</string>
+    <string name="settings_privacy_stance_body">OverDrive runs entirely on the head unit. No driving data leaves your car except via the tunnels and integrations you explicitly configure.</string>
     <string name="settings_privacy_overline_storage">LOCAL STORAGE</string>
     <string name="settings_privacy_overline_reset">DATA RESET</string>
     <string name="settings_privacy_storage_clips_label">Clips on disk</string>
@@ -2015,7 +2015,7 @@
     <string name="settings_privacy_storage_unavailable">Unavailable</string>
     <string name="settings_privacy_storage_count_format">%1$d clip</string>
     <string name="settings_privacy_storage_count_format_plural">%1$d clips</string>
-    <string name="settings_privacy_reset_subtitle">Choose categories: recordings, events, background service settings, cached telemetry…</string>
+    <string name="settings_privacy_reset_subtitle">Choose categories: recordings, events, background service settings, detailed trip data…</string>
 
     <!-- Diagnostics — log verbosity. On the Privacy pane because logs are on-device
          data and this decides how much gets written. Segment labels are single words;
@@ -2062,8 +2062,8 @@
     <string name="settings_security_autolock_5min">After 5 minutes</string>
     <string name="settings_security_autolock_15min">After 15 minutes</string>
     <string name="settings_security_autolock_never">Never auto-lock by time</string>
-    <string name="settings_security_recovery_title">ADB recovery</string>
-    <string name="settings_security_recovery_body">Forgotten PIN can be cleared from a host machine over USB debugging without a factory reset. Run this command, then reopen the app.</string>
+    <string name="settings_security_recovery_title">Recover from a computer</string>
+    <string name="settings_security_recovery_body">A forgotten PIN can be cleared from a computer over USB debugging, without a factory reset. Run this command, then reopen the app.</string>
     <!-- Verbatim ADB command. translatable=false so the i18n pipeline
          doesn't localize the literal path/command — translators following
          Crowdin would otherwise risk breaking the only recovery path. -->
@@ -2285,7 +2285,7 @@
     <string name="roadsense_map_confirmed_toast">Hazard confirmed</string>
     <string name="roadsense_map_deleted_toast">Hazard removed</string>
     <string name="roadsense_map_action_failed">Could not reach RoadSense. Try again.</string>
-    <string name="roadsense_map_no_location">Waiting for GPS fix…</string>
+    <string name="roadsense_map_no_location">Waiting for GPS…</string>
     <!-- Navigation: search + routing + turn-by-turn -->
     <string name="roadsense_map_search_hint">Search destination</string>
     <string name="roadsense_map_search_action">Search</string>
@@ -2477,8 +2477,8 @@
     <!-- Cluster overlay switches (same settings as RoadSense → Map → Cluster projection) -->
     <string name="projection_speed_overlay_title">Show speed on cluster</string>
     <string name="projection_speed_overlay_desc">Overlay your current speed on anything projected to the cluster: apps, the map or the blind-spot camera. Same setting as in RoadSense. (Hidden while this screen\'s mirror is open.)</string>
-    <string name="projection_adas_hide_title">Hide ADAS box while projecting</string>
-    <string name="projection_adas_hide_desc">Hide the car\'s driver-assist (ADAS) box on the cluster while something is projected, on cars that support it. Same setting as in RoadSense. If you turn it off during a projection, the box comes back when that projection ends.</string>
+    <string name="projection_adas_hide_title">Hide driver assistance box while projecting</string>
+    <string name="projection_adas_hide_desc">Hide the car\'s own driver assistance box on the cluster while something is projected, on cars that support it. Same setting as in RoadSense. If you turn it off during a projection, the box comes back when that projection ends.</string>
     <string name="projection_setting_save_failed">Could not save this setting.</string>
 
     <!-- Cluster transport (which OEM protocol drives the cluster projection) -->
@@ -2563,11 +2563,11 @@
     <string name="network_warn_cancel">Cancel</string>
     <!-- Hotspot state line when it is off after a failure, and failure toasts. -->
     <string name="network_hotspot_err_data_limit">data limit reached</string>
-    <string name="network_hotspot_err_keepalive">could not suppress the WiFi keep-alive</string>
+    <string name="network_hotspot_err_keepalive">couldn\'t stop OverDrive from turning WiFi back on</string>
     <string name="network_hotspot_err_start_failed">start failed</string>
     <string name="network_hotspot_err_ap_failed">access point failed</string>
     <string name="network_hotspot_toast_data_limit">data limit reached — raise or reset the limit first</string>
-    <string name="network_hotspot_toast_prepare_failed">could not prepare the radio — try again</string>
+    <string name="network_hotspot_toast_prepare_failed">couldn\'t get WiFi ready — try again</string>
     <string name="network_hotspot_toast_start_failed">could not start the hotspot</string>
     <string name="network_hotspot_toast_stop_failed">stop reported a failure</string>
     <string name="network_hotspot_limit_title">Hotspot data limit reached</string>

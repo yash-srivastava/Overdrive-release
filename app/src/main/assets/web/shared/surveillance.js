@@ -1856,7 +1856,7 @@ BYD.surveillance = {
             const proceed = BYD.utils.confirmDialog({
                 title: t('surveillance.usb_off_confirm_title', 'Turn off USB power?'),
                 body: t('surveillance.usb_off_confirm_body',
-                    'The SD card shares the USB power rail, so it will be unpowered while parked. '
+                    'The SD card shares power with the USB ports, so it will be unpowered while parked. '
                     + 'Sentry will be switched to Internal storage so recording keeps working. '
                     + 'You can switch back to the SD card after turning USB power on again.'),
                 confirmLabel: t('surveillance.usb_off_confirm_ok', 'Turn off & use Internal'),
@@ -1951,7 +1951,7 @@ BYD.surveillance = {
                       const msg = wakeOnly
                           ? (on
                               ? t('surveillance.keep_usb_wake_saved_on',
-                                  'Android wake requested while parked; hardware power remains best-effort')
+                                  'The head unit will try to stay awake while parked; USB and SD-card power is not guaranteed')
                               : t('surveillance.keep_usb_wake_saved_off',
                                   'The head unit may sleep while parked (applies from the next switch-off)'))
                           : (on
@@ -2176,9 +2176,9 @@ BYD.surveillance = {
               if (BYD.utils && BYD.utils.toast) {
                   const msg = on
                       ? t('surveillance.di5_cloud_keepalive_saved_on',
-                          'DI5 cloud keep-alive enabled')
+                          'DiLink 5 cloud keep-alive enabled')
                       : t('surveillance.di5_cloud_keepalive_saved_off',
-                          'DI5 cloud keep-alive disabled');
+                          'DiLink 5 cloud keep-alive disabled');
                   BYD.utils.toast(msg, 'success');
               }
           }).catch(function (error) {
@@ -2191,7 +2191,7 @@ BYD.surveillance = {
               self.applyDi5CloudKeepAliveUI();
               if (BYD.utils && BYD.utils.toast) {
                   const fallback = error && error.message
-                      ? error.message : 'Could not save DI5 cloud keep-alive';
+                      ? error.message : 'Could not save DiLink 5 cloud keep-alive';
                   BYD.utils.toast(t(
                       'surveillance.di5_cloud_keepalive_save_failed',
                       fallback), 'error');
@@ -2270,11 +2270,11 @@ BYD.surveillance = {
             title: t('surveillance.di5_parked_keepalive_confirm_title',
                 'Enable DiLink 5 parked keep-alive?'),
             body: t('surveillance.di5_parked_keepalive_confirm_body',
-                'This feature helps keep the head unit and vehicle systems awake '
-                + 'while the car is off. It works locally without cloud or internet access, '
-                + 'uses more 12V battery, and depends on the vehicle firmware. It stops below '
-                + 'the voltage cutoff. Enable it only after verifying parked ADB and camera '
-                + 'availability on your vehicle.'),
+                'This helps keep the head unit and the car\'s systems awake while the car is '
+                + 'off. It works without BYD Cloud or internet access, uses more 12V battery, '
+                + 'and depends on the car\'s own software. It stops if the car reports a low 12V '
+                + 'battery. After enabling it, check that OverDrive and the cameras still work '
+                + 'while the car is parked.'),
             confirmLabel: t('surveillance.di5_parked_keepalive_confirm_ok', 'Enable'),
             cancelLabel: t('common.cancel', 'Cancel'),
             danger: false
@@ -2291,7 +2291,7 @@ BYD.surveillance = {
             self.config.di5ParkedKeepAlive = previous;
             if (BYD.utils && BYD.utils.toast) {
                 BYD.utils.toast(t('surveillance.di5_parked_keepalive_save_failed',
-                    'Could not save DI5 parked keep-alive'), 'error');
+                    'Could not save DiLink 5 parked keep-alive'), 'error');
             }
         });
     },
@@ -2313,9 +2313,9 @@ BYD.surveillance = {
               if (BYD.utils && BYD.utils.toast) {
                   const msg = on
                       ? t('surveillance.di5_parked_keepalive_saved_on',
-                          'DI5 parked keep-alive enabled (applies on the next parked tick)')
+                          'DiLink 5 parked keep-alive enabled (applies while the car is off)')
                       : t('surveillance.di5_parked_keepalive_saved_off',
-                          'DI5 parked keep-alive disabled');
+                          'DiLink 5 parked keep-alive disabled');
                   BYD.utils.toast(msg, 'success');
               }
           }).catch(function (error) {
@@ -2329,7 +2329,7 @@ BYD.surveillance = {
               self.applyDi5ParkedKeepAliveUI();
               if (BYD.utils && BYD.utils.toast) {
                   const fallback = error && error.message
-                      ? error.message : 'Could not save DI5 parked keep-alive';
+                      ? error.message : 'Could not save DiLink 5 parked keep-alive';
                   BYD.utils.toast(t(
                       'surveillance.di5_parked_keepalive_save_failed',
                       fallback), 'error');
@@ -2683,7 +2683,7 @@ BYD.surveillance = {
             self._setAssistOffLocal(control, previous);
             if (BYD.utils && BYD.utils.toast) {
                 BYD.utils.toast(t('surveillance.assist_off_confirm_unavailable',
-                    'Confirmation unavailable — the assist-off setting was not enabled'), 'error');
+                    'Confirmation unavailable — the setting was not enabled'), 'error');
             }
             return;
         }
@@ -2694,29 +2694,29 @@ BYD.surveillance = {
             ? t('surveillance.assist_off_while_driving', 'Apply even when already driving')
             : t('surveillance.assist_off_' + control, control.toUpperCase());
         let body = controlName + '. ' + (drive ? t('surveillance.assist_off_while_driving_confirm_body',
-            'The selected features are switched off as soon as the car\'s assist service is '
-            + 'ready, even if you have already pulled away, instead of skipping that ignition. '
+            'The selected features are switched off as soon as the car is '
+            + 'ready, even if you have already pulled away, instead of being skipped for that start. '
             + 'This changes driver-assistance settings while the car is moving, as the car\'s own '
             + 'settings allow.') : t('surveillance.assist_off_confirm_body',
-            'This disables a driver-assistance feature at EVERY ignition, as soon as the '
-            + 'car\'s assist service is ready and only while the car is stationary (unless '
-            + '"Apply even when already driving" is on). The car '
-            + 'would otherwise keep or restore that feature on each power cycle. The write is '
-            + 'read back to confirm where the car offers a readback. Enable it only if you '
+            'This turns a driver-assistance feature off EVERY time the car turns on, as soon as the '
+            + 'car is ready and only while it is stopped (unless '
+            + '"Apply even when already driving" is on). Otherwise the car '
+            + 'keeps that feature, or turns it back on, at each start. Where the car allows it, '
+            + 'OverDrive then checks that the feature is off. Enable it only if you '
             + 'understand what this feature does on your car.'));
         if (this._parkedAssist(control)) {
             body = controlName + '. ' + t('surveillance.assist_off_' + control + '_parked_desc',
                 'Only while in Park at 0 km/h. Check this setting on the car.');
         } else if (control === 'cpd') {
             body += ' ' + t('surveillance.assist_off_cpd_desc',
-                'For cars with no cabin-camera CPD switch, such as the Sealion 7 model.');
+                'For cars with no cabin-camera child presence detection switch, such as the Sealion 7 model.');
         }
         const proceed = BYD.utils.confirmDialog({
             title: drive
                 ? t('surveillance.assist_off_while_driving_confirm_title',
-                    'Apply the assist-off profile while driving?')
+                    'Turn the selected features off while driving?')
                 : t('surveillance.assist_off_confirm_title',
-                    'Turn a driver-assistance feature off at every ignition?'),
+                    'Turn a driver-assistance feature off every time the car turns on?'),
             body: body,
             confirmLabel: t('surveillance.assist_off_confirm_ok', 'Enable'),
             cancelLabel: t('common.cancel', 'Cancel'),
@@ -2763,9 +2763,9 @@ BYD.surveillance = {
               if (BYD.utils && BYD.utils.toast) {
                   const msg = on
                       ? t('surveillance.assist_off_saved_on',
-                          'Assist-off enabled (applies at the next ignition)')
+                          'Saved — applies the next time the car turns on')
                       : t('surveillance.assist_off_saved_off',
-                          'Assist-off disabled');
+                          'Saved');
                   BYD.utils.toast(msg, 'success');
               }
           }).catch(function (error) {
@@ -3642,8 +3642,8 @@ BYD.surveillance = {
         swapKeepUsbText(keepUsbName, 'surveillance.keep_usb_wake_name',
             'Keep head unit awake while parked');
         swapKeepUsbText(keepUsbDesc, 'surveillance.keep_usb_wake_desc',
-            'Uses Android CPU and network locks after the car is switched off. '
-                + 'The vehicle firmware may still remove USB or SD-card power.');
+            'Asks the head unit\'s processor and Wi-Fi to stay awake after the car is '
+                + 'switched off. The car may still put the head unit to sleep or cut power to the USB ports or SD card.');
         if (keepUsbNote) keepUsbNote.style.display = wakeOnly ? 'block' : 'none';
         // Reflect the "recording to Internal because USB power is off" notice.
         this.updateUsbPowerStorageNotice();

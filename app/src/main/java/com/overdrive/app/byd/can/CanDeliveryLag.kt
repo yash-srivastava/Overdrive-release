@@ -128,7 +128,9 @@ internal class CanDeliveryLag(private val periodMs: Double = PERIOD_MS) {
         private const val STEADY_DRIFT_MS = 100L
 
         /** The counter of a whole 0x418 frame (the six-byte header, then the payload), or -1. */
-        fun counterOf(frame: ByteArray): Int =
-            if (frame.size < CanKey.HEADER_BYTES + 8) -1 else (frame[CanKey.HEADER_BYTES + 6].toInt() shr 4) and COUNTER_MASK
+        fun counterOf(frame: ByteArray): Int {
+            val data = CanKey.dataOffset(frame)
+            return if (frame.size < data + 8) -1 else (frame[data + 6].toInt() shr 4) and COUNTER_MASK
+        }
     }
 }

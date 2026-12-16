@@ -15,9 +15,11 @@ public final class WidgetsContract {
      * (WidgetsState.SECTION_SIGNALS), asked for by group ({@link #INTEREST_SIGNALS}). 6 (lv2-power):
      * {@link #INTEREST_POWER}. 7 (lv2-conn): the home's Connections dropdown, which switches the head unit's radios
      * through core ({@link #ACTION_RADIO}) and shows the joined Wi-Fi network core names for it
-     * (WidgetsState.SECTION_CONNECTIONS, {@link #INTEREST_CONNECTIONS}).
+     * (WidgetsState.SECTION_CONNECTIONS, {@link #INTEREST_CONNECTIONS}). 8 (car values): the Home's Car value and Car
+     * control tiles: the car values core reads asked for by key (IRailsWidgets.setValueKeys, WidgetsState.SECTION_VALUES),
+     * this car's controls (IRailsWidgets.controlsJson) and their run (IRailsWidgets.runControl).
      */
-    public static final int VERSION = 7;
+    public static final int VERSION = 8;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
@@ -102,6 +104,50 @@ public final class WidgetsContract {
             default: return NO_KEYS;
         }
     }
+
+    // ── Car values and Car controls (version 8) ──────────────────────────────────────────────────────────────────
+    // A Home tile shows one car value (the launcher's catalog key, glasskit CarSignals) or carries one vehicle control
+    // (CarControls). The launcher computes the values its own car feed has; for the others it tells core the keys the
+    // Home shows now (IRailsWidgets.setValueKeys, none while it is hidden), and core reads only those, once each however
+    // many tiles show them, and sends what changed (WidgetsState.SECTION_VALUES). A control costs nothing until it runs.
+
+    /** The most car value keys one launcher asks core to read at once; the rest are ignored. */
+    public static final int VALUE_KEYS_MAX = 32;
+
+    /** The longest key or control id: a letter, then 1..48 of lowercase letters, digits, {@code _} and {@code .}. */
+    public static final int KEY_MAX = 49;
+
+    /**
+     * Whether {@code key} can name a car value or a control (a layout's wire {@code value:<key>}, {@code control:<id>}):
+     * {@code ^[a-z][a-z0-9_.]{1,48}$}.
+     */
+    public static boolean validKey(String key) {
+        if (key == null || key.length() < 2 || key.length() > KEY_MAX) return false;
+        char first = key.charAt(0);
+        if (first < 'a' || first > 'z') return false;
+        for (int i = 1; i < key.length(); i++) {
+            char c = key.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '.')) return false;
+        }
+        return true;
+    }
+
+    /**
+     * What core takes of a launcher's {@code keys}: the valid ones ({@link #validKey}), each once, in the order sent, at
+     * most {@link #VALUE_KEYS_MAX}. Never null.
+     */
+    public static String[] valueKeysOf(String[] keys) {
+        if (keys == null || keys.length == 0) return NO_KEYS;
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        for (String k : keys) {
+            if (out.size() >= VALUE_KEYS_MAX) break;
+            if (validKey(k)) out.add(k);
+        }
+        return out.toArray(new String[0]);
+    }
+
+    /** {@link IRailsWidgets}.runControl's arg for a toggle: on (locks, opens, starts) or off. */
+    public static final int CONTROL_ON = 1, CONTROL_OFF = 0;
 
     // ── Actions (IRailsWidgets.act) ──────────────────────────────────────────────────────────────────────────────
     /** Runs automation {@code text} (a shortcut key; {@code arg} its slot). */
