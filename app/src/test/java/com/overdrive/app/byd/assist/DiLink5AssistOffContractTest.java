@@ -317,7 +317,7 @@ public class DiLink5AssistOffContractTest {
         assertTrue(toggleBody.contains("surveillance.assist_off_while_driving_confirm_body"));
         String english = read("app/src/main/assets/web/i18n/en.json");
         String hebrew = read("app/src/main/assets/web/i18n/he.json");
-        assertTrue(english.contains("\"assist_off_cpd_desc\": \"For cars with no cabin-camera CPD switch, such as the Sealion 7 model:"));
+        assertTrue(english.contains("\"assist_off_cpd_desc\": \"For cars with no cabin-camera child presence detection switch, such as the Sealion 7 model:"));
         for (String key : new String[] {
                 "\"assist_off_cpd\"", "\"assist_off_lda\"", "\"assist_off_elka\"",
                 "\"assist_off_dms\"", "\"assist_off_slw\"", "\"assist_off_confirm_title\"",
