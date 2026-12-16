@@ -2595,7 +2595,7 @@
       "brakes": "Brakes / ABS",
       "steering": "Steering",
       "airbags": "Airbags / SRS",
-      "adas": "Driver assistance / ADAS",
+      "adas": "Driver assistance",
       "traction_battery": "Drive battery",
       "motor_cooling": "Drive system and cooling",
       "body_control": "Body, lights and network"

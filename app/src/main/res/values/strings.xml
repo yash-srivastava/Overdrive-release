@@ -2471,8 +2471,8 @@
     <!-- Cluster overlay switches (same settings as RoadSense → Map → Cluster projection) -->
     <string name="projection_speed_overlay_title">Show speed on cluster</string>
     <string name="projection_speed_overlay_desc">Overlay your current speed on anything projected to the cluster: apps, the map or the blind-spot camera. Same setting as in RoadSense. (Hidden while this screen\'s mirror is open.)</string>
-    <string name="projection_adas_hide_title">Hide ADAS box while projecting</string>
-    <string name="projection_adas_hide_desc">Hide the car\'s driver-assist (ADAS) box on the cluster while something is projected, on cars that support it. Same setting as in RoadSense. If you turn it off during a projection, the box comes back when that projection ends.</string>
+    <string name="projection_adas_hide_title">Hide driver assistance box while projecting</string>
+    <string name="projection_adas_hide_desc">Hide the car\'s own driver assistance box on the cluster while something is projected, on cars that support it. Same setting as in RoadSense. If you turn it off during a projection, the box comes back when that projection ends.</string>
     <string name="projection_setting_save_failed">Could not save this setting.</string>
 
     <!-- Cluster transport (which OEM protocol drives the cluster projection) -->
