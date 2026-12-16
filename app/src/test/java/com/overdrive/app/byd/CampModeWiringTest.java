@@ -53,6 +53,28 @@ public class CampModeWiringTest {
         assertTrue(engine.contains("afterPass(next);"));
     }
 
+    @Test
+    public void theParkWatchRestsWithTheCarOffAndFailsOpen() throws Exception {
+        String watch = method(read(ENGINE), "static void watchPark()",
+                "static CampModePolicy policy()");
+
+        assertTrue(watch.contains("DrivingSafetyGuard.isAccConfirmedOff()) return;"));
+        int caught = watch.indexOf("catch (Throwable t)");
+        assertTrue(caught > 0);
+        assertTrue("a Park check that throws still runs the pass",
+                watch.lastIndexOf("pass();") > caught);
+    }
+
+    @Test
+    public void theSocketBatteryAlertReadsAFreshCharge() throws Exception {
+        String soc = method(read(ENGINE), "public Double socPercent()",
+                "public Double auxVolts()");
+
+        assertTrue(soc.contains("socFrom(carStatus())"));
+        assertFalse("a reading kept forever never shows the battery falling",
+                soc.contains("cachedCar"));
+    }
+
     private static String method(String source, String from, String to) {
         int start = source.indexOf(from);
         int end = source.indexOf(to, start);
