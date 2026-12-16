@@ -27,8 +27,8 @@ import java.util.concurrent.Executors
  * The key path reads memory only (KeyMapDispatcher must never block it). Whether a visit is on is ServiceVisit's state
  * in this process: the daemon's push, or the last config read. ServiceVisit.isHiddenInConfig() may read the config file
  * and wait for its lock, so it runs off the key path, with the read of the preset's combo: at the accessibility
- * service's connect, when a visit starts, then every [CHECK_VISIT_MS] of key presses during one and every
- * [CHECK_IDLE_MS] otherwise. With no hidden visit nothing else happens: every key goes on to key mapping as before.
+ * service's connect, when a visit starts, then every [CHECK_VISIT_MS] of key presses during one. With no hidden visit
+ * nothing else happens: every key goes on to key mapping as before, with no lock, no allocation and no config read.
  */
 internal object ServiceVisitExit {
     private const val TAG = "ServiceVisitExit"
@@ -40,11 +40,15 @@ internal object ServiceVisitExit {
     internal const val EXTRA_SERVICE_EXIT = "com.overdrive.app.extra.SERVICE_VISIT_EXIT"
     // ServiceVisit's config cache: a read sooner would not see anything newer.
     private const val CHECK_VISIT_MS = 2_000L
-    // Without a visit only a backstop (the daemon pushes a visit's start): as rare as key mapping's re-enable poll.
+    // Right after a visit, while a press of it is under way: as rare as key mapping's re-enable poll. Without a visit
+    // nothing is read at all (the daemon pushes a visit's start).
     private const val CHECK_IDLE_MS = 30_000L
     // Longer than a hold of a wheel key: a press whose UP was lost is decided again this long after its DOWN.
     private const val PRESS_TTL_MS = 10_000L
     private const val PRESET_SECTION = "serviceModePreset"
+    // Key codes up to Key Mapping's own limit (1000) have an idle slot; a higher one is decided by its visit alone.
+    private const val IDLE_SLOTS = 1024
+    private const val NO_PRESS = Long.MIN_VALUE
 
     /** What the watcher needs from the head unit; JVM tests use a fake. */
     internal interface Car {
@@ -61,6 +65,9 @@ internal object ServiceVisitExit {
         fun exitKeys(): IntArray?
 
         fun hasPin(): Boolean
+
+        /** A pad the combo opened is still on screen: the combo opens no second one over it. */
+        fun padOpen(): Boolean
 
         /** Opens the PIN pad; false when it could not. */
         fun showPinPad(): Boolean
@@ -87,6 +94,12 @@ internal object ServiceVisitExit {
     // Guarded by lock: each key's press under way, so its repeats and UP go where its DOWN went.
     private val presses = HashMap<Int, Press>()
     @Volatile private var watching = false
+    // Guarded by lock for writes: some press under way went to the watcher (a visit that just ended still has it).
+    @Volatile private var pressWatched = false
+    // Outside a visit, the key path's only note: each key's DOWN under way (when), NO_PRESS when none. One slot per
+    // key code, written by the key path alone and allocated once: a visit that starts mid-press leaves that press to
+    // key mapping, as a press goes one way whole (see [routeLocked]).
+    private val idleDownAt = LongArray(IDLE_SLOTS).also { it.fill(NO_PRESS) }
     // The first key checks at once.
     @Volatile private var checkedAtMs = -CHECK_IDLE_MS
     // A fault on the key path is logged once per process: keys then go to key mapping and the on-car exit is off.
@@ -100,8 +113,14 @@ internal object ServiceVisitExit {
     fun watch(keyCode: Int, isDown: Boolean, repeatCount: Int): Boolean {
         return try {
             val c = car
-            val now = c.nowMs()
             val hidden = c.hidden()
+            val now = c.nowMs()
+            if (!hidden && !watching && !pressWatched) {
+                // No visit on, none just over, and no press of one under way: key mapping's, with no lock, nothing
+                // allocated and no config read (a visit's start comes with the daemon's push, or warmUp's read).
+                if (keyCode in 0 until IDLE_SLOTS) idleDownAt[keyCode] = if (isDown) now else NO_PRESS
+                return false
+            }
             val every = if (hidden) CHECK_VISIT_MS else CHECK_IDLE_MS
             if (hidden != watching || now - checkedAtMs >= every) recheck(c, now, hidden)
             var matched = false
@@ -150,8 +169,10 @@ internal object ServiceVisitExit {
     fun teardown() {
         synchronized(lock) {
             presses.clear()
+            pressWatched = false
             combo.reset()
         }
+        idleDownAt.fill(NO_PRESS)
     }
 
     /**
@@ -161,14 +182,28 @@ internal object ServiceVisitExit {
      * UP. The UP ends the press; one whose UP was lost is decided again [PRESS_TTL_MS] after its DOWN.
      */
     private fun routeLocked(keyCode: Int, isDown: Boolean, hidden: Boolean, now: Long): Boolean {
-        val press = presses[keyCode]?.takeIf { now - it.atMs in 0..PRESS_TTL_MS }
+        val press = presses[keyCode]?.takeIf { now - it.atMs in 0..PRESS_TTL_MS } ?: startedIdle(keyCode, now)
         val watched = press?.watched ?: hidden
         if (!isDown) {
             presses.remove(keyCode)
         } else if (press == null) {
             presses[keyCode] = Press(watched, now)
+        } else if (presses[keyCode] !== press) {
+            presses[keyCode] = press
         }
+        // Presses whose UP was lost go once they are decided again; what is left says whether any is the watcher's.
+        presses.values.removeAll { now - it.atMs !in 0..PRESS_TTL_MS }
+        pressWatched = presses.values.any { it.watched }
         return watched
+    }
+
+    /** A press whose DOWN came with no visit (noted by the key path alone): key mapping's whole. Guarded by lock. */
+    private fun startedIdle(keyCode: Int, now: Long): Press? {
+        if (keyCode !in 0 until IDLE_SLOTS) return null
+        val at = idleDownAt[keyCode]
+        if (at == NO_PRESS) return null
+        idleDownAt[keyCode] = NO_PRESS
+        return if (now - at in 0..PRESS_TTL_MS) Press(false, at) else null
     }
 
     private fun recheck(c: Car, now: Long, hidden: Boolean) {
@@ -200,7 +235,9 @@ internal object ServiceVisitExit {
             // Ended meanwhile, from the phone or by its end date: nothing to end.
             if (!c.hiddenInConfig()) return
             if (c.hasPin()) {
-                if (!c.showPinPad()) c.log("exit combo: the PIN pad could not open")
+                // One pad at a time: pressing the combo again while its pad is up opens none over it.
+                if (c.padOpen()) c.log("exit combo: its PIN pad is already open")
+                else if (!c.showPinPad()) c.log("exit combo: the PIN pad could not open")
             } else {
                 endForOwner(c)
             }
@@ -217,7 +254,13 @@ internal object ServiceVisitExit {
             c.log("exit combo: End failed", t)
             false
         }
-        if (!ended) c.sayEndFailed()
+        if (ended) return
+        // On the pool thread: a throw here would end the app, so a notice that can't be shown is only logged.
+        try {
+            c.sayEndFailed()
+        } catch (t: Throwable) {
+            c.log("exit combo: the owner could not be told End failed", t)
+        }
     }
 
     /** [car] for a JVM test (null: the head unit's), with a fresh watcher. */
@@ -226,11 +269,16 @@ internal object ServiceVisitExit {
             car = testCar ?: Device
             combo = ExitCombo()
             presses.clear()
+            pressWatched = false
             watching = false
             checkedAtMs = -CHECK_IDLE_MS
             faultLogged = false
         }
+        idleDownAt.fill(NO_PRESS)
     }
+
+    /** The presses the watcher keeps now, for a JVM test. */
+    internal fun pressesForTest(): Int = synchronized(lock) { presses.size }
 
     /** The head unit. */
     private object Device : Car {
@@ -251,6 +299,8 @@ internal object ServiceVisitExit {
         }
 
         override fun hasPin(): Boolean = PinManager.hasPin()
+
+        override fun padOpen(): Boolean = PinLockActivity.serviceExitPadOpen()
 
         override fun showPinPad(): Boolean {
             // The accessibility service may start it from the background; a new task of its own, never one of

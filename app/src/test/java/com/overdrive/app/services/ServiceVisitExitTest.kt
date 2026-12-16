@@ -32,9 +32,15 @@ class ServiceVisitExitTest {
         var endWorks = true
         /** The key path's read throws, as a fault would. */
         var broken = false
+        /** Telling the owner that End failed throws (no toast can be shown). */
+        var sayFails = false
+        /** A pad opened by the combo is still on screen. */
+        var padOpen = false
         var configReads = 0
         val actions = mutableListOf<String>()
         val logs = mutableListOf<String>()
+        /** What a task threw out of [submit]: on the head unit's pool thread it would end the app. */
+        val escaped = mutableListOf<Throwable>()
 
         override fun nowMs() = now
         override fun hidden(): Boolean {
@@ -48,8 +54,10 @@ class ServiceVisitExitTest {
         }
         override fun exitKeys() = keys
         override fun hasPin() = pin
+        override fun padOpen() = padOpen
         override fun showPinPad(): Boolean {
             actions += "pad"
+            padOpen = padOpens
             return padOpens
         }
         override fun end(): Boolean {
@@ -58,8 +66,15 @@ class ServiceVisitExitTest {
         }
         override fun sayEndFailed() {
             actions += "end failed"
+            if (sayFails) throw IllegalStateException("no toast")
         }
-        override fun submit(task: () -> Unit) = task()
+        override fun submit(task: () -> Unit) {
+            try {
+                task()
+            } catch (t: Throwable) {
+                escaped += t
+            }
+        }
         override fun log(message: String, error: Throwable?) {
             logs += message
         }
@@ -75,6 +90,7 @@ class ServiceVisitExitTest {
     @After
     fun tearDown() {
         ServiceVisitExit.carForTest(null)
+        assertTrue("nothing escapes the pool thread: ${car.escaped}", car.escaped.isEmpty())
     }
 
     @Test
@@ -122,6 +138,34 @@ class ServiceVisitExitTest {
         car.endWorks = false
         pressAll(DEFAULT)
         assertEquals(listOf("end", "end failed"), car.actions)
+    }
+
+    @Test
+    fun aFailingEndNoticeStaysOnThePoolThread() {
+        car.hidden = true
+        car.pin = true
+        car.endWorks = false
+        car.sayFails = true
+        pressAll(DEFAULT)
+        ServiceVisitExit.endAfterPin()
+        // The notice itself fails: logged, and nothing escapes the pool thread (that would end the app).
+        assertEquals(listOf("pad", "end", "end failed"), car.actions)
+        assertTrue(car.escaped.toString(), car.escaped.isEmpty())
+        assertTrue(car.logs.toString(), car.logs.any { it.contains("could not be told") })
+    }
+
+    @Test
+    fun theComboOpensOnePadAtATime() {
+        car.hidden = true
+        car.pin = true
+        pressAll(DEFAULT)
+        // Pressed again while its pad is up: no second pad over it.
+        pressAll(DEFAULT)
+        assertEquals(listOf("pad"), car.actions)
+        // Once that pad is gone (closed, or the right PIN was entered), the combo opens one again.
+        car.padOpen = false
+        pressAll(DEFAULT)
+        assertEquals(listOf("pad", "pad"), car.actions)
     }
 
     @Test
@@ -201,14 +245,37 @@ class ServiceVisitExitTest {
     }
 
     @Test
-    fun withoutAVisitTheConfigIsReadRarely() {
-        // A key every second for a minute: one read at the first key, then one per 30 s.
+    fun withoutAVisitNothingIsReadOrKept() {
+        // A key every second for a minute: no config read (the daemon's push or warmUp's read brings a visit's start),
+        // and no press is kept.
         repeat(61) {
-            ServiceVisitExit.watch(87, true, 0)
-            ServiceVisitExit.watch(87, false, 0)
+            assertFalse(ServiceVisitExit.watch(87, true, 0))
+            assertFalse(ServiceVisitExit.watch(87, false, 0))
             car.now += 1_000
         }
-        assertEquals(3, car.configReads)
+        assertEquals(0, car.configReads)
+        assertEquals(0, ServiceVisitExit.pressesForTest())
+        // The key path's first step then: the visit and what is watched, before any lock or allocation.
+        val watch = SourceTextForTest.body(read("src/main/java/com/overdrive/app/services/ServiceVisitExit.kt"),
+            "fun watch(keyCode: Int, isDown: Boolean, repeatCount: Int): Boolean {")
+        val idle = watch.indexOf("if (!hidden && !watching && !pressWatched) {")
+        assertTrue(watch, idle > 0 && idle < watch.indexOf("synchronized(lock)") && idle < watch.indexOf("recheck("))
+        val idleBranch = watch.substring(idle, watch.indexOf("return false", idle))
+        assertFalse(idleBranch, idleBranch.contains("Press("))
+        assertFalse(idleBranch, idleBranch.contains("synchronized"))
+    }
+
+    @Test
+    fun aPressStartedBeforeTheVisitStaysWithKeyMapping() {
+        // Its DOWN went to key mapping; the daemon's push of the visit lands before its repeats and UP.
+        assertFalse(ServiceVisitExit.watch(24, true, 0))
+        car.now += 100
+        car.hidden = true
+        assertEquals(listOf(false, false, false), listOf(
+            ServiceVisitExit.watch(24, true, 1), ServiceVisitExit.watch(24, true, 2), ServiceVisitExit.watch(24, false, 0)))
+        car.now += 300
+        // The next press goes to the watcher.
+        assertEquals(listOf(true, true, true, true), gesture(24))
     }
 
     @Test
@@ -246,11 +313,12 @@ class ServiceVisitExitTest {
         // The next press goes to key mapping.
         assertEquals(listOf(false, false, false, false), gesture(24))
 
-        // A visit starts in the config while this process knows none: the same, the other way round.
-        car.inConfig = true
+        // A visit starts (the daemon's push) while this process knows none: the same, the other way round. Outside a
+        // visit nothing reads the config: the push, or the read at the accessibility service's connect, brings it.
+        car.inConfig = null
         car.now += 30_000
         assertEquals(listOf(false, false, false, false), gesture(24))
-        assertTrue(car.hidden)
+        car.hidden = true
         assertEquals(listOf(true, true, true, true), gesture(24))
     }
 

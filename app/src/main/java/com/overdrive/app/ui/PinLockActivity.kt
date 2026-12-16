@@ -141,6 +141,9 @@ class PinLockActivity : AppCompatActivity() {
             return
         }
 
+        // The combo opens no second pad over this one ([serviceExitPadOpen]).
+        if (serviceExit) openServiceExit = java.lang.ref.WeakReference(this)
+
         setContentView(R.layout.activity_pin_lock)
 
         titleView = findViewById(R.id.tvPinTitle)
@@ -272,6 +275,7 @@ class PinLockActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (openServiceExit?.get() === this) openServiceExit = null
         unregisterAccOnReceiver()
         lockoutTimer?.cancel()
         lockoutTimer = null
@@ -564,16 +568,26 @@ class PinLockActivity : AppCompatActivity() {
         return tv.data
     }
 
-    private companion object {
+    companion object {
         // Mirrored from PinManager so the activity stays aligned with the
         // verifier's hard limits — see PinManager.MIN_PIN_LEN / MAX_PIN_LEN.
-        val MAX_PIN_LEN = PinManager.MAX_PIN_LEN
-        val MIN_AUTO_SUBMIT_LEN = PinManager.MIN_PIN_LEN
-        const val AUTO_SUBMIT_DELAY_MS = 750L
+        private val MAX_PIN_LEN = PinManager.MAX_PIN_LEN
+        private val MIN_AUTO_SUBMIT_LEN = PinManager.MIN_PIN_LEN
+        private const val AUTO_SUBMIT_DELAY_MS = 750L
         // Always show at least this many dots even when nothing has been
         // typed yet — gives the user a visual hint that input is expected.
-        val MIN_VISIBLE_DOTS = PinManager.MIN_PIN_LEN
+        private val MIN_VISIBLE_DOTS = PinManager.MIN_PIN_LEN
         // How long a service exit pad stays open without input.
-        const val SERVICE_EXIT_IDLE_MS = 60_000L
+        private const val SERVICE_EXIT_IDLE_MS = 60_000L
+
+        /** The service exit pad open now, if any: set as it shows, cleared as it goes (main thread). */
+        @Volatile private var openServiceExit: java.lang.ref.WeakReference<PinLockActivity>? = null
+
+        /** Whether a service exit pad is open and not closing: the on-car combo opens at most one. Any thread. */
+        @JvmStatic
+        fun serviceExitPadOpen(): Boolean {
+            val pad = openServiceExit?.get() ?: return false
+            return !pad.isFinishing && !pad.isDestroyed
+        }
     }
 }
