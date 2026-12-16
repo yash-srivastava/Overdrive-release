@@ -1993,7 +1993,7 @@
     "backup_warn_skipped_undecryptable_kept": "Because the saved credentials could not be decrypted, these saved credentials were not restored and your current ones were kept — re-enter if needed: {0}.",
     "backup_warn_vehicle_mode_staged": "The restored vehicle mode will not take effect until the camera service is safely restarted.",
     "backup_warn_charging_reload_failed": "Settings were restored, but charging analytics could not reload them. Restart the camera service before relying on charging rates.",
-    "backup_warn_trips_imported": "Imported {0} trip(s) into your history (detailed per-trip telemetry is not included in backups).",
+    "backup_warn_trips_imported": "Imported {0} trip(s) into your history (detailed route and chart data for each trip is not included in backups).",
     "backup_warn_trips_unavailable": "Trip history could not be restored — the trips service wasn't ready. Restart the camera service and import again.",
     "backup_warn_trips_failed": "Trip history could not be restored ({0}).",
     "backup_credential_byd_cloud": "BYD Cloud login",
@@ -2003,13 +2003,13 @@
     "backup_credential_safekeep": "SafeKeep storage sign-ins",
     "update_recommend_in_app_reason": "BYD wipes the auto-start whitelist on every install. Verify that Disable Auto-Start is OFF in the in-car app; the webapp cannot change it.",
     "safekeep_s3_write_only_note": "write-only key: the probe object stays (delete it or let a lifecycle rule expire it)",
-    "trips_recover_recovered_one": "Recovered {0} trip from telemetry files. End-of-trip battery, energy and cost details aren't available for recovered trips.",
-    "trips_recover_recovered_many": "Recovered {0} trips from telemetry files. End-of-trip battery, energy and cost details aren't available for recovered trips.",
+    "trips_recover_recovered_one": "Recovered {0} trip from saved trip data. End-of-trip battery, energy and cost details aren't available for recovered trips.",
+    "trips_recover_recovered_many": "Recovered {0} trips from saved trip data. End-of-trip battery, energy and cost details aren't available for recovered trips.",
     "trips_recover_also_rescored_one": "Driving scores were also filled in for {0} earlier trip.",
     "trips_recover_also_rescored_many": "Driving scores were also filled in for {0} earlier trips.",
     "trips_recover_rescored_only_one": "No missing trips found. Driving scores were filled in for {0} trip that had none.",
     "trips_recover_rescored_only_many": "No missing trips found. Driving scores were filled in for {0} trips that had none.",
-    "trips_recover_no_files": "No telemetry files found in trip storage.",
+    "trips_recover_no_files": "No saved trip data found in trip storage.",
     "trips_recover_nothing_missing": "No missing trips to recover — your history is already complete."
   },
   "units": {
@@ -2603,7 +2603,7 @@
     "source": {
       "tpms": "BYD tyre sensors",
       "aux_battery": "BYD 12V battery data",
-      "charging": "BYD charging-state telemetry",
+      "charging": "BYD charging-state data",
       "cluster_lamps": "Instrument cluster warning lamps",
       "not_available": "Not available in this release"
     },

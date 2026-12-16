@@ -224,8 +224,8 @@
     <string name="camera_decoupled_lane_subtitle">Copies each camera frame before it is recorded, so a recording stall can never starve the car\'s own reverse-camera view. Default camera mode only; uses about 60 MB of GPU memory and one extra GPU step per frame. Takes effect on the next camera restart (the car turned off and on again, or a camera service restart).</string>
     <string name="camera_recording_engine_title">Recording engine</string>
     <string name="camera_recording_engine_label">Record on the CPU while the car is on</string>
-    <string name="camera_recording_engine_hint">CPU: the smoothest screen while you drive.\nGPU: the best recordings. Lens correction and the speed/time overlay are always saved in the clip.</string>
-    <string name="camera_recording_engine_subtitle">On the CPU with lens correction on, clips have no speed/time overlay and are corrected only when you play them in OverDrive. Copies sent to Telegram, backed up to the cloud or downloaded stay uncorrected. When the car is off, Sentry records on the GPU so its AI keeps the CPU. On by default on DiLink 3. Changing it restarts the camera service.</string>
+    <string name="camera_recording_engine_hint">CPU: the smoothest screen while you drive.\nGPU: the best recordings. Lens correction and the car data overlay are always saved in the clip.</string>
+    <string name="camera_recording_engine_subtitle">On the CPU with lens correction on, clips have no car data overlay and are corrected only when you play them in OverDrive. Copies sent to Telegram, backed up to the cloud or downloaded stay uncorrected. When the car is off, Sentry records on the GPU so its AI keeps the CPU. On by default on DiLink 3. Changing it restarts the camera service.</string>
     <string name="camera_fast_ai_copy_title">AI frame copy</string>
     <string name="camera_fast_ai_copy_label">Fast frame copy for AI detection</string>
     <string name="camera_fast_ai_copy_hint">Passes camera frames to the AI detector about twice as fast, so Sentry uses less CPU while it watches the car. Recordings are not affected.</string>
@@ -554,17 +554,17 @@
     <string name="reset_cat_soh">Battery health calibration</string>
     <string name="reset_cat_soh_desc">Re-detects the rated capacity and restarts the estimate from the car\'s battery data</string>
     <string name="reset_cat_abrp_token">ABRP token</string>
-    <string name="reset_cat_abrp_token_desc">Disables ABRP telemetry until re-paired</string>
+    <string name="reset_cat_abrp_token_desc">Disables ABRP live data until re-paired</string>
     <string name="reset_cat_byd_cloud">BYD Cloud credentials</string>
     <string name="reset_cat_byd_cloud_desc">Username, login key, VIN — re-login required</string>
     <string name="reset_cat_recordings">Recordings (videos)</string>
     <string name="reset_cat_recordings_desc">All MP4s in the recordings folder</string>
     <string name="reset_cat_sentry_events">Sentry events</string>
-    <string name="reset_cat_sentry_events_desc">Sentry event clips and JSON sidecars</string>
+    <string name="reset_cat_sentry_events_desc">Sentry event clips and their detail files</string>
     <string name="reset_cat_proximity">Proximity recordings</string>
     <string name="reset_cat_proximity_desc">Radar-triggered event MP4s</string>
-    <string name="reset_cat_trip_files">Trip telemetry files</string>
-    <string name="reset_cat_trip_files_desc">Per-trip JSON telemetry on disk</string>
+    <string name="reset_cat_trip_files">Detailed trip data</string>
+    <string name="reset_cat_trip_files_desc">Detailed data saved for each trip</string>
 
     <!-- fragment_abrp_settings -->
 
@@ -914,7 +914,7 @@
     <string name="reset_label_recordings">Recordings</string>
     <string name="reset_label_sentry_events">Sentry events</string>
     <string name="reset_label_proximity">Proximity recordings</string>
-    <string name="reset_label_trip_files">Trip telemetry files</string>
+    <string name="reset_label_trip_files">Detailed trip data</string>
 
     <!-- ROI dialog -->
 
@@ -1376,7 +1376,7 @@
     <string name="settings_backup_restore_confirm_msg">This replaces your current Overdrive settings with the backup and reloads services. It only works on the same head unit the backup was made on.</string>
     <string name="settings_backup_restore_confirm_btn">Restore</string>
     <string name="settings_backup_restart_hint">Settings restored. Turn the Camera service off and on again in Background services to make sure every restored setting is applied.</string>
-    <string name="settings_backup_trips_prompt">Include your trip history (distance, energy, cost, scores, start/end locations)? Detailed per-trip telemetry is not included. The file will contain your location history — keep it private.</string>
+    <string name="settings_backup_trips_prompt">Include your trip history (distance, energy, cost, scores, start/end locations)? Detailed route and chart data for each trip is not included. The file will contain your location history — keep it private.</string>
     <string name="settings_backup_settings_only">Settings only</string>
     <string name="settings_backup_with_trips">Include trips</string>
     <!-- Support-development section: tiered options, low-cost first.
@@ -1749,7 +1749,7 @@
     <string name="integrations_status_not_set_up">Not set up</string>
     <string name="integrations_telegram_desc">Send drive summaries, motion alerts, and SOS notifications to your private Telegram bot.</string>
     <string name="integrations_abrp_desc">Push live battery and route data to A Better Routeplanner for charging predictions.</string>
-    <string name="integrations_mqtt_desc">Publish vehicle telemetry to Home Assistant or any MQTT broker.</string>
+    <string name="integrations_mqtt_desc">Publish vehicle data to Home Assistant or any MQTT broker.</string>
     <string name="integrations_byd_cloud_desc">Connect your BYD app account to enable remote commands like door lock, flash lights, and horn.</string>
     <string name="nav_page_safekeep">SafeKeep</string>
     <string name="integrations_safekeep_desc">Keep a safe copy of Sentry clips, dashcam recordings and trips in your own Google Drive, OneDrive, NAS or S3 storage.</string>
@@ -2007,7 +2007,7 @@
     <!-- Privacy pane — stance + storage summary + reset               -->
     <!-- ============================================================ -->
     <string name="settings_privacy_stance_title">On-device by default</string>
-    <string name="settings_privacy_stance_body">OverDrive runs entirely on the head unit. No telemetry leaves your car except via the tunnels and integrations you explicitly configure.</string>
+    <string name="settings_privacy_stance_body">OverDrive runs entirely on the head unit. No driving data leaves your car except via the tunnels and integrations you explicitly configure.</string>
     <string name="settings_privacy_overline_storage">LOCAL STORAGE</string>
     <string name="settings_privacy_overline_reset">DATA RESET</string>
     <string name="settings_privacy_storage_clips_label">Clips on disk</string>
@@ -2015,7 +2015,7 @@
     <string name="settings_privacy_storage_unavailable">Unavailable</string>
     <string name="settings_privacy_storage_count_format">%1$d clip</string>
     <string name="settings_privacy_storage_count_format_plural">%1$d clips</string>
-    <string name="settings_privacy_reset_subtitle">Choose categories: recordings, events, background service settings, cached telemetry…</string>
+    <string name="settings_privacy_reset_subtitle">Choose categories: recordings, events, background service settings, detailed trip data…</string>
 
     <!-- Diagnostics — log verbosity. On the Privacy pane because logs are on-device
          data and this decides how much gets written. Segment labels are single words;
