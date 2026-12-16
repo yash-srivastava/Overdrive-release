@@ -201,7 +201,7 @@
       "defaultEnabled": true,
       "severity": "info",
       "defaultClickUrl": "/parking.html",
-      "note": "About 90 s after switch-off: place, GPS freshness, whether Sentry was armed, and the four-camera still. Requires Parking Intelligence to be turned on in Parking → Settings."
+      "note": "About 90 s after switch-off: place, how recent the location is, whether Sentry was armed, and the four-camera still. Requires Parking Intelligence to be turned on in Parking → Settings."
     },
     {
       "id": "parking.session.ended",
