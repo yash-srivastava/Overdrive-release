@@ -173,11 +173,10 @@ public final class RemoteAccessSettings {
         return result;
     }
 
-    /** A save request with the locked settings held at their locked values. */
+    /** A save request with the locked settings held at their locked values; cloudFallback saves as chosen. */
     public static JSONObject lockedPatch(JSONObject patch) throws Exception {
         JSONObject result = new JSONObject(patch.toString());
         for (String key : LOCKED_OFF_KEYS) if (result.has(key)) result.put(key, false);
-        result.remove(CLOUD_FALLBACK_KEY);
         return result;
     }
 
