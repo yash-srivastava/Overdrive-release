@@ -2918,7 +2918,15 @@
     "invalid_request": "Invalid Service Mode request.",
     "start_failed": "Could not start Service Mode.",
     "end_failed": "Could not restore Service Mode yet.",
-    "unknown_route": "Unknown Service Mode route."
+    "unknown_route": "Unknown Service Mode route.",
+    "invalid_option": "Unsupported Service Mode option: {0}",
+    "invalid_end_reason": "Unsupported way to end Service Mode: {0}",
+    "invalid_preset": "Invalid Service Mode preset value: {0}",
+    "snapshot_failed": "Could not read the head unit's current settings, so nothing was changed: {0}",
+    "entry_hide_failed": "OverDrive's icon is not hidden yet: {0}",
+    "entry_restore_failed": "OverDrive's icon is not back yet: {0}",
+    "icon_setting_failed": "The app-info icon setting is not changed yet: {0}",
+    "icon_setting_restore_failed": "The app-info icon setting is not restored yet: {0}"
   },
   "screen_deterrent": {
     "default_headline": "YOU ARE ON CAMERA",
