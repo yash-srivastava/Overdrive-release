@@ -2941,6 +2941,7 @@
     "previous_still_restoring": "The previous Service Mode is still restoring. Try again shortly.",
     "already_active": "Service Mode is already active.",
     "blocked": "Service Mode can't start now: {0}",
+    "update_held": "End Service Mode before updating OverDrive.",
     "end_date_out_of_range": "Choose an end date in the future, within 366 days.",
     "nothing_selected": "Select at least one app or feature to pause.",
     "app_no_longer_eligible": "The selected app is no longer an eligible third-party app: {0}",

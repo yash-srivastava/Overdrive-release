@@ -7,6 +7,7 @@ import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.util.ScratchRoot;
+import com.overdrive.rails.bundle.BundleContract;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -1341,7 +1342,8 @@ public final class ServiceModeManager {
     /**
      * Recovery beyond the daemon: a detached shell process watches for this app
      * being uninstalled and re-enables the captured packages (and, for a hidden
-     * visit, puts the app-info icons setting back). The on-device rescue
+     * visit, puts the app-info icons setting and OverDrive Launcher's icon
+     * back). The on-device rescue
      * reference copy is left in public Downloads until successful End; a hidden
      * visit writes none there.
      * Manual ADB recovery and the guardian must execute ONLY the private
@@ -1376,6 +1378,14 @@ public final class ServiceModeManager {
                     ? "settings delete global " + SHOW_HIDDEN_ICON_APPS
                     : "settings put global " + SHOW_HIDDEN_ICON_APPS + " " + shellQuote(previous))
                     .append(" || code=1\n");
+        }
+        // And OverDrive Launcher's icon, which the visit hides. Always: harmless when the launcher is absent or its
+        // icon is on, so it never fails the rescue. Never its HOME entry: HOME falls back to the head unit's own home.
+        if (hidden) {
+            String user = userFlag(targetUser(state));
+            recovery.append("content call").append(user.isEmpty() ? "" : " " + user)
+                    .append(" --uri content://").append(BundleContract.LAUNCHER_HOME_AUTHORITY)
+                    .append(" --method setIconEntry --arg on >/dev/null 2>&1\n");
         }
         recovery.append("exit $code\n");
         // Atomic mkdir is available even on older Android builds without flock.
