@@ -2918,7 +2918,8 @@
     "invalid_request": "Invalid Service Mode request.",
     "start_failed": "Could not start Service Mode.",
     "end_failed": "Could not restore Service Mode yet.",
-    "unknown_route": "Unknown Service Mode route."
+    "unknown_route": "Unknown Service Mode route.",
+    "paused_hidden": "Paused while OverDrive is hidden by Service Mode."
   },
   "screen_deterrent": {
     "default_headline": "YOU ARE ON CAMERA",
