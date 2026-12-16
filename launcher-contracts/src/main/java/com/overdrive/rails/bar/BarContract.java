@@ -19,9 +19,10 @@ public final class BarContract {
      * key) and says in {@link BarState#seatMemory} whether this car has seat memory. 7: the top band
      * ({@link #SURFACE_TOP}) over BYD's status bar on every app, {@link BarSpec#topBar}, the top fields of
      * {@link BarState} and {@link IRailsBar#openPullDown}. 8: {@link BarState#nativeMode}, what our bar does over BYD's
-     * camera view, and {@link BarState#heldTaps}, the taps core holds off on it in R.
+     * camera view, and {@link BarState#heldTaps}, the taps core holds off on it in R. 9: {@link BarState#fitPx}, the
+     * bar drawn at BYD's own bar's height at the bottom of a band that reaches up to BYD's camera view.
      */
-    public static final int VERSION = 8;
+    public static final int VERSION = 9;
 
     /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
     public static final int VERSION_ROTATE_SCREEN = 5;
@@ -37,6 +38,14 @@ public final class BarContract {
      * and counts the taps it holds off there in R ({@link BarState#heldTaps}).
      */
     public static final int VERSION_HELD_TAPS = 8;
+
+    /**
+     * The first {@link #VERSION} whose core keeps our band over BYD's camera view up to where that view ends, all of
+     * BYD's own bar under it, and says in {@link BarState#fitPx} how tall the bar itself is drawn at the band's bottom;
+     * a launcher this new draws it there, its own ground filling the band above it. Core keeps the older fit (the band
+     * itself at BYD's bar's height) for a launcher that doesn't say it is this new.
+     */
+    public static final int VERSION_BAR_FIT = 9;
 
     // ── Our bar over BYD's own screens (BarState.nativeMode, from VERSION_HELD_TAPS) ──────────────────────────────
     /** No BYD screen holds the bar (or an older core): our bar as ever. */

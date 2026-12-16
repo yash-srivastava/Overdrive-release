@@ -88,21 +88,46 @@ public class ApiAction extends DeclaredAction {
 
     @Override
     public boolean triggerWithResult(AutomationAction automationAction) {
+        String[] request = requestOf(automationAction);
+        HttpServer server = CameraDaemon.getHttpServer();
+        if (server != null && request != null) {
+            String response = server.automationApiRequest(getMethod(), request[0], request[1]);
+            boolean success = responseSucceeded(response);
+            logFailure(request[0], response, success);
+            return success;
+        } else {
+            logger.error("Could not trigger API action (" + getMethod() + "," + getPath() + ")");
+            return false;
+        }
+    }
+
+    /**
+     * Car controls on the OverDrive Launcher's Home: runs {@code automationAction} exactly as an automation does (the same
+     * substitution, the same in-process route through the automation allowlist and so every vehicle-control check), and
+     * hands back the route's whole reply (status line, headers and JSON body), or null when it didn't run.
+     */
+    public String request(AutomationAction automationAction) {
+        String[] request = requestOf(automationAction);
+        HttpServer server = CameraDaemon.getHttpServer();
+        if (server == null || request == null) return null;
+        String response = server.automationApiRequest(getMethod(), request[0], request[1]);
+        logFailure(request[0], response, responseSucceeded(response));
+        return response;
+    }
+
+    /** The action's path and body with {@code automationAction}'s variables in, or null when one won't substitute. */
+    public String[] requestOf(AutomationAction automationAction) {
         // Path substitution is NOT JSON-escaped (it's a URL, and existing values are
         // simple tokens/ints); body substitution IS JSON-escaped so a free-text value
         // (e.g. the Speak message with a quote/backslash/newline) can't break the JSON.
         String path = replaceVariables(getPath(), automationAction.getVariables(), false);
         String body = replaceVariables(getBody(), automationAction.getVariables(), true);
-        HttpServer server = CameraDaemon.getHttpServer();
-        if (server != null && path != null && body != null) {
-            String response = server.automationApiRequest(getMethod(), path, body);
-            boolean success = responseSucceeded(response);
-            logFailure(path, response, success);
-            return success;
-        } else {
-            logger.error("Could not trigger API action (" + getMethod() + "," + path + "," + body + ")");
-            return false;
-        }
+        return path == null || body == null ? null : new String[]{path, body};
+    }
+
+    /** The HTTP method it uses. */
+    public String method() {
+        return method;
     }
 
     /**
