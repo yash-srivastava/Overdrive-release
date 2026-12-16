@@ -12,7 +12,6 @@ import com.overdrive.app.byd.AudioPlaybackController;
 import com.overdrive.app.communication.RemoteCommunicationAvailability;
 import com.overdrive.app.communication.RemoteCommunicationForTest;
 import com.overdrive.app.communication.RemoteCommunicationSettings;
-import com.overdrive.app.config.HiddenVisitForTest;
 import com.overdrive.app.config.ServiceVisit;
 
 import org.json.JSONObject;
@@ -51,13 +50,13 @@ public class ServiceVisitDaemonGatesTest {
     private static final String SERVER_EN = "app/src/main/assets/server-i18n/en.json";
 
     @Before
-    public void setUp() {
-        HiddenVisitForTest.reset();
+    public void setUp() throws Exception {
+        ServiceVisitTestSupport.resetShared();
     }
 
     @After
-    public void tearDown() {
-        HiddenVisitForTest.reset();
+    public void tearDown() throws Exception {
+        ServiceVisitTestSupport.resetShared();
     }
 
     @Test

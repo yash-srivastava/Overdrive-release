@@ -7,7 +7,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-import com.overdrive.app.config.HiddenVisitForTest;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.monitor.AccMonitorForTest;
 import com.overdrive.app.navmap.cluster.ClusterGuidanceDaemon;
@@ -46,13 +45,13 @@ public class ServiceVisitClusterTest {
     private static final String PAUSED = "Messages.get(\"service_mode.paused_hidden\")";
 
     @Before
-    public void setUp() {
-        HiddenVisitForTest.reset();
+    public void setUp() throws Exception {
+        ServiceVisitTestSupport.resetShared();
     }
 
     @After
-    public void tearDown() {
-        HiddenVisitForTest.reset();
+    public void tearDown() throws Exception {
+        ServiceVisitTestSupport.resetShared();
     }
 
     @Test

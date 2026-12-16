@@ -24,9 +24,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
-/** What the phone-side Service Mode tests share: English messages, clean statics, a head unit in memory, the API. */
-final class ServiceVisitTestSupport {
+/**
+ * What the Service Mode tests share: English messages, clean statics (each reset lets the calls it queued finish
+ * first), the shared config as other processes read it, a head unit in memory, and the API.
+ */
+public final class ServiceVisitTestSupport {
     private ServiceVisitTestSupport() {}
 
     /** Messages in English from the shipped catalog, without the persisted locale pick. */
@@ -46,17 +51,50 @@ final class ServiceVisitTestSupport {
         }
     }
 
-    /** The visit predicate, the participants and the feature gates as a fresh daemon has them. */
-    static void resetShared() throws Exception {
-        // Let every queued participant call finish first: that reset alone may leave one running into the next test.
-        // ServiceVisit's own reset drains its listener calls.
-        ServiceModeParticipants.drainForTest();
+    /**
+     * The visit predicate, the participants and the feature gates as a fresh daemon has them. Both resets let every
+     * call they queued finish first, so none runs into the next test.
+     */
+    public static void resetShared() throws Exception {
         ServiceModeParticipants.resetForTest();
-        Method reset = ServiceVisit.class.getDeclaredMethod("resetForTest");
-        reset.setAccessible(true);
-        reset.invoke(null);
+        visitSeam("resetForTest");
         ServiceModeFeatureGate.apply(null);
         ServiceModeAutomationGate.setPaused(false);
+    }
+
+    /**
+     * Other processes' view (the app process): the shared config holds an active hidden visit that keeps [keep]
+     * (null: the defaults). The visit predicate starts fresh, so the next read sees it.
+     */
+    public static void hiddenInConfig(JSONObject keep) throws Exception {
+        JSONObject section = new JSONObject()
+                .put("enabled", true)
+                .put("hidden", true)
+                .put("ending", false)
+                .put("endsAtEpochMs", System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1));
+        if (keep != null) section.put("keep", keep);
+        visitSeam("resetForTest");
+        configSource(() -> section);
+    }
+
+    /** The shared config holds no visit. The visit predicate starts fresh, so the next read sees it. */
+    public static void noVisitInConfig() throws Exception {
+        visitSeam("resetForTest");
+        configSource(() -> null);
+    }
+
+    /** One of ServiceVisit's package-private seams without arguments. */
+    private static void visitSeam(String name) throws Exception {
+        Method seam = ServiceVisit.class.getDeclaredMethod(name);
+        seam.setAccessible(true);
+        seam.invoke(null);
+    }
+
+    /** ServiceVisit's config seam: what other processes read as the saved section. */
+    private static void configSource(Supplier<JSONObject> section) throws Exception {
+        Method seam = ServiceVisit.class.getDeclaredMethod("configSourceForTest", Supplier.class);
+        seam.setAccessible(true);
+        seam.invoke(null, section);
     }
 
     /** A repository file, found from the test's working directory upwards. */

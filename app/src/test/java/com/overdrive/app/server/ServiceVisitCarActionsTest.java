@@ -11,7 +11,6 @@ import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.communication.RemoteCommunicationAvailability;
 import com.overdrive.app.communication.RemoteCommunicationForTest;
 import com.overdrive.app.communication.RemoteCommunicationSettings;
-import com.overdrive.app.config.HiddenVisitForTest;
 import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.policy.OnCarPolicy;
@@ -84,17 +83,17 @@ public class ServiceVisitCarActionsTest {
     }
 
     @Before
-    public void setUp() {
+    public void setUp() throws Exception {
         reset();
     }
 
     @After
-    public void tearDown() {
+    public void tearDown() throws Exception {
         reset();
     }
 
-    private static void reset() {
-        HiddenVisitForTest.reset();
+    private static void reset() throws Exception {
+        ServiceVisitTestSupport.resetShared();
         ServiceModeFeatureGate.apply(null);
         OnCarPolicy.set(null);
     }

@@ -8,7 +8,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.overdrive.app.byd.MessageOverlayController;
-import com.overdrive.app.config.HiddenVisitForTest;
+import com.overdrive.app.server.ServiceVisitTestSupport;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.roadsense.config.RoadSenseConfig;
 import com.overdrive.app.server.Messages;
@@ -46,13 +46,13 @@ public class ServiceVisitOverlayGatesTest {
     private static final String SERVER_EN = "app/src/main/assets/server-i18n/en.json";
 
     @Before
-    public void setUp() {
-        HiddenVisitForTest.reset();
+    public void setUp() throws Exception {
+        ServiceVisitTestSupport.resetShared();
     }
 
     @After
-    public void tearDown() {
-        HiddenVisitForTest.reset();
+    public void tearDown() throws Exception {
+        ServiceVisitTestSupport.resetShared();
     }
 
     @Test
@@ -120,22 +120,22 @@ public class ServiceVisitOverlayGatesTest {
         assertTrue("decided before the demand is set",
                 decision < reconcile.indexOf("setRecordingDemand(shouldCapture)"));
 
-        HiddenVisitForTest.hiddenInConfig(null);
+        ServiceVisitTestSupport.hiddenInConfig(null);
         assertTrue("a hidden visit drops the clip audio by default",
                 ServiceVisit.suppressesInConfig(ServiceVisit.KEEP_CABIN_AUDIO));
-        HiddenVisitForTest.hiddenInConfig(new JSONObject().put(ServiceVisit.KEEP_CABIN_AUDIO, true));
+        ServiceVisitTestSupport.hiddenInConfig(new JSONObject().put(ServiceVisit.KEEP_CABIN_AUDIO, true));
         assertFalse("unless the owner keeps cabin audio",
                 ServiceVisit.suppressesInConfig(ServiceVisit.KEEP_CABIN_AUDIO));
-        HiddenVisitForTest.noVisitInConfig();
+        ServiceVisitTestSupport.noVisitInConfig();
         assertFalse("outside a hidden visit nothing changes",
                 ServiceVisit.suppressesInConfig(ServiceVisit.KEEP_CABIN_AUDIO));
     }
 
     @Test
     public void roadsenseAppSideHonoursPause() throws Exception {
-        HiddenVisitForTest.hiddenInConfig(null);
+        ServiceVisitTestSupport.hiddenInConfig(null);
         assertTrue("a hidden visit keeps the RoadSense pill off", RoadSenseConfig.overlayPausedByServiceMode());
-        HiddenVisitForTest.noVisitInConfig();
+        ServiceVisitTestSupport.noVisitInConfig();
         assertFalse("no visit: the pill shows as before", RoadSenseConfig.overlayPausedByServiceMode());
 
         String config = withoutComments(read(ROADSENSE_CONFIG));
