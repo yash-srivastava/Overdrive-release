@@ -232,6 +232,15 @@
       "note": "The urgent driving alerts, such as the cabin getting too hot or the car switching off. Delivered during quiet hours too."
     },
     {
+      "id": "service_visit",
+      "label": "Service visit",
+      "group": "Security",
+      "defaultEnabled": true,
+      "severity": "auto",
+      "defaultClickUrl": "/service-mode",
+      "note": "While OverDrive is hidden for a service visit: when the visit starts and ends, when the car is switched on or driven, and any problem putting everything back."
+    },
+    {
       "id": "network.hotspot.limit",
       "label": "Hotspot data limit reached",
       "group": "Network",

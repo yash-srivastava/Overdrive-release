@@ -377,6 +377,11 @@ public class AccMonitor {
         try {
             ParkedPosition.get().onAccEdge(isAccOn);
         } catch (Throwable ignored) {}
+        // A hidden Service Mode visit tells the owner's phone the car was switched on. Queues only; a no-op outside
+        // the camera daemon (never installed there).
+        try {
+            com.overdrive.app.server.ServiceVisitAlerts.accChanged(isAccOn);
+        } catch (Throwable ignored) {}
         if (!isAccOn) {
             // Load-bearing ordering for BOTH legacy and DI5: every map/app stop
             // below may physically retire the OEM projection source. Detach

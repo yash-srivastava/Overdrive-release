@@ -719,7 +719,8 @@ public final class ServiceModeManager {
         state.put("lastError", error);
         persist(state);
         refreshFeatureGates(state);
-        if (newError && alertsKept(state)) ServiceVisitAlerts.restoreFailed(error);
+        // A failed restore is a safety signal: told for every hidden visit, even one that keeps no alerts.
+        if (newError && state.optBoolean("hidden", false)) ServiceVisitAlerts.restoreFailed(error);
 
         JSONObject result = getStatus();
         result.put("success", false);

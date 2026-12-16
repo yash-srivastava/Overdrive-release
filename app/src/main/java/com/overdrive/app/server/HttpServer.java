@@ -343,6 +343,13 @@ public class HttpServer {
         } catch (Throwable error) {
             CameraDaemon.log("Service Mode startup failed: " + error.getMessage());
         }
+        // The owner's phone during a visit, once its gates are in: the visit's car alerts and Telegram /service.
+        try {
+            ServiceVisitAlerts.install();
+            ServiceModeTelegram.register();
+        } catch (Throwable error) {
+            CameraDaemon.log("Service Mode phone controls failed: " + error.getMessage());
+        }
         HeadUnitClock.setting(); // start the 12/24-hour read before the first page asks
 
         while (running && CameraDaemon.isRunning()) {

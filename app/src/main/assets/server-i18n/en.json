@@ -597,7 +597,23 @@
     "remote_access_unlock_failed_body": "The vehicle unlock command failed.",
     "remote_access_device_key_suffix": "Key: {0}.",
     "remote_access_key_fob_name": "Physical key fob",
-    "remote_access_device_phone_suffix": "Phone: {0}."
+    "remote_access_device_phone_suffix": "Phone: {0}.",
+    "service_visit_started_title": "Service visit started",
+    "service_visit_started_body": "OverDrive is hidden on the car until {0}. It keeps watching and reports here.",
+    "service_visit_ended_title": "Service visit ended",
+    "service_visit_ended_phone": "You ended it from your phone. OverDrive is back on the car, with everything as it was.",
+    "service_visit_ended_telegram": "You ended it from Telegram. OverDrive is back on the car, with everything as it was.",
+    "service_visit_ended_combo": "It was ended with the key combo on the car. OverDrive is back, with everything as it was.",
+    "service_visit_ended_manual": "OverDrive is back on the car, with everything as it was.",
+    "service_visit_expired_title": "Service visit over",
+    "service_visit_expired_body": "The end date passed. OverDrive is back on the car, with everything as it was.",
+    "service_visit_restore_failed_title": "Service visit: not everything is back yet",
+    "service_visit_restore_failed_body": "Ending the visit is stuck: {0}. OverDrive keeps retrying.",
+    "service_visit_car_on_title": "Car switched on",
+    "service_visit_car_on_body": "The car was switched on during the service visit.",
+    "service_visit_driving_title": "Car is being driven",
+    "service_visit_driving_body": "The car started moving during the service visit.",
+    "service_visit_location": "Last known location: {0}"
   },
   "parking": {
     "notify": {
@@ -731,7 +747,7 @@
       "error": "⚠️ Error: {0}"
     },
     "help": {
-      "text": "📖 *Commands*\n_OverDrive {0}_\n\n*Sentry*\n`/start` - Start Sentry\n`/stop` - Stop Sentry\n`/status` - System status\n\n*Events*\n`/events [hours] [page]` - List recordings\n`/download <file>` - Download video\n\n*Background services*\n`/daemons` - List background services\n`/daemon <name> start|stop`\n\n*System*\n`/url` - Tunnel URL\n`/update` - Check for app update\n`/backup` - Export settings backup\n`/backup trips` - Backup incl. trip history\n`/where` - Where did I park?\n`/help` - This message"
+      "text": "📖 *Commands*\n_OverDrive {0}_\n\n*Sentry*\n`/start` - Start Sentry\n`/stop` - Stop Sentry\n`/status` - System status\n\n*Events*\n`/events [hours] [page]` - List recordings\n`/download <file>` - Download video\n\n*Background services*\n`/daemons` - List background services\n`/daemon <name> start|stop`\n\n*Service Mode*\n`/service status|on [days]|off` - Service visit\n\n*System*\n`/url` - Tunnel URL\n`/update` - Check for app update\n`/backup` - Export settings backup\n`/backup trips` - Backup incl. trip history\n`/where` - Where did I park?\n`/help` - This message"
     },
     "parking": {
       "where": {
@@ -972,7 +988,31 @@
         "saved_with_detection": "🎬 Recording saved ({0} detected) - {1}s",
         "saved": "🎬 Recording saved - {0}s"
       }
-    }
+    },
+    "service_help": "🔧 *Service Mode*\n`/service status` - What Service Mode is doing\n`/service on [days]` - Start a visit with the choices saved on the Service Mode page, for 1 to 30 days (7 when left out)\n`/service off` - End the visit and put everything back",
+    "service_usage": "Send `/service on [days]` to start a visit, or `/service off` to end it.",
+    "service_state_off": "🔧 *Service Mode is off.*",
+    "service_state_on": "🔧 *Service Mode is on* until {0}.",
+    "service_state_on_hidden": "🔧 *Service Mode is on* until {0}. OverDrive is hidden on the car.",
+    "service_state_restoring": "🔧 *Service Mode is ending.* Putting everything back…",
+    "service_icon_hidden": "OverDrive's icon: hidden (checked).",
+    "service_icon_pending": "OverDrive's icon: not hidden yet, retrying.",
+    "service_apps": "Hidden apps: {0}",
+    "service_features": "Paused features: {0}",
+    "service_error": "Last problem: {0}",
+    "service_already_off": "Service Mode is already off.",
+    "service_ending": "⏳ Ending Service Mode… Send `/service status` to see when everything is back.",
+    "service_days_invalid": "Days must be a whole number from {0} to {1}.",
+    "service_already_on": "Service Mode is already on. Send `/service off` to end it.",
+    "service_still_restoring": "The last visit is still putting things back. Try again in a minute.",
+    "service_nothing_set": "Nothing is set up for a visit yet. Turn on Hide OverDrive or pick apps on the Service Mode page first.",
+    "service_started": "✅ *Service Mode is on* until {0}.",
+    "service_started_hidden": "✅ *Service Mode is on* until {0}. OverDrive is hidden on the car.",
+    "service_starting": "⏳ Starting Service Mode… Send `/service status` in a minute to check.",
+    "service_start_failed": "❌ Service Mode did not start: {0}",
+    "service_failed": "❌ That didn't work: {0}",
+    "service_icon_back": "OverDrive's icon: back.",
+    "service_icon_not_back": "OverDrive's icon: not back yet, retrying."
   },
   "vehicle_control": {
     "blocked_driving": "This action isn't available while the vehicle is moving",
@@ -2910,7 +2950,7 @@
     "restore_incomplete": "Service Mode is ending, but some items could not be restored. OverDrive's background service will retry automatically. {0}",
     "invalid_end_date": "Choose a valid end date.",
     "invalid_package_name": "Invalid app package name in selection.",
-    "overdrive_dedicated_option": "OverDrive is controlled by its dedicated option.",
+    "overdrive_dedicated_option": "OverDrive itself is hidden with Hide OverDrive, not as one of the apps.",
     "app_not_eligible": "Only verified third-party launchable apps can be selected: {0}",
     "unsupported_feature": "Unsupported Service Mode feature: {0}",
     "context_not_ready": "The daemon package context is not ready.",
