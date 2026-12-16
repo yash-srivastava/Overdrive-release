@@ -58,7 +58,7 @@ final class Notifier {
         SafeKeepConfig.Destination d = c.destination(destId);
         String name = d == null ? destId : d.name;
         send(text("notifications.safekeep_quota", "SafeKeep: " + name + " is " + pct + "% full. Oldest backups "
-                + "are pruned per your retention settings.", name, String.valueOf(pct)), "CRITICAL");
+                + "are deleted according to your retention settings.", name, String.valueOf(pct)), "CRITICAL");
     }
 
     void mobileCap() {
