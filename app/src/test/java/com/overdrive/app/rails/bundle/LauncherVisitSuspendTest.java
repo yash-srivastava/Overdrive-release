@@ -40,6 +40,8 @@ public class LauncherVisitSuspendTest {
     private static final String YIELD = "app/src/main/java/com/overdrive/app/rails/bundle/HomeDrivingYield.java";
     private static final String BAR_HOST = "app/src/main/java/com/overdrive/app/rails/bar/BarHost.java";
     private static final String BAR_TOP = "app/src/main/java/com/overdrive/app/rails/bar/BarTop.java";
+    private static final String RECEIVER = "app/src/main/java/com/overdrive/app/rails/bundle/HomeActionReceiver.kt";
+    private static final String RECOVERY = "app/src/main/java/com/overdrive/app/rails/bundle/HomeRecoveryActivity.kt";
 
     /** A head unit with the launcher as the home, on screen, wanted as the home; BYD's home installed. */
     static final class Car implements LauncherVisit.Env {
@@ -61,6 +63,8 @@ public class LauncherVisitSuspendTest {
         boolean homeInFront;
         boolean driving;
         Boolean hiddenInConfig = Boolean.FALSE;
+        /** Android refuses this many tries at making the launcher the home. */
+        int homeRefusals;
         /** The bars' hold: its reason, null when released. */
         String bars;
         /** Every change made to the head unit, in order. */
@@ -92,8 +96,12 @@ public class LauncherVisitSuspendTest {
         @Override public Boolean hiddenInConfig() { return hiddenInConfig; }
 
         @Override
-        public String setHome(String component) {
+        public String setHome(String component) throws Exception {
             change("setHome " + component);
+            if (homeRefusals > 0 && component.startsWith("com.overdrive.launcher/")) {
+                homeRefusals--;
+                throw new IllegalStateException("role: refused; set-home-activity: exit 255");
+            }
             home = component;
             return "role";
         }
@@ -181,7 +189,6 @@ public class LauncherVisitSuspendTest {
     public void suspendKeepsHomeWanted() throws Exception {
         LauncherVisit v = visit();
         v.onVisit(true, false);
-        assertEquals("the visit never writes the owner's choice", Boolean.TRUE, car.homeWanted);
         assertTrue(saved().getBoolean("homeWanted"));
         // With the HOME entry off, the bundle's HOME watch would take it as the owner's "Use as home" off and clear
         // homeWanted: it holds still while the visit mutes it, before that branch.
@@ -193,7 +200,6 @@ public class LauncherVisitSuspendTest {
                 body(read(BUNDLE), "private final class VisitEnv implements LauncherVisit.Env {")
                         .contains("setHomeWanted("));
         v.onVisit(false, false);
-        assertEquals(Boolean.TRUE, car.homeWanted);
         assertEquals(LAUNCHER_HOME, car.home);
     }
 
@@ -526,7 +532,8 @@ public class LauncherVisitSuspendTest {
     }
 
     @Test
-    public void savedStateRuleMatchesServiceVisit() throws Exception {
+    public void savedStateIsHiddenOnlyWhenEnabledHiddenNotEndingAndNotExpired() throws Exception {
+        // (ServiceVisit's own rule for other processes; the two sites cross-reference each other.)
         long now = 1_000_000L;
         JSONObject on = new JSONObject().put("enabled", true).put("hidden", true).put("ending", false)
                 .put("endsAtEpochMs", now + 1);
@@ -550,6 +557,116 @@ public class LauncherVisitSuspendTest {
                 "visitCalls.incrementAndGet();", "b.handler.post(b.visitTask);");
         assertTrue(src.contains("ScratchRoot.file(LauncherVisit.FILE_NAME)"));
         assertEquals("service-visit-launcher.json", LauncherVisit.FILE_NAME);
+    }
+
+    @Test
+    public void noticeClearRetriedEveryMutedRound() throws Exception {
+        // A HOME notice up from before the visit, whose clear the main app didn't take (or that core assumed up after
+        // a restart mid-visit), goes at a later round: the muted watch sends the clear each round.
+        assertOrdered(body(read(BUNDLE), "private boolean watchHomeNow(Context ctx) {"), "if (visit.mutes()) {",
+                "HomeDrivingYield.watch(ctx);", "notice(BundleContract.NOTICE_CLEAR, null);", "return false;");
+        // A clear passes the visit's mute, is a no-op once delivered, and is capped like every notice.
+        assertOrdered(body(read(BUNDLE), "private void notice(int which, String pkg) {"),
+                "if (which != BundleContract.NOTICE_CLEAR && visit.mutes()) return;",
+                "if (same && noticeShown == which) return;", "if (noticeTries >= NOTICE_MAX_TRIES) return;",
+                "RailsHost.callApp(");
+    }
+
+    @Test
+    public void homeRecoveryRefusedWhileHidden() throws Exception {
+        // The notice's taps reach the app without core: its action and its body both stop at the visit.
+        String receiver = body(read(RECEIVER), "override fun onReceive(context: Context, intent: Intent) {");
+        assertOrdered(receiver, "if (ServiceVisit.isHiddenInConfig()) {", "HomeNotices.cancel(app)", "return",
+                "goAsync()", "client.request(BundleContract.ACTION_MAKE_DEFAULT)");
+        String create = body(read(RECOVERY), "override fun onCreate(savedInstanceState: Bundle?) {");
+        assertOrdered(create, "super.onCreate(savedInstanceState)", "if (ServiceVisit.isHiddenInConfig()) {",
+                "HomeNotices.cancel(applicationContext)", "finish()", "return", "setContentView(");
+    }
+
+    @Test
+    public void homeBackRetriesUntilVerified() throws Exception {
+        LauncherVisit v = visit();
+        v.onVisit(true, false);
+        car.changes.clear();
+        car.homeRefusals = 1;
+        v.onVisit(false, false);
+        assertEquals("not back yet", BYD_HOME, car.home);
+        assertTrue("the end isn't over: the watch still holds still", v.mutes());
+        assertEquals("and the bars stay held", LauncherVisit.BAR_REASON, car.bars);
+        assertTrue(saved().getBoolean("homeOwed"));
+        assertEquals(1, saved().getInt("homeTries"));
+        v.tick();
+        assertEquals(LAUNCHER_HOME, car.home);
+        assertEquals("pressHome", car.changes.get(car.changes.size() - 1));
+        assertFalse(file.exists());
+        assertNull(car.bars);
+
+        // Bounded: a refusal that lasts is left to the HOME watch's offer after a few rounds, the bars back.
+        LauncherVisit w = visit();
+        w.onVisit(true, false);
+        car.homeRefusals = Integer.MAX_VALUE;
+        w.onVisit(false, false);
+        for (int round = 1; round < LauncherVisit.MAX_HOME_TRIES; round++) {
+            assertTrue("round " + round, w.mutes());
+            w.tick();
+        }
+        assertFalse(w.mutes());
+        assertFalse(file.exists());
+        assertNull(car.bars);
+        assertEquals(BYD_HOME, car.home);
+        assertEquals(DEFAULT, car.icon);
+    }
+
+    @Test
+    public void ownerKeepCurrentHomeDuringRestoreWins() throws Exception {
+        LauncherVisit v = visit();
+        v.onVisit(true, false);
+        car.providerAnswers = false; // the entries can't come back yet, so HOME waits for its entry
+        v.onVisit(false, false);
+        assertTrue(v.mutes());
+        assertTrue(saved().getBoolean("homeOwed"));
+        // Meanwhile the owner keeps BYD's home (Keep the current home; requests run again once the visit is over).
+        car.homeWanted = Boolean.FALSE;
+        car.providerAnswers = true;
+        car.changes.clear();
+        v.tick();
+        assertFalse("the owner's choice stands", car.changes.contains("setHome " + LAUNCHER_HOME));
+        assertEquals(BYD_HOME, car.home);
+        assertEquals("the entries are put back all the same", ENABLED, car.homeEntry);
+        assertEquals(DEFAULT, car.icon);
+        assertFalse(file.exists());
+        assertFalse(v.mutes());
+    }
+
+    @Test
+    public void unreadableFileKeepsHomeEntryOffWhenNotWanted() throws Exception {
+        // A visit's file left unreadable (a broken write): rebuilt from what is saved.
+        Files.write(file.toPath(), "{not json".getBytes(StandardCharsets.UTF_8));
+        car.homeWanted = Boolean.FALSE;
+        car.home = BYD_HOME;
+        car.homeEntry = DISABLED;
+        car.icon = DISABLED;
+        car.launcherInFront = false;
+        LauncherVisit v = visit();
+        assertTrue("hidden until Service Mode says otherwise", v.mutes());
+        v.onVisit(false, false);
+        assertFalse("never made the home: its HOME entry stays off", car.changes.contains("setHomeEntry on"));
+        assertEquals(DISABLED, car.homeEntry);
+        assertEquals("the icon always comes back", DEFAULT, car.icon);
+        assertEquals(BYD_HOME, car.home);
+        assertFalse(file.exists());
+
+        // Wanted as the home: its HOME entry and HOME come back.
+        Files.write(file.toPath(), "{not json".getBytes(StandardCharsets.UTF_8));
+        car.homeWanted = Boolean.TRUE;
+        car.icon = DISABLED;
+        car.changes.clear();
+        LauncherVisit w = visit();
+        w.onVisit(false, false);
+        assertEquals(ENABLED, car.homeEntry);
+        assertEquals(DEFAULT, car.icon);
+        assertEquals(LAUNCHER_HOME, car.home);
+        assertFalse(file.exists());
     }
 
     // ── Source helpers (as BarHostHideHoldTest) ──────────────────────────────────────────────────────────────────

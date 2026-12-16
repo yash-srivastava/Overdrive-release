@@ -8,6 +8,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.overdrive.app.R
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.rails.bar.BarAppRepair
 import com.overdrive.rails.bar.BarContract
 import com.overdrive.rails.bundle.BundleContract
@@ -38,6 +39,13 @@ class HomeRecoveryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Service Mode: nothing of OverDrive shows during a hidden visit; the notice that opened this goes too.
+        if (ServiceVisit.isHiddenInConfig()) {
+            HomeNotices.cancel(applicationContext)
+            finish()
+            overridePendingTransition(0, 0)
+            return
+        }
         setContentView(R.layout.activity_home_recovery)
         title = findViewById(R.id.tvRecoveryTitle)
         body = findViewById(R.id.tvRecoveryBody)

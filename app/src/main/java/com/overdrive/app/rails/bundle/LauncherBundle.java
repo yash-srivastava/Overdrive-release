@@ -1255,6 +1255,9 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             visit.tick();
             if (visit.mutes()) {
                 HomeDrivingYield.watch(ctx);
+                // A HOME notice still up from before the visit (or before a restart mid-visit) goes, tried again each
+                // round until the main app takes the clear: a no-op once it has, NOTICE_MAX_TRIES caps it.
+                notice(BundleContract.NOTICE_CLEAR, null);
                 return false;
             }
         }

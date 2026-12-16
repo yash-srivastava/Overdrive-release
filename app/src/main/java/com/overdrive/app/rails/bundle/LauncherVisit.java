@@ -45,6 +45,9 @@ final class LauncherVisit {
     /** The launcher as HOME, "package/class". */
     static final String HOME_ALIAS = BundleContract.LAUNCHER_PACKAGE + "/" + BundleContract.LAUNCHER_HOME_ALIAS;
 
+    /** Giving HOME back is tried at this many HOME watch rounds at most; then the HOME watch's notice offers it. */
+    static final int MAX_HOME_TRIES = 3;
+
     static final int NONE = 0;
     /** A hidden visit is on: HOME is the head unit's, the entries are off, the bars are held. */
     static final int SUSPENDED = 1;
@@ -135,6 +138,8 @@ final class LauncherVisit {
         boolean ended;
         /** HOME still goes back to the launcher once its HOME entry is back. */
         boolean homeOwed;
+        /** Tries at giving HOME back that Android didn't confirm ({@link #MAX_HOME_TRIES}). */
+        int homeTries;
 
         boolean homeWasOurs() {
             return isLauncher(home);
@@ -150,6 +155,7 @@ final class LauncherVisit {
             j.put("iconMethod", iconMethod == null ? JSONObject.NULL : iconMethod);
             j.put("ended", ended);
             j.put("homeOwed", homeOwed);
+            j.put("homeTries", homeTries);
             return j;
         }
 
@@ -164,6 +170,7 @@ final class LauncherVisit {
             s.iconMethod = j.has("iconMethod") && !j.isNull("iconMethod") ? j.optBoolean("iconMethod") : null;
             s.ended = j.optBoolean("ended", false);
             s.homeOwed = j.optBoolean("homeOwed", false);
+            s.homeTries = j.optInt("homeTries", 0);
             return s;
         }
     }
@@ -288,6 +295,7 @@ final class LauncherVisit {
             // A new visit before the last one was put back: what is on file is still how it was before both.
             s.ended = false;
             s.homeOwed = false;
+            s.homeTries = 0;
             save(s);
             env.journal("service-visit", "a new hidden visit before the last one was put back; " + describe(s)
                     + " stays on file");
@@ -423,12 +431,26 @@ final class LauncherVisit {
         StringBuilder how = new StringBuilder();
         boolean homeEntry = put(s, SET_HOME_ENTRY, s.homeEntryOn, how);
         boolean icon = put(s, SET_ICON_ENTRY, s.iconOn, how);
-        if (homeEntry && s.homeOwed) {
-            homeBack(how);
+        boolean home = !s.homeOwed;
+        if (s.homeOwed && !Boolean.TRUE.equals(env.homeWanted())) {
+            // The owner gave HOME away meanwhile (kept the home that has it, say): that stands.
             s.homeOwed = false;
             save(s);
+            home = true;
+            add(how, "HOME stays: the launcher is no longer wanted as the home");
+        } else if (s.homeOwed && homeEntry) {
+            // An end step like the others: tried again at each round until Android confirms it, a few rounds at most.
+            if (homeBack(how)) {
+                s.homeOwed = false;
+                home = true;
+            } else if (++s.homeTries >= MAX_HOME_TRIES) {
+                s.homeOwed = false;
+                home = true;
+                add(how, "HOME not back after " + s.homeTries + " tries: the HOME watch offers it back");
+            }
+            save(s);
         }
-        if (!homeEntry || !icon) {
+        if (!homeEntry || !icon || !home) {
             // (Held already when the visit just ended; again after a launcher that was off came back.)
             env.holdBars(BAR_REASON);
             note("service-visit-restore-waits", how + "; tried again at the next HOME watch round, the bars held"
@@ -457,20 +479,20 @@ final class LauncherVisit {
         return false;
     }
 
-    /** HOME back to the launcher; Home pressed only in P, else once P is reached. */
-    private void homeBack(StringBuilder how) {
+    /** HOME back to the launcher; Home pressed only in P, else once P is reached. True once HOME is the launcher's. */
+    private boolean homeBack(StringBuilder how) {
         String before = env.home();
-        if (isLauncher(before)) return;
+        if (isLauncher(before)) return true;
         String r;
         try {
             r = env.setHome(HOME_ALIAS);
         } catch (Exception e) {
-            add(how, "HOME back failed: " + e.getMessage() + " (the HOME watch offers it back)");
-            return;
+            add(how, "HOME back failed: " + e.getMessage());
+            return false;
         }
         if (!env.awaitHome(true)) {
-            add(how, "HOME back not confirmed (" + r + "; the HOME watch offers it back)");
-            return;
+            add(how, "HOME back not confirmed (" + r + ")");
+            return false;
         }
         add(how, "HOME back (" + r + ")");
         if (env.driving()) {
@@ -480,6 +502,7 @@ final class LauncherVisit {
         } else if (env.homeInFront()) {
             add(how, "Home pressed (" + env.pressHome().brief() + ")");
         }
+        return true;
     }
 
     private void finish(@Nullable String why) {
@@ -521,7 +544,10 @@ final class LauncherVisit {
         return Answer.FAILED;
     }
 
-    /** ServiceVisit's rule on Service Mode's saved section: enabled, hidden, not ending, not expired. */
+    /**
+     * Service Mode's saved section holds a hidden visit: enabled, hidden, not ending, not expired. The same rule as
+     * {@code ServiceVisit.refreshFromConfigIfStale} (config/ServiceVisit.java): keep the two in step.
+     */
     static boolean hiddenIn(@Nullable JSONObject section, long nowMs) {
         return section != null
                 && section.optBoolean("enabled", false)
@@ -543,11 +569,12 @@ final class LauncherVisit {
             return Snapshot.fromJson(new JSONObject(new String(Files.readAllBytes(file.toPath()),
                     StandardCharsets.UTF_8)));
         } catch (Throwable t) {
-            // Unreadable: rebuilt from what is saved, so the launcher gets its entries (and HOME, when wanted) back.
+            // Unreadable: rebuilt from what is saved. The icon always comes back; the HOME entry and HOME only for a
+            // launcher wanted as the home (an owner who never made it the home never had its HOME entry on).
             Snapshot s = new Snapshot();
             s.homeWanted = env.homeWanted();
             s.home = Boolean.TRUE.equals(s.homeWanted) ? HOME_ALIAS : null;
-            s.homeEntryOn = true;
+            s.homeEntryOn = Boolean.TRUE.equals(s.homeWanted);
             s.iconOn = true;
             env.journal("service-visit-file-unreadable", t.getClass().getSimpleName() + ": " + t.getMessage()
                     + "; taken as " + describe(s));
