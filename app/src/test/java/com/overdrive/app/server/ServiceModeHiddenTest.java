@@ -496,6 +496,31 @@ public class ServiceModeHiddenTest {
         assertFalse(guard.contains("settings delete global"));
     }
 
+    @Test
+    public void rescueRestoresLauncherIcon() throws Exception {
+        String icon = "content call --uri content://com.overdrive.launcher.bundle --method setIconEntry --arg on";
+        fake.addApp(APP, 0);
+        startHidden(new JSONArray().put(APP), null);
+        String guard = guardCommand();
+        assertTrue(guard, guard.contains(icon));
+        // A launcher that is absent, or shows its icon already, fails nothing: the rescue's result stays the apps'.
+        assertFalse(guard, guard.contains(icon + " || code=1"));
+        assertTrue(guard, guard.indexOf(icon) < guard.indexOf("exit $code"));
+        // HOME is left to the head unit's own home.
+        assertFalse(guard, guard.contains("setHomeEntry"));
+        ServiceModeManager.endServiceMode();
+
+        // A visit without Hide OverDrive writes today's script.
+        fake.reset();
+        fake.addApp(APP, 0);
+        assertTrue(ServiceModeManager.startServiceMode(
+                tomorrow(), new JSONArray().put(APP), new JSONArray().put("keymap")).optBoolean("success"));
+        guard = guardCommand();
+        assertFalse(guard, guard.contains("setIconEntry"));
+        assertEquals(todaysGuardCommand(
+                new JSONArray().put(new JSONObject().put("package", APP).put("state", 0)), -1), guard);
+    }
+
     // ---- A visit without Hide OverDrive ----
 
     @Test
