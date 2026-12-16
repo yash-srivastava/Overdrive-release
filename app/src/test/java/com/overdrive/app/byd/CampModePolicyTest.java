@@ -771,6 +771,45 @@ public class CampModePolicyTest {
     }
 
     @Test
+    public void theParkWatchStartsOnlyAfterAPassThatReadTheCarOn() {
+        engagedOnSocket();
+        car.failing.add("drl on");
+        car.acc = Acc.OFF;
+        policy.tick(car);
+        assertTrue(policy.applied().contains("drl"));
+        assertFalse(policy.watchingPark());
+
+        // a door opening wakes the head unit, with the ignition not confirmed either way
+        car.acc = Acc.UNKNOWN;
+        policy.tick(car);
+        assertTrue(policy.applied().contains("drl"));
+        assertFalse("a door waking the head unit does not start it", policy.watchingPark());
+
+        car.acc = Acc.ON;
+        policy.tick(car);
+        assertTrue(policy.applied().contains("drl"));
+        assertTrue("the car coming on starts it", policy.watchingPark());
+
+        car.acc = Acc.UNKNOWN;
+        policy.tick(car);
+        assertTrue("an unknown reading with the car on does not stop it", policy.watchingPark());
+    }
+
+    @Test
+    public void theParkWatchWaitsLongerBetweenPassesWhileParkStaysUnconfirmed() {
+        long check = 2_000L;
+        assertEquals("the first pass runs at once", 0L, CampModePolicy.parkWatchWaitMs(0, check));
+        assertEquals(2_000L, CampModePolicy.parkWatchWaitMs(1, check));
+        assertEquals(4_000L, CampModePolicy.parkWatchWaitMs(2, check));
+        assertEquals(8_000L, CampModePolicy.parkWatchWaitMs(3, check));
+        assertEquals(16_000L, CampModePolicy.parkWatchWaitMs(4, check));
+        assertEquals(CampModePolicy.PARK_WATCH_MAX_WAIT_MS,
+                CampModePolicy.parkWatchWaitMs(5, check));
+        assertEquals(CampModePolicy.PARK_WATCH_MAX_WAIT_MS,
+                CampModePolicy.parkWatchWaitMs(500, check));
+    }
+
+    @Test
     public void shiftingOutOfParkWhileSwitchingOffPutsBackWhatWentOffAndStopsThere() {
         car.settings = both(true);
         car.acc = Acc.ON;

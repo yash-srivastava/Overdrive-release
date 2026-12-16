@@ -107,6 +107,8 @@ public final class CampModePolicy {
     public static final long LONG_IDLE_LOOP_MS = 30L * 60_000L;
     /** {@link #nextPassMs}: no pass until the car or the owner wakes camp mode. */
     public static final long NO_PASS = -1L;
+    /** Park watch: the longest wait between its passes while Park stays unconfirmed. */
+    public static final long PARK_WATCH_MAX_WAIT_MS = 30_000L;
     /**
      * V2L source: with V2L not running, a 12 V battery below this ends the passes. The parked
      * keep alive's default cutoff.
@@ -600,6 +602,11 @@ public final class CampModePolicy {
         long idleSince;
         /** V2L source: the 12 V battery read low with V2L not running. */
         boolean auxLow;
+        /**
+         * The last pass that could read the ignition read it on; one that read it off clears
+         * this, an unknown reading leaves it. The Park watch runs only while it is set.
+         */
+        boolean carSeenOn;
 
         /** The persisted form; the time left tracking is left out on purpose. */
         JSONObject toJson() throws JSONException {
@@ -683,11 +690,13 @@ public final class CampModePolicy {
 
         /**
          * A copy of what the API shows from the current state, and when the next pass is due.
-         * With the car read off there is no Park to watch: the car coming on runs a pass.
+         * Park is watched only once a pass has read the car on: with the car read off there is
+         * no Park to watch, and the car coming on runs a pass. An unknown reading, such as a door
+         * waking the head unit of a parked car, does not start it.
          */
-        View(State state, long nextPassMs, boolean carOff) {
+        View(State state, long nextPassMs) {
             this.nextPassMs = nextPassMs;
-            this.watchingPark = state.source.carOn() && !state.saved.isEmpty() && !carOff;
+            this.watchingPark = state.source.carOn() && !state.saved.isEmpty() && state.carSeenOn;
             this.active = state.engaged;
             this.applied = savedKeys(state);
             this.keepAliveAt = state.keepAliveAt;
@@ -724,7 +733,7 @@ public final class CampModePolicy {
     /** A policy that carries on from a persisted state, as {@link #stateJson} wrote it. */
     public CampModePolicy(JSONObject persisted) {
         this.state = State.from(persisted);
-        this.view = new View(state, LOOP_MS, false);
+        this.view = new View(state, LOOP_MS);
     }
 
     /**
@@ -755,12 +764,26 @@ public final class CampModePolicy {
     }
 
     /**
-     * True while a car on source still has something to put back with the car not read off,
-     * engaged or not, so the car leaving Park is caught between passes even after a restore
-     * that failed.
+     * True while a car on source still has something to put back and the last pass that could
+     * read the ignition read it on, engaged or not, so the car leaving Park is caught between
+     * passes even after a restore that failed. It starts only after a pass that read the car on,
+     * and stops at one that reads it off.
      */
     public boolean watchingPark() {
         return view.watchingPark;
+    }
+
+    /**
+     * Park watch: how long to wait before it runs another pass while Park is still not
+     * confirmed, after {@code passesInARow} passes it already ran for that. The first runs at
+     * once. Each pass puts back everything it can, so the ones after it only retry what failed:
+     * the wait doubles from {@code checkMs} up to {@link #PARK_WATCH_MAX_WAIT_MS}.
+     */
+    public static long parkWatchWaitMs(int passesInARow, long checkMs) {
+        if (passesInARow <= 0) return 0L;
+        long wait = checkMs;
+        for (int i = 1; i < passesInARow && wait < PARK_WATCH_MAX_WAIT_MS; i++) wait *= 2;
+        return Math.min(wait, PARK_WATCH_MAX_WAIT_MS);
     }
 
     /**
@@ -885,7 +908,12 @@ public final class CampModePolicy {
             pass(port);
             next = nextPass(port.now());
         } finally {
-            view = new View(state, next, passAcc == Acc.OFF);
+            if (passAcc == Acc.ON) {
+                state.carSeenOn = true;
+            } else if (passAcc == Acc.OFF) {
+                state.carSeenOn = false;
+            }
+            view = new View(state, next);
         }
     }
 

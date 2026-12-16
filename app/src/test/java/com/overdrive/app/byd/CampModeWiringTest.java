@@ -66,6 +66,25 @@ public class CampModeWiringTest {
     }
 
     @Test
+    public void theParkWatchBacksOffWhileParkStaysUnconfirmed() throws Exception {
+        String engine = read(ENGINE);
+        String watch = method(engine, "static void watchPark()", "static CampModePolicy policy()");
+        String after = method(engine, "private static synchronized void afterPass(",
+                "public static void noteUserStop()");
+
+        int parked = watch.indexOf("if (reason == null) {");
+        assertTrue(parked > 0);
+        assertTrue("Park confirmed again starts over",
+                watch.indexOf("watchPasses = 0;", parked) > parked);
+        int waits = watch.indexOf("CampModePolicy.parkWatchWaitMs(watchPasses, PARK_WATCH_MS)");
+        assertTrue(waits > 0);
+        assertTrue("the wait is looked at before the pass", watch.lastIndexOf("pass();") > waits);
+        assertTrue("a watch that starts again starts over",
+                after.indexOf("watchPasses = 0;") < after.indexOf("scheduleWithFixedDelay("));
+        assertTrue(after.contains("watchPasses = 0;"));
+    }
+
+    @Test
     public void theSocketBatteryAlertReadsAFreshCharge() throws Exception {
         String soc = method(read(ENGINE), "public Double socPercent()",
                 "public Double auxVolts()");
