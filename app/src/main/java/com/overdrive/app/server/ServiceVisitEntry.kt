@@ -44,6 +44,8 @@ object ServiceVisitEntry {
     private const val DEFAULT = PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
     private const val ENABLED = PackageManager.COMPONENT_ENABLED_STATE_ENABLED
     private const val DISABLED = PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    /** How ActivityManager refuses to finish a task it no longer has (AppTaskImpl.finishAndRemoveTask). */
+    private const val TASK_GONE = "Unable to find task ID"
 
     private val lock = Any()
 
@@ -199,16 +201,24 @@ object ServiceVisitEntry {
 
     private fun trusted(uid: Int): Boolean = uid == RailsContract.SHELL_UID || uid == ROOT_UID
 
+    /**
+     * Whether [error] is ActivityManager saying a task is already gone (AppTask.finishAndRemoveTask on a task it no
+     * longer has): that task is out of Recents, so it is no failure.
+     */
+    @JvmStatic
+    internal fun taskGone(error: Throwable): Boolean =
+        error is IllegalArgumentException && error.message?.startsWith(TASK_GONE) == true
+
     private fun hide(host: Host, keep: JSONObject?): Answer = synchronized(lock) {
         // This process hears of the visit first: its surfaces pause even if the entry can't change.
         ServiceVisit.applyInApp(true, keep)
         changes++
-        // Recents first, while MainActivity is still on; then MainActivity itself.
+        // Recents first, while MainActivity is still on; then MainActivity itself. A task already gone is out of Recents.
         val tasks = try {
             host.removeTasks()
             null
         } catch (failed: Throwable) {
-            "tasks: " + describe(failed)
+            if (taskGone(failed)) null else "tasks: " + describe(failed)
         }
         change(host, DISABLED, tasks)
     }
@@ -297,7 +307,8 @@ object ServiceVisitEntry {
                 try {
                     task.finishAndRemoveTask()
                 } catch (failed: Throwable) {
-                    if (failure == null) failure = failed
+                    // One gone meanwhile is no failure; any other task's still is.
+                    if (!taskGone(failed) && failure == null) failure = failed
                 }
             }
             failure?.let { throw it }

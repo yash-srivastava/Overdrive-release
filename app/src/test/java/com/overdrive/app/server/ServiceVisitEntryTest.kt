@@ -59,6 +59,26 @@ class ServiceVisitEntryTest {
     }
 
     @Test
+    fun aTaskAlreadyGoneIsNoFailure() {
+        // finishAndRemoveTask on a task Android has already dropped: it is not in Recents, so nothing is left to ask.
+        host.taskFailure = IllegalArgumentException("Unable to find task ID 42")
+
+        val answer = ServiceVisitEntry.call(host, SHELL, "hide", null, null)!!
+
+        assertTrue(answer.ok)
+        assertEquals(DISABLED, answer.state)
+        assertNull("no task left in Recents: the daemon asks no more", answer.error)
+        assertTrue(ServiceVisitEntry.taskGone(IllegalArgumentException("Unable to find task ID 7")))
+        assertFalse(ServiceVisitEntry.taskGone(IllegalArgumentException("task already gone")))
+        assertFalse(ServiceVisitEntry.taskGone(SecurityException("Unable to find task ID 7")))
+        assertFalse(ServiceVisitEntry.taskGone(IllegalArgumentException()))
+        // On the head unit each task's own failure is judged: a gone one is skipped, any other still reported.
+        val removeTasks = com.overdrive.app.config.SourceTextForTest.body(
+            File("src/main/java/com/overdrive/app/server/ServiceVisitEntry.kt").readText(), "override fun removeTasks() {")
+        assertTrue(removeTasks, removeTasks.contains("if (!taskGone(failed) && failure == null) failure = failed"))
+    }
+
+    @Test
     fun showRestoresGivenState() {
         host.entry = DISABLED
         val enabled = ServiceVisitEntry.call(host, SHELL, "show", ENABLED, null)!!
