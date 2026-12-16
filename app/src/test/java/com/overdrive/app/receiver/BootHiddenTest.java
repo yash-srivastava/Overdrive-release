@@ -168,7 +168,7 @@ public class BootHiddenTest {
         assertTrue(storage, storage.contains("StorageSetup.tryGrantViaAppOps(app, adb)"));
         assertFalse(storage, storage.contains("requestStoragePermission"));
         // BYD's whitelist off the receiver's thread (it can block for a minute; DiLink 5's bind refuses main).
-        assertTrue(run, run.contains("Thread({ whitelist(app) }"));
+        assertTrue(run, run.contains("Thread({ if (!whitelist(app)) whitelistDone.set(false) }"));
         assertTrue(body(headless, "private fun whitelist(app: Context)").contains("BydDataCacheWhitelist.applyAll(app)"));
         assertTrue(body(headless, "private fun locationSidecar(app: Context)")
                 .contains(".startLocationSidecarService("));
@@ -343,6 +343,77 @@ public class BootHiddenTest {
     }
 
     @Test
+    public void debouncedBootStillRunsHeadlessWhileHidden() throws Exception {
+        // A boot broadcast inside the 5 s debounce (a Wi-Fi broadcast started the daemons 2 s before it, as on the
+        // emulator): during a hidden visit its headless boot work runs all the same, as the boot branch would run it,
+        // and so it does with MainActivity turned off by one. A DiLink 3 quickboot wake does nothing either way.
+        for (boolean mainOff : BOTH) {
+            for (boolean di5 : BOTH) {
+                assertTrue(BootReceiver.debouncedBootRunsHeadless(true, false, di5, mainOff));
+            }
+            assertTrue("DiLink 5 quickboot", BootReceiver.debouncedBootRunsHeadless(true, true, true, mainOff));
+            assertFalse("DiLink 3 quickboot", BootReceiver.debouncedBootRunsHeadless(true, true, false, mainOff));
+        }
+        assertTrue("MainActivity turned off", BootReceiver.debouncedBootRunsHeadless(false, false, false, true));
+        assertTrue(BootReceiver.debouncedBootRunsHeadless(false, true, true, true));
+        assertFalse(BootReceiver.debouncedBootRunsHeadless(false, true, false, true));
+
+        // Only the boot broadcasts, inside the debounce branch, before its return; the daemon start stays debounced.
+        String receive = body(read(RECEIVER), "override fun onReceive(context: Context, intent: Intent) {");
+        int debounce = receive.indexOf("if (now - lastStartTime < MIN_RESTART_INTERVAL) {");
+        String branch = receive.substring(debounce, receive.indexOf("}", receive.indexOf("return", debounce)));
+        assertOrdered(branch, "Log.d(TAG, \"Debouncing restart (too soon)\")",
+                "if (action in BOOT_ACTIONS) runDebouncedBootWork(context, intent)", "return");
+        assertFalse(branch, branch.contains("startDaemons("));
+        String work = body(read(RECEIVER), "private fun runDebouncedBootWork(context: Context, intent: Intent)");
+        assertOrdered(work, "intent.getBooleanExtra(\"from_quickboot\", false)", "ServiceVisit.isHiddenInConfig()",
+                "mainActivityTurnedOff(context)", "debouncedBootRunsHeadless(", "HeadlessAppInit.run(context)");
+        assertFalse(work, work.contains("startDaemons(") || work.contains("startActivity("));
+        // The same broadcasts as the boot branch.
+        String boot = body(read(RECEIVER), "\"com.htc.intent.action.QUICKBOOT_POWERON\" -> {");
+        assertTrue(boot, receive.contains("Intent.ACTION_BOOT_COMPLETED,\n            \"android.intent.action.LOCKED_BOOT_COMPLETED\","));
+        String actions = read(RECEIVER).substring(read(RECEIVER).indexOf("val BOOT_ACTIONS = setOf("));
+        actions = actions.substring(0, actions.indexOf(")") + 1);
+        for (String action : new String[] {"Intent.ACTION_BOOT_COMPLETED", "\"android.intent.action.LOCKED_BOOT_COMPLETED\"",
+                "\"android.intent.action.QUICKBOOT_POWERON\"", "\"com.htc.intent.action.QUICKBOOT_POWERON\""}) {
+            assertTrue(action, actions.contains(action));
+        }
+    }
+
+    @Test
+    public void debouncedBootUnchangedWithoutVisit() throws Exception {
+        // No hidden visit and MainActivity not turned off: a debounced boot broadcast does what it always did, nothing.
+        for (boolean quickboot : BOTH) {
+            for (boolean di5 : BOTH) {
+                assertFalse(BootReceiver.debouncedBootRunsHeadless(false, quickboot, di5, false));
+            }
+        }
+        // Every other trigger is debounced as before: the helper is asked for the boot broadcasts alone, and it only
+        // reads the visit and MainActivity's state (it starts nothing else).
+        String work = body(read(RECEIVER), "private fun runDebouncedBootWork(context: Context, intent: Intent)");
+        assertEquals(work, 1, count(work, "HeadlessAppInit.run(context)"));
+        int decided = work.indexOf("if (!debouncedBootRunsHeadless(");
+        assertTrue(work, decided > 0 && decided < work.indexOf("HeadlessAppInit.run(context)"));
+        String receive = body(read(RECEIVER), "override fun onReceive(context: Context, intent: Intent) {");
+        assertEquals(1, count(receive, "runDebouncedBootWork("));
+    }
+
+    @Test
+    public void headlessBootRunsItsOneShotStepsOncePerProcess() throws Exception {
+        // A debounced boot broadcast and a later one (LOCKED_BOOT_COMPLETED, then BOOT_COMPLETED) never run a step
+        // twice; a step that failed may run again at the next call.
+        String headless = read(HEADLESS);
+        String run = body(headless, "fun run(context: Context)");
+        for (String guard : new String[] {"deviceIdDone", "storageDone", "whitelistDone", "sidecarDone"}) {
+            assertTrue(guard, headless.contains("private val " + guard + " = AtomicBoolean(false)"));
+            assertTrue(guard + " guards its step", run.contains(guard + ".compareAndSet(false, true)"));
+            assertTrue(guard + " is given back when its step failed", headless.contains(guard + ".set(false)"));
+        }
+        // The recovery check has its own in-flight guard and runs at every call.
+        assertTrue(run.contains("ServiceModeAppRecovery.tryRestore(app)"));
+    }
+
+    @Test
     public void holdCheckedBeforeGuard() throws Exception {
         // A visit that began during an automatic download is reported as the hold (not "vehicle became active"),
         // and the APK goes, as for every held install.
@@ -374,6 +445,15 @@ public class BootHiddenTest {
     }
 
     // ---- Helpers ----
+
+    private static void assertOrdered(String source, String... needles) {
+        int cursor = -1;
+        for (String needle : needles) {
+            int next = source.indexOf(needle, cursor + 1);
+            assertTrue("missing or out of order: " + needle + " in " + source, next > cursor);
+            cursor = next;
+        }
+    }
 
     private static void visitSeam(String name) throws Exception {
         Method seam = ServiceVisit.class.getDeclaredMethod(name);

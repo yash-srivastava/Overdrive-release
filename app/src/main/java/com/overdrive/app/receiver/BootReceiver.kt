@@ -57,6 +57,24 @@ class BootReceiver : BroadcastReceiver() {
          * be opened before the user is unlocked (it is not direct-boot aware), and that stays as before: only logged.
          * [entryState] is MainActivity's component enabled state, -1 when unreadable.
          */
+        /** The broadcasts the boot branch handles ([bootAction]). */
+        private val BOOT_ACTIONS = setOf(Intent.ACTION_BOOT_COMPLETED, "android.intent.action.LOCKED_BOOT_COMPLETED",
+            "android.intent.action.QUICKBOOT_POWERON", "com.htc.intent.action.QUICKBOOT_POWERON")
+
+        /**
+         * Whether a boot broadcast that came inside the restart debounce (an earlier trigger, a Wi-Fi broadcast say,
+         * started the daemons a moment before) still runs its headless boot work: during a hidden Service Mode visit,
+         * as the boot branch would ([bootAction] HEADLESS), or with MainActivity turned off by one ([mainOff], as
+         * [launchFailureFallsBack]). Never otherwise: the daemon start and today's launch stay debounced.
+         */
+        @JvmStatic
+        fun debouncedBootRunsHeadless(hidden: Boolean, quickboot: Boolean, di5: Boolean, mainOff: Boolean): Boolean =
+            when (bootAction(hidden, quickboot, di5)) {
+                BootAction.HEADLESS -> true
+                BootAction.LAUNCH_MAIN -> mainOff
+                BootAction.SKIP -> false
+            }
+
         @JvmStatic
         fun launchFailureFallsBack(entryState: Int): Boolean =
             entryState == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
@@ -64,6 +82,26 @@ class BootReceiver : BroadcastReceiver() {
 
     /** What a boot broadcast opens ([bootAction]): MainActivity minimized, its boot work without it, or nothing. */
     enum class BootAction { LAUNCH_MAIN, HEADLESS, SKIP }
+
+    /**
+     * A boot broadcast inside the debounce ([debouncedBootRunsHeadless]): its headless boot work, nothing else. Read
+     * only when it can change the outcome, as at the boot branch.
+     */
+    private fun runDebouncedBootWork(context: Context, intent: Intent) {
+        try {
+            val quickboot = intent.getBooleanExtra("from_quickboot", false)
+            val di5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+            val asked = !quickboot || di5
+            val hidden = asked && ServiceVisit.isHiddenInConfig()
+            val mainOff = asked && !hidden && mainActivityTurnedOff(context)
+            if (!debouncedBootRunsHeadless(hidden, quickboot, di5, mainOff)) return
+            Log.i(TAG, "Boot broadcast inside the restart debounce during a hidden Service Mode visit — " +
+                "boot work without MainActivity")
+            HeadlessAppInit.run(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Debounced boot work failed: ${e.message}")
+        }
+    }
 
     /** MainActivity couldn't be opened: whether a hidden visit turned it off ([launchFailureFallsBack]). */
     private fun mainActivityTurnedOff(context: Context): Boolean {
@@ -177,6 +215,9 @@ class BootReceiver : BroadcastReceiver() {
         val now = System.currentTimeMillis()
         if (now - lastStartTime < MIN_RESTART_INTERVAL) {
             Log.d(TAG, "Debouncing restart (too soon)")
+            // The daemon start stays debounced; a hidden Service Mode visit's boot work does not, since nothing else
+            // does it with MainActivity off (an earlier trigger may have just taken the debounce slot).
+            if (action in BOOT_ACTIONS) runDebouncedBootWork(context, intent)
             return
         }
         

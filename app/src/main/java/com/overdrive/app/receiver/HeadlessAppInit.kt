@@ -36,6 +36,14 @@ object HeadlessAppInit {
     @Volatile
     private var launcher: AdbDaemonLauncher? = null
 
+    // Each one-shot step runs once per process: a boot broadcast inside the restart debounce and a later one
+    // (LOCKED_BOOT_COMPLETED, then BOOT_COMPLETED) never run it twice. A step that failed (before the user unlocked,
+    // say) may run again at the next call.
+    private val deviceIdDone = AtomicBoolean(false)
+    private val storageDone = AtomicBoolean(false)
+    private val whitelistDone = AtomicBoolean(false)
+    private val sidecarDone = AtomicBoolean(false)
+
     /**
      * What MainActivity.onCreate does at boot that needs no screen: the device ID (before the daemons start; they read
      * its file), the storage directories, BYD's background whitelist (with DiLink 5's app-boot entry), the location
@@ -45,13 +53,20 @@ object HeadlessAppInit {
     fun run(context: Context) {
         val app = context.applicationContext ?: context
         val adb = shell(app)
-        Thread({
-            deviceId(app, adb)
-            storage(app, adb)
-        }, "HeadlessAppInit").start()
+        val id = deviceIdDone.compareAndSet(false, true)
+        val dirs = storageDone.compareAndSet(false, true)
+        if (id || dirs) {
+            Thread({
+                if (id && !deviceId(app, adb)) deviceIdDone.set(false)
+                if (dirs && !storage(app, adb)) storageDone.set(false)
+            }, "HeadlessAppInit").start()
+        }
         // ActivityThread.systemMain() can block for a minute, and DiLink 5's app-boot bind refuses the main thread.
-        Thread({ whitelist(app) }, "HeadlessAppInit-whitelist").start()
-        locationSidecar(app)
+        if (whitelistDone.compareAndSet(false, true)) {
+            Thread({ if (!whitelist(app)) whitelistDone.set(false) }, "HeadlessAppInit-whitelist").start()
+        }
+        if (sidecarDone.compareAndSet(false, true)) locationSidecar(app)
+        // Its own in-flight guard; it checks the visit again at every call.
         ServiceModeAppRecovery.tryRestore(app)
     }
 
@@ -139,53 +154,71 @@ object HeadlessAppInit {
     private fun launcher(app: Context): AdbDaemonLauncher =
         launcher ?: synchronized(this) { launcher ?: AdbDaemonLauncher(app).also { launcher = it } }
 
-    /** MainActivity's device ID: read or made, and written to the file the daemons read. */
-    private fun deviceId(app: Context, adb: AdbShellExecutor) {
-        try {
+    /** MainActivity's device ID: read or made, and written to the file the daemons read. True when done. */
+    private fun deviceId(app: Context, adb: AdbShellExecutor): Boolean {
+        return try {
             DeviceIdGenerator.init(adb)
             val id = DeviceIdGenerator.generateDeviceId(app)
             Log.i(TAG, "Device ID initialized: ${DeviceIdGenerator.forLog(id)}")
+            true
         } catch (e: Exception) {
             Log.e(TAG, "Device ID setup failed: ${e.message}")
+            false
         }
     }
 
-    /** MainActivity.setupStorageDirectories, without the permission dialog and the All-files settings screen. */
-    private fun storage(app: Context, adb: AdbShellExecutor) {
-        try {
+    /**
+     * MainActivity.setupStorageDirectories, without the permission dialog and the All-files settings screen. True when
+     * done or under way (the grant's answer gives the step back when it fails).
+     */
+    private fun storage(app: Context, adb: AdbShellExecutor): Boolean {
+        return try {
             if (StorageSetup.checkStoragePermission(app)) {
                 StorageSetup.setupDirectories()
-                return
+                return true
             }
             // Below Android 11 only the runtime permission dialog grants it, and the visit shows none.
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
                 Log.w(TAG, "No storage permission; it is not asked for during a hidden Service Mode visit")
-                return
+                return false
             }
             // Android 11+: the directories in legacy mode now, as MainActivity makes them, then the silent grant.
             StorageSetup.setupDirectories()
             StorageSetup.tryGrantViaAppOps(app, adb) { granted ->
                 try {
-                    if (granted) StorageSetup.setupDirectories()
-                    else Log.w(TAG, "All-files access not granted; it is not asked for during a hidden Service Mode visit")
+                    if (granted) {
+                        StorageSetup.setupDirectories()
+                    } else {
+                        storageDone.set(false)
+                        Log.w(TAG, "All-files access not granted; it is not asked for during a hidden Service Mode visit")
+                    }
                 } catch (e: Exception) {
+                    storageDone.set(false)
                     Log.e(TAG, "Storage setup after the grant failed: ${e.message}")
                 }
             }
+            true
         } catch (e: Exception) {
             Log.e(TAG, "Storage setup failed: ${e.message}")
+            false
         }
     }
 
-    /** MainActivity's BYD background whitelist: ACC whitelist and data cache, or DiLink 5's grants through the daemon. */
-    private fun whitelist(app: Context) {
-        try {
-            if (!BydDataCacheWhitelist.applyAll(app)) {
+    /**
+     * MainActivity's BYD background whitelist: ACC whitelist and data cache, or DiLink 5's grants through the daemon.
+     * True when applied.
+     */
+    private fun whitelist(app: Context): Boolean {
+        return try {
+            val applied = BydDataCacheWhitelist.applyAll(app)
+            if (!applied) {
                 Log.e(TAG, "Background access was not applied: " +
                     (BydDataCacheWhitelist.getLastApplyFailure() ?: "unknown failure"))
             }
+            applied
         } catch (e: Exception) {
             Log.e(TAG, "BYD whitelist error: ${e.message}")
+            false
         }
     }
 
@@ -198,10 +231,12 @@ object HeadlessAppInit {
                 override fun onLaunched() = Unit
 
                 override fun onError(error: String) {
+                    sidecarDone.set(false)
                     Log.w(TAG, "Location sidecar not started: $error")
                 }
             })
         } catch (e: Exception) {
+            sidecarDone.set(false)
             Log.w(TAG, "Location sidecar not started: ${e.message}")
         }
     }
