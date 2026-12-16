@@ -320,6 +320,7 @@ const TRIPS = {
         }
         this._openRangeCalibrationFromLink();
         this._startStorageRefresh();
+        this._startLiveTrip();
         // Repaint when the unit preference changes elsewhere (core.js's /status
         // poll, or another page). Idempotent guard: init() can run more than once.
         if (!this._unitListenerBound) {
@@ -549,6 +550,7 @@ const TRIPS = {
         this.fuelUnit = data.config.fuelUnit === 'gal' ? 'gal' : 'L';
         this.applyPhevVisibility();
         this.applyFuelInputs();
+        if (this.isPhev) this.loadFuelFills();
         // Last-charge pricing note (names the actual rate the next trip will use).
         this.lastChargeRate = data.config.lastChargeRate || 0;
         this.lastChargeCurrency = data.config.lastChargeCurrency || '';
@@ -665,9 +667,196 @@ const TRIPS = {
         }
     },
 
+    // ==================== LIVE TRIP ====================
+
+    /** Read the trip under way now and every 5 seconds while the page shows. Idempotent. */
+    _startLiveTrip() {
+        if (this._liveTripTimer) return;
+        this._liveTripTimer = setInterval(() => {
+            if (document.visibilityState === 'visible') this.loadCurrentTrip();
+        }, 5000);
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') this.loadCurrentTrip();
+        });
+        this.loadCurrentTrip();
+    },
+
+    /** Read /api/trips/current; a failed read keeps what the card shows. */
+    async loadCurrentTrip() {
+        if (this._liveTripLoading) return;
+        this._liveTripLoading = true;
+        try {
+            const resp = await fetch('/api/trips/current', { cache: 'no-store' });
+            // an older build has no such route: the card stays hidden
+            if (resp.status === 404) { this.renderCurrentTrip(null); return; }
+            const data = await resp.json();
+            if (resp.ok && data && data.success) this.renderCurrentTrip(data.active ? data.trip : null);
+        } catch (e) {
+            // offline: the next read tries again
+        } finally {
+            this._liveTripLoading = false;
+        }
+    },
+
+    /** Fill the live card, or hide it when parked. When a trip ends the list reads again so it appears. */
+    renderCurrentTrip(trip) {
+        const card = document.getElementById('liveTripCard');
+        if (!card) return;
+        if (!trip) {
+            card.style.display = 'none';
+            if (this._liveTripShown) {
+                this._liveTripShown = false;
+                // the finished row is written a moment after the trip ends
+                setTimeout(() => this._reloadTripsAfterRepricing(), 8000);
+            }
+            return;
+        }
+        this._liveTripShown = true;
+        card.style.display = '';
+        const t = (k, v) => BYD.i18n.t(k, v);
+        // stopped in P while the trip waits to end: the figures have stopped, so say so
+        const parked = trip.parked === true;
+        if (parked) card.classList.add('is-parked'); else card.classList.remove('is-parked');
+        this.setEl('liveTripTitle', t(parked ? 'trip.live.title_parked' : 'trip.live.title'));
+        const cur = trip.currency || this.currency || '$';
+        const money = (n) => BYD.units.money(Number(n || 0), cur, 2);
+        const priced = trip.cost > 0 || trip.electricityRate > 0 || trip.fuelPricePerL > 0;
+        const mi = BYD.units.mode === 'mi';
+        const gal = this.fuelUnit === 'gal';
+
+        this.setEl('liveTripSince', trip.startTime ? t('trip.live.since', {
+            time: new Date(trip.startTime).toLocaleTimeString(BYD.i18n.getLang(), BYD.clock.options({ hour: '2-digit', minute: '2-digit' }))
+        }) : '');
+        this.setEl('liveTripCost', priced ? money(trip.cost) : '--');
+        this.setEl('liveTripDistance', BYD.units.dist(trip.distanceKm || 0, 1));
+        this.setEl('liveTripTime', trip.durationSeconds >= 60 ? this.formatDuration(trip.durationSeconds) : t('trip.live.just_started'));
+        this.setEl('liveTripEnergy', trip.energyKwh > 0 ? BYD.units.num(Number(trip.energyKwh), 1) : '--');
+        const fuelTile = document.getElementById('liveTripFuelTile');
+        if (fuelTile) fuelTile.style.display = trip.isPhev ? '' : 'none';
+        if (trip.isPhev) {
+            const volume = gal ? trip.litres / this.LITRES_PER_GAL : trip.litres;
+            this.setEl('liveTripFuel', trip.litres > 0 ? BYD.units.num(volume, 1) + ' ' + (gal ? 'gal' : 'L') : '--');
+        }
+        // cost per shown distance unit: a mile is longer, so it costs more
+        const perDist = mi ? trip.costPerKm / BYD.units.KM_TO_MI : trip.costPerKm;
+        this.setEl('liveTripPerDist', priced && perDist > 0 ? BYD.units.money(perDist, cur, 2) : '--');
+        this.setEl('liveTripPerDistLabel', t('trip.live.per_dist', { unit: BYD.units.distLabel() }));
+
+        const split = document.getElementById('liveTripSplit');
+        if (split) {
+            let text = '';
+            if (!priced) text = t('trip.live.no_rate');
+            else if (trip.isPhev && trip.fuelCost > 0) text = t('trip.live.split', { electric: money(trip.electricCost), fuel: money(trip.fuelCost) });
+            split.textContent = text;
+            split.style.display = text ? '' : 'none';
+        }
+    },
+
+    // ==================== FUEL FILLS ====================
+
+    /** Read the logged fuel fills (hybrids only) and show the newest ten. */
+    async loadFuelFills() {
+        if (!this.isPhev) return;
+        try {
+            const resp = await fetch('/api/trips/fuel-fills?limit=10', { cache: 'no-store' });
+            const data = await resp.json();
+            if (resp.ok && data && data.success) this.renderFuelFills(data);
+        } catch (e) { console.warn('[Trips] Fuel fills load failed:', e); }
+    },
+
+    /** Draw the form's unit labels and the fills, in the chosen fuel unit. */
+    renderFuelFills(data) {
+        const gal = this.fuelUnit === 'gal';
+        const unit = gal ? 'gal' : 'L';
+        const unitLbl = document.getElementById('fuelFillUnitLabel');
+        if (unitLbl) unitLbl.textContent = unit;
+        const curLbl = document.getElementById('fuelFillCurrency');
+        if (curLbl) curLbl.textContent = (data && data.currency) || this.currency || '';
+        const list = document.getElementById('fuelFillList');
+        if (!list) return;
+        const del = this.esc(BYD.i18n.t('trip.settings.fuel_fill_delete'));
+        list.innerHTML = ((data && data.fills) || []).map((f) => {
+            const volume = gal ? f.litres / this.LITRES_PER_GAL : f.litres;
+            const price = gal ? f.pricePerL * this.LITRES_PER_GAL : f.pricePerL;
+            const cur = f.currency || '';
+            const when = new Date(f.filledAt).toLocaleDateString(BYD.i18n.getLang(),
+                BYD.clock.options({ month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
+            const main = BYD.i18n.t('trip.settings.fuel_fill_row', {
+                volume: BYD.units.num(volume, 1) + ' ' + unit,
+                total: BYD.units.money(Number(f.totalCost), cur, 2),
+                price: BYD.units.money(price, cur, 2) + '/' + unit
+            });
+            const extra = [when];
+            if (f.odometerKm) extra.push(BYD.units.dist(f.odometerKm));
+            if (f.fullTank) extra.push(BYD.i18n.t('trip.settings.fuel_fill_full'));
+            return '<li><span><span class="trip-fill-main">' + this.esc(main) + '</span><br>' + this.esc(extra.join(' · ')) + '</span>'
+                + '<button type="button" class="btn btn-secondary" onclick="TRIPS.deleteFuelFill(' + Number(f.id) + ')">' + del + '</button></li>';
+        }).join('');
+    },
+
+    /** Log the fuel in the form, then reload the fills and the trips it repriced. */
+    async addFuelFill() {
+        const value = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+        const volume = parseFloat(value('fuelFillVolume'));
+        const total = parseFloat(value('fuelFillTotal'));
+        if (!(volume > 0) || !(total > 0)) {
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('trip.settings.fuel_fill_invalid'), 'error');
+            return;
+        }
+        const body = {
+            litres: this.fuelUnit === 'gal' ? volume * this.LITRES_PER_GAL : volume,
+            totalCost: total,
+            fullTank: !!(document.getElementById('fuelFillFull') || {}).checked
+        };
+        const odometer = parseFloat(value('fuelFillOdometer'));
+        // entered in the shown distance unit; stored in km
+        if (odometer > 0) body.odometerKm = BYD.units.mode === 'mi' ? odometer / BYD.units.KM_TO_MI : odometer;
+        const btn = document.getElementById('fuelFillAddBtn');
+        if (btn) btn.disabled = true;
+        const data = await this._postJson('/api/trips/fuel-fills', body);
+        if (btn) btn.disabled = false;
+        if (!data) { this._toastSaveFailed(); return; }
+        ['fuelFillVolume', 'fuelFillTotal', 'fuelFillOdometer'].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        const full = document.getElementById('fuelFillFull');
+        if (full) full.checked = false;
+        await this.loadFuelFills();
+        this._reloadTripsAfterRepricing();
+    },
+
+    /** Delete a fill: its trips go back to the fill before it, or to the fuel price setting. */
+    async deleteFuelFill(id) {
+        if (!confirm(BYD.i18n.t('trip.settings.fuel_fill_delete_confirm'))) return;
+        try {
+            const resp = await fetch('/api/trips/fuel-fills/' + Number(id), { method: 'DELETE' });
+            const data = await resp.json();
+            if (!resp.ok || !data || !data.success) { this._toastSaveFailed(); return; }
+        } catch (e) {
+            console.warn('[Trips] Fuel fill delete failed:', e);
+            this._toastSaveFailed();
+            return;
+        }
+        await this.loadFuelFills();
+        this._reloadTripsAfterRepricing();
+    },
+
+    /** A fill reprices saved trips: read the list and totals again. */
+    _reloadTripsAfterRepricing() {
+        try {
+            if (this.rangeFromMs == null) {
+                this.loadTrips(this.currentDays, 0);
+                this.loadSummary(this.currentDays);
+            } else {
+                this.loadTripsBetween(this.rangeFromMs, this.rangeToMs, 0);
+            }
+        } catch (e) { /* the list refresh is best effort */ }
+    },
+
     /** Toggle visibility of PHEV-only setting rows. Idempotent. */
     applyPhevVisibility() {
-        const ids = ['phevTankRow', 'phevFuelPriceRow'];
+        const ids = ['phevTankRow', 'phevFuelPriceRow', 'phevFuelFillsRow'];
         ids.forEach(id => {
             const el = document.getElementById(id);
             if (el) el.style.display = this.isPhev ? '' : 'none';

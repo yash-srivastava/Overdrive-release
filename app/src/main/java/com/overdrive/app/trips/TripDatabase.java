@@ -486,6 +486,19 @@ public class TripDatabase {
                 "set_at_ms BIGINT" +
                 ")"
             );
+
+            // Fuel the owner logged as bought: its price per litre prices later hybrid trips.
+            stmt.execute(
+                "CREATE TABLE IF NOT EXISTS fuel_fills (" +
+                "id IDENTITY PRIMARY KEY," +
+                "filled_at BIGINT NOT NULL," +
+                "litres DOUBLE PRECISION NOT NULL," +
+                "total_cost DOUBLE PRECISION NOT NULL," +
+                "currency VARCHAR(8) DEFAULT ''," +
+                "odometer_km DOUBLE PRECISION DEFAULT 0," +
+                "full_tank BOOLEAN DEFAULT FALSE" +
+                ")"
+            );
         }
     }
 
@@ -1303,12 +1316,14 @@ public class TripDatabase {
     public synchronized long resetAll() {
         if (!ensureConnection()) return -1;
         tripsWriteGen++;
+        // the fills go too, so a cached fill must not keep pricing the trip under way
+        fuelFillsGen++;
         long total = 0;
         // Order matters only weakly here (no FK constraints in the schema),
         // but child-like tables before parent feels right and matches the
         // create-order idiom used elsewhere in this file.
         String[] tables = {"consumption_buckets", "fuel_consumption_buckets", "range_calibration",
-                           "monthly_rollups", "weekly_rollups", "routes", "trips"};
+                           "fuel_fills", "monthly_rollups", "weekly_rollups", "routes", "trips"};
         try (Statement stmt = connection.createStatement()) {
             for (String t : tables) {
                 int n = stmt.executeUpdate("DELETE FROM " + t);
@@ -2628,6 +2643,193 @@ public class TripDatabase {
             logger.error("Failed to clear range calibration", e);
             reconnect();
             return false;
+        }
+    }
+
+    // ==================== FUEL FILLS ====================
+
+    /** Bumped by every fuel fill write, so a cached fill price knows to look again. */
+    private volatile long fuelFillsGen;
+
+    public long getFuelFillsGen() {
+        return fuelFillsGen;
+    }
+
+    private static final String FUEL_FILL_COLUMNS =
+            "id, filled_at, litres, total_cost, currency, odometer_km, full_tank";
+
+    private FuelFill readFuelFill(ResultSet rs) throws Exception {
+        FuelFill f = new FuelFill();
+        f.id = rs.getLong(1);
+        f.filledAt = rs.getLong(2);
+        f.litres = rs.getDouble(3);
+        f.totalCost = rs.getDouble(4);
+        f.currency = rs.getString(5) != null ? rs.getString(5) : "";
+        f.odometerKm = rs.getDouble(6);
+        f.fullTank = rs.getBoolean(7);
+        return f;
+    }
+
+    /** Newest fills first, at most {@code limit}. */
+    public synchronized List<FuelFill> getFuelFills(int limit) {
+        if (!ensureConnection()) return new ArrayList<>();
+        String sql = "SELECT " + FUEL_FILL_COLUMNS + " FROM fuel_fills ORDER BY filled_at DESC, id DESC LIMIT ?";
+        return readList(sql, pstmt -> pstmt.setInt(1, Math.max(1, limit)), this::readFuelFill,
+                "Failed to read fuel fills", true);
+    }
+
+    /** The latest fill at or before {@code timeMs}: the fuel a trip starting then was running on. */
+    public synchronized FuelFill getFuelFillAt(long timeMs) {
+        if (!ensureConnection()) return null;
+        String sql = "SELECT " + FUEL_FILL_COLUMNS + " FROM fuel_fills WHERE filled_at <= ? "
+                + "ORDER BY filled_at DESC, id DESC LIMIT 1";
+        return readFirst(sql, pstmt -> pstmt.setLong(1, timeMs), this::readFuelFill, null,
+                "Failed to read fuel fill", true);
+    }
+
+    /**
+     * Save a fill and price the finished hybrid trips it covers (from it to the next fill) at
+     * what it paid. Returns the saved fill with its id, or null when it could not be saved.
+     */
+    public synchronized FuelFill addFuelFill(FuelFill fill) {
+        if (fill == null || !ensureConnection()) return null;
+        String sql = "INSERT INTO fuel_fills (filled_at, litres, total_cost, currency, odometer_km, full_tank) "
+                + "VALUES (?, ?, ?, ?, ?, ?)";
+        try (PreparedStatement pstmt = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            pstmt.setLong(1, fill.filledAt);
+            pstmt.setDouble(2, fill.litres);
+            pstmt.setDouble(3, fill.totalCost);
+            pstmt.setString(4, fill.currency);
+            pstmt.setDouble(5, fill.odometerKm);
+            pstmt.setBoolean(6, fill.fullTank);
+            pstmt.executeUpdate();
+            try (ResultSet keys = pstmt.getGeneratedKeys()) {
+                if (keys.next()) fill.id = keys.getLong(1);
+            }
+        } catch (Exception e) {
+            logger.error("Failed to save fuel fill", e);
+            reconnect();
+            return null;
+        }
+        fuelFillsGen++;
+        // The fill is stored from here on, so it is reported as saved whatever repricing does:
+        // answering "failed" would have the owner add the same fill a second time.
+        try {
+            int repriced = repriceFuel(fill.filledAt, nextFillAfter(fill.filledAt), fill.pricePerL(),
+                    fill.currency, fill.currency);
+            logger.info("Fuel fill saved id=" + fill.id + ", " + repriced + " trip(s) repriced");
+        } catch (Exception e) {
+            logger.error("Fuel fill id=" + fill.id + " saved, but repricing its trips failed", e);
+            reconnect();
+        }
+        return fill;
+    }
+
+    /**
+     * Delete a fill. The trips it priced go back to the fill before it, or to
+     * {@code fallbackPricePerL} (the configured price) when there is none.
+     * Returns the deleted fill, or null when there was no such fill.
+     */
+    public synchronized FuelFill deleteFuelFill(long id, double fallbackPricePerL, String fallbackCurrency) {
+        if (!ensureConnection()) return null;
+        FuelFill fill = readFirst("SELECT " + FUEL_FILL_COLUMNS + " FROM fuel_fills WHERE id = ?",
+                pstmt -> pstmt.setLong(1, id), this::readFuelFill, null, "Failed to read fuel fill", true);
+        if (fill == null) return null;
+        try (PreparedStatement pstmt = connection.prepareStatement("DELETE FROM fuel_fills WHERE id = ?")) {
+            pstmt.setLong(1, id);
+            pstmt.executeUpdate();
+        } catch (Exception e) {
+            logger.error("Failed to delete fuel fill id=" + id, e);
+            reconnect();
+            return null;
+        }
+        fuelFillsGen++;
+        // The fill is gone from here on, so it is reported as deleted whatever repricing does.
+        try {
+            FuelFill before = getFuelFillAt(fill.filledAt);
+            double price = before != null ? before.pricePerL() : fallbackPricePerL;
+            String currency = before != null ? before.currency : fallbackCurrency;
+            // the trips the deleted fill priced, in its currency, take the price that applies without it
+            repriceFuel(fill.filledAt, nextFillAfter(fill.filledAt), price, fill.currency, currency);
+        } catch (Exception e) {
+            logger.error("Fuel fill id=" + id + " deleted, but repricing its trips failed", e);
+            reconnect();
+        }
+        return fill;
+    }
+
+    /** When the next fill after {@code timeMs} was made, or Long.MAX_VALUE when none. */
+    private long nextFillAfter(long timeMs) {
+        Long next = readFirst("SELECT MIN(filled_at) FROM fuel_fills WHERE filled_at > ?",
+                pstmt -> pstmt.setLong(1, timeMs), rs -> {
+                    long v = rs.getLong(1);
+                    return rs.wasNull() ? null : v;
+                }, null, "Failed to read next fuel fill", false);
+        return next != null ? next : Long.MAX_VALUE;
+    }
+
+    /**
+     * Price the fuel leg of the finished hybrid trips that started in [fromMs, toMs) and were
+     * priced in {@code tripCurrency} at {@code pricePerL}, and move the weekly and monthly
+     * totals they were added to by the same difference. A price in another currency than the
+     * trip's cannot apply: those trips are left as they are.
+     */
+    private int repriceFuel(long fromMs, long toMs, double pricePerL, String tripCurrency,
+                            String priceCurrency) throws Exception {
+        String from = tripCurrency != null ? tripCurrency : "";
+        String to = priceCurrency != null ? priceCurrency : "";
+        if (!from.equals(to) && !from.isEmpty() && !to.isEmpty()) return 0;
+        double price = pricePerL > 0 && Double.isFinite(pricePerL) ? pricePerL : 0;
+        List<double[]> rows = readList("SELECT id, start_time, litres_used, fuel_cost FROM trips "
+                + "WHERE is_phev = TRUE AND litres_used > 0 AND end_time > 0 AND start_time >= ? AND start_time < ? "
+                + "AND (currency = ? OR (currency = '' AND electric_cost = 0))", pstmt -> {
+                    pstmt.setLong(1, fromMs);
+                    pstmt.setLong(2, toMs);
+                    pstmt.setString(3, from);
+                }, rs -> new double[]{rs.getLong(1), rs.getLong(2), rs.getDouble(3), rs.getDouble(4)},
+                "Failed to read trips to reprice", false);
+        int changed = 0;
+        String update = "UPDATE trips SET fuel_price_per_l = ?, fuel_cost = ?, trip_cost = electric_cost + ?, "
+                + "currency = ? WHERE id = ?";
+        try (PreparedStatement pstmt = connection.prepareStatement(update)) {
+            for (double[] row : rows) {
+                double fuelCost = row[2] * price;
+                double delta = fuelCost - row[3];
+                if (Math.abs(delta) < 1e-9) continue;
+                pstmt.setDouble(1, price);
+                pstmt.setDouble(2, fuelCost);
+                pstmt.setDouble(3, fuelCost);
+                pstmt.setString(4, from.isEmpty() ? to : from);
+                pstmt.setLong(5, (long) row[0]);
+                pstmt.executeUpdate();
+                addRollupCost((long) row[1], delta);
+                changed++;
+            }
+        }
+        if (changed > 0) tripsWriteGen++;
+        return changed;
+    }
+
+    /** Move the cost totals of the ISO week and month a trip started in, keyed as the rollup updates key them. */
+    private void addRollupCost(long startTime, double delta) throws Exception {
+        Calendar week = Calendar.getInstance(Locale.US);
+        week.setTimeInMillis(startTime);
+        week.setMinimalDaysInFirstWeek(4); // ISO week
+        week.setFirstDayOfWeek(Calendar.MONDAY);
+        Calendar month = Calendar.getInstance(Locale.US);
+        month.setTimeInMillis(startTime);
+        Object[][] keys = {
+                {"weekly_rollups", "week_number", week.get(Calendar.YEAR), week.get(Calendar.WEEK_OF_YEAR)},
+                {"monthly_rollups", "month_number", month.get(Calendar.YEAR), month.get(Calendar.MONTH) + 1}};
+        for (Object[] key : keys) {
+            String sql = "UPDATE " + key[0] + " SET total_cost = GREATEST(0, total_cost + ?) "
+                    + "WHERE \"year\" = ? AND " + key[1] + " = ?";
+            try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+                pstmt.setDouble(1, delta);
+                pstmt.setInt(2, (Integer) key[2]);
+                pstmt.setInt(3, (Integer) key[3]);
+                pstmt.executeUpdate();
+            }
         }
     }
 
