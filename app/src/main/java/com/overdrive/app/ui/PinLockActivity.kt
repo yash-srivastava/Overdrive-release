@@ -447,7 +447,9 @@ class PinLockActivity : AppCompatActivity() {
                         // Clear secret material before transitioning so a
                         // heap dump on the way out doesn't capture the PIN.
                         entered.setLength(0)
-                        titleView.setText(R.string.pin_lock_title_unlocked)
+                        titleView.setText(
+                            if (serviceExit) R.string.pin_lock_service_exit_ending else R.string.pin_lock_title_unlocked
+                        )
                         subtitleView.text = ""
                         onPinAccepted()
                         mainHandler.postDelayed({

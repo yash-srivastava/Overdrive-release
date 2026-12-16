@@ -1,8 +1,12 @@
 package com.overdrive.app.services
 
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
+import com.overdrive.app.R
 import com.overdrive.app.auth.PinManager
 import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.config.UnifiedConfigManager
@@ -38,6 +42,8 @@ internal object ServiceVisitExit {
     private const val CHECK_VISIT_MS = 2_000L
     // Without a visit only a backstop (the daemon pushes a visit's start): as rare as key mapping's re-enable poll.
     private const val CHECK_IDLE_MS = 30_000L
+    // Longer than a hold of a wheel key: a press whose UP was lost is decided again this long after its DOWN.
+    private const val PRESS_TTL_MS = 10_000L
     private const val PRESET_SECTION = "serviceModePreset"
 
     /** What the watcher needs from the head unit; JVM tests use a fake. */
@@ -62,23 +68,34 @@ internal object ServiceVisitExit {
         /** Ends the visit; true once the daemon has ended it or is restoring what it changed. */
         fun end(): Boolean
 
+        /** Tells the owner on the car that End failed, so they try again; nothing else shows that. */
+        fun sayEndFailed()
+
         /** Runs [task] off the key path. */
         fun submit(task: () -> Unit)
 
-        fun log(message: String)
+        fun log(message: String, error: Throwable? = null)
     }
+
+    /** A key's press under way: whether its DOWN went to the watcher, and when. */
+    private class Press(val watched: Boolean, val atMs: Long)
 
     @Volatile private var car: Car = Device
     private val lock = Any()
     // Guarded by lock; fed on the key path.
     private var combo = ExitCombo()
+    // Guarded by lock: each key's press under way, so its repeats and UP go where its DOWN went.
+    private val presses = HashMap<Int, Press>()
     @Volatile private var watching = false
     // The first key checks at once.
     @Volatile private var checkedAtMs = -CHECK_IDLE_MS
+    // A fault on the key path is logged once per process: keys then go to key mapping and the on-car exit is off.
+    @Volatile private var faultLogged = false
 
     /**
      * KeyMapDispatcher.onKey's first step. False when no hidden visit is on: the key goes on to key mapping as
      * before. True when one is, after the key went to the exit combo; the caller then passes the key on untouched.
+     * A press goes one way whole: its repeats and UP follow its DOWN (see [routeLocked]).
      */
     fun watch(keyCode: Int, isDown: Boolean, repeatCount: Int): Boolean {
         return try {
@@ -87,12 +104,23 @@ internal object ServiceVisitExit {
             val hidden = c.hidden()
             val every = if (hidden) CHECK_VISIT_MS else CHECK_IDLE_MS
             if (hidden != watching || now - checkedAtMs >= every) recheck(c, now, hidden)
-            if (!hidden) return false
-            val matched = synchronized(lock) { combo.feed(keyCode, isDown, now, repeatCount) }
+            var matched = false
+            val watched = synchronized(lock) {
+                val watched = routeLocked(keyCode, isDown, hidden, now)
+                if (watched) matched = combo.feed(keyCode, isDown, now, repeatCount)
+                watched
+            }
             if (matched) c.submit { onMatched(c) }
-            true
+            watched
         } catch (t: Throwable) {
-            // A watcher fault must never take a key from key mapping.
+            // A watcher fault must never take a key from key mapping. Logged once: it would repeat on every key.
+            if (!faultLogged) {
+                faultLogged = true
+                try {
+                    car.log("exit combo watcher failed, keys go to key mapping: $t", t)
+                } catch (_: Throwable) {
+                }
+            }
             false
         }
     }
@@ -104,20 +132,43 @@ internal object ServiceVisitExit {
             checkedAtMs = c.nowMs()
             c.submit { check(c) }
         } catch (t: Throwable) {
-            c.log("visit check failed: ${t.message}")
+            c.log("visit check failed", t)
         }
     }
 
     /** PinLockActivity's service exit: the owner PIN was right, so end the visit. */
     fun endAfterPin() {
         val c = car
-        c.submit {
-            try {
-                if (!c.end()) c.log("the visit could not be ended after the PIN")
-            } catch (t: Throwable) {
-                c.log("ending after the PIN failed: ${t.message}")
-            }
+        try {
+            c.submit { endForOwner(c) }
+        } catch (t: Throwable) {
+            c.log("exit combo: End failed", t)
         }
+    }
+
+    /** The accessibility service went away (KeyMapDispatcher.teardown): the presses under way are over. */
+    fun teardown() {
+        synchronized(lock) {
+            presses.clear()
+            combo.reset()
+        }
+    }
+
+    /**
+     * Guarded by lock. Where [keyCode]'s event goes: a press goes where its first DOWN went, decided by [hidden] then,
+     * and its repeats and UP follow. So a visit that starts or ends mid-press (the config read its DOWN started lands
+     * before its UP) never splits it between the watcher and key mapping, which would leave the OEM a DOWN without its
+     * UP. The UP ends the press; one whose UP was lost is decided again [PRESS_TTL_MS] after its DOWN.
+     */
+    private fun routeLocked(keyCode: Int, isDown: Boolean, hidden: Boolean, now: Long): Boolean {
+        val press = presses[keyCode]?.takeIf { now - it.atMs in 0..PRESS_TTL_MS }
+        val watched = press?.watched ?: hidden
+        if (!isDown) {
+            presses.remove(keyCode)
+        } else if (press == null) {
+            presses[keyCode] = Press(watched, now)
+        }
+        return watched
     }
 
     private fun recheck(c: Car, now: Long, hidden: Boolean) {
@@ -140,7 +191,7 @@ internal object ServiceVisitExit {
             val keys = c.exitKeys() ?: return
             synchronized(lock) { combo.setKeys(keys) }
         } catch (t: Throwable) {
-            c.log("visit check failed: ${t.message}")
+            c.log("visit check failed", t)
         }
     }
 
@@ -150,12 +201,23 @@ internal object ServiceVisitExit {
             if (!c.hiddenInConfig()) return
             if (c.hasPin()) {
                 if (!c.showPinPad()) c.log("exit combo: the PIN pad could not open")
-            } else if (!c.end()) {
-                c.log("exit combo: the visit could not be ended")
+            } else {
+                endForOwner(c)
             }
         } catch (t: Throwable) {
-            c.log("exit combo failed: ${t.message}")
+            c.log("exit combo failed", t)
         }
+    }
+
+    /** End for the owner at the car. Nothing else shows a failure there, so it is told; success brings OD back. */
+    private fun endForOwner(c: Car) {
+        val ended = try {
+            c.end()
+        } catch (t: Throwable) {
+            c.log("exit combo: End failed", t)
+            false
+        }
+        if (!ended) c.sayEndFailed()
     }
 
     /** [car] for a JVM test (null: the head unit's), with a fresh watcher. */
@@ -163,8 +225,10 @@ internal object ServiceVisitExit {
         synchronized(lock) {
             car = testCar ?: Device
             combo = ExitCombo()
+            presses.clear()
             watching = false
             checkedAtMs = -CHECK_IDLE_MS
+            faultLogged = false
         }
     }
 
@@ -202,8 +266,8 @@ internal object ServiceVisitExit {
         override fun end(): Boolean {
             var connection: HttpURLConnection? = null
             return try {
-                // End restores everything before it answers, so give it time.
-                val conn = DaemonHttpClient.open(END_PATH, "POST", 3000, 30_000)
+                // End restores everything before it answers, after any tick holding Service Mode: give it time.
+                val conn = DaemonHttpClient.open(END_PATH, "POST", 3000, 60_000)
                 connection = conn
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", "application/json")
@@ -240,12 +304,24 @@ internal object ServiceVisitExit {
             }
         }
 
+        override fun sayEndFailed() {
+            // The pad may be gone already: a toast from the app's context, on the main thread.
+            val context = KeepAliveAccessibilityService.getInstance()?.applicationContext ?: return
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    Toast.makeText(context, R.string.service_exit_end_failed, Toast.LENGTH_SHORT).show()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "exit combo: the End failure could not be shown: ${t.message}")
+                }
+            }
+        }
+
         override fun submit(task: () -> Unit) {
             pool.execute(task)
         }
 
-        override fun log(message: String) {
-            Log.w(TAG, message)
+        override fun log(message: String, error: Throwable?) {
+            Log.w(TAG, message, error)
         }
     }
 }

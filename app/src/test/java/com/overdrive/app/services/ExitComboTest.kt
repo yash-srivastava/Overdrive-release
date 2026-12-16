@@ -100,6 +100,19 @@ class ExitComboTest {
     }
 
     @Test
+    fun aKeyStillDownPastTheWindowLostItsUp() {
+        // Within the window a DOWN of a key with no UP yet is the same press: Next twice is no match.
+        val twice = ExitCombo(intArrayOf(87, 87))
+        assertFalse(twice.feed(87, true, 0))
+        assertFalse(twice.feed(87, true, 8_000))
+        // More than the window after it, that UP was lost: the DOWN is a press of its own.
+        val nextThenPrevious = ExitCombo(intArrayOf(87, 88))
+        assertFalse(nextThenPrevious.feed(87, true, 0))
+        assertFalse(nextThenPrevious.feed(87, true, 8_001))
+        assertTrue(nextThenPrevious.feed(88, true, 8_300))
+    }
+
+    @Test
     fun aQuickRepressInsideTheBurstWindowIsOnePress() {
         val combo = ExitCombo()
         // A burst of DOWN/UP pairs inside 90 ms of the press's first DOWN.
@@ -165,6 +178,10 @@ class ExitComboTest {
         // The a11y connect also primes the watcher, so a visit already on is known before the first key.
         val warmUp = SourceTextForTest.body(source, "fun warmUp() {")
         assertTrue(warmUp.contains("ServiceVisitExit.warmUp()"))
+        // Its teardown ends the presses under way, as it does key mapping's.
+        assertTrue(SourceTextForTest.body(source, "fun teardown() {").contains("ServiceVisitExit.teardown()"))
+        // A press's burst is the one key mapping coalesces.
+        assertTrue(source.contains("internal const val BURST_COALESCE_MS = 90L"))
     }
 
     private fun press(combo: ExitCombo, key: Int, at: Long): Boolean {

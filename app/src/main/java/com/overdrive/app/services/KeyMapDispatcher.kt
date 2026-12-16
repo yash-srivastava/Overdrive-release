@@ -85,7 +85,7 @@ object KeyMapDispatcher {
     // time (>>100ms) — still promotes. ~90ms comfortably clears the mechanical burst
     // span yet sits far below a real inter-tap gap. Distinct from FIRE_DEBOUNCE_MS
     // (400ms), which cannot be reused here: 400ms > 300ms would swallow real doubles.
-    private const val BURST_COALESCE_MS = 90L
+    internal const val BURST_COALESCE_MS = 90L
     // When a "long" binding co-exists with a "single" on the same keycode we must
     // defer the single until we know the hold didn't cross the platform long-press
     // timeout (~400-500 ms, longer than DOUBLE_WINDOW_MS). We park the single for
@@ -958,6 +958,8 @@ object KeyMapDispatcher {
             nativeCameraDefaultGesture.clear()
             injectGuard.clear(); injectGuardUntilMs.clear()
         }
+        // The hidden-visit watcher's presses under way end too.
+        ServiceVisitExit.teardown()
         foregroundPackage = null
         topApp = null
         windowEventAtMs = 0L

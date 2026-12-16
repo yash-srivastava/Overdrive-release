@@ -77,12 +77,13 @@ class ExitCombo(keys: IntArray = DEFAULT_KEYS, private val windowMs: Long = WIND
         val DEFAULT_KEYS: IntArray get() = intArrayOf(87, 87, 87, 88, 88, 88)
         /** From the combo's first press to its last. */
         const val WINDOW_MS = 8_000L
-        /** A same-key DOWN this soon after a press is its firmware burst (KeyMapDispatcher's BURST_COALESCE_MS). */
-        const val BURST_MS = 90L
-        // Service Mode's own limits for the preset's combo (ServiceModeManager).
-        private const val MIN_KEYS = 3
-        private const val MAX_KEYS = 16
-        private const val MAX_KEY_CODE = 1000
+        /** A same-key DOWN this soon after a press is its firmware burst: the one key mapping coalesces. */
+        const val BURST_MS = KeyMapDispatcher.BURST_COALESCE_MS
+        // ServiceModeManager's rules for the preset's combo. The app process never loads the manager, so these and
+        // DEFAULT_KEYS are a copy, which ServiceModeExitKeysTest checks.
+        internal const val MIN_KEYS = 3
+        internal const val MAX_KEYS = 16
+        internal const val MAX_KEY_CODE = 1000
 
         /** The preset's exitKeys as Service Mode takes them (3 to 16 key codes, each 1 to 1000), else the default. */
         @JvmStatic
