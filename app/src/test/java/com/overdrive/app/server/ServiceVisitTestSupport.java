@@ -221,6 +221,7 @@ public final class ServiceVisitTestSupport {
         @Override public long bootCount() { return 7L; }
         @Override public int sdkInt() { return sdk; }
         @Override public void requireContext(int user) { }
+        @Override public int targetUser() { return -1; }
 
         @Override public int packageState(String pkg, int user) {
             Integer state = apps.get(pkg);

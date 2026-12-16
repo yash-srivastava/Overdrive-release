@@ -428,7 +428,7 @@ public final class ServiceModeManager {
                 return failure("service_mode.nothing_selected");
             }
 
-            int targetUser = com.overdrive.app.util.ShellUser.targetUserId();
+            int targetUser = platform.targetUser();
             platform.requireContext(targetUser);
             JSONArray originalStates = new JSONArray();
             for (int i = 0; i < hiddenPackages.length(); i++) {
@@ -575,7 +575,7 @@ public final class ServiceModeManager {
             return "";
         }
 
-        platform.requireContext(com.overdrive.app.util.ShellUser.targetUserId());
+        platform.requireContext(platform.targetUser());
         refreshFeatureGates(state);
         JSONArray savedStates = state.optJSONArray("originalStates");
         boolean guarded = needsRecoveryGuard(state);
@@ -650,7 +650,7 @@ public final class ServiceModeManager {
      * once every step verifies; failures remain persisted for retry.
      */
     private static JSONObject restoreLocked(JSONObject state) throws Exception {
-        platform.requireContext(com.overdrive.app.util.ShellUser.targetUserId());
+        platform.requireContext(platform.targetUser());
         List<String> failures = new ArrayList<>();
         boolean hidden = state.optBoolean("hidden", false);
         if (hidden) {
@@ -1262,7 +1262,7 @@ public final class ServiceModeManager {
     /** The user a session was started for; sessions saved before it was recorded use the current one. */
     static int targetUser(JSONObject state) {
         return state != null && state.has("targetUser") ? state.optInt("targetUser", -1)
-                : com.overdrive.app.util.ShellUser.targetUserId();
+                : platform.targetUser();
     }
 
     static String userFlag(int user) {

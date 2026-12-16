@@ -560,6 +560,42 @@ public class ServiceModeHiddenTest {
         }
     }
 
+    // ---- Another user ----
+
+    @Test
+    public void endReenablesTheAppsInTheTargetUser() throws Exception {
+        // A head unit whose system user runs headless: the visit acts in the driver's user (10), and every read of an
+        // app's state is that user's too. Core's own user's copy says enabled throughout and is never read or changed.
+        for (boolean hidden : new boolean[] {false, true}) {
+            fake.reset();
+            fake.user = 10;
+            fake.addApp(APP, 0);
+            fake.coresApps.put(APP, 0);
+            JSONObject started = hidden
+                    ? startHidden(new JSONArray().put(APP), null)
+                    : ServiceModeManager.startServiceMode(tomorrow(), new JSONArray().put(APP),
+                            new JSONArray().put("keymap"));
+            assertTrue(started.toString(), started.optBoolean("success"));
+            assertEquals(10, saved().getInt("targetUser"));
+            assertEquals("disabled in the driver's user", 3, (int) fake.apps.get(APP));
+
+            ServiceModeManager.tickForTest();
+            ServiceModeManager.tickForTest();
+            assertEquals("read back as disabled there: not disabled again at every tick", 1,
+                    count(fake.shells, "pm disable-user --user 10 " + quote(APP)));
+
+            JSONObject ended = ServiceModeManager.endServiceMode();
+            assertTrue(ended.toString(), ended.optBoolean("success"));
+            assertEquals("End re-enables it in the driver's user", 0, (int) fake.apps.get(APP));
+            assertTrue(fake.shells.toString(), fake.shells.contains("pm default-state --user 10 " + quote(APP)));
+            assertEquals(0, (int) fake.coresApps.get(APP));
+            for (String command : fake.shells) {
+                if (command.startsWith("pm ")) assertTrue(command, command.contains(" --user 10 "));
+            }
+            assertFalse(saved().getBoolean("enabled"));
+        }
+    }
+
     // ---- Restart mid-visit ----
 
     @Test
@@ -1179,7 +1215,12 @@ public class ServiceModeHiddenTest {
         final List<String> shells = new ArrayList<>();
         final Map<String, JSONObject> sections = new HashMap<>();
         final Map<String, JSONObject> savedAtEntry = new HashMap<>();
+        /** The apps in the user a visit acts in ({@link #user}). */
         final Map<String, Integer> apps = new HashMap<>();
+        /** The same apps in core's own user (0), when {@link #user} is another one: never read or changed by a visit. */
+        final Map<String, Integer> coresApps = new HashMap<>();
+        /** The user a visit acts in (ShellUser.targetUserId): -1 when unknown, the commands then name none. */
+        int user = -1;
         long now = System.currentTimeMillis();
         long elapsed = 5_000_000L;
         final long bootCount = 7L;
@@ -1218,6 +1259,8 @@ public class ServiceModeHiddenTest {
             savedAtEntry.clear();
             sections.remove("serviceMode");
             apps.clear();
+            coresApps.clear();
+            user = -1;
             global = null;
             entry = 0;
             entryFailures = 0;
@@ -1237,7 +1280,11 @@ public class ServiceModeHiddenTest {
             log("shell:" + command);
             shells.add(command);
             if (failingCommand != null && command.startsWith(failingCommand)) return new Shell(false, "Error");
-            for (Map.Entry<String, Integer> app : apps.entrySet()) {
+            // pm acts in the user it names: the visit's, or core's own.
+            java.util.regex.Matcher named = java.util.regex.Pattern.compile(" --user (\\d+) ").matcher(command);
+            int target = named.find() ? Integer.parseInt(named.group(1)) : -1;
+            Map<String, Integer> users = target == user ? apps : coresApps;
+            for (Map.Entry<String, Integer> app : users.entrySet()) {
                 String quoted = quote(app.getKey());
                 if (command.startsWith("pm disable-user ") && command.endsWith(quoted)) app.setValue(3);
                 if (command.startsWith("pm default-state ") && command.endsWith(quoted)) app.setValue(0);
@@ -1321,14 +1368,18 @@ public class ServiceModeHiddenTest {
         @Override public int sdkInt() { return sdk; }
         @Override public void requireContext(int user) { }
 
+        @Override public int targetUser() { return user; }
+
         @Override
         public int packageState(String pkg, int user) {
-            Integer state = apps.get(pkg);
+            Integer state = (user == this.user ? apps : coresApps).get(pkg);
             if (state == null) throw new IllegalArgumentException("Unknown package: " + pkg);
             return state;
         }
 
-        @Override public boolean packageInstalled(String pkg, int user) { return apps.containsKey(pkg); }
+        @Override public boolean packageInstalled(String pkg, int user) {
+            return (user == this.user ? apps : coresApps).containsKey(pkg);
+        }
 
         @Override
         public JSONArray launchableApps() {

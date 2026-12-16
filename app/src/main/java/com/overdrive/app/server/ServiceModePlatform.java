@@ -90,7 +90,16 @@ interface ServiceModePlatform {
     /** Throws a LocalizedFailure until the daemon's package context is ready. */
     void requireContext(int user);
 
-    /** A package's enabled state, as PackageManager reports it (IllegalArgumentException: not installed). */
+    /**
+     * The user a visit acts in (ShellUser.targetUserId): the head unit's current user, the driver's on one whose
+     * system user runs headless; -1 when it can't be told (the commands then name no user).
+     */
+    int targetUser();
+
+    /**
+     * A package's enabled state in [user], as PackageManager has it there. IllegalArgumentException: not installed
+     * for [user]; any other throw: unreadable (never taken for enabled).
+     */
     int packageState(String pkg, int user) throws Exception;
 
     /** Whether [pkg] is installed for [user]; true when that can't be told. */
@@ -150,15 +159,24 @@ interface ServiceModePlatform {
             Shell run(String command, long timeoutMs);
         }
 
+        /**
+         * Core's context for a user's packages: only one that really is that user's (core's own, or Android 11's
+         * createContextAsUser), else null, and the shell reads them in that user instead.
+         */
+        interface UserContexts {
+            Context forUser(int user);
+        }
+
         private static final long SHELL_TIMEOUT_MS = 8_000L;
         /** The app's provider calls: a cold app start can take longer (LauncherBundle's setHomeEntry waits as long). */
         private static final long PROVIDER_TIMEOUT_MS = 20_000L;
 
         private final ShellRunner shell;
         private final GlobalReader globals;
+        private final UserContexts contexts;
 
         private Device() {
-            this(Device::runShell, HEAD_UNIT_GLOBALS);
+            this(Device::runShell, HEAD_UNIT_GLOBALS, Device::daemonContextFor);
         }
 
         /** Tests: this shell (whatever the deadline) and settings provider in place of the head unit's. */
@@ -166,10 +184,18 @@ interface ServiceModePlatform {
             this((command, timeoutMs) -> shell.apply(command), globals);
         }
 
-        /** Tests: this shell, told each command's deadline, and this settings provider. */
+        /**
+         * Tests: this shell, told each command's deadline, and this settings provider; no package manager for any
+         * user, so packages are read through the shell.
+         */
         Device(ShellRunner shell, GlobalReader globals) {
+            this(shell, globals, user -> null);
+        }
+
+        private Device(ShellRunner shell, GlobalReader globals, UserContexts contexts) {
             this.shell = shell;
             this.globals = globals;
+            this.contexts = contexts;
         }
 
         @Override
@@ -351,22 +377,91 @@ interface ServiceModePlatform {
         }
 
         @Override
+        public int targetUser() {
+            return com.overdrive.app.util.ShellUser.targetUserId();
+        }
+
+        @Override
         public int packageState(String pkg, int user) {
-            return context(user).getPackageManager().getApplicationEnabledSetting(pkg);
+            Context context = contexts.forUser(user);
+            if (context != null) return context.getPackageManager().getApplicationEnabledSetting(pkg);
+            return userPackageState(dumpPackage(pkg), pkg, user);
         }
 
         @Override
         public boolean packageInstalled(String pkg, int user) {
             try {
-                context(user).getPackageManager().getApplicationInfo(pkg, 0);
+                Context context = contexts.forUser(user);
+                if (context != null) {
+                    context.getPackageManager().getApplicationInfo(pkg, 0);
+                } else {
+                    userPackageState(dumpPackage(pkg), pkg, user);
+                }
                 return true;
-            } catch (PackageManager.NameNotFoundException error) {
+            } catch (PackageManager.NameNotFoundException | IllegalArgumentException error) {
                 return false;
             } catch (Throwable error) {
                 logger.warn("Could not verify package installation for " + pkg + ": "
                         + error.getMessage());
                 return true;
             }
+        }
+
+        /** [pkg] as `dumpsys package` prints it (its per-user lines among the rest); throws when that fails. */
+        private String dumpPackage(String pkg) {
+            Shell dump = shell.run("dumpsys package " + ServiceModeManager.shellQuote(pkg), SHELL_TIMEOUT_MS);
+            if (!dump.ok) throw new IllegalStateException("dumpsys package " + pkg + ": " + dump.out);
+            return dump.out;
+        }
+
+        /**
+         * [pkg]'s enabled state in [user] from `dumpsys package` [dump]: its first "User N:" line (the package; a
+         * hidden system copy would follow) gives installed= and enabled=. IllegalArgumentException only when the dump
+         * says it is not installed for [user] (installed=false) or at all (Unable to find package: [pkg]);
+         * IllegalStateException for anything else it can't tell, so the step tries again.
+         */
+        static int userPackageState(String dump, String pkg, int user) {
+            String text = dump == null ? "" : dump;
+            java.util.regex.Matcher line = java.util.regex.Pattern
+                    .compile("(?m)^\\s*User " + user + ": (.*)$").matcher(text);
+            if (!line.find()) {
+                if (!text.contains("Package [" + pkg + "]")
+                        && text.contains("Unable to find package: " + pkg)) {
+                    throw new IllegalArgumentException("Unknown package: " + pkg);
+                }
+                throw new IllegalStateException("no state for " + pkg + " in user " + user);
+            }
+            java.util.regex.Matcher installed =
+                    java.util.regex.Pattern.compile("\\binstalled=(true|false)\\b").matcher(line.group(1));
+            java.util.regex.Matcher enabled =
+                    java.util.regex.Pattern.compile("\\benabled=(\\d+)\\b").matcher(line.group(1));
+            boolean said = installed.find();
+            if (said && "false".equals(installed.group(1))) {
+                throw new IllegalArgumentException("Not installed for user " + user + ": " + pkg);
+            }
+            if (!said || !enabled.find()) {
+                throw new IllegalStateException("unreadable state for " + pkg + " in user " + user);
+            }
+            try {
+                return Integer.parseInt(enabled.group(1));
+            } catch (NumberFormatException garbled) {
+                // (An IllegalArgumentException, which would read as "not installed".)
+                throw new IllegalStateException("unreadable state for " + pkg + " in user " + user);
+            }
+        }
+
+        /**
+         * The head unit's: core's own context for its own user (or no user named), and for another user only a
+         * context Android really made for it (createContextAsUser, Android 11 on). Below that ShellUser.context falls
+         * back to core's own user, whose package states are not that user's: null, and the shell reads them there.
+         * Null too while core's context isn't ready: the shell needs none.
+         */
+        private static Context daemonContextFor(int user) {
+            Context own = CameraDaemon.getAppContext();
+            if (own == null) return null;
+            if (user < 0 || user == android.os.Process.myUid() / 100_000) return own;
+            Context forUser = com.overdrive.app.util.ShellUser.context(own, user);
+            return forUser != own ? forUser : null;
         }
 
         @Override
