@@ -500,8 +500,9 @@ public final class DebugCar implements DebugCarHooks {
                 case "aux_12v_state": case "key_battery": v = "normal"; break;
                 case "powertrain_mode": v = phev ? (drive && ((int) (t / 20)) % 2 == 1 ? "hev" : powertrain) : null; break;
                 case "soc_target": v = phev ? 30.0 : null; break;
-                case "accel_pct": v = drive ? (double) Math.round(24 + 30 * Math.max(0, Math.cos(t / 3.0))) : null; break;
-                case "brake_pct": v = drive ? (Math.cos(t / 3.0) < -0.4 ? (double) Math.round(-40 * Math.cos(t / 3.0)) : 0.0) : null; break;
+                // the pedals rest while parked
+                case "accel_pct": v = drive ? (double) Math.round(24 + 30 * Math.max(0, Math.cos(t / 3.0))) : 0.0; break;
+                case "brake_pct": v = drive ? (Math.cos(t / 3.0) < -0.4 ? (double) Math.round(-40 * Math.cos(t / 3.0)) : 0.0) : 0.0; break;
                 case "motor_front_rpm": case "motor_rear_rpm": v = drive ? Math.round((86 + 6 * Math.sin(t / 3.0)) * 9.2) * 10.0 : 0.0; break;
                 case "drive_mode": v = driveMode; break;
                 case "regen_level": v = regen; break;
