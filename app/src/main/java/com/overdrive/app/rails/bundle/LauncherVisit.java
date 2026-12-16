@@ -387,8 +387,10 @@ final class LauncherVisit {
         boolean on = env.on();
         long now = env.elapsedMs();
         // The entries cost a content call each: read again once a while when they were as the visit wants them, at
-        // once at the start, after anything else, and when HOME is the launcher's again (something gave it back).
-        boolean check = on && (start || isLauncher(home) || !entriesChecked(now));
+        // once at the start, after anything else, and when HOME is the launcher's again (something gave it back; a
+        // launcher that stays the home, with no other home, is no news).
+        boolean gaveBack = isLauncher(home) && !keptHome;
+        boolean check = on && (start || gaveBack || !entriesChecked(now));
         boolean homeEntry = check && entryOn(env.homeEntryState(), false);
         // (Asked only while HOME or the HOME entry still has to move: a visit in place reads two things a round.)
         String stock = isLauncher(home) || homeEntry ? env.stockHome() : null;
@@ -445,9 +447,14 @@ final class LauncherVisit {
         Snapshot s = new Snapshot();
         s.atMs = System.currentTimeMillis();
         s.home = env.home();
-        s.homeEntryOn = entryOn(env.homeEntryState(), false);
-        s.iconOn = entryOn(env.iconEntryState(), true);
         s.homeWanted = env.homeWanted();
+        // A launcher that is off has no provider to ask, and one may not answer: then what is saved says it, as for
+        // an unreadable file (load()): the HOME entry on only for a launcher wanted as the home, the icon as it ships.
+        boolean on = env.on();
+        int homeEntry = on ? env.homeEntryState() : -1;
+        int icon = on ? env.iconEntryState() : -1;
+        s.homeEntryOn = homeEntry >= 0 ? entryOn(homeEntry, false) : Boolean.TRUE.equals(s.homeWanted);
+        s.iconOn = icon < 0 || entryOn(icon, true);
         return s;
     }
 

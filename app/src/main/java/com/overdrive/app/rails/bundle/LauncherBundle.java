@@ -213,6 +213,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private final Runnable packagesSettledTask = this::packagesSettled;
 
     // Service Mode: a hidden visit (bundle thread, but for the participant's statics).
+    private final VisitEnv visitEnv;
     private final LauncherVisit visit;
     private final Runnable visitTask = this::visitChanged;
     private final Runnable visitRecheckTask = this::visitRecheck;
@@ -233,7 +234,8 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         this.contexts = contexts;
         this.state = journal.load();
         // Service Mode: a visit on record (core restarted mid-visit) holds from here on, before anything below runs.
-        visit = new LauncherVisit(ScratchRoot.file(LauncherVisit.FILE_NAME), new VisitEnv());
+        visitEnv = new VisitEnv();
+        visit = new LauncherVisit(ScratchRoot.file(LauncherVisit.FILE_NAME), visitEnv);
         // lv2-fixcore: a notice from before this start may still be up; it is cleared when it no longer applies.
         noticeShown = state.homeTakenAtMs > 0 ? BundleContract.NOTICE_HOME_TAKEN : BundleContract.NOTICE_CLEAR;
         // lv2-boothome: the first start in a new boot, with the launcher wanted as the home and not seen taken, arms
@@ -1913,17 +1915,48 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         publish(ctx);
     }
 
+    // The launcher's package in the visit's user as the shell reads it (VisitEnv.launcherByShell), besides its
+    // COMPONENT_ENABLED_STATE_*:
+    /** Core's package manager answers for that user (its own, or one Android 11 makes for it): its reads stand. */
+    static final int LAUNCHER_BY_CONTEXT = -3;
+    /** Not installed for that user. */
+    static final int LAUNCHER_NOT_INSTALLED = -2;
+    /** The shell can't tell: the reads as before. */
+    static final int LAUNCHER_UNKNOWN = -1;
+    /** A shell read of it stands this long, or until a package change. */
+    private static final long VISIT_PACKAGE_READ_MS = 60_000L;
+
+    /** The launcher's state in [user] from `dumpsys package com.overdrive.launcher` ([PackageDump]), or a code above. */
+    static int launcherStateFromDump(String dump, int user) {
+        try {
+            return com.overdrive.app.util.PackageDump.enabledState(dump, LAUNCHER, user);
+        } catch (IllegalArgumentException notInstalled) {
+            return LAUNCHER_NOT_INSTALLED;
+        } catch (RuntimeException unreadable) {
+            return LAUNCHER_UNKNOWN;
+        }
+    }
+
     /**
      * {@link LauncherVisit}'s head unit: this bundle's reads and the shell, all in the user the launcher's entries
      * change in and HOME is set for ({@link #userId()}: the driver's on a head unit whose system user runs headless,
      * while core runs in user 0). The entries are the launcher's own answer, through its provider; who has HOME is
-     * that user's HOME role holder ({@link HomeRole#current(Context, int)}). Bundle thread.
+     * that user's HOME role holder ({@link HomeRole#current(Context, int)}). Whether the launcher is installed and
+     * on there comes from that user's package manager where core may have it (11 on), else from the shell's dumpsys
+     * there: core keeps the launcher off for that user only, so its own user's copy says nothing. Bundle thread.
      */
     private final class VisitEnv implements LauncherVisit.Env {
+        // launcherByShell's last answer and when it was read (elapsed, ms; MIN_VALUE: read again).
+        private int shellState = LAUNCHER_UNKNOWN;
+        private long shellStateAtMs = Long.MIN_VALUE;
+
         @Override
         public boolean installed() {
             Context ctx = context();
             if (ctx == null) return false;
+            int byShell = launcherByShell(ctx);
+            if (byShell == LAUNCHER_NOT_INSTALLED) return false;
+            if (byShell >= 0) return true;
             try {
                 visitPackages(ctx).getApplicationInfo(LAUNCHER, 0);
                 return true;
@@ -1942,7 +1975,36 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         @Override
         public boolean on() {
             Context ctx = context();
-            return ctx != null && installed() && launcherOn(visitPackages(ctx));
+            if (ctx == null) return false;
+            int byShell = launcherByShell(ctx);
+            if (byShell >= 0) return byShell == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                    || byShell == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+            if (byShell == LAUNCHER_NOT_INSTALLED) return false;
+            return installed() && launcherOn(visitPackages(ctx));
+        }
+
+        /**
+         * The launcher's package in the visit's user when core has no package manager for that user (another user
+         * below Android 11): the shell's `dumpsys package` there, read again after a minute or a package change.
+         * {@link #LAUNCHER_BY_CONTEXT} when core's own reads stand.
+         */
+        private int launcherByShell(Context ctx) {
+            int user = userId();
+            if (user == myUserId() || visitsByContext(ctx)) return LAUNCHER_BY_CONTEXT;
+            long now = SystemClock.elapsedRealtime();
+            if (shellState != LAUNCHER_UNKNOWN && shellStateAtMs != Long.MIN_VALUE && now >= shellStateAtMs
+                    && now - shellStateAtMs < VISIT_PACKAGE_READ_MS) {
+                return shellState;
+            }
+            ShellCmd.Result dump = ShellCmd.run(15_000, "/system/bin/dumpsys", "package", LAUNCHER);
+            shellState = dump.ok() ? launcherStateFromDump(dump.out, user) : LAUNCHER_UNKNOWN;
+            shellStateAtMs = now;
+            return shellState;
+        }
+
+        /** The launcher's package changed: the next read asks the shell again. */
+        void forgetPackage() {
+            shellStateAtMs = Long.MIN_VALUE;
         }
 
         @Override
@@ -2114,6 +2176,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
 
     /** The main app or the launcher changed (an event, or the change counter where there are none). Bundle thread. */
     private void packagesChanged(Context ctx, boolean app, boolean launcher) {
+        if (launcher) visitEnv.forgetPackage();
         Facts f = read(ctx);
         if (app) {
             if (!f.appInstalled) {
@@ -2152,6 +2215,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
 
     /** Turns the launcher package on (its default, enabled) or off for the user (pm disable-user). Returns how. */
     private String setPackageEnabled(Context ctx, boolean on) {
+        visitEnv.forgetPackage();
         int user = userId();
         if (user == myUserId()) {
             try {
@@ -2222,6 +2286,11 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     /** Core's package manager for the visit's user: that user's where Android lets core have it (11 on), else core's. */
     private static PackageManager visitPackages(Context ctx) {
         return com.overdrive.app.util.ShellUser.context(ctx, userId()).getPackageManager();
+    }
+
+    /** Whether core has a package manager really for the visit's user (another user, Android 11's createContextAsUser). */
+    private static boolean visitsByContext(Context ctx) {
+        return com.overdrive.app.util.ShellUser.context(ctx, userId()) != ctx;
     }
 
     /** Waits for the default HOME to become (or stop being) the launcher. */

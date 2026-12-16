@@ -94,8 +94,9 @@ public class LauncherVisitSuspendTest {
         @Override public Boolean homeWanted() { return homeWanted; }
         @Override public String home() { return home; }
         @Override public String stockHome() { return stock; }
-        @Override public int homeEntryState() { entryReads++; return installed ? homeEntry : -1; }
-        @Override public int iconEntryState() { entryReads++; return installed ? icon : -1; }
+        // Through the launcher's provider: a launcher that is off (or not installed) has none to answer.
+        @Override public int homeEntryState() { entryReads++; return on() ? homeEntry : -1; }
+        @Override public int iconEntryState() { entryReads++; return on() ? icon : -1; }
         @Override public boolean launcherInFront() { return launcherInFront; }
         @Override public boolean homeInFront() { return homeInFront; }
         @Override public boolean driving() { return driving; }
@@ -179,18 +180,27 @@ public class LauncherVisitSuspendTest {
         int homeEntry = ENABLED;
         int icon = DEFAULT;
         boolean readsInCoresUser;
+        /** The launcher is on in the driver's user (core turns it off for that user only; user 0's copy stays on). */
+        boolean driversOn = true;
         String bars;
         final List<String> changes = new ArrayList<>();
 
         @Override public boolean installed() { return true; }
         @Override public boolean ours() { return true; }
-        @Override public boolean on() { return true; }
+        /** As the bundle reads it now: in the driver's user. */
+        @Override public boolean on() { return driversOn; }
         @Override public Boolean homeWanted() { return Boolean.TRUE; }
         /** The driver's HOME role holder. */
         @Override public String home() { return home; }
         @Override public String stockHome() { return BYD_HOME; }
-        @Override public int homeEntryState() { return readsInCoresUser ? coresHomeEntry : answer(homeEntry, false); }
-        @Override public int iconEntryState() { return readsInCoresUser ? coresIcon : answer(icon, true); }
+        @Override public int homeEntryState() {
+            if (readsInCoresUser) return coresHomeEntry;
+            return driversOn ? answer(homeEntry, false) : -1;
+        }
+        @Override public int iconEntryState() {
+            if (readsInCoresUser) return coresIcon;
+            return driversOn ? answer(icon, true) : -1;
+        }
         @Override public long elapsedMs() { return 1_000_000L; }
         @Override public boolean launcherInFront() { return false; }
         @Override public boolean homeInFront() { return true; }
@@ -217,6 +227,8 @@ public class LauncherVisitSuspendTest {
         @Override
         public ShellCmd.Result entry(String method, String arg) {
             changes.add(method + " " + arg);
+            // A launcher that is off in the driver's user has no provider there to answer.
+            if (!driversOn) return new ShellCmd.Result(1, "Error while accessing provider", false);
             boolean wantOn = "on".equals(arg);
             if (LauncherVisit.SET_HOME_ENTRY.equals(method)) homeEntry = wantOn ? ENABLED : DISABLED;
             else icon = wantOn ? DEFAULT : DISABLED;
@@ -771,6 +783,111 @@ public class LauncherVisitSuspendTest {
                 "static String current(Context context, int userId) {");
         assertOrdered(current, "if (userId == myUserId() || Build.VERSION.SDK_INT < 29) {",
                 "current(context.getPackageManager())", "roleHolders(context, userId)", "homeOf(holders.get(0),");
+    }
+
+    @Test
+    public void anOffLaunchersHomeEntryStaysOff() throws Exception {
+        // The default: core installs the bundled launcher and keeps it off (its HOME entry off too). Off, it has no
+        // provider to read its entries through: the snapshot takes what is saved, as for an unreadable file.
+        car.on = false;
+        car.homeWanted = Boolean.FALSE;
+        car.home = BYD_HOME;
+        car.homeEntry = DISABLED;
+        car.launcherInFront = false;
+        LauncherVisit v = visit();
+        v.onVisit(true, false);
+        assertFalse("recorded off, not as an unread (on) entry", saved().getBoolean("homeEntryOn"));
+        assertTrue("the icon as it ships", saved().getBoolean("iconOn"));
+        assertEquals("nothing of an off launcher is touched (the bundle's own notice goes, as at every start)",
+                Collections.singletonList("clearNotice"), car.changes);
+        v.onVisit(false, false);
+        // Turned on after the visit: its entries come back as they were, the HOME entry staying off.
+        car.on = true;
+        v.tick();
+        assertFalse(car.changes.toString(), car.changes.contains("setHomeEntry on"));
+        assertEquals(DISABLED, car.homeEntry);
+        assertEquals(DEFAULT, car.icon);
+        assertFalse(file.exists());
+
+        // An off launcher still wanted as the home (turned off for a moment) keeps its HOME entry on record as on.
+        car.on = false;
+        car.homeWanted = Boolean.TRUE;
+        car.homeEntry = ENABLED;
+        LauncherVisit wanted = visit();
+        wanted.onVisit(true, false);
+        assertTrue(saved().getBoolean("homeEntryOn"));
+        wanted.onVisit(false, false);
+    }
+
+    @Test
+    public void offInTheDriversUserIsLeftAlone() throws Exception {
+        // A head unit whose system user runs headless, the launcher kept off for the driver only (core's own user keeps
+        // its copy on): the visit has nothing of it to hide, and End nothing to put back; the bars come back.
+        TwoUsers head = new TwoUsers();
+        head.driversOn = false;
+        head.home = BYD_HOME;
+        head.homeEntry = DISABLED;
+        LauncherVisit v = new LauncherVisit(file, head);
+        v.onVisit(true, false);
+        assertEquals("no provider call, no HOME move", Collections.emptyList(), head.changes);
+        v.onVisit(false, false);
+        assertEquals(Collections.emptyList(), head.changes);
+        assertNull("the bars are back", head.bars);
+        assertFalse("nothing holds still for it", v.mutes());
+        for (int round = 0; round < 3; round++) v.tick();
+        assertEquals("no retries while it stays off", Collections.emptyList(), head.changes);
+        assertNull(head.bars);
+        assertEquals(LauncherVisit.HOME_DEFERRED, v.homeCode(Boolean.TRUE));
+
+        // The bundle reads on/off in the driver's user: through the shell's dumpsys there when core has no package
+        // manager for that user (below Android 11).
+        String env = body(read(BUNDLE), "private final class VisitEnv implements LauncherVisit.Env {");
+        assertOrdered(body(env, "public boolean installed() {"), "int byShell = launcherByShell(ctx);",
+                "if (byShell == LAUNCHER_NOT_INSTALLED) return false;", "visitPackages(ctx).getApplicationInfo(");
+        assertOrdered(body(env, "public boolean on() {"), "int byShell = launcherByShell(ctx);",
+                "if (byShell >= 0) return byShell == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT",
+                "launcherOn(visitPackages(ctx))");
+        String shell = body(read(BUNDLE), "private int launcherByShell(Context ctx) {");
+        assertOrdered(shell, "if (user == myUserId() || visitsByContext(ctx)) return LAUNCHER_BY_CONTEXT;",
+                "\"/system/bin/dumpsys\", \"package\", LAUNCHER", "launcherStateFromDump(");
+    }
+
+    @Test
+    public void launcherStateIsReadFromTheDriversDumpLine() throws Exception {
+        String dump = "Packages:\n  Package [com.overdrive.launcher] (2a1):\n"
+                + "    User 0: ceDataInode=131079 installed=true hidden=false suspended=false stopped=false"
+                + " notLaunched=false enabled=0 instant=false virtual=false\n"
+                + "    User 10: ceDataInode=270770 installed=true hidden=false suspended=false stopped=false"
+                + " notLaunched=false enabled=3 instant=false virtual=false\n";
+        assertEquals("off for the driver (pm disable-user --user 10)",
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER, LauncherBundle.launcherStateFromDump(dump, 10));
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, LauncherBundle.launcherStateFromDump(dump, 0));
+        assertEquals(LauncherBundle.LAUNCHER_NOT_INSTALLED, LauncherBundle.launcherStateFromDump(
+                dump.replace("ceDataInode=270770 installed=true", "ceDataInode=0 installed=false"), 10));
+        assertEquals(LauncherBundle.LAUNCHER_NOT_INSTALLED,
+                LauncherBundle.launcherStateFromDump("Unable to find package: com.overdrive.launcher\n", 10));
+        assertEquals("can't tell: the reads as before", LauncherBundle.LAUNCHER_UNKNOWN,
+                LauncherBundle.launcherStateFromDump("", 10));
+        assertEquals(LauncherBundle.LAUNCHER_UNKNOWN, LauncherBundle.launcherStateFromDump(dump, 1));
+    }
+
+    @Test
+    public void aLauncherThatStaysTheHomeIsReadOnceAMinute() throws Exception {
+        // No other home: the launcher stays the home for the visit, so HOME being the launcher's is no news.
+        car.stock = null;
+        LauncherVisit v = visit();
+        v.onVisit(true, false);
+        car.entryReads = 0;
+        for (int round = 0; round < 5; round++) {
+            car.clock += 10_000L;
+            v.tick();
+        }
+        assertEquals(0, car.entryReads);
+        car.clock += 10_000L;
+        v.tick();
+        assertEquals(2, car.entryReads);
+        assertEquals(LAUNCHER_HOME, car.home);
+        v.onVisit(false, false);
     }
 
     @Test
