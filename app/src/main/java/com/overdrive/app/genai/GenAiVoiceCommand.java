@@ -46,7 +46,7 @@ public final class GenAiVoiceCommand {
             "seat.heat", "seat.vent", "steering.heat", "sunshade",
             "windows.close_all", "windows.vent_all", "ambient.power", "recording.save_clip",
             "media.pause", "media.play", "media.next", "media.previous", "media.search", "volume.step", "volume.set",
-            "nav.go", "phone.call", "vehicle.lock", "vehicle.unlock", "vehicle.power_off",
+            "nav.go", "phone.call", "app.open", "vehicle.lock", "vehicle.unlock", "vehicle.power_off",
             "trunk.open", "trunk.close", "windows.open_all", "window.set", "windows.rain_close",
             "sunroof", "child_lock", "mirrors.fold", "lights.headlights", "lights.drl",
             "lights.hazard", "lights.reading", "ambient.colour", "ambient.brightness",
@@ -211,7 +211,7 @@ public final class GenAiVoiceCommand {
             {"mode", "Mode for sunroof, lights.headlights, drive.mode, drive.power, drive.regen, drive.steering, drive.brake, or max for charging.current; none when unused."},
             {"feature", "Driver assistance feature for adas.on; none when unused."},
             {"colour", "Ambient light colour for ambient.colour; none when unused."},
-            {"query", "Destination for nav.go (a place, an address, or a saved place such as Home), the contact name for phone.call, or for media.search only the name of what to play, as the driver said it, without words such as play, songs, music or on Spotify; empty when unused."},
+            {"query", "Destination for nav.go (a place, an address, or a saved place such as Home), the contact name for phone.call, or for media.search only the name of what to play, as the driver said it, without words such as play, songs, music or on Spotify, or for app.open the app's name as on its icon, in English when it has one (YouTube Music), or the exact name from a failed app.open's installed list; empty when unused."},
             {"media_kind", "What media.search plays: song (query is its title), artist, album, playlist (also a genre, mood or chart, such as lofi, Punjabi or Top 50 India), or liked (the driver's liked songs, query empty); none when unused."},
             {"artist", "For media.search, the artist when the driver names one with a song or album (Tum Hi Ho by Arijit Singh: query Tum Hi Ho, artist Arijit Singh); empty when unused."},
             {"number", "Phone number for phone.call when the driver says digits; empty when unused."},
@@ -351,7 +351,9 @@ public final class GenAiVoiceCommand {
                 + "lights, or saving a dashcam clip; also music (pause, play, next, previous, "
                 + "volume, or media.search to play a named song, artist, album, playlist or mood, "
                 + "or the driver's liked songs, in the car's music app), navigation to a place, "
-                + "calling a contact or number, locking or "
+                + "calling a contact or number, opening an installed app on the screen by its "
+                + "name (app.open; it only opens the app, never starts music, and media.play "
+                + "never opens an app), locking or "
                 + "unlocking, the trunk, sunroof, child lock, mirrors, lights (lights.drl is the "
                 + "daytime running lights, said \"DRL\" or \"DRLs\", and turning them off is allowed; "
                 + "a lights request is never music), "
