@@ -13,8 +13,9 @@ import java.util.regex.Pattern;
 /**
  * The top band's readings from the window manager's own dumps ({@code dumpsys window ...}, read in process): BYD's
  * status bar's frame, whether its pull-down (BYD's panel on DiLink 3, the shade on AOSP) is open, and BYD's overlays
- * inside the strip. Text only, so it runs on the JVM: of {@link Rect} only the fields are used (its methods are stubs
- * there).
+ * inside the strip; and the bottom bar's: where BYD's navigation bar and camera view lie ({@link Block#visibleFrame},
+ * {@link Block#shown}). Text only, so it runs on the JVM: of {@link Rect} only the fields are used (its methods are
+ * stubs there).
  *
  * <p>A window's block starts at its {@code Window #N Window{hash uN title}:} line and runs to the next one or the
  * blank line after the last. Android 10 puts a window's frame in {@code mFrame=[l,t][r,b]}, Android 13 in the
@@ -39,6 +40,12 @@ final class TopDumps {
     private static final Pattern IS_VISIBLE = Pattern.compile("^\\s*isVisible=(true|false)\\s*$");
     private static final Pattern PACKAGE = Pattern.compile("\\bpackage=(\\S+)");
     private static final Pattern DISPLAY = Pattern.compile("^\\s*Display: mDisplayId=(\\d+)(?:\\s|$)");
+    /** A window's own display, the first line of its block ("mDisplayId=0 stackId=1 mSession=..."). */
+    private static final Pattern WINDOW_DISPLAY = Pattern.compile("^\\s*mDisplayId=(\\d+)(?:\\s|$)");
+    /** Android 10's Frames lines: "content=[l,t][r,b] visible=[l,t][r,b]". */
+    private static final Pattern VISIBLE_FRAME = Pattern.compile("^\\s*content=" + RECT + "\\s+visible=" + RECT);
+    private static final Pattern HAS_SURFACE = Pattern.compile("\\bmHasSurface=(true|false)\\b");
+    private static final Pattern POLICY_VISIBILITY = Pattern.compile("\\bmPolicyVisibility=(true|false)\\b");
     /** Android 11-13's status bar source, and Android 10's (its insets state names it the top bar). */
     private static final Pattern INSETS = Pattern.compile("InsetsSource type=(?:ITYPE_STATUS_BAR|TYPE_TOP_BAR) frame="
             + RECT);
@@ -222,6 +229,48 @@ final class TopDumps {
                 if (m.find()) return rect(m);
             }
             return null;
+        }
+
+        /**
+         * lv2-reverseseam: its visible frame, Android 10's "content=[..] visible=[..]" Frames line (not the insets
+         * lines, which say "visible=" too); null where the dump has none (Android 11 and later).
+         */
+        @Nullable
+        Rect visibleFrame() {
+            for (String l : lines) {
+                Matcher m = VISIBLE_FRAME.matcher(l);
+                if (m.find()) {
+                    return rect(Integer.parseInt(m.group(5)), Integer.parseInt(m.group(6)),
+                            Integer.parseInt(m.group(7)), Integer.parseInt(m.group(8)));
+                }
+            }
+            return null;
+        }
+
+        /** lv2-reverseseam: whether it is on display {@code id}; a block that doesn't say counts as that display's. */
+        boolean onDisplay(int id) {
+            for (String l : lines) {
+                Matcher m = WINDOW_DISPLAY.matcher(l);
+                if (m.find()) return Integer.parseInt(m.group(1)) == id;
+            }
+            return true;
+        }
+
+        /**
+         * lv2-reverseseam: it can be seen: it has a surface, and the policy doesn't hide it (Android 10 says
+         * "mPolicyVisibility=false" only for a window it hides, BYD's navigation bar under immersive.navigation). A
+         * block that says neither counts as shown.
+         */
+        boolean shown() {
+            for (String l : lines) {
+                Matcher s = HAS_SURFACE.matcher(l);
+                if (s.find() && "false".equals(s.group(1))) return false;
+                Matcher p = POLICY_VISIBILITY.matcher(l);
+                if (p.find() && "false".equals(p.group(1))) return false;
+                Matcher v = IS_VISIBLE.matcher(l);
+                if (v.find() && "false".equals(v.group(1))) return false;
+            }
+            return true;
         }
 
         /** Its layout params' first flags line ({@code fl=}): the window's own, not paramsForRotation's. */
