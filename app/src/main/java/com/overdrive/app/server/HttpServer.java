@@ -2862,6 +2862,10 @@ public class HttpServer {
         } catch (Exception e) {
             // Recording status not available
         }
+        // Whether OverDrive steps back now (BYD's camera view, the ACC-on start-up), for an app process that missed
+        // the daemon's broadcast (PriorityClient).
+        JSONObject priority = com.overdrive.app.priority.ReversePriority.status();
+        if (priority != null) status.put(com.overdrive.app.priority.PriorityWord.STATUS_KEY, priority);
 
         // Instant-replay lifecycle (for the status overlay's clip segment).
         // Poll catch-up channel for the daemon's REPLAY_STATE broadcast:
