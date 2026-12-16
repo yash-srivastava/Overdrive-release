@@ -31,6 +31,11 @@ import java.nio.file.Files;
  * icon, so while an entry can't be put back yet (the launcher's provider not answering) they stay held and every HOME
  * watch round tries again. A launcher turned off meanwhile gets its entries back when it is on again.
  *
+ * <p>Everything is read and changed in one user: the one the launcher's provider changes its entries in and HOME is
+ * set for (the driver's, on a head unit whose system user runs headless, while core itself runs in user 0). The
+ * entries are the launcher's own answer, read through its provider like every change; while a visit holds they are
+ * read again about once a minute once they are as it wants them ({@link #ENTRY_RECHECK_MS}).
+ *
  * <p>Plain Java behind {@link Env}; the bundle thread runs it. {@link #mutes()} and {@link #refuses()} may be read on
  * any thread.
  */
@@ -42,11 +47,20 @@ final class LauncherVisit {
     /** The launcher's provider methods for its two entries ({@link BundleContract#LAUNCHER_HOME_AUTHORITY}). */
     static final String SET_HOME_ENTRY = "setHomeEntry";
     static final String SET_ICON_ENTRY = "setIconEntry";
+    /** Its methods that only read them, in the user the call names; a launcher before {@code iconEntry} answers null. */
+    static final String HOME_ENTRY = "homeEntry";
+    static final String ICON_ENTRY = "iconEntry";
     /** The launcher as HOME, "package/class". */
     static final String HOME_ALIAS = BundleContract.LAUNCHER_PACKAGE + "/" + BundleContract.LAUNCHER_HOME_ALIAS;
 
     /** Giving HOME back is tried at this many HOME watch rounds at most; then the HOME watch's notice offers it. */
     static final int MAX_HOME_TRIES = 3;
+    /**
+     * While a visit holds and both entries read as it wants them, they are read again (a content call each) at most
+     * this often; at once after anything else, and whenever HOME is the launcher's again.
+     */
+    static final long ENTRY_RECHECK_MS = 60_000L;
+    private static final long NOT_CHECKED = Long.MIN_VALUE;
 
     static final int NONE = 0;
     /** A hidden visit is on: HOME is the head unit's, the entries are off, the bars are held. */
@@ -70,7 +84,7 @@ final class LauncherVisit {
     /** The visit is over with the launcher off: its entries come back once it is on again. */
     static final String HOME_DEFERRED = "deferred";
 
-    /** The head unit as the visit needs it. Bundle thread. */
+    /** The head unit as the visit needs it, in the visit's user. Bundle thread. */
     interface Env {
         boolean installed();
 
@@ -92,11 +106,14 @@ final class LauncherVisit {
         @Nullable
         String stockHome();
 
-        /** The HOME alias's COMPONENT_ENABLED_STATE_*, or -1 when it can't be read. */
+        /** The HOME alias as the launcher reads it: ENABLED or DISABLED ({@link #entryState}), -1 with no answer. */
         int homeEntryState();
 
-        /** The drawer icon alias's COMPONENT_ENABLED_STATE_*, or -1 when it can't be read. */
+        /** The drawer icon alias as the launcher reads it: ENABLED or DISABLED, -1 with no answer. */
         int iconEntryState();
+
+        /** A monotonic clock, ms. */
+        long elapsedMs();
 
         /** The launcher is what is on display 0. */
         boolean launcherInFront();
@@ -207,6 +224,8 @@ final class LauncherVisit {
     private volatile boolean keptHome;
     /** An end heard only as core started, with a visit on record here: the saved state must confirm it. */
     private boolean unconfirmed;
+    /** When both entries last read (or were set) as the visit wants them; {@link #NOT_CHECKED} to read them now. */
+    private long entriesCheckedAtMs = NOT_CHECKED;
     private String lastNote;
 
     LauncherVisit(@NonNull File file, @NonNull Env env) {
@@ -328,6 +347,7 @@ final class LauncherVisit {
     /** A hidden visit is on: the bars held, then HOME and the entries as the visit wants them (again: idempotent). */
     private void suspendForVisit() {
         phase = SUSPENDED;
+        entriesCheckedAtMs = NOT_CHECKED;
         env.holdBars(BAR_REASON);
         Snapshot s = snap;
         if (s != null && s.ended) {
@@ -365,8 +385,12 @@ final class LauncherVisit {
         StringBuilder how = new StringBuilder();
         String home = env.home();
         boolean on = env.on();
-        boolean homeEntry = on && entryOn(env.homeEntryState(), false);
-        // (Asked only while HOME or the HOME entry still has to move: a visit in place reads three things a round.)
+        long now = env.elapsedMs();
+        // The entries cost a content call each: read again once a while when they were as the visit wants them, at
+        // once at the start, after anything else, and when HOME is the launcher's again (something gave it back).
+        boolean check = on && (start || isLauncher(home) || !entriesChecked(now));
+        boolean homeEntry = check && entryOn(env.homeEntryState(), false);
+        // (Asked only while HOME or the HOME entry still has to move: a visit in place reads two things a round.)
         String stock = isLauncher(home) || homeEntry ? env.stockHome() : null;
         boolean moveHome = isLauncher(home) && stock != null;
         keptHome = isLauncher(home) && stock == null;
@@ -383,10 +407,13 @@ final class LauncherVisit {
             }
             add(how, "HOME to " + stock + ": " + r);
         }
-        if (on) {
+        if (check) {
+            boolean asWanted = true;
             // Never the last HOME entry off: with no other home the launcher keeps it.
             if (homeEntry && stock != null) {
-                add(how, "HOME entry off: " + env.entry(SET_HOME_ENTRY, "off").brief());
+                ShellCmd.Result r = env.entry(SET_HOME_ENTRY, "off");
+                add(how, "HOME entry off: " + r.brief());
+                if (answer(r, false) != Answer.DONE) asWanted = false;
             }
             if (!Boolean.FALSE.equals(s.iconMethod) && entryOn(env.iconEntryState(), true)) {
                 ShellCmd.Result r = env.entry(SET_ICON_ENTRY, "off");
@@ -399,8 +426,13 @@ final class LauncherVisit {
                 } else if (a == Answer.DONE && s.iconMethod == null) {
                     s.iconMethod = true;
                     save(s);
+                } else if (a == Answer.FAILED) {
+                    asWanted = false;
                 }
             }
+            entriesCheckedAtMs = asWanted ? now : NOT_CHECKED;
+        } else if (!on) {
+            entriesCheckedAtMs = NOT_CHECKED;
         }
         if (moveHome) add(how, env.awaitHome(false) ? "HOME moved" : "HOME not confirmed yet");
         if (env.launcherInFront() && !isLauncher(env.home())) {
@@ -506,10 +538,14 @@ final class LauncherVisit {
     /** One entry as the file has it; true when it is. */
     private boolean put(Snapshot s, String method, boolean wantOn, StringBuilder how) {
         boolean icon = SET_ICON_ENTRY.equals(method);
-        int state = icon ? env.iconEntryState() : env.homeEntryState();
-        if (state >= 0 && entryOn(state, icon) == wantOn) return true;
         // A launcher too old for the icon's method never had it changed.
         if (icon && Boolean.FALSE.equals(s.iconMethod)) return true;
+        // The icon on again is always asked for, and its reply (read back by the launcher, in its user) decides: no
+        // read that says it is on already may leave it off for good.
+        if (!(icon && wantOn)) {
+            int state = icon ? env.iconEntryState() : env.homeEntryState();
+            if (state >= 0 && entryOn(state, icon) == wantOn) return true;
+        }
         ShellCmd.Result r = env.entry(method, wantOn ? "on" : "off");
         Answer a = answer(r, wantOn);
         add(how, (icon ? "icon " : "HOME entry ") + (wantOn ? "on" : "off") + ": " + r.brief());
@@ -577,6 +613,24 @@ final class LauncherVisit {
             default:
                 return true;
         }
+    }
+
+    /**
+     * What {@code content call} of a read says: ENABLED or DISABLED by its {@code on}, the entry as the launcher has it
+     * in its own user; -1 with no answer (not running, an error, a timeout, a launcher without the read method), which
+     * {@link #entryOn} counts as on.
+     */
+    static int entryState(@Nullable ShellCmd.Result r) {
+        if (r == null || !r.ok()) return -1;
+        if (r.out.contains("on=true")) return PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        if (r.out.contains("on=false")) return PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+        return -1;
+    }
+
+    /** Both entries read as the visit wants them less than {@link #ENTRY_RECHECK_MS} ago. */
+    private boolean entriesChecked(long now) {
+        long at = entriesCheckedAtMs;
+        return at != NOT_CHECKED && now >= at && now - at < ENTRY_RECHECK_MS;
     }
 
     /** What {@code content call} of a set says: the reply's {@code on} is the entry's state, read back. */

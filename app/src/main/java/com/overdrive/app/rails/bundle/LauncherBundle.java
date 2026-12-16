@@ -1665,8 +1665,9 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         Boolean stockHome = null;
         try {
             Context ctx = b != null ? b.context() : com.overdrive.app.daemon.CameraDaemon.getAppContext();
-            ComponentName home = ctx == null ? null : HomeRole.current(ctx.getPackageManager());
-            if (home != null) stockHome = !LAUNCHER.equals(home.getPackageName());
+            // In the visit's user, as the visit moves HOME (VisitEnv).
+            String home = ctx == null ? null : HomeRole.current(ctx, userId());
+            if (home != null) stockHome = !LauncherVisit.isLauncher(home);
         } catch (Throwable unknown) {
             stockHome = null;
         }
@@ -1912,14 +1913,19 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         publish(ctx);
     }
 
-    /** {@link LauncherVisit}'s head unit: this bundle's reads and the shell. Bundle thread. */
+    /**
+     * {@link LauncherVisit}'s head unit: this bundle's reads and the shell, all in the user the launcher's entries
+     * change in and HOME is set for ({@link #userId()}: the driver's on a head unit whose system user runs headless,
+     * while core runs in user 0). The entries are the launcher's own answer, through its provider; who has HOME is
+     * that user's HOME role holder ({@link HomeRole#current(Context, int)}). Bundle thread.
+     */
     private final class VisitEnv implements LauncherVisit.Env {
         @Override
         public boolean installed() {
             Context ctx = context();
             if (ctx == null) return false;
             try {
-                ctx.getPackageManager().getApplicationInfo(LAUNCHER, 0);
+                visitPackages(ctx).getApplicationInfo(LAUNCHER, 0);
                 return true;
             } catch (PackageManager.NameNotFoundException | RuntimeException missing) {
                 return false;
@@ -1936,7 +1942,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         @Override
         public boolean on() {
             Context ctx = context();
-            return ctx != null && installed() && launcherOn(ctx.getPackageManager());
+            return ctx != null && installed() && launcherOn(visitPackages(ctx));
         }
 
         @Override
@@ -1947,36 +1953,36 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         @Override
         public String home() {
             Context ctx = context();
-            ComponentName home = ctx == null ? null : HomeRole.current(ctx.getPackageManager());
-            return home == null ? null : home.flattenToString();
+            return ctx == null ? null : HomeRole.current(ctx, userId());
         }
 
         @Override
         public String stockHome() {
             Context ctx = context();
             if (ctx == null) return null;
-            List<ComponentName> stock = HomeRole.stockHomes(ctx.getPackageManager(), previousHome());
+            List<ComponentName> stock = HomeRole.stockHomes(visitPackages(ctx), previousHome());
             return stock.isEmpty() ? null : stock.get(0).flattenToString();
         }
 
         @Override
         public int homeEntryState() {
-            return entryState(HOME_ALIAS);
+            return entryRead(LauncherVisit.HOME_ENTRY);
         }
 
         @Override
         public int iconEntryState() {
-            return entryState(new ComponentName(LAUNCHER, com.overdrive.rails.bar.BarContract.LAUNCHER_ENTRY));
+            return entryRead(LauncherVisit.ICON_ENTRY);
         }
 
-        private int entryState(ComponentName alias) {
-            Context ctx = context();
-            if (ctx == null) return -1;
-            try {
-                return ctx.getPackageManager().getComponentEnabledSetting(alias);
-            } catch (RuntimeException unreadable) {
-                return -1;
-            }
+        /** The launcher's own answer for one of its entries, asked in the user its changes go to (as entry()). */
+        private int entryRead(String method) {
+            return LauncherVisit.entryState(ShellCmd.run(20_000, "/system/bin/content", "call", "--user",
+                    "" + userId(), "--uri", HOME_ENTRY_URI, "--method", method));
+        }
+
+        @Override
+        public long elapsedMs() {
+            return SystemClock.elapsedRealtime();
         }
 
         @Override
@@ -1991,7 +1997,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             Context ctx = context();
             ComponentName front = ctx == null ? null : frontActivity(ctx);
             return front != null && BootHome.homeInFront(front.getPackageName(), front.getClassName(),
-                    homeActivities(ctx.getPackageManager()));
+                    homeActivities(visitPackages(ctx)));
         }
 
         @Override
@@ -2021,7 +2027,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         @Override
         public boolean awaitHome(boolean launcher) {
             Context ctx = context();
-            return ctx != null && LauncherBundle.this.awaitHome(ctx, launcher);
+            return ctx != null && awaitVisitHome(ctx, launcher);
         }
 
         @NonNull
@@ -2199,6 +2205,23 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         } catch (Throwable unknown) {
             return false;
         }
+    }
+
+    /** {@link #awaitHome} in the visit's user ({@link VisitEnv}): that user's HOME role holder. */
+    private static boolean awaitVisitHome(Context ctx, boolean launcher) {
+        long until = SystemClock.elapsedRealtime() + HOME_SETTLE_MS;
+        while (true) {
+            String home = HomeRole.current(ctx, userId());
+            boolean is = LauncherVisit.isLauncher(home);
+            if (launcher ? is : (home != null && !is)) return true;
+            if (SystemClock.elapsedRealtime() >= until) return false;
+            SystemClock.sleep(150);
+        }
+    }
+
+    /** Core's package manager for the visit's user: that user's where Android lets core have it (11 on), else core's. */
+    private static PackageManager visitPackages(Context ctx) {
+        return com.overdrive.app.util.ShellUser.context(ctx, userId()).getPackageManager();
     }
 
     /** Waits for the default HOME to become (or stop being) the launcher. */

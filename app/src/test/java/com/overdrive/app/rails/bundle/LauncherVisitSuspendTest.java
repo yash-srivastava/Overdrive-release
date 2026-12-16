@@ -72,10 +72,16 @@ public class LauncherVisitSuspendTest {
         final List<String> journal = new ArrayList<>();
         /** The snapshot was on file before the first change. */
         Boolean fileBeforeFirstChange;
+        /** The monotonic clock, ms. */
+        long clock = 1_000_000L;
+        /** Reads of the launcher's entries (each a content call on the head unit). */
+        int entryReads;
 
         Car(File file) {
             this.file = file;
         }
+
+        @Override public long elapsedMs() { return clock; }
 
         private void change(String what) {
             if (fileBeforeFirstChange == null) fileBeforeFirstChange = file.isFile();
@@ -88,8 +94,8 @@ public class LauncherVisitSuspendTest {
         @Override public Boolean homeWanted() { return homeWanted; }
         @Override public String home() { return home; }
         @Override public String stockHome() { return stock; }
-        @Override public int homeEntryState() { return installed ? homeEntry : -1; }
-        @Override public int iconEntryState() { return installed ? icon : -1; }
+        @Override public int homeEntryState() { entryReads++; return installed ? homeEntry : -1; }
+        @Override public int iconEntryState() { entryReads++; return installed ? icon : -1; }
         @Override public boolean launcherInFront() { return launcherInFront; }
         @Override public boolean homeInFront() { return homeInFront; }
         @Override public boolean driving() { return driving; }
@@ -154,6 +160,73 @@ public class LauncherVisitSuspendTest {
         @Override
         public void journal(String event, String detail) {
             journal.add(event + ": " + detail);
+        }
+    }
+
+    /**
+     * A head unit whose system user runs headless: core runs in user 0, the driver in user 13, and the launcher's
+     * entries and HOME that count are the driver's. Every change goes to the driver's user, as the bundle makes them.
+     * {@link #readsInCoresUser}: the entries read in core's own user instead (an in-process read there), where the
+     * launcher was never touched.
+     */
+    static final class TwoUsers implements LauncherVisit.Env {
+        // User 0, core's own: BYD's home has HOME, the launcher's entries are as shipped.
+        String coresHome = BYD_HOME;
+        int coresHomeEntry = DEFAULT;
+        int coresIcon = DEFAULT;
+        // User 13, the driver's: the launcher is the home, its HOME entry on, its icon untouched.
+        String home = LAUNCHER_HOME;
+        int homeEntry = ENABLED;
+        int icon = DEFAULT;
+        boolean readsInCoresUser;
+        String bars;
+        final List<String> changes = new ArrayList<>();
+
+        @Override public boolean installed() { return true; }
+        @Override public boolean ours() { return true; }
+        @Override public boolean on() { return true; }
+        @Override public Boolean homeWanted() { return Boolean.TRUE; }
+        /** The driver's HOME role holder. */
+        @Override public String home() { return home; }
+        @Override public String stockHome() { return BYD_HOME; }
+        @Override public int homeEntryState() { return readsInCoresUser ? coresHomeEntry : answer(homeEntry, false); }
+        @Override public int iconEntryState() { return readsInCoresUser ? coresIcon : answer(icon, true); }
+        @Override public long elapsedMs() { return 1_000_000L; }
+        @Override public boolean launcherInFront() { return false; }
+        @Override public boolean homeInFront() { return true; }
+        @Override public boolean driving() { return false; }
+        @Override public Boolean hiddenInConfig() { return Boolean.FALSE; }
+        @Override public boolean awaitHome(boolean launcher) { return launcher == LauncherVisit.isLauncher(home); }
+        @Override public void homeAtPark(String stockHome) { changes.add("homeAtPark"); }
+        @Override public void holdBars(String reason) { bars = reason; }
+        @Override public void clearNotice() { }
+        @Override public void journal(String event, String detail) { }
+
+        /** The launcher's provider in the driver's user: on or off, read back there. */
+        private static int answer(int state, boolean shipsOn) {
+            return LauncherVisit.entryOn(state, shipsOn) ? ENABLED : DISABLED;
+        }
+
+        @Override
+        public String setHome(String component) {
+            changes.add("setHome " + component);
+            home = component;
+            return "role";
+        }
+
+        @Override
+        public ShellCmd.Result entry(String method, String arg) {
+            changes.add(method + " " + arg);
+            boolean wantOn = "on".equals(arg);
+            if (LauncherVisit.SET_HOME_ENTRY.equals(method)) homeEntry = wantOn ? ENABLED : DISABLED;
+            else icon = wantOn ? DEFAULT : DISABLED;
+            return new ShellCmd.Result(0, "Result: Bundle[{on=" + wantOn + "}]\n", false);
+        }
+
+        @Override
+        public ShellCmd.Result pressHome() {
+            changes.add("pressHome");
+            return new ShellCmd.Result(0, "", false);
         }
     }
 
@@ -562,9 +635,142 @@ public class LauncherVisitSuspendTest {
         assertEquals(Arrays.asList("none", "handing", "handed", "kept", "restoring", "deferred"), Arrays.asList(
                 LauncherBundle.VisitHome.NONE, LauncherBundle.VisitHome.HANDING, LauncherBundle.VisitHome.HANDED,
                 LauncherBundle.VisitHome.KEPT, LauncherBundle.VisitHome.RESTORING, LauncherBundle.VisitHome.DEFERRED));
+        // Who has HOME in the visit's user, as the visit moves it there.
         String accessor = body(read(BUNDLE), "public static VisitHome visitHomeStatus() {");
-        assertOrdered(accessor, "HomeRole.current(ctx.getPackageManager())",
-                "stockHome = !LAUNCHER.equals(home.getPackageName());", "b.visit.homeCode(stockHome)");
+        assertOrdered(accessor, "HomeRole.current(ctx, userId())",
+                "stockHome = !LauncherVisit.isLauncher(home);", "b.visit.homeCode(stockHome)");
+    }
+
+    @Test
+    public void endPutsTheIconBackInTheDriversUser() throws Exception {
+        // The entries read in core's own user (user 0), where the launcher's icon is on throughout, while the visit
+        // turns it off in the driver's (user 13): End must still turn it on there, or it stays off for good.
+        TwoUsers head = new TwoUsers();
+        head.readsInCoresUser = true;
+        LauncherVisit v = new LauncherVisit(file, head);
+        v.onVisit(true, false);
+        assertEquals("the visit hides it in the driver's user", DISABLED, head.icon);
+        v.onVisit(false, false);
+        assertEquals("and End puts it back there", DEFAULT, head.icon);
+        assertTrue(head.changes.contains("setIconEntry on"));
+        assertEquals(DEFAULT, head.coresIcon);
+        assertFalse(file.exists());
+        assertNull(head.bars);
+    }
+
+    @Test
+    public void startHandsHomeToStockInTheDriversUser() throws Exception {
+        // The driver's HOME is the launcher, core's own user's BYD's. HOME, the entries and the reads are the
+        // driver's: the visit hands HOME to BYD's home there, and End gives it back there.
+        TwoUsers head = new TwoUsers();
+        LauncherVisit v = new LauncherVisit(file, head);
+        v.onVisit(true, false);
+        assertEquals(BYD_HOME, head.home);
+        assertEquals(DISABLED, head.homeEntry);
+        assertEquals(DISABLED, head.icon);
+        assertEquals(LauncherVisit.HOME_HANDED, v.homeCode(Boolean.TRUE));
+        v.onVisit(false, false);
+        assertEquals(LAUNCHER_HOME, head.home);
+        assertEquals(ENABLED, head.homeEntry);
+        assertEquals(DEFAULT, head.icon);
+        assertEquals("core's own user is never touched", BYD_HOME, head.coresHome);
+        assertEquals(DEFAULT, head.coresHomeEntry);
+
+        // The bundle reads that user: the launcher's own answer through its provider, with the user its changes go
+        // to, and that user's HOME role holder; never core's own package manager for the entries or HOME.
+        String env = body(read(BUNDLE), "private final class VisitEnv implements LauncherVisit.Env {");
+        assertTrue(env.contains("return ctx == null ? null : HomeRole.current(ctx, userId());"));
+        assertTrue(env.contains("return entryRead(LauncherVisit.HOME_ENTRY);"));
+        assertTrue(env.contains("return entryRead(LauncherVisit.ICON_ENTRY);"));
+        String entryRead = body(env, "private int entryRead(String method) {");
+        assertOrdered(entryRead, "\"/system/bin/content\", \"call\", \"--user\",", "\"\" + userId()",
+                "HOME_ENTRY_URI", "\"--method\", method");
+        String entry = body(env, "public ShellCmd.Result entry(@NonNull String method, @NonNull String arg) {");
+        assertTrue("reads and changes name the same user", entry.contains("\"--user\", \"\" + userId()"));
+        assertFalse(env.contains("getComponentEnabledSetting("));
+        assertFalse(env.contains("HomeRole.current(ctx.getPackageManager())"));
+        assertTrue(env.contains("HomeRole.stockHomes(visitPackages(ctx), previousHome())"));
+        assertTrue(env.contains("launcherOn(visitPackages(ctx))"));
+        assertTrue(env.contains("return ctx != null && awaitVisitHome(ctx, launcher);"));
+        assertTrue(body(read(BUNDLE), "private static boolean awaitVisitHome(Context ctx, boolean launcher) {")
+                .contains("HomeRole.current(ctx, userId())"));
+    }
+
+    @Test
+    public void entriesAreReadAgainAboutOnceAMinuteWhileTheyHold() throws Exception {
+        LauncherVisit v = visit();
+        v.onVisit(true, false);
+        // Each read is a content call on the head unit: a visit in place reads them again once a minute, not each round.
+        car.entryReads = 0;
+        car.changes.clear();
+        for (int round = 0; round < 5; round++) {
+            car.clock += 10_000L;
+            v.tick();
+        }
+        assertEquals(0, car.entryReads);
+        car.clock += 10_000L;
+        v.tick();
+        assertEquals("60 s on, both again", 2, car.entryReads);
+        assertEquals(Collections.emptyList(), car.changes);
+
+        // Turned back on meanwhile: the next read finds it, and a failed change is tried again at the next round.
+        car.icon = DEFAULT;
+        car.providerAnswers = false;
+        car.clock += LauncherVisit.ENTRY_RECHECK_MS;
+        v.tick();
+        assertEquals(Collections.singletonList("setIconEntry off"), car.changes);
+        car.providerAnswers = true;
+        car.changes.clear();
+        car.clock += 1_000L;
+        v.tick();
+        assertEquals(Collections.singletonList("setIconEntry off"), car.changes);
+        assertEquals(DISABLED, car.icon);
+        car.changes.clear();
+        car.clock += 1_000L;
+        v.tick();
+        assertEquals("done: once a minute again", Collections.emptyList(), car.changes);
+
+        // HOME back with the launcher (given back meanwhile) is read at once, with its entries.
+        car.home = LAUNCHER_HOME;
+        car.homeEntry = ENABLED;
+        car.entryReads = 0;
+        car.clock += 1_000L;
+        v.tick();
+        assertEquals(BYD_HOME, car.home);
+        assertEquals(DISABLED, car.homeEntry);
+        assertEquals(2, car.entryReads);
+        v.onVisit(false, false);
+        assertFalse(file.exists());
+    }
+
+    @Test
+    public void entryReadsAreTheLaunchersAnswer() throws Exception {
+        // `content call … --method homeEntry|iconEntry`: the launcher's on or off, read back in its own user.
+        assertEquals(ENABLED, LauncherVisit.entryState(new ShellCmd.Result(0, "Result: Bundle[{on=true}]\n", false)));
+        assertEquals(DISABLED,
+                LauncherVisit.entryState(new ShellCmd.Result(0, "Result: Bundle[{on=false}]\n", false)));
+        // No answer: an older launcher without the read method, a launcher not running, a failed or timed-out call.
+        for (ShellCmd.Result none : Arrays.asList(new ShellCmd.Result(0, "Result: null\n", false),
+                new ShellCmd.Result(1, "Error while accessing provider", false),
+                new ShellCmd.Result(0, "Result: Bundle[{on=true}]", true), null)) {
+            assertEquals(-1, LauncherVisit.entryState(none));
+        }
+        // Which counts as on: turned off for a visit, never left off after one.
+        assertTrue(LauncherVisit.entryOn(-1, false));
+        assertTrue(LauncherVisit.entryOn(-1, true));
+        assertEquals("homeEntry", LauncherVisit.HOME_ENTRY);
+        assertEquals("iconEntry", LauncherVisit.ICON_ENTRY);
+
+        // Who has HOME in another user: that user's HOME role holder, named as its HOME activity.
+        List<String> homes = Arrays.asList(BYD_HOME, "com.example.home/com.example.home.Main");
+        assertEquals(LAUNCHER_HOME, HomeRole.homeOf("com.overdrive.launcher", homes));
+        assertEquals(BYD_HOME, HomeRole.homeOf(BYD, homes));
+        assertEquals("a holder whose activity isn't listed is named by its package",
+                "com.other.home/com.other.home", HomeRole.homeOf("com.other.home", homes));
+        String current = body(read("app/src/main/java/com/overdrive/app/rails/bundle/HomeRole.java"),
+                "static String current(Context context, int userId) {");
+        assertOrdered(current, "if (userId == myUserId() || Build.VERSION.SDK_INT < 29) {",
+                "current(context.getPackageManager())", "roleHolders(context, userId)", "homeOf(holders.get(0),");
     }
 
     @Test
