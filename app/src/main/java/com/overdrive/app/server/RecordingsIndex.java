@@ -193,11 +193,27 @@ public final class RecordingsIndex {
     // queryDates() memo, same exact-invalidation contract as cachedStats.
     private List<DateBucket> cachedDates = null;
 
-    /** Drop the {@link #queryStats()} and {@link #queryDates()} memos. Call from
-     *  every path that changes the recordings table. Cheap — two field writes. */
+    // Events-mode queryCount() memo, keyed by SQL text plus args, same contract as cachedStats.
+    // WHY: H2 reuses a count only while its statement stays in the session's 8-entry cache, and
+    // an Events page plus a playback step overflows it, so H2 recounts (~19 µs per row on the
+    // car) though nothing changed. recording_pairs writes are caught by H2's per-table
+    // LAST_MODIFICATION, so no pairs writer can skip the invalidation.
+    private static final int EVENT_COUNT_MEMO_MAX = 8;
+    private final Map<List<Object>, Integer> cachedEventCounts =
+            new LinkedHashMap<List<Object>, Integer>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<List<Object>, Integer> eldest) {
+                    return size() > EVENT_COUNT_MEMO_MAX;
+                }
+            };
+    private long cachedEventCountsPairsMod = -1L;
+
+    /** Drop the {@link #queryStats()}, {@link #queryDates()} and Events count memos. Call
+     *  from every path that changes the recordings table. Cheap. */
     private void invalidateQueryMemos() {
         cachedStats = null;
         cachedDates = null;
+        cachedEventCounts.clear();
     }
 
     // ---------------- removal tombstones ----------------
@@ -441,6 +457,7 @@ public final class RecordingsIndex {
             connection = null;
         }
         initialized = false;
+        cachedEventCounts.clear();
     }
 
     /**
@@ -1949,7 +1966,8 @@ public final class RecordingsIndex {
             if (scan.available) availableRoots.add(scan.rootId);
         }
         withRetry("reconcile: root availability", Boolean.FALSE, () -> {
-            int changed = 0;
+            // Each UPDATE commits on its own and a later one can still fail, so the memos are
+            // dropped after every UPDATE that changed rows.
             // NOT IN () is invalid SQL, so an empty available set takes every row offline.
             String offlineSql = availableRoots.isEmpty()
                     ? "UPDATE recordings SET is_available = FALSE WHERE is_available = TRUE"
@@ -1959,7 +1977,7 @@ public final class RecordingsIndex {
                 for (int i = 0; i < availableRoots.size(); i++) {
                     offline.setString(i + 1, availableRoots.get(i));
                 }
-                changed += offline.executeUpdate();
+                if (offline.executeUpdate() > 0) invalidateQueryMemos();
             }
             try (PreparedStatement online = connection.prepareStatement(
                     "UPDATE recordings SET is_available = TRUE, root_rank = ?"
@@ -1969,10 +1987,9 @@ public final class RecordingsIndex {
                     online.setInt(1, scan.rank);
                     online.setString(2, scan.rootId);
                     online.setInt(3, scan.rank);
-                    changed += online.executeUpdate();
+                    if (online.executeUpdate() > 0) invalidateQueryMemos();
                 }
             }
-            if (changed > 0) invalidateQueryMemos();
             return Boolean.TRUE;
         });
     }
@@ -2503,16 +2520,52 @@ public final class RecordingsIndex {
         buildWhere(f, where, args);
         String sql = "SELECT COUNT(*) FROM recordings"
                 + (where.length() > 0 ? " WHERE " + where : "");
-        return withRetry("queryCount", 0, () -> {
-            try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                int p = 1;
-                for (Object a : args) bind(ps, p++, a);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) return rs.getInt(1);
-                }
+        if (f == null || !f.groupEvents) return withRetry("queryCount", 0, () -> count(sql, args));
+        List<Object> key = new ArrayList<>(args.size() + 1);
+        key.add(sql);
+        key.addAll(args);
+        // null on failure, so a store outage is never memoized as 0. Served only once the
+        // store is open, and read in the same hold as the pairs version.
+        Integer n = withRetry("queryCount", null, () -> {
+            long pairsMod = pairsLastModification();
+            if (pairsMod < 0 || pairsMod != cachedEventCountsPairsMod) {
+                cachedEventCounts.clear();
+                cachedEventCountsPairsMod = pairsMod;
             }
-            return 0;
+            Integer hit = cachedEventCounts.get(key);
+            if (hit != null) return hit;
+            int fresh = count(sql, args);
+            if (pairsMod >= 0) cachedEventCounts.put(key, fresh);
+            return fresh;
         });
+        return n != null ? n : 0;
+    }
+
+    private int count(String sql, List<Object> args) throws Exception {
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            int p = 1;
+            for (Object a : args) bind(ps, p++, a);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return rs.getInt(1);
+            }
+        }
+        return 0;
+    }
+
+    // H2 raises it on every write to the table, even one that changes no row. -1 when it
+    // cannot be read, which only bypasses the memo; a closed store still takes the reopen path.
+    private long pairsLastModification() throws Exception {
+        try (PreparedStatement ps = connection.prepareStatement("SELECT LAST_MODIFICATION"
+                + " FROM INFORMATION_SCHEMA.TABLES"
+                + " WHERE TABLE_SCHEMA = 'PUBLIC' AND TABLE_NAME = 'RECORDING_PAIRS'");
+             ResultSet rs = ps.executeQuery()) {
+            if (!rs.next()) return -1L;
+            long id = rs.getLong(1);
+            return rs.wasNull() ? -1L : id;
+        } catch (Exception e) {
+            if (isClosedStoreError(e)) throw e;
+            return -1L;
+        }
     }
 
     /**

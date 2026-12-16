@@ -24,10 +24,10 @@ var RemoteAccess = (function () {
     var fields = [
         'raDeviceSelect', 'raNearThreshold', 'raAwayThreshold', 'raMedianSeconds',
         'raDwellSeconds', 'raCooldownSeconds', 'raNearWindowSeconds', 'raNearDwellSeconds', 'raLearningMode',
-        'raUnlockOnArrival', 'raLockOnDeparture', 'raKeepBluetoothOn',
+        'raUnlockOnArrival', 'raLockOnDeparture', 'raSealion7RequireAwayBeforeDisconnect', 'raKeepBluetoothOn',
         'raNotifyPush', 'raNotifyTelegram', 'raAdvancedMode', 'raUnlockTrigger', 'raKeyFobEnabled', 'raKeyFobLockEnabled',
         'raKeyFobLockSamples', 'raLockWaitsForKeyAbsence',
-        'raPhonePriority', 'raLockWithKeyInside', 'raKeyFobD50fExperiment',
+        'raPhonePriority', 'raLockWithKeyInside', 'raKeyFobD50fExperiment', 'raKeyFobD50fLock',
         'raParkedBluetoothSafeZones', 'raParkedPhoneAudioOff',
         'raKeyFobLockSeconds', 'raRestrictLockSafeZones', 'raRestrictUnlockSafeZones', 'raCloudFallback',
         'raConfirmWithVehicle', 'raRelockGraceSeconds', 'raPostLockQuietSeconds',
@@ -240,10 +240,12 @@ var RemoteAccess = (function () {
         el('raUnlockTrigger').value = config.unlockTrigger === 'near' ? 'near' : 'away_to_near';
         el('raKeyFobEnabled').checked = config.keyFobEnabled === true;
         el('raKeyFobD50fExperiment').checked = config.keyFobD50fExperiment === true;
+        el('raKeyFobD50fLock').checked = config.keyFobD50fExperiment === true && config.keyFobD50fLock === true;
         el('raKeyFobLockEnabled').checked = config.keyFobEnabled === true && config.keyFobLockEnabled === true;
         el('raPhonePriority').checked = config.keyFobEnabled === true && config.phonePriority === true;
         el('raLockWithKeyInside').checked = config.keyFobEnabled === true && config.lockWithKeyInside === true;
         el('raLockOnDeparture').checked = !!config.lockEnabled;
+        el('raSealion7RequireAwayBeforeDisconnect').checked = config.sealion7RequireAwayBeforeDisconnect === true;
         el('raRestrictLockSafeZones').checked = config.restrictLockToOutsideSafeZones === true;
         el('raRestrictUnlockSafeZones').checked = config.restrictUnlockToOutsideSafeZones === true;
         el('raParkedBluetoothSafeZones').checked = config.parkedBluetoothSafeZoneEnabled === true;
@@ -384,7 +386,7 @@ var RemoteAccess = (function () {
             tr('safe_zones_load_failed', 'Saved locations unavailable. Refresh to retry.') :
             safeZoneRestrictionsDraft() && !state.safeZoneIds.length ?
                 tr('safe_zones_choose_required', 'Choose at least one safe location before saving a restriction.') :
-                tr('safe_zones_independent', 'Uses saved locations independently of Surveillance switches. Save rules to apply your selection.'));
+                tr('safe_zones_independent', 'Uses saved locations independently of Sentry switches. Save rules to apply your selection.'));
     }
     function focusSafeZoneSelection() {
         state.safeZonesValidationError = true;
@@ -713,7 +715,13 @@ var RemoteAccess = (function () {
         config.advancedMode = el('raAdvancedMode').checked;
         config.cloudFallback = el('raCloudFallback').checked;
         // #1860: sent only where the server offers the D50F experiment switch.
-        if (d50fExperimentOffered()) config.keyFobD50fExperiment = el('raKeyFobD50fExperiment').checked;
+        if (d50fExperimentOffered()) {
+            config.keyFobD50fExperiment = el('raKeyFobD50fExperiment').checked;
+            config.keyFobD50fLock = config.keyFobD50fExperiment && el('raKeyFobD50fLock').checked;
+        }
+        if (sealion7WalkAwayOffered()) {
+            config.sealion7RequireAwayBeforeDisconnect = el('raSealion7RequireAwayBeforeDisconnect').checked;
+        }
         config.phones = state.phones.map(copy);
         if (!config.advancedMode) {
             // Basic mode runs server defaults while retaining the user's
@@ -803,9 +811,15 @@ var RemoteAccess = (function () {
         // 20 Oct: the phones' trigger is an Advanced control; normal mode runs the default (near).
         el('raUnlockTrigger').disabled = !state.ready || state.saving || !el('raUnlockOnArrival').checked ||
             !el('raAdvancedMode').checked;
+        var sealion7WalkAway = sealion7WalkAwayOffered();
+        el('raSealion7WalkAwayRule').hidden = !sealion7WalkAway;
+        el('raSealion7RequireAwayBeforeDisconnect').disabled = !state.ready || state.saving || !sealion7WalkAway;
         var fobDraft = el('raKeyFobEnabled').checked;
         el('raKeyFobD50fRule').hidden = !d50fExperimentOffered();
         el('raKeyFobD50fExperiment').disabled = !state.ready || state.saving || !d50fExperimentOffered();
+        el('raKeyFobD50fLockRule').hidden = !d50fExperimentOffered();
+        el('raKeyFobD50fLock').disabled = !state.ready || state.saving || !d50fExperimentOffered()
+            || !el('raKeyFobD50fExperiment').checked;
         var fob = fobDraft && supports('keyFob');
         var fobLock = fob && supports('keyFobLock') && el('raKeyFobLockEnabled').checked;
         // Keep saved preferences intact, but allow unavailable sources to be turned off.
@@ -852,12 +866,13 @@ var RemoteAccess = (function () {
     function actionsLocked() {
         return !!(state.status && state.status.capabilities && state.status.capabilities.actionsLocked === true);
     }
-    // BYD100F: detection only. The server holds the switches off too.
+    // BYD100F: detection only. The server holds the switches off too. Cloud fallback stays live: the
+    // dashboard Lock and Unlock buttons use it.
     function applyActionsLock() {
         var locked = actionsLocked();
         el('raActionsLocked').hidden = !locked;
         if (!locked) return;
-        ['raUnlockOnArrival', 'raLockOnDeparture', 'raCloudFallback', 'raKeyFobLockEnabled', 'raPhonePriority',
+        ['raUnlockOnArrival', 'raLockOnDeparture', 'raKeyFobLockEnabled', 'raPhonePriority',
             'raLockWithKeyInside', 'raRestrictUnlockSafeZones', 'raRestrictLockSafeZones',
             'raParkedBluetoothSafeZones', 'raNotifyPush', 'raNotifyTelegram'].forEach(function (id) {
             el(id).checked = false;
@@ -874,10 +889,15 @@ var RemoteAccess = (function () {
             tr('lock_keyfob_priority_phone_detail', 'Confirmed keyfob departure takes priority over phone presence. Phone-only locking requires every active phone to be freshly Away and confirmed keyfob absence. Power and closures are checked.') :
             tr('lock_keyfob_priority_phone_nowait_detail', 'Confirmed keyfob departure takes priority over phone presence. Phone-only locking requires every active phone to be freshly Away; a fresh keyfob detection or a key found inside blocks it. Power and closures are checked.')) :
             tr('lock_keyfob_priority_detail', 'Lock after confirmed keyfob departure, independently of phone presence. Unknown keyfob results block locking. Power and closures are checked.');
-        return phones ?
-            tr('lock_active_phone_disconnection_detail', 'Every active phone must be freshly Away. Confirmed disconnection counts as Away; Near or unconfirmed signals pause phone-only locking.') +
+        var requireAway = sealion7WalkAwayOffered() && el('raSealion7RequireAwayBeforeDisconnect').checked;
+        return phones ? (requireAway ?
+            tr('sealion7_walk_away_lock_detail', 'Every active phone must be freshly Away. A disconnection can confirm departure only after an Away signal.') :
+            tr('lock_active_phone_disconnection_detail', 'Every active phone must be freshly Away. Confirmed disconnection counts as Away; Near or unconfirmed signals pause phone-only locking.')) +
                 (fob ? ' ' + tr('lock_keyfob_near_veto_detail', 'A fresh nearby keyfob also blocks phone-only locking.') : '') :
             tr('lock_no_active_sources', 'Departure locking is inactive. Enable parked Bluetooth with an approved phone, or enable keyfob departure locking.');
+    }
+    function sealion7WalkAwayOffered() {
+        return !!(state.status && state.status.capabilities && state.status.capabilities.sealion7WalkAwaySupported === true);
     }
     function d50fExperimentOffered() {
         return !!(state.status && state.status.capabilities && state.status.capabilities.keyFobD50fExperiment === true);
@@ -945,6 +965,8 @@ var RemoteAccess = (function () {
             return tr('phone_disconnection_pending', 'Disconnected · confirming departure');
         if (reason === 'connection_proof_unavailable')
             return tr('phone_connection_unconfirmed_detail', 'Vehicle Bluetooth connection state is unconfirmed. Automatic actions are paused.');
+        if (reason === 'disconnected_without_recent_away_signal')
+            return tr('phone_disconnection_without_away', 'Phone disconnected without repeated Away readings. Walk-away locking is paused.');
         if (reason === 'disconnected_without_connection_history')
             return tr('phone_disconnection_waiting_history', 'Phone disconnected · waiting for a verified connection');
         if (reason === 'missing_signal')
@@ -1081,7 +1103,8 @@ var RemoteAccess = (function () {
             label = tr('keyfob_monitoring_off', 'Monitoring off'); detail = tr('keyfob_master_off', 'The master switch stops keyfob monitoring and actions.'); style = 'disabled';
         } else if (!active) {
             var reason = fob.reason || fob.sourceStatus;
-            label = reason === 'vehicle_not_off' ? tr('keyfob_waiting_power', 'Waiting for power off') :
+            label = reason === 'vehicle_on_only' ? tr('keyfob_paused', 'Keyfob monitoring paused') :
+                reason === 'vehicle_not_off' ? tr('keyfob_waiting_power', 'Waiting for power off') :
                 reason === 'vehicle_not_locked' && !(state.config && state.config.keyFobLockEnabled === true) ?
                     tr('keyfob_waiting_lock', 'Waiting for vehicle lock') :
                 reason === 'collector_stale' ? tr('keyfob_stale', 'Updates stopped') :
@@ -1114,6 +1137,7 @@ var RemoteAccess = (function () {
             return tr('keyfob_lock_state_waiting', 'Waiting for a valid vehicle lock state.');
         var labels = {
             disabled: 'Keyfob detection is disabled.', master_off: 'Proximity is disabled.',
+            vehicle_on_only: 'Parked monitoring is paused. Check the operating mode and battery cutoff in Sentry settings.',
             no_device: 'Waiting for the vehicle keyfob receiver.',
             waiting_for_collector: 'Waiting for the car app to start keyfob monitoring.',
             collector_stale: 'Updates from the car app stopped. Keyfob actions are suspended.',
@@ -1352,7 +1376,7 @@ var RemoteAccess = (function () {
             proximity = fob.fresh && fob.state === 'NEAR' ? 'NEAR' : 'UNKNOWN';
         }
         text('raSignalTitle', !state.enabled ? tr('monitoring_disabled_title', 'Monitoring is disabled') : fobOnly ?
-            tr('keyfob_monitoring_title', 'Monitoring your keyfob') :
+            fob.active ? tr('keyfob_monitoring_title', 'Monitoring your keyfob') : fob.label :
             !supports('bluetooth') ? tr('phone_proximity_unavailable_title', 'Phone proximity unavailable') : bluetoothPaused ?
                 tr('phone_proximity_paused_title', 'Phone proximity paused') :
                 vehicleOn ? tr('phone_vehicle_on_title', 'Paused while the car is on') :
@@ -1414,11 +1438,11 @@ var RemoteAccess = (function () {
             // Approved phones with no running phone collector: say so, even while the keyfob rail is
             // active; "Monitoring approved phones" must never describe a dead collector.
             phonesActive && !runtime.active ? tr('enabled_detail', 'Enabled · {detail}', { detail: reasonText(runtime.reason || 'waiting_for_collector') }) :
-            runtime.active || fob.active ? supports('keyFob') && state.config && state.config.keyFobEnabled === true ?
+            fob.active ?
                 fobOnly ? tr('master_monitoring_keyfob', 'Monitoring keyfob events. Automatic actions require confirmed vehicle power off.') :
                 tr('master_monitoring_phones_keyfob', 'Monitoring approved phones and keyfob events. Automatic actions require confirmed vehicle power off.') :
-                phonesActive ? tr('master_monitoring_phones', 'Monitoring approved phones. Automatic actions require confirmed vehicle power off.') :
-                tr('proximity_sources_paused', 'No active proximity source. Enable parked Bluetooth or supported keyfob detection.') :
+            phonesActive && runtime.active ? tr('master_monitoring_phones', 'Monitoring approved phones. Automatic actions require confirmed vehicle power off.') :
+            runtime.active && !fobOnly ? tr('proximity_sources_paused', 'No active proximity source. Enable parked Bluetooth or supported keyfob detection.') :
             fobOnly ? tr('enabled_detail', 'Enabled · {detail}', { detail: fob.detail }) :
             bluetoothPaused ? tr('phone_proximity_bluetooth_off', 'Parked Bluetooth is disabled. Phone proximity actions are paused.') :
             tr('enabled_detail', 'Enabled · {detail}', { detail: reasonText(runtime.reason || signal.reason) }));

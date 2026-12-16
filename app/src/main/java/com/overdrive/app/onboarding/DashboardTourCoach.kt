@@ -16,13 +16,14 @@ class DashboardTourCoach(
     private val activity: Activity,
     private val overlay: OnboardingOverlayView,
     private val state: OnboardingState,
+    private val replay: Boolean,
     private val onFinished: () -> Unit,
 ) {
     private fun dashboardRoot(): View? =
         (activity as? com.overdrive.app.ui.MainActivity)?.currentDashboardRoot()
 
     fun begin() {
-        if (state.dashboardTourDone) { onFinished(); return }
+        if (state.dashboardTourDone && !replay) { onFinished(); return }
         overlay.consumeCutoutTouch = false
         stepTiles()
     }

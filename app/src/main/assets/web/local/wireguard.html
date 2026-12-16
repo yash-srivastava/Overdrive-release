@@ -6,9 +6,9 @@
     <title data-i18n="app.wireguard_title">WireGuard - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
-    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
         .conn-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
         .conn-dot.connected { background: var(--status-success); box-shadow: 0 0 6px var(--status-success-container); }
@@ -116,7 +116,7 @@
                         </div>
                         <div id="wgError" class="wg-error"></div>
                         <div class="hint" data-i18n="wireguard.key_note">The private key is stored on the car only and is never shown again. Saving a new config replaces the old one.</div>
-                        <div class="hint" data-i18n="wireguard.apply_note">A saved config applies immediately while the tunnel is running. Otherwise, switch on "WireGuard Tunnel" in the car's Daemons screen.</div>
+                        <div class="hint" data-i18n="wireguard.apply_note">A saved config applies immediately while the tunnel is running. Otherwise, switch on "WireGuard Tunnel" in the car's Background services screen.</div>
 
                         <div class="form-actions">
                             <button id="wgDeleteBtn" class="btn btn-secondary" style="display:none;" onclick="WG.remove()" data-i18n="wireguard.delete">Delete config</button>
@@ -131,7 +131,7 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/wireguard.js?v=6"></script>

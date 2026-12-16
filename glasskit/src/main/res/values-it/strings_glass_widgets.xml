@@ -164,4 +164,5 @@
     <string name="glass_seats_not_moved">Il sedile non si è mosso</string>
     <string name="glass_seats_confirm">Conferma nella pagina Posizioni dei sedili</string>
     <string name="glass_seats_pick_hint">Tocca una posizione per muovere il sedile</string>
+    <string name="glass_unit_rpm">giri/min</string>
 </resources>

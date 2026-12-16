@@ -746,41 +746,129 @@
     sg.restore();
   }
 
+  // A finger picks a layer with a tap and then moves it: a swipe that starts anywhere else scrolls the page, and a tap
+  // never nudges what it lands on. A mouse picks and moves in one go. The corner handles resize.
+  const SLOP = { touch: 8, mouse: 3 };
   function wireDrag() {
     let drag = null;
-    selCanvas.style.touchAction = 'none';
-    selCanvas.addEventListener('pointerdown', e => {
-      const r = selCanvas.getBoundingClientRect();
-      const k = r.width / (W.w + 48);
-      const px = (e.clientX - r.left) / k - 24, py = (e.clientY - r.top) / k - 24;
-      let hit = -1;
+    selCanvas.style.touchAction = 'pan-y';
+    const frameOf = () => { const r = selCanvas.getBoundingClientRect(); return { r, k: r.width / (W.w + 48) }; };
+    const at = (f, x, y) => [(x - f.r.left) / f.k - 24, (y - f.r.top) / f.k - 24];
+    function hitAt(p) {
       for (let i = W.layers.length - 1; i >= 0; i--) {
         const L = W.layers[i];
         if (L.error || L.editorHidden || !W.visible(L)) continue;
         const b = W.bounds(L, g);
-        if (px >= b[0] - 3 && px <= b[0] + b[2] + 3 && py >= b[1] - 3 && py <= b[1] + b[3] + 3) { hit = i; break; }
+        if (p[0] >= b[0] - 3 && p[0] <= b[0] + b[2] + 3 && p[1] >= b[1] - 3 && p[1] <= b[1] + b[3] + 3) return i;
       }
-      select(hit);
-      if (hit < 0) return;
-      const src = S.doc.layers[hit];
-      const keys = TYPES[src.type] && TYPES[src.type].props.cx ? ['cx', 'cy'] : ['x', 'y'];
-      drag = { k, keys, sx: e.clientX, sy: e.clientY, ox: nz(src[keys[0]]), oy: nz(src[keys[1]]), src, moved: false };
+      return -1;
+    }
+    // the selected layer's handle under p, as its bounds and the opposite corner, which stays put; a handle reaches a
+    // finger's width outwards but only a quarter of the layer inwards, so a small layer's middle still moves it
+    function handleAt(p, f, touch) {
+      const L = S.sel >= 0 ? W.layers[S.sel] : null;
+      if (!L || L.error || L.editorHidden) return null;
+      const b = W.bounds(L, g), reach = (touch ? 16 : 7) / f.k;
+      const inX = Math.min(reach, b[2] / 4), inY = Math.min(reach, b[3] / 4);
+      for (let c = 0; c < 4; c++) {
+        const right = c & 1, low = c >> 1;
+        const ox = right ? p[0] - (b[0] + b[2] + 2) : b[0] - 2 - p[0], oy = low ? p[1] - (b[1] + b[3] + 2) : b[1] - 2 - p[1];
+        if (ox <= reach && ox >= -inX && oy <= reach && oy >= -inY) {
+          return { b, cx: right ? b[0] + b[2] : b[0], cy: low ? b[1] + b[3] : b[1], fx: right ? b[0] : b[0] + b[2], fy: low ? b[1] : b[1] + b[3] };
+        }
+      }
+      return null;
+    }
+    // a finger on the selected layer or one of its handles edits it, so the page holds still for that touch
+    selCanvas.addEventListener('touchstart', e => {
+      if (e.touches.length !== 1 || S.sel < 0) return;
+      const f = frameOf(), p = at(f, e.touches[0].clientX, e.touches[0].clientY);
+      if (handleAt(p, f, true) || hitAt(p) === S.sel) e.preventDefault();
+    }, { passive: false });
+    selCanvas.addEventListener('pointerdown', e => {
+      // one finger edits; a second one on the glass is ignored
+      if (e.button > 0 || e.isPrimary === false) return;
+      const touch = e.pointerType !== 'mouse';
+      let f = frameOf();
+      const p = at(f, e.clientX, e.clientY), h = handleAt(p, f, touch);
+      const hit = h ? S.sel : hitAt(p);
+      if (!touch && hit !== S.sel) { select(hit); f = frameOf(); }
+      drag = { id: e.pointerId, f, touch, hit, h, sx: e.clientX, sy: e.clientY, moved: false, live: hit >= 0 && hit === S.sel };
+      if (drag.live) {
+        drag.src = S.doc.layers[hit];
+        drag.orig = clone(drag.src);
+        drag.keys = TYPES[drag.src.type] && TYPES[drag.src.type].props.cx ? ['cx', 'cy'] : ['x', 'y'];
+      }
       try { selCanvas.setPointerCapture(e.pointerId); } catch (err) { /* no capture */ }
     });
     selCanvas.addEventListener('pointermove', e => {
-      if (!drag) return;
-      const nx = Math.round((drag.ox + (e.clientX - drag.sx) / drag.k) * 2) / 2;
-      const ny = Math.round((drag.oy + (e.clientY - drag.sy) / drag.k) * 2) / 2;
-      if (nx === drag.src[drag.keys[0]] && ny === drag.src[drag.keys[1]]) return;
-      drag.src[drag.keys[0]] = nx;
-      drag.src[drag.keys[1]] = ny;
+      if (!drag || !drag.live || e.pointerId !== drag.id) return;
+      const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy, slop = SLOP[drag.touch ? 'touch' : 'mouse'];
+      if (!drag.moved && Math.abs(dx) < slop && Math.abs(dy) < slop) return;
+      const src = drag.src, o = drag.orig, kx = drag.keys[0], ky = drag.keys[1];
+      const before = JSON.stringify(src);
+      // the grabbed corner follows the finger from where it was, wherever on the handle it was grabbed
+      if (drag.h) resizeTo(src, o, drag.h, [drag.h.cx + dx / drag.f.k, drag.h.cy + dy / drag.f.k]);
+      else {
+        src[kx] = Math.round((nz(o[kx]) + dx / drag.f.k) * 2) / 2;
+        src[ky] = Math.round((nz(o[ky]) + dy / drag.f.k) * 2) / 2;
+      }
+      if (JSON.stringify(src) === before) return;
       drag.moved = true;
       rebuild();
       syncGeoInputs();
     });
-    const end = () => { if (drag) { const moved = drag.moved; drag = null; if (moved) { renderFile(); renderChecks(); saveDraft(); renderStatus(); } } };
+    const end = e => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const d = drag;
+      drag = null;
+      if (d.moved) { renderFile(); renderChecks(); saveDraft(); renderStatus(); if (d.h) renderInspector(); return; }
+      // a tap picks (a mouse already did on the way down); a swipe, or one the page took over, picks nothing
+      const tap = e.type === 'pointerup' && Math.abs(e.clientX - d.sx) < SLOP.touch && Math.abs(e.clientY - d.sy) < SLOP.touch;
+      if (d.touch && tap && d.hit !== S.sel) select(d.hit);
+    };
     selCanvas.addEventListener('pointerup', end);
     selCanvas.addEventListener('pointercancel', end);
+  }
+
+  /** A corner handle dragged to p: the opposite corner (h.fx, h.fy) stays put; from the layer as it was (o). */
+  function resizeTo(src, o, h, p) {
+    const half = v => Math.round(v * 2) / 2;
+    const sx = p[0] < h.fx ? -1 : 1, sy = p[1] < h.fy ? -1 : 1;
+    const w = Math.abs(p[0] - h.fx), hh = Math.abs(p[1] - h.fy);
+    if (src.type === 'ring' || src.type === 'pulse') {
+      // a circle: the larger side sets it; a ring keeps its stroke
+      const edge = src.type === 'ring' ? (typeof o.width === 'number' ? o.width : 12) / 2 : 0;
+      const r = Math.min(GEO.r[1], Math.max(GEO.r[0], Math.round(Math.max(w, hh) / 2 - edge)));
+      src.r = r;
+      src.cx = half(h.fx + sx * (r + edge));
+      src.cy = half(h.fy + sy * (r + edge));
+      return;
+    }
+    if (src.type === 'text' || (TYPES[src.type] && TYPES[src.type].object)) {
+      // words and objects keep their shape: a new text size or scale, about the fixed corner
+      const k = Math.max(w / Math.max(1, h.b[2]), hh / Math.max(1, h.b[3]));
+      let f;
+      if (src.type === 'text') {
+        const size0 = typeof o.size === 'number' ? o.size : 24;
+        src.size = Math.min(GEO.size[1], Math.max(GEO.size[0], Math.round(size0 * k)));
+        f = src.size / size0;
+      } else {
+        const s0 = typeof o.scale === 'number' && o.scale > 0 ? o.scale : 1;
+        src.scale = Math.min(GEO.scale[1], Math.max(GEO.scale[0], Math.round(s0 * k / GEO.scale[2]) * GEO.scale[2]));
+        src.scale = +src.scale.toFixed(2);
+        f = src.scale / s0;
+      }
+      const x0 = typeof o.x === 'number' ? o.x : (src.type === 'text' ? 26 : 0), y0 = typeof o.y === 'number' ? o.y : (src.type === 'text' ? 100 : 0);
+      src.x = half(h.fx + (x0 - h.fx) * f);
+      src.y = half(h.fy + (y0 - h.fy) * f);
+      return;
+    }
+    // boxes: bars, traces, cells and shapes
+    src.w = Math.max(GEO.w[0], half(w));
+    src.h = Math.max(GEO.h[0], half(hh));
+    src.x = half(sx < 0 ? h.fx - src.w : h.fx);
+    src.y = half(sy < 0 ? h.fy - src.h : h.fy);
   }
 
   // ── left: templates, layers, saved widgets ────────────────────────────────
@@ -937,7 +1025,7 @@
           S.sel = S.doc.layers.length - 1;
           changed();
           renderInspector();
-          if (S.narrow) showPanel('edit');
+          if (S.narrow) showPanel('edit', true);
         });
         b.setAttribute('role', 'menuitem');
         if (isObj && objectsFull) b.disabled = true;
@@ -1047,7 +1135,7 @@
     if (mineRaf) return;
     mineRaf = requestAnimationFrame(() => {
       mineRaf = 0;
-      const sh = shownOpts(), look = S.theme + '/' + S.units.distance + '/' + S.units.tyre + '/' + sh.lang;
+      const sh = shownOpts(), look = S.theme + '/' + S.units.distance + '/' + S.units.tyre + '/' + sh.lang + '/' + ODW.facesLoaded();
       $$('#wbMine canvas.wb-item-preview').forEach(cv => {
         if (cv._painted === look || !cv._doc) return;
         if (ODW.renderStill(cv, cv._doc, Object.assign({ theme: S.theme, units: S.units }, sh))) cv._painted = look;
@@ -1194,7 +1282,8 @@
     renderInspector();
     dirty = true;
     kick();
-    if (S.narrow && i >= 0) showPanel('edit');
+    if (S.narrow && i >= 0) showPanel('edit', true);
+    else if (S.panel === 'edit') revealPanel(true);
   }
 
   // ── right: inspector ──────────────────────────────────────────────────────
@@ -2332,10 +2421,21 @@
     if (v === 'props') updateResults();
   }
 
-  function showPanel(p) {
+  function showPanel(p, picked) {
     S.panel = p === 'edit' || p === 'data' ? p : 'layers';
     root.setAttribute('data-panel', S.panel);
     $$('#wbMtabs button').forEach(b => { const on = b.getAttribute('data-p') === S.panel; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+    revealPanel(picked);
+  }
+
+  // narrow: a panel just opened starts at its top under the pinned preview, not hidden behind it; a layer just picked
+  // starts at its properties
+  function revealPanel(picked) {
+    const pv = $('#wbPreview');
+    const host = S.panel === 'edit' ? $(picked ? '#wbRight .wb-pane.on' : '#wbRight') : S.panel === 'data' ? $('#wbSim') : $('#wbLeft');
+    if (!S.narrow || !pv || !host || getComputedStyle(pv).position.indexOf('sticky') < 0) return;
+    const hidden = pv.getBoundingClientRect().bottom + 16 - host.getBoundingClientRect().top;
+    if (hidden > 1) window.scrollBy(0, -hidden);
   }
 
   // Design and Community are the page's section tabs (app-tabs.js); without them the sections switch here
@@ -2454,7 +2554,8 @@
     $$('#wbBackLive').forEach(b => b.addEventListener('click', () => goLive(true)));
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape') closeAddMenu();
-      if (S.mode !== 'design' || S.sel < 0 || !S.doc || !/^Arrow/.test(e.key)) return;
+      // arrows a control already used (the section tabs move between tabs with them) don't also nudge the layer
+      if (e.defaultPrevented || S.mode !== 'design' || S.sel < 0 || !S.doc || !/^Arrow/.test(e.key)) return;
       const tag = (e.target && e.target.tagName) || '';
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (e.target && e.target.isContentEditable) || document.querySelector('.modal-backdrop')) return;
       const src = S.doc.layers[S.sel];
@@ -2521,6 +2622,15 @@
     setTheme(S.theme);
     renderStageText();
     renderMine();
+    // the car's Barlow (builder.css) loads on first use: once it's in, the stage and every preview draw again
+    ODW.loadFaces().then(ok => {
+      if (!ok) return;
+      dirty = true;
+      kick();
+      renderTemplates();
+      paintMine();
+      if (window.WidgetCommunity && WidgetCommunity.repaint) WidgetCommunity.repaint();
+    });
     const catalog = withTimeout(api('GET', '/api/widgets/signals'), 8000).then(r => (r && r.ok ? r.data : null));
     const tpls = fetchJson('/shared/widget-builder/templates/index.json').then(list => {
       if (!Array.isArray(list)) return [];

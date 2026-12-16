@@ -287,11 +287,12 @@ public class RemoteAccessApiHandlerBluetoothAliasApplyTest {
     }
 
     /**
-     * B4 (wiring half; the predicate is in KeyFobPresenceEvaluatorTest): a lock within 15 s of a
-     * dispatched proximity unlock is held unless a door opened since. Checked after the first
-     * cooldown and before the door read, for "lock" and non-Di5 only; the door observer is
-     * registered lazily from the unlock dispatch; the three dispatch sites that write
-     * lastActionKind are unchanged, so a manual fob unlock never arms the grace.
+     * B4 (wiring half; the predicate is in KeyFobPresenceEvaluatorTest): a lock within
+     * {@code relockGraceMs} of a dispatched proximity unlock is held unless a door opened since.
+     * Checked after the first cooldown and before the door read, for "lock" on every platform
+     * including DiLink 5; the door observer is registered lazily from the unlock dispatch; the
+     * three dispatch sites that write lastActionKind are unchanged, so a manual fob unlock never
+     * arms the grace.
      */
     @Test
     public void relockGraceIsCheckedAfterTheCooldownAndOnlyForLocks() throws Exception {
@@ -301,7 +302,7 @@ public class RemoteAccessApiHandlerBluetoothAliasApplyTest {
         // S4 (18 Oct): the grace is the relockGraceMs setting of the effective configuration (10 s default).
         assertTrue(decision.contains(
                 "            long relockGraceMs = RemoteAccessSettings.relockGraceMs(settings);\n"
-                + "            if (\"lock\".equals(action) && !DiLink5Platform.isSelected()\n"
+                + "            if (\"lock\".equals(action)\n"
                 + "                    && KeyFobPresenceEvaluator.relockGraceBlocks(lastActionKind, lastActionElapsed,\n"
                 + "                            lastDoorOpenedElapsed, SystemClock.elapsedRealtime(), relockGraceMs)) {\n"
                 + "                recordAction(action, \"blocked\", \"Relock grace: a door must open or \" + relockGraceMs / 1000\n"
@@ -328,7 +329,8 @@ public class RemoteAccessApiHandlerBluetoothAliasApplyTest {
         assertEquals(1, count(confirm, "if (legacyDispatch && \"unlock\".equals(action)) {"));
         assertEquals(0, count(decision, "if (legacyDispatch && \"unlock\".equals(action)) {"));
         String note2 = method(handler, "    private static void noteProximityUnlockDispatched(BydDataCollector collector) {");
-        assertTrue(note2.contains("if (DiLink5Platform.isSelected() || doorOpenObserverRegistered) return;"));
+        assertTrue(note2.contains("if (doorOpenObserverRegistered) return;"));
+        assertFalse(note2.contains("DiLink5Platform.isSelected()"));
         assertTrue(note2.contains("collector.addDoorStateListener(DOOR_OPEN_OBSERVER);"));
         assertTrue(note2.contains("catch (Throwable ignored)"));
         assertFalse(note2.contains("removeDoorStateListener"));

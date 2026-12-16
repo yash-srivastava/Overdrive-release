@@ -20,11 +20,14 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
-/** A trip-bar key (SPEC §6): neutral key glass, the End key's red glass, or lit accent glass while selected. */
+/**
+ * A trip-bar key (SPEC §6, sized by [HudMetrics]): neutral key glass, the End key's red glass, or lit accent glass
+ * while selected. Glass smaller than 48 dp still takes touches over 48 dp (HudPanelView.inGlass).
+ */
 class HudKeyView internal constructor(context: Context, private val endKey: Boolean) : HudPanelView(context) {
 
     override val shell = HudShell(HudShadows.KEY).apply {
-        radiusTop = 22f; radiusBottom = 22f
+        radiusTop = 16f; radiusBottom = 16f
         front = HudShell.Front.KEY
         body = if (endKey) HudShell.Body.END else HudShell.Body.KEY
     }
@@ -32,7 +35,7 @@ class HudKeyView internal constructor(context: Context, private val endKey: Bool
     private var icon: Drawable? = null
     private var label = ""
     private var labelW = 0f
-    private val labelPaint = HudType.paint(context, 700, 25f, 0.01f).apply { color = HudColors.WHITE }
+    private val labelPaint = HudType.paint(context, 700, 17f, 0.01f).apply { color = HudColors.WHITE }
 
     /** Selected (Overview while the overview is up): lit accent glass with a white icon. */
     var lit = false
@@ -58,38 +61,48 @@ class HudKeyView internal constructor(context: Context, private val endKey: Bool
 
     override fun onThemeChanged() = tintIcon()
 
+    override fun onMetricsChanged() {
+        val m = metrics
+        labelPaint.textSize = max(1f, m.endLabelSp)
+        if (label.isNotEmpty()) labelW = labelPaint.measureText(label)
+        val r = m.keySize / 3f
+        shell.radiusTop = r; shell.radiusBottom = r
+    }
+
     private fun tintIcon() { icon?.setTint(if (endKey || lit) HudColors.WHITE else theme.text) }
 
+    private val endIcon get() = metrics.keyIcon * 0.8f
+    private val endGap get() = metrics.keySize * 0.13f
+    private val endPad get() = metrics.keySize * 0.3f
+    private val showLabel get() = endKey && metrics.endLabelSp > 0f && label.isNotEmpty()
+
     override fun computePanel() {
-        panelH = KEY
-        panelW = if (endKey) max(END_W, END_PAD * 2f + END_ICON + END_GAP + labelW) else KEY
+        val k = metrics.keySize
+        panelH = k
+        panelW = if (showLabel) max(k * 1.85f, endPad * 2f + endIcon + endGap + labelW) else k
     }
 
     override fun drawContent(c: Canvas) {
         val ic = icon
-        if (!endKey) {
-            ic?.let { val o = (KEY - ICON) / 2f; it.setBounds(o.toInt(), o.toInt(), (o + ICON).toInt(), (o + ICON).toInt()); it.draw(c) }
+        val k = metrics.keySize
+        if (!showLabel) {
+            val s = if (endKey) endIcon else metrics.keyIcon
+            ic?.let { val o = (k - s) / 2f; val x = (panelW - s) / 2f; it.setBounds(x.toInt(), o.toInt(), (x + s).toInt(), (o + s).toInt()); it.draw(c) }
             return
         }
-        val x = (panelW - (END_ICON + END_GAP + labelW)) / 2f
-        val iy = (KEY - END_ICON) / 2f
-        ic?.let { it.setBounds(x.toInt(), iy.toInt(), (x + END_ICON).toInt(), (iy + END_ICON).toInt()); it.draw(c) }
-        c.drawText(label, x + END_ICON + END_GAP, HudType.baseline(labelPaint, (KEY - HudType.normal(25f)) / 2f, HudType.normal(25f)), labelPaint)
-    }
-
-    companion object {
-        const val KEY = 66f
-        const val ICON = 30f
-        const val END_W = 124f
-        private const val END_ICON = 20f
-        private const val END_GAP = 8f
-        private const val END_PAD = 18f
+        val x = (panelW - (endIcon + endGap + labelW)) / 2f
+        val iy = (k - endIcon) / 2f
+        ic?.let { it.setBounds(x.toInt(), iy.toInt(), (x + endIcon).toInt(), (iy + endIcon).toInt()); it.draw(c) }
+        val lh = HudType.normal(metrics.endLabelSp)
+        c.drawText(label, x + endIcon + endGap, HudType.baseline(labelPaint, (k - lh) / 2f, lh), labelPaint)
     }
 }
 
 /**
- * The trip bar (SPEC §6): ARRIVE time, remaining time · distance, the traffic delay pill, and the Mute, Overview and
- * End keys. [compact] (the cluster) drops the label and the keys and sizes the glass to its text.
+ * The trip bar (SPEC §6, sized by [HudMetrics]): ARRIVE time, remaining time · distance, the traffic delay pill, and
+ * the Mute, Overview and End keys. Its glass is as wide as its content (the layout may give less: the gaps tighten,
+ * then the remaining line shrinks). [compact] (the cluster) drops the label and the keys and sizes the glass to its
+ * text.
  */
 class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : ViewGroup(context, attrs) {
 
@@ -98,8 +111,11 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         private set
     private val u get() = density * uiScale
     private var theme: GlassTheme = GlassTheme.NIGHT
+    internal var metrics: HudMetrics = HudMetrics.EXPANDED
+        private set
+    private var metricsSet = false
 
-    internal val shell = HudShell(HudShadows.PANEL).apply { tint = 0.88f; radiusTop = 30f; radiusBottom = 30f }
+    internal val shell = HudShell(HudShadows.PANEL).apply { tint = 0.88f; radiusTop = 20f; radiusBottom = 20f }
     val muteKey = HudKeyView(context, false)
     val overviewKey = HudKeyView(context, false)
     val endKey = HudKeyView(context, true)
@@ -110,16 +126,15 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
             field = v
             val vis = if (v) GONE else VISIBLE
             muteKey.visibility = vis; overviewKey.visibility = vis; endKey.visibility = vis
-            shell.radiusTop = if (v) COMPACT_R else 30f; shell.radiusBottom = shell.radiusTop
             applySizes(); shell.invalidate(); requestLayout(); invalidate()
         }
 
-    private val arrivePaint = HudType.paint(context, 600, 15f, 0.1f)
-    private val timePaint = HudType.paint(context, 600, 50f, -0.005f)
-    private val ampmPaint = HudType.paint(context, 600, 22f)
-    private val mainPaint = HudType.paint(context, 600, 28f)
-    private val dotPaint = HudType.paint(context, 600, 28f)
-    private val delayPaint = HudType.paint(context, 700, 19f)
+    private val arrivePaint = HudType.paint(context, 600, 11f, 0.1f)
+    private val timePaint = HudType.paint(context, 600, 26f, -0.005f)
+    private val ampmPaint = HudType.paint(context, 600, 13f)
+    private val mainPaint = HudType.paint(context, 600, 19f)
+    private val dotPaint = HudType.paint(context, 600, 19f)
+    private val delayPaint = HudType.paint(context, 700, 13f)
     private val pillFill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pillRing = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f }
     private val pillDot = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -152,27 +167,33 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     private var delayText = ""
 
     // layout in dp, from the glass's top-left
-    private var panelW = 804f
-    private var panelH = 96f
-    private var etaX = 30f
+    private var panelW = 560f
+    private var panelH = 64f
+    private var etaX = 20f
     private var etaW = 0f
     private var timeW = 0f
     private var ampmW = 0f
     private var sepX = 0f
-    private var sepMargin = 26f
+    private var sepMargin = 16f
     private var remainX = 0f
     private var durW = 0f
     private var dotW = 0f
     private var distW = 0f
     private var mainScale = 1f
+    private var showDist = true
+    private var showRemain = true
     private var pillW = 0f
     private var keysW = 0f
+    /** The glass width the content wants, from the last measure (dp). */
+    internal var contentWidthDp = 0f
+        private set
 
     init {
         setWillNotDraw(false)
         clipChildren = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         addView(muteKey); addView(overviewKey); addView(endKey)
+        applySizes()
         applyColors()
     }
 
@@ -195,6 +216,19 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         shell.invalidate()
         muteKey.applyScale(s); overviewKey.applyScale(s); endKey.applyScale(s)
         invalidate()
+        return true
+    }
+
+    /** Returns true if the tokens changed; the caller lays out again. */
+    internal fun applyMetrics(m: HudMetrics): Boolean {
+        if (metricsSet && m === metrics) return false
+        metricsSet = true
+        metrics = m
+        shell.shadowScale = m.shadowScale
+        shell.invalidate()
+        muteKey.applyMetrics(m); overviewKey.applyMetrics(m); endKey.applyMetrics(m)
+        applySizes()
+        requestLayout(); invalidate()
         return true
     }
 
@@ -289,55 +323,85 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         sepPaint.shader = null
     }
 
+    // the cluster summary keeps its own sizes; the head-unit bar follows the size class
+    private val legacyCompact get() = compact && metrics === HudMetrics.CLUSTER
+    private val timeSp get() = if (legacyCompact) 30f else metrics.etaSp
+    private val remainSp get() = if (legacyCompact) 22f else metrics.remainSp
+    private val delaySp get() = if (legacyCompact) 15f else metrics.delaySp
+    private val barH get() = if (!compact) metrics.barH else if (legacyCompact) COMPACT_H else max(36f, metrics.barH * 0.8f)
+    private val labelShown get() = !compact && metrics.etaLabelSp > 0f
+    private val stackedPill get() = !compact && metrics.barH >= 56f
+
     private fun applySizes() {
-        timePaint.textSize = if (compact) 30f else 50f
-        ampmPaint.textSize = if (compact) 15f else 22f
-        mainPaint.textSize = if (compact) 22f else 28f
+        val m = metrics
+        timePaint.textSize = timeSp
+        ampmPaint.textSize = if (legacyCompact) 15f else m.ampmSp
+        mainPaint.textSize = remainSp
         dotPaint.textSize = mainPaint.textSize
-        delayPaint.textSize = if (compact) 15f else 19f
+        delayPaint.textSize = delaySp
+        arrivePaint.textSize = max(1f, m.etaLabelSp)
+        val r = if (legacyCompact) COMPACT_R else if (compact) barH * 0.4f else m.barR
+        shell.radiusTop = r; shell.radiusBottom = r
         sepPaint.shader = null
     }
 
     // positions every part in dp; [width] is the glass width the parent gave, or 0 to size to the text
     private fun layoutContent(width: Float) {
-        panelH = if (compact) COMPACT_H else BAR_H
+        val m = metrics
+        panelH = barH
         timeW = timePaint.measureText(timeText)
-        ampmW = if (ampm.isEmpty()) 0f else ampmPaint.measureText(ampm) + 4f
-        etaW = if (compact) timeW + ampmW else max(arrivePaint.measureText(arriveLabel), timeW + ampmW)
-        mainPaint.textSize = if (compact) 22f else 28f
+        ampmW = if (ampm.isEmpty()) 0f else ampmPaint.measureText(ampm) + 0.15f * timeSp
+        etaW = if (labelShown) max(arrivePaint.measureText(arriveLabel), timeW + ampmW) else timeW + ampmW
+        mainPaint.textSize = remainSp
         dotPaint.textSize = mainPaint.textSize
         durW = mainPaint.measureText(durText)
         dotW = dotPaint.measureText(dotText) + 2f * 0.22f * mainPaint.textSize
         distW = mainPaint.measureText(distText)
         pillW = if (delayText.isEmpty()) 0f else pillWidth()
-        keysW = if (compact) 0f else muteKey.glassWidthPx / u + overviewKey.glassWidthPx / u + endKey.glassWidthPx / u + 2f * KEY_GAP
-        etaX = if (compact) 20f else 30f
-        sepMargin = if (compact) 14f else 26f
-        val padR = if (compact) 20f else 16f
-        val remainW = if (compact) durW + dotW + distW + (if (pillW > 0f) 12f + pillW else 0f) else max(durW + dotW + distW, pillW)
+        keysW = if (compact) 0f else muteKey.glassWidthPx / u + overviewKey.glassWidthPx / u + endKey.glassWidthPx / u + 2f * m.keyGap
+        etaX = if (legacyCompact) 20f else if (compact) m.cardPadX + 2f else m.cardPadX + 4f
+        sepMargin = if (legacyCompact) 14f else m.gap
+        val padR = if (legacyCompact) 20f else if (compact) etaX else (barH - m.keySize) / 2f
+        showDist = true
+        showRemain = true
+        mainScale = 1f
+        val spacer = if (compact) 0f else m.gap
+        fun need(): Float {
+            val rest = if (showRemain) sepMargin * 2f + SEP_W + remainWidth() * mainScale else 0f
+            return etaX + etaW + rest + spacer + keysW + padR
+        }
+        contentWidthDp = need()
         if (compact) {
-            panelW = etaX + etaW + sepMargin * 2f + SEP_W + remainW + padR
-            mainScale = 1f
+            panelW = contentWidthDp
         } else {
-            panelW = width
-            val fixed = etaX + etaW + SEP_W + remainW + MIN_SPACER + keysW + padR
-            var over = fixed + sepMargin * 2f - panelW
-            if (over > 0f) {
-                val cut = min(over / 2f, sepMargin - 12f)
-                sepMargin -= cut; over -= cut * 2f
+            panelW = if (width > 0f) width else contentWidthDp
+            // too narrow: the gaps tighten, the remaining line shrinks, then the distance and the time left go
+            if (need() > panelW) sepMargin -= min((need() - panelW) / 2f, sepMargin - 6f)
+            if (need() > panelW) {
+                val line = remainWidth()
+                mainScale = max(0.8f, 1f - (need() - panelW) / max(1f, line))
             }
-            mainScale = if (over > 0f) max(0.7f, 1f - over / max(1f, durW + dotW + distW)) else 1f
+            if (need() > panelW) { showDist = false; mainScale = 1f }
+            if (need() > panelW) showRemain = false
         }
         sepX = etaX + etaW + sepMargin
         remainX = sepX + SEP_W + sepMargin
     }
 
+    private fun remainWidth(): Float {
+        val line = durW + (if (showDist) dotW + distW else 0f)
+        return when {
+            pillW <= 0f -> line
+            stackedPill -> max(line, pillW)
+            else -> line + pillGap + pillW
+        }
+    }
+
+    private val pillGap get() = 0.6f * delaySp
+
     private fun pillWidth(): Float {
-        val dot = if (compact) 7f else 9f
-        val padL = if (compact) 7f else 9f
-        val padR = if (compact) 9f else 11f
-        val gap = if (compact) 6f else 7f
-        return padL + dot + gap + delayPaint.measureText(delayText) + padR
+        val d = delaySp
+        return d * 0.47f + d * 0.47f + d * 0.37f + delayPaint.measureText(delayText) + d * 0.58f
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -346,7 +410,7 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         val exact = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY
         val keySpec = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         muteKey.measure(keySpec, keySpec); overviewKey.measure(keySpec, keySpec); endKey.measure(keySpec, keySpec)
-        layoutContent(if (!compact && exact) (specW - padW) / u else BAR_W)
+        layoutContent(if (!compact && exact) (specW - padW) / u else 0f)
         setMeasuredDimension(
             if (!compact && exact) specW else ceil(panelW * u + padW).toInt(),
             ceil((panelH + shell.padT + shell.padB) * u).toInt()
@@ -355,16 +419,17 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         if (compact) return
+        val m = metrics
         val gx = shell.padL * u; val gy = shell.padT * u
-        var right = panelW - 16f
+        var right = panelW - (panelH - m.keySize) / 2f
         for (k in arrayOf(endKey, overviewKey, muteKey)) {
             val kw = k.glassWidthPx / u
             val left = right - kw
-            val top = (panelH - HudKeyView.KEY) / 2f
+            val top = (panelH - m.keySize) / 2f
             val vx = (gx + left * u - k.padLeftPx).toInt()
             val vy = (gy + top * u - k.padTopPx).toInt()
             k.layout(vx, vy, vx + k.measuredWidth, vy + k.measuredHeight)
-            right = left - KEY_GAP
+            right = left - m.keyGap
         }
     }
 
@@ -390,18 +455,20 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     private fun drawText(c: Canvas) {
         if (timeText.isEmpty()) return
         val h = panelH
-        if (compact) {
-            val lh = 30f * 0.95f
-            val base = HudType.baseline(timePaint, (h - lh) / 2f, lh)
-            drawClock(c, etaX, base)
+        val tsp = timeSp
+        if (!labelShown) {
+            val lh = tsp * 0.95f
+            drawClock(c, etaX, HudType.baseline(timePaint, (h - lh) / 2f, lh))
         } else {
-            val lblH = HudType.normal(15f)
-            val timeH = 50f * 0.95f
+            val lsp = metrics.etaLabelSp
+            val lblH = HudType.normal(lsp)
+            val timeH = tsp * 0.95f
             val top = (h - (lblH + 1f + timeH)) / 2f
             c.drawText(arriveLabel, etaX, HudType.baseline(arrivePaint, top, lblH), arrivePaint)
             drawClock(c, etaX, HudType.baseline(timePaint, top + lblH + 1f, timeH))
         }
-        val sepH = if (compact) 28f else 52f
+        if (!showRemain) return
+        val sepH = h * (if (legacyCompact) 0.56f else 0.5f)
         if (sepPaint.shader == null) {
             val t3 = theme.text3
             sepPaint.shader = LinearGradient(0f, (h - sepH) / 2f, 0f, (h + sepH) / 2f,
@@ -410,23 +477,29 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         c.drawRect(sepX, (h - sepH) / 2f, sepX + SEP_W, (h + sepH) / 2f, sepPaint)
 
         val mainH = mainPaint.textSize
-        val pillH = if (compact) 3f + 15f * 1.1f + 3f else 4f + 19f * 1.1f + 4f
-        val stacked = !compact && pillW > 0f
-        val mainTop = if (stacked) (h - (mainH + 7f + pillH)) / 2f else (h - mainH) / 2f
+        val pillH = pillHeight()
+        val stacked = stackedPill && pillW > 0f
+        val pillGapY = 0.28f * mainH
+        val mainTop = if (stacked) (h - (mainH + pillGapY + pillH)) / 2f else (h - mainH) / 2f
         val base = HudType.baseline(mainPaint, mainTop, mainH)
         c.save()
         if (mainScale < 1f) { c.translate(remainX, base); c.scale(mainScale, mainScale); c.translate(-remainX, -base) }
         var x = remainX
         c.drawText(durText, x, base, mainPaint); x += durW
-        c.drawText(dotText, x + 0.22f * mainPaint.textSize, base, dotPaint); x += dotW
-        c.drawText(distText, x, base, mainPaint); x += distW
+        if (showDist) {
+            c.drawText(dotText, x + 0.22f * mainPaint.textSize, base, dotPaint); x += dotW
+            c.drawText(distText, x, base, mainPaint)
+        }
         c.restore()
         if (pillW > 0f) {
-            val px = if (stacked) remainX else remainX + (durW + dotW + distW) * mainScale + 12f
-            val py = if (stacked) mainTop + mainH + 7f else (h - pillH) / 2f
+            val line = (durW + (if (showDist) dotW + distW else 0f)) * mainScale
+            val px = if (stacked) remainX else remainX + line + pillGap
+            val py = if (stacked) mainTop + mainH + pillGapY else (h - pillH) / 2f
             drawPill(c, px, py, pillH)
         }
     }
+
+    private fun pillHeight(): Float = delaySp * (1.1f + 0.4f)
 
     private fun drawClock(c: Canvas, x: Float, base: Float) {
         if (ampm.isEmpty()) { c.drawText(timeText, x, base, timePaint); return }
@@ -435,22 +508,23 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
             c.drawText(timeText, x + ampmW, base, timePaint)
         } else {
             c.drawText(timeText, x, base, timePaint)
-            c.drawText(ampm, x + timeW + 4f, base, ampmPaint)
+            c.drawText(ampm, x + timeW + 0.15f * timeSp, base, ampmPaint)
         }
     }
 
     private fun drawPill(c: Canvas, x: Float, y: Float, ph: Float) {
+        val d = delaySp
         pillRect.set(x, y, x + pillW, y + ph)
         c.drawRoundRect(pillRect, ph / 2f, ph / 2f, pillFill)
         pillRect.inset(0.5f, 0.5f)
         c.drawRoundRect(pillRect, ph / 2f, ph / 2f, pillRing)
-        val dot = if (compact) 7f else 9f
-        val dotX = x + (if (compact) 7f else 9f) + dot / 2f
+        val dot = d * 0.47f
+        val dotX = x + d * 0.47f + dot / 2f
         val cy = y + ph / 2f
-        c.drawCircle(dotX, cy, dot / 2f + (if (compact) 2.5f else 3f), pillDotRing)
+        c.drawCircle(dotX, cy, dot / 2f + d * 0.16f, pillDotRing)
         c.drawCircle(dotX, cy, dot / 2f, pillDot)
-        val tx = dotX + dot / 2f + (if (compact) 6f else 7f)
-        val lh = delayPaint.textSize * 1.1f
+        val tx = dotX + dot / 2f + d * 0.37f
+        val lh = d * 1.1f
         c.drawText(delayText, tx, HudType.baseline(delayPaint, cy - lh / 2f, lh), delayPaint)
     }
 
@@ -478,12 +552,8 @@ class TripBarView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     internal val padsWidthPx get() = (shell.padL + shell.padR) * u
 
     companion object {
-        const val BAR_W = 804f
-        const val BAR_H = 96f
         const val COMPACT_H = 50f
         private const val COMPACT_R = 22f
         private const val SEP_W = 1.5f
-        private const val KEY_GAP = 12f
-        private const val MIN_SPACER = 16f
     }
 }

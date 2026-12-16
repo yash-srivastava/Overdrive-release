@@ -8,7 +8,8 @@ import com.overdrive.app.logging.DaemonLogger;
 /**
  * Publishes the fast dynamic-driving inputs — speed, accelerator, brake and steering angle —
  * into the automation state at a FAST cadence so an "accelerator past X%" / "hard brake"
- * / "steering past Y°" automation fires promptly.
+ * / "steering past Y°" automation fires promptly. The same speed reading also feeds the hard
+ * braking / hard acceleration episodes ({@link HardMotionDetector}).
  *
  * <p><b>Why a dedicated fast poll.</b> These inputs piggy-backed on the telemetry
  * snapshot ({@link BydEvent#bydEvent}), which is built sub-second WHILE DRIVING but only
@@ -30,6 +31,9 @@ public final class DynamicsEvent {
             DynamicsEvent::referenced,
             DynamicsEvent::poll);
 
+    // Hard braking / acceleration episodes from the speed. The poll's own worker thread only.
+    private static final HardMotionDetector hardMotion = new HardMotionDetector();
+
     private DynamicsEvent() {}
 
     private static boolean referenced() {
@@ -37,7 +41,13 @@ public final class DynamicsEvent {
                 || Automations.isEventReferenced(BydEvent.SPEED_MPH)
                 || Automations.isEventReferenced(BydEvent.ACCELERATOR)
                 || Automations.isEventReferenced(BydEvent.BRAKE)
-                || Automations.isEventReferenced(BydEvent.STEERING_ANGLE);
+                || Automations.isEventReferenced(BydEvent.STEERING_ANGLE)
+                || hardMotionReferenced();
+    }
+
+    private static boolean hardMotionReferenced() {
+        return Automations.isEventReferenced(BydEvent.HARD_BRAKE)
+                || Automations.isEventReferenced(BydEvent.HARD_ACCEL);
     }
 
     public static void refresh() {
@@ -66,6 +76,8 @@ public final class DynamicsEvent {
             if (b != BydVehicleData.UNAVAILABLE) Automations.update(BydEvent.BRAKE, b);
             int s = collector.readSteeringNow();
             if (s != BydVehicleData.UNAVAILABLE) Automations.update(BydEvent.STEERING_ANGLE, s);
+            // No episode to show: hard braking and acceleration read their resting 0.
+            BydEvent.publishHardMotion(null, System.nanoTime() / 1_000_000L);
         } catch (Throwable t) {
             logger.warn("Failed to seed dynamics for the editor: " + t.getMessage());
         }
@@ -88,6 +100,9 @@ public final class DynamicsEvent {
         if (Automations.isEventReferenced(BydEvent.STEERING_ANGLE)) {
             int s = collector.readSteeringNow();
             if (s != BydVehicleData.UNAVAILABLE) Automations.update(BydEvent.STEERING_ANGLE, s);
+        }
+        if (hardMotionReferenced()) {
+            BydEvent.pollHardMotion(hardMotion, System.nanoTime() / 1_000_000L);
         }
     }
 }

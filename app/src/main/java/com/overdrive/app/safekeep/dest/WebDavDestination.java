@@ -117,6 +117,11 @@ final class WebDavDestination implements Destination {
     }
 
     @Override
+    public boolean wholeFileUpload(UploadJob job) {
+        return !caps().resumable || "single".equals(job.state.optString("mode"));
+    }
+
+    @Override
     public long confirmed(UploadJob job) throws DestError {
         // The final MOVE was sent but its answer was lost: a complete target means done.
         boolean committing = job.state.optBoolean("committing", false);

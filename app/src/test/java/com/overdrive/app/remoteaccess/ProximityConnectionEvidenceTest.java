@@ -193,4 +193,153 @@ public class ProximityConnectionEvidenceTest {
         assertTrue(confirmed.lockCandidate);
         assertEquals(12_000, confirmed.disconnectedForMs);
     }
+
+    private static ProximityEvaluator strictEvaluator(long dwell, long filterWindow) {
+        return new ProximityEvaluator(new ProximityEvaluator.Config(-20, -35,
+                filterWindow, dwell, 5_000, 2_000, 1_000,
+                ProximityEvaluator.UnlockTrigger.AWAY_TO_NEAR), true);
+    }
+
+    private static void establishNear(ProximityEvaluator evaluator) throws Exception {
+        read(evaluator, 0, -15, true);
+        assertEquals(NEAR, read(evaluator, 1_000, -15, true).state);
+    }
+
+    @Test public void strictDepartureRejectsDropFromStrongSignalOrOnlyOneWeakRead() throws Exception {
+        for (boolean oneWeakRead : new boolean[]{false, true}) {
+            ProximityEvaluator evaluator = strictEvaluator(2_000, 1);
+            establishNear(evaluator);
+            if (oneWeakRead) read(evaluator, 2_000, -36, true);
+            for (long at = 3_000; at <= 35_000; at += 2_000) {
+                ProximityEvaluator.Snapshot absent = read(evaluator, at, null, false);
+                assertEquals(UNKNOWN, absent.state);
+                assertEquals(NONE, absent.event);
+                assertFalse(absent.lockCandidate);
+                assertFalse(absent.armed);
+            }
+        }
+    }
+
+    @Test public void strictDepartureCountsBothPhasesAndKeepsTheNativeAbsenceFloor() throws Exception {
+        for (long dwell : new long[]{2_000, 30_000}) {
+            ProximityEvaluator evaluator = strictEvaluator(dwell, 1);
+            establishNear(evaluator);
+            read(evaluator, 2_000, -36, true);
+            read(evaluator, 3_000, -36, true);
+            long firstDisconnected = dwell == 2_000 ? 4_000 : 16_000;
+            for (long at = 4_000; at < firstDisconnected; at += 1_000)
+                assertFalse(read(evaluator, at, -36, true).lockCandidate);
+            long confirmation = Math.max(2_000 + dwell, firstDisconnected + 2_000);
+            for (long at = firstDisconnected; at < confirmation; at += 1_000)
+                assertFalse(read(evaluator, at, null, false).lockCandidate);
+            ProximityEvaluator.Snapshot departed = read(evaluator, confirmation, null, false);
+            assertEquals(AWAY, departed.state);
+            assertEquals(DEPARTURE, departed.event);
+            assertTrue(departed.lockCandidate);
+            assertEquals(confirmation - firstDisconnected, departed.disconnectedForMs);
+            assertNull(departed.rawRssi);
+        }
+    }
+
+    @Test public void thirtySecondWalkAwayWithSixSecondFilterCanFinishWhileDisconnected() throws Exception {
+        ProximityEvaluator evaluator = strictEvaluator(30_000, 6_000);
+        establishNear(evaluator);
+        // Representative exit with 13 seconds of weak signal followed by 18 seconds disconnected.
+        for (long at = 2_000; at <= 18_000; at += 2_000)
+            assertFalse(read(evaluator, at, -36, true).lockCandidate);
+        // The first weak reading whose median is also Away occurs at 6 s.
+        long firstDisconnect = 19_000;
+        for (long at = firstDisconnect; at < 37_000; at += 3_000)
+            assertFalse(read(evaluator, at, null, false).lockCandidate);
+        ProximityEvaluator.Snapshot confirmed = read(evaluator, 37_000, null, false);
+        assertEquals(DEPARTURE, confirmed.event);
+        assertEquals(18_000, confirmed.disconnectedForMs);
+        assertTrue(confirmed.lockCandidate);
+    }
+
+    @Test public void strictDepartureRequiresConsecutiveRawAndFilteredAwayReadings() throws Exception {
+        ProximityEvaluator evaluator = strictEvaluator(2_000, 6_000);
+        establishNear(evaluator);
+        read(evaluator, 2_000, -15, true);
+        read(evaluator, 3_000, -36, true);
+        read(evaluator, 4_000, -36, true);
+        assertEquals("disconnected_without_recent_away_signal",
+                read(evaluator, 5_000, null, false).reason);
+
+        evaluator = strictEvaluator(30_000, 6_000);
+        establishNear(evaluator);
+        for (long at = 2_000; at <= 6_000; at += 1_000)
+            read(evaluator, at, -36, true);
+        ProximityEvaluator.Snapshot recovered = read(evaluator, 7_000, -30, true);
+        assertEquals(-36.0, recovered.departureMedianRssi, 0.1);
+        read(evaluator, 8_000, -36, true);
+        assertEquals("disconnected_without_recent_away_signal",
+                read(evaluator, 9_000, null, false).reason);
+    }
+
+    @Test public void strictDepartureDiscardsInterruptedEvidenceUntilAFreshNearVisit() throws Exception {
+        for (String interruption : new String[]{"power", "unknown", "gap", "mode", "reconnect"}) {
+            ProximityEvaluator evaluator = strictEvaluator(30_000, 1);
+            establishNear(evaluator);
+            for (long at = 2_000; at < 16_000; at += 1_000)
+                read(evaluator, at, -36, true);
+            for (long at = 16_000; at <= 30_000; at += 2_000)
+                assertEquals(NONE, read(evaluator, at, null, false).event);
+
+            long interruptedAt = "gap".equals(interruption) ? 35_001 : 31_000;
+            boolean reconnect = "reconnect".equals(interruption);
+            JSONObject packet = BluetoothConnectionEvidenceTest.packet(
+                    reconnect ? "connected" : "disconnected", interruptedAt);
+            if ("mode".equals(interruption)) packet.put("connectionModeGeneration", NEXT_MODE);
+            BluetoothConnectionEvidence nativeProof = "unknown".equals(interruption)
+                    ? null : BluetoothConnectionEvidence.parse(packet);
+            ProximityEvaluator.Snapshot interrupted = evaluator.observe(PHONE,
+                    reconnect ? -36 : null, interruptedAt, reconnect,
+                    !"power".equals(interruption), nativeProof);
+            assertFalse(interruption, interrupted.lockCandidate);
+            for (long at = interruptedAt + 1_000; at <= interruptedAt + 35_000; at += 2_000) {
+                packet.put("connectionReadKnown", true).put("connectionState", "disconnected")
+                        .put("connectionObservedAtElapsedMs", at);
+                ProximityEvaluator.Snapshot absent = evaluator.observe(PHONE, null, at, false, true,
+                        BluetoothConnectionEvidence.parse(packet));
+                assertEquals(interruption, NONE, absent.event);
+                assertFalse(interruption, absent.lockCandidate);
+            }
+        }
+    }
+
+    @Test public void strictDepartureKeepsExistingRssiEpisodeAcrossConfirmedDisconnect() throws Exception {
+        ProximityEvaluator evaluator = strictEvaluator(2_000, 1);
+        establishNear(evaluator);
+        read(evaluator, 2_000, -36, true);
+        read(evaluator, 3_000, -36, true);
+        ProximityEvaluator.Snapshot rssiDeparture = read(evaluator, 4_000, -36, true);
+        assertEquals(DEPARTURE, rssiDeparture.event);
+        assertTrue(rssiDeparture.lockCandidate);
+        assertFalse(read(evaluator, 5_000, null, false).lockCandidate);
+        ProximityEvaluator.Snapshot continued = read(evaluator, 7_000, null, false);
+        assertEquals(rssiDeparture.episodeId, continued.episodeId);
+        assertEquals(NONE, continued.event);
+        assertTrue(continued.lockCandidate);
+    }
+
+    @Test public void strictDepartureIgnoresDuplicateConnectedAndDisconnectedProof() throws Exception {
+        ProximityEvaluator evaluator = strictEvaluator(2_000, 1);
+        establishNear(evaluator);
+        read(evaluator, 2_000, -36, true);
+        evaluator.observe(PHONE, -36, 3_000, true, true, proof(true, 2_000));
+        assertEquals("disconnected_without_recent_away_signal",
+                read(evaluator, 4_000, null, false).reason);
+
+        evaluator = strictEvaluator(2_000, 1);
+        establishNear(evaluator);
+        read(evaluator, 2_000, -36, true);
+        read(evaluator, 3_000, -36, true);
+        read(evaluator, 4_000, null, false);
+        ProximityEvaluator.Snapshot duplicate = evaluator.observe(PHONE, null, 6_000,
+                false, true, proof(false, 4_000));
+        assertEquals(1, duplicate.disconnectionSampleCount);
+        assertFalse(duplicate.lockCandidate);
+        assertEquals(DEPARTURE, read(evaluator, 7_000, null, false).event);
+    }
 }

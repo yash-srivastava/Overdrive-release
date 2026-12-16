@@ -36,6 +36,11 @@ public final class OnboardingConfigPolicy {
         return Step.DONE;
     }
 
+    /** A basics replay of a finished guide runs the dashboard tour, not only the closing card. */
+    public static Step replayStep(Step next, boolean replay) {
+        return replay && next == Step.DONE ? Step.DASHBOARD : next;
+    }
+
     public static boolean hasConfiguredVehicle(String modelId, String modelSource) {
         return VehicleModelSelection.isResolvedSelection(modelId, modelSource);
     }

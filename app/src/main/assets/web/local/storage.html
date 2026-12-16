@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <!--
       Storage: every storage option on one page (moved here from the Surveillance,
       Recording and Trips pages). Location + limit picks are staged and committed
@@ -19,7 +19,7 @@
       and Recover save immediately, as they did on their source pages.
     -->
     <link rel="stylesheet" href="../shared/styles.css?v=39">
-    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
         /* Storage page layer (tokens only; Chrome 58 safe). */
 
@@ -138,7 +138,7 @@
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                            <span data-i18n="surveillance.storage_title">Surveillance Storage</span>
+                            <span data-i18n="surveillance.storage_title">Sentry Storage</span>
                             <span class="unsaved-indicator" id="storageUnsaved" data-i18n="surveillance.unsaved">● unsaved</span>
                         </div>
                     </div>
@@ -146,7 +146,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="trip.settings.storage_location">Storage Location</div>
-                                <div class="setting-desc" data-i18n="surveillance.storage_location_desc">Choose where to save surveillance events</div>
+                                <div class="setting-desc" data-i18n="surveillance.storage_location_desc">Choose where to save Sentry events</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survStorageTypeBtns">
@@ -331,10 +331,10 @@
                                 <div class="setting-desc" data-i18n="storage.sd_format_mmc_only">Only built-in MMC SD slots with a verifiable SD CID are supported. USB-bridged slots, USB sticks, and external readers cannot be formatted.</div>
                             </div>
                         </div>
-                        <div class="info-box-warning" role="alert" data-i18n="storage.sd_format_warning">Formatting permanently erases the SD card. Back up your files, move all Overdrive storage off SD, and stop BYD CDR/dashcam recording first. Formatting a busy card can terminate the recorder.</div>
+                        <div class="info-box-warning" role="alert" data-i18n="storage.sd_format_warning">Formatting permanently erases the SD card. Back up your files, move all Overdrive storage off SD, and stop BYD dashcam recording first. Formatting a busy card can terminate the recorder.</div>
                         <label class="setting-desc" for="sdFormatStopDvr" style="display:flex;align-items:center;margin-top:12px;">
                             <input type="checkbox" id="sdFormatStopDvr" style="margin: 0 8px;" />
-                            <span data-i18n="storage.sd_format_stop_dvr">Temporarily disable factory DVR during format (restore afterwards)</span>
+                            <span data-i18n="storage.sd_format_stop_dvr">Temporarily stop the BYD dashcam for formatting (re-enable afterwards)</span>
                         </label>
                         <button class="btn btn-danger" id="sdFormatButton" style="width:100%;margin-top:12px;" onclick="StoragePage.formatSdCard()" data-i18n="storage.sd_format_button" disabled>Format SD card</button>
                         <div class="setting-desc" id="sdFormatEligibility" role="status" aria-live="polite"></div>
@@ -469,13 +469,13 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
-    <script src="../shared/storage.js?v=12"></script>
+    <script src="../shared/storage.js?v=13"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

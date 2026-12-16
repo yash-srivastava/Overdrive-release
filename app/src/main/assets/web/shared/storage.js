@@ -1420,6 +1420,8 @@ BYD.storagePage = {
 
     /** Daemon messages are diagnostic; display a translated reason, not English raw text. */
     _sdFormatReason(data) {
+        // A cancelled or unavailable Face ID / fingerprint check: auth.js already localized it.
+        if (data && /^step_up_/.test(data.code) && data.error) return data.error;
         const code = data && data.reasonCode ? data.reasonCode : 'generic';
         return this._tr('storage.sd_format_reason_' + code, null,
             this._tr('storage.sd_format_failed'));

@@ -417,6 +417,7 @@
     "map_cluster_bars_active": "Attivo · OverDrive usa l'intero quadro strumenti",
     "map_cluster_bars_error": "Errore · impossibile configurare il quadro strumenti completo. Riprova.",
     "map_cluster_bars_not_installed": "Non ancora configurato",
+    "map_cluster_bars_foreign": "È selezionato il layout del quadro strumenti di un’altra app · disattiva e riattiva Quadro strumenti completo per usare quello di OverDrive",
     "map_cluster_bars_working": "Configurazione del quadro strumenti…",
     "map_cluster_bars_off": "Disattivato · le barre superiore e inferiore BYD restano",
     "map_cluster_bars_restored": "Quadro strumenti BYD ripristinato · riavvia il quadro strumenti per terminare",
@@ -690,7 +691,9 @@
       "storage_write_error": "Errore scheda SD / unità USB",
       "surveillance_recording_finalized": "Registrazione pronta",
       "vehicle_security_login_success": "Nuovo accesso",
-      "vehicle_security_login_failed": "Accesso non riuscito"
+      "vehicle_security_login_failed": "Accesso non riuscito",
+      "driving_alerts": "Avviso di guida",
+      "driving_alerts_critical": "Avviso di guida (urgente)"
     },
     "category_notes": {
       "surveillance_motion": "Categoria legacy a flusso singolo, mantenuta per retrocompatibilità. Preferisci i tre livelli Avviso / Allarme / Critico qui sotto.",
@@ -717,7 +720,9 @@
       "network_hotspot_limit": "Scatta quando l'hotspot supera il limite totale di dati configurato; l'hotspot viene spento nello stesso momento. Aumenta o azzera il limite per riutilizzarlo.",
       "storage_write_error": "La scheda SD o l'unità USB continua a rifiutare il salvataggio dei file (guasta o corrotta). Registrazioni, clip sentry e viaggi destinati a essa vengono salvati nella memoria interna finché non torna a funzionare. Al massimo una volta all'ora.",
       "vehicle_security_login_success": "Mostra il browser e l'indirizzo da cui proviene.",
-      "vehicle_security_login_failed": "L'indirizzo può essere falsificato tramite alcuni tunnel, quindi viene mostrato anche l'indirizzo di connessione."
+      "vehicle_security_login_failed": "L'indirizzo può essere falsificato tramite alcuni tunnel, quindi viene mostrato anche l'indirizzo di connessione.",
+      "driving_alerts": "Inviato da una funzione che controlla come viene guidata l'auto, come l'eccesso di velocità o le frenate brusche. Segue le tue ore di silenzio.",
+      "driving_alerts_critical": "Gli avvisi di guida urgenti, come l'abitacolo troppo caldo o lo spegnimento dell'auto. Consegnati anche durante le ore di silenzio."
     },
     "category_descriptions": {
       "surveillance_motion": "Scatta quando il motore di sorveglianza rileva movimento vicino all'auto parcheggiata. La gravità aumenta con l'affidabilità del rilevamento.",
@@ -740,7 +745,8 @@
       "parking": "Parcheggio",
       "network": "Rete",
       "storage": "Archiviazione",
-      "other": "Altro"
+      "other": "Altro",
+      "driving": "Guida"
     },
     "severity_names": {
       "info": "info",
@@ -1897,7 +1903,13 @@
     "codec_capability_unknown": "supporto sconosciuto",
     "fps_clamp_note": "~{actual} fps (richiesti {requested})",
     "unit_fps": "{n} fps",
-    "layout_dashcam_hint": "Per un'opzione più leggera, registra la griglia 2x2 con la dashcam di OverDrive attiva. La riproduzione mostra la stessa vista dashcam e l'auto usa molta meno CPU e non perde fotogrammi."
+    "layout_dashcam_hint": "Per un'opzione più leggera, registra la griglia 2x2 con la dashcam di OverDrive attiva. La riproduzione mostra la stessa vista dashcam e l'auto usa molta meno CPU e non perde fotogrammi.",
+    "driving_resolution": "Risoluzione in guida",
+    "driving_resolution_native": "Nativa",
+    "recording_engine": "Motore di registrazione",
+    "recording_engine_desc": "Ciò che crea la registrazione mentre l'auto è accesa. Con l'auto spenta, Sentinella registra sempre sulla GPU. L'applicazione di una modifica riavvia il servizio telecamere: circa un minuto senza registrazione.",
+    "recording_engine_in_use": "In uso ora: {engine}",
+    "recording_engine_restarting": "riavvio del servizio telecamere in corso (circa un minuto)"
   },
   "events": {
     "select_date": "Seleziona data",
@@ -2526,6 +2538,26 @@
     "di5_parked_keepalive_saved_on": "Keep-alive da parcheggiata DI5 abilitato (si applica al prossimo ciclo da parcheggiata)",
     "di5_parked_keepalive_saved_off": "Keep-alive da parcheggiata DI5 disabilitato",
     "di5_parked_keepalive_save_failed": "Impossibile salvare il keep-alive da parcheggiata DI5",
+    "byd100f_parked_sentry": "Sperimentale: sorveglianza da parcheggiata su BYD100F",
+    "byd100f_parked_sentry_desc": "Disattivata per impostazione predefinita. Permette alla sorveglianza di usare le telecamere mentre l'auto è parcheggiata, ma solo nei primi ~4 minuti dopo lo spegnimento: dopo, l'auto spegne le telecamere, quindi la sorveglianza smette di registrare finché non riaccendi l'auto. Attenzione: sulle unità BYD100F lo stream delle telecamere di OverDrive da parcheggiata può bloccare le telecamere dell'auto (360 e retromarcia) fino al riavvio dell'unità. Vale dal prossimo spegnimento dell'auto.",
+    "byd100f_parked_sentry_off_note": "Su questa unità (DiLink 100, BYD100F) la sorveglianza non usa le telecamere da parcheggiata: uno stream delle telecamere da parcheggiata può bloccare le telecamere dell'auto fino a un riavvio. La registrazione durante la guida non cambia. Vedi \"Sperimentale: sorveglianza da parcheggiata su BYD100F\" più sotto.",
+    "byd100f_parked_sentry_confirm_title": "Usare le telecamere da parcheggiata?",
+    "byd100f_parked_sentry_confirm_body": "Sperimentale. Sulle unità BYD100F uno stream delle telecamere da parcheggiata può bloccare le telecamere dell'auto (360 e retromarcia) fino al riavvio dell'unità. Alcuni proprietari l'hanno visto dopo una sola notte. Attivala solo se accetti questo rischio.",
+    "byd100f_parked_sentry_confirm_ok": "Attiva comunque",
+    "byd100f_parked_sentry_confirm_unavailable": "Conferma non disponibile — la sorveglianza da parcheggiata non è stata attivata",
+    "byd100f_parked_sentry_saved_on": "Sorveglianza da parcheggiata attivata (vale dal prossimo spegnimento)",
+    "byd100f_parked_sentry_saved_off": "Sorveglianza da parcheggiata disattivata (vale dal prossimo spegnimento)",
+    "byd100f_parked_sentry_save_failed": "Impossibile salvare l'impostazione della sorveglianza da parcheggiata",
+    "byd100f_parked_no_limit": "Test: nessun limite di 4 minuti da parcheggiata (BYD100F)",
+    "byd100f_parked_no_limit_desc": "Solo per test, disattivato per impostazione predefinita. Tiene aperta la telecamera da parcheggiata oltre i primi 4 minuti dallo spegnimento dell'auto, per verificare se l'auto spegne ancora le telecamere dopo circa 5-6 minuti. Sentry chiude comunque la telecamera appena l'auto inizia a spegnere le telecamere. Attenzione: togliere il limite può bloccare le telecamere dell'auto (360 e retromarcia) fino al riavvio dell'unità principale.",
+    "byd100f_parked_no_limit_confirm_title": "Togliere il limite di 4 minuti?",
+    "byd100f_parked_no_limit_confirm_body": "Solo per test. Togliere il limite può bloccare le telecamere dell'auto (360 e retromarcia) fino al riavvio dell'unità principale. Attivalo solo se stai facendo un test e accetti questo rischio.",
+    "byd100f_parked_no_limit_confirm_ok": "Togli il limite",
+    "byd100f_parked_no_limit_confirm_unavailable": "Conferma non disponibile — il limite di 4 minuti non è stato tolto",
+    "byd100f_parked_no_limit_saved_on": "Test: limite di 4 minuti da parcheggiata tolto",
+    "byd100f_parked_no_limit_saved_off": "Test: limite di 4 minuti da parcheggiata ripristinato",
+    "byd100f_parked_no_limit_save_failed": "Impossibile salvare l'impostazione di test del limite di 4 minuti",
+    "state_byd100f_parked_unavailable": "Non disponibile da parcheggiata (BYD100F)",
     "assist_off_section": "DiLink 5 (Sealion 7): disattiva le funzioni di assistenza alla guida a ogni accensione",
     "assist_off_cpd": "Rilevamento presenza bambini disattivato a ogni accensione",
     "assist_off_cpd_desc": "Per auto senza interruttore CPD della telecamera dell'abitacolo, come il modello Sealion 7: l'impostazione CPD di DiPilot viene scritta su off non appena il servizio di assistenza dell'auto è pronto dopo ogni accensione, poi riletta per conferma. Applicata solo ad auto ferma.",
@@ -2630,7 +2662,11 @@
     "di5_qnx_keepalive_desc": "Quando l'auto è spenta, chiede ogni 30 secondi al sistema QNX dell'unità principale di mantenere attiva la rete del veicolo (la stessa richiesta usata dal firmware durante gli aggiornamenti via etere). Non servono cloud né Internet. Consuma più batteria da 12 V: si ferma dopo il limite di tempo indicato sotto, o quando la lettura dei 12 V scende sotto 12 V.",
     "di5_qnx_keepalive_minutes": "Mantieni attivo al massimo per (minuti)",
     "di5_qnx_keepalive_saved": "Keep-alive QNX di DI5 salvato (si applica al prossimo ciclo da parcheggiata)",
-    "di5_qnx_keepalive_save_failed": "Impossibile salvare il keep-alive QNX di DI5"
+    "di5_qnx_keepalive_save_failed": "Impossibile salvare il keep-alive QNX di DI5",
+    "assist_off_while_driving": "Applica anche durante la guida",
+    "assist_off_while_driving_desc": "Disattiva le funzioni selezionate sopra non appena l'auto è pronta dopo ogni accensione, anche se sei già partito, così non devi farlo nelle impostazioni dell'auto mentre guidi. Se disattivato, un'accensione in cui l'auto si muove prima di essere pronta viene saltata.",
+    "assist_off_while_driving_confirm_title": "Applicare il profilo di disattivazione assistenze durante la guida?",
+    "assist_off_while_driving_confirm_body": "Le funzioni selezionate vengono disattivate non appena il servizio assistenze dell'auto è pronto, anche se sei già partito, invece di saltare quell'accensione. Questo modifica le impostazioni di assistenza alla guida mentre l'auto è in movimento, come consentono le impostazioni dell'auto stessa."
   },
   "mqtt": {
     "tab_connections": "Connessioni",
@@ -3441,7 +3477,14 @@
     "interior_grey": "Grigio",
     "interior_tan": "Cuoio",
     "interior_blue_grey": "Grigio-blu",
-    "interior_beige": "Beige"
+    "interior_beige": "Beige",
+    "level_max": "Max",
+    "seat_memory_recall_failed": "Impossibile richiamare la posizione sedile {pos}",
+    "seat_memory_save_failed": "Impossibile salvare la posizione del sedile nello slot {pos}",
+    "seat_memory_held_moving": "Non inviato: il sedile è ancora in movimento",
+    "seat_memory_held_just_sent": "Non inviato: un richiamo del sedile è partito un momento fa",
+    "seat_memory_held_unreadable": "Non inviato: il sedile potrebbe essere ancora in movimento dopo l'ultimo richiamo. Riprova a breve",
+    "seat_memory_held_busy": "Non inviato: un'altra richiesta di memoria sedile è ancora in corso"
   },
   "roi": {
     "zones_not_loaded": "Impossibile leggere le zone salvate — ricarica la pagina prima di modificarle.",
@@ -3568,7 +3611,8 @@
     "zoom_out": "Riduci",
     "gps_cached": "{ago} (in cache)",
     "gps_stale": "{ago} (obsoleto)",
-    "no_gps": "Nessun GPS"
+    "no_gps": "Nessun GPS",
+    "osm_contributors": "Collaboratori di OpenStreetMap"
   },
   "pip": {
     "select_camera": "Seleziona telecamera",
@@ -3987,6 +4031,7 @@
     "wifi_toggle_failed": "Impossibile commutare il Wi-Fi.",
     "wifi_note_title": "Wi-Fi e servizi connessi BYD",
     "wifi_cloud_note": "Connettersi al Wi-Fi può disattivare il collegamento SIM dell'auto verso BYD, quindi i comandi remoti dell'app BYD potrebbero smettere di funzionare finché il Wi-Fi non viene disattivato.",
+    "wifi_keepalive_held": "Il Wi-Fi resta spento durante la sosta. Puoi cambiarlo in Daemon → Wi-Fi.",
     "door_front_left": "Portiera anteriore sinistra",
     "door_front_right": "Portiera anteriore destra",
     "door_rear_left": "Portiera posteriore sinistra",
@@ -4751,7 +4796,11 @@
     "patience_normal": "Normale",
     "patience_relaxed": "Rilassata",
     "patience_hint": "Quanto deve durare una pausa per concludere la tua richiesta. Scegli Rilassata se OverDrive risponde prima che tu abbia finito.",
-    "enroll_voice_rematch": "addestra di nuovo per aggiungere il riconoscimento vocale"
+    "enroll_voice_rematch": "addestra di nuovo per aggiungere il riconoscimento vocale",
+    "state_push_to_talk_wake_off": "Solo push-to-talk (parola di attivazione disattivata)",
+    "state_push_to_talk_plain": "Solo push-to-talk",
+    "wake_word_title": "Ascolta la parola di attivazione",
+    "wake_word_desc": "Attiva l'assistente quando dici “OverDrive”. Disattiva per avviarlo solo con un pulsante associato, come il pulsante vocale sul volante; i microfoni dell'abitacolo restano attivi solo mentre parli."
   },
   "trip_briefing": {
     "tab": "Briefing di viaggio",
@@ -4917,6 +4966,7 @@
     "confirm_powerOn": "Accendere l'auto?",
     "confirm_run": "Eseguire questa azione?",
     "confirm_config": "Salvare questa modifica?",
+    "confirm_backup": "Esportare un backup?",
     "confirm_settings": "Modificare le impostazioni della protezione?",
     "confirm_screenControl": "Controllare lo schermo dell'auto?",
     "confirm_keyInject": "Inviare un tasto allo schermo dell'auto?",
@@ -6546,7 +6596,9 @@
     "err_link_expired": "Questo accesso è scaduto. Ricomincia.",
     "err_code_required": "Incolla prima il codice da Dropbox.",
     "kit_saved": "Salvato in {path}",
-    "kit_save_failed": "Impossibile salvare il file"
+    "kit_save_failed": "Impossibile salvare il file",
+    "speed_mbps": "{n} Mbps",
+    "speed_kbps": "{n} kbps"
   },
   "remote_access": {
     "page_title": "Prossimità",
@@ -7223,6 +7275,8 @@
     "actions_locked_warning": "Il blocco e lo sblocco automatici non sono disponibili su quest'auto (DiLink 100, BYD100F). Non esiste un modo affidabile per bloccarla e armare automaticamente l'allarme, quindi queste impostazioni sono disattivate e non possono essere modificate. Il rilevamento del telefono e della chiave funziona ancora, ma le automazioni di presenza Prossimità non vengono eseguite e non viene inviato alcun comando al veicolo.",
     "keyfob_d50f_experiment": "Sperimentale: rilevamento della chiave su questa unità principale (D50F)",
     "keyfob_d50f_experiment_desc": "Prova il percorso del rilevamento della chiave di DiLink 100 su questa unità principale D50F così puoi testarlo e inviarci un log della fotocamera. Attivalo e salva, poi attiva il Rilevamento chiave qui sopra. Solo rilevamento per il blocco: in questo esperimento una chiave assente non blocca mai l'auto, anche con il blocco tramite chiave attivo (che esegue la ricerca della chiave solo per il log). Lo sblocco automatico segue la tua impostazione di sblocco; tieni attiva l'anteprima del monitor per il primo test.",
+    "keyfob_d50f_lock": "Sperimentale: blocca l'auto quando la chiave si allontana (D50F)",
+    "keyfob_d50f_lock_desc": "Permette a una chiave assente confermata di bloccare questa auto D50F, superando la regola di solo rilevamento qui sopra. Servono Rilevamento della chiave, Usa l'allontanamento della chiave per il blocco e Blocco automatico. Restano attivi Anteprima monitoraggio e i controlli di accensione, porte e chiave all'interno. Provalo prima con Anteprima monitoraggio attiva.",
     "keyfob_lock_priority_window": "Finestra di blocco di {n}s. I risultati sconosciuti della chiave bloccano il blocco.",
     "phone_disconnection_progress_one": "{s}s · 1 controllo nativo",
     "phone_disconnection_progress": "{s}s · {n} controlli nativi",
@@ -8486,7 +8540,16 @@
     "aiNotConfigured": "Configura prima l'assistente IA: aggiungi la tua chiave IA nelle impostazioni dell'assistente.",
     "aiBusy": "L'IA sta già progettando una dashboard. Riprova tra un momento.",
     "aiInvalid": "L'IA non è riuscita a produrre una dashboard valida. Prova a descriverla in modo diverso.",
-    "aiProvider": "Il tuo provider IA non ha risposto: {error}"
+    "aiProvider": "Il tuo provider IA non ha risposto: {error}",
+    "designExtras": "Extra di design",
+    "designExtrasHint": "La barra di stato, le letture laterali e la grafica della mappa incluse nel design iniziale.",
+    "speedBackupNote": "Nessuno strumento di velocità: l'auto mostra la tua velocità in una piccola lettura propria.",
+    "emptyPanel": "Ancora niente nel pannello. Scegli + Aggiungi per inserire uno strumento.",
+    "noRatings": "Ancora nessuna valutazione",
+    "ratingAria": "Valutato {avg} su 5 da {count} persone",
+    "startWith": "Inizia con",
+    "startDesign": "Gli strumenti del design",
+    "startEmpty": "Un pannello vuoto"
   },
   "service_mode": {
     "page_title": "Modalità servizio",
@@ -8570,5 +8633,10 @@
     "revoke_failed": "Impossibile revocare il token.",
     "create_failed": "Impossibile creare il token.",
     "copied": "Copiato"
+  },
+  "ui_mode": {
+    "new_interface": "Nuova interfaccia (sperimentale)",
+    "back_to_classic": "Torna alla classica",
+    "show_advanced": "Mostra opzioni avanzate"
   }
 }

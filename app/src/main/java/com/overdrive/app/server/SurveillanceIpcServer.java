@@ -469,6 +469,7 @@ public class SurveillanceIpcServer implements Runnable {
                         String signedCommand = request.optString("command", "");
                         if (!"DILINK5_TELEMETRY".equals(signedCommand)
                                 && !"DILINK5_VEHICLE_EVENT".equals(signedCommand)
+                                && !"DILINK5_DYNAMICS".equals(signedCommand)
                                 && !"DILINK5_HELLO".equals(signedCommand)) {
                             throw new SecurityException("signed command is not a vehicle ingress");
                         }
@@ -600,6 +601,27 @@ public class SurveillanceIpcServer implements Runnable {
         }
     }
     
+    /** The longest argument list and argument a feature's Telegram command is given. */
+    private static final int FEATURE_COMMAND_MAX_ARGS = 16;
+    private static final int FEATURE_COMMAND_MAX_ARG = 128;
+
+    /** {@code FEATURE_COMMAND}: {"name":"lights","args":["/lights","on"]} to {"handled":bool,"text":reply}. */
+    private static void handleFeatureCommand(JSONObject request, JSONObject response) throws Exception {
+        String name = request.optString("name", "");
+        org.json.JSONArray raw = request.optJSONArray("args");
+        int n = raw == null ? 0 : Math.min(raw.length(), FEATURE_COMMAND_MAX_ARGS);
+        String[] args = new String[Math.max(1, n)];
+        args[0] = "/" + name;
+        for (int i = 0; i < n; i++) {
+            String a = raw.optString(i, "");
+            args[i] = a.length() > FEATURE_COMMAND_MAX_ARG ? a.substring(0, FEATURE_COMMAND_MAX_ARG) : a;
+        }
+        String reply = com.overdrive.app.telegram.TelegramCommands.run(name, args);
+        response.put("success", true);
+        response.put("handled", reply != null);
+        if (reply != null) response.put("text", reply);
+    }
+
     private JSONObject handleCommand(
             JSONObject request, boolean diLink5Authenticated) {
         JSONObject response = new JSONObject();
@@ -685,6 +707,24 @@ public class SurveillanceIpcServer implements Runnable {
                                                 .decodeDiLink5LockReadings(
                                                         request.optJSONArray("lockReadings")));
                     }
+                    return null;
+                }
+
+                case "DILINK5_DYNAMICS": {
+                    // #1869: app-process car adapter speed/gear sample; preferred over the
+                    // car_service dump while fresh (CarSvcTelemetry), never stored in the app.
+                    if (!diLink5Authenticated
+                            || !hasCurrentDiLink5IngressSession(request)
+                            || !com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        return null;
+                    }
+                    long receivedAt = android.os.SystemClock.elapsedRealtime();
+                    com.overdrive.app.byd.dilink5.DiLink5AdapterDynamics.accept(
+                            request.optLong("sourceEpoch", 0L),
+                            request.optLong("sequence", 0L),
+                            com.overdrive.app.byd.dilink5.DiLink5AdapterDynamics.decode(
+                                    request, receivedAt),
+                            receivedAt);
                     return null;
                 }
 
@@ -1316,6 +1356,11 @@ public class SurveillanceIpcServer implements Runnable {
                     // Same JSON the HTTP API serves, so both surfaces agree.
                     ParkingApiHandler.fillStatus(response);
                     response.put("success", true);
+                    break;
+
+                case "FEATURE_COMMAND":
+                    // A Telegram command a feature added (TelegramCommands); "handled" false when none did.
+                    handleFeatureCommand(request, response);
                     break;
 
                 default:

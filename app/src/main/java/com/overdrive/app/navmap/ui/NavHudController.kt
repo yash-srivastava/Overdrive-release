@@ -43,6 +43,7 @@ class NavHudController(private val root: NavHudLayout, private val listener: Lis
     private var next: HudManeuver? = null
     private var northUp = false
     private var showAttribution = true
+    private var showBack = true
 
     init {
         card.setup(labels, icon(R.drawable.ic_hud_towards))
@@ -84,6 +85,13 @@ class NavHudController(private val root: NavHudLayout, private val listener: Lis
         then.setImperial(imperial)
         trip.setImperial(imperial)
         speed.setImperial(imperial)
+    }
+
+    /** The HUD's Back key; a launcher pane has no Back (its menu closes the map), so it hides there. */
+    fun setBackVisible(visible: Boolean) {
+        if (showBack == visible) return
+        showBack = visible
+        applyChrome()
     }
 
     /** Vector basemaps print the OSM attribution on the HUD; another basemap supplies its own. */
@@ -172,7 +180,7 @@ class NavHudController(private val root: NavHudLayout, private val listener: Lis
         val touch = if (cluster) View.GONE else View.VISIBLE
         haze.visibility = touch
         compass.visibility = touch
-        back.visibility = touch
+        back.visibility = if (showBack) touch else View.GONE
         speed.visibility = touch
         attribution.visibility = if (!cluster && showAttribution) View.VISIBLE else View.GONE
         if (cluster) recenter.hideNow()

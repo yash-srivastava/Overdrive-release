@@ -47,6 +47,15 @@ class TunnelLauncher(
             nextAutoStartAtMs = 0L
         }
 
+        /** False when [resetAutoStartBackoff] would change nothing. */
+        fun autoStartBackoffArmed(): Boolean = synchronized(launchLock) {
+            consecutiveFailures != 0 || nextAutoStartAtMs != 0L
+        }
+
+        /** [isTunnelRunning]'s verdict from a shared [ProcessSnapshot]. */
+        @JvmStatic
+        fun isRunningIn(snapshot: ProcessSnapshot): Boolean = snapshot.nameMatches("cloudflared")
+
         // Monotonic: head units often correct their wall clock after boot.
         private fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
 

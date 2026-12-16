@@ -31,12 +31,15 @@ import java.util.concurrent.atomic.AtomicInteger
  * 0 for the threads it makes, so what any of them starts runs at normal until it asks for a tier itself. Threads that
  * libraries name and start themselves (H2's writers, MQTT, OkHttp) and the SDK's event thread are set by name every
  * [SWEEP_SECONDS] s ([startSweep]). Runtime and framework threads (GC, JIT, binder, codecs, HWUI) are left alone.
+ *
+ * Cores ([CpuPlacement]): in the camera daemon, time-critical threads also run on the fast cores while those have
+ * headroom, and every other thread keeps all of them. Debug builds log [ThreadTimeLog]'s lines every two minutes.
  */
 object DaemonThreads {
     private const val TAG = "DaemonThreads"
     const val SWEEP_SECONDS = 30L
 
-    /** Interpreter threads for the background models (Custom Layouts road and cover): one core each, see [Work.INFERENCE]. */
+    /** Interpreter threads for the background models (Sentinel YOLO, Custom Layouts road and cover): one core each, see [Work.INFERENCE]. */
     const val INFERENCE_THREADS = 1
 
     /** [nice] is the thread's Linux nice. */
@@ -138,13 +141,15 @@ object DaemonThreads {
     @JvmStatic
     fun handlerThread(name: String, work: Work): HandlerThread = TieredHandlerThread(name, work.tier)
 
-    /** Runs [block] on [work]'s tier on the calling, borrowed thread, then gives the thread its own priority back. */
+    /** Runs [block] on [work]'s tier on the calling, borrowed thread, then gives the thread its own priority and cores back. */
     @JvmStatic
     fun <T> during(work: Work, block: Callable<T>): T {
         val me = Thread.currentThread()
         val javaBefore = me.priority
         val niceBefore = niceNow()
-        applyTier(work.tier)
+        setJavaPriority(me)
+        if (niceBefore != work.tier.nice) setNice(work.tier.nice)
+        val lease = CpuPlacement.lend(work.tier)
         try {
             return block.call()
         } finally {
@@ -154,6 +159,7 @@ object DaemonThreads {
                 // Best effort; the nice below is what the scheduler uses.
             }
             if (niceBefore != Int.MIN_VALUE) setNice(niceBefore)
+            CpuPlacement.giveBack(lease)
         }
     }
 
@@ -179,41 +185,64 @@ object DaemonThreads {
 
     @Volatile private var sweeper: ScheduledThreadPoolExecutor? = null
 
-    /** Sets the library and SDK threads' tiers now and every [SWEEP_SECONDS] s. Daemon start; once; never throws. */
+    /**
+     * Sets the library and SDK threads' tiers now and every [SWEEP_SECONDS] s, and starts core placement with its
+     * guard (every [CpuPlacement.GUARD_SECONDS] s) and, in debug builds, the time lines (every [ThreadTimeLog.SECONDS] s). The
+     * camera daemon's start; once; never throws.
+     */
     @JvmStatic
     @Synchronized
     fun startSweep() {
         if (sweeper != null) return
         try {
             val executor = ScheduledThreadPoolExecutor(1, factory("DaemonThreads", Work.HOUSEKEEPING))
-            executor.scheduleWithFixedDelay({
-                try {
-                    sweepOnce()
-                } catch (unexpected: Throwable) {
-                    // A periodic task that throws is cancelled for good.
-                }
-            }, 2L, SWEEP_SECONDS, TimeUnit.SECONDS)
+            // The thread- and process-time lines are diagnostics for our own cars: debug builds only.
+            if (com.overdrive.app.BuildConfig.DEBUG) every(executor, 1L, ThreadTimeLog.SECONDS) { CpuPlacement.timeTick() }
+            every(executor, 2L, SWEEP_SECONDS) { sweepOnce() }
+            every(executor, 3L, CpuPlacement.GUARD_SECONDS) { CpuPlacement.guardTick() }
             sweeper = executor
         } catch (unavailable: Throwable) {
             logger.warn("Thread tier sweep unavailable: ${unavailable.javaClass.simpleName}")
         }
     }
 
-    /** One pass over this process's threads. Returns how many it moved. */
+    private fun every(executor: ScheduledThreadPoolExecutor, first: Long, seconds: Long, task: () -> Unit) {
+        executor.scheduleWithFixedDelay({
+            try {
+                task()
+            } catch (unexpected: Throwable) {
+                // A periodic task that throws is cancelled for good.
+            }
+        }, first, seconds, TimeUnit.SECONDS)
+    }
+
+    private var live = IntArray(256)
+
+    /** One pass over this process's threads: tiers by name, then cores ([CpuPlacement]). Returns how many it moved. */
     @JvmStatic
+    @Synchronized
     fun sweepOnce(): Int {
         val tasks = File("/proc/self/task").listFiles() ?: return 0
+        val strays = CpuPlacement.sweepBegin()
         var moved = 0
         val changes = StringBuilder()
         val scratch = ByteArray(COMM_READ_BYTES)
+        if (live.size < tasks.size) live = IntArray(tasks.size + 64)
+        var liveCount = 0
         for (task in tasks) {
             val tid = task.name.toIntOrNull() ?: continue
+            live[liveCount++] = tid
             val comm = try {
                 readComm(File(task, "comm"), scratch)
             } catch (gone: Exception) {
                 continue
             }
-            val rule = ruleFor(comm) ?: continue
+            val rule = ruleFor(comm)
+            if (rule == null) {
+                if (strays) CpuPlacement.stray(tid, comm)
+                continue
+            }
+            if (rule.work.tier == Tier.TIME_CRITICAL) CpuPlacement.matched(tid, comm)
             val want = rule.work.tier.nice
             val now = try {
                 Process.getThreadPriority(tid)
@@ -237,6 +266,8 @@ object DaemonThreads {
             }
         }
         if (moved > 0) logger.info("Thread tiers: $moved library/SDK thread(s) set: $changes")
+        java.util.Arrays.sort(live, 0, liveCount)
+        CpuPlacement.sweepEnd(live, liveCount)
         return moved
     }
 
@@ -280,7 +311,7 @@ object DaemonThreads {
         }
     }
 
-    // The normal Java priority (what this thread starts begins at normal), then the tier's nice.
+    // The normal Java priority (what this thread starts begins at normal), then the tier's nice, then its cores.
     @JvmStatic
     internal fun applyTier(tier: Tier): Int {
         setJavaPriority(Thread.currentThread())
@@ -289,6 +320,7 @@ object DaemonThreads {
             setNice(tier.nice)
             nice = niceNow()
         }
+        CpuPlacement.onTier(tier)
         return nice
     }
 

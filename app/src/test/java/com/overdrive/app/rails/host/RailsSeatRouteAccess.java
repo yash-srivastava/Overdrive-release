@@ -11,4 +11,9 @@ public final class RailsSeatRouteAccess {
         RailsCommandRunner.Route r = RailsCommandRunner.route(c);
         return r == null ? null : new String[] {r.path, r.body};
     }
+
+    /** The launcher's reason for a seat route reply's hold {@code reason}, or -1. */
+    public static int holdReason(String reason) {
+        return RailsCommandRunner.holdReason(reason);
+    }
 }

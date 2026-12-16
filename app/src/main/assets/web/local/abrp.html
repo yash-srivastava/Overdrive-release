@@ -6,7 +6,7 @@
     <title data-i18n="app.abrp_title">ABRP - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <!--
       Bottom-tab manifest for ABRP. Three task-based tabs:
         Status    — Vehicle telemetry summary + service on/off + connection state
@@ -23,9 +23,9 @@
             { id: 'telemetry', label: 'Telemetry', i18n: 'abrp.tab_telemetry', svg: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', readOnly: true }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=4"></script>
+    <script src="../shared/app-tabs.js?v=5"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
-    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
         .telemetry-table { width: 100%; border-collapse: collapse; }
         .telemetry-table td { padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); font-size: 13px; }
@@ -101,7 +101,7 @@
                         <div style="display:flex;align-items:center;gap:16px;margin-bottom:16px;">
                             <div style="flex:1;">
                                 <div style="font-size:36px;font-weight:700;font-family:'JetBrains Mono',monospace;color:var(--text-primary);line-height:1;" id="vehicleSoc">--%</div>
-                                <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;" data-i18n="abrp.state_of_charge">State of Charge</div>
+                                <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;" data-i18n="abrp.state_of_charge">Battery level</div>
                             </div>
                             <div style="display:flex;flex-direction:column;gap:6px;text-align:right;">
                                 <div style="font-size:13px;color:var(--text-secondary);">
@@ -128,7 +128,7 @@
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px;vertical-align:middle;color:var(--brand-primary);" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                                 <span data-i18n="abrp.charging">Charging</span>
                             </span>
-                            <span id="vehicleSoh">SOH: --%</span>
+                            <span id="vehicleSoh">Battery health: --%</span>
                         </div>
                     </div>
                 </div>
@@ -296,7 +296,7 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>

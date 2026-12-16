@@ -124,6 +124,37 @@ function test(name, body) {
     tests.push({ name: name, body: body });
 }
 
+test('km since last charge follows the distance unit and hides unknowns', function () {
+    const env = createEnvironment();
+    const charging = env.charging;
+    assert.strictEqual(charging._sinceLastChargeText({}), '');
+    assert.strictEqual(charging._sinceLastChargeText({ kmSinceLastCharge: null }), '');
+    assert.strictEqual(charging._sinceLastChargeText({ kmSinceLastCharge: -3 }), '');
+    assert.strictEqual(charging._sinceLastChargeText({ kmSinceLastCharge: 'x' }), '');
+    assert.strictEqual(charging._sinceLastChargeText({ kmSinceLastCharge: 0 }),
+        '0 km since last charge');
+    assert.strictEqual(charging._sinceLastChargeText({ kmSinceLastCharge: 161 }),
+        '161 km since last charge');
+    const units = {
+        dist: function (km) { return Math.round(km * 0.621371) + ' mi'; }
+    };
+    const i18n = {
+        t: function (key, vars) {
+            return key === 'charge.since_last_charge'
+                ? vars.distance + ' depuis la dernière charge' : key;
+        }
+    };
+    // Miles mode: the text must use _dist (BYD.units.dist), never a hard-coded km.
+    charging._dist = function (km) { return units.dist(km); };
+    assert.strictEqual(charging._sinceLastChargeText({ kmSinceLastCharge: 161 }),
+        '100 mi since last charge');
+    const originalT = charging._t;
+    charging._t = function (key, fallback, vars) { return i18n.t(key, vars); };
+    assert.strictEqual(charging._sinceLastChargeText({ kmSinceLastCharge: 161 }),
+        '100 mi depuis la dernière charge');
+    charging._t = originalT;
+});
+
 test('detail responses cannot replace a newer visible session', async function () {
     const env = createEnvironment();
     const charging = env.charging;

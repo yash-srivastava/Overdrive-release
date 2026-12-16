@@ -65,7 +65,10 @@ public final class DiLink5AssistOffPlan {
     public static final int GEAR_PARK = com.overdrive.app.monitor.GearMonitor.GEAR_P;
     static final int GEAR_LAST_VALID = com.overdrive.app.monitor.GearMonitor.GEAR_S;
 
-    /** Verdict of {@link #motion}: writes happen only on {@link #STATIONARY}. */
+    /**
+     * Verdict of {@link #motion}: writes happen only on {@link #STATIONARY}, unless the owner opted
+     * in to applying while driving ({@link #motionAllowsWrite}).
+     */
     public enum Motion {
         /** Positive evidence: known speed ≤ {@link #STATIONARY_MAX_KMH} or known gear P. */
         STATIONARY,
@@ -198,6 +201,20 @@ public final class DiLink5AssistOffPlan {
             return speedKmh <= STATIONARY_MAX_KMH ? Motion.STATIONARY : Motion.MOVING;
         }
         return gearMode == GEAR_PARK ? Motion.STATIONARY : Motion.NO_EVIDENCE;
+    }
+
+    /**
+     * Whether this motion evidence lets a write go ahead. By default only {@link Motion#STATIONARY}
+     * does. With the owner's while-driving opt-in any evidence does, moving or unknown alike: the
+     * car's own settings let the driver change these controls while moving.
+     */
+    public static boolean motionAllowsWrite(Motion motion, boolean whileDriving) {
+        return whileDriving || motion == Motion.STATIONARY;
+    }
+
+    /** Whether the readiness wait ends the run now: a known moving car without the opt-in. */
+    public static boolean motionEndsRun(Motion motion, boolean whileDriving) {
+        return !whileDriving && motion == Motion.MOVING;
     }
 
     /** {@code motion(speedKmh, gearMode) == STATIONARY}. */

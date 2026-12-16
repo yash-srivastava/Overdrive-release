@@ -79,7 +79,8 @@ class WidgetsStateWeatherParcelTest {
 
     @Test
     fun aReaderSkipsASectionItDoesNotKnowBySize() {
-        // as a launcher of contract 1 skips the weather (bit 7), any reader skips a later writer's bit 9
+        // as a launcher of contract 1 skips the weather (bit 7), any reader skips a later writer's bit 20
+        // (bit 9 is the Widget Builder readings since contract 5: a section of its own is one no reader knows yet)
         val s = sample().apply { changed = WidgetsState.SECTION_RANGE or WidgetsState.SECTION_WEATHER }
         val p = Parcel.obtain()
         s.writeToParcel(p, 0)
@@ -87,7 +88,7 @@ class WidgetsStateWeatherParcelTest {
         p.setDataPosition(end)
         p.writeInt(12); p.writeInt(7); p.writeLong(99L) // a section from the future: its size, then its fields
         p.setDataPosition(16)
-        p.writeInt(WidgetsState.SECTION_RANGE or WidgetsState.SECTION_WEATHER or (1 shl 9))
+        p.writeInt(WidgetsState.SECTION_RANGE or WidgetsState.SECTION_WEATHER or (1 shl 20))
         p.setDataPosition(0)
         val b = WidgetsState.CREATOR.createFromParcel(p)
         assertEquals(WidgetsState.SECTION_RANGE or WidgetsState.SECTION_WEATHER, b.changed)
@@ -127,7 +128,8 @@ class WidgetsStateWeatherParcelTest {
         p.writeInt(42); p.writeFloat(1.5f)
         p.writeInt(8); p.writeLong(3L)
         p.setDataPosition(20); p.writeInt(size + 8)
-        p.setDataPosition(16); p.writeInt(WidgetsState.SECTION_WEATHER or (1 shl 8))
+        // (bit 8 is the recording section since contract 4: a section of its own is one no reader knows yet)
+        p.setDataPosition(16); p.writeInt(WidgetsState.SECTION_WEATHER or (1 shl 20))
         p.setDataPosition(0)
         val b = WidgetsState.CREATOR.createFromParcel(p)
         assertEquals(WidgetsState.SECTION_WEATHER, b.changed)

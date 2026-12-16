@@ -692,6 +692,9 @@ public class SocHistoryDatabase {
                 // at the charge edge (backfilled on a later tick if unavailable
                 // at start). Shown on the charging card/detail. -1 = unknown.
                 "start_odometer_km INTEGER DEFAULT -1",
+                // v5b (#2198): odometer at a live session close. -1 = unknown (every older row,
+                // and stale/opt-out closes, where the car may have moved since).
+                "end_odometer_km INTEGER DEFAULT -1",
                 // v6: WHICH tariff priced this session. The rate itself is
                 // already snapshotted in electricity_rate; these record its
                 // provenance so the detail card can say "priced at Home rate"
@@ -2531,6 +2534,7 @@ public class SocHistoryDatabase {
                             rangeGained, energyRes.incomplete);
                 });
                 replayPendingChargingPostCommitMetadata();
+                recordEndOdometer(chargingStartTime);
 
                 logger.info("Charging session ended at " + soc + "% (+" +
                     String.format("%.1f", socDelta) + "%, ~" +
@@ -7022,6 +7026,27 @@ public class SocHistoryDatabase {
         return -1;
     }
 
+    /**
+     * Best-effort end odometer for a session that just closed live (#2198). Runs after the
+     * close committed and never throws: the reading is only a cross-check for the
+     * distance-since-last-charge figure, which falls back to the start odometer.
+     */
+    private void recordEndOdometer(long sessionStart) {
+        try {
+            int odo = snapshotOdometerKm();
+            final Connection conn = connection;
+            if (odo <= 0 || sessionStart <= 0 || conn == null) return;
+            try (PreparedStatement p = conn.prepareStatement(
+                    "UPDATE " + TABLE_CHARGING + " SET end_odometer_km = ? WHERE start_time = ?;")) {
+                p.setInt(1, odo);
+                p.setLong(2, sessionStart);
+                p.executeUpdate();
+            }
+        } catch (Exception e) {
+            logger.debug("end odometer not recorded: " + e.getMessage());
+        }
+    }
+
     /** Fallback EV efficiency when the car reports none: 15 kWh/100km ≈ 6.7 km/kWh. */
     private static final double DEFAULT_CONSUMPTION_KWH_PER_100KM = 15.0;
 
@@ -10338,6 +10363,80 @@ public class SocHistoryDatabase {
     }
 
     /**
+     * Adds {@code kmSinceLastCharge} (km driven since the immediately preceding recorded
+     * session, or null) to each row of a start_time-DESC page. One extra query: the page
+     * is a contiguous start_time slice (start_time is unique), so the n+1 newest rows at
+     * or before the page's newest start are the page plus the predecessor of its oldest
+     * row. Best-effort: a failure leaves the field null and never fails the list.
+     */
+    private void attachKmSinceLastCharge(Connection conn, JSONArray rows) {
+        int n = rows.length();
+        if (n == 0) return;
+        for (int i = 0; i < n; i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null) {
+                try { row.put("kmSinceLastCharge", JSONObject.NULL); } catch (Exception ignored) {}
+            }
+        }
+        JSONObject newest = rows.optJSONObject(0);
+        if (newest == null) return;
+        long newestStart = newest.optLong("startTime", Long.MIN_VALUE);
+        if (newestStart == Long.MIN_VALUE) return;
+        java.util.List<long[]> odo;
+        try {
+            odo = readOdometerChain(conn, newestStart, n + 1, true);
+        } catch (Exception e) {
+            // Table predates the end_odometer_km column: start readings still work.
+            try {
+                odo = readOdometerChain(conn, newestStart, n + 1, false);
+            } catch (Exception e2) {
+                logger.debug("kmSinceLastCharge unavailable: " + e2.getMessage());
+                return;
+            }
+        }
+        java.util.Map<Long, Integer> indexByStart = new java.util.HashMap<>();
+        for (int i = 0; i < odo.size(); i++) indexByStart.put(odo.get(i)[0], i);
+        for (int i = 0; i < n; i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            Integer idx = indexByStart.get(row.optLong("startTime", Long.MIN_VALUE));
+            if (idx == null || idx + 1 >= odo.size()) continue;
+            long[] cur = odo.get(idx);
+            long[] prev = odo.get(idx + 1);
+            Integer km = com.overdrive.app.charging.ChargeOdometerDistance.kmSinceLastCharge(
+                    (int) cur[1], (int) cur[2], (int) prev[1], (int) prev[2]);
+            if (km != null) {
+                try { row.put("kmSinceLastCharge", km.intValue()); } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    /** {start_time, start_odometer_km, end_odometer_km} rows at or before {@code atOrBefore}, newest first. */
+    private java.util.List<long[]> readOdometerChain(
+            Connection conn, long atOrBefore, int limit, boolean withEnd) throws java.sql.SQLException {
+        String sql = "SELECT start_time, start_odometer_km, "
+                + (withEnd ? "end_odometer_km" : "-1 AS end_odometer_km")
+                + " FROM " + TABLE_CHARGING
+                + " WHERE start_time <= ? ORDER BY start_time DESC LIMIT ?;";
+        java.util.List<long[]> out = new java.util.ArrayList<>();
+        try (PreparedStatement p = conn.prepareStatement(sql)) {
+            p.setLong(1, atOrBefore);
+            p.setInt(2, limit);
+            try (ResultSet rs = p.executeQuery()) {
+                while (rs.next()) {
+                    long start = rs.getLong(1);
+                    int so = rs.getInt(2);
+                    if (rs.wasNull()) so = -1;
+                    int eo = rs.getInt(3);
+                    if (rs.wasNull()) eo = -1;
+                    out.add(new long[] {start, so, eo});
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
      * Paginated v2 session list (all enriched columns). Returns up to {@code limit}
      * rows so the caller can detect "has more" by a full page (Trips convention).
      */
@@ -10393,6 +10492,7 @@ public class SocHistoryDatabase {
                 }
             }
             noteReadOk();
+            attachKmSinceLastCharge(conn, results);
             return results;
         } catch (Exception e) {
             if (isSqlFailure(e)) noteReadFailed();
@@ -10422,6 +10522,11 @@ public class SocHistoryDatabase {
                 try (ResultSet rs = pstmt.executeQuery()) {
                     JSONObject result = rs.next() ? chargingRowToJson(rs) : null;
                     noteReadOk();
+                    if (result != null) {
+                        JSONArray one = new JSONArray();
+                        one.put(result);
+                        attachKmSinceLastCharge(conn, one);
+                    }
                     return result;
                 }
             }

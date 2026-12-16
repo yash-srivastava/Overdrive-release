@@ -84,17 +84,14 @@ object CustomWidgetsApiHandler {
     /**
      * What the car overlay would hand a custom widget now, from the reads it polls, made in this process:
      * the launcher summary, the live sample (the overlay polls it only while driving and on screen),
-     * RoadSense's overlay state and the learned range. Unknown is null.
+     * RoadSense's overlay state and the learned range. Unknown is null. The OverDrive Launcher home's custom
+     * widgets get the readings its own car feed lacks from the same reads ([homeValues]).
      */
     private fun values(out: OutputStream) {
         val snap = reply { LauncherApiHandler.handle("GET", "/api/launcher/v1/summary", null, it) }
             ?.let { s -> try { GlassWidgetsFeed.parse(s) } catch (t: Throwable) { null } }
-        val live = if (snap?.driving == true && !snap.reversing) {
-            reply { GlassWidgetsApiHandler.handle("GET", "/api/widgets/live?dyn=1&drive=1", null, it) }
-                ?.let { l -> try { GlassWidgetsFeed.live(l) } catch (t: Throwable) { null } }
-        } else null
-        val roadState = com.overdrive.app.roadsense.warn.RoadSenseOverlayChannel.current()?.toJson()
-        val road = GlassWidgetsFeed.road(roadState, System.currentTimeMillis())
+        val live = if (snap?.driving == true && !snap.reversing) liveSample(drive = true) else null
+        val road = roadNow()
         val calibrated = snap?.let { s -> learnedRange()?.let { GlassWidgetsFeed.calibrated(it, s.phev) } }
         val m = GlassWidgetsFeed.customValues(snap, road, live, calibrated)
         val values = JSONObject()
@@ -105,6 +102,29 @@ object CustomWidgetsApiHandler {
         HttpResponse.sendJson(out, JSONObject().put("success", true).put("at", System.currentTimeMillis())
             .put("values", values).toString())
     }
+
+    /**
+     * lv2-widgetkeys: [values]' readings for the OverDrive Launcher home's custom widgets (the rails' widgets extension,
+     * WidgetsContract.INTEREST_SIGNALS_*), from only the reads the asked groups need: [pedals] the pedals and the
+     * motors' speeds (the summary's gear and power, and the live sample only while the car drives forward, as [values]
+     * reads it), [road] RoadSense's hazard, [terrain] the summary's terrain. The other keys are no reading.
+     */
+    @JvmStatic
+    fun homeValues(pedals: Boolean, road: Boolean, terrain: Boolean): Map<String, Any?> {
+        val snap = try { GlassWidgetsFeed.parse(LauncherApiHandler.widgetParts(pedals, terrain)) } catch (t: Throwable) { null }
+        // [values] also reads a plug-in hybrid's drive power (drive=1), which only "power" shows: the home has its own
+        val live = if (pedals && snap?.driving == true && !snap.reversing) liveSample(drive = false) else null
+        return GlassWidgetsFeed.customValues(snap, if (road) roadNow() else null, live, null)
+    }
+
+    /** One live sample, with the pedals and the motors' speeds (and with [drive], a hybrid's drive power); null on a failed read. */
+    private fun liveSample(drive: Boolean): GlassWidgetsFeed.Live? =
+        reply { GlassWidgetsApiHandler.handle("GET", if (drive) "/api/widgets/live?dyn=1&drive=1" else "/api/widgets/live?dyn=1", null, it) }
+            ?.let { l -> try { GlassWidgetsFeed.live(l) } catch (t: Throwable) { null } }
+
+    /** RoadSense's overlay state now, as the widgets read it. */
+    private fun roadNow(): GlassWidgetsFeed.Road =
+        GlassWidgetsFeed.road(com.overdrive.app.roadsense.warn.RoadSenseOverlayChannel.current()?.toJson(), System.currentTimeMillis())
 
     /**
      * Inbound MQTT channels from the automation state: `?channels=a,b` (at most 16, invalid names ignored)

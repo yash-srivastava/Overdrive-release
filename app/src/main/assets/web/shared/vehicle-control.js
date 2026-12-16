@@ -70,6 +70,7 @@ var VC = {
         acFan: 3,
         seatHeat: [0, 0],  // [driver, passenger]; 0=off, 1=low, 2=high
         seatCool: [0, 0],
+        seatCoolTop: [2, 2],
         // null = not read yet. The wheel heater is on/off only (no low/high), and
         // an unread state must not render as "off" — see updateSteeringHeatUI.
         steeringHeat: null,
@@ -199,6 +200,25 @@ var VC = {
         this.bindRemoteKeyDiagControls();
         // Read once at boot so the Safety tab dot shows a switched-off guard before it is opened.
         this.fetchSafetySettings();
+        // Simple hides the Diagnostics tab, so the new interface reads its options for the "Custom settings
+        // active" note: now with the cached mode, or when the car's answer arrives. Classic waits for the tab.
+        var vc = this, shellUi = window.OverdriveAppShell && window.OverdriveAppShell.uiMode;
+        if (shellUi) {
+            var readDiag = function () { if (shellUi() && !vc._rkdiagLoaded) vc.fetchRemoteKeyDiag(); };
+            readDiag();
+            window.addEventListener('od:ui-mode', function () {
+                readDiag();
+                // A switch to Simple reads the engine sound now rather than at the next AC current tick.
+                if (shellUi() === 'simple') vc.fetchEngineSoundState();
+            });
+            // Show in the note opens the closed panel that holds a revealed setting (AC current in Charging).
+            document.addEventListener('od:reveal', function (e) {
+                var row = e.target && e.target.closest ? e.target.closest('.vc-panel-row') : null;
+                if (row && vc._activePanel !== row.id) {
+                    vc.togglePanel(row.id, document.querySelector('.vc-tab[data-panel="' + row.id + '"]'));
+                }
+            });
+        }
         this.startStateSync();
         this.startAcChargeCurrentSync();
         this.startCloudStatusSync();
@@ -2488,6 +2508,7 @@ var VC = {
             if (hint) hint.style.display = 'none';
             if (engineRow) engineRow.style.display = data.supported ? '' : 'none';
             self.vehicleState.engineSoundOn = data.on === true;
+            self._engineSoundKnown = true;
             if (typeof data.preset === 'number' && data.preset >= 1) {
                 self.vehicleState.enginePreset = data.preset;
             }
@@ -2506,6 +2527,11 @@ var VC = {
         if (toggle) {
             if (this.vehicleState.engineSoundOn) toggle.classList.add('active');
             else toggle.classList.remove('active');
+        }
+        // Simple hides the Sound tab; the note counts the engine sound while it is on, once known.
+        var shell = window.OverdriveAppShell, tab = document.querySelector('.vc-tab[data-panel="panelSound"]');
+        if (this._engineSoundKnown && shell && shell.setCustomized && tab) {
+            shell.setCustomized('engineSound', this.vehicleState.engineSoundOn ? [tab] : []);
         }
     },
 
@@ -3459,7 +3485,7 @@ var VC = {
         this.bindBtn('btnEngineToggle', function() {
             var next = !self.vehicleState.engineSoundOn;
             self.apiPost('/api/audio/engine-sound', { on: next, preset: self.vehicleState.enginePreset || 1 }).then(function(r) {
-                if (r.success) { self.vehicleState.engineSoundOn = next; self.updateEngineSoundUI(); }
+                if (r.success) { self.vehicleState.engineSoundOn = next; self._engineSoundKnown = true; self.updateEngineSoundUI(); }
                 self.toastFromResult(r, BYD.i18n.t('vehicle.engine_sound'), BYD.i18n.t('vehicle.avas_failed'));
             });
         });
@@ -3486,7 +3512,9 @@ var VC = {
         function seatLevelFeedbackMessage(kind, level) {
             var levelLabel = level === 1
                 ? (BYD.i18n.t('vehicle.level_low') || 'Low')
-                : (BYD.i18n.t('vehicle.level_high') || 'High');
+                : level === 3
+                    ? (BYD.i18n.t('vehicle.level_max') || 'Max')
+                    : (BYD.i18n.t('vehicle.level_high') || 'High');
             if (kind === 'heating') {
                 if (level > 0) {
                     return BYD.i18n.t('vehicle.seat_heat_level', {
@@ -3592,7 +3620,8 @@ var VC = {
                         cool: self.vehicleState.seatCool.slice(0)
                     };
                     var cur = self.vehicleState.seatCool[pos - 1] || 0;
-                    var next = (cur + 1) % 3;
+                    var top = self.vehicleState.seatCoolTop[pos - 1] === 3 ? 3 : 2;
+                    var next = cur >= top ? 0 : cur + 1;
                     self.vehicleState.seatCool[pos - 1] = next;
                     self.vehicleState.seatHeat[pos - 1] = 0;
                     self.updateSeatUI();
@@ -3644,23 +3673,49 @@ var VC = {
         // seat's current position into that slot (mirrors the physical door memory
         // buttons). Two distinct SDK feature ids back these — see BydDataCollector
         // setSeatMemoryPosition (WAKE/recall) vs setSeatMemorySave (SET/store).
+        // The toast is the car's answer, so it waits for the reply: on a refusal,
+        // the server's reason, else a plain failure for the slot.
+        function seatMemoryHeldText(reason) {
+            // Held back on purpose (Sealion 7, #2018): nothing was sent, so it's not an error.
+            switch (reason) {
+                case 'seat_memory_moving': return BYD.i18n.t('vehicle.seat_memory_held_moving');
+                case 'seat_memory_just_sent': return BYD.i18n.t('vehicle.seat_memory_held_just_sent');
+                case 'seat_memory_unreadable': return BYD.i18n.t('vehicle.seat_memory_held_unreadable');
+                case 'seat_memory_busy': return BYD.i18n.t('vehicle.seat_memory_held_busy');
+                default: return null;
+            }
+        }
+        function submitSeatMemory(pos, save) {
+            self.apiPost('/api/vehicle/seat', { action: save ? 'save' : 'position', position: pos }).then(function(result) {
+                var okText = BYD.i18n.t(save ? 'vehicle.seat_memory_saved' : 'vehicle.seat_memory_position', {pos: pos});
+                var failText = BYD.i18n.t(save ? 'vehicle.seat_memory_save_failed' : 'vehicle.seat_memory_recall_failed', {pos: pos});
+                var held = result && !result.success ? seatMemoryHeldText(result.reason) : null;
+                if (result && result.success) {
+                    // The slot's own words with the path badge; the server's message is a generic "sent".
+                    self.toastFromResult({ success: true, path: result.path, message: okText }, okText, failText);
+                } else if (held) {
+                    self.toast(held, 'info');
+                } else {
+                    self.toastFromResult(result || { success: false }, okText, failText);
+                }
+            });
+        }
         for (var smi = 1; smi <= 2; smi++) {
             (function(pos) {
                 self.bindTileTapHold('btnSeatMemory' + pos,
                     function() {
-                        // TAP → recall. Blue sonar at the driver seat.
+                        // TAP → recall. Blue sonar at the driver seat, after the send: the
+                        // effect is decoration and must not keep the command from going out.
+                        submitSeatMemory(pos, false);
                         var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00BFFF));
-                        self.toast(BYD.i18n.t('vehicle.seat_memory_position', {pos: pos}), 'success');
-                        self.apiPost('/api/vehicle/seat', { action: 'position', position: pos });
                     },
                     function() {
                         // LONG-PRESS → save current position. Green sonar to signal
                         // "stored" (distinct from the blue recall pulse).
+                        submitSeatMemory(pos, true);
                         var sp = self.seatGlowPosition(1);
                         self.triggerSonarVFX(sp.x, sp.y, sp.z, new THREE.Color(0x00D4AA));
-                        self.toast(BYD.i18n.t('vehicle.seat_memory_saved', {pos: pos}), 'success');
-                        self.apiPost('/api/vehicle/seat', { action: 'save', position: pos });
                     });
             })(smi);
         }
@@ -4320,6 +4375,7 @@ var VC = {
             if (seatCommandRevision === self._seatCommandRevision && !self._seatPending) {
                 if (data.seats && data.seats.heat) self.vehicleState.seatHeat = data.seats.heat;
                 if (data.seats && data.seats.cool) self.vehicleState.seatCool = data.seats.cool;
+                if (data.seats && data.seats.coolTopLevel) self.vehicleState.seatCoolTop = data.seats.coolTopLevel;
             }
             // Steering-wheel heat is omitted from the payload when neither the SDK
             // nor a fresh cloud snapshot could read it — leave the state null in
@@ -5674,6 +5730,8 @@ var VC = {
         if (tab) {
             var nonDefault = (format && format.value === 'dynamic') || data.mcuReadyGate === false;
             if (nonDefault) tab.classList.add('has-active'); else tab.classList.remove('has-active');
+            var shell = window.OverdriveAppShell;
+            if (shell && shell.setCustomized) shell.setCustomized('remoteKey', nonDefault ? [tab] : []);
         }
         return true;
     },
@@ -5848,6 +5906,26 @@ var VC = {
             // uses to stop.
             if (hasReading) this.markWindowPresetFromActual(area, val);
         }
+        this.updateWindowsSummary();
+    },
+
+    // Simple hides the per-window rows, so All Windows says how many side windows are open.
+    // Side windows only: the All Windows buttons never move the sunroof or sunshade.
+    updateWindowsSummary: function() {
+        var el = document.getElementById('winLabel_all');
+        if (!el) return;
+        var sides = ['lf', 'rf', 'lr', 'rr'], open = 0, unknown = 0;
+        for (var i = 0; i < sides.length; i++) {
+            var val = this.vehicleState.windows[sides[i]];
+            var flag = this.vehicleState.windowOpen ? this.vehicleState.windowOpen[sides[i]] : null;
+            if (typeof val === 'number' && val >= 0) { if (val > 0) open++; }
+            else if (flag === true) open++;
+            else unknown++;
+        }
+        // An unread window is never reported as closed.
+        el.textContent = open
+            ? this.translatedText('dashboard.glance_windows_open', '{n} open').replace('{n}', open)
+            : (unknown ? '—' : this.translatedText('dashboard.glance_windows_closed', 'All closed'));
     },
 
     /** Visually mark one preset as the active target for a window. */
@@ -6133,7 +6211,7 @@ var VC = {
                 if (heatLvl > 0) heatBtn.classList.add('on' + heatLvl);
             }
             if (coolBtn) {
-                coolBtn.classList.remove('on1', 'on2');
+                coolBtn.classList.remove('on1', 'on2', 'on3');
                 if (coolLvl > 0) coolBtn.classList.add('on' + coolLvl);
             }
         }
@@ -6490,6 +6568,14 @@ var VC = {
                 || state.supported !== true
                 || state.available !== true;
         }
+        // Simple hides this section; the note counts a limit below Max (5). An unread or failed read
+        // reports nothing, so the note neither flickers nor clears on a parked DiLink 5 null.
+        var shell = window.OverdriveAppShell;
+        if (shell && shell.setCustomized && section) {
+            if (state.supported === false || state.state === 5) shell.setCustomized('acCurrent', []);
+            else if (state.supported === true && state.available === true
+                    && state.state >= 1 && state.state <= 4) shell.setCustomized('acCurrent', [section]);
+        }
     },
 
     /**
@@ -6551,10 +6637,15 @@ var VC = {
         if (this.acChargeCurrentInterval) {
             clearInterval(this.acChargeCurrentInterval);
         }
-        this.fetchAcChargeCurrentLimit();
-        this.acChargeCurrentInterval = setInterval(function() {
+        // Simple hides the Sound tab, so its note follows the engine sound on this cadence too
+        // (boot, every 15 s, back on the page, reconnect); classic and Advanced read it on the tab.
+        var tick = function() {
             self.fetchAcChargeCurrentLimit();
-        }, 15 * 1000);
+            var ui = window.OverdriveAppShell && window.OverdriveAppShell.uiMode;
+            if (ui && ui() === 'simple') self.fetchEngineSoundState();
+        };
+        tick();
+        this.acChargeCurrentInterval = setInterval(tick, 15 * 1000);
     },
 
     fetchAcChargeCurrentLimit: function() {
@@ -6919,7 +7010,7 @@ var VC = {
                 if (heatLvl > 0) {
                     colorHex = heatLvl === 2 ? 0xFF4500 : 0xFF8C00;
                 } else {
-                    colorHex = coolLvl === 2 ? 0x00BFFF : 0x87CEEB;
+                    colorHex = coolLvl >= 2 ? 0x00BFFF : 0x87CEEB;
                 }
 
                 // If already running with same color, skip

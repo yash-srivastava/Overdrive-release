@@ -14,7 +14,7 @@ import kotlin.math.abs
  */
 class CompassView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : HudPanelView(context, attrs) {
 
-    override val shell = HudShell(HudShadows.PANEL).apply { tint = 0.92f; radiusTop = SIZE / 2f; radiusBottom = SIZE / 2f }
+    override val shell = HudShell(HudShadows.PANEL).apply { tint = 0.92f; radiusTop = 24f; radiusBottom = 24f }
     override val round get() = true
 
     private var rotationDeg = 0f
@@ -67,7 +67,9 @@ class CompassView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         return true
     }
 
-    override fun computePanel() { panelW = SIZE; panelH = SIZE }
+    override fun computePanel() { panelW = metrics.orbSize; panelH = metrics.orbSize }
+
+    override fun onMetricsChanged() { shell.radiusTop = metrics.orbSize / 2f; shell.radiusBottom = metrics.orbSize / 2f }
 
     override fun onThemeChanged() = applyColors()
 
@@ -89,6 +91,9 @@ class CompassView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     }
 
     override fun drawContent(c: Canvas) {
+        // the needle is drawn in the mock's 64-unit orb
+        val k = metrics.orbSize / BOX
+        c.scale(k, k)
         if (northUp) c.drawCircle(32f, 32f, 29.4f, ring)
         c.save()
         c.rotate(rotationDeg, 32f, 32f)
@@ -110,6 +115,6 @@ class CompassView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     }
 
     companion object {
-        const val SIZE = 64f
+        private const val BOX = 64f
     }
 }

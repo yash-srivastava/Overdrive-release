@@ -20,6 +20,13 @@ public final class DiLink5AssistOffProfile {
     public static final String KEY_ELKA = Control.ELKA.configKey();
     public static final String KEY_DMS = Control.DMS.configKey();
     public static final String KEY_SLW = Control.SLW.configKey();
+    /**
+     * Owner opt-in, default {@code false}: apply the selected controls as soon as the car is ready
+     * even when it is already moving. Not a control and not counted by {@link #anyEnabled()}.
+     */
+    public static final String KEY_WHILE_DRIVING = "assistOffWhileDriving";
+    /** JSON / UI key of {@link #KEY_WHILE_DRIVING} inside the {@code assistOff} object. */
+    public static final String JSON_WHILE_DRIVING = "whileDriving";
 
     private static final DiLink5AssistOffProfile DISABLED =
             new DiLink5AssistOffProfile(false, false, false, false, false);
@@ -57,6 +64,11 @@ public final class DiLink5AssistOffProfile {
                 vehicle.optBoolean(keyFor(Control.ELKA), false),
                 vehicle.optBoolean(keyFor(Control.DMS), false),
                 vehicle.optBoolean(keyFor(Control.SLW), false));
+    }
+
+    /** The while-driving opt-in from a {@code vehicle} section; missing or non-boolean is off. */
+    public static boolean whileDrivingFromVehicle(JSONObject vehicle) {
+        return vehicle != null && vehicle.optBoolean(KEY_WHILE_DRIVING, false);
     }
 
     /** The flat {@code vehicle}-section key that persists one control's opt-in. */

@@ -34,6 +34,18 @@ public final class SolarCalculator {
             this.alwaysUp = up;
             this.alwaysDown = down;
         }
+
+        /**
+         * True between sunset and sunrise at {@code minuteOfDay} (local, 0..1439). Both times are wrapped into the day,
+         * so a sunset after local midnight (an Icelandic June night, a zone far east of the place) reads below the
+         * sunrise: the night is then the stretch from sunset up to sunrise, not everything outside sunrise..sunset.
+         */
+        public boolean isNightAt(int minuteOfDay) {
+            if (alwaysUp) return false;
+            if (alwaysDown) return true;
+            if (sunriseMinute <= sunsetMinute) return minuteOfDay < sunriseMinute || minuteOfDay >= sunsetMinute;
+            return minuteOfDay >= sunsetMinute && minuteOfDay < sunriseMinute;
+        }
     }
 
     private static final double ZENITH = 90.833; // official sunrise/sunset (with refraction)

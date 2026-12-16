@@ -1,5 +1,6 @@
 package com.overdrive.app.byd
 
+import com.overdrive.app.byd.dilink5.DiLink5AdapterDynamics
 import com.overdrive.app.camera.dilink5.DiLink5Platform
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.monitor.ChargingStateData
@@ -42,6 +43,8 @@ object CarSvcTelemetry {
     const val RF_LOCK_PROP_ID = PROP_RIGHT_FRONT_LOCK
     const val LR_LOCK_PROP_ID = PROP_LEFT_REAR_LOCK
     const val RR_LOCK_PROP_ID = PROP_RIGHT_REAR_LOCK
+    /** `ANTI_THEFT_STATUS_R` (`0` = unarmed, `2` = fob/handle/cloud-armed). */
+    const val ANTI_THEFT_STATUS_PROP_ID = 0x21405052
     private const val PROP_CHARGE_DISCHARGE_STATE = 0x2140461c
     private const val PROP_CHARGING_GUN_STATE = 0x21403407
     private const val PROP_CHARGING_POWER = 0x21603408
@@ -517,6 +520,23 @@ object CarSvcTelemetry {
     }
 
     /**
+     * Reads `ANTI_THEFT_STATUS_R` (`0x21405052`) from a `dumpsys car_service` text snapshot.
+     * Returns the integer value (`0` = unarmed, `2` = fob/handle/cloud-armed) when present with
+     * healthy status (`null` or `0`), else `null`.
+     */
+    @JvmStatic
+    fun parseAntiTheftStatus(text: String?): Int? {
+        val event = parseLockEvent(text, ANTI_THEFT_STATUS_PROP_ID) ?: return null
+        val value = event.value ?: return null
+        if (event.status != null && event.status != 0) return null
+        return value
+    }
+
+    /** Reads `ANTI_THEFT_STATUS_R` from the fresh cached dump without spawning `dumpsys`. */
+    @JvmStatic
+    fun cachedAntiTheftStatus(): Int? = parseAntiTheftStatus(cachedDump()?.text)
+
+    /**
      * `lf={v=2,status=0,ts=…,ageS=…,lines=1} rf={…} lr={…} rr={…}` for the four door-lock
      * properties (`absent` when a property has no row). `ageS` is `nowElapsedNs - ts` in
      * seconds and only meaningful when the dump's timestamps are in the elapsed-realtime domain.
@@ -865,6 +885,8 @@ object CarSvcTelemetry {
         if (direct != null || DiLink5DirectTelemetry.ownsDynamics()) {
             return direct
         }
+        // #1869: a fresh relayed car adapter sample (daemon only) replaces the dump.
+        if (isActive()) DiLink5AdapterDynamics.currentObservation()?.let { return it }
         val snapshot = dumpSnapshot() ?: return null
         return dynamicObservation(
             snapshot.text,
@@ -881,6 +903,7 @@ object CarSvcTelemetry {
         if (direct != null || DiLink5DirectTelemetry.ownsDynamics()) {
             return direct
         }
+        if (isActive()) DiLink5AdapterDynamics.currentObservation()?.let { return it }
         val snapshot = dumpSnapshot() ?: return null
         val parsed = healthyDynamicObservation(snapshot.text, 0L) ?: return null
         // Aged after parsing so the caller's clock sees the dump's true age.
@@ -1136,5 +1159,6 @@ object CarSvcTelemetry {
         lastDumpFailureAtNanos = 0L
         propertyIndex = PropertyIndex(null, emptyMap(), emptyMap())
         DiLink5DirectTelemetry.clearForTest()
+        DiLink5AdapterDynamics.clearForTest()
     }
 }

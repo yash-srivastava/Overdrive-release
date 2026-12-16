@@ -4,14 +4,17 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.overdrive.app.ui.navigation.NavigationRailCatalog;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -50,6 +53,8 @@ public class NavigationRailLayoutParityTest {
                 "railDestIntegrations",
                 "railDestRoadSense",
                 "railDestMap",
+                "railDestModuleFaults",
+                "railDestNetwork",
                 "railDestDiagnostics",
                 "railDestSettings",
                 "railDestAbout"
@@ -140,6 +145,67 @@ public class NavigationRailLayoutParityTest {
             assertTrue(layout, brand >= 0 && brand < scroller);
             assertTrue(layout, collapseRow > scrollerEnd && scrollerEnd > 0);
         }
+    }
+
+    @Test
+    public void advancedSystemRailKeepsNotificationsNetworkDiagnosticsOrder() throws Exception {
+        for (String layout : new String[] {
+                "src/main/res/layout/activity_main_new.xml",
+                "src/main/res/layout-land/activity_main_new.xml"
+        }) {
+            List<String> rows = railRowOrder(readProjectFile(layout));
+            int notifications = rows.indexOf("railDestNotifications");
+            int moduleFaults = rows.indexOf("railDestModuleFaults");
+            int network = rows.indexOf("railDestNetwork");
+            int diagnostics = rows.indexOf("railDestDiagnostics");
+            assertTrue(layout, notifications >= 0 && moduleFaults > notifications
+                    && network > moduleFaults && diagnostics > network);
+        }
+    }
+
+    @Test
+    public void simpleModeModuleFaultsRailOpensTheModuleFaultsDestination() throws Exception {
+        String activity = readProjectFile(
+                "src/main/java/com/overdrive/app/ui/MainActivity.kt");
+        String moduleFaults = railItem(activity, "MODULE_FAULTS");
+        assertTrue(moduleFaults.contains("R.id.railDestModuleFaults"));
+        assertTrue(moduleFaults.contains("R.id.moduleFaultsFragment"));
+        assertTrue(moduleFaults.contains("simpleOnly = true"));
+        assertTrue(moduleFaults.contains("R.string.diagnostics_section_module_faults"));
+        String diagnostics = railItem(activity, "DIAGNOSTICS");
+        assertTrue(diagnostics.contains("R.id.diagnosticsFragment"));
+        Matcher advancedKeys = Pattern.compile(
+                "val advancedKeys: Set<String>\\s*=\\s*setOf\\(([^)]*)\\)")
+                .matcher(readProjectFile(
+                        "src/main/java/com/overdrive/app/ui/navigation/NavigationRailCatalog.kt"));
+        assertTrue(advancedKeys.find());
+        String keys = advancedKeys.group(1);
+        assertTrue(keys.contains("DIAGNOSTICS"));
+        assertFalse(keys.contains("MODULE_FAULTS"));
+    }
+
+    @Test
+    public void simpleRailHidesTheRowsWhoseWebPagesAreAdvanced() throws Exception {
+        String shell = readProjectFile("src/main/assets/web/shared/app-shell.js");
+        Map<String, String> pages = new LinkedHashMap<>();
+        pages.put(NavigationRailCatalog.ASSISTANT, "assistant.html");
+        pages.put(NavigationRailCatalog.AUTOMATIONS, "automations.html");
+        pages.put(NavigationRailCatalog.KEY_MAPPING, "key-mapping.html");
+        pages.put(NavigationRailCatalog.ROAD_SENSE, "road-sense.html");
+        pages.put(NavigationRailCatalog.MAP, "road-sense.html");
+        pages.put(NavigationRailCatalog.NETWORK, "network.html");
+        Set<String> advancedKeys = NavigationRailCatalog.INSTANCE.getAdvancedKeys();
+        assertTrue(advancedKeys.contains(NavigationRailCatalog.DIAGNOSTICS));
+        assertFalse(advancedKeys.contains(NavigationRailCatalog.MODULE_FAULTS));
+        assertEquals(pages.keySet(), advancedKeys.stream()
+                .filter(k -> !NavigationRailCatalog.DIAGNOSTICS.equals(k))
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new)));
+        for (String href : pages.values()) {
+            assertTrue(href, shell.contains("href: '" + href + "', advanced: true"));
+        }
+        // Drivers see module faults in Simple on web; the native Diagnostics hub stays Advanced.
+        assertFalse(shell.contains("href: 'module-faults.html', advanced: true"));
+        assertTrue(shell.contains("href: 'module-faults.html'"));
     }
 
     private static Set<String> destinationIds(String xml) {

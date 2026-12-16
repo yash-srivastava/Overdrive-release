@@ -107,7 +107,7 @@ public class AutomationSafetySettingsAssetTest {
         assertTrue(english.contains(
                 "matching vehicle actions started through OverDrive's Automations, Action Groups, Key Mapping, Quick Controls, MQTT, Vehicle Controls, and saved seat positions"));
         assertTrue(english.contains(
-                "Advanced raw shell, CAN, and diagnostic actions are outside these guards"));
+                "Advanced actions (shell commands, raw vehicle commands and diagnostics) are outside these guards"));
         assertTrue(positionsApi.contains("target.put(\"positioningBlocked\""));
         assertTrue(positionsApi.contains("putGateState(cur)"));
         assertTrue(positionsApi.contains("BodyworkSeatProbe.applyFull(ctx, overrides)"));
@@ -168,9 +168,12 @@ public class AutomationSafetySettingsAssetTest {
                 "String guardKey = drivingSafetyGuardForRemoteCommand(commandType);"));
         int guardCheck = cloudClient.indexOf(
                 "String guardKey = drivingSafetyGuardForRemoteCommand(commandType);");
+        // The China host dispatches to /control/rc/remoteControl through the same guarded call.
+        assertTrue(cloudClient.contains(
+                "String controlEndpoint = cn ? CN_REMOTE_CONTROL : \"/control/remoteControl\";"));
         Matcher remoteDispatch = Pattern.compile(
                 "JSONObject\\s+response\\s*=\\s*transport\\.postSecure\\s*\\("
-                        + "\\s*\"/control/remoteControl\"\\s*,\\s*env\\.outer"
+                        + "\\s*(?:\"/control/remoteControl\"|controlEndpoint)\\s*,\\s*env\\.outer"
                         + "\\s*,\\s*0L\\s*,\\s*authority\\s*\\)")
                 .matcher(cloudClient);
         assertTrue("The guarded dispatch must carry its cancellation authority",

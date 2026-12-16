@@ -501,6 +501,13 @@ public class ModelsApiHandler {
             HttpResponse.sendJsonError(out, Messages.get("errors.models_nothing_to_update"));
             return;
         }
+        // What the save changes, for the log line below (a pick that never reaches the daemon leaves none).
+        JSONObject before;
+        try {
+            before = UnifiedConfigManager.getVehicle();
+        } catch (Throwable unreadable) {
+            before = new JSONObject();
+        }
         final boolean changesModelSelection = modelSelectionChanged;
         final boolean changesNominal = nominalChangeRequested;
         final double replacementNominal = requestedNominalKwh;
@@ -584,7 +591,24 @@ public class ModelsApiHandler {
             }
         }
 
+        logger.info(TAG + ": vehicle saved: " + vehicleChange(before, patch));
         HttpResponse.sendJson(out, "{\"ok\":true}");
+    }
+
+    /** The vehicle settings in {@code patch}, each with its value {@code before} it: "color #E8E8EC -> #1E3A5F". */
+    static String vehicleChange(JSONObject before, JSONObject patch) {
+        StringBuilder sb = new StringBuilder();
+        for (String key : new String[] {"modelId", "modelSource", "color", "interior", "driveSide", "nominalKwh"}) {
+            if (!patch.has(key)) continue;
+            String now = String.valueOf(patch.opt(key));
+            String was = before != null && before.has(key) ? String.valueOf(before.opt(key)) : "unset";
+            // "" is the model's own interior
+            if (now.isEmpty()) now = "default";
+            if (was.isEmpty()) was = "default";
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(key).append(' ').append(was.equals(now) ? now + " (unchanged)" : was + " -> " + now);
+        }
+        return sb.toString();
     }
 
     /**

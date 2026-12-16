@@ -545,6 +545,19 @@ public final class GenAiApiHandler {
         }
 
         String type = action.optString("type", "");
+        // The hands-free path is the car's voice assistant: a feature may turn it off on the car for now.
+        if (voicePath && !com.overdrive.app.policy.OnCarPolicy.allows(
+                com.overdrive.app.policy.OnCarPolicy.VOICE, type)) {
+            HttpResponse.sendJsonNoCors(out, 403, new JSONObject()
+                    .put("success", false)
+                    .put("ok", false)
+                    .put("code", "on_car_policy")
+                    .put("status", "refused")
+                    .put("error", "That isn't available on the car right now.")
+                    .put("message", "That isn't available on the car right now.")
+                    .toString());
+            return;
+        }
         if ("run_automation".equals(type)) {
             String id = action.optString("automationId", "");
             if (Automations.isServiceModeDisabled()) {

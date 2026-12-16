@@ -113,7 +113,7 @@ public final class Actor {
     public final int peakBboxW;
     public final int peakBboxH;
     // Crop dimensions the peakBbox is measured against. The pipeline
-    // alternates between mosaic (320×240) and foveated (640×640) crops
+    // alternates between mosaic (320×240) and foveated (640×480) crops
     // depending on whether the foveated cropper is wired up and whether
     // motion blocks are confirmed in the current frame. peakBbox alone
     // is meaningless without knowing which crop space it's in — readers

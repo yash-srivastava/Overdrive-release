@@ -30,8 +30,8 @@ public class SurveillanceEngineGpu {
     // Motion-lane only; older native libraries retain the packed-crop JNI path.
     private boolean trackerMosaicAvailable = true;
     private long lastMotionTime = 0;
-    // volatile: read cross-thread by hasActiveMotion() (RMM control thread) to
-    // drive the parked-idle fps ramp. Written only on the motion thread.
+    // volatile: read cross-thread by hasActiveMotion() (RMM control thread, the
+    // quiet tier). Written only on the motion thread.
     private volatile long firstMotionTime = 0;  // When sustained motion started (for duration check)
 
     // Parked-idle throttle keyframe pulse: last time we forced an IDR while idle.
@@ -42,11 +42,10 @@ public class SurveillanceEngineGpu {
     // and therefore no start/stop lifecycle races.
     private long lastIdleKeyframePulseMs = 0;
 
-    // Parked-idle throttle fps-ramp edge detector. hasActiveMotion() is checked at
-    // the TOP of every processFrameV2 tick; when it changes vs this last-observed
-    // value we push a single RMM reconcile (ramp HAL up on the rising edge, down on
-    // the falling edge). Checking at the top of the tick (not per-write) makes it
-    // robust to ALL firstMotionTime reset paths — including the hard-ceiling stop
+    // Parked-idle throttle edge detector: hasActiveMotion() as last seen at the TOP
+    // of a processFrameV2 tick (the rate itself follows holdsFullRate(), see
+    // lastReconciledFullRate). Checking at the top of the tick (not per-write) makes
+    // it robust to ALL firstMotionTime reset paths — including the hard-ceiling stop
     // that early-returns before the end of the method — at ~1 tick (200ms) latency,
     // negligible for a power ramp. Motion-thread confined; -1 = "not yet observed".
     private int lastReconciledActiveState = -1;
@@ -59,6 +58,21 @@ public class SurveillanceEngineGpu {
     // observed" → getQuietDurationMs() returns 0 (never triggers the quiet tier
     // until at least one active tick has been seen and then gone quiet).
     private volatile long lastMotionActiveWallMs = 0;
+
+    // Parked-idle rate hold. The camera leaves the idle rate only for CONFIRMED motion, an
+    // event recording, and returns to it once the event has ended and
+    // RecordingContinuationPolicy.FULL_RATE_HOLD_MS have passed with no confirmed motion (see
+    // holdsFullRate()). A motion candidate alone leaves the rate where it is: when every
+    // unconfirmed candidate ramped the camera up and each failed one dropped it back, a busy
+    // night switched the camera every few seconds for minutes. Elapsed-realtime ms of the event
+    // start, then of each qualifying motion tick while the event records. volatile: written on
+    // the motion/recording threads, read by RMM.
+    private volatile long lastConfirmedMotionElapsedMs = 0;
+    // Edge detector for holdsFullRate(), beside lastReconciledActiveState. -1 = not yet observed.
+    private int lastReconciledFullRate = -1;
+    // Motion candidates that left the rate alone, for one rate-limited line. Motion thread only.
+    private long rateCandidateNoteElapsedMs = 0;
+    private int rateCandidatesSinceNote = 0;
 
     // SUSTAINED MOTION: Base minimum before any trigger (prevents single-frame noise).
     // For THREAT_HIGH (loitering confirmed), this is the only delay needed.
@@ -1079,7 +1093,9 @@ public class SurveillanceEngineGpu {
     // the lock).
     private final Object recordingLifecycleLock = new Object();
     private boolean recordingStartInFlight = false;  // guarded by recordingLifecycleLock
-    private boolean impactTriggerPending = false;     // guarded by recordingLifecycleLock
+    // elapsedRealtime of the impact waiting for a start to claim it, 0 = none. Time-stamped (not a
+    // flag) so a start that never commits cannot leak it into a later clip; guarded by recordingLifecycleLock.
+    private long impactTriggerPendingAtMs = 0L;
     // STATE-TRANSITION MONITOR (audit R13-2 / ExtE-3). Serializes the three
     // arm/disarm entry points — enable(), disable(), and
     // resumeAfterCameraReacquire() — end-to-end, making each a single
@@ -1194,7 +1210,7 @@ public class SurveillanceEngineGpu {
         }
     }
     
-    // Foveated AI cropping: high-res 640×640 crop from raw camera strip
+    // Foveated AI cropping: high-res 640×480 crop from raw camera strip
     private FoveatedCropper foveatedCropper = null;
     private int cameraTextureId = -1;  // OES texture for foveated crop
 
@@ -1267,9 +1283,16 @@ public class SurveillanceEngineGpu {
         // "500ms" staleness budget. 0 = unknown (legacy Result) — consumers
         // fall back to publish-time aging.
         final long captureNanos;
+        // Whether the window's top/bottom row sat ON the role (camera) edge —
+        // travels with the pixels like the affine; a box touching such a row
+        // is cut by the CAMERA, not the window, so the person proximity
+        // rescale must not apply to it.
+        final boolean topAtEdge;
+        final boolean bottomAtEdge;
         FoveatedSlot(byte[] rgb, long publishedNanos, int w, int h,
                      float mapAx, float mapBx, float mapAy, float mapBy,
-                     boolean hasAffine, long captureNanos) {
+                     boolean hasAffine, long captureNanos,
+                     boolean topAtEdge, boolean bottomAtEdge) {
             this.rgb = rgb;
             this.publishedNanos = publishedNanos;
             this.width = w;
@@ -1280,6 +1303,8 @@ public class SurveillanceEngineGpu {
             this.mapBy = mapBy;
             this.hasAffine = hasAffine;
             this.captureNanos = captureNanos;
+            this.topAtEdge = topAtEdge;
+            this.bottomAtEdge = bottomAtEdge;
         }
     }
     /** Stale threshold for slot results. ~500ms = ~15 frames at 30fps.
@@ -1302,7 +1327,7 @@ public class SurveillanceEngineGpu {
     private static final long FOVEATED_SEED_MAX_AGE_NANOS = 250_000_000L;
 
     // GL-thread service throttle. The cropper is double-buffered (async readback
-    // is non-blocking) but we still pay the 640×640 RGBA→RGB Y-flip on every
+    // is non-blocking) but we still pay the 640×480 RGBA→RGB Y-flip on every
     // call. Capping to one service call per ~150 ms keeps the encoder GL thread
     // well under its 33 ms (30 fps) / 66 ms (15 fps) per-frame budget even on
     // worst-case event frames. V2 motion runs at 10 Hz internally, so 150 ms
@@ -1371,6 +1396,9 @@ public class SurveillanceEngineGpu {
     // engine + aiExecutor threads, read on the engine thread at stop.
     private volatile boolean eventTriggerWasMotionOnly = false;  // motion-source trigger, not tracker/deferred-person
     private volatile boolean eventTriggerWasImpact = false;      // confirmed parked IMU impact; never discard this clip
+    // Close confirmed person / mover evidence for the whole event; survives track expiry and the NOTICE retain gate.
+    private final com.overdrive.app.surveillance.impact.ImpactClipSeverity.CloseEvidence eventCloseEvidence =
+            new com.overdrive.app.surveillance.impact.ImpactClipSeverity.CloseEvidence();
     private volatile boolean eventEverApproaching = false;       // any non-static actor read APPROACHING this event
     private volatile boolean eventEverSawPerson = false;         // any YOLO-classified PERSON this event (any conf/sev/static) → hard KEEP
     private volatile boolean eventEverSawMovingObject = false;   // any YOLO-classified MOVING (!isStaticForTimeline) vehicle/bike/animal → hard KEEP (parked cars excluded — they are the FP target)
@@ -1422,7 +1450,24 @@ public class SurveillanceEngineGpu {
     // reset in startRecording. Deliberately NARROW: only trusted-HIGH or
     // NEAR/approaching triggers set it — plain LOW/MEDIUM passing motion stays
     // NOTICE so we don't flood the user with Alerts for distant passers-by.
+    // The floor only applies when no actor was classified (see
+    // NotificationGate.applyMotionEvidenceFloor); a classified actor keeps its own severity.
     private volatile boolean eventTriggerWasStrongThreat = false;
+    // Subset of the latch above: the trigger was a trusted-HIGH loiter at MID/NEAR.
+    // Unlike NEAR/approaching (distance from bbox height, unreliable on fisheye),
+    // this is backed by coherent motion or an in-zone person tracker, so it keeps
+    // flooring to ALERT even when YOLO classified an actor at NOTICE.
+    private volatile boolean eventTriggerWasTrustedHighClose = false;
+    // Quadrants (bit 0=front,1=right,2=rear,3=left) that raised the two latches above.
+    // The floor counts only actors seen on these cameras, so a confirmed pedestrian
+    // on another camera cannot cancel it for unseen motion right at the car.
+    // Mask 0 (no trigger camera known) matches no actor, so the floor behaves as for
+    // unresolved motion and raises NOTICE to ALERT: fail towards notifying.
+    private volatile int eventTriggerQuadMask = 0;
+    // Classified actors seen per camera this event, latched as they are observed so an
+    // actor pruned before finalization (or never retained in eventPeakActors) still counts.
+    // Fed by updateEventPeakSeverity under its generation check, reset in startRecording.
+    private final TriggerCameraEvidence triggerCameraEvidence = new TriggerCameraEvidence();
     private volatile float   eventMaxLuma = 0f;                  // brightest quadrant meanLuma seen while recording
     private volatile float   eventMinLuma = Float.MAX_VALUE;     // darkest non-black quadrant meanLuma seen while recording
     // NIGHT-path discriminators (luma-free, YOLO-free) for the dark-scene discard.
@@ -1471,6 +1516,42 @@ public class SurveillanceEngineGpu {
     private final java.util.concurrent.atomic.AtomicReference<String> lastFinalNotifiedEvent =
             new java.util.concurrent.atomic.AtomicReference<>(null);
 
+    /** Serializes the impact-latch mutations (AI thread: observe + scenery verdicts)
+     *  against the rotation/finalizer freeze, so a captured actor list and the frozen
+     *  evidence always come from the same instant: no mixing a stale actor list with a
+     *  newer mover count in the closed segment's sidecar. Never held across I/O. */
+    private final Object impactEvidenceLock = new Object();
+
+    /**
+     * Feeds the hero buffer's scenery verdicts to the impact latch and the floor's
+     * trigger-camera evidence. Runs right after {@link ThumbnailBuffer#observe} so
+     * the verdict this observation just refreshed is the one kept. A scenery verdict
+     * latches; a live verdict alone does NOT clear the mark: the buffer reports a
+     * parked car live whenever motion overlaps its box, so a person passing between
+     * our car and the neighbour's would clear it and the floor would cancel for a
+     * real threat. The mark clears only when the actor escalates past NOTICE — the
+     * same signal the engine's retain gate and the buffer's own demotion rule use.
+     * The latches bridge the window where the buffer has lost the id entirely, so
+     * finalization-time re-consults cannot resurrect an expired id as evidence.
+     */
+    private void latchSceneryVerdicts(java.util.List<Actor> snapshot) {
+        ThumbnailBuffer tb = thumbnailBuffer;
+        if (tb == null || snapshot == null) return;
+        synchronized (impactEvidenceLock) {
+            for (Actor a : snapshot) {
+                if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
+                if (tb.isActorStaticNonThreat(a.actorId)) {
+                    eventCloseEvidence.latchScenery(a.actorId);
+                    triggerCameraEvidence.latchScenery(a.actorId);
+                } else if (a.peakSeverity != null
+                        && a.peakSeverity.ordinal() > Actor.Severity.NOTICE.ordinal()) {
+                    eventCloseEvidence.revokeScenery(a.actorId);
+                    triggerCameraEvidence.revokeScenery(a.actorId);
+                }
+            }
+        }
+    }
+
     /** Latch the event peak from a fresh actor snapshot (non-static actors only). */
     private void updateEventPeakSeverity(java.util.List<Actor> snapshot, long gen) {
         if (snapshot == null || snapshot.isEmpty()) return;
@@ -1481,6 +1562,9 @@ public class SurveillanceEngineGpu {
         // preempted gap-epoch lambda can't inject a stale actor (or resurrect the
         // scalar peak) into the next event's freshly-cleared summary.
         if (recordingGeneration.get() != gen) return;
+        synchronized (impactEvidenceLock) {
+            eventCloseEvidence.observe(snapshot);
+        }
         Actor.Severity max = eventPeakSeverity;
         for (Actor a : snapshot) {
             // Latch that a PERSON was YOLO-classified at all this event — a hard
@@ -1514,6 +1598,9 @@ public class SurveillanceEngineGpu {
                 // this a real moving dog/deer in a bright lot would be discarded.
                 eventEverSawMovingObject = true;
             }
+            // Floor evidence is latched here, BEFORE the static skip below, so a
+            // vehicle that later turns static is dropped from it again.
+            triggerCameraEvidence.observe(a);
             // Skip non-person statics (parked cars — SeverityClassifier forces
             // them to NOTICE anyway) but KEEP a static PERSON: a loiterer who
             // stood still is the threat, and the gate already treats it CRITICAL.
@@ -1650,10 +1737,10 @@ public class SurveillanceEngineGpu {
     // the AI thread between the reader's two reads could compose new
     // detections with the OLD height (or vice-versa). Re-audit caught a torn-
     // read window where mosaic detections (240-space) got read with a
-    // foveated frame-height (640) → reader assumed foveated FOV scaling →
-    // 3-5× distance overestimate intermittently. One atomic eliminates the
-    // window — the reader sees either the old YoloPublication or the new
-    // one, never a mix.
+    // foveated frame-height (then 640, now CROP_HEIGHT) → reader assumed
+    // foveated FOV scaling → 3-5× distance overestimate intermittently.
+    // One atomic eliminates the window — the reader sees either the old
+    // YoloPublication or the new one, never a mix.
     private final java.util.concurrent.atomic.AtomicReferenceArray<YoloPublication> lastYoloPublication =
             new java.util.concurrent.atomic.AtomicReferenceArray<>(MotionPipelineV2.NUM_QUADRANTS);
 
@@ -1667,7 +1754,7 @@ public class SurveillanceEngineGpu {
         // True when the SOURCE pixels were a foveated crop (audit R5 / R4
         // coords #1): the M2 fix publishes affine-mapped quadrant-space
         // boxes (frameHeightPx=240) for foveated runs, which made the
-        // frameH>=640 isFoveated inference false and silently disabled the
+        // frameH>=CROP_HEIGHT isFoveated inference false and silently disabled the
         // tile-edge distance guard for exactly the detections it was added
         // for. Consumers needing "were these pixels foveated" read this
         // bit; consumers needing the coordinate SPACE keep frameHeightPx.
@@ -1903,7 +1990,7 @@ public class SurveillanceEngineGpu {
                     if (yoloLoaded) {
                         useObjectDetection = true;
                         logger.info("YOLO model loaded successfully - object detection enabled");
-                        logger.info("YOLO backend: CPU XNNPACK (4-thread, encoder-isolated via nice gradient)");
+                        logger.info("YOLO backend: CPU XNNPACK (encoder-isolated via nice gradient)");
                     } else {
                         logger.warn("Failed to load YOLO model");
                         useObjectDetection = false;
@@ -1926,7 +2013,7 @@ public class SurveillanceEngineGpu {
                     if (yoloLoaded) {
                         useObjectDetection = true;
                         logger.info("YOLO model loaded successfully - object detection enabled");
-                        logger.info("YOLO backend: CPU XNNPACK (4-thread, encoder-isolated via nice gradient)");
+                        logger.info("YOLO backend: CPU XNNPACK (encoder-isolated via nice gradient)");
                     } else {
                         logger.warn("Failed to load YOLO model");
                         useObjectDetection = false;
@@ -2016,7 +2103,7 @@ public class SurveillanceEngineGpu {
 
     /**
      * Set the foveated cropper for high-res AI inference.
-     * When set, YOLO runs on a 640×640 crop from the raw 5120×960 strip
+     * When set, YOLO runs on a 640×480 crop from the raw 5120×960 strip
      * instead of the 320×240 mosaic quadrant. Must be called from GL thread.
      *
      * @param cropper FoveatedCropper instance (initialized on GL thread)
@@ -2026,7 +2113,7 @@ public class SurveillanceEngineGpu {
         this.foveatedCropper = cropper;
         this.cameraTextureId = textureId;
         if (cropper != null && cropper.isInitialized()) {
-            logger.info("Foveated AI cropping enabled (640×640 from raw strip)");
+            logger.info("Foveated AI cropping enabled (640×480 from raw strip)");
         }
     }
 
@@ -2086,7 +2173,7 @@ public class SurveillanceEngineGpu {
      *
      * MUST be called on the GL thread that owns cameraTextureId.
      *
-     * Performance: each crop is ~3-8ms (FBO blit + glReadPixels of 640×640
+     * Performance: each crop is ~3-8ms (FBO blit + glReadPixels of 640×480
      * RGBA + Y-flip RGBA→RGB). Capped to one crop per render frame to keep
      * the per-frame budget predictable. If multiple quadrants request
      * simultaneously, they're serviced round-robin across consecutive
@@ -2171,7 +2258,7 @@ public class SurveillanceEngineGpu {
         FoveatedCropper.Result result = pending.result;
         // Deep-copy: cropper.rgb is borrowed internal storage and the next
         // service call overwrites it. Keep the copy outside cameraTextureLock
-        // so a 1.2 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
+        // so a 0.9 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
         byte[] copy = new byte[result.rgb.length];
         System.arraycopy(result.rgb, 0, copy, 0, result.rgb.length);
         // Publish pixels and their affine in one immutable slot swap.
@@ -2179,7 +2266,8 @@ public class SurveillanceEngineGpu {
                 copy, System.nanoTime(),
                 result.width, result.height,
                 result.mapAx, result.mapBx, result.mapAy, result.mapBy,
-                result.hasAffine(), result.captureNanos));
+                result.hasAffine(), result.captureNanos,
+                result.topAtEdge, result.bottomAtEdge));
     }
 
     private int foveatedRoundRobin = 0;
@@ -2421,16 +2509,20 @@ public class SurveillanceEngineGpu {
         // can only re-enable inference, never suppress a detection.
         maybeRepairStuckAiLane();
 
-        // Parked-idle throttle fps-ramp edge detector. Runs at the top of every
-        // tick so it observes the hasActiveMotion() transition left by the PREVIOUS
-        // tick — robust to every firstMotionTime reset path (including the
-        // hard-ceiling stop that early-returns). On a change, push one RMM reconcile:
-        // rising edge ramps the HAL up (motion began), falling edge ramps back to
-        // idle fps (event fully ended, firstMotionTime cleared). No-op when the
-        // throttle is off (reconcile returns the same intent). Cheap: one volatile
-        // read + an int compare per tick, one reconcile only on an actual edge.
+        // Parked-idle throttle edge detector. Runs at the top of every tick so it
+        // observes the transitions left by the PREVIOUS tick — robust to every
+        // firstMotionTime/recording reset path (including the hard-ceiling stop that
+        // early-returns) and to the hold expiring with no write at all. The camera
+        // rate follows holdsFullRate() alone: push one RMM reconcile when it changes
+        // (an event started: up; the hold ran out after the event: down). A motion
+        // candidate's own edges no longer move the rate; a candidate pushes only while
+        // RMM has the quiet-tier AI cadence (#174) applied, so the full cadence comes
+        // back as promptly as before. No-op when the throttle is off. Cheap: two
+        // volatile reads + int compares per tick.
         if (com.overdrive.app.config.UnifiedConfigManager.isSurveillanceIdleThrottle()) {
             boolean active = hasActiveMotion();
+            boolean fullRate = RecordingContinuationPolicy.holdsFullRate(
+                    recording, nowElapsed, lastConfirmedMotionElapsedMs);
             // Quiet-tier baseline (issue #174): seed on the first observed tick,
             // and hold it at `now` for as long as motion is active. While quiet it
             // stays fixed at the last-active (or first-seen) instant, so
@@ -2442,12 +2534,17 @@ public class SurveillanceEngineGpu {
                 lastMotionActiveWallMs = now;
             }
             int activeNow = active ? 1 : 0;
-            if (activeNow != lastReconciledActiveState) {
-                lastReconciledActiveState = activeNow;
-                notifySurveillanceActivityChanged();
-            }
+            int fullRateNow = fullRate ? 1 : 0;
+            boolean push = fullRateNow != lastReconciledFullRate
+                    || (activeNow == 1 && lastReconciledActiveState == 0
+                        && rmmQuietTierApplied());
+            lastReconciledActiveState = activeNow;
+            lastReconciledFullRate = fullRateNow;
+            if (push) notifySurveillanceActivityChanged();
+            if (rateCandidatesSinceNote > 0) flushRateCandidateNote(nowElapsed);
         } else {
             lastReconciledActiveState = -1;  // re-arm so a re-enable pushes a fresh edge
+            lastReconciledFullRate = -1;
             lastMotionActiveWallMs = 0;       // re-seed the quiet baseline on re-enable
         }
 
@@ -3230,14 +3327,17 @@ public class SurveillanceEngineGpu {
         // Parked-idle throttle keyframe pulse. At the low idle fps the encoder's
         // frame-count GOP (2s × KEY_FRAME_RATE) stretches past the pre-record
         // window in wall-clock, so the ring can hold zero keyframes and the
-        // pre-roll flush is skipped. While idle (throttle on, armed, NOT recording,
-        // no active motion) force an IDR every ~preRecordSeconds/2 so the ring
-        // always contains a keyframe. Piggybacks on this motion tick (single
-        // thread, ~5 Hz) — no separate timer, so no cancellation races. Only adds
-        // IDRs (never removes), so pre-roll validity can only improve; at full fps
-        // / throttle-off it never runs (guarded), leaving today's behaviour intact.
+        // pre-roll flush is skipped. While the camera sits at the idle rate (throttle
+        // on, armed, no event and no post-event hold — an unconfirmed motion candidate
+        // keeps the idle rate, so it keeps the pulse too) force an IDR every
+        // ~preRecordSeconds/2 so the ring always contains a keyframe. Piggybacks on
+        // this motion tick (single thread, ~5 Hz) — no separate timer, so no
+        // cancellation races. Only adds IDRs (never removes), so pre-roll validity can
+        // only improve; at full fps / throttle-off it never runs (guarded).
         if (com.overdrive.app.config.UnifiedConfigManager.isSurveillanceIdleThrottle()
-                && active && !recording && !continuousMode && firstMotionTime == 0) {
+                && active && !continuousMode
+                && !RecordingContinuationPolicy.holdsFullRate(
+                        recording, nowElapsed, lastConfirmedMotionElapsedMs)) {
             long pulsePeriodMs = Math.max(1000L, (preRecordMs / 2L));
             if (lastIdleKeyframePulseMs == 0 || (now - lastIdleKeyframePulseMs) >= pulsePeriodMs) {
                 lastIdleKeyframePulseMs = now;
@@ -3468,6 +3568,9 @@ public class SurveillanceEngineGpu {
             }
             if (qualifyingMotion) {
                 lastMotionTime = now;
+                // Confirmed motion for the parked-idle rate hold: qualifying motion
+                // while an event records, the same clock that keeps the clip alive.
+                if (recording) lastConfirmedMotionElapsedMs = nowElapsed;
                 // Track the sequence's motion quadrant for the MOG2 revival
                 // scope (I11 — revival evidence must describe THIS subject's
                 // quadrant, never another camera's). qualifyingQ is the exact
@@ -3612,9 +3715,9 @@ public class SurveillanceEngineGpu {
             if (firstMotionTime == 0) {
                 firstMotionTime = now;
                 firstMotionElapsedMs = nowElapsed;  // monotonic twin (audit R2 #4)
-                // (Parked-idle throttle ramp is driven by a hasActiveMotion() edge
-                // detector at the end of processFrameV2 — see maybeReconcileOnActivityEdge.
-                // Latching firstMotionTime here is the rising edge it observes.)
+                // (A candidate does not move the parked-idle camera rate: that follows
+                // holdsFullRate(), which only an event start sets. See the edge
+                // detector at the top of processFrameV2.)
                 peakThreatDuringSequence = maxThreat;
                 // New sequence: clear the latched HIGH-trust flag. It is
                 // re-evaluated and re-latched below (and each subsequent frame)
@@ -3667,6 +3770,12 @@ public class SurveillanceEngineGpu {
                         bestQ >= 0 ? MotionPipelineV2.QUADRANT_NAMES[bestQ] : "?",
                         threatStr, prox.describe(), describeHighTrust(maxThreat, startTrusted, bestR),
                         needed / 1000.0));
+                if (com.overdrive.app.config.UnifiedConfigManager.isSurveillanceIdleThrottle()
+                        && !continuousMode
+                        && !RecordingContinuationPolicy.holdsFullRate(
+                                recording, nowElapsed, lastConfirmedMotionElapsedMs)) {
+                    noteRateCandidate(nowElapsed);
+                }
             }
             
             long motionDuration = now - firstMotionTime;
@@ -4426,9 +4535,17 @@ public class SurveillanceEngineGpu {
                             boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
                                     .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            boolean screenFired = ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results));
+                            // A live session is still lighting the screen: renew the
+                            // suppression on every tick, as when onMotionDetected
+                            // reported extensions too.
+                            if (screenFired | cloudFired
+                                || ScreenDeterrent.getInstance().isSessionLive()) {
                                 deterrentFiredTime = now;
                             }
                         } catch (Exception e) {
@@ -4675,6 +4792,10 @@ public class SurveillanceEngineGpu {
                                             && prox.trend == DistanceEstimator.Trend.APPROACHING));
                             if (trustedHighClose || closeProximity) {
                                 eventTriggerWasStrongThreat = true;
+                                if (bestQ >= 0) eventTriggerQuadMask |= 1 << bestQ;
+                            }
+                            if (trustedHighClose) {
+                                eventTriggerWasTrustedHighClose = true;
                             }
                             }
                         }
@@ -4702,9 +4823,17 @@ public class SurveillanceEngineGpu {
                             boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
                                     .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            boolean screenFired = ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results));
+                            // A live session is still lighting the screen: renew the
+                            // suppression on every tick, as when onMotionDetected
+                            // reported extensions too.
+                            if (screenFired | cloudFired
+                                || ScreenDeterrent.getInstance().isSessionLive()) {
                                 deterrentFiredTime = now;
                             }
                         } catch (Exception e) {
@@ -4725,9 +4854,17 @@ public class SurveillanceEngineGpu {
                         boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
                                 .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    deterrentNearestRow(results));
                         // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                        if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                        boolean screenFired = ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                deterrentNearestRow(results));
+                        // A live session is still lighting the screen: renew the
+                        // suppression on every tick, as when onMotionDetected
+                        // reported extensions too.
+                        if (screenFired | cloudFired
+                            || ScreenDeterrent.getInstance().isSessionLive()) {
                             deterrentFiredTime = now;
                         }
                     } catch (Exception e) {
@@ -4899,9 +5036,17 @@ public class SurveillanceEngineGpu {
                             boolean cloudFired = com.overdrive.app.byd.cloud.BydCloudDeterrent.getInstance()
                                     .onMotionDetected(freshDeterrentEvidence(deterrentPersonSeenWallMs),
                                             freshDeterrentEvidence(deterrentMoverSeenWallMs),
-                                            deterrentNearestRow(results));
+                                    deterrentNearestRow(results));
                             // Only a deterrent that actually fired arms its light-echo suppression (#546).
-                            if (ScreenDeterrent.getInstance().onMotionDetected() | cloudFired) {
+                            boolean screenFired = ScreenDeterrent.getInstance().onMotionDetected(
+                                    freshDeterrentEvidence(deterrentPersonSeenWallMs),
+                                    freshDeterrentEvidence(deterrentMoverSeenWallMs),
+                                    deterrentNearestRow(results));
+                            // A live session is still lighting the screen: renew the
+                            // suppression on every tick, as when onMotionDetected
+                            // reported extensions too.
+                            if (screenFired | cloudFired
+                                || ScreenDeterrent.getInstance().isSessionLive()) {
                                 deterrentFiredTime = now;
                             }
                         } catch (Exception e) {
@@ -5412,14 +5557,14 @@ public class SurveillanceEngineGpu {
         lastAiTimeMs = now;
         
         // Determine crop dimensions and data source.
-        // If foveated cropper is available, extract a 640×640 window from the raw
+        // If foveated cropper is available, extract a 640×480 window from the raw
         // 5120×960 strip centered on the motion centroid. This gives YOLO ~4× more
         // pixels per object compared to the 320×240 mosaic quadrant.
         final int qW;
         final int qH;
         final byte[] cropData;
         // Foveated-pixel → 320×240 block-grid affine, paired with cropData when
-        // (and only when) cropData is a foveated 640×640 crop. Carried out of
+        // (and only when) cropData is a foveated 640×480 crop. Carried out of
         // the SAME atomic slot read as the rgb so bbox↔pixels stay coherent.
         // fovMapValid=false ⇒ mosaic path OR foveated-without-rect ⇒ consumer
         // keeps identity/fail-safe behavior (see line ~3413).
@@ -5430,6 +5575,9 @@ public class SurveillanceEngineGpu {
         // pixels is never pasted onto the CURRENT mosaic frame after the
         // subject has moved a full box-width.
         final long fovCaptureNanos;
+        // Whether the foveated window's top/bottom row sat ON the camera's
+        // own edge (true = safe default: never rescale person proximity).
+        final boolean fovTopAtEdge, fovBottomAtEdge;
 
         MotionPipelineV2.QuadrantResult motionResult = pipelineV2 != null ? pipelineV2.getResults()[quadrant] : null;
         
@@ -5453,7 +5601,7 @@ public class SurveillanceEngineGpu {
         // wants to refresh its template — which only happens once the
         // tracked person has been stationary long enough for the score to
         // drift, so by definition the subject is NOT moving and a 320×240
-        // mosaic crop carries enough detail. Doing the foveated 640×640
+        // mosaic crop carries enough detail. Doing the foveated 640×480
         // dance for it is pure cost: it forces a GL-thread hop while the
         // Adreno 610 is already saturated by the YOLO inference itself,
         // which produces the 296ms `acq` stall (and the 1500ms "Foveated
@@ -5469,7 +5617,7 @@ public class SurveillanceEngineGpu {
         } catch (Exception ignored) {}
 
         // CLOSE-SUBJECT WIDE-CROP GATE (detection FN fix). The foveated crop
-        // zooms a 640×640 window onto the motion centroid — great for a distant
+        // zooms a 640×480 window onto the motion centroid — great for a distant
         // subject that would otherwise be a handful of pixels, but WRONG for a
         // subject already physically close: the zoom clips the body to a
         // partial, heavily-fisheye-warped blob (torso/leg only) and YOLO, which
@@ -5527,8 +5675,8 @@ public class SurveillanceEngineGpu {
             FoveatedSlot fovSlot = pollFoveatedSlotFresh(quadrant);
             byte[] foveatedRgb = (fovSlot != null) ? fovSlot.rgb : null;
             if (foveatedRgb != null) {
-                qW = FoveatedCropper.CROP_SIZE;
-                qH = FoveatedCropper.CROP_SIZE;
+                qW = FoveatedCropper.CROP_WIDTH;
+                qH = FoveatedCropper.CROP_HEIGHT;
                 // Slot deep-copies on publish; the bytes we got here are
                 // ours alone (no further copy needed for thread safety).
                 cropData = foveatedRgb;
@@ -5541,6 +5689,8 @@ public class SurveillanceEngineGpu {
                 fovMapBy = fovSlot.mapBy;
                 fovMapValid = fovSlot.hasAffine;
                 fovCaptureNanos = fovSlot.captureNanos;  // R4 ExtB-8
+                fovTopAtEdge = fovSlot.topAtEdge;
+                fovBottomAtEdge = fovSlot.bottomAtEdge;
             } else {
                 // Slot empty or stale — fall back to mosaic for this tick.
                 qW = THUMBNAIL_WIDTH / 2;
@@ -5551,6 +5701,7 @@ public class SurveillanceEngineGpu {
                 fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
                 fovMapValid = false;
                 fovCaptureNanos = 0L;
+                fovTopAtEdge = true; fovBottomAtEdge = true;
             }
         } else {
             // Mosaic 320×240 path. Reached when: no foveated cropper (legacy),
@@ -5565,10 +5716,11 @@ public class SurveillanceEngineGpu {
             fovMapAx = 0f; fovMapBx = 0f; fovMapAy = 0f; fovMapBy = 0f;
             fovMapValid = false;
             fovCaptureNanos = 0L;
+            fovTopAtEdge = true; fovBottomAtEdge = true;
             // Retract any request an EARLIER tick left pending for this quadrant.
             // A request set while we were still taking the foveated path stays
             // latched in foveatedRequested[], so the GL thread would render a
-            // 640×640 crop and deep-copy 1.2 MB into a slot this mosaic path
+            // 640×480 crop and deep-copy 0.9 MB into a slot this mosaic path
             // never polls — pure waste on an already-saturated Adreno 610, and
             // this branch is reached exactly when the device is busiest (a NEAR
             // subject, or a heartbeat during active recording). Harmless if the
@@ -5627,7 +5779,7 @@ public class SurveillanceEngineGpu {
             snapshotConfirmedBlocks = 0;
         }
         
-        final boolean usedFoveated = (qW == FoveatedCropper.CROP_SIZE);
+        final boolean usedFoveated = (qW == FoveatedCropper.CROP_WIDTH);
         final long detectionObservationElapsedMs =
                 android.os.SystemClock.elapsedRealtime()
                         - ((usedFoveated && fovAgeAtDispatchNanos > 0)
@@ -5864,7 +6016,7 @@ public class SurveillanceEngineGpu {
                         
                         // Check if detection overlaps with any confirmed motion blocks
                         // using the SNAPSHOT taken on the main thread.
-                        // When using foveated crop (640×640), detection coords are in a different
+                        // When using foveated crop (640×480), detection coords are in a different
                         // coordinate space than the block grid (320×240 with 32px blocks).
                         // Scale detection coords to match the block grid.
                         //
@@ -5989,7 +6141,7 @@ public class SurveillanceEngineGpu {
                                 //     quadrant, so a half-block mapping error is 5% of
                                 //     the frame.
                                 //   - The bbox arrives from a different coordinate space
-                                //     (640×640 foveated) via an affine, and the int
+                                //     (640×480 foveated) via an affine, and the int
                                 //     truncation of the four corners is up to 1 px each
                                 //     BEFORE the 0.25 scale is undone.
                                 //   - A subject that stopped between the motion tick
@@ -6045,7 +6197,7 @@ public class SurveillanceEngineGpu {
                         // Ext-7): the baseline is seeded/refreshed in QUADRANT
                         // space (320×240 mosaic tiles, see seedFromDetections/
                         // refreshQuadrant call sites), but this block used to
-                        // hand it crop-NATIVE boxes normalized by 640×640 when
+                        // hand it crop-NATIVE boxes normalized by 640×480 when
                         // foveated — a MOVING-WINDOW space numerically
                         // incomparable with the quadrant-space entries (~2×
                         // normalized size + window-origin shift). Effects:
@@ -6289,10 +6441,10 @@ public class SurveillanceEngineGpu {
                         // separate copy into quadrant space for CQT only.
                         //
                         // Use the SAME affine the motion-overlap filter above used, NOT
-                        // a bare 320/640 scale. A foveated crop is a 640×640 WINDOW onto
+                        // a bare 320/640 scale. A foveated crop is a 640×480 WINDOW onto
                         // a quadrant that is only 320×240, so the real mapping is
-                        // ax = ay = 0.25 plus the window's ORIGIN inside the quadrant
-                        // (bx ∈ [0,160], by ∈ [0,80]) plus the per-role flip. The old
+                         // ax = ay = 0.25 plus the window's ORIGIN inside the quadrant
+                         // (bx ∈ [0,160], by ∈ [0,120]) plus the per-role flip. The old
                         // 0.5 scale-only form was wrong in both terms at once: it
                         // doubled every coordinate and pinned every window to the
                         // quadrant's top-left corner. Consequences, all of them
@@ -6318,8 +6470,8 @@ public class SurveillanceEngineGpu {
                                 cAx = fovMapAx; cBx = fovMapBx;
                                 cAy = fovMapAy; cBy = fovMapBy;
                             } else {
-                                cAx = 320.0f / FoveatedCropper.CROP_SIZE;  // 0.5, legacy
-                                cAy = 320.0f / FoveatedCropper.CROP_SIZE;
+                                cAx = 320.0f / FoveatedCropper.CROP_WIDTH;  // 0.5, legacy
+                                cAy = 240.0f / FoveatedCropper.CROP_HEIGHT;
                                 cBx = 0f; cBy = 0f;
                             }
                             for (com.overdrive.app.ai.Detection det : motionFiltered) {
@@ -6439,7 +6591,7 @@ public class SurveillanceEngineGpu {
                         // ActorTracker + ThumbnailBuffer want bboxes in cropData's
                         // NATIVE coord space so the bbox-vs-rgb pair stays coherent
                         // when ThumbnailBuffer draws the box on the hero JPEG. In
-                        // foveated mode that's 640×640 (motionFiltered's native space);
+                        // foveated mode that's 640×480 (motionFiltered's native space);
                         // in mosaic mode, 320×240 (also motionFiltered's native space).
                         // Either way, motionFiltered is what we want as the PRIMARY
                         // list — NOT cqtDetections, which is forced to 320 for CQT's
@@ -6502,6 +6654,29 @@ public class SurveillanceEngineGpu {
                             // the same list instance, so this is a no-op there.
                             // wallNowMs = capture-anchored observation time
                             // (audit R13-7 / ExtE-8) — see obsWallMs above.
+                            // Person proximity reference (owner review): rescale
+                            // ONLY boxes clipped by the window itself and
+                            // spanning about the whole window, by the
+                            // geometry-capped factor min(640, stripRows)/
+                            // CROP_HEIGHT — 4/3 on this car's 960-row tiles,
+                            // at most 1.125 on DiLink 5's 540-row tiles. The
+                            // no-affine fallback and mosaic frames keep NONE.
+                            ActorTracker.FoveatedPersonRef personRef =
+                                    ActorTracker.FoveatedPersonRef.NONE;
+                            if (usedFoveated && fovMapValid) {
+                                // Tile rows come from the affine (|mapAy| =
+                                // 240/tileRows), NOT cameraStripHeightPx: that
+                                // one is the FULL producer height, which on
+                                // corner layouts (DiLink 5: 1080 producer,
+                                // 540-row tiles) would give 4/3 where the
+                                // geometry caps it at 1.125.
+                                int tileRows = ActorTracker.FoveatedPersonRef
+                                        .tileRowsFromAffine(fovMapAy);
+                                personRef = new ActorTracker.FoveatedPersonRef(
+                                        ActorTracker.FoveatedPersonRef.factorFor(
+                                                tileRows, FoveatedCropper.CROP_HEIGHT),
+                                        fovTopAtEdge, fovBottomAtEdge);
+                            }
                             java.util.List<Actor> actorSnapshot = actorTracker.update(
                                     trackableDetections,
                                     cqtDetections,
@@ -6510,13 +6685,16 @@ public class SurveillanceEngineGpu {
                                     qW,
                                     qH,
                                     recordingStartWall,
-                                    obsWallMs);
-                            lastActors = actorSnapshot;
-                            // Latch the event-level peak severity so the two
-                            // Telegram stages gate on the worst the event ever
-                            // reached, not whatever happens to be in lastActors
-                            // at stop time (which TTL-prunes departed actors).
-                            updateEventPeakSeverity(actorSnapshot, generationAtSchedule);
+                                    obsWallMs,
+                                    personRef);
+                            // lastActors and the latch publish together under
+                            // impactEvidenceLock, so the finalizer's coherent capture
+                            // (captureActorsWithImpactEvidence) can never mix an older
+                            // actor list with a newer mover count, or the reverse.
+                            synchronized (impactEvidenceLock) {
+                                lastActors = actorSnapshot;
+                                updateEventPeakSeverity(actorSnapshot, generationAtSchedule);
+                            }
                             // Forward to thumbnail buffer so it can capture the peak-severity frame.
                             // Block C wires this; safe no-op if buffer not yet attached.
                             if (thumbnailBuffer != null && cropData != null) {
@@ -6565,6 +6743,12 @@ public class SurveillanceEngineGpu {
                                 }
                                 thumbnailBuffer.observe(actorSnapshot, cropData, qW, qH, qIdx,
                                         heroMask, mAx, mBx, mAy, mBy);
+                                // Scenery verdicts for the impact/floor latches are read
+                                // AFTER the buffer's own observe(): the verdict this
+                                // observation just refreshed is the one to keep, and a
+                                // verdict the actor's last-ever observation earned must
+                                // be captured before the TTL drops it from the snapshot.
+                                latchSceneryVerdicts(actorSnapshot);
                             }
                             // Mid-event baseline promotion: if the Actor layer
                             // has classified a vehicle / non-person actor as
@@ -6592,7 +6776,7 @@ public class SurveillanceEngineGpu {
                                 // Baseline promotion only on mosaic frames.
                                 // The DetectionBaseline normalizes coords to
                                 // [0,1] of the QUADRANT for stable cross-event
-                                // comparison. Foveated crops are a moving 640×640
+                                // comparison. Foveated crops are a moving 640×480
                                 // window centered on motion centroid, so their
                                 // normalized coords don't refer to a stable
                                 // physical region — promoting a foveated bbox
@@ -6622,7 +6806,7 @@ public class SurveillanceEngineGpu {
                         // dropAllTrackerLocks (the LAST statement of stopRecording).
                         // Dropping a track is always safe; only the (re)seed is gated.
                         // COORDINATE SPACE (audit R3b Ext-4): `best` is in
-                        // cropData's NATIVE space — 640×640 when foveated — but
+                        // cropData's NATIVE space — 640×480 when foveated — but
                         // the tracker contract is QUADRANT pixel coords
                         // (texture_tracker.h "320x240 space") and the image
                         // passed is the 320×240 mosaicQuadCrop. Unmapped
@@ -6788,7 +6972,7 @@ public class SurveillanceEngineGpu {
                         }
                         
                         String qName = MotionPipelineV2.QUADRANT_NAMES[qIdx];
-                        String cropMode = usedFoveated ? "foveated 640×640" : "mosaic 320×240";
+                        String cropMode = usedFoveated ? "foveated 640×480" : "mosaic 320×240";
                         logger.info(String.format("V2 AI [%s] (%s): %d objects (motion-filtered from %d), %d tracks",
                                 qName, cropMode, relevantCount, detections.size(),
                                 crossQuadrantTracker.getActiveTrackCount()));
@@ -7227,6 +7411,7 @@ public class SurveillanceEngineGpu {
         this.loiteringTimeMs = config.getLoiteringTimeSeconds() * 1000L;
         // Sync the approach fast-path bar (0 = disabled).
         this.approachTriggerMs = config.getApproachTriggerSeconds() * 1000L;
+        SeverityClassifier.setCriticalDwellMs(config.getCriticalDwellSeconds() * 1000L);
         
         // Update frame dimensions in config for distance estimation
         config.setResolution(THUMBNAIL_WIDTH, THUMBNAIL_HEIGHT);
@@ -7457,14 +7642,13 @@ public class SurveillanceEngineGpu {
     // side-camera distances by ~70% per the validation analysis;
     // per-quadrant values close that gap with no calibration cost.
     //
-    // Foveated 640×640 crops are a moving window inside one tile, so
+    // Foveated 640×480 crops are a moving window inside one tile, so
     // their effective vertical FOV is smaller —
-    // {@code per_quadrant_FOV × (CROP_SIZE / camStripHeight)}, computed
-    // dynamically (Seal stripHeight=960 → 0.667; Tang stripHeight=720
-    // → 0.889).
+    // {@code per_quadrant_FOV × (CROP_HEIGHT / camStripHeight)}, computed
+    // dynamically (Seal stripHeight=960 → 0.5; Tang stripHeight=720
+    // → 0.667).
     //
     // Quadrant order: 0=front, 1=right, 2=rear, 3=left.
-    private static final int FOVEATED_CROP_SIZE_PX = 640;  // matches FoveatedCropper.CROP_SIZE
     private static final float[] DEFAULT_VERTICAL_FOV_DEG = { 115f, 95f, 115f, 95f };
 
     /**
@@ -7699,14 +7883,15 @@ public class SurveillanceEngineGpu {
                                      int frameH) {
         if (dets == null || dets.isEmpty()) return false;
         // Use bbox aspect to back into a sensible frame width assumption.
-        // Foveated frames are square (640×640); mosaic/quadrant frames are
-        // 4:3 (320×240). SPACE-AWARE since audit R5: the M2 fix publishes
+        // Foveated frames are 640×480 (native window space, height ≥
+        // FoveatedCropper.CROP_HEIGHT); mosaic/quadrant frames are 320×240.
+        // SPACE-AWARE since audit R5: the M2 fix publishes
         // foveated detections in QUADRANT space (frameH=240), and this
         // guard is now also invoked for those via the wasFoveated bit — the
         // old square assumption would test x against a 240-wide frame and
         // misread the band.
-        final int frameW = frameH >= FOVEATED_CROP_SIZE_PX
-                ? frameH : (THUMBNAIL_WIDTH / 2);
+        final int frameW = frameH >= FoveatedCropper.CROP_HEIGHT
+                ? FoveatedCropper.CROP_WIDTH : (THUMBNAIL_WIDTH / 2);
 
         // Pick the closest valid detection (matches the selection rule
         // inside DistanceEstimator.fromYoloDetections).
@@ -7804,7 +7989,7 @@ public class SurveillanceEngineGpu {
      *   1. <b>Technique A</b> (preferred) — class-conditional bbox-height
      *      inference from the latest YOLO detections in this quadrant.
      *      Uses the coord-space frame height the AI ran against
-     *      (mosaic 240 vs foveated 640) so the focal/bbox ratio is
+     *      (mosaic 240 vs foveated 480) so the focal/bbox ratio is
      *      coherent. Picks the closest predicted detection (audit M2).
      *   2. <b>Technique B</b> (fallback) — discrete tier from motion-block
      *      density + lowest-active-row, plus trend from the per-tick
@@ -7840,12 +8025,12 @@ public class SurveillanceEngineGpu {
 
                 // Foveated crops sample a sub-window of one tile so
                 // their effective vertical FOV is narrower:
-                // baseFOV × (CROP_SIZE / stripHeight).
+                // baseFOV × (CROP_HEIGHT / stripHeight).
                 final float fovDeg;
-                final boolean isFoveated = frameH >= FOVEATED_CROP_SIZE_PX;
+                final boolean isFoveated = frameH >= FoveatedCropper.CROP_HEIGHT;
                 if (isFoveated) {
                     int strip = cameraStripHeightPx > 0 ? cameraStripHeightPx : 960;
-                    float scale = (float) FOVEATED_CROP_SIZE_PX / (float) strip;
+                    float scale = (float) FoveatedCropper.CROP_HEIGHT / (float) strip;
                     if (scale > 1f) scale = 1f;  // foveated FOV can never exceed tile FOV
                     fovDeg = baseFovDeg * scale;
                 } else {
@@ -8474,6 +8659,31 @@ public class SurveillanceEngineGpu {
                 liveSnap, lastActors, snapshotSceneryIds(liveSnap), currentEventFile, null);
     }
 
+    /**
+     * Final-notification severity floor shared by the push and Telegram paths so the
+     * two cannot drift. The decision itself is {@code NotificationGate.applyMotionEvidenceFloor};
+     * this only feeds it the event latches and logs the reason when it raises NOTICE.
+     */
+    private Actor.Severity applyMotionEvidenceFloor(String caller, Actor.Severity actorSev,
+                                                    java.util.Set<Long> sceneryIds) {
+        // Scenery is excluded here only: it stays in the presentation counts.
+        final int triggerCamActors = triggerCameraEvidence.actors(eventTriggerQuadMask, sceneryIds);
+        final boolean triggerCamPerson = triggerCameraEvidence.person(eventTriggerQuadMask, sceneryIds);
+        Actor.Severity out = com.overdrive.app.notifications.NotificationGate
+                .applyMotionEvidenceFloor(actorSev, triggerCamActors, triggerCamPerson,
+                        eventTriggerWasStrongThreat, eventTriggerWasTrustedHighClose);
+        if (out != actorSev) {
+            logger.info(caller + ": flooring severity " + actorSev + "->" + out + " ("
+                    + (eventTriggerWasTrustedHighClose
+                            ? "trusted-high close trigger"
+                            : triggerCamPerson
+                                    ? "strong-threat trigger, person on trigger camera"
+                                    : "strong-threat trigger, no classified actor on trigger camera")
+                    + ", triggerCamActors=" + triggerCamActors + ")");
+        }
+        return out;
+    }
+
     /** Snapshot variant (audit R8-2 / ExtC-3): consumes the caller's actor
      *  union, live-actor list, scenery verdicts and event file so no live
      *  shared field is read after stopRecording's early clears. */
@@ -8502,17 +8712,7 @@ public class SurveillanceEngineGpu {
         java.util.List<Actor> snap = snapIn != null
                 ? snapIn : java.util.Collections.<Actor>emptyList();
         Actor.Severity peakSev = com.overdrive.app.notifications.NotificationGate.maxSeverity(snap);
-        // MOTION-EVIDENCE SEVERITY FLOOR (notification fix) — mirror of
-        // publishMotionFinal. A YOLO-less event (0 actors) collapses to the
-        // NOTICE floor, so a trusted-HIGH / NEAR / approaching trigger the engine
-        // recorded without YOLO would otherwise be gated by the Telegram Notice
-        // tier (off by default) and never reach the chat. Floor to ALERT so the
-        // real approach routes through the Alert tier + header. Only ever raises
-        // NOTICE→ALERT; a real ALERT/CRITICAL actor is untouched. Gated on the
-        // same narrow eventTriggerWasStrongThreat latch.
-        if (peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat) {
-            peakSev = Actor.Severity.ALERT;
-        }
+        peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "sendFinalTelegramNotification");
         int persons = 0, vehicles = 0, bikes = 0, animals = 0;
         Actor.Proximity closest = null;
         Actor threat = null;
@@ -8549,6 +8749,7 @@ public class SurveillanceEngineGpu {
                 threat = a;
             }
         }
+        peakSev = applyMotionEvidenceFloor("sendFinalTelegramNotification", peakSev, sceneryIds);
         // ALL-SCENERY POOL ⇒ don't name the parked car; pickHero returns null for
         // this pool and the photo degrades to a bare MP4 keyframe. See the same
         // guard in sendRichMotionNotifications. Counts stay (inventory).
@@ -8606,7 +8807,11 @@ public class SurveillanceEngineGpu {
                     gateSev != null ? gateSev.name() : null,
                     persons, vehicles, bikes, animals,
                     closest != null ? closest.name() : null,
-                    camHint);
+                    camHint,
+                    // Mirror the push TEXT rule: the impact title and body show
+                    // when no classified threat survived the scenery demotion,
+                    // not with the broader impactOnly mute flag.
+                    eventTriggerWasImpact && threat == null);
         } catch (Throwable t) {
             logger.debug("Telegram finalized notify failed: " + t.getMessage());
         }
@@ -8740,14 +8945,19 @@ public class SurveillanceEngineGpu {
      */
     private java.util.Set<Long> snapshotSceneryIds(java.util.List<Actor> actors) {
         ThumbnailBuffer tb = thumbnailBuffer;
-        if (tb == null || actors == null || actors.isEmpty()) {
-            return java.util.Collections.emptySet();
-        }
         java.util.Set<Long> ids = new java.util.HashSet<>();
-        for (Actor a : actors) {
-            if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
-            if (tb.isActorStaticNonThreat(a.actorId)) ids.add(a.actorId);
+        if (tb != null && actors != null) {
+            for (Actor a : actors) {
+                if (a == null || a.classGroup == Actor.ClassGroup.PERSON) continue;
+                if (tb.isActorStaticNonThreat(a.actorId)) ids.add(a.actorId);
+            }
         }
+        // Verdicts latched (and not since revoked) while the buffer still held them.
+        // The buffer's window is replaced on every rotation, so re-consulting it here
+        // for an id that has since expired would flip the verdict; the latched set,
+        // kept current by latchSceneryVerdicts, is the truth.
+        ids.addAll(eventCloseEvidence.sceneryEverIds());
+        ids.addAll(triggerCameraEvidence.sceneryEverIds());
         return ids;
     }
 
@@ -8819,6 +9029,30 @@ public class SurveillanceEngineGpu {
      *  the discard-keep (eventEverSawPerson). */
     private static boolean isLowConfFarNotice(Actor a) {
         return Actor.suppressFromSummary(a);
+    }
+
+    /** The finalizer's coherent capture: the actor list and the frozen evidence from
+     *  the same instant, taken under the lock the AI thread publishes both under, so a
+     *  closed segment's sidecar never mixes a stale actor list with a newer mover
+     *  count (or the reverse). */
+    private java.util.List<Actor> captureActorsWithImpactEvidence(
+            com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[] out) {
+        synchronized (impactEvidenceLock) {
+            java.util.List<Actor> actors = lastActors;
+            out[0] = eventTriggerWasImpact ? eventCloseEvidence.freeze() : null;
+            return actors;
+        }
+    }
+
+    /** Impact-triggered clip floor; independent of the strong-threat floor. */
+    private Actor.Severity applyImpactSeverity(Actor.Severity peakSev, java.util.List<Actor> actors,
+                                               java.util.Set<Long> sceneryIds, String site) {
+        Actor.Severity out = com.overdrive.app.surveillance.impact.ImpactClipSeverity.apply(
+                peakSev, eventTriggerWasImpact, actors, eventCloseEvidence, sceneryIds);
+        if (out != peakSev) {
+            logger.info(site + ": impact-triggered clip severity " + peakSev + "→" + out);
+        }
+        return out;
     }
 
     /** Localized plain-motion push title; English fallback when the catalog is unavailable. */
@@ -9407,26 +9641,8 @@ public class SurveillanceEngineGpu {
             java.util.List<Actor> snap = snapIn != null
                     ? snapIn : java.util.Collections.<Actor>emptyList();
             Actor.Severity peakSev = com.overdrive.app.notifications.NotificationGate.maxSeverity(snap);
-            // MOTION-EVIDENCE SEVERITY FLOOR (notification fix). maxSeverity()
-            // returns the NOTICE floor when the event classified 0 actors (YOLO
-            // unloaded, or the subject was too dark/distant/close/fisheye-warped
-            // for the CPU model — the exact 0-actor timelines seen in field logs).
-            // In that case eventPeakSeverity is still null and this final push
-            // would go out as bare NOTICE, even though the RECORDING was committed
-            // on a trusted-HIGH loiter or a NEAR/approaching proximity signal the
-            // engine trusts enough to record without YOLO. Floor to ALERT so that
-            // real, YOLO-invisible approach routes to surveillance.motion.alert
-            // (a tier on by default) instead of being silently swallowed at the
-            // NOTICE tier a cautious user may have muted. Gated on the narrow
-            // eventTriggerWasStrongThreat latch (trusted-HIGH / NEAR / approaching
-            // only), so plain LOW/MEDIUM passing motion still pushes as NOTICE.
-            // Only ever RAISES NOTICE→ALERT; a genuine ALERT/CRITICAL from a real
-            // actor is left untouched.
-            if (peakSev == Actor.Severity.NOTICE && eventTriggerWasStrongThreat) {
-                logger.info("publishMotionFinal: flooring severity NOTICE→ALERT "
-                        + "(strong-threat trigger, 0 YOLO actors classified)");
-                peakSev = Actor.Severity.ALERT;
-            }
+            final Actor.Severity sevBeforeImpact = peakSev;
+            peakSev = applyImpactSeverity(peakSev, snap, sceneryIdsIn, "publishMotionFinal");
             // Web-push delivery is governed by TWO gates, in order:
             //   1. The event-evidence gate below (pushWorthy) — a daemon-side,
             //      per-EVENT decision: push only when YOLO saw an actor or the
@@ -9512,6 +9728,7 @@ public class SurveillanceEngineGpu {
             // (a missed notification is far worse than a mismatched title). Counts are
             // likewise untouched — they remain an inventory of what was classified.
             final boolean threatClassified = (threat != null);
+            peakSev = applyMotionEvidenceFloor("publishMotionFinal", peakSev, sceneryIds);
             final Actor camAnchor = threat;
             if (threat != null && isScenery(threat, sceneryIds)) {
                 threat = null;
@@ -9532,7 +9749,9 @@ public class SurveillanceEngineGpu {
             // or plain "Motion at front" when AI didn't classify.
             String title;
             if (threat == null) {
-                title = motionTitle(camHint);
+                title = eventTriggerWasImpact
+                        ? motionText("notifications.motion.title_impact", "Impact while parked")
+                        : motionTitle(camHint);
             } else {
                 // Display text only: data.camera / data.severity keep the raw values.
                 String label = actorTitleLabel(threat.classGroup);
@@ -9565,7 +9784,10 @@ public class SurveillanceEngineGpu {
                 // that YOLO couldn't label), say so — a bare "Recording in progress"
                 // reads as an unactionable non-event and undersells an Alert-tier
                 // push. Otherwise keep the neutral phrasing for plain motion.
-                body = eventTriggerWasStrongThreat
+                body = eventTriggerWasImpact
+                        ? motionText("notifications.motion.body_impact",
+                                "Knock or bump recorded — tap to review")
+                        : eventTriggerWasStrongThreat
                         ? motionText("notifications.motion.body_strong_threat",
                                 "Movement near vehicle — tap to review")
                         : motionText("notifications.motion.body_recorded", "Motion recorded");
@@ -9706,7 +9928,7 @@ public class SurveillanceEngineGpu {
             //       bike/animal actually seen), OR
             //   (b) the trigger itself was a strong threat the engine trusts
             //       without YOLO (eventTriggerWasStrongThreat: trusted-HIGH loiter
-            //       / NEAR / approaching — already floored to ALERT above).
+            //       / NEAR / approaching — floored to ALERT when no actor was classified).
             // A 0-actor event from plain or untrusted motion (distant/stable
             // passing-by, shadow, foliage — the ~80%-of-events bulk that floods
             // a parked car) is NOT pushed: it stays in the Log for review but
@@ -9718,7 +9940,14 @@ public class SurveillanceEngineGpu {
             // threatClassified, NOT (threat != null): the all-scenery headline
             // demotion above nulls `threat` for cosmetic reasons and must not be
             // able to swallow a push.
-            boolean pushWorthy = threatClassified || eventTriggerWasStrongThreat;
+            boolean pushWorthy = threatClassified || eventTriggerWasStrongThreat
+                    || eventTriggerWasImpact;
+            // Pushed only because of the impact (no actor, or still NOTICE before the impact rule):
+            // a device that muted "Parked impact" skips it (PushSink).
+            if (com.overdrive.app.surveillance.impact.ImpactClipSeverity.isImpactOnly(
+                    eventTriggerWasImpact, eventTriggerWasStrongThreat, threatClassified, sevBeforeImpact)) {
+                data.put("impactOnly", true);
+            }
             if (!pushWorthy) {
                 logger.info("publishMotionFinal: web-push suppressed (no YOLO actor + "
                         + "weak/untrusted trigger) — still persisting to Log");
@@ -10757,7 +10986,7 @@ public class SurveillanceEngineGpu {
                         System.currentTimeMillis() + postRecordMs);
                 return true;
             }
-            impactTriggerPending = true;
+            impactTriggerPendingAtMs = android.os.SystemClock.elapsedRealtime();
             if (recordingStartInFlight) return true;
         }
 
@@ -10765,12 +10994,12 @@ public class SurveillanceEngineGpu {
         synchronized (recordingLifecycleLock) {
             if (recording) {
                 eventTriggerWasImpact = true;
-                impactTriggerPending = false;
+                impactTriggerPendingAtMs = 0L;
                 recordingStopTime = Math.max(recordingStopTime,
                         System.currentTimeMillis() + postRecordMs);
                 return true;
             }
-            if (!recordingStartInFlight) impactTriggerPending = false;
+            if (!recordingStartInFlight) impactTriggerPendingAtMs = 0L;
             return recordingStartInFlight;
         }
     }
@@ -10797,12 +11026,14 @@ public class SurveillanceEngineGpu {
         // instead of overwriting currentEventFile mid-event. The claim is
         // released at the commit block, the refusal return, and on a
         // recorder-call throw below.
+        final long claimElapsedMs;
         synchronized (recordingLifecycleLock) {
             if (recording || recordingStartInFlight) {
                 logger.debug("Already recording (or start in flight)");
                 return -1;
             }
             recordingStartInFlight = true;
+            claimElapsedMs = android.os.SystemClock.elapsedRealtime();
         }
         // Arm-session epoch at claim time (audit R4 ExtB-3): re-checked at
         // the commit. `active` alone can't distinguish "still THIS session"
@@ -11080,8 +11311,13 @@ public class SurveillanceEngineGpu {
         eventPeakActors.clear();
         // Fresh event → reset the empty-bright-motion discard latches.
         eventTriggerWasMotionOnly = false;
-        eventTriggerWasImpact = impactTriggerPending;
-        impactTriggerPending = false;
+        synchronized (impactEvidenceLock) {
+            eventCloseEvidence.reset();
+        }
+        // Judged at the claim: an impact stamped after it is always consumed, however slow the commit.
+        eventTriggerWasImpact = com.overdrive.app.surveillance.impact.ImpactClipSeverity
+                .isPendingFresh(impactTriggerPendingAtMs, claimElapsedMs);
+        impactTriggerPendingAtMs = 0L;
         eventEverApproaching = false;
         eventEverSawPerson = false;
         eventEverSawMovingObject = false;
@@ -11089,6 +11325,9 @@ public class SurveillanceEngineGpu {
         eventYoloSawRawDetections = false;
         eventTriggerWasAiTimeout = false;
         eventTriggerWasStrongThreat = false;
+        eventTriggerWasTrustedHighClose = false;
+        eventTriggerQuadMask = 0;
+        triggerCameraEvidence.clear();
         eventMaxLuma = 0f;
         eventMinLuma = Float.MAX_VALUE;
         eventEverSawCoherentMotion = false;
@@ -11102,6 +11341,11 @@ public class SurveillanceEngineGpu {
         // it matches the previous event's severity/object. See publishSurveillanceAutomationEvent.
         resetSurveillanceAutomationState();
 
+        // Parked-idle rate hold: the event start is confirmed motion, whichever
+        // trigger got here (motion, deferred, baseline person, light-change AI hit,
+        // parked impact). Written before recording=true; never moves the stamp back.
+        lastConfirmedMotionElapsedMs = Math.max(lastConfirmedMotionElapsedMs,
+                android.os.SystemClock.elapsedRealtime());
         // Publish only after the new generation and every event-scoped field
         // are initialized. Post-inference commits use this same lifecycle lock,
         // so no frame can observe a live event in the previous generation.
@@ -11225,7 +11469,10 @@ public class SurveillanceEngineGpu {
                     // collector restarts for N+1.
                     final long closedSegmentStartMs =
                             timelineCollector.getRecordingStartTimeMs();
-                    final java.util.List<Actor> closedSegmentActors = lastActors;
+                    final com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[] frozenOut =
+                            new com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[1];
+                    final java.util.List<Actor> closedSegmentActors =
+                            captureActorsWithImpactEvidence(frozenOut);
 
                     // Re-point the event file INLINE so subsequent observe()
                     // calls attribute to N+1. Cheap (no I/O).
@@ -11262,7 +11509,9 @@ public class SurveillanceEngineGpu {
                                 closedSegmentStartMs,
                                 closedSnap,
                                 /* syncHero = */ false,
-                                /* timelineGen = */ timelineGen);
+                                /* timelineGen = */ timelineGen,
+                                snapshotSceneryIds(closedSegmentActors),
+                                frozenOut[0]);
                     }
 
                     // Restart timeline collection for segment N+1 (after the
@@ -11320,7 +11569,7 @@ public class SurveillanceEngineGpu {
         return startedGeneration;
             } finally {
                 recordingStartInFlight = false;
-                if (!recording) impactTriggerPending = false;
+                if (!recording) impactTriggerPendingAtMs = 0L;
             }
         }
     }
@@ -11697,9 +11946,10 @@ public class SurveillanceEngineGpu {
                 // produced these detections — pull from the publication.
                 // Since the M2 fix, mappable foveated runs publish QUADRANT
                 // space (qH=240); only the foveated-without-affine fallback
-                // still publishes 640-window space.
+                // still publishes foveated-window space (height >= CROP_HEIGHT).
                 int qH = pub.frameHeightPx > 0 ? pub.frameHeightPx : (THUMBNAIL_HEIGHT / 2);
-                int qW = qH >= FOVEATED_CROP_SIZE_PX ? FOVEATED_CROP_SIZE_PX : (THUMBNAIL_WIDTH / 2);
+                int qW = qH >= FoveatedCropper.CROP_HEIGHT
+                        ? FoveatedCropper.CROP_WIDTH : (THUMBNAIL_WIDTH / 2);
                 // SPACE GATE (audit R4 ExtB-9): never fold WINDOW-space
                 // coordinates into the quadrant-space baseline — the moving
                 // window's normalized coords are incomparable with quadrant
@@ -11707,7 +11957,7 @@ public class SurveillanceEngineGpu {
                 // space spatial vetoes). Losing one event-end refresh on the
                 // pathological no-affine tick is free (fail-open, same
                 // posture as the in-lambda null path).
-                if (qH < FOVEATED_CROP_SIZE_PX) {
+                if (qH < FoveatedCropper.CROP_HEIGHT) {
                     detectionBaseline.updateFromEventEnd(lastEventQuadrant, pub.detections, qW, qH);
                 } else {
                     logger.debug("Event-end baseline update skipped (window-space publication)");
@@ -11758,9 +12008,9 @@ public class SurveillanceEngineGpu {
         recording = false;
         // Surveillance overlay off at event end (see startRecording's enable).
         fireEventOverlayHook(false);
-        // Parked-idle throttle ramp-DOWN is handled by the hasActiveMotion()
-        // edge detector at the end of processFrameV2. firstMotionTime is
-        // already reset above, so that reconciliation observes the idle state.
+        // Parked-idle throttle ramp-DOWN: the camera keeps the full rate until
+        // FULL_RATE_HOLD_MS after the last confirmed motion (holdsFullRate()); the
+        // edge detector at the top of processFrameV2 pushes the reconcile then.
         lastRecordingStopTime = System.currentTimeMillis();  // Track when we stopped
         // Monotonic twin for duration-only consumers (the salience min-gap). Stamped
         // here so every stop path — post-record, hard ceiling, discard, disable —
@@ -11794,7 +12044,10 @@ public class SurveillanceEngineGpu {
         // the clears below: finalNotificationActors() reads lastActors, and
         // snapshotSceneryIds() reads the thumbnail buffer's staticness
         // verdicts, which thumbnailBuffer.clear() wipes.
-        final java.util.List<Actor> stoppingActors = lastActors;
+        final com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[] stoppingFrozenOut =
+                new com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence[1];
+        final java.util.List<Actor> stoppingActors =
+                captureActorsWithImpactEvidence(stoppingFrozenOut);
         final java.util.List<Actor> stoppingNotifActors = finalNotificationActors();
         final java.util.Set<Long> stoppingSceneryIds = snapshotSceneryIds(stoppingNotifActors);
         // Final-segment anchor for the metadata flush, frozen before a later
@@ -11879,7 +12132,9 @@ public class SurveillanceEngineGpu {
             // live fields, so a successor event's state cannot be consumed.
             scheduleSegmentMetadataFlushWithSnapshot(stoppingFile, stoppingActors,
                     stoppingSegmentStartMs, stoppingSlots, /* syncHero = */ true,
-                    /* timelineGen (audit R11-4) = */ stoppingTimelineGen);
+                    /* timelineGen (audit R11-4) = */ stoppingTimelineGen,
+                    stoppingSceneryIds,
+                    stoppingFrozenOut[0]);
 
             // Two-stage notification: replace the "Recording in progress…"
             // banner that fired at recording start with the rich threat
@@ -12039,7 +12294,9 @@ public class SurveillanceEngineGpu {
             long segmentStartMs,
             java.util.List<ThumbnailBuffer.Slot> snap,
             boolean syncHero,
-            int timelineGenIn) {
+            int timelineGenIn,
+            java.util.Set<Long> sceneryIds,
+            com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence frozenImpact) {
         if (segmentMp4 == null) return;
 
         // EVENT-PEAK ACTOR RETENTION: actorsAtRotation is the live (TTL-pruned)
@@ -12422,7 +12679,10 @@ public class SurveillanceEngineGpu {
             }
             timelineCollector.stopAndWrite(segmentMp4, segmentActors,
                     expectedHeroName, startGeo, peakGeo, /* endGeo = capture inside */ null,
-                    /* expectedGen (audit R11-4) = */ timelineGenIn);
+                    /* expectedGen (audit R11-4) = */ timelineGenIn,
+                    /* severityFloor = */ frozenImpact != null
+                            ? frozenImpact.severityFloor(segmentActors, sceneryIds)
+                            : null);
         } catch (Exception e) {
             logger.warn("Timeline write failed for " + segmentMp4.getName() + ": " + e.getMessage());
         }
@@ -12626,6 +12886,9 @@ public class SurveillanceEngineGpu {
         frameCount = 0;
         motionDetections = 0;
         firstMotionTime = 0;  // Reset sustained motion timer
+        lastConfirmedMotionElapsedMs = 0;  // a new session starts at the idle rate
+        rateCandidateNoteElapsedMs = 0;
+        rateCandidatesSinceNote = 0;
         deterrentFiredTime = 0;  // Reset deterrent suppression
         lastAiConfirmationElapsedMs = 0;  // Reset AI confirmation gate
         lastPersonConfirmationTimeMs = 0;  // Reset person-specific confirmation gate
@@ -12855,7 +13118,7 @@ public class SurveillanceEngineGpu {
             active = false;
             resetFrozenFeedDetector();
             synchronized (recordingLifecycleLock) {
-                if (armEpoch == disableEpoch) impactTriggerPending = false;
+                if (armEpoch == disableEpoch) impactTriggerPendingAtMs = 0L;
                 // Epoch re-check under the lock (audit R11-3 / ExtD-4): a new
                 // continuous enable() committing between our active=false and
                 // this block owns the rolling recording — stopping it here
@@ -12930,7 +13193,7 @@ public class SurveillanceEngineGpu {
         // active==false at its locked commit and unwinds itself — no
         // interleaving leaves the recorder live with the engine dead.
         synchronized (recordingLifecycleLock) {
-            if (armEpoch == disableEpoch) impactTriggerPending = false;
+            if (armEpoch == disableEpoch) impactTriggerPendingAtMs = 0L;
             // Epoch re-check under the lock (audit R11-3 / ExtD-4): if a new
             // enable() completed during the drain above, any live recording
             // belongs to the NEW session.
@@ -12998,7 +13261,7 @@ public class SurveillanceEngineGpu {
         baselineSeeded = false;
 
         // Thumbnail crops of motion that never became a recording (stopRecording above drains
-        // and clears an event's own): up to 32 crops of 230 KB-1.2 MB that otherwise stay in
+        // and clears an event's own): up to 32 crops of 230 KB-0.9 MB that otherwise stay in
         // the heap for the whole drive. The next enable() clears them anyway.
         ThumbnailBuffer thumbs = thumbnailBuffer;
         if (thumbs != null) thumbs.clear();
@@ -13127,15 +13390,75 @@ public class SurveillanceEngineGpu {
     }
 
     /**
-     * @return true when surveillance has active motion in flight or is
-     * recording — i.e. the camera should be at full fps, not the parked-idle
-     * rate. Derived purely from the two existing single-writer fields so it is
-     * automatically correct across ALL firstMotionTime reset sites (no separate
-     * flag to keep in sync). Read cross-thread by RecordingModeManager to drive
-     * the idle↔active fps ramp.
+     * @return true when surveillance has active motion in flight (a candidate,
+     * confirmed or not) or is recording. Derived purely from the two existing
+     * single-writer fields so it is automatically correct across ALL
+     * firstMotionTime reset sites (no separate flag to keep in sync). Read
+     * cross-thread by RecordingModeManager for the quiet tier (#174) and by
+     * SafeKeep. The camera rate follows {@link #holdsFullRate()} instead.
      */
     public boolean hasActiveMotion() {
         return firstMotionTime != 0 || recording;
+    }
+
+    /**
+     * @return true while the parked-idle throttle should keep the camera at the
+     * full surveillance rate: an event records, or confirmed motion was seen in
+     * the last {@link RecordingContinuationPolicy#FULL_RATE_HOLD_MS}. An
+     * unconfirmed motion candidate never sets it. Read cross-thread by RMM.
+     */
+    public boolean holdsFullRate() {
+        return RecordingContinuationPolicy.holdsFullRate(recording,
+                android.os.SystemClock.elapsedRealtime(), lastConfirmedMotionElapsedMs);
+    }
+
+    /** Why {@link #holdsFullRate()} reads as it does, for RMM's one line per rate switch. */
+    public String fullRateReason() {
+        if (recording) return "confirmed motion (event recording)";
+        long last = lastConfirmedMotionElapsedMs;
+        if (last <= 0) return "no confirmed motion";
+        long sinceS = Math.max(0L, android.os.SystemClock.elapsedRealtime() - last) / 1000L;
+        return holdsFullRate()
+                ? "confirmed motion " + sinceS + " s ago"
+                : "held " + sinceS + " s after the last motion";
+    }
+
+    /** True while RMM has the quiet-tier AI cadence (#174) applied; true if RMM can't be asked. */
+    private static boolean rmmQuietTierApplied() {
+        try {
+            com.overdrive.app.recording.RecordingModeManager rmm =
+                com.overdrive.app.daemon.CameraDaemon.getRecordingModeManager();
+            return rmm == null || rmm.isQuietTierApplied();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** Counts a motion candidate that left the rate alone, for the line below. */
+    private void noteRateCandidate(long nowElapsed) {
+        rateCandidatesSinceNote++;
+        flushRateCandidateNote(nowElapsed);
+    }
+
+    /**
+     * Logs the candidates counted since the last line, at most once per
+     * RecordingContinuationPolicy.RATE_CANDIDATE_NOTE_MS. Also called every motion tick,
+     * so a count is logged within that time rather than waiting for the next candidate.
+     */
+    private void flushRateCandidateNote(long nowElapsed) {
+        long lastNote = rateCandidateNoteElapsedMs;
+        if (rateCandidatesSinceNote == 0
+                || !RecordingContinuationPolicy.rateCandidateNoteDue(nowElapsed, lastNote)) {
+            return;
+        }
+        int n = rateCandidatesSinceNote;
+        logger.info(lastNote <= 0 || nowElapsed < lastNote
+                ? "Sentry rate: motion candidate ignored until confirmed"
+                : "Sentry rate: " + n + " motion candidate" + (n == 1 ? "" : "s")
+                        + " ignored until confirmed in the last "
+                        + ((nowElapsed - lastNote) / 1000L) + " s");
+        rateCandidateNoteElapsedMs = nowElapsed;
+        rateCandidatesSinceNote = 0;
     }
 
     /**
@@ -13557,6 +13880,12 @@ public class SurveillanceEngineGpu {
         this.approachTriggerMs = (seconds <= 0) ? 0L : seconds * 1000L;
         logger.info("V2 approach trigger set to " + seconds + "s (java=" + approachTriggerMs + "ms"
                 + (approachTriggerMs == 0 ? ", DISABLED)" : ")"));
+    }
+
+    /** Live-update how long a very-close person must stay close before CRITICAL (0 = immediate). */
+    public void setCriticalDwell(int seconds) {
+        SeverityClassifier.setCriticalDwellMs(Math.max(0, seconds) * 1000L);
+        logger.info("Critical dwell set to " + seconds + "s");
     }
     
     /**

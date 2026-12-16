@@ -23,7 +23,8 @@ public class RemoteDevVirtualDisplayAssetTest {
         assertTrue(host.contains("ImageReader.newInstance("));
         assertTrue(host.contains("LOGICAL_WIDTH = 1920"));
         assertTrue(host.contains("STREAM_WIDTH = 960"));
-        assertTrue(host.contains("ImageReader.newInstance(\n            LOGICAL_WIDTH,\n            LOGICAL_HEIGHT"));
+        assertTrue(host.replaceAll("\\s+", " ").contains(
+            "ImageReader.newInstance( LOGICAL_WIDTH, LOGICAL_HEIGHT, PixelFormat.RGBA_8888, MAX_IMAGES, )"));
         assertTrue(host.contains("Rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT)"));
         assertTrue(host.contains("STREAM_FRAME_INTERVAL_MS = 100L"));
         assertTrue(host.contains("RemoteMainActivity::class.java"));
@@ -102,6 +103,76 @@ public class RemoteDevVirtualDisplayAssetTest {
         assertTrue(host.contains("!RemoteDevViewController.isRemoteWindowSecure()"));
         assertTrue(controller.contains("WindowManager.LayoutParams.FLAG_SECURE"));
         assertTrue(controller.contains("rootDisplayId == activityDisplayId"));
+    }
+
+    @Test
+    public void partialConstructionAndOrdinaryCloseShareResourceCleanup() throws Exception {
+        String host = read("src/main/java/com/overdrive/app/remote/RemoteDevVirtualDisplay.kt");
+        String compact = host.replaceAll("\\s+", " ");
+        assertTrue(compact.contains("} catch (error: Throwable) { markClosed() "
+            + "release(openedDisplay, openedReader) throw error }"));
+        assertTrue(compact.contains("if (!markClosed()) return "
+            + "release(virtualDisplay, reader)"));
+        assertTrue(compact.contains("try { imageReader?.setOnImageAvailableListener(null, null) } "
+            + "catch (_: Throwable) {} try { display?.release() }"));
+    }
+
+    @Test
+    public void externalStopOnlyDetachesTheSessionThatOwnsTheCallback() throws Exception {
+        String host = read("src/main/java/com/overdrive/app/remote/RemoteDevVirtualDisplay.kt");
+        String compact = host.replaceAll("\\s+", " ");
+        assertTrue(compact.contains("override fun onStopped() { onDisplayStopped(this@Session) }"));
+        assertTrue(compact.contains("private fun onDisplayStopped(session: Session) { synchronized(lock) { "
+            + "if (active !== session) return detachLocked(session) } session.close() }"));
+    }
+
+    @Test
+    public void protectsAcquiredImagesAcrossCallbackHandoffAndShutdown() throws Exception {
+        String host = read("src/main/java/com/overdrive/app/remote/RemoteDevVirtualDisplay.kt");
+        String pickup = sessionMethod(host, "private fun onImageAvailable(");
+        String submit = sessionMethod(host, "private fun submitImage(");
+        String release = sessionMethod(host, "private fun release(display:");
+        String finish = sessionMethod(host, "private fun finishImageUse(");
+        String close = sessionMethod(host, "private fun releaseImageResources(");
+        assertOrder(pickup, "synchronized(imageUseLock)", "if (closed.get()) return", "imageUsers++",
+            "submitted = submitImage(source)", "if (!submitted) finishImageUse()");
+        assertOrder(submit, "source.acquireLatestImage()", "encoder.execute", "encode(image)",
+            "finally {", "image.close()", "finishImageUse()", "true", "catch (_: Throwable)");
+        assertOrder(release, "encoder.shutdown()", "synchronized(imageUseLock)", "imageUsers == 0",
+            "readerToClose = imageReader", "if (closeNow) releaseImageResources(imageReader)",
+            "encoder.awaitTermination(750, TimeUnit.MILLISECONDS)", "Thread.currentThread().interrupt()");
+        assertFalse(release.contains("imageReader?.close()"));
+        assertOrder(finish, "synchronized(imageUseLock)", "imageUsers--", "imageUsers == 0",
+            "readerToClose = null", "releaseImageResources(pending)");
+        assertOrder(close, "imageReader?.close()", "stagingBitmap", "outputBitmap", "latestFrame.set(null)");
+    }
+
+    @Test
+    public void aDetachedSessionCannotRepublishItsCachedFrame() throws Exception {
+        String host = read("src/main/java/com/overdrive/app/remote/RemoteDevVirtualDisplay.kt");
+        String publication = sessionMethod(host, "private fun publishFrame(");
+        String closing = sessionMethod(host, "private fun markClosed(");
+        assertOrder(publication, "synchronized(imageUseLock)", "if (!closed.get())", "latestFrame.set(frame)");
+        assertOrder(closing, "synchronized(imageUseLock)", "closed.compareAndSet(false, true)",
+            "latestFrame.set(null)");
+        assertTrue(sessionMethod(host, "private fun encode(").contains("publishFrame("));
+    }
+
+    private static String sessionMethod(String source, String signature) {
+        int start = source.indexOf("        " + signature);
+        assertTrue("Missing " + signature, start >= 0);
+        int end = source.indexOf("\n        }", start);
+        assertTrue("Missing end of " + signature, end > start);
+        return source.substring(start, end);
+    }
+
+    private static void assertOrder(String source, String... steps) {
+        int offset = 0;
+        for (String step : steps) {
+            int next = source.indexOf(step, offset);
+            assertTrue("Missing or out of order: " + step, next >= offset);
+            offset = next + step.length();
+        }
     }
 
     private static String read(String moduleRelativePath) throws Exception {

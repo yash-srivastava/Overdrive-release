@@ -18,6 +18,36 @@ public class LogFloodGateTest {
     }
 
     @Test
+    public void daemonsLogOnceToTheirOwnFileAndLogcatKeepsOnlyWarningsOutsideDebug() throws Exception {
+        // Unit tests run the debug flavour with no property set: the saving is on, every level still reaches logcat.
+        assertTrue(DaemonLogger.QUIET_LOGS);
+        assertTrue(DaemonLogger.CONSOLE_ALL_LEVELS);
+        String logger = source("app/src/main/java/com/overdrive/app/logging/DaemonLogger.java");
+        assertTrue(logger.contains("(CONSOLE_ALL_LEVELS || level.ordinal() >= Level.WARN.ordinal())"));
+        assertTrue(logger.contains("!(globalConfig.enableStdoutLog && QUIET_LOGS)"));
+        assertTrue(logger.contains("throwable.printStackTrace(System.out);"));
+        for (String daemon : new String[] {"CameraDaemon", "AccSentryDaemon", "SentryDaemon", "TelegramBotDaemon"}) {
+            String src = source("app/src/main/java/com/overdrive/app/daemon/" + daemon + ".java");
+            assertTrue(daemon, src.contains(".withConsoleLog(!com.overdrive.app.logging.DaemonLogger.QUIET_LOGS)"));
+            assertFalse(daemon, src.contains(".withConsoleLog(true)"));
+        }
+        String manager = source("app/src/main/java/com/overdrive/app/logging/LogManager.kt");
+        assertTrue(manager.contains("DaemonLogger.CONSOLE_ALL_LEVELS || level.ordinal >= LogLevel.WARN.ordinal"));
+    }
+
+    private static String source(String relativePath) throws java.io.IOException {
+        java.nio.file.Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        while (current != null) {
+            for (java.nio.file.Path c : new java.nio.file.Path[] {current.resolve(relativePath),
+                    current.resolve(relativePath.replaceFirst("^app/", ""))}) {
+                if (Files.isRegularFile(c)) return new String(Files.readAllBytes(c), StandardCharsets.UTF_8);
+            }
+            current = current.getParent();
+        }
+        throw new java.io.FileNotFoundException(relativePath);
+    }
+
+    @Test
     public void firstEventOfEachKeyLogs() {
         LogFloodGate g = gate();
         assertTrue(g.offer("3", "", 0L).log);
@@ -115,7 +145,89 @@ public class LogFloodGateTest {
         assertFalse(g.offer("a", "", 4L).log);
     }
 
+    private static LogFloodGate intervalGate() {
+        return new LogFloodGate(60_000L, 30_000L, 10_000L, 8);
+    }
+
     @Test
+    public void aChangingValueLogsAtMostOncePerInterval() {
+        LogFloodGate g = intervalGate();
+        assertTrue(g.offer("id=20", "1", 0L).log);
+        assertFalse(g.offer("id=20", "2", 100L).log);
+        assertFalse(g.offer("id=20", "3", 9_999L).log);
+        assertTrue(g.offer("id=20", "4", 10_000L).log);
+        assertFalse(g.offer("id=20", "5", 10_100L).log);
+    }
+
+    @Test
+    public void aHeldBackChangeLogsWithTheFirstEventAfterTheInterval() {
+        LogFloodGate g = intervalGate();
+        assertTrue(g.offer("id=20", "1", 0L).log);
+        assertFalse(g.offer("id=20", "2", 100L).log);
+        // The value settled at 2 without being logged; repeats inside the interval stay quiet.
+        assertFalse(g.offer("id=20", "2", 5_000L).log);
+        assertTrue(g.offer("id=20", "2", 10_100L).log);
+        assertFalse(g.offer("id=20", "2", 10_200L).log);
+    }
+
+    @Test
+    public void backToTheLoggedValueInsideTheIntervalIsARepeat() {
+        LogFloodGate g = intervalGate();
+        g.offer("id=20", "1", 0L);
+        assertFalse(g.offer("id=20", "2", 100L).log);
+        assertFalse(g.offer("id=20", "1", 200L).log);
+        // After the interval, the value equals the last logged one: nothing new to say.
+        assertFalse(g.offer("id=20", "1", 20_000L).log);
+    }
+
+    @Test
+    public void quietGapAndNewKeyStillLogWithAnInterval() {
+        LogFloodGate g = intervalGate();
+        assertTrue(g.offer("id=20", "1", 0L).log);
+        assertTrue(g.offer("id=28", "1", 50L).log);
+        assertFalse(g.offer("id=20", "1", 29_000L).log);
+        assertTrue(g.offer("id=20", "1", 29_000L + 30_000L).log);
+        assertTrue(g.offer("id=20", "1", 1_000L).log); // backward clock
+    }
+
+    @Test
+    public void heldBackChangesAreCountedInTheSummary() {
+        LogFloodGate g = intervalGate();
+        g.offer("id=20", "0", 0L);
+        for (int i = 1; i <= 5; i++) g.offer("id=20", String.valueOf(i), i * 100L);
+        g.offer("id=20", "5", 600L);
+        g.offer("id=20", "5", 700L);
+        LogFloodGate.Verdict v = g.offer("id=28", "x", 61_000L);
+        // 7 not logged in total, 5 of them value changes.
+        assertTrue(v.summary, v.summary.contains("id=20 x7 (5 changed)"));
+    }
+
+    @Test
+    public void withoutAnIntervalTheSummaryHasNoChangeCount() {
+        LogFloodGate g = gate();
+        g.offer("3", "", 0L);
+        g.offer("3", "", 10L);
+        assertFalse(g.offer("4", "", 60_020L).summary.contains("changed"));
+    }
+
+    @Test
+    public void twoIdsChangingTenTimesASecondLogAboutOncePerTenSecondsEach() {
+        LogFloodGate g = intervalGate();
+        int lines = 0;
+        int counted = 0;
+        int counter = 0;
+        for (long t = 0; t < 3_600_000L; t += 50L) {
+            String key = (t / 50L) % 2 == 0 ? "id=0x36d00020" : "id=0x36d00028";
+            LogFloodGate.Verdict v = g.offer(key, " int=" + (counter++), t);
+            if (v.log) lines++;
+            if (v.summary != null) counted += sum(v.summary);
+        }
+        // 72,000 events in an hour; 2 ids x 360 intervals, plus their first events.
+        assertTrue("lines=" + lines, lines >= 720 && lines <= 724);
+        assertTrue(counted > 70_000);
+    }
+
+        @Test
     public void bothFloodSitesGoThroughTheGateAndKeepTheirLineText() throws Exception {
         String collector = read("src/main/java/com/overdrive/app/byd/BydDataCollector.java");
         int start = collector.indexOf("private void onEnergyCallback(");

@@ -12,7 +12,9 @@
       (btnStopRemove, shown for every editable entry).
   Editable rows are tappable (ripple via ?attr/selectableItemBackground) to
   re-search/replace the entry. All colours are theme attrs so the row is
-  correct in both day and night.
+  correct in both day and night; on the head unit the map's Glass kit paints
+  the row instead (RouteSheetGlass.stopRow). The container's 12 dp padding
+  keeps the row's rounded ripple inside the panel.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -23,7 +25,7 @@
     android:gravity="center_vertical"
     android:minHeight="56dp"
     android:orientation="horizontal"
-    android:paddingHorizontal="20dp"
+    android:paddingHorizontal="8dp"
     android:paddingVertical="8dp">
 
     <FrameLayout
@@ -89,12 +91,11 @@
 
     <ImageView
         android:id="@+id/btnStopUp"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_marginStart="2dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/roadsense_map_move_stop_up"
-        android:padding="7dp"
+        android:padding="13dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_arrow_up"
         android:visibility="gone"
@@ -103,12 +104,11 @@
 
     <ImageView
         android:id="@+id/btnStopDown"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_marginStart="2dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/roadsense_map_move_stop_down"
-        android:padding="7dp"
+        android:padding="13dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_arrow_down"
         android:visibility="gone"
@@ -117,12 +117,11 @@
 
     <ImageView
         android:id="@+id/btnStopRemove"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_marginStart="2dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/roadsense_map_remove_stop"
-        android:padding="8dp"
+        android:padding="14dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_clear"
         app:tint="?attr/colorOnSurfaceVariant"

@@ -13,6 +13,8 @@
         state_waiting: 'Waiting for the car',
         state_listening: 'Listening for “OverDrive”',
         state_push_to_talk: 'Push-to-talk only (wake model not installed)',
+        state_push_to_talk_wake_off: 'Push-to-talk only (wake word off)',
+        state_push_to_talk_plain: 'Push-to-talk only',
         state_unavailable: 'Unavailable',
         status_load_failed: 'Could not load the voice assistant status.',
         engine_health_fmt: 'Lag {lag} ms · {drops} drops/min',
@@ -40,6 +42,8 @@
         command_language_hint: 'Which spoken commands OverDrive listens for. Only commands in this language are recognised locally.',
         direct_fallback_title: 'Allow a direct connection when the proxy is unreachable',
         direct_fallback_desc: 'Hands-free assistant only. If the car\'s privacy proxy accepts the connection but relays nothing for 5 seconds, the voice session is retried once over the car\'s own internet connection. The AI provider then sees the car\'s IP address. Off by default.',
+        wake_word_title: 'Listen for the wake word',
+        wake_word_desc: 'Wakes the assistant when you say “OverDrive”. Turn off to start it only with a mapped button, such as the voice button on the steering wheel; the cabin microphones then run only while you are talking.',
         pause_media_title: 'Pause media while listening',
         pause_media_desc: 'When music or a podcast is playing, saying “OverDrive” pauses it for the command and resumes it afterwards. Turn off to only lower its volume instead.',
         resume_media_title: 'Resume media afterwards',
@@ -233,6 +237,10 @@
             var shareLocation = $('voiceShareLocationWithAi');
             if (shareLocation) shareLocation.addEventListener('change', function () {
                 self.save({ shareLocationWithAi: !!this.checked });
+            });
+            var wakeWord = $('voiceWakeWord');
+            if (wakeWord) wakeWord.addEventListener('change', function () {
+                self.save({ wakeWord: !!this.checked });
             });
             var pauseMedia = $('voicePauseMediaWhileListening');
             if (pauseMedia) pauseMedia.addEventListener('change', function () {
@@ -645,6 +653,9 @@
             var runtime = this.status && this.status.runtime;
             var state = runtime && runtime.state;
             if (!state || state === 'off' || state === 'waiting') return 'waiting';
+            // The engine also reports push_to_talk when the wake word is off or its model failed to load.
+            if (state === 'push_to_talk' && this.config.wakeWord === false) return 'push_to_talk_wake_off';
+            if (state === 'push_to_talk' && runtime.wakeModelPresent !== false) return 'push_to_talk_plain';
             return RUNTIME_STATES[state] ? state : 'unavailable';
         },
 
@@ -684,6 +695,12 @@
                 // Default on (config default); only Hybrid and GenAI talk to a provider.
                 shareLocation.checked = !config || config.shareLocationWithAi !== false;
                 shareLocation.disabled = locked || config.mode === 'local';
+            }
+            var wakeWord = $('voiceWakeWord');
+            if (wakeWord) {
+                // Default on: a missing field (older daemon) renders as checked like the config default.
+                wakeWord.checked = !config || config.wakeWord !== false;
+                wakeWord.disabled = locked;
             }
             var pauseMedia = $('voicePauseMediaWhileListening');
             if (pauseMedia) {

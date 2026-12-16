@@ -12,7 +12,7 @@
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
     <script src="../shared/skeleton.js?v=4"></script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <script>
         if (typeof window.AndroidBridge !== 'undefined') {
             document.documentElement.classList.add('is-app-webview');
@@ -29,7 +29,7 @@
         html.is-app-webview .cabin-listen-btn { display: none !important; }
     </style>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
-    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="stylesheet" href="../shared/leaflet.css" />
     <script src="../shared/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/jmuxer@2.0.4/dist/jmuxer.min.js"></script>
@@ -587,7 +587,7 @@
         .cam-hotspot.cam-all { top: 50%; left: 50%; transform: translate(-50%, -50%); }
         /* OEM Dashcam pill — sits on the hood, just below the FRONT
            hotspot (top:-8px) and offset right of centre so the DVR ring
-           and FRONT ring read as two distinct sensors. The "DVR" label
+           and FRONT ring read as two distinct sensors. The "WINDSHIELD" label
            is anchored to the right side of its hotspot to avoid colliding
            with the FRONT label that sits directly above the same column. */
         .cam-hotspot[data-cam="6"] { top: 30px; left: 62%; transform: translateX(-50%); }
@@ -751,12 +751,14 @@
             justify-content: space-between;
             padding: 14px 16px 0;
         }
-        .selector-card-header h2 { min-width: 0; }
+        .selector-card-header h2 { flex: 0 0 auto; }
 
-        /* All + DVR: a layout choice above the car, in the car hotspots' pill style. */
+        /* All + Windshield: a layout choice above the car, in the car hotspots' pill style.
+           A long label wraps inside the pill rather than splitting the card title. */
         .cam-view-chip {
             display: inline-flex;
-            flex: 0 0 auto;
+            flex: 0 1 auto;
+            min-width: 0;
             align-items: center;
             min-height: 30px;
             margin: 0 0 0 12px;
@@ -771,8 +773,8 @@
             font-weight: 800;
             letter-spacing: 0.06em;
             line-height: 1;
+            text-align: center;
             text-transform: uppercase;
-            white-space: nowrap;
             cursor: pointer;
             -webkit-tap-highlight-color: transparent;
             touch-action: manipulation;
@@ -1813,7 +1815,7 @@
                                      it either selects the combined view or explains its unavailability. -->
                                 <button type="button" class="cam-view-chip" data-cam="9" style="display:none;">
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.5"/><rect x="3" y="11.5" width="8" height="4" rx="1"/><rect x="13" y="11.5" width="8" height="4" rx="1"/><rect x="3" y="17.5" width="8" height="3.5" rx="1"/><rect x="13" y="17.5" width="8" height="3.5" rx="1"/></svg>
-                                    <span data-i18n="stream.combined_view_label">All + DVR</span>
+                                    <span data-i18n="stream.combined_view_label">All + Windshield</span>
                                 </button>
                             </div>
                             <div class="car-selector-bottom">
@@ -1833,14 +1835,14 @@
                                     <!-- OEM Dashcam (data-cam=6). Hidden by default; the
                                          init script unhides it iff /api/settings/quality
                                          reports oemDashcam.oemDashcamCameraId >= 0. The
-                                         "DVR" pill sits on the hood, slightly off-centre
+                                         "WINDSHIELD" pill sits on the hood, slightly off-centre
                                          from the FRONT quadrant marker so users see the
                                          standalone dashcam sensor as distinct from the
                                          AVM front-quadrant stitch. -->
                                     <div class="cam-hotspot cam-dvr" data-cam="6" style="display:none;" onclick="BYD.stream.selectCamera(6)">
                                         <div class="hotspot-pulse"></div>
                                         <div class="hotspot-ring"></div>
-                                        <span class="hotspot-label" data-i18n="stream.hotspot_oem_dashcam">DVR</span>
+                                        <span class="hotspot-label" data-i18n="stream.hotspot_oem_dashcam">WINDSHIELD</span>
                                     </div>
                                     <div class="cam-hotspot" data-cam="3" onclick="BYD.stream.selectCamera(3)">
                                         <div class="hotspot-pulse"></div>
@@ -1939,15 +1941,15 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/cabin-audio.js?v=4"></script>
+    <script src="../shared/cabin-audio.js?v=5"></script>
     <script src="../shared/stream.js?v=index12"></script>
     <script src="../shared/map.js?v=13"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2"></script>
     <script>
         // Diagnostic only (sessionStorage od.broadwayAbDiagnostic='1'). Modes live in
         // sessionStorage and reload in place: the app's /live-view route 404s on a query.

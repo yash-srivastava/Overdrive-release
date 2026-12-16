@@ -27,7 +27,7 @@ window.SK = (function () {
         { id: 'settings', preset: 'wifi_any', backfill: false }
     ];
     var PRESETS = ['wifi_any', 'wifi_home', 'wifi_or_mobile', 'home_charging', 'home_night', 'manual', 'custom'];
-    var PROVIDERS = ['gdrive', 'onedrive', 'dropbox', 'nextcloud', 'webdav', 'sftp', 's3'];
+    var PROVIDERS = ['gdrive', 'onedrive', 'dropbox', 'nextcloud', 'webdav', 'sftp', 'smb', 's3'];
     var CONSUMER = { gdrive: 1, onedrive: 1, dropbox: 1 };
 
     var S3_PRESETS = [
@@ -58,21 +58,11 @@ window.SK = (function () {
     };
     var DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
-    // ── utilities ───────────────────────────────────────────────────────────
+    var t = window.SafeKeepCommon.t;
+    var fmtBytes = window.SafeKeepCommon.fmtBytes;
+    var reasonText = window.SafeKeepCommon.reasonText;
 
-    function t(key, fallback, vars) {
-        var s = null;
-        try { s = (window.BYD && BYD.i18n) ? BYD.i18n.t(key, vars) : null; } catch (e) { s = null; }
-        if (!s || s === key) {
-            s = fallback == null ? key : fallback;
-            if (vars) {
-                for (var k in vars) {
-                    if (vars.hasOwnProperty(k)) s = s.split('{' + k + '}').join(String(vars[k]));
-                }
-            }
-        }
-        return s;
-    }
+    // ── utilities ───────────────────────────────────────────────────────────
 
     function esc(s) {
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -119,15 +109,6 @@ window.SK = (function () {
         });
     }
 
-    function fmtBytes(n) {
-        n = Number(n) || 0;
-        if (n < 1024) return BYD.units.size(n, 'B', 0);
-        var u = ['KB', 'MB', 'GB', 'TB'];
-        var i = -1;
-        do { n = n / 1024; i++; } while (n >= 1024 && i < u.length - 1);
-        return BYD.units.size(n, u[i], n >= 100 ? 0 : n >= 10 ? 1 : 2);
-    }
-
     // The daemon sends the reset day as yyyy-MM-dd; show it in the app language ("5 janvier").
     function fmtDay(iso) {
         var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
@@ -159,6 +140,7 @@ window.SK = (function () {
             gdrive: t('safekeep.p_gdrive', 'Google Drive'), onedrive: t('safekeep.p_onedrive', 'OneDrive'),
             dropbox: t('safekeep.p_dropbox', 'Dropbox'), nextcloud: t('safekeep.p_nextcloud', 'Nextcloud'),
             webdav: t('safekeep.p_webdav', 'WebDAV / NAS'), sftp: t('safekeep.p_sftp', 'SFTP'),
+            smb: t('safekeep.p_smb', 'SMB / Windows share'),
             s3: t('safekeep.p_s3', 'S3-compatible')
         };
         return m[type] || type;
@@ -174,6 +156,7 @@ window.SK = (function () {
             nextcloud: t('safekeep.pd_nextcloud', 'Your Nextcloud server. Approve SafeKeep on your phone.'),
             webdav: t('safekeep.pd_webdav', 'Synology, QNAP, Hetzner Storage Box, Koofr, pCloud and other WebDAV servers.'),
             sftp: t('safekeep.pd_sftp', 'Any SSH server or NAS with SFTP; resumable.'),
+            smb: t('safekeep.pd_smb', 'Windows, Samba and NAS shares over a trusted network or VPN.'),
             s3: t('safekeep.pd_s3', 'Cloudflare R2, Backblaze B2, AWS, Wasabi, MinIO… Best for evidence-grade retention.')
         };
         return m[type] || '';
@@ -184,7 +167,7 @@ window.SK = (function () {
         var server = '<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/>';
         var bucket = '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>';
         var terminal = '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>';
-        var body = (type === 's3') ? bucket : (type === 'sftp') ? terminal : (type === 'webdav' || type === 'nextcloud') ? server : cloud;
+        var body = (type === 's3') ? bucket : (type === 'sftp') ? terminal : (type === 'webdav' || type === 'nextcloud' || type === 'smb') ? server : cloud;
         return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>';
     }
 
@@ -201,7 +184,7 @@ window.SK = (function () {
 
     function laneDesc(id) {
         var m = {
-            evidence: t('safekeep.lane_evidence_desc', 'Sentry events, proximity alerts and clips you save. The snapshot and timeline go first, then the video.'),
+            evidence: t('safekeep.lane_evidence_selected_desc', 'Sentry events, proximity alerts and clips you save. Enabled snapshots and timelines go first, then the video.'),
             archive: t('safekeep.lane_archive_desc', 'Continuous driving footage (cam_*.mp4) — about 1.3 GB per hour at default quality. Best for a NAS or S3 bucket on home Wi-Fi.'),
             trips: t('safekeep.lane_trips_desc', 'Trip summaries and GPS tracks. Small, and restorable onto a new head unit.'),
             tripExports: t('safekeep.lane_tripExports_desc', 'A GPX track per trip that opens in any maps app.'),
@@ -234,57 +217,6 @@ window.SK = (function () {
             custom: t('safekeep.preset_custom_desc', 'Choose network, vehicle state, time window and conditions.')
         };
         return m[id] || '';
-    }
-
-    function reasonText(code) {
-        if (!code) return '';
-        var m = {
-            offline: t('safekeep.r_offline', 'No internet connection'),
-            waiting_wifi: t('safekeep.r_waiting_wifi', 'Waiting for Wi-Fi'),
-            waiting_home_wifi: t('safekeep.r_waiting_home_wifi', 'Waiting for home Wi-Fi'),
-            hotspot_is_mobile: t('safekeep.r_hotspot', 'Connected to a phone hotspot (counts as mobile data)'),
-            waiting_mobile: t('safekeep.r_waiting_mobile', 'Wi-Fi uploads are turned off for this item'),
-            waiting_parked: t('safekeep.r_waiting_parked', 'Waiting until the car is parked'),
-            waiting_driving: t('safekeep.r_waiting_driving', 'Waiting until the car is driving'),
-            waiting_charging: t('safekeep.r_waiting_charging', 'Waiting for charging'),
-            outside_window: t('safekeep.r_outside_window', 'Outside the upload time window'),
-            manual_only: t('safekeep.r_manual_only', 'Uploads only when you ask'),
-            conditions_not_met: t('safekeep.r_conditions', 'Waiting for your custom conditions'),
-            conditions_invalid: t('safekeep.r_conditions_invalid', 'Custom conditions are invalid'),
-            clock_not_set: t('safekeep.r_clock', 'Waiting for the car clock to be set'),
-            on_only_mode: t('safekeep.r_on_only', 'Car is off ("Vehicle on only" mode)'),
-            low_12v: t('safekeep.r_low_12v', 'Paused to protect the 12 V battery'),
-            parked_time_cap: t('safekeep.r_parked_cap', 'Parked upload time used up for this stop'),
-            too_hot: t('safekeep.r_too_hot', 'Paused: head unit is hot'),
-            recorder_busy: t('safekeep.r_recorder_busy', 'Paused: the recorder needs the card'),
-            event_recording: t('safekeep.r_event', 'Paused while an event is recording'),
-            live_view: t('safekeep.r_live_view', 'Paused while live view is open'),
-            interactive: t('safekeep.r_interactive', 'Paused for blind spot / voice / remote view'),
-            mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
-            waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for home Wi-Fi (local network destination)'),
-            paused_by_user: t('safekeep.r_paused', 'Paused by you'),
-            backoff: t('safekeep.r_backoff', 'Retrying shortly'),
-            rate_limited: t('safekeep.r_rate_limited', 'Storage asked us to slow down; retrying'),
-            dest_needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
-            needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
-            dest_quota_full: t('safekeep.r_quota_full', 'Storage is full'),
-            quota_full: t('safekeep.r_quota_full', 'Storage is full'),
-            LOCAL_IO: t('safekeep.r_local_io', 'Waiting for the SD card / file'),
-            paused: t('safekeep.r_paused_generic', 'Paused'),
-            yield: t('safekeep.r_yield', 'Waiting behind a higher-priority upload'),
-            stopping: t('safekeep.r_paused_generic', 'Paused'),
-            disabled: t('safekeep.disabled', 'Disabled'),
-            dest_unavailable: t('safekeep.r_dest_unavailable', 'Storage settings need attention'),
-            NETWORK: t('safekeep.r_network', 'Connection problem; retrying'),
-            SESSION_GONE: t('safekeep.r_restarting', 'Restarting the upload'),
-            CLOCK_SKEW: t('safekeep.r_clock', 'Waiting for the car clock to be set'),
-            PERMANENT: t('safekeep.r_refused', 'The storage refused the upload'),
-            CONFLICT: t('safekeep.r_conflict', 'The file changed on the storage; retrying'),
-            unrouted: t('safekeep.r_skipped_unrouted', 'No longer in your SafeKeep rules'),
-            empty: t('safekeep.r_skipped_empty', 'The file was empty'),
-            user: t('safekeep.r_skipped_user', 'Skipped by you')
-        };
-        return m[code] || code.replace(/_/g, ' ');
     }
 
     function destState(id) {
@@ -730,6 +662,7 @@ window.SK = (function () {
         if (p === 'webdav') return webdavForm();
         if (p === 's3') return s3Form();
         if (p === 'sftp') return sftpForm();
+        if (p === 'smb') return smbForm();
     }
 
     /** One-time walkthrough for a user's own Google sign-in (this build ships none for Google). */
@@ -1065,21 +998,66 @@ window.SK = (function () {
         });
     }
 
-    function saveNewDest(m, payload) {
-        api('POST', '/api/safekeep/dest/add', payload).then(function (r) {
-            if (!r.success) { toast(r.message || r.error || t('common.error', 'Error'), 'error'); return; }
-            m.close();
-            load().then(function () { testDest(r.id); });
-        });
+    function saveNewDest(m, payload, existing) {
+        if (m.saving) return;
+        m.saving = true;
+        if (existing) payload.id = existing.id;
+        var proceed = existing ? confirm(connectionTitle(existing, existing.type), connectionWarning(),
+            t('safekeep.save_test', 'Save & test'), true) : Promise.resolve(true);
+        proceed.then(function (yes) {
+            if (!yes) return;
+            function submit() {
+                return api('POST', existing ? '/api/safekeep/dest/reconfigure' : '/api/safekeep/dest/add', payload).then(function (r) {
+                    if (existing && r.trust) {
+                        var trust = r.trust;
+                        var message = trust.hostKeySha256
+                            ? (trust.changed ? t('safekeep.hostkey_changed', 'The server host key changed. Verify it before trusting.')
+                                : t('safekeep.hostkey_confirm', 'Verify the host key against your server.'))
+                            : t('safekeep.cert_untrusted', 'Verify the certificate fingerprint against your server.');
+                        return confirm(connectionTitle(existing, existing.type), message + '\nSHA-256 ' +
+                            (trust.hostKeySha256 || trust.certSha256), (trust.hostKeySha256 ? t('safekeep.trust_key', 'Trust this host key') : t('safekeep.trust', 'Trust this certificate')), true)
+                            .then(function (accepted) {
+                                if (!accepted) return;
+                                payload.trust = trust;
+                                return submit();
+                            });
+                    }
+                    if (!r.success) { toast(r.message || r.error || t('common.error', 'Error'), 'error'); return; }
+                    m.close();
+                    load().then(function () {
+                        if (!existing) testDest(r.id);
+                        else toast(t('safekeep.saved', 'Saved'), 'success');
+                    });
+                });
+            }
+            return submit();
+        }).catch(function () {
+            toast(t('common.error', 'Error'), 'error');
+        }).then(function () { m.saving = false; });
     }
 
-    function webdavForm() {
+    function connectionTitle(d, type) {
+        return d ? t('safekeep.edit_connection_x', 'Edit connection: {name}', { name: d.name })
+            : t('safekeep.connect_x', 'Connect {name}', { name: typeLabel(type) });
+    }
+
+    function connectionWarning() {
+        return t('safekeep.edit_connection_notice',
+            'Enter the credentials again. The new connection is tested before saving. Pending uploads and backup rules are kept; completed upload history is reset. Files already uploaded stay on the old server.');
+    }
+
+    function connectionNotice(d) {
+        return d ? '<p class="setting-desc">' + esc(connectionWarning()) + '</p>' : '';
+    }
+
+    function webdavForm(d) {
+        var p = (d && d.params) || {};
         openModal({
-            title: t('safekeep.connect_x', 'Connect {name}', { name: typeLabel('webdav') }),
-            body: field('skDavUrl', t('safekeep.webdav_url', 'WebDAV address (https://nas:5006/folder)'), '', 'url')
-                + field('skDavUser', t('safekeep.username', 'Username'), '')
+            title: connectionTitle(d, 'webdav'),
+            body: connectionNotice(d) + field('skDavUrl', t('safekeep.webdav_url', 'WebDAV address (https://nas:5006/folder)'), p.url || '', 'url')
+                + field('skDavUser', t('safekeep.username', 'Username'), d ? d.username || p.username || '' : '')
                 + field('skDavPass', t('safekeep.password', 'Password or app password'), '', 'password')
-                + settingRow(t('safekeep.proxy', 'Connection'), '', select('skDavProxy', proxyOptions(), 'auto')),
+                + settingRow(t('safekeep.proxy', 'Connection'), '', select('skDavProxy', proxyOptions(), d ? d.proxyMode || 'auto' : 'auto')),
             actions: [
                 { label: t('common.cancel', 'Cancel'), onClick: function (m) { m.close(); } },
                 {
@@ -1090,29 +1068,30 @@ window.SK = (function () {
                             type: 'webdav', proxyMode: val('skDavProxy'),
                             params: { url: url, username: val('skDavUser').trim() },
                             secrets: { username: val('skDavUser').trim(), password: val('skDavPass') }
-                        });
+                        }, d);
                     }
                 }
             ]
         });
     }
 
-    function s3Form() {
+    function s3Form(d) {
+        var p = (d && d.params) || {};
         var presetOpts = S3_PRESETS.map(function (p) { return [p.id, p.name || t('safekeep.s3_custom', 'Other S3-compatible')]; });
         var m = openModal({
-            title: t('safekeep.connect_x', 'Connect {name}', { name: typeLabel('s3') }),
-            body: settingRow(t('safekeep.s3_provider', 'Provider'), '', select('skS3Preset', presetOpts, 'r2'))
-                + field('skS3Endpoint', t('safekeep.s3_endpoint', 'Endpoint URL'), S3_PRESETS[0].endpoint, 'url')
-                + field('skS3Region', t('safekeep.s3_region', 'Region'), S3_PRESETS[0].region)
-                + field('skS3Bucket', t('safekeep.s3_bucket', 'Bucket'), '')
-                + field('skS3Prefix', t('safekeep.s3_prefix', 'Folder prefix (optional)'), '')
+            title: connectionTitle(d, 's3'),
+            body: connectionNotice(d) + settingRow(t('safekeep.s3_provider', 'Provider'), '', select('skS3Preset', presetOpts, d ? p.provider || 'custom' : 'r2'))
+                + field('skS3Endpoint', t('safekeep.s3_endpoint', 'Endpoint URL'), d ? p.endpoint || '' : S3_PRESETS[0].endpoint, 'url')
+                + field('skS3Region', t('safekeep.s3_region', 'Region'), d ? p.region || 'us-east-1' : S3_PRESETS[0].region)
+                + field('skS3Bucket', t('safekeep.s3_bucket', 'Bucket'), p.bucket || '')
+                + field('skS3Prefix', t('safekeep.s3_prefix', 'Folder prefix (optional)'), p.prefix || '')
                 + field('skS3Key', t('safekeep.s3_key', 'Access key ID'), '')
                 + field('skS3Secret', t('safekeep.s3_secret', 'Secret access key'), '', 'password')
-                + settingRow(t('safekeep.s3_path', 'Path-style URLs'), '', toggle('skS3Path', true))
-                + settingRow(t('safekeep.s3_writeonly', 'Write-only key'), t('safekeep.s3_writeonly_desc', 'The key can add files but not read or delete them — evidence can\'t be erased from the car. Retention then needs a bucket lifecycle rule.'), toggle('skS3WriteOnly', false))
+                + settingRow(t('safekeep.s3_path', 'Path-style URLs'), '', toggle('skS3Path', p.pathStyle !== false))
+                + settingRow(t('safekeep.s3_writeonly', 'Write-only key'), t('safekeep.s3_writeonly_desc', 'The key can add files but not read or delete them — evidence can\'t be erased from the car. Retention then needs a bucket lifecycle rule.'), toggle('skS3WriteOnly', !!p.writeOnly))
                 + '<div class="info-box-note" style="margin-top:8px;"><svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
                 + '<div class="info-note">' + esc(t('safekeep.s3_least_priv', 'Create a key limited to this one bucket. Then a key taken from the car can\'t touch anything else in your account.')) + '</div></div>'
-                + settingRow(t('safekeep.proxy', 'Connection'), '', select('skS3Proxy', proxyOptions(), 'auto')),
+                + settingRow(t('safekeep.proxy', 'Connection'), '', select('skS3Proxy', proxyOptions(), d ? d.proxyMode || 'auto' : 'auto')),
             actions: [
                 { label: t('common.cancel', 'Cancel'), onClick: function (mm) { mm.close(); } },
                 {
@@ -1128,7 +1107,7 @@ window.SK = (function () {
                                 provider: val('skS3Preset')
                             },
                             secrets: { accessKeyId: val('skS3Key').trim(), secretAccessKey: val('skS3Secret') }
-                        });
+                        }, d);
                     }
                 }
             ]
@@ -1145,29 +1124,67 @@ window.SK = (function () {
         return m;
     }
 
-    function sftpForm() {
+    function smbForm(d) {
+        var p = (d && d.params) || {};
         openModal({
-            title: t('safekeep.connect_x', 'Connect {name}', { name: typeLabel('sftp') }),
-            body: field('skSftpHost', t('safekeep.host', 'Host (NAS address)'), '')
-                + field('skSftpPort', t('safekeep.port', 'Port'), '22', 'number')
-                + field('skSftpUser', t('safekeep.username', 'Username'), '')
+            title: connectionTitle(d, 'smb'),
+            body: connectionNotice(d) + field('skSmbHost', t('safekeep.host', 'Host (NAS address)'), p.host || '')
+                + field('skSmbPort', t('safekeep.port', 'Port'), p.port || 445, 'number')
+                + field('skSmbShare', t('safekeep.smb_share', 'Share name (e.g. backups)'), p.share || '')
+                + field('skSmbRoot', t('safekeep.smb_root', 'Folder within share (optional)'), p.rootPath || '')
+                + field('skSmbDomain', t('safekeep.smb_domain', 'Domain or workgroup (optional)'), d ? d.domain || '' : '')
+                + field('skSmbUser', t('safekeep.username', 'Username'), d ? d.username || '' : '')
+                + field('skSmbPass', t('safekeep.smb_password', 'Password'), '', 'password'),
+            actions: [
+                { label: t('common.cancel', 'Cancel'), onClick: function (m) { m.close(); } },
+                {
+                    label: t('safekeep.save_test', 'Save & test'), cls: 'btn-primary', onClick: function (m) {
+                        var port = Number(val('skSmbPort'));
+                        if (!val('skSmbHost').trim() || !val('skSmbShare').trim() || !val('skSmbUser').trim()
+                            || !Number.isInteger(port) || port < 1 || port > 65535) {
+                            toast(t('safekeep.smb_required', 'Enter a host, valid port, share and username'), 'warning'); return;
+                        }
+                        saveNewDest(m, {
+                            type: 'smb', proxyMode: 'direct',
+                            params: { host: val('skSmbHost').trim(), port: port, share: val('skSmbShare').trim(),
+                                rootPath: val('skSmbRoot').trim() },
+                            secrets: { username: val('skSmbUser').trim(), domain: val('skSmbDomain').trim(),
+                                password: val('skSmbPass') }
+                        }, d);
+                    }
+                }
+            ]
+        });
+    }
+
+    function sftpForm(d) {
+        var p = (d && d.params) || {};
+        openModal({
+            title: connectionTitle(d, 'sftp'),
+            body: connectionNotice(d) + field('skSftpHost', t('safekeep.host', 'Host (NAS address)'), p.host || '')
+                + field('skSftpPort', t('safekeep.port', 'Port'), p.port || 22, 'number')
+                + field('skSftpUser', t('safekeep.username', 'Username'), d ? d.username || '' : '')
                 + field('skSftpPass', t('safekeep.password_opt', 'Password (or use a key below)'), '', 'password')
                 + textarea('skSftpKey', t('safekeep.private_key', 'Private key (RSA or ECDSA, optional)'), '')
                 + field('skSftpPassphrase', t('safekeep.passphrase', 'Key passphrase (optional)'), '', 'password')
-                + field('skSftpRoot', t('safekeep.root_path', 'Folder on the server (e.g. /volume1/dashcam)'), ''),
+                + field('skSftpRoot', t('safekeep.root_path', 'Folder on the server (e.g. /volume1/dashcam)'), p.rootPath || ''),
             actions: [
                 { label: t('common.cancel', 'Cancel'), onClick: function (m) { m.close(); } },
                 {
                     label: t('safekeep.save_test', 'Save & test'), cls: 'btn-primary', onClick: function (m) {
                         if (!val('skSftpHost').trim()) { toast(t('safekeep.err_host', 'Enter the host'), 'warning'); return; }
+                        var port = Number(val('skSftpPort'));
+                        if (d && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+                            toast(t('safekeep.invalid_port', 'Enter a valid port (1–65535)'), 'warning'); return;
+                        }
                         var sec = { username: val('skSftpUser').trim() };
                         if (val('skSftpPass')) sec.password = val('skSftpPass');
                         if (val('skSftpKey').trim()) { sec.privateKey = val('skSftpKey').trim(); sec.passphrase = val('skSftpPassphrase'); }
                         saveNewDest(m, {
-                            type: 'sftp',
-                            params: { host: val('skSftpHost').trim(), port: parseInt(val('skSftpPort'), 10) || 22, rootPath: val('skSftpRoot').trim() },
+                            type: 'sftp', proxyMode: d ? d.proxyMode || 'auto' : 'auto',
+                            params: { host: val('skSftpHost').trim(), port: d ? port : parseInt(val('skSftpPort'), 10) || 22, rootPath: val('skSftpRoot').trim() },
                             secrets: sec
-                        });
+                        }, d);
                     }
                 }
             ]
@@ -1180,9 +1197,13 @@ window.SK = (function () {
         var ret = d.retention || {};
         var enc = d.encryption || {};
         var encOn = enc.mode === 'age' && enc.recipients && enc.recipients.length;
-        var body = field('skEdName', t('safekeep.name', 'Name'), d.name)
+        var canEditConnection = d.type === 'smb' || d.type === 'sftp' || d.type === 's3'
+            || (d.type === 'webdav' && !(d.params && d.params.mode === 'nextcloud'));
+        var body = (canEditConnection ? '<div class="byd-action-row"><button class="btn btn-secondary" id="skEdConnection">'
+            + esc(t('safekeep.edit_connection', 'Edit server connection')) + '</button></div>' : '')
+            + field('skEdName', t('safekeep.name', 'Name'), d.name)
             + settingRow(t('safekeep.enabled', 'Enabled'), '', toggle('skEdEnabled', d.enabled !== false))
-            + settingRow(t('safekeep.proxy', 'Connection'), '', select('skEdProxy', proxyOptions(), d.proxyMode || 'auto'))
+            + (d.type === 'smb' ? '' : settingRow(t('safekeep.proxy', 'Connection'), '', select('skEdProxy', proxyOptions(), d.proxyMode || 'auto')))
             + settingRow(t('safekeep.layout', 'Folder layout'), t('safekeep.layout_desc', 'Readable: dated folders you can browse. Compact: lifecycle-friendly prefixes.'),
                 select('skEdLayout', [['human', t('safekeep.layout_human', 'Readable')], ['machine', t('safekeep.layout_machine', 'Compact')]], d.layout || (d.type === 's3' ? 'machine' : 'human')))
             + '<div class="sk-sub">' + esc(t('safekeep.retention', 'Keep in storage')) + '</div>'
@@ -1204,7 +1225,7 @@ window.SK = (function () {
                     label: t('safekeep.save', 'Save'), cls: 'btn-primary', onClick: function (mm) {
                         var patch = {
                             id: d.id, name: val('skEdName').trim() || d.name, enabled: checked('skEdEnabled'),
-                            proxyMode: val('skEdProxy'), layout: val('skEdLayout'),
+                            proxyMode: d.type === 'smb' ? 'direct' : val('skEdProxy'), layout: val('skEdLayout'),
                             retention: { eventsDays: parseInt(val('skEdEvents'), 10), archiveDays: parseInt(val('skEdArchive'), 10), maxQuotaPct: parseInt(val('skEdQuota'), 10), settingsKeep: (ret.settingsKeep || 10) }
                         };
                         if (checked('skEdEncrypt')) {
@@ -1226,6 +1247,23 @@ window.SK = (function () {
                 }
             ]
         });
+        function editValues() {
+            return JSON.stringify(Array.from(m.body.querySelectorAll('input, select, textarea')).map(function (el) {
+                return el.type === 'checkbox' ? el.checked : el.value;
+            }));
+        }
+        var initialEdit = editValues();
+        if (canEditConnection) $('skEdConnection').onclick = function () {
+            if (editValues() !== initialEdit) {
+                toast(t('safekeep.edit_connection_save_first', 'Save or cancel your current edits before changing the server connection.'), 'warning');
+                return;
+            }
+            m.close();
+            if (d.type === 'smb') smbForm(d);
+            else if (d.type === 'sftp') sftpForm(d);
+            else if (d.type === 's3') s3Form(d);
+            else webdavForm(d);
+        };
         $('skEdEncrypt').onchange = function () { $('skEdEncBox').style.display = this.checked ? '' : 'none'; };
         $('skEdGen').onclick = function () { generateKey(function (recipient) { $('skEdRecipient').value = recipient; }); };
         return m;
@@ -1236,7 +1274,7 @@ window.SK = (function () {
         if (d.type === 's3') {
             h = field('skEdS3Key', t('safekeep.s3_key', 'Access key ID') + (d.accessKeyHint ? ' (' + d.accessKeyHint + ')' : ''), '')
                 + field('skEdS3Secret', t('safekeep.s3_secret_keep', 'Secret access key (leave empty to keep)'), '', 'password');
-        } else if (d.type === 'webdav' && !(d.params && d.params.mode === 'nextcloud')) {
+        } else if (d.type === 'smb' || (d.type === 'webdav' && !(d.params && d.params.mode === 'nextcloud'))) {
             h = field('skEdPass', t('safekeep.password_keep', 'Password (leave empty to keep)'), '', 'password');
         } else if (d.type === 'sftp') {
             h = field('skEdPass', t('safekeep.password_keep', 'Password (leave empty to keep)'), '', 'password')
@@ -1368,11 +1406,12 @@ window.SK = (function () {
                 if (l.id === 'evidence') {
                     h += '<div class="sk-sub">' + esc(t('safekeep.include', 'Include')) + '</div>'
                         + settingRow(t('safekeep.inc_sentry', 'Sentry events'), '', toggle('skInc_sentry', r.includeSentry !== false))
+                        + settingRow(t('safekeep.inc_sentry_thumbnails', 'Sentry event thumbnails'), t('safekeep.inc_sentry_thumbnails_desc', 'Back up event photos. Turning this off keeps videos and timelines in your backup and does not delete existing files.'), toggle('skInc_sentry_thumbnails', r.includeSentryThumbnails !== false))
                         + settingRow(t('safekeep.inc_proximity', 'Proximity alerts'), '', toggle('skInc_proximity', r.includeProximity !== false))
                         + settingRow(t('safekeep.inc_replay', 'Clips you save'), '', toggle('skInc_replay', r.includeReplay !== false));
                 }
                 if (l.id === 'archive') {
-                    h += settingRow(t('safekeep.inc_dvr', 'Include OEM Dashcam clips (dvr_*.mp4)'), '', toggle('skInc_dvr', r.includeOemDashcam !== false));
+                    h += settingRow(t('safekeep.inc_dvr', 'Include windshield camera clips (dvr_*.mp4)'), '', toggle('skInc_dvr', r.includeOemDashcam !== false));
                 }
                 h += '<div class="sk-sub">' + esc(t('safekeep.when', 'When')) + '</div>'
                     + '<div class="mode-selector" role="radiogroup">';
@@ -1384,7 +1423,7 @@ window.SK = (function () {
                 h += '</div>';
                 if (l.id === 'evidence' && preset !== 'custom' && preset !== 'manual' && preset !== 'wifi_or_mobile') {
                     var snap = rule.network && rule.network.mobile === 'snapshots';
-                    h += settingRow(t('safekeep.snapshots_mobile', 'Send snapshots over mobile data'), t('safekeep.snapshots_mobile_desc', 'The event photo and timeline (a few KB) go right away; the video waits for Wi-Fi.'), toggle('skSnapMobile', snap));
+                    h += settingRow(t('safekeep.snapshots_mobile', 'Send snapshots over mobile data'), t('safekeep.snapshots_mobile_selected_desc', 'Small event files (timeline and enabled thumbnails) go right away; the video waits for Wi-Fi.'), toggle('skSnapMobile', snap));
                 }
                 if (preset === 'custom') h += customRuleHtml(l.id, rule);
                 if (l.backfill) {
@@ -1501,6 +1540,7 @@ window.SK = (function () {
         var preset = r.rule.preset;
         if (laneId === 'evidence') {
             if ($('skInc_sentry')) r.includeSentry = checked('skInc_sentry');
+            if ($('skInc_sentry_thumbnails')) r.includeSentryThumbnails = checked('skInc_sentry_thumbnails');
             if ($('skInc_proximity')) r.includeProximity = checked('skInc_proximity');
             if ($('skInc_replay')) r.includeReplay = checked('skInc_replay');
             if ($('skSnapMobile')) {

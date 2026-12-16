@@ -184,6 +184,7 @@ class OnboardingHost(
                     state.cameraStep == OnboardingState.CameraStep.SAVED_OK,
                     state.dashboardTourDone,
                 )
+                currentStep = OnboardingConfigPolicy.replayStep(currentStep, replayMode)
                 renderCurrent()
             }
         }
@@ -410,7 +411,7 @@ class OnboardingHost(
 
     private fun launchDashboardChapter() {
         val ov = overlay ?: return
-        DashboardTourCoach(activity, ov, state) {
+        DashboardTourCoach(activity, ov, state, replayMode) {
             currentStep = SetupStep.DONE
             renderCurrent()
         }.begin()

@@ -23,28 +23,74 @@ import java.util.List;
 /**
  * The app in front on display 0 and the running ones, for the dock's live underline and the Home highlight.
  *
- * <p>A task stack listener (the system's own change notices, no polling) marks the list dirty; a read 80 ms later
- * coalesces a transition's burst of notices into one {@code getTasks} call. The listener is a plain Binder that answers
- * every ITaskStackListener call the same way, so it works whatever methods this Android version's interface has.
- * Bar state thread.
+ * <p>A task stack listener (the system's own change notices, no polling) marks the list dirty; a read 80 ms after the
+ * last notice coalesces a transition's burst into one {@code getTasks} call. The bar also reads {@link #FIRST_READ_MS}
+ * after a burst's first notice ({@code onEarly}), for the top band to know a new app in front at once: Android 13 sends
+ * notices for most of a second while some apps open, which held the read back that long. The listener is a plain
+ * Binder that answers every ITaskStackListener call the same way, so it works whatever methods this Android version's
+ * interface has.
+ * Bar state thread; {@link com.overdrive.app.foreground.ForegroundTracker} runs its own on its thread, for features
+ * that need the app in front whether or not the bar is drawn.
  */
-final class BarTasks {
-    private static final long COALESCE_MS = 80L;
+public final class BarTasks {
+    static final long COALESCE_MS = 80L;
+    /** A burst's first notice is read this soon too (the notices of its first moment together). */
+    static final long FIRST_READ_MS = 20L;
     private static final int MAX_TASKS = 32;
     private static final String DESCRIPTOR = "android.app.ITaskStackListener";
 
-    private final Handler handler;
+    @Nullable private final Handler handler;
     private final Runnable onChange;
+    /** Runs {@link #FIRST_READ_MS} after a burst's first notice too; null: only at its end. */
+    @Nullable private final Runnable onEarly;
     private final DaemonLogger log;
     private Object atm;
     private Object listener;
     private boolean registered;
     @Nullable private String homePackage;
     private long homeCheckedAt = -1L;
+    /** The top activity's class in display 0's front task at the last {@link #read}; null when unknown. */
+    @Nullable private volatile String frontActivity;
+    /** The notices of the burst under way (binder threads and the handler's). */
+    private final Burst burst = new Burst();
+
+    /** When a burst of notices reads the tasks: soon after its first notice, and once it has gone quiet. Pure. */
+    static final class Burst {
+        private long firstAt = -1L;
+        private int notices;
+
+        /** A notice at now; true when it starts a burst (read it soon). */
+        synchronized boolean notice(long now) {
+            notices++;
+            if (firstAt >= 0L) return false;
+            firstAt = now;
+            return true;
+        }
+
+        /** The burst went quiet at now: how long it lasted (ms) and how many notices, for the log; it is over. */
+        synchronized long[] end(long now) {
+            long[] r = {firstAt >= 0L ? now - firstAt : 0L, notices};
+            firstAt = -1L;
+            notices = 0;
+            return r;
+        }
+    }
+
+    private final Runnable early = new Runnable() {
+        @Override
+        public void run() {
+            Runnable r = onEarly;
+            if (r != null) r.run();
+        }
+    };
 
     private final Runnable changed = new Runnable() {
         @Override
         public void run() {
+            long[] b = burst.end(android.os.SystemClock.uptimeMillis());
+            if (com.overdrive.app.BuildConfig.DEBUG && onEarly != null && b[1] > 1) {
+                log.info("Bar tasks: " + b[1] + " notices over " + b[0] + " ms (read at its start and its end)");
+            }
             onChange.run();
         }
     };
@@ -53,6 +99,10 @@ final class BarTasks {
         @Override
         protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
             if (code >= FIRST_CALL_TRANSACTION && code <= LAST_CALL_TRANSACTION) {
+                if (handler == null) return true;
+                if (burst.notice(android.os.SystemClock.uptimeMillis()) && onEarly != null) {
+                    handler.postDelayed(early, FIRST_READ_MS);
+                }
                 handler.removeCallbacks(changed);
                 handler.postDelayed(changed, COALESCE_MS);
                 return true;
@@ -65,15 +115,26 @@ final class BarTasks {
         }
     };
 
-    BarTasks(Handler handler, Runnable onChange, DaemonLogger log) {
+    /**
+     * {@code onChange} runs on {@code handler}'s thread, a moment after the tasks change. Without a handler it only
+     * {@link #read}s.
+     */
+    public BarTasks(@Nullable Handler handler, Runnable onChange, DaemonLogger log) {
+        this(handler, onChange, null, log);
+    }
+
+    /** {@link #BarTasks(Handler, Runnable, DaemonLogger)}, and {@code onEarly} a moment after a burst's first notice. */
+    public BarTasks(@Nullable Handler handler, Runnable onChange, @Nullable Runnable onEarly, DaemonLogger log) {
         this.handler = handler;
         this.onChange = onChange;
+        this.onEarly = onEarly;
         this.log = log;
         binder.attachInterface(null, DESCRIPTOR);
     }
 
-    void start() {
-        if (registered) return;
+    /** Starts listening for task changes. Its handler's thread. */
+    public void start() {
+        if (registered || handler == null) return;
         try {
             Object a = service();
             Class<?> itf = Class.forName(DESCRIPTOR);
@@ -93,8 +154,13 @@ final class BarTasks {
         }
     }
 
-    void stop() {
-        handler.removeCallbacks(changed);
+    /** Stops listening. Its handler's thread. */
+    public void stop() {
+        if (handler != null) {
+            handler.removeCallbacks(early);
+            handler.removeCallbacks(changed);
+        }
+        burst.end(0L);
         if (!registered) return;
         registered = false;
         try {
@@ -106,13 +172,14 @@ final class BarTasks {
     }
 
     /** Reads the tasks now into out (fullscreen is the caller's). */
-    void read(Context context, BarApps out) {
+    public void read(Context context, BarApps out) {
         out.foreground = null;
         out.foregroundHome = false;
         out.running = new String[0];
+        frontActivity = null;
         try {
             Object a = service();
-            Object raw = a.getClass().getMethod("getTasks", int.class).invoke(a, MAX_TASKS);
+            Object raw = getTasks(a);
             if (!(raw instanceof List)) return;
             List<?> tasks = (List<?>) raw;
             ArrayList<String> running = new ArrayList<>(tasks.size());
@@ -120,7 +187,10 @@ final class BarTasks {
                 String pkg = packageOf(t);
                 if (pkg == null) continue;
                 int display = intField(t, "displayId", 0);
-                if (out.foreground == null && display == 0) out.foreground = pkg;
+                if (out.foreground == null && display == 0) {
+                    out.foreground = pkg;
+                    frontActivity = activityOf(t);
+                }
                 boolean live = boolField(t, "isRunning", intField(t, "numRunning", 1) > 0);
                 if (live && !running.contains(pkg)) running.add(pkg);
             }
@@ -153,6 +223,42 @@ final class BarTasks {
         homeCheckedAt = -1L;
     }
 
+    /** The top activity's class in display 0's front task at the last {@link #read}, or null when unknown. */
+    @Nullable
+    public String frontActivity() {
+        return frontActivity;
+    }
+
+    /** IActivityTaskManager.getTasks as this Android has it; looked up once. */
+    @Nullable private java.lang.reflect.Method getTasks;
+
+    /**
+     * The running tasks, most recent first: {@code getTasks(max)} on Android 10 and 11; Android 12 adds
+     * (filterOnlyVisibleRecents, keepIntentExtra) and 13 a display id as well (INVALID_DISPLAY: every display, as
+     * before), so the app in front is known for the top band there too.
+     */
+    private Object getTasks(Object a) throws Exception {
+        java.lang.reflect.Method m = getTasks;
+        if (m == null) {
+            for (java.lang.reflect.Method c : a.getClass().getMethods()) {
+                if (!"getTasks".equals(c.getName())) continue;
+                Class<?>[] p = c.getParameterTypes();
+                boolean known = p.length == 1 && p[0] == int.class
+                        || p.length == 3 && p[0] == int.class && p[1] == boolean.class && p[2] == boolean.class
+                        || p.length == 4 && p[0] == int.class && p[1] == boolean.class && p[2] == boolean.class
+                        && p[3] == int.class;
+                if (known && (m == null || p.length < m.getParameterTypes().length)) m = c;
+            }
+            if (m == null) throw new NoSuchMethodException("getTasks");
+            getTasks = m;
+        }
+        switch (m.getParameterTypes().length) {
+            case 1: return m.invoke(a, MAX_TASKS);
+            case 3: return m.invoke(a, MAX_TASKS, false, false);
+            default: return m.invoke(a, MAX_TASKS, false, false, -1 /* INVALID_DISPLAY */);
+        }
+    }
+
     private Object service() throws Exception {
         Object a = atm;
         if (a != null) return a;
@@ -173,6 +279,12 @@ final class BarTasks {
         if (a == null) a = BarSystem.activityManager();
         atm = a;
         return a;
+    }
+
+    @Nullable
+    private static String activityOf(Object task) {
+        Object top = field(task, "topActivity");
+        return top instanceof ComponentName ? ((ComponentName) top).getClassName() : null;
     }
 
     @Nullable

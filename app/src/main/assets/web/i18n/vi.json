@@ -5263,6 +5263,7 @@
     "confirm_powerOn": "Bật xe?",
     "confirm_run": "Chạy thao tác này?",
     "confirm_config": "Lưu thay đổi này?",
+    "confirm_backup": "Xuất bản sao lưu?",
     "confirm_settings": "Thay đổi cài đặt bảo vệ?",
     "confirm_screenControl": "Điều khiển màn hình xe?",
     "confirm_keyInject": "Gửi một phím tới màn hình xe?",

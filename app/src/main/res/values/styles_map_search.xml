@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The map search's saved-place chips on the Glass kit (RoadSenseMapActivity.buildSavedChip). -->
+<resources>
+    <!-- MapGlassChrome.chip gives the chip a translucent fill and rim, but a Material chip lays its fill over its own
+         surface colour (?attr/colorSurface: opaque, and in the system's day/night, not the map's). Clear here, the
+         glass under the chip shows through as the kit means it to. -->
+    <style name="ThemeOverlay.Overdrive.MapSearch.SavedChip" parent="">
+        <item name="chipStyle">@style/Widget.Overdrive.MapSearch.SavedChip</item>
+    </style>
+
+    <style name="Widget.Overdrive.MapSearch.SavedChip" parent="Widget.Material3.Chip.Assist">
+        <item name="chipSurfaceColor">@android:color/transparent</item>
+    </style>
+</resources>

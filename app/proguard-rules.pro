@@ -233,6 +233,9 @@
 -keep class com.overdrive.app.audio.VoiceFrontend {
     native <methods>;
 }
+-keep class com.overdrive.app.daemon.CpuAffinity {
+    native <methods>;
+}
 # JNI method names must match native function signatures exactly
 -keepclasseswithmembernames class * {
     native <methods>;
@@ -270,6 +273,17 @@
 -dontwarn org.newsclub.net.unix.**
 -dontwarn org.apache.logging.log4j.**
 -dontwarn org.slf4j.**
+
+# ==================== SMBJ (SafeKeep SMB) ====================
+# Kerberos (JGSS) and the event bus's EL filters are never used on Android.
+-dontwarn org.ietf.jgss.**
+-dontwarn javax.el.**
+# The event bus finds these private handlers by reflection.
+-keepclassmembers class com.hierynomus.** {
+    @net.engio.mbassy.listener.Handler <methods>;
+}
+# SafeKeep's SMB test names the exception types it hit; keep them readable.
+-keepnames class com.hierynomus.** extends java.lang.Throwable
 
 # ==================== RTMP client ====================
 -keep class com.pedro.** { *; }

@@ -14,18 +14,20 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * READ-ONLY debug endpoint for {@code BYDAutoBodyworkDevice} feature-id getters,
- * backing {@link BodyworkSeatProbe}. Exposes the absolute seat-geometry reads
+ * Debug endpoint for {@code BYDAutoBodyworkDevice} feature ids, backing
+ * {@link BodyworkSeatProbe}. Exposes the absolute seat-geometry reads
  * (System B — the profile/account positions the DiLink app applies) and the
  * keyfob-identity reads over HTTP so they can be tested on a parked car without
  * a decompiler in the loop.
  *
- * <p>Endpoints (all GET, JSON, NO writes, NO {@code confirm} gate — nothing here
- * actuates):
+ * <p>Endpoints (all GET, JSON). Reads never actuate; {@code /api/debug/seat/write}
+ * moves the seat and needs {@code confirm=YES} and {@link DebugActuationGate}:
  * <ul>
  *   <li>{@code GET /api/debug/seat/read} — read the 7 seat-geometry axes.</li>
  *   <li>{@code GET /api/debug/seat/read?group=seat|keyfob|all} — read a named
  *       group. {@code keyfob} = the 5 unlock-identity ids; {@code all} = both.</li>
+ *   <li>{@code GET /api/debug/seat/read?group=mirror} — debug builds: the mirror fold's candidate reads
+ *       ({@link com.overdrive.app.byd.MirrorFoldProbe}).</li>
  *   <li>{@code GET /api/debug/seat/read?ids=0x3E8FA010,988807176,...} — read an
  *       arbitrary comma-separated id list (decimal or {@code 0x}-hex). Lets the
  *       keyfob-per-person probe run against any id without a rebuild.</li>
@@ -51,7 +53,7 @@ public final class SeatDebugApiHandler {
     }
 
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
-        if (!"GET".equals(method)) {
+        if (!DebugActuationGate.allowsMethod(method)) {
             HttpResponse.sendError(out, 405, "Method Not Allowed");
             return true;
         }
@@ -99,6 +101,16 @@ public final class SeatDebugApiHandler {
             }
         } else {
             String group = q.getOrDefault("group", "seat").toLowerCase();
+            // The mirror fold's candidate reads (debug builds): no verified fold-state read exists yet
+            if ("mirror".equals(group)) {
+                if (!com.overdrive.app.BuildConfig.DEBUG) {
+                    HttpResponse.sendJsonError(out, "group=mirror is a debug-build probe");
+                    return true;
+                }
+                log("read group:mirror (fold-state candidates)");
+                HttpResponse.sendJson(out, com.overdrive.app.byd.MirrorFoldProbe.probe(ctx).toString());
+                return true;
+            }
             if ("dilink5".equals(group) || "di5".equals(group)) {
                 log("read group:" + group + " (DiLink 5 CarBodyManager + SettingAdapterManager)");
                 JSONObject result = BodyworkSeatProbe.probeDiLink5Adapters(ctx);
@@ -155,6 +167,7 @@ public final class SeatDebugApiHandler {
      *   /api/debug/seat/write?apply=HORIZONTAL:52,BACKREST:56,...&confirm=YES  (batch)
      */
     private static boolean handleWrite(OutputStream out, Map<String, String> q) throws Exception {
+        if (!DebugActuationGate.allow(out)) return true;
         if (!"YES".equals(q.get("confirm"))) {
             HttpResponse.sendJsonError(out, "Refusing to move the seat without confirm=YES");
             return true;

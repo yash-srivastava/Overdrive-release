@@ -177,7 +177,7 @@ public final class KeyFobEventEvaluator {
         return true;
     }
 
-    public Snapshot observe(Observation value, long now, boolean enabled) {
+    public Snapshot observe(Observation value, long now, boolean parkedMonitoringAllowed) {
         if (value.scopeElapsed > now)
             throw new IllegalArgumentException("Key fob scope timestamp is in the future");
         if (!instance.equals(value.instance)) {
@@ -215,9 +215,9 @@ public final class KeyFobEventEvaluator {
         registered = value.registered;
         tableRegistered = value.tableRegistered;
         boolean lockEligible = eligibleScope(0, driverLock, allowLock);
-        active = enabled && value.revision == expectedRevision && value.active && registered && tableRegistered
+        active = parkedMonitoringAllowed && value.revision == expectedRevision && value.active && registered && tableRegistered
                 && value.power == 0 && lockEligible && ageFresh(now, value.scopeElapsed);
-        reason = !enabled ? "disabled" : value.revision != expectedRevision ? "revoked"
+        reason = !parkedMonitoringAllowed ? "vehicle_on_only" : value.revision != expectedRevision ? "revoked"
                 : !value.active || !registered || !tableRegistered ? value.reason
                 : value.power != 0 ? "vehicle_not_off" : !lockEligible ? "vehicle_lock_ineligible"
                 : !ageFresh(now, value.scopeElapsed) ? "scope_stale" : "listening";

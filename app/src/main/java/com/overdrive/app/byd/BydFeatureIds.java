@@ -127,6 +127,7 @@ public final class BydFeatureIds {
     public static final int SET_DRIVER_SEAT_VENTILATING_STATE = resolveOrFallback("Setting.SET_DRIVER_SEAT_VENTILATING_STATE", 1335885832);
     public static final int SET_PASSENGER_SEAT_HEATING_STATE = resolveOrFallback("Setting.SET_PASSENGER_SEAT_HEATING_STATE", 1335885843);
     public static final int SET_PASSENGER_SEAT_VENTILATING_STATE = resolveOrFallback("Setting.SET_PASSENGER_SEAT_VENTILATING_STATE", 1335885840);
+    public static final int SETTING_CPD_CONFIG = resolveOrFallback("Setting.SETTING_CPD_CONFIG", UNRESOLVED_ID);
     public static final int SETTING_CPD_SWITCH_STATUS  = resolveOrFallback("Setting.SETTING_CPD_SWITCH_STATUS", 376438818);
     public static final int SETTING_CPD_SWITCH_STATUS_SET  = resolveOrFallback("Setting.SETTING_CPD_SWITCH_STATUS_SET", 1324617778);
     /**
@@ -452,6 +453,16 @@ public final class BydFeatureIds {
     public static final int AC_WIND_LEVEL_SET = resolveAnyOrFallback(0x1DE0000C,
             "Ac.AC_WIND_LEVEL_SET", "Ac.WIND_LEVEL_SET");
 
+    // ── Rear HVAC writes (M6/eMax 7, DiLink 3.0, verified live with readback) ──
+    // The SET slots read 0 on firmware that doesn't publish them, so a plain
+    // resolveAnyOrFallback would accept 0 as "resolved" and send id 0. Skip 0
+    // and fall back to the verified 0x4FC000xx write ids instead.
+    // Semantics (M6): wind 1-4; power 0 = ON, 1 = OFF; other values rejected.
+    public static final int AC_REAR_WIND_LEVEL_SET = resolveNonZeroOrFallback(0x4FC00008,
+            "Ac.AC_REAR_WIND_LEVEL_SET");
+    public static final int AC_REAR_POWER_STATE_SET = resolveNonZeroOrFallback(0x4FC0000C,
+            "Ac.AC_REAR_POWER_STATE_SET");
+
     /**
      * Legacy single-id auto-mode axis. There is no safe literal fallback: DiLink 3.0 does not
      * publish this write, and the former 0x4EF01016 guess is outside the platform's AC-write
@@ -637,6 +648,19 @@ public final class BydFeatureIds {
     }
 
     /**
+     * Like {@link #resolveAnyOrFallback} but also skips a resolved 0. Some AC SET
+     * slots exist as fields yet read 0 on firmware that doesn't publish them;
+     * 0 is never a sendable feature id, so fall back instead of sending id 0.
+     */
+    private static int resolveNonZeroOrFallback(int fallback, String... fieldNames) {
+        for (String fieldName : fieldNames) {
+            int resolved = resolveOrFallback(fieldName, UNRESOLVED_ID);
+            if (resolved != UNRESOLVED_ID && resolved != 0) return resolved;
+        }
+        return fallback;
+    }
+
+    /**
      * Try to resolve a feature ID from the real BYDAutoFeatureIds class on the device.
      * Falls back to the numeric literal if the field doesn't exist.
      */
@@ -656,6 +680,18 @@ public final class BydFeatureIds {
             }
         } catch (Exception ignored) {}
         return fallback;
+    }
+
+    /** Startup writes must match an exported SDK field, never just a fallback literal. */
+    public static boolean declares(String field, int id) {
+        if (id <= 0) return false;
+        int split = field.indexOf('.');
+        try {
+            Class<?> table = Class.forName("android.hardware.bydauto.BYDAutoFeatureIds$" + field.substring(0, split));
+            return table.getField(field.substring(split + 1)).getInt(null) == id;
+        } catch (ReflectiveOperationException | LinkageError | SecurityException absent) {
+            return false;
+        }
     }
 
     private BydFeatureIds() {}
