@@ -1742,8 +1742,9 @@ public class GpuMosaicRecorder {
     public void setRecordingLayout(int layout) {
         int v = (layout == 1) ? 1 : 0;
         if (v == this.recordLayout) return;
+        boolean wasGrid = recordsGrid();
         this.recordLayout = v;
-        noteGridState();
+        noteGridState(wasGrid);
         this.recordLayoutUniformDirty.set(true);
     }
 
@@ -1757,12 +1758,15 @@ public class GpuMosaicRecorder {
     /** DiLink 5 only: the full-frame (APA) passthrough carries the native Front/Right/Rear/Left 2x2. */
     public void setPassthroughGrid(boolean grid) {
         if (grid == passthroughGrid) return;
+        boolean wasGrid = recordsGrid();
         passthroughGrid = grid;
-        noteGridState();
+        noteGridState(wasGrid);
     }
 
-    private void noteGridState() {
-        gridChangedAtMs = System.currentTimeMillis();
+    // Only a real switch between grid and other frames restarts the pre-roll window, so a
+    // drive/Sentry layout switch under the DiLink 5 passthrough keeps clips tagged.
+    private void noteGridState(boolean wasGrid) {
+        if (wasGrid != recordsGrid()) gridChangedAtMs = System.currentTimeMillis();
     }
 
     /** True while frames are the 4-camera 2x2 grid: TL front, TR right, BL rear, BR left. */
@@ -1811,9 +1815,10 @@ public class GpuMosaicRecorder {
      */
     public void setCameraLayout(int layout) {
         if (layout == this.cameraLayout) return;
+        boolean wasGrid = recordsGrid();
         this.apaMode = (layout == 1);
         this.cameraLayout = layout;
-        noteGridState();
+        noteGridState(wasGrid);
         // Defer the actual glUniform1f to the next drawFrame on the
         // encoder GL thread; we don't own that context here.
         this.apaModeUniformDirty.set(true);

@@ -11,39 +11,54 @@ import org.junit.Test;
 
 public class GpuMosaicRecorderGridTagTest {
 
-    @Test
-    public void dilink5PassthroughIsTaggedAsTheGrid() throws Exception {
+    private static long now() {
+        return System.currentTimeMillis();
+    }
+
+    /** As GpuSurveillancePipeline sets up a fresh DiLink 5 recorder. */
+    private static GpuMosaicRecorder dilink5() {
         GpuMosaicRecorder r = new GpuMosaicRecorder();
-        r.setCameraLayout(1);
-        assertFalse("other full-frame passthroughs stay untagged", r.recordsGrid());
         r.setPassthroughGrid(true);
+        r.setCameraLayout(1);
+        return r;
+    }
+
+    @Test
+    public void freshDilink5RecorderTagsItsFirstClip() throws Exception {
+        GpuMosaicRecorder r = dilink5();
         assertTrue(r.recordsGrid());
-        // The passthrough branch ignores the dashcam composition.
-        r.setRecordingLayout(1);
-        assertTrue(r.recordsGrid());
-        JSONObject grid = LensTag.buildGrid(r, Long.MIN_VALUE);
+        // A clip that started a moment ago: tagged through recordsGrid() and the pre-roll check.
+        JSONObject grid = LensTag.buildGrid(r, now() - 5_000L);
         assertNotNull(grid);
         assertEquals("[\"front\",\"right\",\"rear\",\"left\"]", grid.getJSONArray("tiles").toString());
     }
 
     @Test
-    public void gridMustPredateTheClip() {
-        GpuMosaicRecorder r = new GpuMosaicRecorder();
-        r.setCameraLayout(1);
-        long before = System.currentTimeMillis() - 1_000L;
-        r.setPassthroughGrid(true);
-        assertNull("a clip that started before the change is not tagged", LensTag.buildGrid(r, before));
-        assertNotNull(LensTag.buildGrid(r, System.currentTimeMillis() + 1_000L));
+    public void driveSentrySwitchKeepsThePassthroughTagged() {
+        GpuMosaicRecorder r = dilink5();
+        r.setRecordingLayout(1);
+        r.setRecordingLayout(0);
+        assertNotNull(LensTag.buildGrid(r, now() - 5_000L));
     }
 
     @Test
-    public void otherLayoutsAreUnchanged() {
+    public void otherPassthroughsAreNotTagged() {
         GpuMosaicRecorder r = new GpuMosaicRecorder();
-        r.setPassthroughGrid(true);
-        assertTrue(r.recordsGrid());
-        r.setRecordingLayout(1);
+        r.setPassthroughGrid(false);
+        r.setCameraLayout(1);
         assertFalse(r.recordsGrid());
+        assertNull(LensTag.buildGrid(r, now() + 120_000L));
+    }
+
+    @Test
+    public void realSwitchesStillRestartThePreRoll() {
+        GpuMosaicRecorder r = new GpuMosaicRecorder();
+        long before = now() - 1_000L;
+        r.setRecordingLayout(1);
+        assertNull(LensTag.buildGrid(r, now() + 120_000L));
         r.setRecordingLayout(0);
+        assertNull("grid since just now: an earlier clip is not tagged", LensTag.buildGrid(r, before));
+        assertNotNull(LensTag.buildGrid(r, now() + 120_000L));
         r.setCameraLayout(3);
         assertFalse(r.recordsGrid());
     }
