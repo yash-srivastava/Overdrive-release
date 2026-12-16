@@ -71,6 +71,8 @@ BYD.recording = {
     _audioWriteVersion: 0,
     _geocodingWritesPending: 0,
     _geocodingWriteVersion: 0,
+    _listAdvancedWrites: 0,
+    _audioHoldWrites: 0,
 
     _enqueueWrite(task) {
         const run = () => task();
@@ -277,6 +279,17 @@ BYD.recording = {
 
     _applyUnifiedRecording(config, reload) {
         const recording = config.recording;
+        // Recordings list advanced options (shared with the app): enabled once the saved value is known.
+        const listToggle = document.getElementById('recordingsListAdvanced');
+        if (listToggle && !this._listAdvancedWrites) {
+            listToggle.checked = !!(config.recordings && config.recordings.listAdvanced === true);
+            listToggle.disabled = false;
+        }
+        const holdToggle = document.getElementById('audioHoldInPark');
+        if (holdToggle && !this._audioHoldWrites) {
+            holdToggle.checked = !!(recording && recording.audioHoldInPark === true);
+            holdToggle.disabled = false;
+        }
         // Unified values are shared with surveillance and may change without a new quality timestamp.
         if (!reload || !this.hasUnsavedChanges) {
             if (recording && typeof recording.rectifyStrength === 'number') {
@@ -395,6 +408,9 @@ BYD.recording = {
             }
             this._indexDown = false;
             if (data.success) {
+                // The Recordings list card matters only once the car has dashcam clips (absent while warming).
+                const listCard = document.getElementById('recordingsListCard');
+                if (listCard && typeof data.hasDashcamClips === 'boolean') listCard.style.display = data.hasDashcamClips ? '' : 'none';
                 if (today) {
                     // Exclude sentry clips; old daemons expose the same counts as flat fields.
                     const types = data.byType;
@@ -1315,7 +1331,7 @@ BYD.recording = {
             brakePedal: 'Brake', seatbeltDriver: 'Driver seatbelt',
             seatbeltPassenger: 'Passenger seatbelt', turnSignals: 'Turn signals',
             timestamp: 'Date & time', batteryPercent: 'Battery %',
-            voltage12v: '12V voltage', lowBeam: 'Low beam',
+            voltage12v: '12V battery voltage', lowBeam: 'Low beam',
             highBeam: 'High beam', location: 'GPS location',
             vin: 'VIN'
         };
@@ -1472,6 +1488,36 @@ BYD.recording = {
         } finally {
             this._audioWritesPending--;
             toggle.disabled = false;
+        }
+    },
+
+    async toggleListAdvanced() {
+        const toggle = document.getElementById('recordingsListAdvanced');
+        if (!toggle || !this._hydrated || toggle.disabled) return;
+        const on = toggle.checked;
+        this._listAdvancedWrites++;
+        toggle.disabled = true;
+        const data = await this._postJson('/api/settings/unified', { section: 'recordings', data: { listAdvanced: on } });
+        this._listAdvancedWrites--;
+        toggle.disabled = false;
+        if (!data) {
+            toggle.checked = !on;
+            BYD.core.toast(BYD.i18n.t('events.view_save_failed'), 'error');
+        }
+    },
+
+    async toggleAudioHoldInPark() {
+        const toggle = document.getElementById('audioHoldInPark');
+        if (!toggle || !this._hydrated || toggle.disabled) return;
+        const on = toggle.checked;
+        this._audioHoldWrites++;
+        toggle.disabled = true;
+        const data = await this._postJson('/api/settings/unified', { section: 'recording', data: { audioHoldInPark: on } });
+        this._audioHoldWrites--;
+        toggle.disabled = false;
+        if (!data) {
+            toggle.checked = !on;
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.audio_update_failed'), 'error');
         }
     },
 
@@ -1645,7 +1691,7 @@ BYD.recording = {
             btn.setAttribute('data-i18n', 'oem_dashcam.native_dvr_enable');
             btn.textContent = (BYD.i18n && BYD.i18n.t)
                 ? BYD.i18n.t('oem_dashcam.native_dvr_enable')
-                : 'Re-enable native DVR';
+                : 'Re-enable BYD dashcam app';
             // Re-enable is a benign action — keep the primary visual treatment.
             btn.classList.remove('btn-danger');
             btn.classList.add('btn-primary');
@@ -1659,7 +1705,7 @@ BYD.recording = {
             btn.setAttribute('data-i18n', 'oem_dashcam.native_dvr_disable');
             btn.textContent = (BYD.i18n && BYD.i18n.t)
                 ? BYD.i18n.t('oem_dashcam.native_dvr_disable')
-                : 'Disable native DVR';
+                : 'Disable BYD dashcam app';
             btn.classList.remove('btn-primary');
             btn.classList.add('btn-danger');
             btn.dataset.action = 'disable';

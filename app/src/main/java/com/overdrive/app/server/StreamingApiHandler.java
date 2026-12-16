@@ -2538,7 +2538,7 @@ public class StreamingApiHandler {
             JSONObject pending = new JSONObject();
             pending.put("success", false); pending.put("viewMode", 9);
             pending.put("starting", true); pending.put("errorCode", "pano_starting");
-            pending.put("error", "AVM pipeline starting");
+            pending.put("error", "360 camera starting — try again in a few seconds");
             HttpResponse.sendJson(out, pending.toString());
             return;
         }
@@ -2570,7 +2570,7 @@ public class StreamingApiHandler {
                 HttpResponse.sendJson(out, response.toString());
             } else {
                 sendDvrViewPending(out, 9, "oem_starting",
-                        "OEM Dashcam waiting for its first frame — try again in a few seconds");
+                        "Windshield camera waiting for video — try again in a few seconds");
             }
             return;
         }
@@ -2580,7 +2580,7 @@ public class StreamingApiHandler {
         // worker brings the DVR up while the current feed stays on screen.
         kickOemLifecycleForDvrView(previousDesiredView);
         sendDvrViewPending(out, 9, "oem_starting",
-                "OEM Dashcam starting — try again in a few seconds");
+                "Windshield camera starting — try again in a few seconds");
     }
 
     /**
@@ -2647,7 +2647,7 @@ public class StreamingApiHandler {
             }
             if (!dvrLive && sendOemTerminalErrorIfAny(out, 9)) return;
             sendDvrViewPending(out, 9, "oem_starting",
-                    "OEM Dashcam starting - try again in a few seconds");
+                    "Windshield camera starting - try again in a few seconds");
             return;
         }
         if (viewMode != 6) {
@@ -2684,11 +2684,11 @@ public class StreamingApiHandler {
             CameraDaemon.getOemDashcamPipeline();
         if (oem == null || !oem.isRouteReady() || !pano.isOemStreamSourceActive()) {
             sendOemViewPending(out, "oem_starting",
-                    "OEM Dashcam starting - try again in a few seconds");
+                    "Windshield camera starting - try again in a few seconds");
             return;
         }
         sendOemViewPending(out, "oem_starting",
-                "OEM Dashcam waiting for its first frame - try again in a few seconds");
+                "Windshield camera waiting for video - try again in a few seconds");
     }
 
     /**
@@ -2804,7 +2804,7 @@ public class StreamingApiHandler {
             pending.put("viewMode", 6);
             pending.put("starting", true);
             pending.put("errorCode", "oem_starting");
-            pending.put("error", "OEM Dashcam starting — try again in a few seconds");
+            pending.put("error", "Windshield camera starting — try again in a few seconds");
             HttpResponse.sendJson(out, pending.toString());
             return;
         }
@@ -2841,8 +2841,8 @@ public class StreamingApiHandler {
             response.put("starting", true);
             response.put("errorCode", "oem_starting");
             response.put("error", routed
-                ? "OEM Dashcam waiting for its first frame — try again in a few seconds"
-                : "OEM Dashcam starting — try again in a few seconds");
+                ? "Windshield camera waiting for video — try again in a few seconds"
+                : "Windshield camera starting — try again in a few seconds");
             HttpResponse.sendJson(out, response.toString());
             return;
         }
@@ -2891,7 +2891,7 @@ public class StreamingApiHandler {
             err.put("success", false);
             err.put("viewMode", viewMode);
             err.put("errorCode", "oem_disabled");
-            err.put("error", "OEM Dashcam disabled on this vehicle");
+            err.put("error", "Windshield camera disabled on this vehicle");
             HttpResponse.sendJson(out, err.toString());
             return true;
         }
@@ -2909,7 +2909,7 @@ public class StreamingApiHandler {
                     err.put("success", false);
                     err.put("viewMode", viewMode);
                     err.put("errorCode", "oem_unsupported");
-                    err.put("error", "OEM Dashcam unavailable: " + reason);
+                    err.put("error", "Windshield camera unavailable: " + reason);
                     HttpResponse.sendJson(out, err.toString());
                     return true;
                 }

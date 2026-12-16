@@ -18,6 +18,36 @@ public class LogFloodGateTest {
     }
 
     @Test
+    public void daemonsLogOnceToTheirOwnFileAndLogcatKeepsOnlyWarningsOutsideDebug() throws Exception {
+        // Unit tests run the debug flavour with no property set: the saving is on, every level still reaches logcat.
+        assertTrue(DaemonLogger.QUIET_LOGS);
+        assertTrue(DaemonLogger.CONSOLE_ALL_LEVELS);
+        String logger = source("app/src/main/java/com/overdrive/app/logging/DaemonLogger.java");
+        assertTrue(logger.contains("(CONSOLE_ALL_LEVELS || level.ordinal() >= Level.WARN.ordinal())"));
+        assertTrue(logger.contains("!(globalConfig.enableStdoutLog && QUIET_LOGS)"));
+        assertTrue(logger.contains("throwable.printStackTrace(System.out);"));
+        for (String daemon : new String[] {"CameraDaemon", "AccSentryDaemon", "SentryDaemon", "TelegramBotDaemon"}) {
+            String src = source("app/src/main/java/com/overdrive/app/daemon/" + daemon + ".java");
+            assertTrue(daemon, src.contains(".withConsoleLog(!com.overdrive.app.logging.DaemonLogger.QUIET_LOGS)"));
+            assertFalse(daemon, src.contains(".withConsoleLog(true)"));
+        }
+        String manager = source("app/src/main/java/com/overdrive/app/logging/LogManager.kt");
+        assertTrue(manager.contains("DaemonLogger.CONSOLE_ALL_LEVELS || level.ordinal >= LogLevel.WARN.ordinal"));
+    }
+
+    private static String source(String relativePath) throws java.io.IOException {
+        java.nio.file.Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        while (current != null) {
+            for (java.nio.file.Path c : new java.nio.file.Path[] {current.resolve(relativePath),
+                    current.resolve(relativePath.replaceFirst("^app/", ""))}) {
+                if (Files.isRegularFile(c)) return new String(Files.readAllBytes(c), StandardCharsets.UTF_8);
+            }
+            current = current.getParent();
+        }
+        throw new java.io.FileNotFoundException(relativePath);
+    }
+
+    @Test
     public void firstEventOfEachKeyLogs() {
         LogFloodGate g = gate();
         assertTrue(g.offer("3", "", 0L).log);

@@ -85,6 +85,14 @@ class CardTxt(capacity: Int = 24) {
 
     fun draw(c: Canvas, x: Float, y: Float, p: Paint) { if (len > 0) c.drawText(buf, 0, len, x, y, p) }
 
+    /** Takes [o]'s text. */
+    fun set(o: CardTxt): CardTxt {
+        ensure(o.len)
+        System.arraycopy(o.buf, 0, buf, 0, o.len)
+        len = o.len
+        return this
+    }
+
     fun contentEquals(o: CardTxt): Boolean {
         if (o.len != len) return false
         for (i in 0 until len) if (buf[i] != o.buf[i]) return false
@@ -413,8 +421,11 @@ object CardMasks {
         return Mask(alpha, spread * down, k, bk, hk).also { cache.add(it) }
     }
 
-    /** Drops every mask (memory pressure); views holding one keep drawing it. */
-    fun clear() = cache.clear()
+    /** Drops every mask (memory pressure); views holding one keep drawing it. The halos' scratch goes too. */
+    fun clear() {
+        cache.clear()
+        CardHalo.trimMemory()
+    }
 
     private const val MAX = 96
 

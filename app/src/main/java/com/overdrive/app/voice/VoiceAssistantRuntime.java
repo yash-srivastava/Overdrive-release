@@ -56,6 +56,7 @@ public final class VoiceAssistantRuntime {
     // Past the engine's own bounds; only a dead engine leaves an ask unanswered this long.
     private static final long BRIEF_WATCHDOG_SLACK_MS = 15_000;
     private static volatile Handler mainHandler;
+    private static volatile Runnable micListener;
 
     private static final Object REPORT_LOCK = new Object();
     private static ScheduledExecutorService reporter;
@@ -73,6 +74,23 @@ public final class VoiceAssistantRuntime {
     /** Last enabled flag seen by the poll tick. */
     public static boolean isEnabled() {
         return enabledSeen;
+    }
+
+    /**
+     * The assistant hears a command now: a turn runs, from its wake word (or a press) until it ends. Whether its
+     * microphone is open is the capture's to say ({@link AppAudioCaptureController#MIC_VOICE}). Any thread.
+     */
+    public static boolean hearing() {
+        VoiceEngine e = engine;
+        return e != null && e.hearing();
+    }
+
+    /**
+     * [listener] runs when the assistant begins or ends hearing a command (on its engine thread: it must only post);
+     * null for none. The capture opening or closing is {@link AppAudioCaptureController#setMicListener}'s.
+     */
+    public static void setMicListener(Runnable listener) {
+        micListener = listener;
     }
 
     public static void reconcile(Context context, boolean daemonReachable, boolean accOn) {
@@ -302,6 +320,17 @@ public final class VoiceAssistantRuntime {
         public void onStatus(String state, String message) {
             VoiceEngine e = engine;
             if (e != null) setState(state, message, e);
+        }
+
+        @Override
+        public void onHearingChanged() {
+            Runnable l = micListener;
+            if (l == null) return;
+            try {
+                l.run();
+            } catch (Throwable t) {
+                Log.w(TAG, "mic listener failed: " + t.getMessage());
+            }
         }
 
         @Override

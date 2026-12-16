@@ -2475,4 +2475,9 @@ Questa azione non puo essere annullata.</string>
         <item quantity="one">%1$d movimento</item>
         <item quantity="other">%1$d movimenti</item>
     </plurals>
+    <string name="settings_new_interface_title">Nuova interfaccia (sperimentale)</string>
+    <string name="settings_new_interface_desc">Un menu più semplice con solo l\'essenziale. Disattivalo in qualsiasi momento per tornare all\'interfaccia classica. Le tue impostazioni vengono mantenute.</string>
+    <string name="settings_show_advanced_title">Mostra opzioni avanzate</string>
+    <string name="settings_show_advanced_desc">Mostra tutte le pagine nel menu.</string>
+    <string name="projection_di5_hdmi_experiment_title">Sperimentale: proiezione HDMI completa sul quadro strumenti</string>
 </resources>

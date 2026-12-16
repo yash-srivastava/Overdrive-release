@@ -244,6 +244,13 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     @Volatile private var rerouting = false
     /** The map is behind another app (or the screen is off): guidance goes on, drawing doesn't. */
     @Volatile private var mapStopped = false
+    /** Core says this map's pane is hidden (pane map only, [MapPaneVisibility]): guidance goes on, drawing doesn't. */
+    private val paneShown = MapPaneVisibility.State()
+    private var paneReceiver: android.content.BroadcastReceiver? = null
+    /** Map frames rendered while the pane was hidden (about 0), for the log. */
+    private val paneHiddenFrames = java.util.concurrent.atomic.AtomicInteger()
+    /** Nothing to draw for: behind another app (or the screen off), or in a hidden pane. */
+    private val drawingPaused: Boolean get() = mapStopped || paneShown.hidden
     /** Bumped when guidance starts or stops, so a reroute still in flight from before is dropped. */
     private var rerouteGen = 0
     /** The trip's stops changed while a reroute was in flight: plan again when it lands. */
@@ -382,19 +389,36 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     }
 
     /** Start the app-side gyro tap (idempotent). No-op (stays GPS-only) when the trim
-     *  has no real "-iner" gyro. Registers on a background thread so 50 Hz sensor
-     *  callbacks never touch the UI looper. */
+     *  has no real "-iner" gyro. The sensor lookup and the registrations are binder calls
+     *  into the sensor service, so they run on the tap's own thread, as its 50 Hz callbacks
+     *  do: never on the main thread, which the cluster HUD's window shares (a cold map start
+     *  on the car stood it still for seconds). */
     private fun startGyroFusion() {
-        if (gyroSensorManager != null) return   // already running
-        val sm = getSystemService(android.content.Context.SENSOR_SERVICE)
+        if (sensorThread != null) return   // already running (or registering)
+        // While the estimator's gyro fusion is compiled off (VehicleMotionEstimator.GYRO_FUSION_ENABLED), it never
+        // uses the gyro: the tap would only cost its thread, which takes every sample the sensors run at (the
+        // RoadSense sidecar keeps them at ~100 Hz while driving, so ~200 events a second; about a tenth of a core
+        // on the 2026-12-15 drives). `setprop debug.od.opt.puck_gyro 0` starts it anyway, as before.
+        if (!com.overdrive.app.navmap.nav.VehicleMotionEstimator.GYRO_FUSION_ENABLED &&
+            com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.PUCK_GYRO)) return
+        val t = android.os.HandlerThread("puck-gyro", android.os.Process.THREAD_PRIORITY_DEFAULT)
+        t.start()
+        val h = android.os.Handler(t.looper)
+        sensorThread = t
+        sensorHandler = h
+        val gen = ++gyroGen
+        val app = applicationContext
+        h.post { if (gen == gyroGen) registerGyro(app, h, gen) }
+    }
+
+    /** Sensor thread: finds the real gyro (and accel) and registers them, unless stopped meanwhile. */
+    private fun registerGyro(app: android.content.Context, h: android.os.Handler, gen: Int) {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        val sm = app.getSystemService(android.content.Context.SENSOR_SERVICE)
             as? android.hardware.SensorManager ?: return
         val resolved = com.overdrive.app.roadsense.detect.ImuSource.resolve(sm)
         // Need the REAL inertial gyro; without it, leave the estimator on GPS-only.
-        if (resolved.gyroscope == null || !resolved.gyroIsInertial) return
-        val t = android.os.HandlerThread("puck-gyro", android.os.Process.THREAD_PRIORITY_DEFAULT)
-        t.start()
-        sensorThread = t
-        sensorHandler = android.os.Handler(t.looper)
+        if (resolved.gyroscope == null || !resolved.gyroIsInertial || gen != gyroGen) return
         gyroSensorManager = sm
         gyroSensor = resolved.gyroscope
         // Only feed the gravity frame from the REAL "-iner" accel. A stub accel emits a
@@ -418,20 +442,30 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // silently losing ~half the turn rotation until the next GPS fix re-anchors
         // the heading. Batching here would need the listener to pass
         // event.timestamp (ns, elapsedRealtime base) into onGyroYaw first.
-        accelSensor?.let { sm.registerListener(gyroListener, it, android.hardware.SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
-        gyroSensor?.let { sm.registerListener(gyroListener, it, android.hardware.SensorManager.SENSOR_DELAY_GAME, sensorHandler) }
+        accelSensor?.let { sm.registerListener(gyroListener, it, android.hardware.SensorManager.SENSOR_DELAY_GAME, h) }
+        gyroSensor?.let { sm.registerListener(gyroListener, it, android.hardware.SensorManager.SENSOR_DELAY_GAME, h) }
+        Log.i("RoadSenseMap", "gyro registered off the main thread in ${android.os.SystemClock.uptimeMillis() - t0} ms")
     }
 
-    /** Stop the gyro tap + tear down its thread (call in onStop/onDestroy). */
+    /** Stop the gyro tap + tear down its thread (call in onStop/onDestroy). The unregistration runs on the sensor
+     *  thread after a registration still queued there; quitSafely lets it run before the thread ends. */
     private fun stopGyroFusion() {
-        gyroSensorManager?.let { try { it.unregisterListener(gyroListener) } catch (_: Throwable) {} }
-        gyroSensorManager = null
-        gyroSensor = null
-        accelSensor = null
-        sensorThread?.quitSafely()
+        val t = sensorThread ?: return
+        val h = sensorHandler
         sensorThread = null
         sensorHandler = null
+        gyroGen++
+        h?.post {
+            gyroSensorManager?.let { try { it.unregisterListener(gyroListener) } catch (_: Throwable) {} }
+            gyroSensorManager = null
+            gyroSensor = null
+            accelSensor = null
+        }
+        t.quitSafely()
     }
+
+    /** Bumped on each start and stop of the gyro tap, so a registration queued before a stop does nothing. */
+    @Volatile private var gyroGen = 0
 
     /** Periodic guidance tick: pulls a fresh GPS fix and advances guidance. */
     private val guidanceRunnable = object : Runnable {
@@ -460,6 +494,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         ) { now -> renderMotionFrame(now) }
     }
     private var frameCapFps = 0
+    /** Below the 8155 class (trinket and the like); the head unit's rate caps apply there. */
+    private val slowSoc by lazy { !com.overdrive.app.navmap.motion.NavFrameLoop.fullRateCapable() }
+    /** Hidden kill switches (debug.od.opt.map_fps / map_cam_px "0"), read once per map. */
+    private val optMapFps by lazy { com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.MAP_FPS) }
+    private val optCamPx by lazy { com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.MAP_CAM_PX) }
     private val perfMeter = com.overdrive.app.navmap.motion.NavPerfMeter()
     /** Lighter overlay set and solid buildings below 8155-class SoCs and on the cluster. */
     private val glassLowTier by lazy { clusterMode || !com.overdrive.app.navmap.motion.NavFrameLoop.fullRateCapable() }
@@ -480,8 +519,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     }
 
     private fun startMotionFollow() {
-        // (nothing to draw behind another app: onResume starts it again)
-        if (mapStopped) return
+        // (nothing to draw behind another app or in a hidden pane: onResume, or the pane showing, starts it again)
+        if (drawingPaused) return
         motionFollowActive = true
         if (!frameLoop.isRunning) frameLoop.start()
     }
@@ -494,14 +533,24 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     /** Renderer cap: a third above the loop's rate while it runs, so the cap never delays a swap; never below the idle cap. */
     private fun capRenderRate(loopFps: Int) {
-        val idle = if (clusterMode) CLUSTER_MAX_FPS else HEADUNIT_MAX_FPS
+        val d = headUnitDivisor()
+        val idle = if (clusterMode) CLUSTER_MAX_FPS else if (d > 0) 60 / d else HEADUNIT_MAX_FPS
         val fps = maxOf(idle, loopFps * 4 / 3)
         if (fps == frameCapFps || !::mapView.isInitialized) return
         frameCapFps = fps
         mapView.setMaximumFps(fps)
     }
 
+    /**
+     * The head unit's rate cap as a vsync divisor, parked or driving: 20 fps below the 8155 class, 15 in a small pane
+     * ([com.overdrive.app.navmap.motion.NavFrameLoop.headUnitDivisor]); 0 on the cluster, on fast SoCs or switched off.
+     */
+    private fun headUnitDivisor(): Int =
+        if (clusterMode || !optMapFps || !slowSoc) 0
+        else com.overdrive.app.navmap.motion.NavFrameLoop.headUnitDivisor(false, if (::mapView.isInitialized) mapView.width else 0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        startWatch(android.os.SystemClock.uptimeMillis())
         // MUST precede setContentView — initializes the MapLibre runtime so
         // the inflated MapView can attach its render surface. Getting this
         // order wrong is the canonical MapLibre crash.
@@ -512,6 +561,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // search/routing (already proxy-aware) worked.
         com.overdrive.app.navmap.nav.VectorTileKeys.attach(applicationContext)
         com.overdrive.app.navmap.nav.MapNetworking.installMapLibreHttpClient()
+        // The disk tile cache's 256 MB limit, before the map's first request: MapLibre starts every process at its
+        // 50 MB default, and the first tile it stores under that evicts everything past 50 MB (offline regions
+        // included in the count), so set after the style loaded, as before, each cold start could drop the cache.
+        // The limit and the requests go through the same file-source thread, in order.
+        MapTilePrefetcher.configureAmbientCache(applicationContext)
 
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -647,6 +701,142 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         installGlSurfaceRebuild()
         mapView.onCreate(savedInstanceState)
         mapView.getMapAsync { mlMap -> onMapReady(mlMap) }
+        if (paneMode) registerPaneVisibility()
+        shownDisplay = currentDisplayId()
+        Log.i("RoadSenseMap", "created${if (paneMode) " in a pane" else ""} on display $shownDisplay")
+        createMs = android.os.SystemClock.uptimeMillis() - createdAt
+    }
+
+    /** The display the map was last on, for the move log. */
+    private var shownDisplay = -1
+
+    // ---- The pane shows or not (core's word, MapPaneVisibility) --------------
+    // Hidden, the map draws nothing: the frame loop, the idle follow (its camera eases and fetches), the projection
+    // poll and camera animations stop, the guidance tick leaves the HUD and banner alone, and the gyro tap rests.
+    // Guidance, GPS and the motion estimate go on, and MapLibre keeps its GL context, style and tiles, so the pane's
+    // last frame is still there when it shows again (no blank cover, no reload) and the map catches up from it.
+    private fun registerPaneVisibility() {
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                if (intent.action != MapPaneVisibility.ACTION) return
+                val display = intent.getIntExtra(MapPaneVisibility.EXTRA_DISPLAY, -1)
+                val shown = intent.getBooleanExtra(MapPaneVisibility.EXTRA_SHOWN, true)
+                if (paneShown.core(display, shown, currentDisplayId(), android.os.SystemClock.uptimeMillis())) {
+                    onPaneShownChanged("core")
+                }
+            }
+        }
+        try {
+            // Only senders holding DUMP (the shell daemon, the system) reach it.
+            registerReceiver(r, android.content.IntentFilter(MapPaneVisibility.ACTION),
+                MapPaneVisibility.SENDER_PERMISSION, mainHandler)
+            paneReceiver = r
+        } catch (t: Throwable) {
+            Log.w("RoadSenseMap", "pane visibility not followed: ${t.javaClass.simpleName}")
+        }
+    }
+
+    // The map left the display core hid it on (a move to another pane, the head unit), or was touched: it shows.
+    private fun paneShownBy(why: String, always: Boolean) {
+        if (paneShown.shownBy(currentDisplayId(), android.os.SystemClock.uptimeMillis(), always)) onPaneShownChanged(why)
+    }
+
+    private fun onPaneShownChanged(why: String) {
+        if (isFinishing || isDestroyed || !::mapView.isInitialized) return
+        val now = android.os.SystemClock.uptimeMillis()
+        // A focused search field's blinking cursor redraws the window twice a second (the pane display composes each).
+        findViewById<android.widget.EditText>(R.id.navSearchInput)?.isCursorVisible = !paneShown.hidden
+        if (paneShown.hidden) {
+            paneHiddenFrames.set(0)
+            paneShownAt = 0L
+            stopMotionFollow()
+            stopIdleFollow()
+            stopHeadUnitProjectionPoll()
+            // (only the puck's turn glide uses it; GPS goes on, so the map knows where the car is when it shows)
+            stopGyroFusion()
+            mainHandler.removeCallbacks(recenterAfterFree)
+            try { map?.cancelTransitions() } catch (_: Throwable) {}
+            Log.i("RoadSenseMap", "pane hidden ($why): drawing stops; GL context, style and tiles kept")
+            return
+        }
+        Log.i("RoadSenseMap", "pane shown ($why) after ${now - paneShown.hiddenAt} ms hidden, " +
+            "${paneHiddenFrames.get()} map frame(s) drawn meanwhile")
+        // Stopped as well (parked): onStart/onResume start it all.
+        if (mapStopped) return
+        paneShownAt = now
+        startGyroFusion()
+        startHeadUnitProjectionPoll()
+        if (navigating) {
+            // The camera eases from the frame left on screen to the car, unless it went far meanwhile (a jump then).
+            val pose = currentCameraPose()
+            val fix = lastFix
+            if (!clusterMode && pose != null && fix != null &&
+                cameraRig.mode == com.overdrive.app.navmap.motion.NavCameraRig.Mode.FOLLOW &&
+                guidance.haversineMeters(pose.lat, pose.lng, fix.lat, fix.lng) <= SHOW_EASE_MAX_M
+            ) cameraRig.follow(android.os.SystemClock.elapsedRealtime(), pose, SHOW_EASE_MS)
+            // The HUD and banner skipped their updates while hidden: a tick now brings them up to date.
+            mainHandler.removeCallbacks(guidanceRunnable)
+            mainHandler.post(guidanceRunnable)
+        } else {
+            // Its first tick fetches the fix and eases the camera back to the car if it left the middle of the view.
+            startIdleFollow()
+        }
+        startMotionFollow()
+        try { map?.triggerRepaint() } catch (_: Throwable) {}
+    }
+
+    // ---- Start and wake timing (logcat RoadSenseMap) -------------------------
+    // The main thread is shared with the cluster HUD's window: a heartbeat over the map's first seconds adds up how long
+    // it stood still, and the first map frames are timed from the start, a wake (back from stopped) and a pane showing.
+    private val startStalls = MapPaneVisibility.MainThreadStalls()
+    private var createdAt = 0L
+    private var createMs = -1L
+    private var startMs = -1L
+    private var resumeMs = -1L
+    @Volatile private var firstFrameAt = 0L
+    @Volatile private var fullFrameAt = 0L
+    /** Back from stopped (uptime; 0 none), until its first map frame. */
+    @Volatile private var wokeAt = 0L
+    private var stoppedAt = 0L
+    /** The pane showed (uptime; 0 none), until its first map frame. */
+    @Volatile private var paneShownAt = 0L
+    private val startBeat = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            val now = android.os.SystemClock.uptimeMillis()
+            val next = startStalls.beat(now)
+            if (now - createdAt < START_WATCH_MS) {
+                mainHandler.postAtTime(this, next)
+                return
+            }
+            fun at(t: Long) = if (t > 0L) "${t - createdAt} ms" else "none yet"
+            Log.i("RoadSenseMap", "start: main thread stalled ${startStalls.stalledMs} ms in ${START_WATCH_MS / 1000} s " +
+                "(longest ${startStalls.longestMs} ms); onCreate $createMs ms, onStart $startMs ms, onResume $resumeMs ms; " +
+                "first map frame ${at(firstFrameAt)}, complete ${at(fullFrameAt)}")
+        }
+    }
+
+    private fun startWatch(now: Long) {
+        createdAt = now
+        mainHandler.postAtTime(startBeat, startStalls.start(now))
+    }
+
+    /** Every map frame MapLibre finished ([fully]: all tiles drawn). */
+    private fun onMapFrame(fully: Boolean) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (paneShown.hidden) paneHiddenFrames.incrementAndGet()
+        if (firstFrameAt == 0L) firstFrameAt = now
+        if (fully && fullFrameAt == 0L) fullFrameAt = now
+        val woke = wokeAt
+        if (woke > 0L) {
+            wokeAt = 0L
+            Log.i("RoadSenseMap", "back after ${woke - stoppedAt} ms stopped: first map frame in ${now - woke} ms")
+        }
+        val shown = paneShownAt
+        if (shown > 0L) {
+            paneShownAt = 0L
+            Log.i("RoadSenseMap", "pane shown: first map frame in ${now - shown} ms")
+        }
     }
 
     /**
@@ -1005,6 +1195,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
      * The head unit can hand MapLibre a new surface before its buffer size lands (Adreno "Invalid width or height:
      * W = 0, H = 0"), leaving depth/stencil unusable: the clear colour and puck draw, every tile stays blank until a
      * resize. Re-sending the size shortly after makes MapLibre rebuild its EGL surface, as the old auto-keyboard did.
+     *
+     * The size goes to the render thread, which takes it on its next pass and rebuilds the surface there. Sent from the
+     * main thread, MapLibre waited for a whole new frame, and right after a start or a wake that frame is the slow one
+     * (shaders, uploads): this process's main thread, which the cluster HUD's window shares, stood still that long.
      */
     private var glSurface: android.view.SurfaceView? = null
     private var glSurfaceFormat = android.graphics.PixelFormat.TRANSPARENT
@@ -1013,9 +1207,19 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed || mapStopped) return@Runnable
         val frame = sv.holder.surfaceFrame
         if (sv.holder.surface?.isValid != true || frame.width() <= 0 || frame.height() <= 0) return@Runnable
+        val format = glSurfaceFormat
+        val w = frame.width()
+        val h = frame.height()
         try {
-            (sv as android.view.SurfaceHolder.Callback).surfaceChanged(sv.holder, glSurfaceFormat, frame.width(), frame.height())
-            Log.d("RoadSenseMap", "GL surface rebuilt ${frame.width()}x${frame.height()}")
+            mapView.queueEvent {
+                try {
+                    // On the render thread MapLibre records the size and returns; its next pass rebuilds the surface.
+                    (sv as android.view.SurfaceHolder.Callback).surfaceChanged(sv.holder, format, w, h)
+                } catch (t: Throwable) {
+                    Log.w("RoadSenseMap", "GL surface rebuild failed: ${t.javaClass.simpleName}")
+                }
+            }
+            Log.d("RoadSenseMap", "GL surface rebuild queued ${w}x${h}")
         } catch (t: Throwable) {
             Log.w("RoadSenseMap", "GL surface rebuild failed: ${t.javaClass.simpleName}")
         }
@@ -1063,7 +1267,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
      */
     private val idleFollowRunnable = object : Runnable {
         override fun run() {
-            if (isFinishing || isDestroyed || navigating || clusterMode) return
+            if (isFinishing || isDestroyed || navigating || clusterMode || paneShown.hidden) return
             ioExecutor().execute {
                 val fix = RoadSenseHazardApiClient.fetchCurrentLocation()
                 if (fix != null) mainHandler.post {
@@ -1098,6 +1302,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     // The car near the edge of the middle half of the screen: an ease back to it (zoom, tilt and bearing kept).
     private fun followIdleCamera(fixLat: Double, fixLng: Double) {
+        if (drawingPaused) return
         val m = map ?: return
         if (!::mapView.isInitialized || mapView.width <= 0 || mapView.height <= 0) return
         val busy = cameraBusySince
@@ -1118,7 +1323,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     /** The map opened (or Locate was tapped) before there was a fix: the first one centres it (head unit, idle). */
     private fun recenterIfPending(lat: Double, lng: Double) {
-        if (!recenterPending || navigating || clusterMode) return
+        // (hidden: the first fix after it shows again centres it)
+        if (!recenterPending || navigating || clusterMode || drawingPaused) return
         recenterPending = false
         centreOn(lat, lng)
     }
@@ -1135,7 +1341,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     }
 
     private fun startIdleFollow() {
-        if (navigating || clusterMode) return
+        if (navigating || clusterMode || paneShown.hidden) return
         mainHandler.removeCallbacks(idleFollowRunnable)
         mainHandler.post(idleFollowRunnable)
     }
@@ -1492,6 +1698,13 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // finishes before mapView is assigned, yet AMS can still deliver a config delta).
         // Symmetric with every other lifecycle override's ::mapView.isInitialized guard.
         if (!::mapView.isInitialized) return
+        // Moved to another display than the one core hid it on (another pane, the head unit): it shows there.
+        val display = currentDisplayId()
+        if (display != shownDisplay) {
+            Log.i("RoadSenseMap", "moved from display $shownDisplay to $display, kept (no new map)")
+            shownDisplay = display
+        }
+        paneShownBy("display", always = false)
         // configChanges (now incl. uiMode|density|fontScale|screenLayout) keeps the GL
         // surface alive across rotation AND a system day/night flip — WITHOUT recreating
         // the Activity mid-GL-init (the recreate-during-setStyle was a crash window). The
@@ -1597,9 +1810,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             map?.style?.let { st -> com.overdrive.app.navmap.glass.MapGlassArt.drawMissing(this, st, id, isNightTheme()) }
         }
         mapView.addOnDidFinishRenderingFrameListener(
-            org.maplibre.android.maps.MapView.OnDidFinishRenderingFrameWithStatsListener { _, stats ->
+            org.maplibre.android.maps.MapView.OnDidFinishRenderingFrameWithStatsListener { fully, stats ->
                 frameLoop.onFrameRendered()
                 if (stats != null) perfMeter.onFrame(stats.encodingTime, stats.renderingTime)
+                onMapFrame(fully)
             }
         )
         mlMap.addOnCameraMoveStartedListener { reason ->
@@ -1786,12 +2000,15 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             else -> null
         },
         shownByHome = shownByHome,
-        homeNight = com.overdrive.app.overlay.HomeFront.look(),
+        homeNight = homeLook.look(com.overdrive.app.overlay.HomeFront.look()),
         appNight = appNight(),
     )
 
     /** OverDrive's home shows this map outside its own window: one of its panes, or a layout slot (not the cluster mirror). */
     private val shownByHome: Boolean get() = this is RoadSensePaneMapActivity || this is RoadSenseLayoutMapActivity
+
+    /** The home's look as it last said it, kept while a restarting home says nothing (see [MapDayNight.HomeLook]). */
+    private val homeLook = MapDayNight.HomeLook()
 
     /** The app's own day/night: AppCompatDelegate's runtime mode, then the Configuration uiMode fallback. */
     private fun appNight(): Boolean {
@@ -5262,6 +5479,15 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             kotlin.math.abs(pose.zoom - last.zoom) < 1e-4 && kotlin.math.abs(pose.tilt - last.tilt) < 1e-3 &&
             kotlin.math.abs(pose.bearing - last.bearing) < 1e-3 && kotlin.math.abs(pose.paddingTop - last.paddingTop) < 0.5
         ) return cameraRig.transitioning
+        // Sub-pixel camera moves can't be seen: let them add up (the rig is time-based) instead of rendering each one.
+        if (optCamPx && !last.lat.isNaN() && !cameraRig.transitioning) {
+            val mpp = com.overdrive.app.navmap.motion.NavFrameLoop.metersPerPixel(pose.lat, pose.zoom, resources.displayMetrics.density)
+            val movedPx = guidance.haversineMeters(last.lat, last.lng, pose.lat, pose.lng) / mpp
+            var dB = kotlin.math.abs(pose.bearing - last.bearing) % 360.0
+            if (dB > 180.0) dB = 360.0 - dB
+            if (!com.overdrive.app.navmap.motion.NavFrameLoop.cameraMoveVisible(movedPx, dB, kotlin.math.abs(pose.zoom - last.zoom),
+                    kotlin.math.abs(pose.tilt - last.tilt), kotlin.math.abs(pose.paddingTop - last.paddingTop))) return false
+        }
         mp.moveCamera(
             CameraUpdateFactory.newCameraPosition(
                 org.maplibre.android.camera.CameraPosition.Builder()
@@ -5524,7 +5750,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                         touchTrip(leftAtDest, leftAtStop != null, leftStanding)
                     }
                     // (the drawing that measures traffic progress is off then)
-                    if (mapStopped && guidance.progressM >= 0.0) trafficTraveledM = guidance.progressM
+                    if (drawingPaused && guidance.progressM >= 0.0) trafficTraveledM = guidance.progressM
                 }
                 NavSession.guidanceTick(headUnit = !clusterMode)
                 // Feed the TRUTH fix into the motion estimator. The puck + camera are
@@ -5533,7 +5759,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 // these sparse 1s fixes (was: teleport per fix). startMotionFollow()
                 // is idempotent; ensure it's running.
                 feedMotionTruth(fix)
-                if (!mapStopped) startMotionFollow()
+                startMotionFollow()   // (not while drawing is paused)
                 // Arrival: the engine's radius/remainder check, OR a speed-gated
                 // near-stop on the final approach. The latter handles the common
                 // head-unit case where GPS parks the car 20-30 m off the true pin
@@ -5641,7 +5867,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                         return@post
                     }
                 }
-                bindHudGuidance(state)
+                // (a hidden pane's HUD and banner wait: the tick as it shows brings them up to date)
+                val drawUi = !paneShown.hidden
+                if (drawUi) bindHudGuidance(state)
                 if (!clusterMode) {
                     com.overdrive.app.navmap.cluster.ClusterGuidanceClient.publishRoadSense(
                         state, displayEtaSeconds(state.etaSeconds))
@@ -5656,9 +5884,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                     // "then …" preview once the current turn is close.
                     val thenTxt = state.nextManeuver?.takeIf { state.distanceToManeuverM <= MANEUVER_ANNOUNCE_M }
                         ?.let { " ↱ ${getString(R.string.roadsense_map_then)} ${it.instruction}" } ?: ""
-                    updateBannerText("$dist • $instr$thenTxt",
-                        "${formatDistance(state.remainingDistanceM)} • ${formatEta(displayEtaSeconds(state.etaSeconds))}")
-                    setManeuverIcon(m.type)
+                    if (drawUi) {
+                        updateBannerText("$dist • $instr$thenTxt",
+                            "${formatDistance(state.remainingDistanceM)} • ${formatEta(displayEtaSeconds(state.etaSeconds))}")
+                        setManeuverIcon(m.type)
+                    }
                     // Speak the instruction once when within the announce window.
                     // Prefer Valhalla's verbal_pre phrasing (purpose-built for TTS)
                     // over the on-screen text when present. (Single-shot — unchanged
@@ -5887,49 +6117,74 @@ open class RoadSenseMapActivity : AppCompatActivity() {
 
     /** Start the map's own location subscription (idempotent). GPS at the 1 Hz cadence
      *  + a coarse NETWORK fallback, delivered on a background looper so the provider
-     *  callback never touches the UI thread. No-op (daemon poll remains the source) when
-     *  permission is absent or no provider is enabled. */
+     *  callback never touches the UI thread. The provider checks, the registrations and
+     *  the last-known seed are binder calls into the location service, so they run on
+     *  that looper too, never on the main thread (shared with the cluster HUD's window).
+     *  No-op (daemon poll remains the source) when permission is absent or no provider
+     *  is enabled. */
     private fun startDirectGps() {
-        if (directGpsActive) return
-        val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return
+        if (gpsThread != null) return   // subscribed (or subscribing)
         val t = HandlerThread("map-gps").also { it.start() }
+        val h = Handler(t.looper)
         gpsThread = t
+        gpsHandler = h
+        val gen = ++gpsGen
+        val app = applicationContext
+        h.post { if (gen == gpsGen) subscribeDirectGps(app, t.looper, gen) }
+    }
+
+    /** GPS thread: registers the providers that are on and seeds the last known fix, unless stopped meanwhile. */
+    private fun subscribeDirectGps(app: android.content.Context, looper: Looper, gen: Int) {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        val lm = app.getSystemService(LOCATION_SERVICE) as? LocationManager ?: return
         try {
             var registered = false
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsListener, t.looper)
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsListener, looper)
                 registered = true
             }
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, gpsListener, t.looper)
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, gpsListener, looper)
                 registered = true
             }
             // Only claim the direct source is active if a provider actually registered —
             // otherwise directGpsActive=true would (via a getLastKnownLocation seed) gate
             // the daemon poll OFF while no live provider feeds the puck. With no provider,
-            // leave directGpsActive=false so the daemon poll stays the source.
-            if (!registered) { stopDirectGps(); return }
+            // leave directGpsActive=false so the daemon poll stays the source. (A stop
+            // meanwhile queued its removal behind this, and leaves the flag off.)
+            if (!registered || gen != gpsGen) return
+            directGpsActive = true
+            if (gen != gpsGen) { directGpsActive = false; return }
             // Seed immediately from the last known fix so the puck isn't stale at open.
             lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let { onDirectFix(it) }
-            directGpsActive = true
+            Log.i("RoadSenseMap", "GPS subscribed off the main thread in ${android.os.SystemClock.uptimeMillis() - t0} ms")
         } catch (_: SecurityException) {
-            // Permission not granted (yet) → leave the daemon poll as the source. Tear
-            // down the half-started thread so we don't leak it.
-            stopDirectGps()
+            // Permission not granted (yet) → leave the daemon poll as the source.
         } catch (_: Throwable) {
-            stopDirectGps()
         }
     }
 
-    /** Stop the direct subscription + tear down its thread. Idempotent. */
+    /** Stop the direct subscription + tear down its thread. Idempotent. The removal runs on the GPS thread, after a
+     *  subscription still queued there; quitSafely lets it run before the thread ends. */
     private fun stopDirectGps() {
         directGpsActive = false
-        try {
-            (getSystemService(LOCATION_SERVICE) as? LocationManager)?.removeUpdates(gpsListener)
-        } catch (_: Throwable) {}
-        gpsThread?.let { try { it.quitSafely() } catch (_: Throwable) {} }
+        val t = gpsThread ?: return
+        val h = gpsHandler
         gpsThread = null
+        gpsHandler = null
+        gpsGen++
+        val app = applicationContext
+        h?.post {
+            try {
+                (app.getSystemService(LOCATION_SERVICE) as? LocationManager)?.removeUpdates(gpsListener)
+            } catch (_: Throwable) {}
+        }
+        try { t.quitSafely() } catch (_: Throwable) {}
     }
+
+    private var gpsHandler: Handler? = null
+    /** Bumped on each start and stop of the subscription, so one queued before a stop does nothing. */
+    @Volatile private var gpsGen = 0
 
     /**
      * A direct platform fix arrived (on the gps HandlerThread). Hop to the main thread,
@@ -6049,7 +6304,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             }
         }
         // Head unit while the cluster mirrors this drive: the driver watches the cluster, so tick slowly.
-        val limit = if (projectionActive) PROJECTION_FRAME_DIVISOR else 0
+        val limit = maxOf(if (projectionActive) PROJECTION_FRAME_DIVISOR else 0, headUnitDivisor())
         frameLoop.limitDivisor(limit)
         val keep = !motionModel.settled || cameraMoving
         capRenderRate(if (keep) 60 / maxOf(frameLoop.divisor, limit) else 0)
@@ -6844,6 +7099,13 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             var dBearing = kotlin.math.abs(bearing - puckPaintedBearing) % 360.0
             if (dBearing > 180.0) dBearing = 360.0 - dBearing
             if (moved < PUCK_DEADBAND_M && dBearing < PUCK_DEADBAND_DEG) return
+            if (optCamPx && dBearing < PUCK_DEADBAND_DEG * 10) {
+                val zoom = map?.cameraPosition?.zoom
+                if (zoom != null) {
+                    val mpp = com.overdrive.app.navmap.motion.NavFrameLoop.metersPerPixel(lat, zoom, resources.displayMetrics.density)
+                    if (moved / mpp < 0.5) return
+                }
+            }
         }
         puckLocation[0] = lat
         puckLocation[1] = lng
@@ -6948,7 +7210,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     // ---------------------------------------------------------------------
 
     override fun onStart() {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        if (stoppedAt > 0L) wokeAt = t0
         super.onStart()
+        // Back on another display than the one core hid it on (moved meanwhile): it shows there.
+        if (::mapView.isInitialized) paneShownBy("start", always = false)
         // mapView is a lateinit assigned at the END of onCreate. onCreate has an
         // early return (cluster instance that landed on display 0 → finishAndRemoveTask)
         // that bails BEFORE that assignment, yet super.onCreate already ran so AMS
@@ -6960,7 +7226,14 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // (C) Start the app-side gyro tap for crisp-turn heading fusion. Idempotent +
         // self-disabling when no real gyro — safe to call unconditionally. Paired with
         // stopGyroFusion() in onStop so a backgrounded map isn't holding the sensor.
-        if (::mapView.isInitialized) startGyroFusion()
+        if (::mapView.isInitialized && !paneShown.hidden) startGyroFusion()
+        if (startMs < 0L) startMs = android.os.SystemClock.uptimeMillis() - t0
+    }
+
+    // A touch means the owner sees the pane, whatever word core's hiding left.
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (paneShown.hidden && ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) paneShownBy("touch", always = true)
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -6999,10 +7272,13 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     }
 
     override fun onResume() {
+        val t0 = android.os.SystemClock.uptimeMillis()
         super.onResume()
         mapStopped = false
         if (!::mapView.isInitialized) return
         mapView.onResume()
+        // (onStart left it for a pane still hidden; a word that it shows may have come since)
+        if (!paneShown.hidden) startGyroFusion()
         // a stop passed meanwhile, on this trip still: the way back to it
         pendingGoBack?.let { (stop, dest, at) ->
             pendingGoBack = null
@@ -7102,8 +7378,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             startClusterKeepWarm()
             forceClusterRepaint()
         }
-        // Head unit: resume watching the cluster-projection flag (suspended in onStop).
-        if (!clusterMode) startHeadUnitProjectionPoll()
+        // Head unit: resume watching the cluster-projection flag (suspended in onStop; and while the pane is hidden).
+        if (!clusterMode && !paneShown.hidden) startHeadUnitProjectionPoll()
+        if (resumeMs < 0L) resumeMs = android.os.SystemClock.uptimeMillis() - t0
     }
 
     override fun onPause() {
@@ -7127,6 +7404,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // (voice, reroutes, stops, arrival, the cluster's mirror); only its drawing stops. The `navigating`/`clusterMode`
         // flags are KEPT so onResume restarts seamlessly.
         mapStopped = true
+        stoppedAt = android.os.SystemClock.uptimeMillis()
+        wokeAt = 0L
         if (clusterMode || !navigating) mainHandler.removeCallbacks(guidanceRunnable)
         mainHandler.removeCallbacks(recenterAfterFree)
         mainHandler.removeCallbacks(clusterFollowRunnable)
@@ -7207,6 +7486,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         clusterThemeListener = null
         com.overdrive.app.overlay.HomeFront.removeLookListener(homeLookListener)
+        paneReceiver?.let { try { unregisterReceiver(it) } catch (_: Throwable) {} }
+        paneReceiver = null
         // Dismiss any open place-action sheet so its Activity-parented window doesn't
         // leak if the Activity is finished out from under a showing sheet (e.g. the
         // cluster-finish poll's finishAndRemoveTask). Null the listener first so the
@@ -7534,6 +7815,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         const val CLUSTER_KEEP_WARM_MS = 3000L
         /** Head unit: delay after a new map surface before its EGL surface is rebuilt (the buffer size has landed by then). */
         const val GL_SURFACE_REBUILD_MS = 300L
+        /** How long after onCreate the start's main-thread stalls are added up and logged. */
+        const val START_WATCH_MS = 15_000L
+        /** A pane showing again while navigating: the follow camera eases from the frame left on screen this long, if
+         *  the car is no farther than this from it (farther, a jump: easing over it would fetch the tiles between). */
+        const val SHOW_EASE_MS = 700L
+        const val SHOW_EASE_MAX_M = 1_000.0
 
         // GL render-rate cap (MapView.setMaximumFps) on top of WHEN_DIRTY while the frame
         // loop is idle (gestures, tile loads). While it runs, capRenderRate lifts the cap

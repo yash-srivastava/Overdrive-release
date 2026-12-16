@@ -246,6 +246,52 @@ public class MediaSessionControlTest {
         assertTrue(control.contains("\"dumpsys media_session\""));
     }
 
+    /** Android 11 (DiLink 5): player lines are "AudioPlaybackConfiguration piid:…", not "  ID:". */
+    private static final String ANDROID_11_PLAYERS = String.join("\n",
+            "Audio event log:",
+            "  players:",
+            "  AudioPlaybackConfiguration piid:15 type:android.media.SoundPool u/pid:1000/816 state:idle attr:AudioAttributes: usage=USAGE_ASSISTANCE_SONIFICATION content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null",
+            "  AudioPlaybackConfiguration piid:1127 type:android.media.AudioTrack u/pid:10012/2873 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xE00 tags= bundle=null",
+            "  AudioPlaybackConfiguration piid:1175 type:android.media.AudioTrack u/pid:10048/8220 state:paused attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00 tags= bundle=null",
+            "",
+            "  ducked players piids:",
+            "");
+
+    @Test
+    public void android11PlayerLinesAreFoundByUidAndState() {
+        assertEquals(Boolean.TRUE, MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, 10012));
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, 10048));
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, 1000));
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, 99999));
+    }
+
+    @Test
+    public void aPausedAndroid11PlayerDoesNotCountAsStarted() {
+        String dump = ANDROID_11_PLAYERS.replace("u/pid:10012/2873 state:started",
+                "u/pid:10012/2873 state:paused");
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(dump, 10012));
+    }
+
+    @Test
+    public void playerLinesAfterTheSectionEndAreIgnored() {
+        String dump = ANDROID_11_PLAYERS
+                + "  AudioPlaybackConfiguration piid:9 type:android.media.AudioTrack u/pid:20000/1 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x800 tags= bundle=null\n";
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(dump, 20000));
+    }
+
+    @Test
+    public void theOlderIdPlayerLineFormatStillWorks() {
+        String dump = "x\n  players:\n  ID:1 -- type:android.media.AudioTrack -- u/pid:10012/2873 -- state:started -- attr:x\n\n";
+        assertEquals(Boolean.TRUE, MediaSessionControl.parsePlayerStarted(dump, 10012));
+    }
+
+    @Test
+    public void missingInputsAndPlayersSectionAreUnknown() {
+        assertNull(MediaSessionControl.parsePlayerStarted(null, 10012));
+        assertNull(MediaSessionControl.parsePlayerStarted("Audio event log:\n  other: thing\n", 10012));
+        assertNull(MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, -1));
+    }
+
     private static String readProjectFile(String relativePath) throws Exception {
         Path current = Paths.get("").toAbsolutePath();
         Path direct = current.resolve(relativePath);

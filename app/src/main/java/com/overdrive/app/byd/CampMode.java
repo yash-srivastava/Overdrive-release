@@ -375,19 +375,23 @@ public final class CampMode {
     }
 
     /**
-     * Socket source engaged: a pass at once when the movement guard no longer says parked, so
-     * the lights come back on before the car drives off. Does nothing otherwise. Never throws.
+     * A car on source with something still to put back: a pass at once when the movement guard no
+     * longer says parked, so the lights come back on before the car drives off. Nothing while
+     * the car reads off, as the car switching off runs its own pass. A check that throws runs the
+     * pass anyway, so a broken guard never leaves the lights off. Never throws.
      */
     static void watchPark() {
+        String why;
         try {
-            if (!policy().watchingPark()) return;
+            if (!policy().watchingPark() || DrivingSafetyGuard.isAccConfirmedOff()) return;
             String reason = DrivingSafetyGuard.getMovementBlockReason();
             if (reason == null) return;
-            logger.info("camp mode: Park check says " + reason + ", running a pass now");
-            pass();
+            why = "Park check says " + reason;
         } catch (Throwable t) {
-            logger.warn("camp mode: Park check failed: " + t.getMessage());
+            why = "Park check failed (" + t.getMessage() + ")";
         }
+        logger.info("camp mode: " + why + ", running a pass now");
+        pass();
     }
 
     /** The policy, carried on from the persisted state on first use. */
@@ -707,10 +711,12 @@ public final class CampMode {
             return CampModePolicy.V2l.fromStatus(v2l);
         }
 
-        /** The battery from the last car read, else the daemon snapshot. */
+        /**
+         * The battery from a car read under {@link #STATUS_CACHE_MS} old, else a new one: the
+         * socket source reads nothing else from the car, so an older reading would never change.
+         */
         public Double socPercent() {
-            JSONObject car = cachedCar;
-            return socFrom(car != null ? car : readCarHere(false));
+            return socFrom(carStatus());
         }
 
         /** The 12 V battery from the car read just taken, else the daemon snapshot. */
@@ -798,6 +804,11 @@ public final class CampMode {
                 logger.warn("camp mode: switching itself off failed: " + t.getMessage());
                 return false;
             }
+        }
+
+        /** Writes the state now, before a switch off is sent. */
+        public void persist() {
+            CampMode.persist();
         }
 
         /** Sleeps the loop thread. */

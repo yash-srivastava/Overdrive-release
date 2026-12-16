@@ -58,7 +58,7 @@ public class VehicleControlAssetTest {
         String html = readRepositoryFile("app/src/main/assets/web/local/vehicle-control.html");
         String css = readRepositoryFile("app/src/main/assets/web/shared/vehicle-control.css");
 
-        assertTrue(html.contains("vehicle-control.css?v=59"));
+        assertTrue(html.contains("vehicle-control.css?v=60"));
         assertTrue(css.contains("order: 3;"));
         assertTrue(css.contains("flex: 0 0 100%;"));
         assertTrue(css.contains(".vc-bar { left: 0; right: 0; bottom: 0; }"));
@@ -637,13 +637,13 @@ public class VehicleControlAssetTest {
                 + count(html, "data-state=\"3\" disabled")
                 + count(html, "data-state=\"4\" disabled")
                 + count(html, "data-state=\"5\" disabled"));
-        assertTrue(html.contains("vehicle-control.js?v=vclite65"));
+        assertTrue(html.contains("vehicle-control.js?v=vclite68"));
         assertTrue(script.contains("fetch('/api/vehicle/ac-charge-current-limit')"));
         assertTrue(script.contains("fetch('/api/vehicle/v2l')"));
         assertTrue(script.contains("self.apiPost('/api/vehicle/v2l'"));
         assertTrue(script.contains("self.apiPost('/api/vehicle/ac-charge-current-limit'"));
         assertTrue(script.contains("startAcChargeCurrentSync: function()"));
-        assertTrue(script.contains("}, 15 * 1000);"));
+        assertTrue(script.contains("setInterval(tick, 15 * 1000);"));
         assertTrue(script.contains("if (panelId === 'panelCharging')"));
         assertTrue(script.contains("this.fetchAcChargeCurrentLimit();"));
         assertFalse(script.contains(
@@ -711,6 +711,21 @@ public class VehicleControlAssetTest {
         assertTrue(script.contains("this.bindCampControls();"));
         assertTrue(script.contains("self._activePanel === 'panelCharging' && !self._campBusy"));
         assertTrue(script.contains("}, 10 * 1000);"));
+        // the refresh reads only while the card is shown and camp mode has something live
+        String refresh = between(script, "campNeedsRefresh: function() {", "\n    },");
+        assertTrue(refresh.contains("if (!this._campSeen || !camp) return false;"));
+        assertTrue(script.contains("&& self.campNeedsRefresh()) {"));
+        // a refresh that answers mid save never repaints the old state
+        String fetchCamp = between(script, "fetchCamp: function() {", "\n    },");
+        assertTrue(fetchCamp.indexOf("if (self._campBusy) return;")
+                < fetchCamp.indexOf("self.applyCamp(data)"));
+        // a refused save shows the server's reason, typed like the step up toasts
+        String saveCamp = between(script, "saveCamp: function(patch) {", "\n    },");
+        assertTrue(saveCamp.contains("refused.reply = data;"));
+        assertTrue(saveCamp.contains("self.stepUpToastType(reply)"));
+        // switching it on may start V2L, and the toggle says so
+        assertTrue(saveCamp.contains("self.sendV2l(true)"));
+        assertTrue(i18n.contains("Turning this on also starts V2L if the adapter is plugged in."));
         assertTrue(script.contains("self.sendV2l(v2l.state === 'off');"));
         for (String key : new String[] {"camp_title", "camp_enabled", "camp_source",
                 "camp_lights_off", "camp_interior_off", "camp_welcome_off", "camp_screen_off",
@@ -727,6 +742,14 @@ public class VehicleControlAssetTest {
         // nothing is ticked until the car's own settings arrive, so the climate starts unticked
         int climate = html.indexOf("id=\"vcCampClimateOff\"");
         assertFalse(html.substring(climate, html.indexOf('>', climate)).contains("checked"));
+    }
+
+    private static String between(String text, String from, String to) {
+        int start = text.indexOf(from);
+        assertTrue(from, start >= 0);
+        int end = text.indexOf(to, start + from.length());
+        assertTrue(to, end > start);
+        return text.substring(start, end);
     }
 
     private static int count(String text, String needle) {

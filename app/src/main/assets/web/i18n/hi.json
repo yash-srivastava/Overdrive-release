@@ -3478,6 +3478,7 @@
     "confirm_powerOn": "कार चालू करें?",
     "confirm_run": "यह कार्रवाई चलाएँ?",
     "confirm_config": "यह बदलाव सहेजें?",
+    "confirm_backup": "बैकअप एक्सपोर्ट करें?",
     "confirm_settings": "सुरक्षा की सेटिंग बदलें?",
     "confirm_screenControl": "कार की स्क्रीन नियंत्रित करें?",
     "confirm_keyInject": "कार की स्क्रीन पर एक कुंजी भेजें?",

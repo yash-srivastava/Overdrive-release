@@ -69,8 +69,15 @@ final class SftpDestination implements Destination {
         }
     }
 
+    private final JSONObject cleanupSecrets;
+
     SftpDestination(String destId, JSONObject params, HttpFactory.ProxyMode proxyMode) {
+        this(destId, params, proxyMode, null);
+    }
+
+    SftpDestination(String destId, JSONObject params, HttpFactory.ProxyMode proxyMode, JSONObject cleanupSecrets) {
         this.destId = destId;
+        this.cleanupSecrets = cleanupSecrets;
         this.host = params.optString("host", "").trim();
         if (host.isEmpty()) throw new IllegalArgumentException("SFTP host required");
         this.port = params.optInt("port", 22);
@@ -174,10 +181,13 @@ final class SftpDestination implements Destination {
         if (pin.isEmpty()) {
             throw new DestError(DestError.Kind.PERMANENT, Messages.get("errors.safekeep_sftp_host_key_unconfirmed"));
         }
-        JSONObject s = SafeKeepSecrets.get(destId);
+        JSONObject s = cleanupSecrets != null ? cleanupSecrets : SafeKeepSecrets.get(destId);
         List<Proxy> routes = proxies();
         DestError last = null;
+        long deadline = cleanupSecrets == null ? 0 : System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
         for (Proxy proxy : routes) {
+            if (cleanupSecrets != null && (Thread.currentThread().isInterrupted()
+                    || deadline - System.nanoTime() <= 0)) break;
             Session session = null;
             PinnedHostKeys repo = new PinnedHostKeys(pin, pinBlob);
             try {
@@ -195,11 +205,12 @@ final class SftpDestination implements Destination {
                 session.setConfig("StrictHostKeyChecking", "yes");
                 session.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive");
                 session.setServerAliveInterval(15_000);
-                session.setTimeout(30_000);
+                session.setTimeout(cleanupSecrets == null ? 30_000 : 2_000);
                 if (proxy != null) session.setProxy(proxy);
-                session.connect(15_000);
+                int timeout = cleanupSecrets == null ? 15_000 : 2_000;
+                session.connect(timeout);
                 ChannelSftp ch = (ChannelSftp) session.openChannel("sftp");
-                ch.connect(15_000);
+                ch.connect(timeout);
                 Conn c = new Conn(session, ch);
                 lastFingerprint = repo.seen;
                 return c;

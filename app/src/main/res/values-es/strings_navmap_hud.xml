@@ -99,4 +99,5 @@
     <string name="nav_hud_cd_trip">Llegada a las %1$s, quedan %2$s y %3$s</string>
     <!-- %1$s is a duration such as "4 min". -->
     <string name="nav_hud_cd_delay">%1$s de retraso por tráfico</string>
+    <string name="nav_hud_attribution">© OpenFreeMap · © OpenMapTiles · © colaboradores de OpenStreetMap</string>
 </resources>

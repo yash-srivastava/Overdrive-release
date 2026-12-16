@@ -2,6 +2,7 @@ package com.overdrive.app.storage;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
@@ -10,12 +11,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -26,9 +31,11 @@ public class StorageManagerMediaScanSafetyTest {
     @Rule
     public TemporaryFolder tempFolder = new TemporaryFolder();
 
+    @Before
     @After
-    public void clearInterruptFlag() {
+    public void clearInterruptFlagAndUnboundCalls() {
         Thread.interrupted();
+        StorageManager.resetInProcessIndexForTest();
     }
 
     @Test
@@ -106,6 +113,243 @@ public class StorageManagerMediaScanSafetyTest {
         assertFalse(timedOut);
         assertEquals(1, invocations.size());
         assertEquals("am", invocations.get(0).get(0));
+    }
+
+    @Test
+    public void inProcessIndexingSpawnsNothing() throws IOException {
+        File mp4 = tempFolder.newFile("cam_inproc.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+
+        assertTrue(StorageManager.broadcastFile(mp4, 29, recording(spawned), index));
+
+        assertEquals(0, spawned.size());
+        assertEquals(Arrays.asList("broadcast " + mp4.getAbsolutePath(), "insert " + mp4.getAbsolutePath()),
+                index.calls);
+        assertEquals(5_000L, index.broadcastTimeoutMs);
+        assertEquals(5_000L, index.insertScanWaitMs);
+    }
+
+    @Test
+    public void inProcessOnApi30SendsOnlyTheBroadcast() throws IOException {
+        File mp4 = tempFolder.newFile("cam_inproc30.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+
+        assertTrue(StorageManager.broadcastFile(mp4, 30, recording(spawned), index));
+
+        assertEquals(0, spawned.size());
+        assertEquals(Arrays.asList("broadcast " + mp4.getAbsolutePath()), index.calls);
+    }
+
+    @Test
+    public void inProcessInsertThrowRunsContentInsert() throws IOException {
+        File mp4 = tempFolder.newFile("cam_insert_throws.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.insertFailure = new SecurityException("denied");
+
+        assertTrue(StorageManager.broadcastFile(mp4, 29, recording(spawned), index));
+
+        assertEquals(1, spawned.size());
+        assertEquals(shellOnlyCommands(mp4, 29).get(1), spawned.get(0));
+    }
+
+    @Test
+    public void inProcessBroadcastThrowRunsAmBroadcastThenInsertsInProcess() throws IOException {
+        File mp4 = tempFolder.newFile("cam_broadcast_throws.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.broadcastFailure = new NoSuchMethodException("broadcastIntent");
+
+        assertTrue(StorageManager.broadcastFile(mp4, 29, recording(spawned), index));
+
+        assertEquals(1, spawned.size());
+        assertEquals(shellOnlyCommands(mp4, 29).get(0), spawned.get(0));
+        assertEquals(Arrays.asList("broadcast " + mp4.getAbsolutePath(), "insert " + mp4.getAbsolutePath()),
+                index.calls);
+    }
+
+    @Test
+    public void bothInProcessCallsThrowingRunTheShellCommandsUnchanged() throws IOException {
+        File mp4 = tempFolder.newFile("cam_all_throw.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.broadcastFailure = new LinkageError("hidden api blocked");
+        index.insertFailure = new IllegalStateException("media provider not found");
+
+        assertTrue(StorageManager.broadcastFile(mp4, 29, recording(spawned), index));
+
+        assertEquals(shellOnlyCommands(mp4, 29), spawned);
+    }
+
+    @Test
+    public void shellFallbackKeepsItsBound() throws IOException {
+        File mp4 = tempFolder.newFile("cam_fallback_hangs.mp4");
+        FakeIndexer index = new FakeIndexer();
+        index.insertFailure = new IllegalStateException("media provider not found");
+        List<FakeProcess> started = new ArrayList<>();
+
+        boolean ok = StorageManager.broadcastFile(mp4, 29, cmd -> {
+            FakeProcess hung = FakeProcess.hung();
+            started.add(hung);
+            return hung;
+        }, index);
+
+        assertFalse(ok);
+        assertEquals(1, started.size());
+        assertTrue(started.get(0).destroyed);
+    }
+
+    @Test
+    public void unfinishedInProcessBroadcastFailsWithoutInsertOrSpawn() throws IOException {
+        File mp4 = tempFolder.newFile("cam_broadcast_slow.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.broadcastFinishes = false;
+
+        assertFalse(StorageManager.broadcastFile(mp4, 29, recording(spawned), index));
+
+        // As when `am broadcast` times out: no insert, nothing spawned.
+        assertEquals(0, spawned.size());
+        assertEquals(Arrays.asList("broadcast " + mp4.getAbsolutePath()), index.calls);
+    }
+
+    @Test
+    public void interruptedInProcessBroadcastStopsWithoutSpawning() throws IOException {
+        File mp4 = tempFolder.newFile("cam_broadcast_interrupted.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.broadcastFailure = new InterruptedException("shutdown");
+
+        assertFalse(StorageManager.broadcastFile(mp4, 29, recording(spawned), index));
+
+        assertEquals(0, spawned.size());
+        assertTrue(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    public void interruptedInProcessInsertStopsWithoutSpawning() throws IOException {
+        File mp4 = tempFolder.newFile("cam_insert_interrupted.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.insertFailure = new InterruptedException("shutdown");
+
+        assertFalse(StorageManager.broadcastFile(mp4, 29, recording(spawned), index));
+
+        assertEquals(0, spawned.size());
+        assertEquals(Arrays.asList("broadcast " + mp4.getAbsolutePath(), "insert " + mp4.getAbsolutePath()),
+                index.calls);
+        assertTrue(Thread.currentThread().isInterrupted());
+    }
+
+    @Test
+    public void aCallTheFirmwareLacksRunsAsItsCommandForLaterClips() throws IOException {
+        // Android 9: neither binds. Each is tried in-process once, then every clip spawns its command at once.
+        File first = tempFolder.newFile("cam_unbound_1.mp4");
+        File second = tempFolder.newFile("cam_unbound_2.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.broadcastFailure = new NoSuchMethodException("IActivityManager.broadcastIntent");
+        index.insertFailure = new ClassNotFoundException("android.content.IContentProvider");
+
+        assertTrue(StorageManager.broadcastFile(first, 29, recording(spawned), index));
+        assertTrue(StorageManager.broadcastFile(second, 29, recording(spawned), index));
+
+        assertEquals(Arrays.asList("broadcast " + first.getAbsolutePath(), "insert " + first.getAbsolutePath()),
+                index.calls);
+        List<List<String>> expected = new ArrayList<>(shellOnlyCommands(first, 29));
+        expected.addAll(shellOnlyCommands(second, 29));
+        assertEquals(expected, spawned);
+    }
+
+    @Test
+    public void aLackingBroadcastLeavesTheInProcessInsertInUse() throws IOException {
+        File first = tempFolder.newFile("cam_unbound_broadcast_1.mp4");
+        File second = tempFolder.newFile("cam_unbound_broadcast_2.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.broadcastFailure = new NoSuchMethodException("IActivityManager.broadcastIntent");
+
+        assertTrue(StorageManager.broadcastFile(first, 29, recording(spawned), index));
+        assertTrue(StorageManager.broadcastFile(second, 29, recording(spawned), index));
+
+        assertEquals(Arrays.asList("broadcast " + first.getAbsolutePath(), "insert " + first.getAbsolutePath(),
+                "insert " + second.getAbsolutePath()), index.calls);
+        assertEquals(Arrays.asList(shellOnlyCommands(first, 29).get(0), shellOnlyCommands(second, 29).get(0)),
+                spawned);
+    }
+
+    @Test
+    public void anyOtherInProcessFailureIsTriedAgainOnTheNextClip() throws IOException {
+        File first = tempFolder.newFile("cam_denied_1.mp4");
+        File second = tempFolder.newFile("cam_denied_2.mp4");
+        List<List<String>> spawned = new ArrayList<>();
+        FakeIndexer index = new FakeIndexer();
+        index.insertFailure = new java.lang.reflect.InvocationTargetException(new SecurityException("denied"));
+
+        assertTrue(StorageManager.broadcastFile(first, 29, recording(spawned), index));
+        assertTrue(StorageManager.broadcastFile(second, 29, recording(spawned), index));
+
+        assertEquals(Arrays.asList("broadcast " + first.getAbsolutePath(), "insert " + first.getAbsolutePath(),
+                "broadcast " + second.getAbsolutePath(), "insert " + second.getAbsolutePath()), index.calls);
+        assertEquals(Arrays.asList(shellOnlyCommands(first, 29).get(1), shellOnlyCommands(second, 29).get(1)),
+                spawned);
+    }
+
+    @Test
+    public void warningsNameTheExceptionAReflectiveCallThrew() {
+        assertEquals("SecurityException: denied", StorageManager.describeThrowable(
+                new java.lang.reflect.InvocationTargetException(new SecurityException("denied"))));
+        assertEquals("IllegalStateException: media provider not found",
+                StorageManager.describeThrowable(new IllegalStateException("media provider not found")));
+    }
+
+    @Test
+    public void mediaIndexSwitchIsOnByDefaultAndGatesTheInProcessPath() throws IOException {
+        // Off the device there is no system property: the saving is on.
+        assertEquals("media_index", com.overdrive.app.util.OptSwitch.MEDIA_INDEX);
+        assertTrue(com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.MEDIA_INDEX));
+
+        // Read once per clip, before its two calls; "0" passes no in-process indexer (shell only).
+        String perClip = methodBody(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/storage/StorageManager.java"),
+                "private boolean broadcastFile(File file)");
+        assertTrue(perClip.contains("OptSwitch.on(com.overdrive.app.util.OptSwitch.MEDIA_INDEX)"));
+        assertTrue(perClip.contains("? InProcessMediaIndex.INSTANCE : null"));
+    }
+
+    @Test
+    public void inProcessInsertCallsAsTheShellPackage() {
+        assertEquals("com.android.shell", InProcessMediaIndex.callingPackageFor(2000));
+        assertNull(InProcessMediaIndex.callingPackageFor(10_123));
+    }
+
+    @Test
+    public void scanWaitEndsAsSoonAsTheScanRowIsThere() throws Exception {
+        AtomicInteger checks = new AtomicInteger();
+        assertTrue(InProcessMediaIndex.scannedWithin(() -> checks.incrementAndGet() >= 3, 5_000L, 5L));
+        assertEquals(3, checks.get());
+
+        // Already indexed (e.g. a startup catch-up of a known clip): one check, no wait.
+        checks.set(0);
+        long t0 = System.nanoTime();
+        assertTrue(InProcessMediaIndex.scannedWithin(() -> checks.incrementAndGet() > 0, 5_000L, 1_000L));
+        assertEquals(1, checks.get());
+        assertTrue(System.nanoTime() - t0 < TimeUnit.MILLISECONDS.toNanos(500));
+    }
+
+    @Test
+    public void scanWaitGivesUpAtItsBoundSoTheInsertRuns() throws Exception {
+        AtomicInteger checks = new AtomicInteger();
+        long t0 = System.nanoTime();
+        assertFalse(InProcessMediaIndex.scannedWithin(() -> {
+            checks.incrementAndGet();
+            return false;
+        }, 60L, 10L));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+        assertTrue("waited " + elapsedMs + "ms", elapsedMs >= 50L && elapsedMs < 2_000L);
+        assertTrue("checks " + checks.get(), checks.get() >= 2);
     }
 
     @Test
@@ -204,6 +448,81 @@ public class StorageManagerMediaScanSafetyTest {
 
         assertTrue(StorageManager.writeTimestampMarkerIfNewer(marker, 2_500L));
         assertEquals(2_500L, StorageManager.readTimestampMarker(marker));
+    }
+
+    private static StorageManager.ScanProcessStarter recording(List<List<String>> spawned) {
+        return cmd -> {
+            spawned.add(Arrays.asList(cmd));
+            return FakeProcess.completed("");
+        };
+    }
+
+    /** The commands the shell-only path (switch "0") runs for {@code file}. */
+    private static List<List<String>> shellOnlyCommands(File file, int sdkInt) {
+        List<List<String>> spawned = new ArrayList<>();
+        assertTrue(StorageManager.broadcastFile(file, sdkInt, recording(spawned)));
+        return spawned;
+    }
+
+    private static String methodBody(String source, String signature) {
+        int start = source.indexOf(signature);
+        if (start < 0) throw new AssertionError("Could not locate " + signature);
+        int openingBrace = source.indexOf('{', start);
+        int depth = 0;
+        for (int i = openingBrace; i < source.length(); i++) {
+            char current = source.charAt(i);
+            if (current == '{') depth++;
+            if (current == '}' && --depth == 0) {
+                return source.substring(openingBrace, i + 1);
+            }
+        }
+        throw new AssertionError("Unbalanced method body for " + signature);
+    }
+
+    private static String readRepositoryFile(String relativePath) throws IOException {
+        Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
+        while (current != null) {
+            Path candidate = current.resolve(relativePath);
+            if (Files.isRegularFile(candidate)) {
+                return new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8);
+            }
+            Path fromModule = current.resolve(relativePath.replaceFirst("^app/", ""));
+            if (Files.isRegularFile(fromModule)) {
+                return new String(Files.readAllBytes(fromModule), StandardCharsets.UTF_8);
+            }
+            current = current.getParent();
+        }
+        throw new AssertionError("Could not locate repository file: " + relativePath);
+    }
+
+    /** Stands in for the in-process calls; records them in order. */
+    private static final class FakeIndexer implements StorageManager.MediaIndexer {
+        final List<String> calls = new ArrayList<>();
+        long broadcastTimeoutMs = -1L;
+        long insertScanWaitMs = -1L;
+        boolean broadcastFinishes = true;
+        Throwable broadcastFailure;
+        Throwable insertFailure;
+
+        @Override
+        public boolean scanBroadcast(String path, long timeoutMs) throws Exception {
+            calls.add("broadcast " + path);
+            broadcastTimeoutMs = timeoutMs;
+            raise(broadcastFailure);
+            return broadcastFinishes;
+        }
+
+        @Override
+        public void insertVideo(String path, long scanWaitMs) throws Exception {
+            calls.add("insert " + path);
+            insertScanWaitMs = scanWaitMs;
+            raise(insertFailure);
+        }
+
+        private static void raise(Throwable failure) throws Exception {
+            if (failure instanceof Exception) throw (Exception) failure;
+            if (failure instanceof Error) throw (Error) failure;
+        }
     }
 
     private static final class FakeProcess extends Process {

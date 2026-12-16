@@ -15,14 +15,15 @@ class WidgetsInterestTest {
     @Test
     fun aCurrentLauncherIsTakenAtItsWord() {
         // 4 added the dashcam recording, which asks for no interest; 5 the Widget Builder readings, asked for by group;
-        // 6 the live power while a power card shows
-        assertEquals(6, WidgetsContract.VERSION)
+        // 6 the live power while a power card shows; 7 the joined network while the Connections dropdown is open
+        assertEquals(7, WidgetsContract.VERSION)
         for (v in 3..WidgetsContract.VERSION) {
             assertEquals(weather or air, WidgetsContract.interestOf(v, weather or air))
             // the owner hides the air quality: the weather alone
             assertEquals(weather, WidgetsContract.interestOf(v, weather))
             assertEquals(charging, WidgetsContract.interestOf(v, charging))
             assertEquals(0, WidgetsContract.interestOf(v, 0))
+            assertEquals(WidgetsContract.INTEREST_CONNECTIONS, WidgetsContract.interestOf(v, WidgetsContract.INTEREST_CONNECTIONS))
         }
     }
 
@@ -39,7 +40,7 @@ class WidgetsInterestTest {
     fun theBitsAreTheirOwn() {
         val bits = intArrayOf(WidgetsContract.INTEREST_CHARGING, WidgetsContract.INTEREST_TRIP, weather, air,
             WidgetsContract.INTEREST_SIGNALS_PEDALS, WidgetsContract.INTEREST_SIGNALS_ROAD, WidgetsContract.INTEREST_SIGNALS_TERRAIN,
-            WidgetsContract.INTEREST_POWER)
+            WidgetsContract.INTEREST_POWER, WidgetsContract.INTEREST_CONNECTIONS)
         var all = 0
         for (b in bits) {
             assertEquals(0, all and b)

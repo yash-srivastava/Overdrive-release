@@ -2,6 +2,7 @@ package com.overdrive.app.voice.genai;
 
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
@@ -9,6 +10,7 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
 
+import com.overdrive.app.voice.ChannelAudio;
 import com.overdrive.app.voice.audio.Resampler;
 
 import java.util.ArrayDeque;
@@ -70,6 +72,7 @@ final class ReplyPlayer {
     private long lastHeadAt;
     private boolean kicked;
     private boolean focusHeld;
+    private AudioFocusRequest focusRequest;
 
     ReplyPlayer(Context context, String channel, int sampleRate, Callback callback) {
         this.audioManager = context == null
@@ -434,7 +437,10 @@ final class ReplyPlayer {
         int bytes = Math.max(minBytes, rate * 2 * BUFFER_MS / 1000);
         bytes += bytes & 1;
         AudioTrack t = null;
-        if (stream != AudioManager.STREAM_MUSIC) t = directStreamTrack(stream, bytes);
+        AudioAttributes byUsage = ChannelAudio.attributesFor(channel);
+        if (byUsage != null) t = usageTrack(byUsage, bytes);
+        if (t == null) byUsage = null;
+        if (t == null && stream != AudioManager.STREAM_MUSIC) t = directStreamTrack(stream, bytes);
         if (t == null) t = attributedTrack(stream, bytes);
         if (t == null && stream != AudioManager.STREAM_MUSIC) {
             stream = AudioManager.STREAM_MUSIC;
@@ -457,7 +463,8 @@ final class ReplyPlayer {
             // Silence at the start meets the start threshold and covers route warm-up.
             int written = t.write(new short[prime], 0, prime, AudioTrack.WRITE_NON_BLOCKING);
             primedOut[0] = Math.max(0, written);
-            requestFocus(stream);
+            if (byUsage != null) requestFocus(byUsage);
+            else requestFocus(stream);
             t.play();
             return t;
         } catch (Throwable e) {
@@ -504,6 +511,24 @@ final class ReplyPlayer {
         return null;
     }
 
+    private AudioTrack usageTrack(AudioAttributes attributes, int bytes) {
+        try {
+            AudioFormat format = new AudioFormat.Builder()
+                    .setSampleRate(rate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .build();
+            AudioTrack t = new AudioTrack(attributes, format, bytes,
+                    AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
+            if (t.getState() == AudioTrack.STATE_INITIALIZED) return t;
+            t.release();
+        } catch (Throwable e) {
+            Log.w(TAG, "Usage track for channel " + channel + " unavailable: "
+                    + e.getMessage());
+        }
+        return null;
+    }
+
     private void releaseTrack(AudioTrack t) {
         try {
             t.stop();
@@ -529,12 +554,28 @@ final class ReplyPlayer {
         }
     }
 
+    private void requestFocus(AudioAttributes attributes) {
+        if (audioManager == null || focusHeld) return;
+        try {
+            AudioFocusRequest request = ChannelAudio.focusRequest(attributes,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, focusListener);
+            audioManager.requestAudioFocus(request);
+            focusRequest = request;
+            focusHeld = true;
+        } catch (Throwable e) {
+            Log.w(TAG, "Reply focus request failed: " + e.getMessage());
+        }
+    }
+
     @SuppressWarnings("deprecation")
     private void abandonFocus() {
         if (!focusHeld || audioManager == null) return;
         focusHeld = false;
+        AudioFocusRequest request = focusRequest;
+        focusRequest = null;
         try {
-            audioManager.abandonAudioFocus(focusListener);
+            if (request != null) audioManager.abandonAudioFocusRequest(request);
+            else audioManager.abandonAudioFocus(focusListener);
         } catch (Throwable ignored) {
         }
     }

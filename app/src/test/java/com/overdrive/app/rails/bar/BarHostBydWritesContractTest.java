@@ -92,6 +92,100 @@ public class BarHostBydWritesContractTest {
                 "autoHidden = want;", "applyByd(why);", "if (!want) layoutBar();", "publishAndSend();");
     }
 
+    @Test
+    public void theCoverWritesNothingAndTheReturnKeepsThePark() throws IOException {
+        String src = read("app/src/main/java/com/overdrive/app/rails/bar/BarHost.java");
+        // lv2-reverse: the cover over BYD's bar is our own window only; it never touches display 0.
+        String cover = body(src, "private void updateCover() {");
+        assertFalse(cover.contains("applyByd"));
+        assertFalse(cover.contains("byd.apply("));
+        assertFalse(cover.contains("byd.restore("));
+        assertFalse(cover.contains("BarSystem.setOverscan"));
+        assertFalse(cover.contains("BarSystem.globalPut"));
+        // Back after BYD's screen, BYD's bar still parked as before: parked it stays before the band is applied, so
+        // that write finds nothing to change (lv2-reverseshown: and so within the hold, nothing written since).
+        assertOrdered(body(src, "private void setAutoHidden(boolean want, String why) {"),
+                "if (!want && parkKept()) {", "parked = true;", "cancelPark();", "applyByd(why);",
+                "updateCover();", "publishAndSend();");
+        assertOrdered(body(src, "private boolean parkKept() {"), "if (byd == null || !byd.parked) return false;",
+                "if (bydDefer.held()) return true;", "byd.bandInForce == marginFor(apps.foreground)", "parkWanted()");
+        // While it covers, the band window keeps the band's frame instead of shrinking to the edge strip.
+        assertTrue(body(src, "private void layoutBar() {")
+                .contains("boolean edge = autoHidden && !revealed && !coverOn && !nativeHold.held();"));
+        // In R its touches stop at the band window (none reaches the view or BYD's bar under it); never with our bar
+        // down.
+        assertTrue(cover.contains("BarNativeScreens.swallows("));
+        assertTrue(body(src, "private void layoutBar() {").contains("bandTouchable(nativeMode, coverSwallows)"));
+        assertTrue(body(src, "private void bringDown(String why) {").contains("windows.setCover(BarContract.SURFACE_BAR, false, false)"));
+    }
+
+    @Test
+    public void shownOverBydsScreenOurBarMovesNothingOfBydsAndKeepsThePark() throws IOException {
+        String src = read("app/src/main/java/com/overdrive/app/rails/bar/BarHost.java");
+        // lv2-reverseshown: where BYD's bar shows in our band, the held auto-hide keeps (or brings back) our bar
+        // instead of sliding it away; only with nothing of BYD's in the band does it step aside.
+        assertOrdered(body(src, "private void updateAutoHideNow() {"), "if (nativeHold.held()) {",
+                "decideMode(SystemClock.uptimeMillis()) == BarNativeScreens.MODE_SHOWN",
+                "if (autoHidden) setAutoHidden(false, \"shown over BYD's screen\");", "return;",
+                "setAutoHidden(true, \"steps aside for BYD's screen: \"");
+        // Nothing parks or unparks while the hold is on, the band and margin don't follow the app in front, and a
+        // visibility under BYD's screen unparks nothing: BYD's bar stays exactly as it was.
+        assertOrdered(body(src, "private void updatePark() {"), "if (bydDefer.held()) {", "return;", "parkWanted()");
+        assertOrdered(body(src, "private void followFront() {"), "if (bydDefer.held()) return;", "applyByd(");
+        assertTrue(body(src, "private void onSystemUi(int visibility) {")
+                .contains("if (parked && !autoHidden && !bydDefer.held()) onParkedVisibility(visibility);"));
+        assertTrue(body(src, "private final Runnable parkUnconfirmed = () -> {").contains("if (bydDefer.held()) {"));
+        assertTrue(body(src, "private void onTasksChanged() {").contains("followFront();"));
+        // The mode, the plain cover kept or dropped, and a tap held off are our own windows only: no display write.
+        for (String m : new String[] {"private int decideMode(long now) {",
+                "private boolean keepCoverOnly(String why) {", "private void dropCoverOnly(String why) {",
+                "private void onTapHeld(int id) {"}) {
+            String b = body(src, m);
+            assertFalse(m, b.contains("applyByd"));
+            assertFalse(m, b.contains("byd.apply("));
+            assertFalse(m, b.contains("byd.restore("));
+            assertFalse(m, b.contains("BarSystem.setOverscan"));
+            assertFalse(m, b.contains("BarSystem.globalPut"));
+        }
+        // After the hold the park is kept before the write that waited goes (posted), so that write finds nothing.
+        assertOrdered(body(src, "private boolean evaluateNativeHold(String why) {"), "state.post(bydFlush)",
+                "if (!held) afterHold();");
+        assertOrdered(body(src, "private void afterHold() {"), "if (!parked && parkKept()) {", "parked = true;",
+                "followFront();");
+        // The line after the hold is said after the write, and says so when there was nothing to change.
+        assertOrdered(body(src, "private final Runnable bydFlush = () -> {"), "byd.wroteLast = false;",
+                "applyBydNow();", "!byd.wroteLast ? \"needed no write\"", "log.info(line);");
+    }
+
+    @Test
+    public void ourBarGoingOverBydsScreenLeavesThePlainCoverTillBydsBarIsBack() throws IOException {
+        String src = read("app/src/main/java/com/overdrive/app/rails/bar/BarHost.java");
+        // lv2-reverseshown: the launcher dead, hung or gone in the hold: the band window stays plain (its surface gone)
+        // instead of going, while BYD's restore waits for the view; it goes once BYD's bar is back.
+        String down = body(src, "private void bringDown(String why) {");
+        assertOrdered(down, "restoreByd(why);", "if (windowUp && keepCoverOnly(why)) return;",
+                "ui.postDelayed(removeWindows, REMOVE_AFTER_RESTORE_MS);");
+        assertOrdered(body(src, "private boolean keepCoverOnly(String why) {"), "!bydDefer.waiting()",
+                "windows.setSurfaceShown(BarContract.SURFACE_BAR, false);",
+                "windows.setCover(BarContract.SURFACE_BAR, true, swallow);");
+        assertTrue(body(src, "private final Runnable bydFlush = () -> {")
+                .contains("if (coverOnly && !byd.shownInBand()) dropCoverOnly(\"BYD's bar is back\");"));
+        assertTrue(body(src, "private void dropCoverOnly(String why) {")
+                .contains("ui.postDelayed(removeWindows, REMOVE_AFTER_RESTORE_MS);"));
+        // A launcher back meanwhile draws into that same window (a new surface), so BYD's bar never shows between.
+        assertOrdered(body(src, "private void showFreshBar() {"), "boolean keep = coverOnly;",
+                "windows.setSurfaceShown(BarContract.SURFACE_BAR, true);", "windows.removeBottom();");
+        // The climate panel: refused over BYD's screen in R and with our bar away; a tap held off is counted for the
+        // launcher only with our bar shown.
+        assertTrue(body(src, "private void onExpanded(boolean open) {")
+                .contains("BarNativeScreens.sheetAllowed(held, nativeMode, reverse)"));
+        assertOrdered(body(src, "private void onTapHeld(int id) {"),
+                "if (nativeMode != BarNativeScreens.MODE_SHOWN) return;", "heldTaps++;", "publishAndSend();");
+        assertTrue(body(src, "private void publish() {").contains("s.heldTaps = heldTaps;"));
+        assertTrue(body(src, "private void publish() {").contains("s.nativeMode = nativeMode;"));
+        assertTrue(body(src, "private int decideMode(long now) {").contains("publishAndSend();"));
+    }
+
     // ── Source helpers ───────────────────────────────────────────────────────────────────────────────────────────
 
     /** The declaration (at four spaces' indent) that holds {@code index}, trimmed. */

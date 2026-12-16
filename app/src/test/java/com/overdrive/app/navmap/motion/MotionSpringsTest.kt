@@ -86,4 +86,30 @@ class MotionSpringsTest {
         assertTrue(clockwise.isSet)
         assertEquals(0.0, clockwise.rateDegPerS, 0.0)
     }
+
+    @Test
+    fun headUnitMapRateIs20FpsBelowThe8155ClassAnd15InASmallPane() {
+        assertEquals(0, NavFrameLoop.headUnitDivisor(fullRate = true, widthPx = 1048))
+        assertEquals(3, NavFrameLoop.headUnitDivisor(fullRate = false, widthPx = 1048))   // 60/3 = 20 fps
+        assertEquals(3, NavFrameLoop.headUnitDivisor(fullRate = false, widthPx = 1920))   // full screen too
+        assertEquals(4, NavFrameLoop.headUnitDivisor(fullRate = false, widthPx = 302))    // small pane: 15 fps
+        assertEquals(3, NavFrameLoop.headUnitDivisor(fullRate = false, widthPx = 0))      // unknown width: not "small"
+    }
+
+    @Test
+    fun subPixelCameraMovesWaitUntilTheyShow() {
+        // Zoom 17 at the equator, density 1.5: about 0.4 m a pixel.
+        val mpp = NavFrameLoop.metersPerPixel(0.0, 17.0, 1.5f)
+        assertEquals(0.398, mpp, 0.002)
+        // 20 km/h at 20 fps moves about 0.28 m a frame: under a pixel, so it waits for the next frames.
+        assertFalse(NavFrameLoop.cameraMoveVisible(0.28 / mpp, 0.1, 0.0, 0.0, 0.0))
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.56 / mpp, 0.1, 0.0, 0.0, 0.0))
+        // Any visible turn, zoom, tilt or padding change still draws.
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.6, 0.0, 0.0, 0.0))
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.0, 0.01, 0.0, 0.0))
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.0, 0.0, 0.2, 0.0))
+        assertTrue(NavFrameLoop.cameraMoveVisible(0.0, 0.0, 0.0, 0.0, 1.0))
+        // Further from the equator a pixel spans less ground.
+        assertTrue(NavFrameLoop.metersPerPixel(60.0, 17.0, 1.5f) < mpp * 0.51)
+    }
 }

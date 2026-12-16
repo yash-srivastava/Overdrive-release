@@ -57,17 +57,29 @@ public class DaemonHeapProbeTest {
         DaemonHeapProbe.DriveStep none = DaemonHeapProbe.DriveStep.NONE;
         for (int gear : new int[] {GearMonitor.GEAR_R, GearMonitor.GEAR_N, GearMonitor.GEAR_D,
                 GearMonitor.GEAR_M, GearMonitor.GEAR_S}) {
-            assertEquals(schedule, DaemonHeapProbe.driveStep(false, gear));
-            assertEquals(none, DaemonHeapProbe.driveStep(true, gear)); // D after R: the same drive
+            assertEquals(schedule, DaemonHeapProbe.driveStep(false, gear, true));
+            assertEquals(none, DaemonHeapProbe.driveStep(true, gear, true)); // D after R: the same drive
         }
-        assertEquals(DaemonHeapProbe.DriveStep.CANCEL, DaemonHeapProbe.driveStep(true, GearMonitor.GEAR_P));
-        assertEquals(none, DaemonHeapProbe.driveStep(false, GearMonitor.GEAR_P));
+        assertEquals(DaemonHeapProbe.DriveStep.CANCEL, DaemonHeapProbe.driveStep(true, GearMonitor.GEAR_P, true));
+        assertEquals(none, DaemonHeapProbe.driveStep(false, GearMonitor.GEAR_P, true));
         for (int unknown : new int[] {0, -1, 7, 99}) {
-            assertEquals(none, DaemonHeapProbe.driveStep(false, unknown));
-            assertEquals(none, DaemonHeapProbe.driveStep(true, unknown));
+            assertEquals(none, DaemonHeapProbe.driveStep(false, unknown, true));
+            assertEquals(none, DaemonHeapProbe.driveStep(true, unknown, true));
         }
         assertEquals(5 * 60_000L, DaemonHeapProbe.DRIVE_CAPTURE_DELAYS_MS[0]);
         assertEquals(15 * 60_000L, DaemonHeapProbe.DRIVE_CAPTURE_DELAYS_MS[1]);
+    }
+
+    @Test
+    public void aDriveIsNeverSampledUnlessArmed() {
+        // A sample stalls the whole daemon for seconds: without the arm file no gear ever schedules one.
+        for (int gear : new int[] {GearMonitor.GEAR_R, GearMonitor.GEAR_N, GearMonitor.GEAR_D,
+                GearMonitor.GEAR_M, GearMonitor.GEAR_S}) {
+            assertEquals(DaemonHeapProbe.DriveStep.NONE, DaemonHeapProbe.driveStep(false, gear, false));
+        }
+        // Samples scheduled while armed are still cancelled by P once the arm is gone.
+        assertEquals(DaemonHeapProbe.DriveStep.CANCEL, DaemonHeapProbe.driveStep(true, GearMonitor.GEAR_P, false));
+        assertEquals("od_heap_probe.drive", DaemonHeapProbe.DRIVE_ARM);
     }
 
     @Test

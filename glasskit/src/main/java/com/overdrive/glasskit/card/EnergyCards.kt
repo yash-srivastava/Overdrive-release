@@ -151,9 +151,39 @@ class BatteryFace(ctx: Context) : CardFace(ctx) {
         val n = data.card(CardKeys.BATTERY)
         if (n == s && n != null) return false
         s = n
+        keepShown()
         rebuild()
-        return true
+        // a reading the card doesn't show (a cell's millivolt, the 12 V battery's tenth of a volt, which a parked car's
+        // feed moves many times a second) draws nothing
+        return shownChanged()
     }
+
+    // what the card showed before the last rebuild, for [bind]
+    private val wasChip = CardTxt(16)
+    private val wasSoc = CardTxt(4)
+    private val wasRange = CardTxt(8)
+    private val wasFuelKm = CardTxt(8)
+    private val wasFuelKmUnit = CardTxt(12)
+    private val wasFoot = arrayOf("", "", "")
+    private var wasRangeLine = ""
+    private var wasEvTag = ""
+    private var wasDistUnit = ""
+    private var wasLit = -1
+    private var wasFlags = -1
+
+    private fun shownFlags(): Int = (if (chipWarn) 1 else 0) or (if (phev) 2 else 0) or (if (fuelWarn) 4 else 0) or
+        (if (footMiddle) 8 else 0)
+
+    private fun keepShown() {
+        wasChip.set(chip); wasSoc.set(soc); wasRange.set(range); wasFuelKm.set(fuelKm); wasFuelKmUnit.set(fuelKmUnit)
+        for (i in foot.indices) wasFoot[i] = foot[i]
+        wasRangeLine = rangeLine; wasEvTag = evTag; wasDistUnit = distUnit; wasLit = lit; wasFlags = shownFlags()
+    }
+
+    private fun shownChanged(): Boolean = !chip.contentEquals(wasChip) || !soc.contentEquals(wasSoc) ||
+        !range.contentEquals(wasRange) || !fuelKm.contentEquals(wasFuelKm) || !fuelKmUnit.contentEquals(wasFuelKmUnit) ||
+        foot[0] != wasFoot[0] || foot[1] != wasFoot[1] || foot[2] != wasFoot[2] || rangeLine != wasRangeLine ||
+        evTag != wasEvTag || distUnit != wasDistUnit || lit != wasLit || shownFlags() != wasFlags
 
     private fun rebuild() {
         val b = s ?: CardBattery()
@@ -186,7 +216,8 @@ class BatteryFace(ctx: Context) : CardFace(ctx) {
         rangeLine = when {
             phev -> fuelLine(b, miles)
             b.rangeAtDrivingKm != NONE -> str(R.string.glass_card_at_driving, GlassUnits.dist(b.rangeAtDrivingKm.toFloat(), miles).roundToInt(), distUnit)
-            b.charging -> str(R.string.glass_card_charging_now)
+            // "Charging now" only while the readings are live; with core away, as it was ("Charging")
+            b.charging -> str(if (env.carLive) R.string.glass_card_charging_now else R.string.glass_card_charging)
             else -> ""
         }
         val newLit = if (b.socPct == NONE || cellCount <= 0) 0 else (b.socPct * cellCount / 100f).roundToInt().coerceIn(0, cellCount)
@@ -217,6 +248,11 @@ class BatteryFace(ctx: Context) : CardFace(ctx) {
 
     // lv2-fixmisc: the card opens the main app's charging and battery page
     override fun onTapCard(): Boolean = open(CardAction(CardAction.OPEN_CORE, text = "battery"))
+
+    override fun carLiveChanged(): Boolean {
+        rebuild() // "Charging now"
+        return true
+    }
 
     override fun draw(c: Canvas) {
         when (shape) {

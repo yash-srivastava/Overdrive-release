@@ -279,7 +279,7 @@ object MapTilePrefetcher {
             }
             pendingPrefetch = task
             mainHandler.postDelayed(task, DEBOUNCE_MS)
-            Log.d(TAG, "schedulePrefetch: queued for ($lat,$lng) in ${DEBOUNCE_MS}ms")
+            Log.d(TAG, "schedulePrefetch: queued in ${DEBOUNCE_MS}ms")
         } catch (t: Throwable) {
             Log.e(TAG, "schedulePrefetch failed", t)
         }

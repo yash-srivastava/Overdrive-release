@@ -174,6 +174,14 @@ public final class Staging {
         }
     }
 
+    /**
+     * Removes every ENC: value, object member or array element, down to the depth config
+     * nests to (deeper is left alone). Also used for GET/POST /api/settings/unified.
+     */
+    public static void stripEncrypted(Object node) {
+        stripEncrypted(node, 0);
+    }
+
     private static void stripEncrypted(Object node, int depth) {
         if (depth > 8) return;
         if (node instanceof JSONObject) {
@@ -189,7 +197,12 @@ public final class Staging {
             for (String k : drop) o.remove(k);
         } else if (node instanceof JSONArray) {
             JSONArray a = (JSONArray) node;
-            for (int i = 0; i < a.length(); i++) stripEncrypted(a.opt(i), depth + 1);
+            // Backwards, so a removal doesn't shift the elements still to visit.
+            for (int i = a.length() - 1; i >= 0; i--) {
+                Object v = a.opt(i);
+                if (v instanceof String && ((String) v).startsWith("ENC:")) a.remove(i);
+                else stripEncrypted(v, depth + 1);
+            }
         }
     }
 

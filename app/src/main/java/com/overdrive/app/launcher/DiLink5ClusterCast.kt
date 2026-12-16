@@ -3758,8 +3758,13 @@ object DiLink5ClusterCast {
                 )
             }
         } finally {
+            val instrumentCleanupSatisfied = completeInstrumentTeardownCleanup(
+                instrumentRestored,
+                AccMonitor.isAccOn(),
+                DiLink5InstrumentFullSession.hasPendingRestore(),
+            )
             val cleanupComplete = rehomed && densityRestored && hostedReleased &&
-                poweredDown && markerWritten && instrumentRestored
+                poweredDown && markerWritten && instrumentCleanupSatisfied
             val finalReason = if (cleanupComplete) {
                 reason
             } else {
@@ -4005,8 +4010,13 @@ object DiLink5ClusterCast {
                     ) {
                         releaseHostedResources(stoppingGeneration, live?.hostedResourceGeneration ?: 0L)
                     }
+                val instrumentCleanupSatisfied = completeInstrumentTeardownCleanup(
+                    instrumentRestored,
+                    AccMonitor.isAccOn(),
+                    DiLink5InstrumentFullSession.hasPendingRestore(),
+                )
                 val taskCleanupSatisfied = baseTaskCleanupSatisfied &&
-                    densityCleanupSatisfied && hostedCleanupSatisfied && instrumentRestored
+                    densityCleanupSatisfied && hostedCleanupSatisfied && instrumentCleanupSatisfied
                 val appStillMoved = appMayBeMoved && !rehomed
                 if (!cleanupStillOwned(
                         cleanupGeneration, cleanupAbandoned
@@ -5714,6 +5724,12 @@ internal fun completeHostedGenerationCleanup(
     releaseResources: () -> Boolean,
 ): Boolean = (densityRestored || !densityLeasePending) &&
     !densityLeasePending && releaseResources()
+
+internal fun completeInstrumentTeardownCleanup(
+    instrumentRestored: Boolean,
+    accOn: Boolean,
+    hasPendingRestore: Boolean,
+): Boolean = instrumentRestored || (!accOn && hasPendingRestore)
 
 internal fun finishHostedResourceCleanup(
     resources: Iterable<Long>,

@@ -54,6 +54,21 @@ public final class BydCloudClient {
     private static final ConcurrentMap<String, Boolean> SHARED_ACCOUNT_VINS =
             new ConcurrentHashMap<>();
 
+    // China stack: the signed outer identifierType says who asks about the VIN. The owner sends 0,
+    // an account the car is shared with sends 1, a request without a VIN sends 2. A shared account
+    // that asks as the owner gets 240 (该功能需要车主认证, "needs owner verification") before the
+    // PIN is checked.
+    static final int CN_ID_TYPE_OWNER = 0;
+    static final int CN_ID_TYPE_SHARED = 1;
+    static final int CN_ID_TYPE_NO_VIN = 2;
+    private static final String CN_CODE_OWNER_ONLY = "240";
+    static final String CN_REMOTE_AWAKE = "/control/rc/remoteAwakeRequest";
+    static final String CN_REMOTE_CONTROL = "/control/rc/remoteControl";
+    static final String CN_REMOTE_CONTROL_RESULT = "/control/rc/remoteControlResult";
+    private static final String CN_TBOX_VERSION = "3";
+    private static final long CN_AWAKE_TIMEOUT_MS = 8_000L;
+    static final String VERIFY_CONTROL_PASSWORD = "/vehicle/vehicleswitch/verifyControlPassword";
+
     public BydCloudClient(BydCloudConfig config) {
         this.config = config;
         // Region selects the transport codec: WBSK for China, Bangcle otherwise.
@@ -186,10 +201,17 @@ public final class BydCloudClient {
      */
     public static final class ReplyCodeException extends IOException {
         public final String code;
+        /** BYD's own text for the code, or "". */
+        public final String serverMessage;
 
         public ReplyCodeException(String message, String code) {
+            this(message, code, "");
+        }
+
+        public ReplyCodeException(String message, String code, String serverMessage) {
             super(message);
             this.code = code;
+            this.serverMessage = serverMessage != null ? serverMessage : "";
         }
     }
 
@@ -257,7 +279,9 @@ public final class BydCloudClient {
                 if (!vin.isEmpty()) {
                     String energyType = vehicle.optString("energyType", "");
                     logger.info("Found vehicle: VIN=***" + vin.substring(Math.max(0, vin.length() - 4))
-                            + " energyType=" + energyType);
+                            + " energyType=" + energyType
+                            + (config.isChinaRegion()
+                                    ? " shared=" + isSharedCnVehicle(vehicle) : ""));
                     return new String[]{vin, energyType};
                 }
             }
@@ -315,17 +339,81 @@ public final class BydCloudClient {
 
     /** First guess per VIN; never overrides what the cloud's answers already corrected. */
     private void seedSharedVins(BydCloudSession s, JSONArray list) {
-        if (config.isChinaRegion()) return;
+        boolean cn = config.isChinaRegion();
         for (int i = 0; i < list.length(); i++) {
             JSONObject vehicle = list.optJSONObject(i);
             String vin = vehicle == null ? "" : vehicle.optString("vin", "");
             if (vin.isEmpty()) continue;
-            boolean shared = isSharedVehicle(vehicle);
+            boolean shared = cn ? isSharedCnVehicle(vehicle) : isSharedVehicle(vehicle);
             if (SHARED_ACCOUNT_VINS.putIfAbsent(sharedKey(s, vin), shared) == null && shared) {
                 logger.info("BYD cloud: VIN ***" + vin.substring(Math.max(0, vin.length() - 4))
-                        + " is shared with this account; declaring userType=1");
+                        + " is shared with this account; declaring "
+                        + (cn ? "identifierType=1" : "userType=1"));
             }
         }
+    }
+
+    /**
+     * China list entries name the share in {@code empowerId}; it may be a non-numeric id, which
+     * {@link #isSharedVehicle} would not count.
+     */
+    static boolean isSharedCnVehicle(JSONObject vehicle) {
+        if (isSharedVehicle(vehicle)) return true;
+        Object raw = vehicle.opt("empowerId");
+        if (raw == null || raw == JSONObject.NULL || raw instanceof Number) return false;
+        String id = String.valueOf(raw).trim();
+        return !id.isEmpty() && !"null".equalsIgnoreCase(id) && numberOf(id) == null;
+    }
+
+    /** China identifierType for a request about {@code vin}. */
+    private int cnIdentifierTypeFor(BydCloudSession s, String vin) {
+        if (vin == null || vin.isEmpty()) return CN_ID_TYPE_NO_VIN;
+        return Boolean.TRUE.equals(SHARED_ACCOUNT_VINS.get(sharedKey(s, vin)))
+                ? CN_ID_TYPE_SHARED : CN_ID_TYPE_OWNER;
+    }
+
+    /** Whether {@code first} is China's owner-only refusal of a request sent as the owner. */
+    private boolean needsCnSharedIdentity(String endpoint, BydCloudSession s, String vin,
+                                          JSONObject first) {
+        return config.isChinaRegion() && vin != null && !vin.isEmpty() && first != null
+                && CN_CODE_OWNER_ONLY.equals(first.optString("code", ""))
+                && cnIdentifierTypeFor(s, vin) == CN_ID_TYPE_OWNER
+                && !s.userTypeSettled.contains(vin + "|" + endpoint);
+    }
+
+    /**
+     * China: resends an owner-only refusal once as the shared identity (fresh random and
+     * timeStamp) and remembers what worked. Refused both ways, the first answer stands for the
+     * rest of the login.
+     */
+    private JSONObject withCnIdentityCorrected(String endpoint, BydCloudSession s, String vin,
+                                               JSONObject inner, JSONObject first,
+                                               long callTimeoutMs,
+                                               BooleanSupplier authority) throws IOException {
+        if (!needsCnSharedIdentity(endpoint, s, vin, first)) return first;
+        long retryMs = System.currentTimeMillis();
+        JSONObject retryInner;
+        try {
+            retryInner = new JSONObject(inner.toString());
+            retryInner.put("random", BydCryptoUtils.randomHex16());
+            retryInner.put("timeStamp", String.valueOf(retryMs));
+        } catch (Exception e) {
+            return first;
+        }
+        TokenEnvelope retry = buildCnTokenOuterEnvelope(retryMs, s, retryInner, CN_ID_TYPE_SHARED);
+        JSONObject second = transport.postSecure(endpoint, retry.outer, callTimeoutMs, authority);
+        String last4 = vin.substring(Math.max(0, vin.length() - 4));
+        if (CN_CODE_OWNER_ONLY.equals(second.optString("code", ""))) {
+            if (s.userTypeSettled.add(vin + "|" + endpoint)) {
+                logger.info("BYD cloud " + endpoint + " refused VIN ***" + last4
+                        + " as owner and as shared: code=240");
+            }
+            return first;
+        }
+        SHARED_ACCOUNT_VINS.put(sharedKey(s, vin), true);
+        logger.info("BYD cloud: VIN ***" + last4
+                + " is shared with this account; declaring identifierType=1");
+        return second;
     }
 
     /** A non-zero empowerId or a negative empowerType marks a car shared with the account. */
@@ -378,6 +466,9 @@ public final class BydCloudClient {
                                              JSONObject inner, String sentUserType,
                                              JSONObject first, long callTimeoutMs,
                                              BooleanSupplier authority) throws IOException {
+        if (config.isChinaRegion()) {
+            return withCnIdentityCorrected(endpoint, s, vin, inner, first, callTimeoutMs, authority);
+        }
         if (!needsOtherUserType(endpoint, s, vin, sentUserType, first)) return first;
         boolean shared = sentUserType != null;
         long retryMs = System.currentTimeMillis();
@@ -447,6 +538,25 @@ public final class BydCloudClient {
         }
 
         BydCloudSession s = ensureSession();
+        CloudCapabilities parsed;
+        try {
+            parsed = fetchLatestConfigCapabilities(s, vin, vehicle);
+        } catch (InterruptedIOException | SignedOutElsewhereException e) {
+            throw e;
+        } catch (IOException e) {
+            if (!config.isChinaRegion()) throw e;
+            // The China host has no getLatestConfig (404). Allow only the core remote functions.
+            logger.info("China cloud function list unavailable (" + e.getMessage()
+                    + "); allowing lock, unlock, find car, flash and climate");
+            parsed = CloudCapabilities.chinaCoreFunctions(vin, System.currentTimeMillis());
+        }
+        cloudCapabilities = parsed;
+        logger.info("Cloud window-vent gate: " + parsed.windowVentGateSummary());
+        return parsed;
+    }
+
+    private CloudCapabilities fetchLatestConfigCapabilities(BydCloudSession s, String vin,
+                                                            JSONObject vehicle) throws IOException {
         long nowMs = System.currentTimeMillis();
         JSONObject inner = buildInner(nowMs);
         try {
@@ -471,11 +581,7 @@ public final class BydCloudClient {
         if (perVin == null) {
             throw new IOException("Latest-config response missing requested VIN");
         }
-        CloudCapabilities parsed = CloudCapabilities.fromResponses(
-                vin, perVin, vehicle, System.currentTimeMillis());
-        cloudCapabilities = parsed;
-        logger.info("Cloud window-vent gate: " + parsed.windowVentGateSummary());
-        return parsed;
+        return CloudCapabilities.fromResponses(vin, perVin, vehicle, System.currentTimeMillis());
     }
 
     // ── Control PIN Verification ────────────────────────────────────────
@@ -507,13 +613,19 @@ public final class BydCloudClient {
         }
 
         TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner);
-        JSONObject response = transport.postSecure(
-                "/vehicle/vehicleswitch/verifyControlPassword", env.outer);
+        JSONObject response = transport.postSecure(VERIFY_CONTROL_PASSWORD, env.outer);
+        // China: a shared account asked as the owner gets 240 before the PIN is checked.
+        response = withCnIdentityCorrected(VERIFY_CONTROL_PASSWORD, s, vin, inner, response, 0L, null);
 
         String code = response.optString("code", "");
         if (!"0".equals(code)) {
             String msg = response.optString("message", "");
-            throw new ReplyCodeException("Control PIN verification failed: code=" + code + " " + msg, code);
+            String asked = !config.isChinaRegion() ? ""
+                    : s.userTypeSettled.contains(vin + "|" + VERIFY_CONTROL_PASSWORD)
+                            ? " (asked as owner and as shared)"
+                            : " (identifierType=" + cnIdentifierTypeFor(s, vin) + ")";
+            throw new ReplyCodeException(
+                    "Control PIN verification failed: code=" + code + " " + msg + asked, code, msg);
         }
 
         commandsVerified = true;
@@ -1200,24 +1312,41 @@ public final class BydCloudClient {
 
         BydCloudSession s = ensureSession();
         BydCloudTransport.requireCurrentAuthority(authority);
+        boolean cn = config.isChinaRegion();
+        String controlEndpoint = cn ? CN_REMOTE_CONTROL : "/control/remoteControl";
+        if (cn) {
+            // No wake for a command the movement guard would block anyway.
+            if (isRemoteCommandBlocked(drivingSafetyGuardForRemoteCommand(commandType))) {
+                logger.warn("Blocked cloud command " + commandType + " at transport boundary");
+                return new CloudCommandResult(
+                        false, DRIVING_SAFETY_BLOCKED_CODE, "blocked while driving");
+            }
+            sendCnRemoteAwake(s, vin, authority);
+        }
         long nowMs = System.currentTimeMillis();
+        String cnSerial = cn ? String.valueOf(nowMs % 100_000L) : null;
 
         // Build remote control request
-        JSONObject inner = new JSONObject();
+        JSONObject inner;
         try {
-            inner.put("commandPwd", config.commandPwd);
-            inner.put("commandType", commandType);
-            inner.put("deviceType", "0");
-            inner.put("imeiMD5", config.imeiMd5);
-            inner.put("networkType", "wifi");
-            inner.put("random", BydCryptoUtils.randomHex16());
-            inner.put("timeStamp", String.valueOf(nowMs));
-            inner.put("version", config.appInnerVersion);
-            inner.put("vin", vin);
-            // BYD remote-control parameters are a JSON-encoded map. Sending
-            // them as top-level fields makes OPENAIR, BATTERYHEAT and seat
-            // commands look accepted while the vehicle ignores the payload.
-            if (extraParams != null) inner.put("controlParamsMap", extraParams.toString());
+            if (cn) {
+                inner = buildCnControlInner(nowMs, vin, commandType, extraParams, cnSerial);
+            } else {
+                inner = new JSONObject();
+                inner.put("commandPwd", config.commandPwd);
+                inner.put("commandType", commandType);
+                inner.put("deviceType", "0");
+                inner.put("imeiMD5", config.imeiMd5);
+                inner.put("networkType", "wifi");
+                inner.put("random", BydCryptoUtils.randomHex16());
+                inner.put("timeStamp", String.valueOf(nowMs));
+                inner.put("version", config.appInnerVersion);
+                inner.put("vin", vin);
+                // BYD remote-control parameters are a JSON-encoded map. Sending
+                // them as top-level fields makes OPENAIR, BATTERYHEAT and seat
+                // commands look accepted while the vehicle ignores the payload.
+                if (extraParams != null) inner.put("controlParamsMap", extraParams.toString());
+            }
         } catch (Exception e) {
             throw new IOException("Failed to build command request", e);
         }
@@ -1242,16 +1371,17 @@ public final class BydCloudClient {
         if (Thread.currentThread().isInterrupted()) {
             throw new IOException("remote command cancelled");
         }
-        JSONObject response = transport.postSecure(
-                "/control/remoteControl", env.outer, 0L, authority);
-        if (needsOtherUserType("/control/remoteControl", s, vin, userType, response)
-                && isRemoteCommandBlocked(guardKey)) {
+        JSONObject response = transport.postSecure(controlEndpoint, env.outer, 0L, authority);
+        boolean resendPending = cn
+                ? needsCnSharedIdentity(controlEndpoint, s, vin, response)
+                : needsOtherUserType(controlEndpoint, s, vin, userType, response);
+        if (resendPending && isRemoteCommandBlocked(guardKey)) {
             logger.warn("Blocked cloud command " + commandType
                     + " at transport boundary");
             return new CloudCommandResult(
                     false, DRIVING_SAFETY_BLOCKED_CODE, "blocked while driving");
         }
-        response = withUserTypeCorrected("/control/remoteControl", s, vin, inner, userType,
+        response = withUserTypeCorrected(controlEndpoint, s, vin, inner, userType,
                 response, 0L, authority);
         if (Thread.currentThread().isInterrupted()) {
             throw new IOException("remote command cancelled");
@@ -1272,14 +1402,20 @@ public final class BydCloudClient {
         String respondData = response.optString("respondData", "");
         String requestSerial = null;
         JSONObject triggerResult = null;
-        if (!respondData.isEmpty()) {
+        if (!respondData.isEmpty() && !"null".equalsIgnoreCase(respondData)) {
             try {
                 triggerResult = BydCloudTransport.decryptRespondData(respondData, env.contentKey);
                 requestSerial = triggerResult.optString("requestSerial", null);
             } catch (Exception e) {
-                logger.debug("Could not parse remoteControl respondData: " + e.getMessage());
+                // China may answer the bare serial instead of a JSON object.
+                if (cn) requestSerial = bareRespondDataText(respondData, env.contentKey);
+                if (requestSerial == null) {
+                    logger.debug("Could not parse remoteControl respondData: " + e.getMessage());
+                }
             }
         }
+        // China results are looked up by the serial the trigger sent.
+        if (cn && (requestSerial == null || requestSerial.isEmpty())) requestSerial = cnSerial;
 
         if (waitForResult) {
             int triggerState = remoteControlTerminalState(triggerResult);
@@ -1297,6 +1433,68 @@ public final class BydCloudClient {
 
         logger.info("Remote command " + commandType + " dispatched (fire-and-forget)");
         return new CloudCommandResult(true, "0", "");
+    }
+
+    /** China: wake the car before each command, as BYD's China app does. Best effort. */
+    private void sendCnRemoteAwake(BydCloudSession s, String vin, BooleanSupplier authority)
+            throws IOException {
+        long nowMs = System.currentTimeMillis();
+        JSONObject inner = buildInner(nowMs);
+        try {
+            inner.put("vin", vin);
+            TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner);
+            JSONObject response = transport.postSecure(
+                    CN_REMOTE_AWAKE, env.outer, CN_AWAKE_TIMEOUT_MS, authority);
+            response = withCnIdentityCorrected(CN_REMOTE_AWAKE, s, vin, inner, response,
+                    CN_AWAKE_TIMEOUT_MS, authority);
+            String code = response.optString("code", "");
+            if (!"0".equals(code)) {
+                logger.info("China remote wake: code=" + code + " "
+                        + response.optString("message", ""));
+            }
+        } catch (InterruptedIOException e) {
+            throw e;
+        } catch (Exception e) {
+            logger.info("China remote wake failed: " + e.getMessage());
+        }
+        BydCloudTransport.requireCurrentAuthority(authority);
+        if (Thread.currentThread().isInterrupted()) {
+            throw new IOException("remote command cancelled");
+        }
+    }
+
+    /** China remote-control inner: the device base plus the China app's control fields. */
+    private JSONObject buildCnControlInner(long nowMs, String vin, String commandType,
+                                           JSONObject extraParams, String requestSerial)
+            throws Exception {
+        JSONObject inner = buildInner(nowMs);
+        inner.put("vin", vin);
+        inner.put("autoType", "1");
+        inner.put("commandType", commandType);
+        inner.put("controlParamsMap", extraParams != null ? extraParams.toString() : "{}");
+        inner.put("commandPwd", config.commandPwd);
+        inner.put("asyncControl", "0");
+        inner.put("requestSerial", requestSerial);
+        inner.put("source", "app");
+        inner.put("tboxVersion", CN_TBOX_VERSION);
+        return inner;
+    }
+
+    /** Decrypted respondData when it is plain text rather than JSON, else null. */
+    private static String bareRespondDataText(String respondDataHex, String contentKey) {
+        try {
+            String plain = BydCryptoUtils.aesDecryptUtf8(respondDataHex, contentKey).trim();
+            if (plain.length() >= 2 && plain.startsWith("\"") && plain.endsWith("\"")) {
+                plain = plain.substring(1, plain.length() - 1).trim();
+            }
+            if (plain.isEmpty() || "null".equalsIgnoreCase(plain)
+                    || plain.startsWith("{") || plain.startsWith("[")) {
+                return null;
+            }
+            return plain;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static boolean isRemoteCommandBlocked(String guardKey) {
@@ -1321,6 +1519,11 @@ public final class BydCloudClient {
     /** 0=pending/unknown, 1=success, 2=failure. Supports both BYD result shapes. */
     private static int remoteControlTerminalState(JSONObject result) {
         if (result == null) return 0;
+        if (!result.has("controlState") && !result.has("res")) {
+            // The China result can nest the state one level down.
+            JSONObject nested = result.optJSONObject("respondData");
+            return nested != null ? remoteControlTerminalState(nested) : 0;
+        }
         if (result.has("controlState")) {
             int controlState = result.optInt("controlState", 0);
             if (controlState == 1) return 1;
@@ -1346,22 +1549,34 @@ public final class BydCloudClient {
             }
 
             long nowMs = System.currentTimeMillis();
-            JSONObject inner = new JSONObject();
+            boolean cn = config.isChinaRegion();
+            String resultEndpoint = cn ? CN_REMOTE_CONTROL_RESULT : "/control/remoteControlResult";
+            JSONObject inner;
             try {
-                // CRITICAL: The result poll must mirror the trigger request structure.
-                // Per pyBYD reference (jkaberg/pyBYD _api/control.py), the poll uses
-                // the same _build_control_inner as the trigger — including commandPwd
-                // and commandType. Without these, the BYD cloud returns 1009.
-                inner.put("commandPwd", config.commandPwd);
-                inner.put("commandType", commandType);
-                inner.put("deviceType", "0");
-                inner.put("imeiMD5", config.imeiMd5);
-                inner.put("networkType", "wifi");
-                inner.put("random", BydCryptoUtils.randomHex16());
-                inner.put("requestSerial", requestSerial);
-                inner.put("timeStamp", String.valueOf(nowMs));
-                inner.put("version", config.appInnerVersion);
-                inner.put("vin", vin);
+                if (cn) {
+                    // China polls with the device base, the VIN and the trigger's serial.
+                    inner = buildInner(nowMs);
+                    inner.put("vin", vin);
+                    inner.put("requestSerial", requestSerial);
+                    inner.put("source", "app");
+                    inner.put("tboxVersion", CN_TBOX_VERSION);
+                } else {
+                    inner = new JSONObject();
+                    // CRITICAL: The result poll must mirror the trigger request structure.
+                    // Per pyBYD reference (jkaberg/pyBYD _api/control.py), the poll uses
+                    // the same _build_control_inner as the trigger — including commandPwd
+                    // and commandType. Without these, the BYD cloud returns 1009.
+                    inner.put("commandPwd", config.commandPwd);
+                    inner.put("commandType", commandType);
+                    inner.put("deviceType", "0");
+                    inner.put("imeiMD5", config.imeiMd5);
+                    inner.put("networkType", "wifi");
+                    inner.put("random", BydCryptoUtils.randomHex16());
+                    inner.put("requestSerial", requestSerial);
+                    inner.put("timeStamp", String.valueOf(nowMs));
+                    inner.put("version", config.appInnerVersion);
+                    inner.put("vin", vin);
+                }
             } catch (Exception e) {
                 continue;
             }
@@ -1369,8 +1584,8 @@ public final class BydCloudClient {
             String userType = userTypeFor(s, vin);
             TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner, userType);
             try {
-                JSONObject response = transport.postSecure("/control/remoteControlResult", env.outer);
-                response = withUserTypeCorrected("/control/remoteControlResult", s, vin, inner,
+                JSONObject response = transport.postSecure(resultEndpoint, env.outer);
+                response = withUserTypeCorrected(resultEndpoint, s, vin, inner,
                         userType, response, 0L, null);
                 String code = response.optString("code", "");
                 
@@ -1913,7 +2128,7 @@ public final class BydCloudClient {
      *
      * Differences from overseas {@link #buildTokenOuterEnvelope}:
      *   - identifier = effective API id (superId preferred, else userId)
-     *   - adds identifierType (0 with vin, else 2), appChannel, targetBrand,
+     *   - adds identifierType (with a vin: 0 owner, 1 shared; else 2), appChannel, targetBrand,
      *     vehicleBrand, objective (=vin or null), and explicit null fields
      *     (outModelTypes/softType/version) that the CN server expects present
      *   - sign uses the CN field set + CN sign string (null -> "null")
@@ -1925,6 +2140,13 @@ public final class BydCloudClient {
      * Port of: pyBYD _api/cn_envelope.build_cn_token_outer_envelope.
      */
     private TokenEnvelope buildCnTokenOuterEnvelope(long nowMs, BydCloudSession s, JSONObject inner) {
+        return buildCnTokenOuterEnvelope(nowMs, s, inner,
+                cnIdentifierTypeFor(s, inner.optString("vin", "")));
+    }
+
+    /** {@code idType}: 0 as the owner, 1 as an account the car is shared with, 2 without a VIN. */
+    private TokenEnvelope buildCnTokenOuterEnvelope(long nowMs, BydCloudSession s, JSONObject inner,
+                                                    int idType) {
         try {
             String reqTimestamp = String.valueOf(nowMs);
             String contentKey = s.contentKey();
@@ -1935,7 +2157,6 @@ public final class BydCloudClient {
 
             String vin = inner.optString("vin", "");
             boolean hasVin = !vin.isEmpty();
-            int idType = hasVin ? 0 : 2;
 
             // Sign fields: inner + CN outer context.
             JSONObject signFields = new JSONObject(inner.toString());

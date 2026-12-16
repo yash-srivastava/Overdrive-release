@@ -45,6 +45,17 @@ public class RemoteAccessSettingsTest {
     }
 
     @Test
+    public void sealion7WalkAwaySettingDefaultsOffAndRoundTripsInNormalMode() throws Exception {
+        String key = RemoteAccessSettings.SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT;
+        JSONObject defaults = RemoteAccessSettings.defaults();
+        assertFalse(defaults.getBoolean(key));
+        rejected(defaults, new JSONObject().put(key, "true"));
+        JSONObject saved = RemoteAccessSettings.merge(defaults, new JSONObject().put(key, true));
+        assertTrue(RemoteAccessSettings.effective(RemoteAccessSettings.read(saved, false)).getBoolean(key));
+        assertFalse(RemoteAccessSettings.merge(saved, new JSONObject().put(key, false)).getBoolean(key));
+    }
+
+    @Test
     public void enablingRequiresASelectedPhone() throws Exception {
         rejected(RemoteAccessSettings.defaults(), new JSONObject().put("enabled", true));
     }
