@@ -135,7 +135,7 @@ internal class CommunityWidgetSync(
         private const val INSTALL_TIMEOUT_S = 3L
 
         /** Same route policy as [CommunitySyncProvider]; no pooled sockets outlive a call. */
-        private fun proxiedClient(): OkHttpClient = OkHttpClient.Builder()
+        internal fun proxiedClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)
