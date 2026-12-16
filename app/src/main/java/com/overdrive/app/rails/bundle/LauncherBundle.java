@@ -1926,6 +1926,14 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     /** A shell read of it stands this long, or until a package change. */
     private static final long VISIT_PACKAGE_READ_MS = 60_000L;
 
+    /**
+     * A shell read made at {@code atMs} (MIN_VALUE: none yet, or a package change since) still stands at
+     * {@code nowMs}, whatever it said.
+     */
+    static boolean shellReadStands(long atMs, long nowMs) {
+        return atMs != Long.MIN_VALUE && nowMs >= atMs && nowMs - atMs < VISIT_PACKAGE_READ_MS;
+    }
+
     /** The launcher's state in [user] from `dumpsys package com.overdrive.launcher` ([PackageDump]), or a code above. */
     static int launcherStateFromDump(String dump, int user) {
         try {
@@ -1985,17 +1993,16 @@ public final class LauncherBundle extends IRailsBundle.Stub {
 
         /**
          * The launcher's package in the visit's user when core has no package manager for that user (another user
-         * below Android 11): the shell's `dumpsys package` there, read again after a minute or a package change.
-         * {@link #LAUNCHER_BY_CONTEXT} when core's own reads stand.
+         * below Android 11): the shell's `dumpsys package` there, read again after a minute or a package change, an
+         * answer it couldn't tell ({@link #LAUNCHER_UNKNOWN}) as well. {@link #LAUNCHER_BY_CONTEXT} when core's own
+         * reads stand.
          */
         private int launcherByShell(Context ctx) {
             int user = userId();
             if (user == myUserId() || visitsByContext(ctx)) return LAUNCHER_BY_CONTEXT;
             long now = SystemClock.elapsedRealtime();
-            if (shellState != LAUNCHER_UNKNOWN && shellStateAtMs != Long.MIN_VALUE && now >= shellStateAtMs
-                    && now - shellStateAtMs < VISIT_PACKAGE_READ_MS) {
-                return shellState;
-            }
+            // One the shell couldn't tell stands too (core's own reads meanwhile): a dumpsys a minute at most.
+            if (shellReadStands(shellStateAtMs, now)) return shellState;
             ShellCmd.Result dump = ShellCmd.run(15_000, "/system/bin/dumpsys", "package", LAUNCHER);
             shellState = dump.ok() ? launcherStateFromDump(dump.out, user) : LAUNCHER_UNKNOWN;
             shellStateAtMs = now;

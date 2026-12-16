@@ -878,6 +878,25 @@ public class LauncherVisitSuspendTest {
     }
 
     @Test
+    public void anUnreadableDumpStandsAMinuteToo() throws Exception {
+        // A shell read stands a minute, or until a package change, whatever it said.
+        long t = 5_000_000L;
+        assertFalse("none yet, or a package change since", LauncherBundle.shellReadStands(Long.MIN_VALUE, t));
+        assertTrue(LauncherBundle.shellReadStands(t, t));
+        assertTrue(LauncherBundle.shellReadStands(t, t + 59_999L));
+        assertFalse("a minute on: read again", LauncherBundle.shellReadStands(t, t + 60_000L));
+        assertFalse(LauncherBundle.shellReadStands(t, t - 1));
+        // One the shell couldn't tell (LAUNCHER_UNKNOWN) too: installed() and on(), which falls back to installed(),
+        // then cost one dumpsys a minute between them, not up to three every round.
+        String env = body(read(BUNDLE), "private final class VisitEnv implements LauncherVisit.Env {");
+        String shell = body(env, "private int launcherByShell(Context ctx) {");
+        assertOrdered(shell, "if (shellReadStands(shellStateAtMs, now)) return shellState;", "\"/system/bin/dumpsys\"",
+                "shellStateAtMs = now;");
+        assertFalse(shell, shell.contains("LAUNCHER_UNKNOWN &&") || shell.contains("!= LAUNCHER_UNKNOWN"));
+        assertTrue(body(env, "void forgetPackage() {").contains("shellStateAtMs = Long.MIN_VALUE;"));
+    }
+
+    @Test
     public void aLauncherThatStaysTheHomeIsReadOnceAMinute() throws Exception {
         // No other home: the launcher stays the home for the visit, so HOME being the launcher's is no news.
         car.stock = null;
