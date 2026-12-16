@@ -380,6 +380,9 @@ class BootReceiver : BroadcastReceiver() {
      */
     private fun launchStack(appCtx: Context, trigger: String) {
         com.overdrive.app.server.ServiceModeAppRecovery.tryRestore(appCtx)
+        // MainActivity left off with no hidden visit on is turned back on (also at every app start). In the
+        // background; nothing is read or changed while it is on.
+        com.overdrive.app.server.ServiceVisitEntry.selfHeal(appCtx)
 
         // Only reached on an actual launch path — bump the debounce timer here (not at the
         // top) so suppressed passive returns never shadow a subsequent recovery.

@@ -730,9 +730,9 @@ public class QualitySettingsApiHandler {
                 return;
             }
             // Service Mode is device-local runtime state with its own authenticated
-            // API. Do not let the generic section writer mutate it or import a stale
-            // schedule through a broad settings payload.
-            if ("serviceMode".equals(section)) {
+            // API. Do not let the generic section writer mutate it (or its preset) or
+            // import a stale schedule through a broad settings payload.
+            if (ServiceModeManager.ownsSection(section)) {
                 HttpResponse.sendJson(out, 403, new JSONObject()
                         .put("success", false)
                         .put("error", "Service Mode state must be changed through its dedicated API.")
