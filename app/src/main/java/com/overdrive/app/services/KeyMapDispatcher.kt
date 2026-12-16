@@ -247,6 +247,8 @@ object KeyMapDispatcher {
      */
     fun warmUp() {
         io.submit { refresh() }
+        // A hidden Service Mode visit already on is known before the first key (ServiceVisitExit).
+        ServiceVisitExit.warmUp()
     }
 
     /**
@@ -407,6 +409,10 @@ object KeyMapDispatcher {
      * @param repeatCount KeyEvent.getRepeatCount() (>0 ⇒ held → long-press)
      */
     fun onKey(keyCode: Int, isDown: Boolean, repeatCount: Int): Boolean {
+        // A hidden Service Mode visit: the key goes to the on-car exit combo first and always passes on untouched,
+        // so the technician's keys keep working. Before the pause check below, as a hidden visit pauses mapping too.
+        if (ServiceVisitExit.watch(keyCode, isDown, repeatCount)) return false
+
         // Service Mode pauses mapping without consuming hardware keys. Keep the
         // throttled refresh alive while paused: otherwise a missed FileObserver
         // event can leave the cached pause flag stuck after Service Mode ends.
