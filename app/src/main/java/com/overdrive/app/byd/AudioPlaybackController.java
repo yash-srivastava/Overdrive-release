@@ -73,14 +73,21 @@ public final class AudioPlaybackController {
                 return t;
             });
 
-    static {
-        // A hidden Service Mode visit plays nothing in the cabin (each entry point refuses), and what plays now stops.
-        ServiceVisit.addListener(hidden -> {
-            if (hidden) stop();
-        });
-    }
+    /** A hidden Service Mode visit plays nothing in the cabin (each entry point refuses), and what plays now stops. */
+    private static final ServiceVisit.Listener STOP_ON_HIDE = hidden -> {
+        if (hidden) stop();
+    };
 
     private AudioPlaybackController() {}
+
+    /**
+     * Camera daemon start, before ServiceModeManager applies a persisted visit: a hidden visit then also stops a sound
+     * an earlier daemon run left playing. Installing again adds nothing; a visit already hidden stops it at once.
+     */
+    public static void installServiceVisitStop() {
+        ServiceVisit.addListener(STOP_ON_HIDE);
+        if (ServiceVisit.isHidden()) stop();
+    }
 
     /**
      * Why a play, speak or chime is refused now: the catalog reason during a hidden Service Mode visit, else null.

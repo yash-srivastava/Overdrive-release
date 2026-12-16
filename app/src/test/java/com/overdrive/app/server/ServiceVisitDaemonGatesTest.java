@@ -38,6 +38,7 @@ public class ServiceVisitDaemonGatesTest {
     private static final String SENTRY_ENGINE = SRC + "surveillance/SurveillanceEngineGpu.java";
     private static final String IMPACT = SRC + "surveillance/impact/ParkedImpactController.java";
     private static final String AUDIO = SRC + "byd/AudioPlaybackController.java";
+    private static final String HTTP_SERVER = SRC + "server/HttpServer.java";
     private static final String VEHICLE_API = SRC + "server/VehicleControlApiHandler.java";
     private static final String AUDIO_API = SRC + "server/AudioApiHandler.java";
     private static final String ROADSENSE_API = SRC + "server/RoadSenseApiHandler.java";
@@ -223,11 +224,6 @@ public class ServiceVisitDaemonGatesTest {
         assertTrue(body(audio, "private static boolean refusedForServiceVisit(String what) {")
                 .contains("ServiceVisit.isHidden()"));
         assertFalse("Stop stays open", body(audio, "public static void stop() {").contains("ServiceVisit"));
-        int listener = audio.indexOf("ServiceVisit.addListener(");
-        assertTrue("what plays now stops when a hidden visit starts", listener >= 0
-                && audio.substring(listener, audio.indexOf("});", listener)).contains("if (hidden) stop();"));
-        assertTrue("listening from its class, not per call", audio.substring(
-                audio.lastIndexOf("static {", listener) + "static {".length(), listener).trim().isEmpty());
 
         // Each owner route that sounds in the cabin reports the visit as its reason.
         String vehicle = read(VEHICLE_API);
@@ -239,6 +235,57 @@ public class ServiceVisitDaemonGatesTest {
                 + "String body) throws Exception {"), "AudioPlaybackController.play(f.getAbsolutePath(), channel)");
         assertReportsRefusal(body(read(ROADSENSE_API), "static void handleTestChime(OutputStream out, String body, "
                 + "ChimeDispatcher dispatcher)"), "dispatcher.dispatch(res, channel, vol)");
+    }
+
+    @Test
+    public void audioStopInstalledBeforeServiceModeStart() throws Exception {
+        String start = body(read(HTTP_SERVER), "public void start() {");
+        int install = start.indexOf("AudioPlaybackController.installServiceVisitStop();");
+        int gates = start.indexOf("ServiceModeManager.start();");
+        assertTrue("the camera daemon listens for the sound stop before it applies a persisted visit",
+                install >= 0 && gates > install);
+        assertTrue("in its own try, so a failure there can't skip the gates",
+                start.substring(install, gates).contains("catch (Throwable"));
+
+        String audio = withoutComments(read(AUDIO));
+        String installer = body(audio, "public static void installServiceVisitStop() {");
+        int listens = installer.indexOf("ServiceVisit.addListener(STOP_ON_HIDE);");
+        int alreadyHidden = installer.indexOf("if (ServiceVisit.isHidden()) stop();");
+        assertTrue("it listens, then stops at once if a visit is already hidden: no gap between the two",
+                listens >= 0 && alreadyHidden > listens);
+        assertEquals("the only place it listens: not when the class first loads", 1,
+                count(audio, "ServiceVisit.addListener("));
+        int listener = audio.indexOf("STOP_ON_HIDE =");
+        assertTrue("one listener object, so a second install adds nothing; it stops what plays when a visit starts",
+                listener >= 0 && audio.substring(listener, audio.indexOf(';', listener)).contains("if (hidden) stop()"));
+    }
+
+    @Test
+    public void projectionReadyRefusedWhileHidden() throws Exception {
+        String ready = body(read(PIPELINE), "public void onClusterProjectionReady() {");
+        int sustained = ready.indexOf("sustained = false;");
+        int gate = ready.indexOf("ServiceVisit.isHidden()");
+        assertTrue("a projection that becomes ready during a hidden visit asks about the visit",
+                sustained >= 0 && gate > sustained);
+        assertTrue("before it paints a card", gate < ready.lastIndexOf("clusterShowWhenReady();"));
+        assertTrue("for a camera view too, not only inside the blind-spot gate",
+                gate < ready.indexOf("if (!camViewCluster && blindSpotEnabled)"));
+        String refused = ready.substring(gate, ready.indexOf("return;", gate));
+        int notSustained = refused.indexOf("if (!sustained)");
+        assertTrue("it hands the gauges back unless a sustained holder owns the projection",
+                notSustained >= 0 && refused.indexOf("forceClose(") > notSustained);
+    }
+
+    @Test
+    public void deterrentRecheckedAfterDispatch() throws Exception {
+        String execute = body(read(CLOUD_DETERRENT), "private void executeDeterrent(String action, boolean impact) {");
+        int recheck = execute.indexOf("ServiceVisit.isHidden()");
+        assertTrue("a command dispatched just before a visit starts is held on its worker", recheck >= 0);
+        for (String effect : new String[] {"lastCommandTimeMs.set(", "publishActuationWindow(", "hornBudget.record(",
+                "recordDeterrentFired(", "VehicleCommandRouter.getInstance().execute("}) {
+            assertTrue("before " + effect, recheck < execute.indexOf(effect));
+        }
+        assertTrue("and sends nothing", execute.substring(recheck, execute.indexOf('}', recheck)).contains("return;"));
     }
 
     @Test

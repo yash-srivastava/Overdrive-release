@@ -8232,6 +8232,20 @@ public class GpuSurveillancePipeline {
             } catch (Throwable t) {
                 sustained = false;
             }
+            // A hidden Service Mode visit paints no card here, for either program: a projection
+            // that became ready after the visit started would otherwise show one until the next
+            // tick. As with a blocked gate below, a transient projection is closed so the gauges
+            // come back; a sustained holder owns its own projection.
+            if (com.overdrive.app.config.ServiceVisit.isHidden()) {
+                logger.info("onClusterProjectionReady: hidden by Service Mode, no card");
+                if (!sustained) {
+                    try {
+                        com.overdrive.app.surveillance.ClusterProjectionController
+                            .getInstance().forceClose("service-visit-hidden");
+                    } catch (Throwable ignored) {}
+                }
+                return;
+            }
             // CONDITIONAL GATE on the cold-open re-show. The clause above deliberately
             // shows the card even when bsLayerVisible is already false (the signal
             // cleared during the 1-3.5s fission materialise), which would otherwise

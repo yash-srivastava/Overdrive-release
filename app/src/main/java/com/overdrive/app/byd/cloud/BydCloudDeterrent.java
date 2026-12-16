@@ -201,6 +201,11 @@ public final class BydCloudDeterrent {
             }
 
             // Re-check after dispatch and stamp every attempt, including a DI5 power-gate hold.
+            // A hidden Service Mode visit that started after dispatch holds the command too.
+            if (ServiceVisit.isHidden()) {
+                logger.debug("Deterrent held after dispatch: OverDrive is hidden by Service Mode");
+                return;
+            }
             long commandAt = SystemClock.elapsedRealtime();
             long previousCommandAt = lastCommandTimeMs.get();
             long sharedGapMs = Math.max(MIN_COMMAND_GAP_MS, getCooldownMs());
