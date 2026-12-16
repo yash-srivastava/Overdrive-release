@@ -281,6 +281,61 @@ public class BootHiddenTest {
         assertTrue(install, body(install.substring(second), held).contains("runShell(\"rm -f \" + APK_PATH, NOOP_SHELL);"));
     }
 
+    // ---- Fix round 1 ----
+
+    @Test
+    public void launchFailureFallsBackToHeadless() throws Exception {
+        // MainActivity can be off while no hidden visit reads as on: a visit that expired while the head unit was off
+        // and is not ended yet, or a first config read that failed. Opening it then fails, and its work runs without it.
+        String receiver = read(RECEIVER);
+        String notFound = "catch (e: android.content.ActivityNotFoundException)";
+        String[][] sites = {
+                {"\"com.htc.intent.action.QUICKBOOT_POWERON\" -> {", "HeadlessAppInit.run(context)"},
+                {"Intent.ACTION_MY_PACKAGE_REPLACED -> {", "HeadlessAppInit.afterUpdate(context)"}};
+        for (String[] site : sites) {
+            String branch = body(receiver, site[0]);
+            int launch = branch.indexOf("context.startActivity(launchIntent)");
+            int fallback = branch.indexOf(notFound);
+            int generic = branch.indexOf("catch (e: Exception)");
+            // Only when MainActivity can't be opened, and ahead of the catch that only logs.
+            assertTrue(branch, launch >= 0 && fallback > launch && generic > fallback);
+            String headless = body(branch, notFound);
+            assertTrue(headless, headless.contains(site[1]));
+            assertFalse(headless, headless.contains("startActivity("));
+        }
+    }
+
+    @Test
+    public void holdCheckedBeforeGuard() throws Exception {
+        // A visit that began during an automatic download is reported as the hold (not "vehicle became active"),
+        // and the APK goes, as for every held install.
+        String install = body(read(UPDATER),
+                "public void downloadAndInstall(InstallCallback callback, AutoInstallGuard guard)");
+        int download = install.indexOf("postProgress(callback, \"Downloading update...\");");
+        int held = install.indexOf("if (UpdateHold.isHeld())", download);
+        int vehicle = install.indexOf("\"Automatic update deferred: vehicle became active\"", download);
+        int camera = install.indexOf("boolean cameraPrepareAttempted = prepareDiLink5CameraForInstall();");
+        assertTrue(install, download >= 0 && held > download && vehicle > held && camera > vehicle);
+        String refusal = body(install.substring(held), "if (UpdateHold.isHeld())");
+        assertTrue(refusal, refusal.contains("runShell(\"rm -f \" + APK_PATH, NOOP_SHELL);"));
+        assertTrue(refusal, refusal.contains("postInstallError(callback, " + HELD + ");"));
+    }
+
+    @Test
+    public void headlessUpdatePlantsTelegramHint() throws Exception {
+        // As MainActivity does after a successful update: the installed label (else the shown version) goes into the
+        // hint file, so the bot's next tunnel message says OverDrive was updated. Through the launcher kept here.
+        String start = body(read(HEADLESS), "private fun startAfterReset(app: Context)");
+        int updated = start.indexOf("val updated = AppUpdater.consumeJustUpdatedVersion(app)");
+        assertTrue(start, updated >= 0);
+        String planted = body(start.substring(updated), "if (updated != null)");
+        assertTrue(planted, planted.contains(
+                "val shown = if (updated.isNotEmpty()) updated else AppUpdater.getDisplayVersion(app)"));
+        assertTrue(planted, planted.contains("val hintFile = UpdateLifecycle.TELEGRAM_POST_UPDATE_HINT_FILE"));
+        assertTrue(planted, planted.contains("launcher(app).executeShellCommand("));
+        assertTrue(planted, planted.contains("\"echo '$shown' > $hintFile\""));
+    }
+
     // ---- Helpers ----
 
     private static void visitSeam(String name) throws Exception {

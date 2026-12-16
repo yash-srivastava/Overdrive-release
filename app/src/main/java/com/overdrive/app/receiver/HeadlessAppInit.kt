@@ -56,10 +56,13 @@ object HeadlessAppInit {
     }
 
     /**
-     * MainActivity's post-update work without it, in its order: the boot work above, UpdateLifecycle.hardResetDaemons,
-     * then the daemon start and the update markers ([startAfterReset]). After an update the daemons stay down until
-     * this runs: the keep-alive service leaves them to it while the markers are set. As MainActivity does, the daemons
-     * start anyway when the reset has not answered within [RESET_WATCHDOG_MS].
+     * MainActivity's post-update work without it, in this order: the boot work above, UpdateLifecycle.hardResetDaemons,
+     * the daemon start, then the update markers ([startAfterReset]), those in MainActivity's own order. MainActivity
+     * clears the markers before it starts the daemons; here they come after, so a marker that can't be cleared never
+     * holds the daemons back.
+     * After an update the daemons stay down until this runs: the keep-alive service leaves them to it while the
+     * markers are set. As MainActivity does, the daemons start anyway when the reset has not answered within
+     * [RESET_WATCHDOG_MS].
      */
     @JvmStatic
     fun afterUpdate(context: Context) {
@@ -89,8 +92,10 @@ object HeadlessAppInit {
     }
 
     /**
-     * On the main thread, after the reset: the daemons, then the update markers, the failed install's error before
-     * the just-updated flag (that order lets a failed install clear the flag first).
+     * On the main thread, after the reset: the daemons, then the update markers. The markers are cleared in
+     * MainActivity's own order (its post-update path): the failed install's error before the just-updated flag, so a
+     * failed install clears the flag first. After a successful update the Telegram hint is planted as MainActivity
+     * plants it, so the bot's next tunnel message says OverDrive was updated.
      */
     private fun startAfterReset(app: Context) {
         try {
@@ -103,7 +108,25 @@ object HeadlessAppInit {
             try {
                 val failure = AppUpdater.consumeFailedUpdateError(app)
                 if (failure != null) Log.w(TAG, "The update did not install: $failure")
-                if (AppUpdater.consumeJustUpdatedVersion(app) != null) Log.i(TAG, "Post-update markers cleared")
+                val updated = AppUpdater.consumeJustUpdatedVersion(app)
+                if (updated != null) {
+                    // The installed label, else the shown version, as MainActivity's post-update path writes it.
+                    val shown = if (updated.isNotEmpty()) updated else AppUpdater.getDisplayVersion(app)
+                    val hintFile = UpdateLifecycle.TELEGRAM_POST_UPDATE_HINT_FILE
+                    launcher(app).executeShellCommand(
+                        "echo '$shown' > $hintFile",
+                        object : AdbDaemonLauncher.LaunchCallback {
+                            override fun onLog(message: String) = Unit
+
+                            override fun onLaunched() = Unit
+
+                            override fun onError(error: String) {
+                                Log.w(TAG, "Telegram post-update hint not planted: $error")
+                            }
+                        },
+                    )
+                    Log.i(TAG, "Post-update markers cleared")
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Post-update markers not cleared: ${e.message}")
             }

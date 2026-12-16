@@ -207,6 +207,12 @@ class BootReceiver : BroadcastReceiver() {
                     launchIntent.putExtra("minimize_on_start", true)
                     context.startActivity(launchIntent)
                     Log.d(TAG, "App launched minimized on boot")
+                } catch (e: android.content.ActivityNotFoundException) {
+                    // MainActivity is off though no hidden visit reads as on: a visit that expired while the head
+                    // unit was off and is not ended yet, or a first config read that failed. Its boot work runs
+                    // without it.
+                    Log.w(TAG, "MainActivity can't be opened (${e.message}) — boot work without it")
+                    HeadlessAppInit.run(context)
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to launch app: ${e.message}")
                 }
@@ -251,6 +257,11 @@ class BootReceiver : BroadcastReceiver() {
                     launchIntent.putExtra("minimize_on_start", true)
                     context.startActivity(launchIntent)
                     Log.d(TAG, "MY_PACKAGE_REPLACED — relaunching MainActivity (post_update=true, minimized)")
+                } catch (e: android.content.ActivityNotFoundException) {
+                    // MainActivity is off though no hidden visit reads as on (as at boot): without its post-update
+                    // work the daemons would stay down, so it runs without it.
+                    Log.w(TAG, "MainActivity can't be opened after the update (${e.message}) — post-update work without it")
+                    HeadlessAppInit.afterUpdate(context)
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to relaunch app: ${e.message}")
                 }
