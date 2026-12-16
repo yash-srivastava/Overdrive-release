@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.os.UserManager
 import android.util.Log
 import com.overdrive.app.launcher.AdbDaemonLauncher
 import com.overdrive.app.launcher.AdbShellExecutor
@@ -36,36 +38,58 @@ object HeadlessAppInit {
     @Volatile
     private var launcher: AdbDaemonLauncher? = null
 
-    // Each one-shot step runs once per process: a boot broadcast inside the restart debounce and a later one
-    // (LOCKED_BOOT_COMPLETED, then BOOT_COMPLETED) never run it twice. A step that failed (before the user unlocked,
-    // say) may run again at the next call.
-    private val deviceIdDone = AtomicBoolean(false)
-    private val storageDone = AtomicBoolean(false)
-    private val whitelistDone = AtomicBoolean(false)
-    private val sidecarDone = AtomicBoolean(false)
+    // Each one-shot step runs once per boot burst ([BootStep]): the broadcasts of one boot, one inside the restart
+    // debounce among them, never run it twice, and the next boot broadcast (a DiLink 5 quickboot wake, whose launch is
+    // kept to re-apply the background grants) runs it again. A step is done only once it really succeeded.
+    private val deviceIdStep = BootStep()
+    private val storageStep = BootStep()
+    private val whitelistStep = BootStep()
+    private val sidecarStep = BootStep()
 
     /**
      * What MainActivity.onCreate does at boot that needs no screen: the device ID (before the daemons start; they read
      * its file), the storage directories, BYD's background whitelist (with DiLink 5's app-boot entry), the location
-     * sidecar and the Service Mode recovery. Returns at once; the work goes on in the background.
+     * sidecar and the Service Mode recovery. Returns at once; the work goes on in the background. Each step once per
+     * boot burst, after the user is unlocked ([BootStep]); the recovery at every call.
      */
     @JvmStatic
     fun run(context: Context) {
         val app = context.applicationContext ?: context
-        val adb = shell(app)
-        val id = deviceIdDone.compareAndSet(false, true)
-        val dirs = storageDone.compareAndSet(false, true)
-        if (id || dirs) {
-            Thread({
-                if (id && !deviceId(app, adb)) deviceIdDone.set(false)
-                if (dirs && !storage(app, adb)) storageDone.set(false)
-            }, "HeadlessAppInit").start()
+        // Before the user is unlocked (LOCKED_BOOT_COMPLETED) MainActivity can't run either, and these steps would meet
+        // locked storage: they wait for the boot broadcast after the unlock, inside the restart debounce or after it.
+        if (userUnlocked(app)) {
+            val now = now()
+            val adb = shell(app)
+            val id = deviceIdStep.claim(now)
+            val dirs = storageStep.claim(now)
+            if (id || dirs) {
+                Thread({
+                    if (id) {
+                        var done = false
+                        try {
+                            done = deviceId(app, adb)
+                        } finally {
+                            deviceIdStep.finish(done, now())
+                        }
+                    }
+                    if (dirs) storage(app, adb)
+                }, "HeadlessAppInit").start()
+            }
+            // ActivityThread.systemMain() can block for a minute, and DiLink 5's app-boot bind refuses the main thread.
+            if (whitelistStep.claim(now)) {
+                Thread({
+                    var done = false
+                    try {
+                        done = whitelist(app)
+                    } finally {
+                        whitelistStep.finish(done, now())
+                    }
+                }, "HeadlessAppInit-whitelist").start()
+            }
+            if (sidecarStep.claim(now)) locationSidecar(app)
+        } else {
+            Log.i(TAG, "The user isn't unlocked yet: the boot work waits for the boot broadcast after the unlock")
         }
-        // ActivityThread.systemMain() can block for a minute, and DiLink 5's app-boot bind refuses the main thread.
-        if (whitelistDone.compareAndSet(false, true)) {
-            Thread({ if (!whitelist(app)) whitelistDone.set(false) }, "HeadlessAppInit-whitelist").start()
-        }
-        if (sidecarDone.compareAndSet(false, true)) locationSidecar(app)
         // Its own in-flight guard; it checks the visit again at every call.
         ServiceModeAppRecovery.tryRestore(app)
     }
@@ -148,6 +172,48 @@ object HeadlessAppInit {
         }, "HeadlessAppInit-markers").start()
     }
 
+    /**
+     * One of [run]'s one-shot steps: run once per boot burst, never twice at once. The broadcasts of one boot
+     * (LOCKED_BOOT_COMPLETED, BOOT_COMPLETED, QUICKBOOT_POWERON, one inside the restart debounce among them) come
+     * within [BURST_MS] and run it once; a boot broadcast after that (a DiLink 5 quickboot wake reaching a process
+     * that survived) runs it again. A run that failed gives it back at once. Times are elapsed ms.
+     */
+    class BootStep {
+        private var running = false
+        private var doneAtMs = NEVER
+
+        /** Whether a call at [nowMs] runs the step; when true it is the caller's until [finish]. */
+        @Synchronized
+        fun claim(nowMs: Long): Boolean {
+            if (running) return false
+            if (doneAtMs != NEVER && nowMs >= doneAtMs && nowMs - doneAtMs < BURST_MS) return false
+            running = true
+            return true
+        }
+
+        /** The run is over at [nowMs]: [done] when it really succeeded, which then stands for this boot burst. */
+        @Synchronized
+        fun finish(done: Boolean, nowMs: Long) {
+            running = false
+            doneAtMs = if (done) nowMs else NEVER
+        }
+
+        companion object {
+            /** A step done less than this ago isn't run again: the same boot's later broadcasts come within it. */
+            const val BURST_MS = 30_000L
+            private const val NEVER = Long.MIN_VALUE
+        }
+    }
+
+    private fun now(): Long = SystemClock.elapsedRealtime()
+
+    /** The user's credential-encrypted storage is open, as for any MainActivity start; true when it can't be told. */
+    private fun userUnlocked(app: Context): Boolean = try {
+        app.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+    } catch (_: Throwable) {
+        true
+    }
+
     private fun shell(app: Context): AdbShellExecutor =
         shell ?: synchronized(this) { shell ?: AdbShellExecutor(app).also { shell = it } }
 
@@ -168,39 +234,41 @@ object HeadlessAppInit {
     }
 
     /**
-     * MainActivity.setupStorageDirectories, without the permission dialog and the All-files settings screen. True when
-     * done or under way (the grant's answer gives the step back when it fails).
+     * MainActivity.setupStorageDirectories, without the permission dialog and the All-files settings screen. Its step
+     * is done once the directories are there: with the permission now, else when the silent grant (Android 11 on) has
+     * answered and they could be made.
      */
-    private fun storage(app: Context, adb: AdbShellExecutor): Boolean {
-        return try {
+    private fun storage(app: Context, adb: AdbShellExecutor) {
+        try {
             if (StorageSetup.checkStoragePermission(app)) {
-                StorageSetup.setupDirectories()
-                return true
+                storageStep.finish(StorageSetup.setupDirectories(), now())
+                return
             }
             // Below Android 11 only the runtime permission dialog grants it, and the visit shows none.
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
                 Log.w(TAG, "No storage permission; it is not asked for during a hidden Service Mode visit")
-                return false
+                storageStep.finish(false, now())
+                return
             }
             // Android 11+: the directories in legacy mode now, as MainActivity makes them, then the silent grant.
             StorageSetup.setupDirectories()
             StorageSetup.tryGrantViaAppOps(app, adb) { granted ->
+                var done = false
                 try {
                     if (granted) {
-                        StorageSetup.setupDirectories()
+                        done = StorageSetup.setupDirectories()
                     } else {
-                        storageDone.set(false)
                         Log.w(TAG, "All-files access not granted; it is not asked for during a hidden Service Mode visit")
                     }
                 } catch (e: Exception) {
-                    storageDone.set(false)
                     Log.e(TAG, "Storage setup after the grant failed: ${e.message}")
+                } finally {
+                    storageStep.finish(done, now())
                 }
             }
-            true
         } catch (e: Exception) {
             Log.e(TAG, "Storage setup failed: ${e.message}")
-            false
+            storageStep.finish(false, now())
         }
     }
 
@@ -222,21 +290,24 @@ object HeadlessAppInit {
         }
     }
 
-    /** MainActivity's location sidecar: the location grants, power settings and ACC whitelist, then the service. */
+    /**
+     * MainActivity's location sidecar: the location grants, power settings and ACC whitelist, then the service. Its
+     * step is done once the service has started.
+     */
     private fun locationSidecar(app: Context) {
         try {
             launcher(app).startLocationSidecarService(object : AdbDaemonLauncher.LaunchCallback {
                 override fun onLog(message: String) = Unit
 
-                override fun onLaunched() = Unit
+                override fun onLaunched() = sidecarStep.finish(true, now())
 
                 override fun onError(error: String) {
-                    sidecarDone.set(false)
+                    sidecarStep.finish(false, now())
                     Log.w(TAG, "Location sidecar not started: $error")
                 }
             })
         } catch (e: Exception) {
-            sidecarDone.set(false)
+            sidecarStep.finish(false, now())
             Log.w(TAG, "Location sidecar not started: ${e.message}")
         }
     }

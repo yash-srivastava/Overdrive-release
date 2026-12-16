@@ -168,7 +168,9 @@ public class BootHiddenTest {
         assertTrue(storage, storage.contains("StorageSetup.tryGrantViaAppOps(app, adb)"));
         assertFalse(storage, storage.contains("requestStoragePermission"));
         // BYD's whitelist off the receiver's thread (it can block for a minute; DiLink 5's bind refuses main).
-        assertTrue(run, run.contains("Thread({ if (!whitelist(app)) whitelistDone.set(false) }"));
+        String whitelistThread = run.substring(Math.max(0, run.indexOf("if (whitelistStep.claim(now)) {")));
+        assertOrdered(whitelistThread, "if (whitelistStep.claim(now)) {", "Thread({", "done = whitelist(app)",
+                "\"HeadlessAppInit-whitelist\").start()");
         assertTrue(body(headless, "private fun whitelist(app: Context)").contains("BydDataCacheWhitelist.applyAll(app)"));
         assertTrue(body(headless, "private fun locationSidecar(app: Context)")
                 .contains(".startLocationSidecarService("));
@@ -399,18 +401,58 @@ public class BootHiddenTest {
     }
 
     @Test
-    public void headlessBootRunsItsOneShotStepsOncePerProcess() throws Exception {
-        // A debounced boot broadcast and a later one (LOCKED_BOOT_COMPLETED, then BOOT_COMPLETED) never run a step
-        // twice; a step that failed may run again at the next call.
+    public void burstRunsBootWorkOnce() throws Exception {
+        // One boot: LOCKED_BOOT_COMPLETED, then BOOT_COMPLETED and QUICKBOOT_POWERON a few seconds on, one of them
+        // inside the restart debounce (still run during a visit): each step runs once, never twice at once.
+        HeadlessAppInit.BootStep step = new HeadlessAppInit.BootStep();
+        long boot = 40_000L;
+        assertTrue(step.claim(boot));
+        assertFalse("never twice at once", step.claim(boot + 2_000L));
+        step.finish(true, boot + 3_000L);
+        assertFalse("done for this boot", step.claim(boot + 4_000L));
+        assertFalse(step.claim(boot + 3_000L + HeadlessAppInit.BootStep.BURST_MS - 1));
+        // A run that failed (the grant refused, the daemon not up yet) runs again at the next broadcast.
+        HeadlessAppInit.BootStep failed = new HeadlessAppInit.BootStep();
+        assertTrue(failed.claim(boot));
+        failed.finish(false, boot + 1_000L);
+        assertTrue(failed.claim(boot + 2_000L));
+
+        // Each one-shot step goes through its own guard, and is done only once it really succeeded.
         String headless = read(HEADLESS);
         String run = body(headless, "fun run(context: Context)");
-        for (String guard : new String[] {"deviceIdDone", "storageDone", "whitelistDone", "sidecarDone"}) {
-            assertTrue(guard, headless.contains("private val " + guard + " = AtomicBoolean(false)"));
-            assertTrue(guard + " guards its step", run.contains(guard + ".compareAndSet(false, true)"));
-            assertTrue(guard + " is given back when its step failed", headless.contains(guard + ".set(false)"));
+        for (String guard : new String[] {"deviceIdStep", "storageStep", "whitelistStep", "sidecarStep"}) {
+            assertTrue(guard, headless.contains("private val " + guard + " = BootStep()"));
+            assertTrue(guard + " guards its step", run.contains(guard + ".claim(now)"));
+            assertTrue(guard + " is done as its step says", headless.contains(guard + ".finish("));
         }
-        // The recovery check has its own in-flight guard and runs at every call.
-        assertTrue(run.contains("ServiceModeAppRecovery.tryRestore(app)"));
+        assertOrdered(run, "done = deviceId(app, adb)", "deviceIdStep.finish(done, now())");
+        assertOrdered(run, "done = whitelist(app)", "whitelistStep.finish(done, now())");
+        String storage = body(headless, "private fun storage(app: Context, adb: AdbShellExecutor)");
+        assertTrue("the directories made, not only asked for",
+                storage.contains("storageStep.finish(StorageSetup.setupDirectories(), now())"));
+        assertOrdered(storage, "done = StorageSetup.setupDirectories()", "storageStep.finish(done, now())");
+        assertTrue(body(headless, "private fun locationSidecar(app: Context)")
+                .contains("override fun onLaunched() = sidecarStep.finish(true, now())"));
+        // Nothing of it before the user is unlocked: MainActivity can't run then either, and a LOCKED_BOOT_COMPLETED
+        // run would use the boot's steps up. The broadcast after the unlock runs them; the recovery runs at every call.
+        assertOrdered(run, "if (userUnlocked(app)) {", "deviceIdStep.claim(now)", "sidecarStep.claim(now)", "} else {",
+                "ServiceModeAppRecovery.tryRestore(app)");
+        assertTrue(body(headless, "private fun userUnlocked(app: Context): Boolean").contains("isUserUnlocked"));
+    }
+
+    @Test
+    public void quickbootWakeRerunsBootWork() throws Exception {
+        // DiLink 5 keeps its boot launch on every boot broadcast to re-apply the background grants. During a visit its
+        // quickboot wake's BOOT_COMPLETED reaches a process that survived the last one, and runs the boot work again.
+        assertEquals(BootAction.HEADLESS, BootReceiver.bootAction(true, true, true));
+        HeadlessAppInit.BootStep step = new HeadlessAppInit.BootStep();
+        long boot = 40_000L;
+        assertTrue(step.claim(boot));
+        step.finish(true, boot + 1_000L);
+        long wake = boot + 1_000L + HeadlessAppInit.BootStep.BURST_MS;
+        assertTrue("the next wake, after the boot's broadcasts", step.claim(wake));
+        step.finish(true, wake + 2_000L);
+        assertTrue("and every one after it", step.claim(wake + 10 * 60_000L));
     }
 
     @Test
