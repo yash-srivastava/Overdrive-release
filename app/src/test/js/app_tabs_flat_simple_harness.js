@@ -38,7 +38,7 @@ function mountTabs(optIn, mode, saved) {
     const panels = ids.map(id => element({ 'data-tab': id }));
     const untagged = element();
     untagged.parentElement = { closest() { return null; } };
-    const pageBody = element(optIn ? { 'data-ot-flat-simple': '' } : {});
+    const pageBody = element(optIn ? { 'data-ot-flat-simple': optIn === true ? '' : optIn } : {});
     const main = element();
     main.querySelector = sel => sel === '.page-body' ? pageBody : null;
     main.querySelectorAll = sel => {
@@ -159,6 +159,16 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
     await test('an opted-in page opened in Advanced keeps its tabs', () => {
         assert.deepStrictEqual(mountTabs(true, 'advanced', 'general').visible(), ['general', 'untagged']);
     });
+    await test('"always" keeps the one page in Advanced too, and classic gets its tabs back (Recording)', () => {
+        const ui = mountTabs('always', 'simple', 'detection');
+        const all = ['general', 'detection', 'recording', 'untagged'];
+        assert.deepStrictEqual(ui.visible(), all);
+        ui.setMode('advanced');
+        assert.deepStrictEqual(ui.visible(), all);
+        ui.setMode('');
+        assert.deepStrictEqual(ui.visible(), ['detection']);
+        assert.ok(read('local/recording.html').includes('<div class="page-body" data-ot-flat-simple="always">'));
+    });
     await test('Apply follows any dirty tab in flat Simple, only the active tab elsewhere', () => {
         for (const [mode, optIn, enabled] of [['simple', true, true], ['advanced', true, false], ['simple', false, false]]) {
             const { s, btn } = surveillance(mode, optIn, 'general');
@@ -244,5 +254,5 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
         await s.applySettings();
         assert.deepStrictEqual(posts, [['/api/surveillance/config', { preRecordSeconds: 8 }]]);
     });
-    console.log(passed + '/13 flat Simple tab tests passed');
+    console.log(passed + '/14 flat Simple tab tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
