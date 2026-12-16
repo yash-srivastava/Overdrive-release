@@ -4,6 +4,8 @@ import com.overdrive.app.byd.RadioControl;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.monitor.BoundedShell;
 import com.overdrive.app.monitor.NetworkMonitor;
+import com.overdrive.app.monitor.WifiClientConnection;
+import com.overdrive.app.monitor.WifiStateProbe;
 import com.overdrive.app.network.ParkedWifiRejoin;
 import com.overdrive.app.util.ScratchRoot;
 
@@ -15,6 +17,12 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The car's Wi-Fi client radio for the web dashboard (not the hotspot): GET /api/network/wifi
@@ -28,9 +36,86 @@ final class WifiClientApiHandler {
 
     private static final long DIAGNOSTICS_DEADLINE_MS = 3000L;
 
+    private static final AtomicBoolean MANUAL_BUSY = new AtomicBoolean();
+    // Binder transactions cannot reliably be interrupted. Allow one replacement worker, but never
+    // accumulate an unbounded number of blocked threads or queue stale network switches.
+    private static final ThreadPoolExecutor MANUAL_WORKERS = new ThreadPoolExecutor(
+            0, 2, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), work -> {
+                Thread worker = new Thread(work, "WifiClient-manual");
+                worker.setDaemon(true);
+                return worker;
+            });
+
     private WifiClientApiHandler() {}
 
+    static boolean isManualPath(String path) {
+        return "/api/network/wifi/saved".equals(path) || "/api/network/wifi/connect".equals(path);
+    }
+
+    private static boolean manual(String method, String path, String body, OutputStream out)
+            throws Exception {
+        if (!"POST".equals(method)) {
+            HttpResponse.sendJsonNoCors(out, 405, "{\"success\":false,\"error\":\"Method not allowed\"}");
+            return true;
+        }
+        if (!WifiClientConnection.supported()) {
+            HttpResponse.sendJsonNoCors(out, 403, "{\"success\":false,\"error\":\"Unavailable on DiLink 5\"}");
+            return true;
+        }
+        final boolean list = "/api/network/wifi/saved".equals(path);
+        final JSONObject request;
+        try {
+            request = list ? new JSONObject() : new JSONObject(body == null ? "" : body);
+        } catch (Exception invalid) {
+            HttpResponse.sendJsonNoCors(out, 400, "{\"success\":false,\"error\":\"Invalid request\"}");
+            return true;
+        }
+        Object id = request.opt("id");
+        Object ssid = request.opt("ssid");
+        Object open = request.opt("openOrLegacy");
+        if (!list && (!(id instanceof Integer) || (Integer) id < 0
+                || !(ssid instanceof String) || ((String) ssid).isEmpty() || !(open instanceof Boolean))) {
+            HttpResponse.sendJsonNoCors(out, 400, "{\"success\":false,\"error\":\"Invalid saved network\"}");
+            return true;
+        }
+        // The gate reads the authenticated caller from this HTTP request's thread.
+        if (!list && !StepUpGate.requireWhenEnabled("wifi", "Join a saved Wi-Fi network", out)) return true;
+        if (!MANUAL_BUSY.compareAndSet(false, true)) {
+            HttpResponse.sendJsonNoCors(out, 409, "{\"success\":false,\"error\":\"Wi-Fi operation busy\"}");
+            return true;
+        }
+        Future<JSONObject> task = null;
+        JSONObject response;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+        try {
+            task = MANUAL_WORKERS.submit(() -> {
+                if (!Boolean.TRUE.equals(WifiStateProbe.readWifiOn()) || Thread.currentThread().isInterrupted()) {
+                    return new JSONObject().put("success", false);
+                }
+                if (list) return new JSONObject().put("success", true)
+                        .put("networks", WifiClientConnection.savedNetworks());
+                return new JSONObject().put("success", WifiClientConnection.connect(
+                        (Integer) id, (String) ssid, (Boolean) open, deadline));
+            });
+            response = task.get(Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            response = new JSONObject().put("success", false);
+        } catch (RejectedExecutionException unavailable) {
+            response = new JSONObject().put("success", false);
+        } catch (Exception failure) {
+            // Never return framework exception details or saved profile data on failure.
+            response = new JSONObject().put("success", false);
+        } finally {
+            if (task != null) task.cancel(true);
+            MANUAL_BUSY.set(false);
+        }
+        HttpResponse.sendJsonNoCors(out, response.optBoolean("success") ? 200 : 503, response.toString());
+        return true;
+    }
+
     static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
+        if (isManualPath(path)) return manual(method, path, body, out);
         if ("/api/network/wifi/auto-enable".equals(path)) {
             if (!"GET".equals(method)) {
                 HttpResponse.sendJsonNoCors(out, 405,
@@ -59,6 +144,7 @@ final class WifiClientApiHandler {
             HttpResponse.sendJsonNoCors(out, new JSONObject()
                     .put("success", true)
                     .put("connected", connected)
+                    .put("manualJoinAvailable", WifiClientConnection.supported())
                     .put("enabled", enabled == null ? JSONObject.NULL : enabled)
                     // #1860: the saved keep-alive intent, so the dashboard can say when it holds Wi-Fi off.
                     .put("autoEnable", UnifiedConfigManager.isWifiAutoEnableEnabled()).toString());

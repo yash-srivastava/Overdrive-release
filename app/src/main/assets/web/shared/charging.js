@@ -864,8 +864,8 @@ var CHARGING = {
             && isFinite(liveSoh)
             && liveSoh > 0 && liveSoh <= 100;
         var sohPercent = hasLiveSoh ? liveSoh : historical.soh;
-        this._setText('socSohValue', sohPercent !== null
-            ? 'SOH ' + Math.round(sohPercent) + '%' : 'SOH --');
+        var sohText = sohPercent !== null ? Math.round(sohPercent) + '%' : '--';
+        this._setText('socSohValue', this._t('charge.hero_health', 'Health ' + sohText, { value: sohText }));
 
         var isCharging = live.charging === true;
         var livePowerEstimated = isCharging
@@ -1383,6 +1383,7 @@ var CHARGING = {
                 // Odometer at charge start (unit-aware), only when captured (>0).
                 var odoStr = (s.startOdometerKm != null && s.startOdometerKm > 0) ? self._dist(s.startOdometerKm) : '';
                 var locStr = self._locationLabel(s);   // place name, else coords, else ''
+                var sinceStr = self._sinceLastChargeText(s);
 
                 // The day heading carries the date, so the row shows the clock.
                 var startTime = dayKey
@@ -1484,6 +1485,8 @@ var CHARGING = {
                         contextIcon + '<div class="session-metric-copy">' +
                         '<div class="session-metric-value">' + self._esc(contextStr) + '</div>' +
                         '<div class="session-metric-label">' + self._esc(contextLabel) + '</div>' +
+                        (sinceStr ? '<div class="session-metric-note">' +
+                            self._esc(sinceStr) + '</div>' : '') +
                     '</div></div>' +
                     '<div class="session-actions">' +
                         '<svg class="session-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' +
@@ -2257,7 +2260,7 @@ var CHARGING = {
         }
         var title = this._t('charge.quality_info_title', 'Why was this data excluded?');
         var body = this._t('charge.quality_info_body',
-            'OverDrive identified an explicit AC session whose stored peak power is at least 25 kW, which contradicts that connection type and matches a known legacy telemetry fault. The original session, samples, cost and totals remain unchanged. OverDrive only hides that session\'s charging energy, average power and peak power from the affected displays so the invalid readings are not presented as evidence.\n\nThe LFP calibration candidate badge is separate: it requires a completed 10% or lower to 99% or higher SOC span and an LFP battery declared by the configured physical vehicle model. It does not make the hidden power readings valid.');
+            'OverDrive identified an explicit AC session whose stored peak power is at least 25 kW, which contradicts that connection type and matches a known legacy telemetry fault. The original session, samples, cost and totals remain unchanged. OverDrive only hides that session\'s charging energy, average power and peak power from the affected displays so the invalid readings are not presented as evidence.\n\nThe LFP calibration candidate badge is separate: it requires a completed charge from 10% or lower to 99% or higher and an LFP battery declared by the configured physical vehicle model. It does not make the hidden power readings valid.');
         if (window.BYD && BYD.utils && typeof BYD.utils.alertDialog === 'function') {
             return BYD.utils.alertDialog({ title: title, body: body });
         }
@@ -2375,6 +2378,8 @@ var CHARGING = {
             ? (energyApproximate ? '~' : '') + this._dist(s.rangeGained)
             : '--');
         this._setText('detailOdometer', (s.startOdometerKm != null && s.startOdometerKm > 0) ? this._dist(s.startOdometerKm) : '--');
+        var sinceKm = this._kmSinceLastCharge(s);
+        this._setText('detailSinceLastCharge', sinceKm != null ? this._dist(sinceKm) : '--');
         this._setText('detailCost', (s.cost != null && s.cost >= 0)
             ? (energyApproximate ? '~' : '')
                 + this._money(s.cost)
@@ -3073,7 +3078,7 @@ var CHARGING = {
         // Legend: kW (brand) + SoC% (amber dashed).
         this._drawDualLegend(ctx, pad.l, pad.t - 2, plotW,
             this._t('charge.legend_power', 'kW'),
-            this._t('charge.legend_soc', 'SoC %'));
+            this._t('charge.legend_soc', 'Battery %'));
 
         // Real wall-clock time axis (was relative "0m/Nm"). Shared across all
         // three detail charts so they line up on the same time scale.
@@ -4325,6 +4330,24 @@ var CHARGING = {
     _num: function (v, digits) {
         if (window.BYD && BYD.units && typeof BYD.units.num === 'function') return BYD.units.num(v, digits);
         return v.toFixed(digits);
+    },
+
+    /** Server-computed km since the previous recorded charge, or null when unknown. */
+    _kmSinceLastCharge: function (session) {
+        var km = session ? session.kmSinceLastCharge : null;
+        if (km == null || km === '') return null;
+        km = Number(km);
+        return isFinite(km) && km >= 0 ? km : null;
+    },
+
+    /** "120 km since last charge" in the user's distance unit, or '' when unknown. */
+    _sinceLastChargeText: function (session) {
+        var km = this._kmSinceLastCharge(session);
+        if (km == null) return '';
+        var dist = this._dist(km);
+        var text = this._t('charge.since_last_charge',
+            '{distance} since last charge', { distance: dist });
+        return String(text).replace('{distance}', dist);
     },
 
     _dist: function (km) {

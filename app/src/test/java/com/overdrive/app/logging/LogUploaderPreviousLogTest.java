@@ -49,4 +49,73 @@ public class LogUploaderPreviousLogTest {
         assertEquals(LogUploader.readTail(alone.getPath(), 64 * 1024),
                 LogUploader.readTailWithPrevious(alone.getPath(), 64 * 1024));
     }
+
+    private static void gzip(File out, String text) throws Exception {
+        try (java.util.zip.GZIPOutputStream z = new java.util.zip.GZIPOutputStream(new java.io.FileOutputStream(out))) {
+            z.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
+    public void archivedGzipOfThePreviousRunFillsAShortLog() throws Exception {
+        File log = tmp.newFile("cam_daemon.log");
+        Files.write(log.toPath(), lines("after-restart", 10).getBytes(StandardCharsets.UTF_8));
+        File dir = new File(tmp.getRoot(), "logs");
+        assertTrue(dir.mkdir());
+        File older = new File(dir, "cam_daemon-20261209-031800.log.gz");
+        gzip(older, lines("older-run", 50));
+        assertTrue(older.setLastModified(System.currentTimeMillis() - 86_400_000L));
+        File newest = new File(dir, "cam_daemon-20261210-210625.log.gz");
+        gzip(newest, lines("onset", 20000));
+        File other = new File(dir, "acc_sentry-20261210-210625.log.gz");
+        gzip(other, lines("wrong-daemon", 10));
+        String out = LogUploader.readTailWithPrevious(log.getPath(), 64 * 1024);
+        int marker = out.indexOf("----- previous log above (cam_daemon-20261210-210625.log.gz); current log below -----");
+        assertTrue(out, marker > 0);
+        assertTrue(out.substring(0, marker).contains("onset 19999"));
+        assertTrue(!out.contains("older-run") && !out.contains("wrong-daemon"));
+        assertTrue(out.endsWith("after-restart 9\n"));
+        assertTrue(out.getBytes(StandardCharsets.UTF_8).length <= 64 * 1024);
+    }
+
+    @Test
+    public void plainArchiveStillBeingCompressedWinsOverItsPartialGzip() throws Exception {
+        File log = tmp.newFile("cam_daemon.log");
+        Files.write(log.toPath(), lines("now", 3).getBytes(StandardCharsets.UTF_8));
+        File dir = new File(tmp.getRoot(), "logs");
+        assertTrue(dir.mkdir());
+        File plain = new File(dir, "cam_daemon-20261210-210625.log");
+        Files.write(plain.toPath(), lines("plain", 100).getBytes(StandardCharsets.UTF_8));
+        File partial = new File(dir, "cam_daemon-20261210-210625.log.gz");
+        Files.write(partial.toPath(), new byte[] {0x1f, (byte) 0x8b, 8, 0}); // truncated gzip
+        String out = LogUploader.readTailWithPrevious(log.getPath(), 64 * 1024);
+        assertTrue(out.contains("(cam_daemon-20261210-210625.log); current log below"));
+        assertTrue(out.contains("plain 99"));
+    }
+
+    @Test
+    public void corruptGzipFallsBackToTheCurrentLog() throws Exception {
+        File log = tmp.newFile("cam_daemon.log");
+        Files.write(log.toPath(), lines("now", 3).getBytes(StandardCharsets.UTF_8));
+        File dir = new File(tmp.getRoot(), "logs");
+        assertTrue(dir.mkdir());
+        Files.write(new File(dir, "cam_daemon-20261210-210625.log.gz").toPath(), new byte[] {1, 2, 3, 4});
+        assertEquals(LogUploader.readTail(log.getPath(), 64 * 1024),
+                LogUploader.readTailWithPrevious(log.getPath(), 64 * 1024));
+    }
+
+    @Test
+    public void newerRotatedFileBeatsAnOlderArchive() throws Exception {
+        File log = tmp.newFile("cam_daemon.log");
+        Files.write(log.toPath(), lines("now", 3).getBytes(StandardCharsets.UTF_8));
+        File dir = new File(tmp.getRoot(), "logs");
+        assertTrue(dir.mkdir());
+        File arch = new File(dir, "cam_daemon-20261201-000000.log.gz");
+        gzip(arch, lines("archived", 10));
+        assertTrue(arch.setLastModified(System.currentTimeMillis() - 86_400_000L));
+        File rotated = new File(log.getPath() + ".1");
+        Files.write(rotated.toPath(), lines("rotated", 10).getBytes(StandardCharsets.UTF_8));
+        String out = LogUploader.readTailWithPrevious(log.getPath(), 64 * 1024);
+        assertTrue(out.contains("(cam_daemon.log.1); current log below") && out.contains("rotated 9"));
+    }
 }

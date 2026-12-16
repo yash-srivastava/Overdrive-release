@@ -19,4 +19,19 @@ object MapDayNight {
      */
     fun night(pin: Boolean?, shownByHome: Boolean, homeNight: Boolean?, appNight: Boolean): Boolean =
         pin ?: if (shownByHome && homeNight != null) homeNight else appNight
+
+    /**
+     * The home's look for one map, as the home last said it. A home whose process ended (a launcher restart) says
+     * nothing until it is back; a map that fell back to the app's own look meanwhile reloaded its style once each way,
+     * dropping every tile twice for a look that never changed. Null only until the home first said one.
+     */
+    class HomeLook {
+        private var last: Boolean? = null
+
+        /** [now]: what the home says at this moment (null: nothing known); returns the look the map keeps to. */
+        fun look(now: Boolean?): Boolean? {
+            if (now != null) last = now
+            return last
+        }
+    }
 }

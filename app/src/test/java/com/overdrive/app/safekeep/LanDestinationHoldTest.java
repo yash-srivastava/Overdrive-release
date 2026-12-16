@@ -81,7 +81,7 @@ public class LanDestinationHoldTest {
         int manual = engine.indexOf("for (Ledger.Item manual : ledger.eligible(", lan);
         assertTrue(lan > 0 && hold > lan && manual > hold);
         assertTrue(engine.contains("whyOut[0] = \"waiting_lan\";"));
-        for (String js : new String[] {"safekeep-badges.js", "safekeep.js"}) {
+        for (String js : new String[] {"safekeep-badges.js", "safekeep-common.js"}) {
             assertTrue(js, read("app/src/main/assets/web/shared/" + js).contains("waiting_lan: t('safekeep.r_waiting_lan'"));
         }
         assertTrue(read("app/src/main/assets/web/i18n/en.json").contains("\"r_waiting_lan\""));

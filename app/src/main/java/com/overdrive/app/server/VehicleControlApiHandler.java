@@ -124,6 +124,17 @@ public class VehicleControlApiHandler {
         String[] palette = com.overdrive.app.byd.light.AmbientPalette.paletteFor(count, true);
         return palette != null ? palette : LightConstants.AMBIENT_COLOURS;
     }
+
+    /**
+     * lv2-ambientaccent: what this DiLink 5 car's colour numbers mean, as ARGB, from the same cached read as the
+     * vehicle page's swatches (made in the background when due); null while that isn't known.
+     */
+    public static int[] diLink5AmbientArgb() {
+        diLink5AmbientOptions();
+        return com.overdrive.app.byd.light.AmbientPalette.carPalette(
+                diLink5AmbientColours, true, diLink5AmbientCarPalette);
+    }
+
     static final long IVI_REBOOT_GUARD_MS = 5L * 60_000L;
     private static final String IVI_REBOOT_BOOT_ID_KEY = "iviRebootGuardBootId";
     private static final String IVI_REBOOT_ELAPSED_KEY = "iviRebootGuardElapsedMs";
@@ -1872,9 +1883,11 @@ public class VehicleControlApiHandler {
         JSONObject remoteAccess = com.overdrive.app.remoteaccess.RemoteAccessSettings.read();
 
         CommandResult sdk = router.executeSdkOnly(cmd);
-        // #1860: D50F ignores the local unlock while the head unit is on Wi-Fi; log the state per command.
-        logger.info((lock ? "Lock" : "Unlock") + ": head unit "
-                + com.overdrive.app.monitor.WifiStateProbe.describe() + " sdk=" + sdk.outcome);
+        // #1860: D50F ignores the local unlock while the head unit is on Wi-Fi; log the state per command,
+        // off this thread so its shell read never delays the confirmation or the reply.
+        String wifiLine = (lock ? "Lock" : "Unlock") + ": head unit ";
+        String sdkOutcome = " sdk=" + sdk.outcome;
+        com.overdrive.app.monitor.WifiStateProbe.describeAsync(state -> logger.info(wifiLine + state + sdkOutcome));
         if (sdk.outcome == VehicleCommandRouter.Outcome.BLOCKED_DRIVING) {
             logger.info(logPrefix + sdk.outcome + " path=" + sdk.path
                     + " confirmation=none outcome=blocked_driving");
@@ -2830,6 +2843,20 @@ public class VehicleControlApiHandler {
                 case "defrost_front_off": cmd = new VehicleCommandRouter.FrontDefrostCommand(false); break;
                 case "defrost_rear_on":  cmd = new VehicleCommandRouter.RearDefrostCommand(true);  break;
                 case "defrost_rear_off": cmd = new VehicleCommandRouter.RearDefrostCommand(false); break;
+                // Rear cabin (separate from the front-zone climate entities above).
+                // Offered only where the rear readback answers; the router refuses
+                // otherwise (isRearAcSupported gate in the commands).
+                case "rear_power_on":  cmd = new VehicleCommandRouter.RearAcPowerCommand(true);  break;
+                case "rear_power_off": cmd = new VehicleCommandRouter.RearAcPowerCommand(false); break;
+                case "set_rear_fan": {
+                    Integer rearFanValue = jsonInteger(req, "fan");
+                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > 4) {
+                        sendClimateInputError(out, response, "fan must be an integer from 1 to 4");
+                        return;
+                    }
+                    cmd = new VehicleCommandRouter.RearAcFanCommand(rearFanValue.intValue());
+                    break;
+                }
                 // Front vent mode per side: { side: driver|passenger, mode: free|focus|avoid|swing|off }.
                 case "vent_mode": {
                     int side = climateSide(req);
@@ -4141,7 +4168,7 @@ public class VehicleControlApiHandler {
     /** Any caller off the car screen: remote cabin audio needs the lock's approval. */
     static boolean isRemoteCaller() {
         HttpServer.CallerFacts f = HttpServer.callerFacts();
-        return f != null && (f.tunnelRelayed || !f.loopback);
+        return f != null && !StepUpGate.fromCarScreen(f);
     }
 
     private static void handlePlayAudio(OutputStream out, String body) throws Exception {
@@ -4253,6 +4280,14 @@ public class VehicleControlApiHandler {
      * no context / AudioManager is available.
      */
     private static boolean setChannelVolumeIndex(String channel, int index) {
+        // DiLink 5 fixes the Android streams; the car's volume groups are the real levels.
+        int[] group = MediaDuckControl.channelLevel(channel);
+        if (group != null) {
+            int applied = MediaDuckControl.setChannelLevel(channel, index);
+            logger.info("setChannelVolumeIndex: channel=" + channel + " index=" + applied
+                    + "/" + group[2]);
+            return applied >= 0;
+        }
         try {
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
             if (ctx == null) {
@@ -4316,6 +4351,10 @@ public class VehicleControlApiHandler {
      * adjustStreamVolume so the same authoritative path as the absolute action is used.
      */
     private static boolean stepChannelVolume(String channel, int dir) {
+        int[] level = MediaDuckControl.channelLevel(channel);
+        if (level != null) {
+            return setChannelVolumeIndex(channel, level[0] + (dir >= 0 ? 1 : -1));
+        }
         try {
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
             if (ctx == null) return false;

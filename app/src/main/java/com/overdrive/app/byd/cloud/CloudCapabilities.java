@@ -165,6 +165,16 @@ public final class CloudCapabilities {
         return new CloudCapabilities(vin, functionNos, learnInfo, learnInfoKnown, fetchedAtMs);
     }
 
+    /**
+     * China host: there is no getLatestConfig, so only the core remote functions are allowed:
+     * lock, unlock, find car, flash lights and climate.
+     */
+    public static CloudCapabilities chinaCoreFunctions(String vin, long fetchedAtMs) {
+        Set<String> functionNos = new HashSet<>();
+        Collections.addAll(functionNos, "1005", "1006", "1007", "1008", "1001");
+        return new CloudCapabilities(vin, functionNos, new HashMap<>(), false, fetchedAtMs);
+    }
+
     private static void collectFunctionNos(Object node, Set<String> destination) {
         if (node instanceof JSONObject) {
             JSONObject object = (JSONObject) node;

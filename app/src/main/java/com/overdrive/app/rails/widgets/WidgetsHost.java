@@ -36,20 +36,22 @@ import java.util.concurrent.Executors;
  * <p>Feed: while a launcher is attached, a worker reads each section on its own period (the charging session every
  * 5 s while the charging screen is up, the trip every 10 s, the schedules and seats every half minute or so, the
  * climate bookings from the cloud every 15 min, the weather cache every few seconds, the dashcam recording every
- * second) and sends only the sections that changed, one way. With no client, nothing runs. The forecast itself is refreshed
+ * second) and sends only the sections that changed, one way. While ACC is off and the panel is dark (RailsHost.dark)
+ * it reads every 5 s, and everything at once when the panel lights. With no client, nothing runs. The forecast itself is refreshed
  * only while a launcher shows a weather card ({@link WidgetsContract#INTEREST_WEATHER}), and its air quality only while
  * the card shows that too ({@link WidgetsContract#INTEREST_AIR}, lv2-aqi). The Widget Builder readings the home's own
  * car feed lacks (the pedals and motor speeds, RoadSense's hazard, the terrain) are read once a second, and only for the
  * groups a widget on screen reads ({@link WidgetsContract#INTEREST_SIGNALS}, lv2-widgetkeys). While a launcher shows the
- * car's power ({@link WidgetsContract#INTEREST_POWER}, lv2-power), the rails read it live. Widget Builder docs: an
- * index and one doc per call, so no transaction grows large; a change of the store's version or of the app's language
- * is announced.
+ * car's power ({@link WidgetsContract#INTEREST_POWER}, lv2-power), the rails read it live. The joined Wi-Fi network is
+ * read every couple of seconds, off this worker, only while a launcher's Connections dropdown is open
+ * ({@link WidgetsContract#INTEREST_CONNECTIONS}, lv2-conn). Widget Builder docs: an index and one doc per call, so no
+ * transaction grows large; a change of the store's version or of the app's language is announced.
  *
  * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
  * allow_listener} as the shell once, and journals it under the scratch root.
  *
  * <p>Threads: binder threads only check the caller and post; "RailsWidgets" reads and sends; "RailsWidgetsAct" runs
- * the actions, which can block (a seat move takes seconds).
+ * the actions, which can block (a seat move takes seconds); "RailsWidgetsNet" reads the joined network (lv2-conn).
  */
 public final class WidgetsHost extends IRailsWidgets.Stub {
     private static final String TAG = "LauncherWidgets";
@@ -72,6 +74,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private static final long WEATHER_MS = 5_000L;
     /** The dashcam recording: a few field reads and the cached settings, so a change shows within a second. */
     private static final long RECORDING_MS = 1_000L;
+    /** RailsHost.dark (ACC off, panel dark): the sections are read this often. */
+    private static final long DARK_MS = 5_000L;
     private static final int MAX_CLIENTS = 4;
 
     private static WidgetsHost instance;
@@ -113,6 +117,14 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     });
     private final WidgetsSources sources = new WidgetsSources(logger);
     private volatile boolean ended;
+    // lv2-conn: the joined network's read can run bounded shell probes for seconds: on its own thread, never the worker's
+    private final ExecutorService netReads = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "RailsWidgetsNet");
+        t.setDaemon(true);
+        return t;
+    });
+    private final RadioControls.Feed links = new RadioControls.Feed(RadioControls.NETWORK, netReads,
+            () -> { if (!ended) worker.post(() -> readAll(false)); });
 
     // ── worker thread ────────────────────────────────────────────────────────────────────────────────────────────
     private final ArrayList<Client> clients = new ArrayList<>();
@@ -125,6 +137,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private long unitsAt; // lv2-units
     private long weatherAt; // lv2-weather
     private long recordingAt;
+    private long darkReadAt;
+    private boolean wasDark;
     private long docsVersion = Long.MIN_VALUE;
     @Nullable private String docsLang;
     private int interest;
@@ -167,6 +181,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             thread.quitSafely();
         });
         actions.shutdownNow();
+        netReads.shutdownNow();
         logger.info("Widgets extension stopped (" + why + ")");
     }
 
@@ -335,8 +350,15 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         public void run() {
             if (!ticking || ended) return;
             try {
-                readAll(false);
-                checkDocs();
+                long now = SystemClock.uptimeMillis();
+                boolean dark = com.overdrive.app.rails.host.RailsHost.dark();
+                // ACC off, panel dark: every DARK_MS; everything at once when the panel lights or ACC comes on
+                if (!dark || due(now, darkReadAt, DARK_MS)) {
+                    darkReadAt = now;
+                    readAll(wasDark && !dark);
+                    checkDocs();
+                }
+                wasDark = dark;
             } catch (Throwable t) {
                 logger.warn("Widgets feed tick failed: " + t);
             }
@@ -362,6 +384,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 recordingAt = now;
                 RecordingControls.fill(RecordingControls.DAEMON, scratch);
             }
+            // lv2-conn: the head unit's own radios and network, not the scripted car's
+            links.fill(scratch, (interest & WidgetsContract.INTEREST_CONNECTIONS) != 0, now);
             // lv2-widgetkeys: the scripted car's pedals, terrain and hazards, for the groups asked (fill emptied the rest)
             int signals = interest & WidgetsContract.INTEREST_SIGNALS;
             if (signals != 0) debug.signals(scratch, signals, now);
@@ -389,6 +413,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 recordingAt = now;
                 RecordingControls.fill(RecordingControls.DAEMON, scratch);
             }
+            // lv2-conn: which radios core switches, and the joined network while a Connections dropdown is open
+            links.fill(scratch, (interest & WidgetsContract.INTEREST_CONNECTIONS) != 0, now);
             // lv2-widgetkeys: the home's Widget Builder readings its own car feed lacks, every tick (the live rate) while
             // a widget on screen reads them; once more to empty them when that stops; otherwise nothing at all
             int signals = interest & WidgetsContract.INTEREST_SIGNALS;
@@ -474,6 +500,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             case WidgetsContract.ACTION_RECORDING_MODE:
             case WidgetsContract.ACTION_STATUS_OVERLAY:
                 return RecordingControls.valid(action, arg, text);
+            case WidgetsContract.ACTION_RADIO: // lv2-conn
+                return RadioControls.valid(action, arg, text);
             default:
                 return false;
         }
@@ -492,6 +520,12 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 // the floating status pill's own controls: core's settings, not a car action, so for real with the
                 // debug car too
                 RecordingControls.Outcome o = RecordingControls.run(RecordingControls.DAEMON, action, arg, text);
+                phase = o.phase;
+                reason = o.reason;
+                why = o.why;
+            } else if (RadioControls.handles(action)) {
+                // lv2-conn: the head unit's radios, not the car's: switched for real with the debug car too
+                RecordingControls.Outcome o = RadioControls.run(RadioControls.DAEMON, action, arg, text);
                 phase = o.phase;
                 reason = o.reason;
                 why = o.why;

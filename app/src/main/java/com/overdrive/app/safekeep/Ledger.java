@@ -41,7 +41,16 @@ public final class Ledger {
     public static final String SKIP_EMPTY = "empty";
 
     private final Object lock = new Object();
+    private final String jdbcUrl;
     private Connection conn;
+
+    public Ledger() {
+        this(JDBC_URL);
+    }
+
+    Ledger(String jdbcUrl) {
+        this.jdbcUrl = jdbcUrl;
+    }
 
     public static final class Item {
         public long id;
@@ -93,7 +102,7 @@ public final class Ledger {
             if (conn != null) return true;
             try {
                 Class.forName("org.h2.Driver");
-                conn = DriverManager.getConnection(JDBC_URL, "sa", "");
+                conn = DriverManager.getConnection(jdbcUrl, "sa", "");
                 try (Statement st = conn.createStatement()) {
                     st.execute("SET CACHE_SIZE 1024");
                     st.execute("CREATE TABLE IF NOT EXISTS sync_item ("
@@ -259,6 +268,11 @@ public final class Ledger {
     /** Up to {@code limit} eligible rows in priority order (see {@link #nextEligible}). */
     public List<Item> eligible(String destId, List<String> lanes, int maxClass, long now,
                                boolean manualOnly, int limit) {
+        return eligible(destId, lanes, maxClass, now, manualOnly, limit, false);
+    }
+
+    List<Item> eligible(String destId, List<String> lanes, int maxClass, long now,
+                        boolean manualOnly, int limit, boolean freshMediaOnly) {
         List<Item> out = new ArrayList<>();
         if (lanes.isEmpty()) return out;
         StringBuilder in = new StringBuilder();
@@ -266,6 +280,9 @@ public final class Ledger {
         String sql = "SELECT * FROM sync_item WHERE state='" + PENDING + "' AND dest_id=?"
                 + " AND lane IN (" + in + ") AND pclass<=? AND next_attempt_at<=?"
                 + (manualOnly ? " AND manual=TRUE" : " AND manual=FALSE")
+                // WebDAV and S3 persist mode=single for whole-file PUTs.
+                + (freshMediaOnly ? " AND (pclass=0 OR (bytes_confirmed=0 AND (session_json IS NULL"
+                        + " OR CAST(session_json AS VARCHAR) NOT LIKE '%\"mode\":\"single\"%')))" : "")
                 + " ORDER BY pclass ASC, pscore DESC, id ASC LIMIT " + Math.max(1, limit);
         synchronized (lock) {
             if (conn == null) return out;
@@ -454,6 +471,70 @@ public final class Ledger {
         return out;
     }
 
+    List<Item> connectionSessions(String destId) {
+        return query("SELECT * FROM sync_item WHERE dest_id=? AND session_json IS NOT NULL",
+                Integer.MAX_VALUE, destId);
+    }
+
+    /** Move the queue in place so its row ids, local pins and generation ordering survive. */
+    boolean replaceConnection(String oldId, String newId, String oldPrefix, String newPrefix,
+                              java.util.function.BooleanSupplier saveConfig) throws Exception {
+        synchronized (lock) {
+            if (conn == null) throw new IllegalStateException("save_failed");
+            conn.setAutoCommit(false);
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "DELETE FROM sync_item WHERE dest_id=? AND state IN ('DONE','PRUNED')")) {
+                    ps.setString(1, oldId);
+                    ps.executeUpdate();
+                }
+                try (PreparedStatement select = conn.prepareStatement(
+                        "SELECT id, remote_path FROM sync_item WHERE dest_id=?");
+                     PreparedStatement update = conn.prepareStatement(
+                        "UPDATE sync_item SET dest_id=?, remote_path=?,"
+                                + " state=CASE WHEN state IN ('ACTIVE','PENDING') THEN 'PENDING' ELSE state END,"
+                                + " session_json=NULL, bytes_confirmed=0, crypt_json=NULL, remote_ref=NULL,"
+                                + " md5=NULL, sha256=NULL, attempts=0, total_attempts=0, attempt_class=NULL,"
+                                + " next_attempt_at=0 WHERE id=?")) {
+                    select.setString(1, oldId);
+                    try (ResultSet rows = select.executeQuery()) {
+                        while (rows.next()) {
+                            update.setString(1, newId);
+                            update.setString(2, connectionPath(rows.getString(2), oldPrefix, newPrefix));
+                            update.setLong(3, rows.getLong(1));
+                            update.executeUpdate();
+                        }
+                    }
+                }
+                for (String table : new String[]{"remote_folder", "dest_state"}) {
+                    try (PreparedStatement ps = conn.prepareStatement("DELETE FROM " + table + " WHERE dest_id=?")) {
+                        ps.setString(1, oldId);
+                        ps.executeUpdate();
+                    }
+                }
+                if (!saveConfig.getAsBoolean()) {
+                    conn.rollback();
+                    return false;
+                }
+                conn.commit();
+                return true;
+            } catch (Exception e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(true);
+            }
+        }
+    }
+
+    static String connectionPath(String path, String oldPrefix, String newPrefix) {
+        if (path == null) return null;
+        String before = oldPrefix.replaceAll("^/+|/+$", "");
+        String after = newPrefix.replaceAll("^/+|/+$", "");
+        if (!before.isEmpty() && path.startsWith(before + "/")) path = path.substring(before.length() + 1);
+        return after.isEmpty() ? path : after + "/" + path;
+    }
+
     /** Drops rows of a removed destination (never touches remote data). */
     public int forgetDestination(String destId) {
         exec("DELETE FROM remote_folder WHERE dest_id=?", destId);
@@ -484,6 +565,20 @@ public final class Ledger {
                 + " session_json=NULL, crypt_json=NULL WHERE dest_id=? AND state='" + PENDING + "' AND manual=FALSE"
                 + (routedLanes.isEmpty() ? "" : " AND lane NOT IN (" + in + ")");
         return exec(sql, args);
+    }
+
+    private static final String PENDING_SENTRY_THUMBNAILS = "dest_id=? AND state='" + PENDING + "'"
+            + " AND kind='EVENT_SIDECAR' AND LOWER(logical_key) LIKE '%.jpg'";
+
+    List<Item> sentryThumbnailSessions(String destId) {
+        return query("SELECT * FROM sync_item WHERE " + PENDING_SENTRY_THUMBNAILS
+                + " AND session_json IS NOT NULL", 500, destId);
+    }
+
+    int skipSentryThumbnails(String destId) {
+        return exec("UPDATE sync_item SET state='" + SKIPPED + "', error_class='" + SKIP_UNROUTED + "',"
+                + " session_json=NULL, crypt_json=NULL, bytes_confirmed=0 WHERE " + PENDING_SENTRY_THUMBNAILS,
+                destId);
     }
 
     /** Queued media (any lane: manual and locked clips can ride another lane's route). */

@@ -20,33 +20,51 @@ function badge(file) {
     };
 }
 
-function setup() {
+function setup({ enabled = true, destinations = [{}], uploadResults = [] } = {}) {
     let nextTimer = 0;
     const timers = new Map();
     const requests = [];
-    const env = { badges: [] };
+    const env = { badges: [], uploads: [], toasts: [], button: { style: {}, disabled: true } };
     const listeners = {};
     const document = {
         hidden: false,
+        getElementById: id => id === 'selectSafeKeepBtn' ? env.button : null,
         querySelectorAll: () => env.badges,
         addEventListener: (name, fn) => { listeners[name] = fn; }
     };
-    const window = {};
+    const BYD = {
+        core: { toast: (msg, type) => env.toasts.push([msg, type]) },
+        i18n: { t: (key, vars) => key === 'safekeep.queue_confirm' ? String(vars.n) : key },
+        utils: { confirmDialog: async options => { env.confirmation = options; return env.confirm !== false; } }
+    };
+    const window = { BYD };
     const sandbox = {
-        window, document,
+        window, document, BYD,
         setTimeout(fn, ms) { timers.set(++nextTimer, { fn, ms }); return nextTimer; },
         clearTimeout(id) { timers.delete(id); },
         fetch(url, opts) {
             if (url === '/api/safekeep/status') {
                 return Promise.resolve({ ok: true, json: () => Promise.resolve({
-                    enabled: true, destinations: [{}]
+                    enabled, destinations
                 }) });
+            }
+            if (url === '/api/safekeep/upload') {
+                env.uploads.push(JSON.parse(opts.body));
+                const result = uploadResults[env.uploads.length - 1] || { success: true };
+                const status = result.httpStatus || 200;
+                return Promise.resolve({ ok: status === 200, status, json: () => Promise.resolve(result) });
             }
             assert.strictEqual(url, '/api/safekeep/clips');
             return new Promise((resolve, reject) => requests.push({ files: JSON.parse(opts.body).files, resolve, reject }));
         }
     };
     vm.runInNewContext(source, sandbox, { filename: 'safekeep-badges.js' });
+    env.events = () => {
+        vm.runInNewContext(fs.readFileSync(path.resolve(__dirname,
+            '../../main/assets/web/shared/events.js'), 'utf8'), sandbox, { filename: 'events.js' });
+        return window.BYD.events;
+    };
+    env.queueFiles = files => window.SafeKeepBadges.queueFiles(files);
     env.setFiles = (...files) => { env.badges = files.map(badge); };
     env.runTimer = async ms => {
         const entry = Array.from(timers.entries()).find(([, t]) => t.ms === ms);
@@ -197,7 +215,62 @@ async function run() {
     });
     assert.strictEqual(e.badges[0].title, 'Upload failed: the file kept changing on the storage');
     assert.strictEqual(e.badges[1].title, 'Upload failed.');
-    console.log('SafeKeep badge request order and polling: 14 scenarios passed');
+    // The selection includes off-page records and paired windshield videos, once each.
+    e = setup({ uploadResults: [{ success: true }, { success: false, message: 'Missing' }] });
+    e.setFiles('a.mp4');
+    await e.refresh();
+    await e.respond(0, { 'a.mp4': { state: 'none' } });
+    assert.strictEqual(e.button.style.display, '');
+    const events = e.events();
+    events.selectMode = true;
+    events.updateSelectUI();
+    assert.strictEqual(e.button.disabled, true);
+    events.selectedFiles.add('a');
+    events.selectedFiles.add('b');
+    events.findRecording = key => key === 'a' ? { filename: 'a.mp4', partners: [{ filename: 'front.mp4' }] } : null;
+    events._selRows.set('b', { filename: 'b.mp4', partners: [{ filename: 'front.mp4' }] });
+    events.updateSelectUI();
+    assert.strictEqual(e.button.disabled, false);
+    e.confirm = false;
+    await events.batchSafeKeep();
+    assert.strictEqual(e.uploads.length, 0);
+    e.confirm = true;
+    const queued = events.batchSafeKeep();
+    assert.strictEqual(e.button.disabled, true);
+    await events.batchSafeKeep(); // Re-entry while confirming or uploading is ignored.
+    await queued;
+    assert.strictEqual(e.confirmation.body, '3');
+    assert.deepStrictEqual(e.uploads, ['a.mp4', 'front.mp4', 'b.mp4'].map(file => ({ file, mobileOk: false })));
+    assert.deepStrictEqual(e.toasts, [['Upload requested for 2 videos; 1 failed', 'warning']]);
+    assert.strictEqual(e.button.disabled, false);
+    assert.strictEqual(events.selectedFiles.size, 2);
+    await e.runTimer(800);
+    assert.strictEqual(e.requests.length, 2);
+
+    e = setup();
+    await e.refresh();
+    await e.queueFiles(['a.mp4']);
+    assert.deepStrictEqual(e.toasts, [['Upload requested: 1', 'success']]);
+
+    e = setup({ destinations: [] });
+    await e.refresh();
+    assert.strictEqual(e.button.style.display, 'none');
+    await e.queueFiles(['a.mp4']);
+    assert.strictEqual(e.uploads.length, 0);
+
+    e = setup({ enabled: false });
+    await e.refresh();
+    assert.strictEqual(e.button.style.display, 'none');
+    await e.queueFiles(['a.mp4']);
+    assert.strictEqual(e.uploads.length, 0);
+
+    e = setup({ uploadResults: [{ success: false, httpStatus: 409, message: 'Disabled' }] });
+    await e.refresh();
+    await e.queueFiles(['a.mp4', 'b.mp4']);
+    assert.strictEqual(e.uploads.length, 1);
+    assert.strictEqual(e.button.style.display, 'none');
+    assert.deepStrictEqual(e.toasts, [['Disabled', 'error']]);
+    console.log('SafeKeep badge request order, polling and manual selection passed');
 }
 
 run().catch(err => { console.error(err); process.exitCode = 1; });

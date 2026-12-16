@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_channel_roadsense_overlay">Superposición de RoadSense</string>
+    <string name="notif_roadsense_overlay_text">Superposición de peligros activa</string>
+    <string name="notif_channel_roadsense_imu">IMU de RoadSense</string>
+    <string name="notif_roadsense_imu_text">Detección de camino activa</string>
+    <string name="notif_channel_onscreen_messages">Mensajes en pantalla</string>
+    <string name="notif_onscreen_message_title">Mensaje en pantalla</string>
+    <string name="notif_channel_parked_impact">Vigilancia de impactos estacionado</string>
+    <string name="notif_parked_impact_title">Sentry</string>
+    <string name="notif_parked_impact_text">Vigilando impactos mientras está estacionado</string>
+    <string name="notif_channel_proximity_collector">Bloqueo por proximidad</string>
+    <string name="notif_proximity_collector_title">Proximidad</string>
+    <string name="notif_proximity_collector_text">Vigilando tu teléfono mientras está estacionado</string>
+    <string name="notif_network_hotspot">Red y hotspot</string>
+    <string name="notif_channel_media_playback">Reproducción multimedia</string>
+    <string name="notif_roadsense_chime_title">Advertencia de RoadSense</string>
+    <string name="notif_roadsense_chime_text">Reproduciendo un aviso sonoro de seguridad</string>
+    <string name="notif_channel_location">Servicio de ubicación</string>
+    <string name="notif_channel_location_desc">Rastreo GPS para vigilancia</string>
+    <string name="notif_location_title">Ubicación activa</string>
+    <string name="notif_location_text">Rastreo GPS en ejecución</string>
+    <string name="notif_vehicle_control">Control del vehículo</string>
+    <string name="notif_media_title">Reproduciendo audio</string>
+    <string name="notif_media_text">Automatización de OverDrive</string>
+    <string name="notif_channel_keepalive">Keepalive de daemons</string>
+    <string name="notif_channel_keepalive_desc">Mantiene los daemons en ejecución en segundo plano</string>
+    <string name="notif_channel_summary">Estado de Overdrive</string>
+    <string name="notif_channel_summary_desc">Fila de estado combinada de los servicios en segundo plano de Overdrive</string>
+    <string name="notif_channel_remote_voice">Voz remota</string>
+    <string name="notif_channel_status_overlay">Superposición de estado</string>
+    <string name="notif_channel_status_overlay_desc">Superposición de estado de grabación y viaje</string>
+</resources>

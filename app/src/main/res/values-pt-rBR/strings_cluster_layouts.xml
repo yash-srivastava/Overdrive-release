@@ -51,4 +51,20 @@
     <string name="cluster_layouts_choose_app">Escolha um aplicativo</string>
     <string name="cluster_layouts_app_label">Aplicativo</string>
     <string name="cluster_layouts_dpi_help">160 DPI por padrão. Valores maiores deixam os controles do aplicativo maiores.</string>
+    <string name="cluster_layouts_reason_stopped">Interrompido</string>
+    <string name="cluster_layouts_reason_preparing">Preparando o layout</string>
+    <string name="cluster_layouts_reason_invalid_preset">Este layout é inválido</string>
+    <string name="cluster_layouts_reason_cancelled">A inicialização do layout foi cancelada</string>
+    <string name="cluster_layouts_reason_projection_closed">A projeção no painel de instrumentos foi fechada</string>
+    <string name="cluster_layouts_reason_projection_not_open">Não foi possível abrir a projeção no painel de instrumentos</string>
+    <string name="cluster_layouts_reason_display_not_ready">A tela do painel de instrumentos não está pronta</string>
+    <string name="cluster_layouts_reason_previous_pending">A limpeza do layout anterior ainda está em andamento</string>
+    <string name="cluster_layouts_reason_presets_limit">Você pode salvar até 16 layouts. Exclua um para salvar um novo.</string>
+    <string name="cluster_layouts_reason_save_failed">Não foi possível salvar o layout</string>
+    <string name="cluster_layouts_reason_preset_not_found">Este layout não existe mais</string>
+    <string name="cluster_layouts_reason_app_not_started">Não foi possível iniciar um aplicativo em seu painel</string>
+    <string name="cluster_layouts_reason_app_not_shown">Um aplicativo não permaneceu visível em seu painel</string>
+    <string name="cluster_layouts_reason_target_changed">A tela do painel de instrumentos mudou ou não foi possível verificá-la</string>
+    <string name="cluster_layouts_reason_car_off">O carro foi desligado</string>
+    <string name="cluster_layouts_reason_unexpected">Erro inesperado (%1$s)</string>
 </resources>

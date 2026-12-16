@@ -59,6 +59,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private static final long THERMAL_MS = 5_000L;
     private static final long ENERGY_SLOW_MS = 10_000L;
     private static final long CHARGE_CAP_MS = 30_000L;
+    /** RailsHost.dark (ACC off, panel dark): the parked SDK reads (turn lamps, doors and locks) this often. */
+    private static final long DARK_READ_MS = 5_000L;
     /**
      * The vehicle settings (model, paint, interior colour, drive side) and tyre limits, read again this often: the
      * fallback for a write in another process. A write in the daemon (the vehicle page's POST /api/models/selected)
@@ -66,6 +68,21 @@ final class DaemonVehicleSource implements RailsHost.Source {
      */
     static final long CONFIG_MS = 5_000L;
     private static final long ENV_MS = 60_000L;
+    /**
+     * lv2-ambientaccent: the car's ambient palette is a fact of its trim. A DiLink 3/4 car's is one SDK getter: read again
+     * this often once known, and every minute until then. A DiLink 5 car's comes over the app bridge, read in the
+     * background by the vehicle page's handler, which keeps it: looked at every couple of seconds (a memory read) until
+     * that read lands, and never read again once it has.
+     */
+    static final long AMBIENT_PALETTE_MS = 10 * 60_000L;
+    static final long AMBIENT_PALETTE_RETRY_MS = 60_000L;
+    static final long AMBIENT_PALETTE_DI5_WAIT_MS = 2_000L;
+
+    /** lv2-ambientaccent: how often the reader looks at the ambient palette (Long.MAX_VALUE: not again). */
+    static long ambientPalettePeriod(boolean known, boolean di5) {
+        if (known) return di5 ? Long.MAX_VALUE : AMBIENT_PALETTE_MS;
+        return di5 ? AMBIENT_PALETTE_DI5_WAIT_MS : AMBIENT_PALETTE_RETRY_MS;
+    }
     /**
      * The car's light sensor, for the launcher's Auto day/night: a new reading must hold 20 s there before it counts,
      * so this is fresh enough and cheap (one SDK getter).
@@ -87,6 +104,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
     static final long POWER_LIVE_MS = 500L;
     /** A live power reading older than this gives way to the poll's. */
     static final long POWER_LIVE_MAX_AGE_MS = 1_500L;
+    /**
+     * seatcaps: while the car is on, the seats' heating and ventilation getters this often, for the seats not decided
+     * yet ([SeatFitment]); once each has answered, none is read again.
+     */
+    static final long SEAT_FIT_MS = 15_000L;
 
     private final DaemonLogger log;
     private final RailsTrafficSource traffic = new RailsTrafficSource();
@@ -102,6 +124,13 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private long energyModeAt; // lv2-drive2
     private long powerAt; // lv2-power
     private long lightAt, displayDayNightAt;
+    private long ambientAt; // lv2-ambientaccent
+    // seatcaps: what the car says its front seats have, and the drive (ACC on) it is reading for
+    private long seatFitAt;
+    private long seatFitDrive = -1L;
+    private final SeatFitment seatFit = new SeatFitment();
+    private final int[] seatFitLogged = {UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN};
+    private final boolean[] seatFitRawLogged = new boolean[4];
     /** What the last "car day/night" line said: the light level's band, BYD's display day/night, the GPS sunset. */
     private int loggedLightBand = Integer.MAX_VALUE, loggedDisplayDayNight = Integer.MAX_VALUE,
             loggedSun = Integer.MAX_VALUE;
@@ -187,6 +216,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         String modelName;
         int paintArgb;
         int interiorArgb;
+        int[] ambientPalette; // lv2-ambientaccent: ARGB, shared, never changed; null unknown
         int phev = UNKNOWN;
         int rightHandDrive = UNKNOWN;
         int thermalLevel = UNKNOWN;
@@ -199,6 +229,9 @@ final class DaemonVehicleSource implements RailsHost.Source {
         // lv2-power: the drive power read live while a launcher shows it (uptime; 0 while not read)
         float livePowerKw = Float.NaN;
         long livePowerAtMs;
+        // seatcaps: YES, NO or UNKNOWN per front seat (SeatFitment)
+        final int[] seatHeatFitted = {UNKNOWN, UNKNOWN};
+        final int[] seatVentFitted = {UNKNOWN, UNKNOWN};
 
         void copyFrom(Slow o) {
             speedKmh = o.speedKmh; speedAtMs = o.speedAtMs; turnMask = o.turnMask; turnKnown = o.turnKnown;
@@ -214,10 +247,13 @@ final class DaemonVehicleSource implements RailsHost.Source {
             sentryLastEventId = o.sentryLastEventId; sentryLastEventStill = o.sentryLastEventStill; // lv2-sentry
             modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev; rightHandDrive = o.rightHandDrive;
             interiorArgb = o.interiorArgb;
+            ambientPalette = o.ambientPalette; // lv2-ambientaccent
             thermalLevel = o.thermalLevel; socTempC = o.socTempC; frontLow = o.frontLow; frontHigh = o.frontHigh;
             rearLow = o.rearLow; rearHigh = o.rearHigh; critical = o.critical;
             brake = o.brake; brakeAtMs = o.brakeAtMs; energyMode = o.energyMode; // lv2-drive2
             livePowerKw = o.livePowerKw; livePowerAtMs = o.livePowerAtMs; // lv2-power
+            System.arraycopy(o.seatHeatFitted, 0, seatHeatFitted, 0, 2); // seatcaps
+            System.arraycopy(o.seatVentFitted, 0, seatVentFitted, 0, 2);
         }
     }
 
@@ -235,12 +271,13 @@ final class DaemonVehicleSource implements RailsHost.Source {
         synchronized (shared) {
             applySlow(out, shared, now);
         }
-        sampleDrive(out, collector, vd);
+        sampleDrive(out, collector, vd, di5);
         sampleEnergy(out, vd);
         sampleBody(out, vd);
         sampleTyres(out, vd);
         sampleClimate(out, vd, di5);
         sampleLamps(out, vd, di5);
+        sampleAmbient(out, vd);
         sampleAdas(out, collector, now);
         if (scripted) debug.sample(out, now);
     }
@@ -279,6 +316,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.modelName = s.modelName;
         out.paintArgb = s.paintArgb;
         out.interiorArgb = s.interiorArgb;
+        out.ambientPalette = s.ambientPalette; // lv2-ambientaccent
         out.phev = s.phev;
         out.rightHandDrive = s.rightHandDrive;
         out.recording = s.recording;
@@ -288,6 +326,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.brake = s.brakeAtMs > 0 && now - s.brakeAtMs <= SPEED_MAX_AGE_MS ? s.brake : UNKNOWN;
         out.energyMode = s.energyMode;
         livePowerKw = liveOrNaN(s.livePowerKw, s.livePowerAtMs, now); // lv2-power
+        System.arraycopy(s.seatHeatFitted, 0, out.seatHeatFitted, 0, 2); // seatcaps
+        System.arraycopy(s.seatVentFitted, 0, out.seatVentFitted, 0, 2);
         int lamps = out.lamps & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         int known = out.lampsKnown & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         if (s.turnKnown) {
@@ -312,7 +352,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
     // Feed-thread copy of the live power reading while it is fresh, else NaN (lv2-power).
     private float livePowerKw = Float.NaN;
 
-    private void sampleDrive(VehicleSnapshot out, BydDataCollector collector, BydVehicleData vd) {
+    private void sampleDrive(VehicleSnapshot out, BydDataCollector collector, BydVehicleData vd, boolean di5) {
         out.gear = gear(vd);
         int power = vd != null && vd.powerLevel >= 0 && vd.powerLevel <= 3 ? vd.powerLevel : UNKNOWN;
         out.powerLevel = power;
@@ -329,7 +369,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         if (!live && vd != null && collector != null) {
             try {
                 double kw = packOrBusKw(vd.hvBatteryPowerKw, vd.enginePowerKw, vd.enginePowerAtMs,
-                        System.currentTimeMillis(), out.phev);
+                        System.currentTimeMillis(), out.phev, di5);
                 kw = collector.displayPackPowerKw(kw);
                 pack = finite(kw) && Math.abs(kw) < 1_000 ? round(kw, 10f) : Float.NaN;
             } catch (Throwable unavailable) {
@@ -337,7 +377,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             }
         }
         out.packPowerKw = pack;
-        notePower(pack, live, vd, out.phev);
+        notePower(pack, live, vd, out.phev, di5);
     }
 
     /** lv2-power: the live power reading while it is under {@link #POWER_LIVE_MAX_AGE_MS} old (uptime), else NaN. */
@@ -347,25 +387,27 @@ final class DaemonVehicleSource implements RailsHost.Source {
 
     /**
      * lv2-power: whether the reader reads the drive power live: a launcher shows it and the car is on. Not on DiLink 5,
-     * whose pack reading the feed already takes from memory, nor on a plug-in hybrid (no pack power to read).
+     * whose pack reading the feed already takes from memory. A DiLink 3/4 plug-in hybrid's is read as its cluster reads
+     * it ({@link #drivePowerNowKw}).
      */
-    static boolean livePowerWanted(boolean shown, boolean acc, boolean di5, int phev) {
-        return shown && acc && !di5 && phev != YES;
+    static boolean livePowerWanted(boolean shown, boolean acc, boolean di5) {
+        return shown && acc && !di5;
     }
 
     /** The engine device's bus power counts as power now this long after its read, as in the HTTP summary. */
     private static final long ENGINE_FRESH_MS = 15_000L;
 
     /**
-     * The pack power before the display fallbacks, kW, or NaN: the pack reading (DiLink 5's voltage × current), else,
-     * on a car not known to be a plug-in hybrid, the engine device's net bus power while its read is under 15 s old, as
-     * the HTTP summary takes it. DiLink 3/4 have no pack reading, and the collector's poll reads the engine device every
-     * 5 s with the car on. A plug-in hybrid's ENGINE_POWER is its drive power, which the engine flow shows instead.
+     * The pack power before the display fallbacks, kW, or NaN: the pack reading (DiLink 5's voltage × current), else the
+     * engine device's reading while it is under 15 s old: a battery-electric car's net bus power, as the HTTP summary
+     * takes it, or a DiLink 3/4 plug-in hybrid's signed drive power, the figure its cluster shows. DiLink 3/4 have no
+     * pack reading, and the collector's poll reads the engine device every 5 s with the car on. A DiLink 5 plug-in hybrid
+     * keeps to its pack reading and the display fallback.
      */
-    static double packOrBusKw(double packKw, double engineKw, long engineAtMs, long nowMs, int phev) {
+    static double packOrBusKw(double packKw, double engineKw, long engineAtMs, long nowMs, int phev, boolean di5) {
         if (!Double.isNaN(packKw)) return packKw;
         boolean fresh = engineAtMs > 0 && nowMs - engineAtMs < ENGINE_FRESH_MS;
-        return fresh && phev != YES ? engineKw : Double.NaN;
+        return fresh && (phev != YES || !di5) ? engineKw : Double.NaN;
     }
 
     // Feed thread: whether the last snapshot had a power reading (YES/NO), for the line that says when that changes.
@@ -375,21 +417,23 @@ final class DaemonVehicleSource implements RailsHost.Source {
      * One line when the snapshot's power comes or goes, which is when the launcher's Power and Drive cards turn from
      * "–" to a figure or back: at ACC on and off, or when the engine device stops answering.
      */
-    private void notePower(float pack, boolean live, BydVehicleData vd, int phev) {
+    private void notePower(float pack, boolean live, BydVehicleData vd, int phev, boolean di5) {
         int known = Float.isNaN(pack) ? NO : YES;
         if (known == powerKnown) return;
         powerKnown = known;
         boolean packRead = vd != null && !Double.isNaN(vd.hvBatteryPowerKw);
         long age = vd != null && vd.enginePowerAtMs > 0 ? System.currentTimeMillis() - vd.enginePowerAtMs : -1L;
+        boolean di5Hybrid = phev == YES && di5;
         if (known == YES) {
             log.info("Launcher power: " + pack + " kW, from " + (live ? "the live read (a power card is in sight)"
                     : packRead ? "the pack reading"
-                    : age >= 0 && age < ENGINE_FRESH_MS && phev != YES ? "the engine device's bus power (5 s poll)"
+                    : age >= 0 && age < ENGINE_FRESH_MS && !di5Hybrid
+                    ? "the engine device's " + (phev == YES ? "drive" : "bus") + " power (5 s poll)"
                     : "the DiLink 5 power fallback"));
             return;
         }
         log.info("Launcher power: none (" + (vd == null ? "no vehicle data" : packRead ? "pack reading out of range"
-                : phev == YES ? "a plug-in hybrid without a pack reading"
+                : di5Hybrid ? "a DiLink 5 plug-in hybrid without a pack reading"
                 : age < 0 ? "no engine power reading" : "engine power read " + (age / 1000) + " s ago") + ")");
     }
 
@@ -577,6 +621,16 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.lampsKnown = known;
     }
 
+    /**
+     * lv2-ambientaccent: the colour the ambient light shows, for the launcher's accent: the colour index the collector
+     * holds (its poll and the car's colour events) in the palette the reader found; 0 while either is unknown or the
+     * light is switched off.
+     */
+    private static void sampleAmbient(VehicleSnapshot out, BydVehicleData vd) {
+        out.ambientArgb = vd == null ? 0 : com.overdrive.app.byd.light.AmbientPalette.shownArgb(
+                vd.ambientColourKnown, vd.ambientColour, vd.ambientEnabled, out.ambientPalette);
+    }
+
     private void sampleAdas(VehicleSnapshot out, BydDataCollector collector, long now) {
         AdasCanSnapshot s = adasSnapshot(collector, now);
         Fresh<AccState> acc = s.getAcc();
@@ -689,6 +743,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         BydDataCollector collector = collector();
         BydVehicleData vd = data(collector);
         boolean acc = com.overdrive.app.monitor.AccMonitor.isAccOn();
+        boolean dark = !acc && RailsHost.dark(); // the rails back off; speed keeps its 1 s
         boolean di5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
         boolean refresh = refreshSoon;
         refreshSoon = false;
@@ -714,7 +769,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readEnergyMode(collector, acc);
             changed = true;
         }
-        if (livePowerWanted(RailsHost.powerShown(), acc, di5, next.phev)) { // lv2-power
+        if (livePowerWanted(RailsHost.powerShown(), acc, di5)) { // lv2-power
             if (due(now, powerAt, POWER_LIVE_MS)) {
                 powerAt = now;
                 readPowerLive(collector);
@@ -727,7 +782,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             powerAt = 0L;
             changed = true;
         }
-        if (due(now, turnAt, acc ? TURN_MS : SPEED_PARKED_MS)) {
+        if (due(now, turnAt, acc ? TURN_MS : dark ? DARK_READ_MS : SPEED_PARKED_MS)) {
             turnAt = now;
             readTurn(collector, now);
             changed = true;
@@ -737,7 +792,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readCharging(vd);
             changed = true;
         }
-        if (refresh || due(now, bodyAt, boosted ? BODY_BOOST_MS : BODY_MS)) {
+        if (refresh || due(now, bodyAt, boosted ? BODY_BOOST_MS : dark ? DARK_READ_MS : BODY_MS)) {
             bodyAt = now;
             readBody(collector, vd, di5);
             changed = true;
@@ -745,6 +800,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
         if (refresh || due(now, climateAt, CLIMATE_LIVE_MS)) {
             climateAt = now;
             readClimateLive(collector, vd, di5);
+            changed = true;
+        }
+        if (due(now, seatFitAt, SEAT_FIT_MS)) { // seatcaps
+            seatFitAt = now;
+            readSeatFit(collector, vd, di5, now);
             changed = true;
         }
         if (due(now, sentryAt, SENTRY_MS)) {
@@ -793,6 +853,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readLight(collector);
             changed = true;
         }
+        if (due(now, ambientAt, ambientPalettePeriod(next.ambientPalette != null, di5))) {
+            ambientAt = now;
+            readAmbientPalette(collector, di5);
+            changed = true;
+        }
         if (changed) {
             synchronized (shared) {
                 shared.copyFrom(next);
@@ -812,13 +877,34 @@ final class DaemonVehicleSource implements RailsHost.Source {
                 configAt = envAt = 0L;
         energyModeAt = 0L; // lv2-drive2
         powerAt = 0L; // lv2-power
+        seatFitAt = 0L; // seatcaps
         lightAt = displayDayNightAt = 0L;
+        if (next.ambientPalette == null) ambientAt = 0L; // lv2-ambientaccent: a known palette is the trim's, kept
         eventsTotal = -1L;
         latestEvent = null; // lv2-sentry
     }
 
     private static boolean due(long now, long at, long period) {
         return at == 0L || now - at >= period || now < at;
+    }
+
+    /**
+     * lv2-ambientaccent: the palette the car's ambient colour index means (AmbientPalette.carPalette), kept when it is
+     * the same, so the feed's snapshots share one array; logged when it changes.
+     */
+    private void readAmbientPalette(BydDataCollector collector, boolean di5) {
+        int[] palette;
+        try {
+            palette = di5 ? com.overdrive.app.server.VehicleControlApiHandler.diLink5AmbientArgb()
+                    : collector == null ? null
+                    : com.overdrive.app.byd.light.AmbientPalette.carPalette(collector.ambientColourCount(), false, null);
+        } catch (Throwable unavailable) {
+            palette = null;
+        }
+        if (java.util.Arrays.equals(palette, next.ambientPalette)) return;
+        next.ambientPalette = palette;
+        LauncherAccent.carPalette(palette);
+        log.info("Launcher ambient palette: " + (palette == null ? "unknown" : palette.length + " colours"));
     }
 
     // ── lv2-drive2: the brakes and the EV/HEV choice ───────────────────────────────────────────────────────────────
@@ -854,19 +940,29 @@ final class DaemonVehicleSource implements RailsHost.Source {
     }
 
     /**
-     * lv2-power: the drive power now, kW (+ drawing, − regen): on DiLink 3/4 the engine device's bus power, a reading
-     * the cluster feed or core's live widgets made at most {@link #POWER_LIVE_MS} ago reused. NaN without an answer, and
+     * lv2-power: the drive power now, kW (+ drawing, − regen), as {@link #drivePowerNowKw} reads it, a reading the
+     * cluster feed or core's live widgets made at most {@link #POWER_LIVE_MS} ago reused. NaN without an answer, and
      * then the feed takes the poll's.
      */
     private void readPowerLive(BydDataCollector collector) {
         double kw;
         try {
-            kw = collector != null ? collector.readDrivePowerNowKw(POWER_LIVE_MS) : Double.NaN;
+            kw = collector != null ? drivePowerNowKw(collector, POWER_LIVE_MS) : Double.NaN;
         } catch (Throwable unavailable) {
             kw = Double.NaN;
         }
         next.livePowerKw = finite(kw) && Math.abs(kw) < 1_000 ? round(kw, 10f) : Float.NaN;
         next.livePowerAtMs = SystemClock.uptimeMillis();
+    }
+
+    /**
+     * lv2-power: the DiLink 3/4 drive power now, kW (+ drawing, − regen), as the cluster's fast sampler reads it: a
+     * battery-electric car's bus power, else a plug-in hybrid's ENGINE_POWER (its drive power); the collector's own
+     * drivetrain verdict decides which answers. Either reuses another reader's reading at most maxAgeMs old.
+     */
+    static double drivePowerNowKw(BydDataCollector c, long maxAgeMs) {
+        double kw = c.readDrivePowerNowKw(maxAgeMs);
+        return finite(kw) ? kw : c.readHybridDrivePowerNowKw(maxAgeMs);
     }
 
     /** A plug-in hybrid's EV/HEV choice as its cluster shows it; never on a car without an engine. */
@@ -1110,6 +1206,59 @@ final class DaemonVehicleSource implements RailsHost.Source {
         next.sync = yesNo(() -> collector.readAcTemperatureSyncNow());
         next.defrostFront = yesNo(() -> collector.readAcDefrostNow(1));
         next.defrostRear = yesNo(() -> collector.readAcDefrostNow(2));
+    }
+
+    /**
+     * seatcaps: what the car says each front seat has ([SeatFitment]): its reported levels, DiLink 5's seat
+     * configuration, and while the car is on DiLink 3/4's getters for the seats not decided yet. Logged as it changes.
+     */
+    private void readSeatFit(BydDataCollector collector, BydVehicleData vd, boolean di5, long now) {
+        boolean powered = vd != null && vd.powerLevel != BydVehicleData.UNAVAILABLE && vd.powerLevel >= 2;
+        long drive = com.overdrive.app.monitor.AccMonitor.lastAccOnElapsedMs();
+        if (!powered || drive != seatFitDrive) {
+            seatFit.carOff();
+            seatFitDrive = drive;
+            java.util.Arrays.fill(seatFitRawLogged, false);
+        }
+        if (vd != null) {
+            for (int i = 0; i < 2; i++) {
+                seatFit.level(i, true, at(vd.seatHeat, i));
+                seatFit.level(i, false, at(vd.seatCool, i));
+                if (di5) seatFit.config(i, false, at(vd.seatVentilationSupport, i));
+            }
+        }
+        if (powered && !di5 && collector != null) {
+            for (int c = 0; c < 4; c++) {
+                final int seat = c / 2;
+                final boolean heat = c % 2 == 0;
+                if (!seatFit.wantsRead(seat, heat)) continue;
+                int raw = readInt(() -> collector.readSeatClimateRaw(heat, seat + 1));
+                seatFit.read(seat, heat, raw, now);
+                // the car's first answer each drive, for the log (65535: BYD's "not available")
+                if (!seatFitRawLogged[c] && raw != BydVehicleData.UNAVAILABLE) {
+                    seatFitRawLogged[c] = true;
+                    log.info("Seat fitment read: " + (seat == 0 ? "driver" : "passenger") + (heat ? " heating " : " ventilation ")
+                            + "answered " + raw);
+                }
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            next.seatHeatFitted[i] = seatFit.fitted(i, true);
+            next.seatVentFitted[i] = seatFit.fitted(i, false);
+        }
+        for (int c = 0; c < 4; c++) {
+            int seat = c / 2;
+            boolean heat = c % 2 == 0;
+            int f = heat ? next.seatHeatFitted[seat] : next.seatVentFitted[seat];
+            if (f == seatFitLogged[c]) continue;
+            seatFitLogged[c] = f;
+            log.info("Seat fitment: " + (seat == 0 ? "driver" : "passenger") + (heat ? " heating " : " ventilation ")
+                    + (f == YES ? "yes" : f == NO ? "no" : "unknown") + (di5 ? " (DiLink 5)" : ""));
+        }
+    }
+
+    private static int at(int[] a, int i) {
+        return a != null && a.length > i ? a[i] : BydVehicleData.UNAVAILABLE;
     }
 
     private interface BoolRead {

@@ -257,7 +257,18 @@ data class CardClimate(
     val sync: Int = NONE,
     /** The car is powered: settings other than switching off need it. */
     val powered: Int = NONE,
-)
+    /**
+     * seatcaps: what the card's seat key works, the driver's seat: [SEAT_KEY_HEAT] (as before), [SEAT_KEY_VENT] (a car
+     * whose seats ventilate but don't heat, or the owner's choice) or [SEAT_KEY_NONE] (no seat key).
+     */
+    val seatKey: Int = SEAT_KEY_HEAT,
+) {
+    companion object {
+        const val SEAT_KEY_NONE = 0
+        const val SEAT_KEY_HEAT = 1
+        const val SEAT_KEY_VENT = 2
+    }
+}
 
 /** What is playing. [positionMs] was the position at uptime [positionAtMs], moving at [speed] while [playing]. */
 data class CardMedia(

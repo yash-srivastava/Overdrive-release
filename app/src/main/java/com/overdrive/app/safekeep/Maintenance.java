@@ -181,6 +181,8 @@ final class Maintenance {
         String stem = Naming.stem(anchor.getName());
         for (String ext : SIDECARS) {
             File sc = new File(dir, stem + ext);
+            if (Naming.isSentryThumbnail(Naming.classify(sc.getName()), sc.getName())
+                    && !e.cfg.includesSentryThumbnails(destId)) continue;
             if (RemovableStorageFs.isFile(sc) && RemovableStorageFs.length(sc) > 0 && !e.ledger.hasRowFor(destId, Naming.fileKey(sc.getName()))) return true;
         }
         return false;

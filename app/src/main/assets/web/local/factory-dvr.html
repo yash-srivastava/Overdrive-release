@@ -3,12 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title data-i18n="app.factory_dvr_title">Factory DVR - OverDrive</title>
+    <title data-i18n="app.factory_dvr_title">BYD dashcam - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=31"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
-    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
         .factory-wrap { padding: var(--page-pad-y) var(--page-pad-x) 32px; }
         .factory-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
@@ -31,9 +31,9 @@
     <main class="main-content">
         <div class="mobile-header">
             <button class="menu-toggle" onclick="toggleSidebar()" aria-label="Open menu" data-i18n-attr="aria-label:dashboard.aria_open_menu">&#9776;</button>
-            <span data-i18n="factory_dvr.title">Factory DVR</span>
+            <span data-i18n="factory_dvr.title">BYD dashcam</span>
         </div>
-        <header class="page-header"><h1 class="page-title" data-i18n="factory_dvr.title">Factory DVR</h1></header>
+        <header class="page-header"><h1 class="page-title" data-i18n="factory_dvr.title">BYD dashcam</h1></header>
         <section class="factory-wrap">
             <div class="factory-actions">
                 <a class="btn btn-secondary" href="/events.html" data-i18n="factory_dvr.back">Back to Recordings</a>
@@ -50,10 +50,10 @@
     </main>
 </div>
 <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
-<script src="../shared/auth.js?v=18"></script>
+<script src="../shared/auth.js?v=19"></script>
 <script src="../shared/core.js?v=33"></script>
 <script src="../shared/update-flow.js?v=8"></script>
-<script src="../shared/factory-dvr.js?v=3"></script>
+<script src="../shared/factory-dvr.js?v=4"></script>
 <script>
     function toggleSidebar() {
         document.getElementById('sidebar').classList.toggle('open');

@@ -161,6 +161,13 @@ public final class ClusterAdasLifecycle {
         }
     }
 
+    /** Nothing in flight: not owned, no hide or restore phase, last session seen off; worker thread only. */
+    public boolean idle() {
+        Snapshot last = expected;
+        return (phase == Phase.IDLE || phase == Phase.QUIET) && !owned
+                && last != null && !last.active() && !last.busy();
+    }
+
     /** Advances at most one bounded command batch, on the feature's worker only. */
     public void tick(long nowMs) {
         try {

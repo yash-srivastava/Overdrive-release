@@ -337,7 +337,7 @@ var NOTIFLOG = {
     _catOptions: function () {
         return [
             { value: '',                 key: 'notiflog.cat_all',          fallback: 'All' },
-            { value: 'surveillance',     key: 'notiflog.cat_surveillance', fallback: 'Surveillance' },
+            { value: 'surveillance',     key: 'notiflog.cat_surveillance', fallback: 'Sentry' },
             { value: 'vehicle.charging', key: 'notiflog.cat_charging',     fallback: 'Charging' },
             { value: 'vehicle.security', key: 'notiflog.cat_security',     fallback: 'Security' },
             { value: 'vehicle.health',   key: 'notiflog.cat_vehicle',      fallback: 'Vehicle' }
@@ -828,8 +828,8 @@ var NOTIFLOG = {
     },
 
     _groupLabel: function (group) {
-        // Registry groups are already human ("Surveillance"/"Vehicle"/...).
-        return group || this._t('notiflog.group_other', 'Other');
+        // Registry groups are English ids ("Surveillance"/"Vehicle"/...): show the catalog name, as the category cards do.
+        return group ? this._t('notif.category_groups.' + group.toLowerCase(), group) : this._t('notiflog.group_other', 'Other');
     },
 
     _sevLabel: function (sev) {

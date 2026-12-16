@@ -9,6 +9,7 @@ import com.overdrive.app.storage.StorageManager;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 import com.overdrive.app.surveillance.CameraLoadProbe;
 import com.overdrive.app.surveillance.DashcamViewExporter;
+import com.overdrive.app.surveillance.RangeCopyExporter;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -35,9 +36,13 @@ import java.util.Set;
  * camera load rises above its parked baseline, and stops within one wait slice when a recording,
  * event clip, pre-roll flush, live view or ACC ON starts ({@link CameraLoadProbe}).
  *
+ * The same job also saves the plain grid ("layout":"grid"): the clips are joined without re-encoding
+ * ({@link RangeCopyExporter}), so the range may be longer and several picked clips can be joined.
+ *
  * <pre>
- * GET  /api/recordings/dashcam-view/available?ids=a,b  ids whose clip can be exported
- * POST /api/recordings/dashcam-view/export {"id"} | {"from","to"}  start (202) or refuse (409 + code)
+ * GET  /api/recordings/dashcam-view/available?ids=a,b  ids whose clip can be exported (+ "grid": as grid)
+ * POST /api/recordings/dashcam-view/export {"id"} | {"from","to"} | {"ids":[..]} (grid only),
+ *      optional "layout":"dashcam"|"grid", "audio":true|false  start (202) or refuse (409 + code)
  * GET  /api/recordings/dashcam-view/export             job status and progress
  * POST /api/recordings/dashcam-view/cancel             cancel the running job
  * </pre>
@@ -47,6 +52,10 @@ public final class DashcamViewExportApi {
 
     static final String PREFIX = "/api/recordings/dashcam-view/";
     public static final long MAX_RANGE_MS = 5L * 60_000L;
+    // Grid copies only read and write files, so they may cover much more.
+    public static final long MAX_COPY_RANGE_MS = 60L * 60_000L;
+    // One MP4 file: FAT32 and the muxer's 32-bit offsets both stop at 4 GiB.
+    public static final long MAX_COPY_BYTES = 3_900L * 1024L * 1024L;
     private static final long MIN_RANGE_MS = 1_000L;
     // Room kept free for the recorders after the export (same as an instant replay).
     private static final long RESERVE_BYTES = 200L * 1024L * 1024L;
@@ -140,6 +149,18 @@ public final class DashcamViewExportApi {
         return null;
     }
 
+    /** True while the recorder writes to the card (sentry event, pre-record flush). */
+    private static boolean recorderWriting() {
+        try {
+            com.overdrive.app.surveillance.GpuSurveillancePipeline pano = CameraDaemon.getGpuPipeline();
+            com.overdrive.app.surveillance.GpuMosaicRecorder rec = pano != null ? pano.getRecorder() : null;
+            com.overdrive.app.surveillance.HardwareEventRecorderGpu enc = rec != null ? rec.getEncoder() : null;
+            return enc != null && enc.isWritingToFile();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     private static boolean monitoring() {
         com.overdrive.app.surveillance.GpuSurveillancePipeline pano = CameraDaemon.getGpuPipeline();
         com.overdrive.app.camera.OemDashcamPipeline oem = CameraDaemon.getOemDashcamPipeline();
@@ -161,6 +182,11 @@ public final class DashcamViewExportApi {
         final long to;
         final List<DashcamViewExporter.Item> leaders = new ArrayList<>();
         final List<DashcamViewExporter.Item> followers = new ArrayList<>();
+        /** Grid copy (no re-encode) instead of the Dashcam view render. */
+        boolean copy;
+        boolean audio = true;
+        /** Copy only: source bytes the range covers (the output is about this size). */
+        long bytes;
 
         Plan(long from, long to) {
             this.from = from;
@@ -219,6 +245,68 @@ public final class DashcamViewExportApi {
             throw new Refusal("no_dashcam", "No windshield camera recording covers this range.");
         }
         return plan;
+    }
+
+    /** Grid clips for [from, to), joined as recorded; no sidecar geometry needed. */
+    static Plan planCopy(long from, long to, String prefer) throws Refusal {
+        if (to - from < MIN_RANGE_MS) throw new Refusal("range", "The range is too short.");
+        if (to - from > MAX_COPY_RANGE_MS) throw new Refusal("range_grid", "Export at most 60 minutes at a time.");
+        List<TimelineData.PlanItem> grid;
+        try {
+            grid = TimelineData.playbackPlan(from, to, LEADER_TYPES, prefer);
+        } catch (Throwable t) {
+            throw new Refusal("index", "The recordings index is not ready yet. Try again shortly.");
+        }
+        Plan plan = new Plan(from, to);
+        plan.copy = true;
+        for (TimelineData.PlanItem p : grid) addCopy(plan, p.clip, p.playFromWall, p.playToWall);
+        if (plan.leaders.isEmpty()) throw new Refusal("unavailable", "No recordings cover this range.");
+        capSize(plan);
+        return plan;
+    }
+
+    /** The picked clips, each whole, in time order (a clip overlapping the previous one starts after it). */
+    static Plan planIds(List<TimelineData.ClipRef> clips) throws Refusal {
+        List<TimelineData.ClipRef> sorted = new ArrayList<>(clips);
+        java.util.Collections.sort(sorted, (a, b) -> Long.compare(a.start, b.start));
+        List<long[]> spans = new ArrayList<>();
+        List<TimelineData.ClipRef> kept = new ArrayList<>();
+        long total = 0;
+        long prevTo = Long.MIN_VALUE;
+        for (TimelineData.ClipRef c : sorted) {
+            if (c == null || c.end == null || !LEADER_TYPES.contains(c.type) || isOem(c)) {
+                throw new Refusal("unavailable", "One of the picked recordings can't be joined.");
+            }
+            long from = Math.max(c.start, prevTo);
+            if (c.end - from < MIN_RANGE_MS) continue;
+            spans.add(new long[]{from, c.end});
+            kept.add(c);
+            total += c.end - from;
+            prevTo = c.end;
+        }
+        if (kept.isEmpty()) throw new Refusal("unavailable", "No recordings to join.");
+        if (total > MAX_COPY_RANGE_MS) throw new Refusal("range_grid", "Export at most 60 minutes at a time.");
+        Plan plan = new Plan(spans.get(0)[0], prevTo);
+        plan.copy = true;
+        for (int i = 0; i < kept.size(); i++) addCopy(plan, kept.get(i), spans.get(i)[0], spans.get(i)[1]);
+        if (plan.leaders.isEmpty()) throw new Refusal("unavailable", "No recordings to join.");
+        capSize(plan);
+        return plan;
+    }
+
+    private static void capSize(Plan plan) throws Refusal {
+        if (estimateBytes(plan) > MAX_COPY_BYTES) {
+            throw new Refusal("size_grid", "The video would be over 3.9 GB, more than one file can hold. "
+                    + "Choose a shorter range or fewer recordings.");
+        }
+    }
+
+    private static void addCopy(Plan plan, TimelineData.ClipRef c, long from, long to) {
+        if (c == null || isOem(c) || !c.available || c.absPath == null || to <= from) return;
+        plan.leaders.add(new DashcamViewExporter.Item(new File(c.absPath), c.start, from, to, null));
+        long span = c.end != null ? c.end - c.start : 0L;
+        plan.bytes += span > 0 ? Math.round((double) c.sizeBytes * Math.min(1.0, (to - from) / (double) span))
+                : c.sizeBytes;
     }
 
     private static boolean isOem(TimelineData.ClipRef c) {
@@ -317,6 +405,7 @@ public final class DashcamViewExportApi {
         }
         JSONArray ok = new JSONArray();
         JSONArray capped = new JSONArray();
+        JSONArray grid = new JSONArray();
         if (ids != null) {
             int n = 0;
             for (String id : ids.split(",")) {
@@ -324,6 +413,7 @@ public final class DashcamViewExportApi {
                 int a = availableFor(id);
                 if (a > 0) ok.put(id);
                 if (a > 1) capped.put(id);
+                if (copyable(id)) grid.put(id);
             }
         }
         JSONObject res = new JSONObject();
@@ -332,6 +422,9 @@ public final class DashcamViewExportApi {
         // Clips longer than maxSeconds: only their first maxSeconds are saved.
         res.put("capped", capped);
         res.put("maxSeconds", MAX_RANGE_MS / 1000L);
+        // Clips that can be saved as the recorded grid (alone or joined with other picked clips).
+        res.put("grid", grid);
+        res.put("gridMaxSeconds", MAX_COPY_RANGE_MS / 1000L);
         HttpResponse.sendJson(out, res.toString());
     }
 
@@ -360,6 +453,16 @@ public final class DashcamViewExportApi {
         return ok;
     }
 
+    private static boolean copyable(String id) {
+        try {
+            TimelineData.ClipRef c = TimelineData.clip(id);
+            return c != null && c.end != null && c.available && c.absPath != null
+                    && LEADER_TYPES.contains(c.type) && !isOem(c) && c.end - c.start >= MIN_RANGE_MS;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** The clip's own span, capped to {@link #MAX_RANGE_MS} from its start; null when not exportable. */
     private static long[] rangeFor(TimelineData.ClipRef c) {
         if (c == null || c.end == null || !LEADER_TYPES.contains(c.type) || isOem(c)) return null;
@@ -374,6 +477,7 @@ public final class DashcamViewExportApi {
         final long from;
         final long to;
         final long startedAt = System.currentTimeMillis();
+        String layout = "dashcam";
         volatile String state = "running";
         volatile float progress;
         volatile String code;
@@ -400,6 +504,7 @@ public final class DashcamViewExportApi {
         JSONObject json() throws Exception {
             JSONObject o = new JSONObject();
             o.put("state", state);
+            o.put("layout", layout);
             o.put("progress", Math.round(progress * 1000f) / 1000.0);
             o.put("paused", paused);
             o.put("sourceId", sourceId != null ? sourceId : JSONObject.NULL);
@@ -444,9 +549,31 @@ public final class DashcamViewExportApi {
             long from;
             long to;
             String prefer = null;
+            boolean copy = "grid".equals(req.optString("layout", "dashcam"));
             try {
+                if (!copy && !"dashcam".equals(req.optString("layout", "dashcam"))) {
+                    throw new Refusal("bad_request", "Unknown layout");
+                }
+                JSONArray ids = req.optJSONArray("ids");
                 String id = req.optString("id", "");
-                if (!id.isEmpty()) {
+                Plan picked = null;
+                if (ids != null) {
+                    if (!copy) throw new Refusal("bad_request", "Several recordings can only be joined as the grid");
+                    if (ids.length() == 0 || ids.length() > MAX_IDS) throw new Refusal("bad_request", "Invalid recording ids");
+                    List<TimelineData.ClipRef> clips = new ArrayList<>();
+                    for (int i = 0; i < ids.length(); i++) {
+                        String one = ids.optString(i, "");
+                        if (!one.matches("[a-fA-F0-9]{32}")) throw new Refusal("bad_request", "Invalid recording id");
+                        try {
+                            clips.add(TimelineData.clip(one));
+                        } catch (Throwable t) {
+                            throw new Refusal("index", "The recordings index is not ready yet. Try again shortly.");
+                        }
+                    }
+                    picked = planIds(clips);
+                    from = picked.from;
+                    to = picked.to;
+                } else if (!id.isEmpty()) {
                     if (!id.matches("[a-fA-F0-9]{32}")) throw new Refusal("bad_request", "Invalid recording id");
                     TimelineData.ClipRef c;
                     try {
@@ -454,8 +581,9 @@ public final class DashcamViewExportApi {
                     } catch (Throwable t) {
                         throw new Refusal("index", "The recordings index is not ready yet. Try again shortly.");
                     }
-                    long[] range = rangeFor(c);
-                    if (range == null) throw new Refusal("unavailable", "Dashcam view isn't available for this recording.");
+                    long[] range = copy ? (copyable(id) ? new long[]{c.start, c.end} : null) : rangeFor(c);
+                    if (range == null) throw new Refusal("unavailable", copy ? "This recording can't be saved as one video."
+                            : "Dashcam view isn't available for this recording.");
                     sourceId = id;
                     from = range[0];
                     to = range[1];
@@ -465,11 +593,13 @@ public final class DashcamViewExportApi {
                     to = req.optLong("to", 0L);
                     if (from <= 0 || to <= from) throw new Refusal("bad_request", "Invalid range");
                 }
-                Plan plan = plan(from, to, prefer);
+                Plan plan = picked != null ? picked : copy ? planCopy(from, to, prefer) : plan(from, to, prefer);
+                plan.audio = req.optBoolean("audio", true);
                 File dir = outputDirFor(plan);
                 // The card can drop for a few seconds around ACC OFF: then the job waits for it.
                 File output = dirReady(dir) ? prepareOutput(plan, dir) : null;
                 job = new Job(sourceId, from, to);
+                job.layout = copy ? "grid" : "dashcam";
                 job.filename = output != null ? output.getName() : null;
                 launch(job, plan, dir, output, epoch);
             } catch (Refusal r) {
@@ -487,6 +617,7 @@ public final class DashcamViewExportApi {
 
     /** Estimated output bytes: encoder bitrate (upper bound) plus audio and container slack. */
     static long estimateBytes(Plan plan) {
+        if (plan.copy) return plan.bytes + plan.bytes / 50 + 1_048_576L;
         DashcamViewExporter.Grid g = plan.leaders.get(0).grid;
         int w = Math.min(g.width, DashcamViewExporter.MAX_OUTPUT_WIDTH);
         int h = Math.round((float) w * g.height / g.width);
@@ -671,15 +802,20 @@ public final class DashcamViewExportApi {
             if (output == null) output = awaitOutput(job, plan, dir, listener);
             File tmp = tmpOf(output);
             tmpRef[0] = tmp;
-            logger.info("Dashcam view export " + job.from + ".." + job.to + " (" + plan.leaders.size()
+            logger.info((plan.copy ? "Grid copy export " : "Dashcam view export ") + job.from + ".." + job.to + " (" + plan.leaders.size()
                     + " grid, " + plan.followers.size() + " windshield clips) -> " + output.getName());
             // The recorder's start signal releases the export's codecs at once on a releaser thread.
             CameraLoadProbe.setBusyListener(busyListener);
             if (CameraLoadProbe.busyEpoch() != epoch) job.abort.abort(CameraLoadProbe.lastBusyReason());
-            if (monitoring()) health.calibrate(listener);
-            int[] inUse = codecsInUse();
-            DashcamViewExporter.Result r = DashcamViewExporter.run(plan.leaders, plan.followers,
-                    plan.from, plan.to, strength, tmp, inUse[0], inUse[1], job.abort, listener);
+            DashcamViewExporter.Result r;
+            if (plan.copy) {
+                r = RangeCopyExporter.run(plan.leaders, plan.audio, tmp, listener, DashcamViewExportApi::recorderWriting);
+            } else {
+                if (monitoring()) health.calibrate(listener);
+                int[] inUse = codecsInUse();
+                r = DashcamViewExporter.run(plan.leaders, plan.followers,
+                        plan.from, plan.to, strength, tmp, inUse[0], inUse[1], job.abort, listener);
+            }
             finish(job, output, tmp, plan);
             ok = true;
             logger.info("Dashcam view export saved " + output.getName() + " " + r.width + "x" + r.height
@@ -849,7 +985,7 @@ public final class DashcamViewExportApi {
             job.error = "The SD card stopped responding while saving. Try again in a moment.";
             throw new DashcamViewExporter.ExportException("storage_not_ready", job.error);
         }
-        writeSidecar(output);
+        writeSidecar(output, plan.copy ? plan.leaders.get(0).file : null);
         if (!RemovableStorageFs.renameTo(tmp, output)) {
             deleteSidecar(output);
             throw new DashcamViewExporter.ExportException("storage", "Couldn't save the exported file.");
@@ -875,14 +1011,25 @@ public final class DashcamViewExportApi {
         job.state = "done";
     }
 
-    /** Same shape as a dashcam-layout clip's layout-only sidecar, so players use the dashcam zoom regions. */
-    private static void writeSidecar(File mp4) {
+    /**
+     * Dashcam view: same shape as a dashcam-layout clip's layout-only sidecar, so players use the dashcam
+     * zoom regions. Grid copy ({@code gridSource}): the first source clip's lens / grid blocks, so players
+     * still dewarp and zoom its tiles; none when the source has neither.
+     */
+    private static void writeSidecar(File mp4, File gridSource) {
         File json = sidecarOf(mp4);
         File tmp = new File(json.getAbsolutePath() + ".tmp");
         try {
             JSONObject root = new JSONObject();
             root.put("version", 3);
-            root.put("layout", "dashcam");
+            if (gridSource == null) {
+                root.put("layout", "dashcam");
+            } else {
+                JSONObject src = readSidecar(gridSource);
+                if (src == null || (!src.has("lens") && !src.has("grid"))) return;
+                if (src.has("lens")) root.put("lens", src.get("lens"));
+                if (src.has("grid")) root.put("grid", src.get("grid"));
+            }
             try (java.io.Writer w = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(tmp),
                     StandardCharsets.UTF_8)) {
                 w.write(root.toString());
@@ -892,6 +1039,17 @@ public final class DashcamViewExportApi {
         } catch (Throwable t) {
             RemovableStorageFs.delete(tmp);
             logger.warn("Export sidecar write failed: " + t.getMessage());
+        }
+    }
+
+    private static JSONObject readSidecar(File mp4) {
+        try {
+            File json = sidecarOf(mp4);
+            long len = RemovableStorageFs.length(json);
+            if (len <= 0 || len > 1_048_576) return null;
+            return new JSONObject(new String(RemovableStorageFs.readAllBytes(json), StandardCharsets.UTF_8));
+        } catch (Throwable t) {
+            return null;
         }
     }
 

@@ -62,6 +62,10 @@ public class ConfigBackupApiHandler {
         // private, but no public-mode block here (owner's choice).
         // ?trips=true opts the (large-ish, location-bearing) trip history into
         // the bundle; default is settings-only.
+        // The bundle carries every credential, the device id they decrypt with and the
+        // login code, so whenever the step-up lock is on it asks first (like saving a tunnel
+        // token). The car screen is exempt; with the lock off nothing changes.
+        if (!StepUpGate.requireWhenEnabled("backup", Messages.get("stepup.export_a_backup"), out)) return;
         boolean includeTrips = path != null && path.contains("trips=true");
         try {
             // (the login code only for a caller holding a session, not a loopback caller without one)

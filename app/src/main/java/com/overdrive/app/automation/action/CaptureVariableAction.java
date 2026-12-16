@@ -15,11 +15,13 @@ import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.daemon.CameraDaemon;
+import com.overdrive.app.server.MediaDuckControl;
 
 import org.json.JSONObject;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Captures a current vehicle value into a named automation variable.
@@ -94,6 +96,16 @@ public class CaptureVariableAction extends DeclaredAction {
     }
 
     private static String readMediaVolume() {
+        return mediaVolume(MediaDuckControl.channelLevel("media"),
+                CaptureVariableAction::readStreamMediaVolume);
+    }
+
+    /** DiLink 5 fixes the Android stream's maximum at 0, so the car's volume group comes first. */
+    static String mediaVolume(int[] carLevel, Supplier<String> stream) {
+        return carLevel == null ? stream.get() : Integer.toString(carLevel[0]);
+    }
+
+    private static String readStreamMediaVolume() {
         try {
             Context context = CameraDaemon.getAppContext();
             if (context == null) return null;

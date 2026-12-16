@@ -1277,6 +1277,10 @@ public class MqttConnectionManager {
                 if (vd.acCycleMode != BydVehicleData.UNAVAILABLE) payload.put("ac_cycle", vd.acCycleMode);
                 if (vd.acWindMode != BydVehicleData.UNAVAILABLE) payload.put("ac_wind", vd.acWindMode);
                 if (vd.acFanLevel != BydVehicleData.UNAVAILABLE) payload.put("ac_fan", vd.acFanLevel);
+                // Rear cabin (own keys, separate from the front-zone climate above).
+                // Published only when answered so HA marks them unavailable elsewhere.
+                if (vd.rearAcPower != BydVehicleData.UNAVAILABLE) payload.put("rear_ac_power", vd.rearAcPower);
+                if (vd.rearAcFanLevel != BydVehicleData.UNAVAILABLE) payload.put("rear_ac_fan", vd.rearAcFanLevel);
                 if (vd.tempUnit != BydVehicleData.UNAVAILABLE) payload.put("temp_unit", vd.tempUnit);
                 // Real dial readback. The climate entity's temperature_state_topic pointed at
                 // `climate_setpoint`, which only ever carried an OPTIMISTIC echo of our own

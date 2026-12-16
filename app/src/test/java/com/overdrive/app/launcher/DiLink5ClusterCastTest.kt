@@ -157,6 +157,16 @@ class DiLink5ClusterCastTest {
     }
 
     @Test
+    fun instrumentTeardownCleanupSucceedsWhenRestoredOrAccDeferredWithPendingRestore() {
+        assertTrue(completeInstrumentTeardownCleanup(instrumentRestored = true, accOn = true, hasPendingRestore = false))
+        assertTrue(completeInstrumentTeardownCleanup(instrumentRestored = true, accOn = false, hasPendingRestore = false))
+        assertTrue(completeInstrumentTeardownCleanup(instrumentRestored = false, accOn = false, hasPendingRestore = true))
+        assertFalse(completeInstrumentTeardownCleanup(instrumentRestored = false, accOn = true, hasPendingRestore = false))
+        assertFalse(completeInstrumentTeardownCleanup(instrumentRestored = false, accOn = true, hasPendingRestore = true))
+        assertFalse(completeInstrumentTeardownCleanup(instrumentRestored = false, accOn = false, hasPendingRestore = false))
+    }
+
+    @Test
     fun trinketFirmwareRequiresTheOemSharedDisplay() {
         assertTrue(
             requiresSharedDiLink5ProjectionDisplay(
