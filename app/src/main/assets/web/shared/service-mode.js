@@ -417,14 +417,24 @@
             }
         },
 
-        homeLabel(pkg, back) {
-            if (!pkg) return this.t('hide_home_unknown', 'Not known yet');
-            if (pkg === 'com.byd.launcher') return this.t('hide_home_byd', 'BYD\'s home screen');
-            if (pkg === 'com.overdrive.launcher') {
+        // status.home: {state, stockHome} from OverDrive Launcher's bundle. state says what the visit has done with
+        // HOME (none, handing, handed, kept, restoring, deferred); stockHome whether BYD's own home has it now.
+        homeLabel(home, back) {
+            const state = home ? home.state : '';
+            if (state === 'kept') {
+                return this.t('hide_home_kept', 'OverDrive Launcher: this car has no other home screen');
+            }
+            if (state === 'handing') return this.t('hide_home_overdrive', 'OverDrive Launcher, not handed over yet');
+            if (state === 'restoring') return this.t('hide_home_restoring', 'OverDrive Launcher coming back, retrying');
+            if (state === 'deferred') {
+                return this.t('hide_home_deferred', 'OverDrive Launcher is off; it comes back when it is turned on');
+            }
+            if (home && home.stockHome === true) return this.t('hide_home_byd', 'BYD\'s home screen');
+            if (home && home.stockHome === false) {
                 return back ? this.t('hide_home_overdrive_back', 'OverDrive Launcher')
                     : this.t('hide_home_overdrive', 'OverDrive Launcher, not handed over yet');
             }
-            return pkg;
+            return this.t('hide_home_unknown', 'Not known yet');
         },
 
         keptLabel(keep) {

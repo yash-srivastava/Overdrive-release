@@ -1012,7 +1012,13 @@
     "service_start_failed": "❌ Service Mode did not start: {0}",
     "service_failed": "❌ That didn't work: {0}",
     "service_icon_back": "OverDrive's icon: back.",
-    "service_icon_not_back": "OverDrive's icon: not back yet, retrying."
+    "service_icon_not_back": "OverDrive's icon: not back yet, retrying.",
+    "service_home_byd": "Home screen: BYD's home screen.",
+    "service_home_handing": "Home screen: OverDrive Launcher, not handed over yet, retrying.",
+    "service_home_kept": "Home screen: OverDrive Launcher. This car has no other home screen, so it stays for the visit.",
+    "service_home_restoring": "Home screen: OverDrive Launcher is coming back, retrying.",
+    "service_home_deferred": "Home screen: OverDrive Launcher is off. It comes back when it is turned on again.",
+    "service_home_launcher": "Home screen: OverDrive Launcher."
   },
   "vehicle_control": {
     "blocked_driving": "This action isn't available while the vehicle is moving",

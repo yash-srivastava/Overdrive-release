@@ -1171,6 +1171,8 @@ public class ServiceModeHiddenTest {
         ServiceModePlatform globals;
         /** The head unit's Android API level. */
         int sdk = 30;
+        /** The launcher bundle's word on HOME ({state, stockHome}); null: no answer. */
+        JSONObject launcherHome;
         boolean gatedAtHide;
         boolean gatesOffAtShow;
         Boolean automationsPaused;
@@ -1345,5 +1347,6 @@ public class ServiceModeHiddenTest {
 
         @Override public void featurePauseChanged(String feature) { log("featurePauseChanged:" + feature); }
         @Override public void setAutomationsPaused(boolean paused) { automationsPaused = paused; }
+        @Override public JSONObject launcherHome() { return launcherHome; }
     }
 }

@@ -518,6 +518,56 @@ public class LauncherVisitSuspendTest {
     }
 
     @Test
+    public void visitHomeStatusFollowsTheVisit() throws Exception {
+        LauncherVisit v = visit();
+        assertEquals(LauncherVisit.HOME_NONE, v.homeCode(Boolean.FALSE));
+        // HOME handed to BYD's home for the visit.
+        v.onVisit(true, false);
+        assertEquals(LauncherVisit.HOME_HANDED, v.homeCode(Boolean.TRUE));
+        // HOME still reads as the launcher's (Android hasn't confirmed the move): handing it over, retried.
+        assertEquals(LauncherVisit.HOME_HANDING, v.homeCode(Boolean.FALSE));
+        assertEquals("who has HOME can't be told", LauncherVisit.HOME_NONE, v.homeCode(null));
+        // The end, with the launcher's provider not answering yet: restoring until it does.
+        car.providerAnswers = false;
+        v.onVisit(false, false);
+        assertEquals(LauncherVisit.HOME_RESTORING, v.homeCode(Boolean.TRUE));
+        car.providerAnswers = true;
+        v.tick();
+        assertFalse(v.active());
+        assertEquals("all back", LauncherVisit.HOME_NONE, v.homeCode(Boolean.FALSE));
+
+        // No other home on this car: the launcher stays the home for the visit, and says so.
+        car.stock = null;
+        LauncherVisit kept = visit();
+        kept.onVisit(true, false);
+        assertEquals(LAUNCHER_HOME, car.home);
+        assertEquals(LauncherVisit.HOME_KEPT, kept.homeCode(Boolean.FALSE));
+        kept.onVisit(false, false);
+        assertEquals(LauncherVisit.HOME_NONE, kept.homeCode(Boolean.FALSE));
+
+        // The launcher turned off before the end: its entries wait for it to be on again.
+        car.stock = BYD_HOME;
+        LauncherVisit off = visit();
+        off.onVisit(true, false);
+        car.on = false;
+        off.onVisit(false, false);
+        assertEquals(LauncherVisit.HOME_DEFERRED, off.homeCode(Boolean.TRUE));
+
+        // The rule itself, and the codes LauncherBundle.visitHomeStatus hands Service Mode's status.
+        assertEquals(LauncherVisit.HOME_KEPT, LauncherVisit.homeCode(LauncherVisit.SUSPENDED, true, Boolean.TRUE));
+        assertEquals(LauncherVisit.HOME_NONE, LauncherVisit.homeCode(LauncherVisit.NONE, true, Boolean.FALSE));
+        assertEquals(LauncherVisit.HOME_RESTORING,
+                LauncherVisit.homeCode(LauncherVisit.RESTORING, false, Boolean.FALSE));
+        assertEquals(LauncherVisit.HOME_DEFERRED, LauncherVisit.homeCode(LauncherVisit.DEFERRED, false, null));
+        assertEquals(Arrays.asList("none", "handing", "handed", "kept", "restoring", "deferred"), Arrays.asList(
+                LauncherBundle.VisitHome.NONE, LauncherBundle.VisitHome.HANDING, LauncherBundle.VisitHome.HANDED,
+                LauncherBundle.VisitHome.KEPT, LauncherBundle.VisitHome.RESTORING, LauncherBundle.VisitHome.DEFERRED));
+        String accessor = body(read(BUNDLE), "public static VisitHome visitHomeStatus() {");
+        assertOrdered(accessor, "HomeRole.current(ctx.getPackageManager())",
+                "stockHome = !LAUNCHER.equals(home.getPackageName());", "b.visit.homeCode(stockHome)");
+    }
+
+    @Test
     public void nothingChangesOutsideAVisit() throws Exception {
         LauncherVisit v = visit();
         assertFalse(v.mutes());

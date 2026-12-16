@@ -1,6 +1,7 @@
 package com.overdrive.app.server;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.rails.bundle.LauncherBundle;
 import com.overdrive.app.telegram.TelegramCommands;
 import com.overdrive.app.telegram.TelegramMessages;
 
@@ -136,6 +137,8 @@ public final class ServiceModeTelegram {
                 reply.append('\n').append(tr(restoring
                         ? (entryHidden ? "service_icon_not_back" : "service_icon_back")
                         : (entryHidden ? "service_icon_hidden" : "service_icon_pending")));
+                String home = homeKey(s.optJSONObject("home"), restoring);
+                if (home != null) reply.append('\n').append(tr(home));
             }
             JSONArray apps = s.optJSONArray("hiddenPackages");
             if (apps != null && apps.length() > 0) reply.append('\n').append(tr("service_apps", appList(apps)));
@@ -148,6 +151,29 @@ public final class ServiceModeTelegram {
             if (!error.isEmpty()) reply.append('\n').append(tr("service_error", md(clip(error))));
         }
         return reply.append("\n\n").append(tr("service_usage")).toString();
+    }
+
+    /**
+     * Who has HOME during a hidden visit, from the status' {@code home} (the launcher bundle's word): the line's
+     * key, or null when that isn't known.
+     */
+    static String homeKey(JSONObject home, boolean restoring) {
+        if (home == null) return null;
+        Object stock = home.opt("stockHome");
+        switch (home.optString("state", "")) {
+            case LauncherBundle.VisitHome.KEPT:
+                return "service_home_kept";
+            case LauncherBundle.VisitHome.HANDING:
+                return "service_home_handing";
+            case LauncherBundle.VisitHome.RESTORING:
+                return "service_home_restoring";
+            case LauncherBundle.VisitHome.DEFERRED:
+                return "service_home_deferred";
+            default:
+                if (Boolean.TRUE.equals(stock)) return "service_home_byd";
+                if (Boolean.FALSE.equals(stock)) return restoring ? "service_home_launcher" : "service_home_handing";
+                return null;
+        }
     }
 
     private static String off() {

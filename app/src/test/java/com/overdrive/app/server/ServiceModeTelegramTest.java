@@ -185,6 +185,38 @@ public class ServiceModeTelegramTest {
     }
 
     @Test
+    public void statusSaysWhereHomeIs() throws Exception {
+        visits.status.put("enabled", true).put("active", true).put("hidden", true).put("entryHidden", true)
+                .put("endsAtEpochMs", System.currentTimeMillis() + 86_400_000L);
+        String[][] cases = {
+                {"handed", "true", "service_home_byd"},
+                {"handing", "false", "service_home_handing"},
+                {"kept", "false", "service_home_kept"},
+                {"none", "true", "service_home_byd"},
+        };
+        for (String[] c : cases) {
+            visits.status.put("home", new JSONObject().put("state", c[0]).put("stockHome", Boolean.parseBoolean(c[1])));
+            String reply = run("/service", "status");
+            assertTrue(c[0] + ": " + reply, reply.contains(TelegramMessages.get(c[2])));
+            assertMarkdownSafe(reply);
+        }
+        // Not known: no line rather than a guess.
+        visits.status.put("home", JSONObject.NULL);
+        String unknown = run("/service", "status");
+        assertFalse(unknown, unknown.contains("service_home"));
+        assertFalse(unknown, unknown.contains(TelegramMessages.get("service_home_byd")));
+
+        // While the visit ends.
+        visits.status.put("active", false).put("restoring", true);
+        visits.status.put("home", new JSONObject().put("state", "restoring").put("stockHome", true));
+        assertTrue(run("/service", "status").contains(TelegramMessages.get("service_home_restoring")));
+        visits.status.put("home", new JSONObject().put("state", "deferred").put("stockHome", true));
+        assertTrue(run("/service", "status").contains(TelegramMessages.get("service_home_deferred")));
+        visits.status.put("home", new JSONObject().put("state", "none").put("stockHome", false));
+        assertTrue(run("/service", "status").contains(TelegramMessages.get("service_home_launcher")));
+    }
+
+    @Test
     public void unknownSubcommandShowsTheHelp() throws Exception {
         String help = run("/service", "bogus");
         assertEquals(TelegramMessages.get("service_help"), help);

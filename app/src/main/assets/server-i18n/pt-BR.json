@@ -673,7 +673,13 @@
     "service_start_failed": "❌ O Modo de Serviço não iniciou: {0}",
     "service_failed": "❌ Não funcionou: {0}",
     "service_icon_back": "Ícone do OverDrive: de volta.",
-    "service_icon_not_back": "Ícone do OverDrive: ainda não voltou, tentando de novo."
+    "service_icon_not_back": "Ícone do OverDrive: ainda não voltou, tentando de novo.",
+    "service_home_byd": "Tela inicial: a tela inicial da BYD.",
+    "service_home_handing": "Tela inicial: OverDrive Launcher, ainda não entregue, tentando de novo.",
+    "service_home_kept": "Tela inicial: OverDrive Launcher. Este carro não tem outra tela inicial, então ele continua durante a visita.",
+    "service_home_restoring": "Tela inicial: o OverDrive Launcher está voltando, tentando de novo.",
+    "service_home_deferred": "Tela inicial: o OverDrive Launcher está desligado. Ele volta quando for ligado de novo.",
+    "service_home_launcher": "Tela inicial: OverDrive Launcher."
   },
   "vehicle_control": {
     "blocked_driving": "Esta ação não está disponível enquanto o veículo está em movimento",

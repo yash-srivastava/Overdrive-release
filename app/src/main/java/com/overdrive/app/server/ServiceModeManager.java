@@ -351,10 +351,22 @@ public final class ServiceModeManager {
         result.put("entryHidden", hidden && state.optBoolean("entryHidden", false));
         result.put("snapshot", hidden ? publicSnapshot(state.optJSONObject("snapshot")) : new JSONObject());
         result.put("alertsKept", hidden && keep.getBoolean(ServiceVisit.KEEP_ALERTS));
+        // Who has HOME, and OverDrive Launcher's part in it: only during a hidden visit, which hands HOME over.
+        if (hidden) result.put("home", launcherHomeQuietly());
         result.put("serverLocalDate", formatServerLocalDate());
         result.put("timeZoneId", TimeZone.getDefault().getID());
         result.put("rescueScriptPath", privateRescueScript());
         return result;
+    }
+
+    /** The launcher bundle's word on HOME for the status, or JSON null when it can't be had. */
+    private static Object launcherHomeQuietly() {
+        try {
+            JSONObject home = platform.launcherHome();
+            return home == null ? JSONObject.NULL : home;
+        } catch (Throwable unknown) {
+            return JSONObject.NULL;
+        }
     }
 
     /**

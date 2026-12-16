@@ -8757,7 +8757,10 @@
     "hide_status_returning": "Coming back",
     "hide_status_icon_back": "Back",
     "hide_status_icon_not_back": "Not back yet, retrying",
-    "hide_home_overdrive_back": "OverDrive Launcher"
+    "hide_home_overdrive_back": "OverDrive Launcher",
+    "hide_home_kept": "OverDrive Launcher: this car has no other home screen",
+    "hide_home_restoring": "OverDrive Launcher coming back, retrying",
+    "hide_home_deferred": "OverDrive Launcher is off; it comes back when it is turned on"
   },
   "offline": {
     "banner": "Can't reach the car through this link · showing data from {time}",

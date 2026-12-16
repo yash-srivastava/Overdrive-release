@@ -116,6 +116,13 @@ interface ServiceModePlatform {
     /** Automations' runtime Service Mode gate. */
     void setAutomationsPaused(boolean paused);
 
+    /**
+     * What a hidden visit has done with HOME, for the status: {@code {state, stockHome}} as OverDrive Launcher's
+     * bundle tells it (state: none, handing, handed, kept, restoring or deferred; stockHome: the head unit's own home
+     * has HOME, or null when that can't be told). Null when there is no answer.
+     */
+    JSONObject launcherHome();
+
     ServiceModePlatform DEVICE = new Device();
 
     /** The head unit: the daemon's context, its shell and the unified config. */
@@ -407,6 +414,19 @@ interface ServiceModePlatform {
         @Override
         public void setAutomationsPaused(boolean paused) {
             Automations.setServiceModeDisabled(paused);
+        }
+
+        @Override
+        public JSONObject launcherHome() {
+            com.overdrive.app.rails.bundle.LauncherBundle.VisitHome home =
+                    com.overdrive.app.rails.bundle.LauncherBundle.visitHomeStatus();
+            try {
+                return new JSONObject()
+                        .put("state", home.code)
+                        .put("stockHome", home.stockHome == null ? JSONObject.NULL : home.stockHome);
+            } catch (JSONException impossible) {
+                return null;
+            }
         }
 
         private static Context context(int user) {

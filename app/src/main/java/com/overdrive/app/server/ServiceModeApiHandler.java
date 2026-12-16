@@ -8,14 +8,14 @@ import org.json.JSONObject;
 
 import java.io.OutputStream;
 import java.util.Iterator;
-import java.util.function.Supplier;
 
 /**
  * JWT-only HTTP API for the Android Settings and WebUI Service Mode page. Changes come only from this site's own
  * pages (HttpServer's origin check).
  *
  * <ul>
- *   <li>{@code GET status}: the visit; during a hidden one also {@code home}, the package that has HOME now.</li>
+ *   <li>{@code GET status}: the visit; during a hidden one also {@code home}, who has HOME now and OverDrive
+ *       Launcher's part in it (ServiceModeManager, from the launcher bundle).</li>
  *   <li>{@code GET apps}: the apps a visit may hide.</li>
  *   <li>{@code POST start {endDate, hiddenPackages, disabledFeatures, hidden, keep}}: {@code hidden} (Hide
  *       OverDrive) and {@code keep}'s options are booleans only; any other key is refused.</li>
@@ -27,7 +27,6 @@ public final class ServiceModeApiHandler {
     private ServiceModeApiHandler() {}
 
     private static final String[] START_KEYS = {"endDate", "hiddenPackages", "disabledFeatures", "hidden", "keep"};
-    private static volatile Supplier<String> home = ServiceModeApiHandler::currentHome;
 
     public static boolean handle(
             String method, String path, String body, OutputStream out) throws Exception {
@@ -35,10 +34,7 @@ public final class ServiceModeApiHandler {
                 ? path.substring(0, path.indexOf("?")) : path;
 
         if (cleanPath.equals("/api/service-mode/status") && "GET".equals(method)) {
-            JSONObject status = ServiceModeManager.getStatus();
-            // A hidden visit hands HOME to the head unit's own home: show who has it.
-            if (status.optBoolean("hidden", false)) status.put("home", homeNow());
-            HttpResponse.sendJsonNoCors(out, status.toString());
+            HttpResponse.sendJsonNoCors(out, ServiceModeManager.getStatus().toString());
             return true;
         }
 
@@ -207,42 +203,11 @@ public final class ServiceModeApiHandler {
                 Messages.get("service_mode.invalid_end_reason", String.valueOf(reason)));
     }
 
-    /** Who has HOME now: a package, or JSON null when nobody or it can't be read. */
-    private static Object homeNow() {
-        try {
-            String pkg = home.get();
-            return pkg == null || pkg.isEmpty() ? JSONObject.NULL : pkg;
-        } catch (Throwable unknown) {
-            return JSONObject.NULL;
-        }
-    }
-
-    /** The default HOME activity's package for the user Service Mode works on, or null (Android would ask). */
-    private static String currentHome() {
-        android.content.Context context = com.overdrive.app.util.ShellUser.context(
-                com.overdrive.app.daemon.CameraDaemon.getAppContext(),
-                com.overdrive.app.util.ShellUser.targetUserId());
-        if (context == null) return null;
-        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_MAIN)
-                .addCategory(android.content.Intent.CATEGORY_HOME);
-        android.content.pm.ResolveInfo resolved = context.getPackageManager()
-                .resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
-        if (resolved == null || resolved.activityInfo == null) return null;
-        // The chooser ("android") means there is no default home.
-        String pkg = resolved.activityInfo.packageName;
-        return "android".equals(pkg) ? null : pkg;
-    }
-
     private static void sendFailure(OutputStream out, int status, String error) throws Exception {
         HttpResponse.sendJsonNoCors(out, status, new JSONObject()
                 .put("success", false)
                 .put("error", error)
                 .toString());
-    }
-
-    /** Tests: who has HOME; null asks the head unit again. */
-    static void homeForTest(Supplier<String> test) {
-        home = test == null ? ServiceModeApiHandler::currentHome : test;
     }
 
     /** The user-facing text for a failed request, in the app language when it is ours. */

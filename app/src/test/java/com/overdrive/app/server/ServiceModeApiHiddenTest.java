@@ -43,12 +43,11 @@ public class ServiceModeApiHiddenTest {
             @Override public void expired() { alerts.add("expired"); }
             @Override public void restoreFailed(String error) { alerts.add("restoreFailed"); }
         });
-        ServiceModeApiHandler.homeForTest(() -> "com.byd.launcher");
+        car.launcherHome = new JSONObject().put("state", "handed").put("stockHome", true);
     }
 
     @After
     public void tearDown() throws Exception {
-        ServiceModeApiHandler.homeForTest(null);
         ServiceModeManager.platformForTest(null);
         ServiceVisitAlerts.resetForTest();
         ServiceVisitTestSupport.resetShared();
@@ -247,19 +246,35 @@ public class ServiceModeApiHiddenTest {
         assertFalse(call("GET", "/api/service-mode/status", null).json.has("home"));
         call("POST", "/api/service-mode/end", "");
 
+        // The launcher bundle's word (LauncherBundle.visitHomeStatus): BYD's home has HOME for the visit.
         start(new JSONObject().put("hidden", true));
         status = call("GET", "/api/service-mode/status", null).json;
-        assertEquals("com.byd.launcher", status.getString("home"));
+        JSONObject home = status.getJSONObject("home");
+        assertEquals("handed", home.getString("state"));
+        assertTrue(home.getBoolean("stockHome"));
         assertTrue(status.getBoolean("entryHidden"));
         assertEquals("", status.getString("lastError"));
 
-        ServiceModeApiHandler.homeForTest(() -> null);
+        // No other home on this car: the launcher stays the home, and the status says so rather than "not yet".
+        car.launcherHome = new JSONObject().put("state", "kept").put("stockHome", false);
+        home = call("GET", "/api/service-mode/status", null).json.getJSONObject("home");
+        assertEquals("kept", home.getString("state"));
+        assertFalse(home.getBoolean("stockHome"));
+
+        car.launcherHome = null;
         status = call("GET", "/api/service-mode/status", null).json;
         assertTrue(status.toString(), status.has("home") && status.isNull("home"));
-        ServiceModeApiHandler.homeForTest(() -> {
-            throw new IllegalStateException("no package manager");
-        });
+        car.launcherHomeFailure = new IllegalStateException("no package manager");
         assertTrue(call("GET", "/api/service-mode/status", null).json.isNull("home"));
+        car.launcherHomeFailure = null;
+
+        // While the visit ends (its icon not back yet), the status still tells where HOME is.
+        car.showFailures = 5;
+        car.launcherHome = new JSONObject().put("state", "restoring").put("stockHome", true);
+        call("POST", "/api/service-mode/end", "");
+        status = call("GET", "/api/service-mode/status", null).json;
+        assertTrue(status.toString(), status.getBoolean("restoring"));
+        assertEquals("restoring", status.getJSONObject("home").getString("state"));
     }
 
     @Test

@@ -128,6 +128,10 @@ final class ServiceVisitTestSupport {
         String failingCommand;
         /** The head unit's Android API level: from 10 the visit also turns the app-info icons setting off. */
         int sdk = 30;
+        /** The launcher bundle's word on HOME ({state, stockHome}); null: no answer. */
+        JSONObject launcherHome;
+        /** When set, asking the launcher bundle about HOME throws it. */
+        RuntimeException launcherHomeFailure;
 
         @Override public Shell shell(String command) {
             calls.add("shell");
@@ -225,6 +229,11 @@ final class ServiceVisitTestSupport {
 
         @Override public void featurePauseChanged(String feature) { }
         @Override public void setAutomationsPaused(boolean paused) { }
+
+        @Override public JSONObject launcherHome() {
+            if (launcherHomeFailure != null) throw launcherHomeFailure;
+            return launcherHome;
+        }
 
         /** The saved Service Mode state. */
         JSONObject saved() {

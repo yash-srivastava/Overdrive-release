@@ -1632,6 +1632,48 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         }
     }
 
+    /** What a hidden Service Mode visit has done with HOME, for Service Mode's status (its page and Telegram). */
+    public static final class VisitHome {
+        /** Nothing of the launcher in hand: no visit, or the launcher isn't installed or OverDrive's, or all is back. */
+        public static final String NONE = LauncherVisit.HOME_NONE;
+        /** HOME is still the launcher's: being handed to the head unit's own home, tried again each round. */
+        public static final String HANDING = LauncherVisit.HOME_HANDING;
+        /** The head unit's own home (BYD's) has HOME for the visit. */
+        public static final String HANDED = LauncherVisit.HOME_HANDED;
+        /** No other home is installed: the launcher stays the home for the visit. */
+        public static final String KEPT = LauncherVisit.HOME_KEPT;
+        /** The visit is over and the launcher's entries or HOME are not back yet: tried again each round. */
+        public static final String RESTORING = LauncherVisit.HOME_RESTORING;
+        /** The visit is over with the launcher off: its entries come back once it is on again. */
+        public static final String DEFERRED = LauncherVisit.HOME_DEFERRED;
+
+        /** One of the codes above. */
+        @NonNull public final String code;
+        /** The head unit's own home has HOME now (true), the launcher has it (false); null: nobody, or unreadable. */
+        @Nullable public final Boolean stockHome;
+
+        VisitHome(@NonNull String code, @Nullable Boolean stockHome) {
+            this.code = code;
+            this.stockHome = stockHome;
+        }
+    }
+
+    /** What a hidden Service Mode visit has done with HOME now, and whether the head unit's own home has it. Any thread. */
+    @NonNull
+    public static VisitHome visitHomeStatus() {
+        LauncherBundle b = instance;
+        Boolean stockHome = null;
+        try {
+            Context ctx = b != null ? b.context() : com.overdrive.app.daemon.CameraDaemon.getAppContext();
+            ComponentName home = ctx == null ? null : HomeRole.current(ctx.getPackageManager());
+            if (home != null) stockHome = !LAUNCHER.equals(home.getPackageName());
+        } catch (Throwable unknown) {
+            stockHome = null;
+        }
+        if (b == null || b.stopped) return new VisitHome(VisitHome.NONE, stockHome);
+        return new VisitHome(b.visit.homeCode(stockHome), stockHome);
+    }
+
     /** Our bar's Home opened the launcher while {@code who} had HOME: HOME is put back (a window). Any thread. */
     public static void onBarHomeWhileLost(String who) {
         LauncherBundle b = instance;

@@ -56,6 +56,20 @@ final class LauncherVisit {
     /** The visit is over with the launcher off: its entries come back once it is on again. */
     static final int DEFERRED = 3;
 
+    // What the visit has done with HOME, for Service Mode's status ({@link #homeCode}).
+    /** Nothing of the launcher in hand: no visit, or the launcher isn't installed or OverDrive's, or all is back. */
+    static final String HOME_NONE = "none";
+    /** A visit is on and HOME is still the launcher's: handing it to the head unit's home, tried again each round. */
+    static final String HOME_HANDING = "handing";
+    /** A visit is on and the head unit's own home (BYD's) has HOME. */
+    static final String HOME_HANDED = "handed";
+    /** A visit is on with no other home installed: the launcher stays the home for it. */
+    static final String HOME_KEPT = "kept";
+    /** The visit is over and the launcher's entries or HOME are not back yet: tried again each round. */
+    static final String HOME_RESTORING = "restoring";
+    /** The visit is over with the launcher off: its entries come back once it is on again. */
+    static final String HOME_DEFERRED = "deferred";
+
     /** The head unit as the visit needs it. Bundle thread. */
     interface Env {
         boolean installed();
@@ -189,6 +203,8 @@ final class LauncherVisit {
     private final Env env;
     @Nullable private Snapshot snap;
     private volatile int phase = NONE;
+    /** This visit found no other home: the launcher stays the home (with its HOME entry) for it. Any thread. */
+    private volatile boolean keptHome;
     /** An end heard only as core started, with a visit on record here: the saved state must confirm it. */
     private boolean unconfirmed;
     private String lastNote;
@@ -229,6 +245,29 @@ final class LauncherVisit {
     /** An end heard only as core started, still to be confirmed by Service Mode's saved state ({@link #recheck()}). */
     boolean unconfirmed() {
         return unconfirmed;
+    }
+
+    /**
+     * What the visit has done with HOME now, for Service Mode's status; {@code stockHome}: the head unit's own home
+     * has HOME (true), the launcher has it (false), or that can't be told (null). Any thread.
+     */
+    String homeCode(@Nullable Boolean stockHome) {
+        return homeCode(phase, keptHome, stockHome);
+    }
+
+    static String homeCode(int phase, boolean keptHome, @Nullable Boolean stockHome) {
+        switch (phase) {
+            case SUSPENDED:
+                if (keptHome) return HOME_KEPT;
+                if (Boolean.TRUE.equals(stockHome)) return HOME_HANDED;
+                return Boolean.FALSE.equals(stockHome) ? HOME_HANDING : HOME_NONE;
+            case RESTORING:
+                return HOME_RESTORING;
+            case DEFERRED:
+                return HOME_DEFERRED;
+            default:
+                return HOME_NONE;
+        }
     }
 
     // ── Service Mode's word (bundle thread) ──────────────────────────────────────────────────────────────────────
@@ -306,10 +345,12 @@ final class LauncherVisit {
     /** The visit's state: recorded first (once), then HOME to the head unit's home, the entries off, BYD's in front. */
     private void apply(boolean start) {
         if (!env.installed()) {
+            keptHome = false;
             if (start) note("service-visit", "OverDrive Launcher isn't installed: nothing of it to hand over");
             return;
         }
         if (!env.ours()) {
+            keptHome = false;
             if (start) note("service-visit", "OverDrive Launcher isn't signed like OverDrive: core leaves it alone");
             return;
         }
@@ -328,7 +369,8 @@ final class LauncherVisit {
         // (Asked only while HOME or the HOME entry still has to move: a visit in place reads three things a round.)
         String stock = isLauncher(home) || homeEntry ? env.stockHome() : null;
         boolean moveHome = isLauncher(home) && stock != null;
-        if (isLauncher(home) && stock == null) {
+        keptHome = isLauncher(home) && stock == null;
+        if (keptHome) {
             note("service-visit-no-stock-home", "no other home is installed: the launcher stays the home and keeps its"
                     + " HOME entry for the visit");
         }
@@ -379,6 +421,7 @@ final class LauncherVisit {
 
     /** The visit is over: what the file holds is put back, as far as it can be now. */
     private void resumeAfterVisit() {
+        keptHome = false;
         Snapshot s = snap;
         if (s == null) {
             int was = phase;

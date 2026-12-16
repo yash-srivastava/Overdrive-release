@@ -19,9 +19,10 @@ public class ServiceModePageAssetTest {
     @Test
     public void scriptVersionIsBumped() throws Exception {
         String html = read(HTML);
-        assertTrue(html.contains("../shared/service-mode.js?v=7\""));
+        assertTrue(html.contains("../shared/service-mode.js?v=8\""));
         assertFalse(html.contains("service-mode.js?v=5"));
         assertFalse(html.contains("service-mode.js?v=6"));
+        assertFalse(html.contains("service-mode.js?v=7"));
     }
 
     @Test
@@ -104,6 +105,24 @@ public class ServiceModePageAssetTest {
         assertTrue(js.contains("status.entryHidden"));
         assertTrue(js.contains("status.home"));
         assertTrue(js.contains("status.lastError"));
+    }
+
+    @Test
+    public void homeRowFollowsTheLauncherBundlesWord() throws Exception {
+        String js = read(JS);
+        String label = js.substring(js.indexOf("homeLabel(home, back) {"), js.indexOf("keptLabel(keep) {"));
+        // Every state LauncherBundle.VisitHome names, then who has HOME for the rest.
+        for (String state : new String[] {"'kept'", "'handing'", "'restoring'", "'deferred'"}) {
+            assertTrue(state, label.contains("state === " + state));
+        }
+        assertTrue(label.contains("home.stockHome === true"));
+        assertTrue(label.contains("home.stockHome === false"));
+        for (String key : new String[] {"hide_home_kept", "hide_home_overdrive", "hide_home_restoring",
+                "hide_home_deferred", "hide_home_byd", "hide_home_overdrive_back", "hide_home_unknown"}) {
+            assertTrue(key, label.contains("this.t('" + key + "'"));
+        }
+        assertFalse("no package names guessed any more", label.contains("com.byd.launcher"));
+        assertTrue(js.contains("this.homeLabel(status.home, back)"));
     }
 
     @Test
