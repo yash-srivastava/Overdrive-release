@@ -50,10 +50,31 @@ class BootReceiver : BroadcastReceiver() {
             hidden -> BootAction.HEADLESS
             else -> BootAction.LAUNCH_MAIN
         }
+
+        /**
+         * Whether a launch that found no MainActivity runs its work without it: only when MainActivity reads
+         * DISABLED, which only a hidden Service Mode visit's hide sets (ServiceVisitEntry). MainActivity also can't
+         * be opened before the user is unlocked (it is not direct-boot aware), and that stays as before: only logged.
+         * [entryState] is MainActivity's component enabled state, -1 when unreadable.
+         */
+        @JvmStatic
+        fun launchFailureFallsBack(entryState: Int): Boolean =
+            entryState == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
     }
 
     /** What a boot broadcast opens ([bootAction]): MainActivity minimized, its boot work without it, or nothing. */
     enum class BootAction { LAUNCH_MAIN, HEADLESS, SKIP }
+
+    /** MainActivity couldn't be opened: whether a hidden visit turned it off ([launchFailureFallsBack]). */
+    private fun mainActivityTurnedOff(context: Context): Boolean {
+        val state = try {
+            context.packageManager.getComponentEnabledSetting(
+                android.content.ComponentName(context, com.overdrive.app.ui.MainActivity::class.java))
+        } catch (_: Throwable) {
+            -1
+        }
+        return launchFailureFallsBack(state)
+    }
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
@@ -208,11 +229,16 @@ class BootReceiver : BroadcastReceiver() {
                     context.startActivity(launchIntent)
                     Log.d(TAG, "App launched minimized on boot")
                 } catch (e: android.content.ActivityNotFoundException) {
-                    // MainActivity is off though no hidden visit reads as on: a visit that expired while the head
-                    // unit was off and is not ended yet, or a first config read that failed. Its boot work runs
-                    // without it.
-                    Log.w(TAG, "MainActivity can't be opened (${e.message}) — boot work without it")
-                    HeadlessAppInit.run(context)
+                    if (mainActivityTurnedOff(context)) {
+                        // MainActivity is off though no hidden visit reads as on: a visit that expired while the
+                        // head unit was off and is not ended yet, or a first config read that failed. Its boot work
+                        // runs without it.
+                        Log.w(TAG, "MainActivity can't be opened (${e.message}) — boot work without it")
+                        HeadlessAppInit.run(context)
+                    } else {
+                        // Not turned off (before unlock, say): as any other launch failure.
+                        Log.w(TAG, "Failed to launch app: ${e.message}")
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to launch app: ${e.message}")
                 }
@@ -258,10 +284,14 @@ class BootReceiver : BroadcastReceiver() {
                     context.startActivity(launchIntent)
                     Log.d(TAG, "MY_PACKAGE_REPLACED — relaunching MainActivity (post_update=true, minimized)")
                 } catch (e: android.content.ActivityNotFoundException) {
-                    // MainActivity is off though no hidden visit reads as on (as at boot): without its post-update
-                    // work the daemons would stay down, so it runs without it.
-                    Log.w(TAG, "MainActivity can't be opened after the update (${e.message}) — post-update work without it")
-                    HeadlessAppInit.afterUpdate(context)
+                    if (mainActivityTurnedOff(context)) {
+                        // MainActivity is off though no hidden visit reads as on (as at boot): without its
+                        // post-update work the daemons would stay down, so it runs without it.
+                        Log.w(TAG, "MainActivity can't be opened after the update (${e.message}) — post-update work without it")
+                        HeadlessAppInit.afterUpdate(context)
+                    } else {
+                        Log.w(TAG, "Failed to relaunch app: ${e.message}")
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to relaunch app: ${e.message}")
                 }

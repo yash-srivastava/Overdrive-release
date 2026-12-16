@@ -306,6 +306,43 @@ public class BootHiddenTest {
     }
 
     @Test
+    public void launchFailureFallsBackOnlyWhenMainActivityIsTurnedOff() throws Exception {
+        // Only a hidden visit turns MainActivity off (DISABLED, ServiceVisitEntry's hide). MainActivity also can't be
+        // opened before the user is unlocked (it is not direct-boot aware): LOCKED_BOOT_COMPLETED with no visit, which
+        // must stay as before, the launch failure only logged.
+        assertTrue(BootReceiver.launchFailureFallsBack(
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED));
+        for (int state : new int[] {
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER,
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED, -1}) {
+            assertFalse("state " + state, BootReceiver.launchFailureFallsBack(state));
+        }
+
+        // Both launch sites ask it, with MainActivity's state as read then, before the headless work; otherwise the
+        // failure is only logged, as any other launch failure.
+        String receiver = read(RECEIVER);
+        String notFound = "catch (e: android.content.ActivityNotFoundException)";
+        String[][] sites = {
+                {"\"com.htc.intent.action.QUICKBOOT_POWERON\" -> {", "HeadlessAppInit.run(context)"},
+                {"Intent.ACTION_MY_PACKAGE_REPLACED -> {", "HeadlessAppInit.afterUpdate(context)"}};
+        for (String[] site : sites) {
+            String fallback = body(body(receiver, site[0]), notFound);
+            int asked = fallback.indexOf("if (mainActivityTurnedOff(context))");
+            int headless = fallback.indexOf(site[1]);
+            assertTrue(fallback, asked >= 0 && headless > asked);
+            int otherwise = fallback.indexOf("} else {", asked);
+            assertTrue(fallback, otherwise > headless);
+            assertTrue(fallback, fallback.indexOf("Log.w(TAG", otherwise) > otherwise);
+        }
+        String turnedOff = body(receiver, "private fun mainActivityTurnedOff(context: Context): Boolean");
+        assertTrue(turnedOff, turnedOff.contains("getComponentEnabledSetting("));
+        assertTrue(turnedOff, turnedOff.contains("com.overdrive.app.ui.MainActivity::class.java"));
+        assertTrue(turnedOff, turnedOff.contains("launchFailureFallsBack("));
+    }
+
+    @Test
     public void holdCheckedBeforeGuard() throws Exception {
         // A visit that began during an automatic download is reported as the hold (not "vehicle became active"),
         // and the APK goes, as for every held install.
