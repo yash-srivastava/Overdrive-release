@@ -128,6 +128,10 @@ public final class ServiceModeParticipants {
     }
 
     static void resetForTest() {
+        // Every call queued so far finishes first, as ServiceVisit's reset does. shutdownNow alone does not wait for
+        // one the old thread has already taken, which would then reach a participant the next test registers. Outside
+        // LOCK: a participant may register or ask for refusals.
+        drainForTest();
         synchronized (LOCK) {
             worker.shutdownNow();
             worker = newWorker();
