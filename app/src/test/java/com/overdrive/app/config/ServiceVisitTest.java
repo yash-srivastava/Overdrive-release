@@ -10,9 +10,12 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -177,6 +180,126 @@ public class ServiceVisitTest {
         ServiceVisit.apply(true, new JSONObject());
         now.addAndGet(ServiceVisit.CONFIG_CACHE_MS + 1);
         assertTrue("the camera daemon's own state is authoritative there", ServiceVisit.isHiddenInConfig());
+    }
+
+    // ---- Config reads from several threads ----
+
+    /** A config source whose reads after the first [fast] ones hold until released, answering [then]. */
+    private final class SlowSource {
+        final CountDownLatch reading = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final AtomicInteger reads = new AtomicInteger();
+
+        SlowSource(JSONObject then) {
+            ServiceVisit.configSourceForTest(() -> {
+                reads.incrementAndGet();
+                reading.countDown();
+                try {
+                    release.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException stop) {
+                    Thread.currentThread().interrupt();
+                }
+                return then;
+            });
+        }
+    }
+
+    /** [call] on its own thread; its answer, which must come within a second. */
+    private static <T> T within1s(Callable<T> call) throws Exception {
+        FutureTask<T> task = new FutureTask<>(call);
+        Thread thread = new Thread(task, "caller");
+        thread.setDaemon(true);
+        thread.start();
+        return task.get(1, TimeUnit.SECONDS);
+    }
+
+    private static Thread reader() {
+        Thread thread = new Thread(ServiceVisit::isHiddenInConfig, "slow-reader");
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
+    }
+
+    @Test
+    public void slowConfigReadDoesNotBlockOtherCallers() throws Exception {
+        section.set(visit(true, true, false, now.get() + 600_000L));
+        assertTrue(ServiceVisit.isHiddenInConfig());
+        // The next read waits on the config file's lock (up to 10 s on the head unit); the visit is over by then.
+        SlowSource slow = new SlowSource(null);
+        now.addAndGet(ServiceVisit.CONFIG_CACHE_MS + 1);
+        Thread reader = reader();
+        try {
+            assertTrue(slow.reading.await(5, TimeUnit.SECONDS));
+            // Another caller meanwhile (the main thread, say): the last value at once, and no second read.
+            assertTrue("the last value, at once", within1s(ServiceVisit::isHiddenInConfig));
+            assertTrue(within1s(() -> ServiceVisit.suppressesInConfig(ServiceVisit.KEEP_CABIN_AUDIO)));
+            assertEquals("one read at a time", 1, slow.reads.get());
+        } finally {
+            slow.release.countDown();
+        }
+        reader.join(5_000);
+        assertFalse(reader.isAlive());
+        assertFalse("the read's answer once it lands", ServiceVisit.isHiddenInConfig());
+        assertEquals(1, slow.reads.get());
+    }
+
+    @Test
+    public void daemonApplyWinsOverAConfigReadInFlight() throws Exception {
+        // The camera daemon before ServiceModeManager's first apply: a surface reads the config, which says no visit.
+        SlowSource slow = new SlowSource(null);
+        Thread reader = reader();
+        try {
+            assertTrue(slow.reading.await(5, TimeUnit.SECONDS));
+            // The manager installs the visit meanwhile: at once, not after the read.
+            assertTrue(within1s(() -> ServiceVisit.apply(true, new JSONObject())));
+        } finally {
+            slow.release.countDown();
+        }
+        reader.join(5_000);
+        assertFalse(reader.isAlive());
+        assertTrue("the read that was in flight doesn't overwrite the daemon's state", ServiceVisit.isHidden());
+        now.addAndGet(ServiceVisit.CONFIG_CACHE_MS + 1);
+        assertTrue(ServiceVisit.isHiddenInConfig());
+        assertEquals("and no read follows: the daemon owns its state", 1, slow.reads.get());
+    }
+
+    @Test
+    public void pushDuringAReadWins() throws Exception {
+        // The app process reads a config written before the visit; the daemon's push lands during that read.
+        SlowSource slow = new SlowSource(null);
+        Thread reader = reader();
+        try {
+            assertTrue(slow.reading.await(5, TimeUnit.SECONDS));
+            within1s(() -> {
+                ServiceVisit.applyInApp(true, new JSONObject().put(ServiceVisit.KEEP_CABIN_AUDIO, true));
+                return null;
+            });
+        } finally {
+            slow.release.countDown();
+        }
+        reader.join(5_000);
+        assertFalse(reader.isAlive());
+        assertTrue("the push is newer than the read that began before it", ServiceVisit.isHidden());
+        assertTrue(ServiceVisit.isHiddenInConfig());
+        assertTrue(ServiceVisit.keeps(ServiceVisit.KEEP_CABIN_AUDIO));
+    }
+
+    @Test
+    public void firstReadWaitsForTheReadInFlight() throws Exception {
+        // No value yet: a second caller waits for the read under way rather than answer "not hidden" too early.
+        SlowSource slow = new SlowSource(visit(true, true, false, now.get() + 600_000L));
+        Thread reader = reader();
+        assertTrue(slow.reading.await(5, TimeUnit.SECONDS));
+        FutureTask<Boolean> second = new FutureTask<>(ServiceVisit::isHiddenInConfig);
+        Thread waiting = new Thread(second, "second");
+        waiting.setDaemon(true);
+        waiting.start();
+        Thread.sleep(200);
+        assertFalse("still waiting for that read", second.isDone());
+        slow.release.countDown();
+        assertTrue(second.get(5, TimeUnit.SECONDS));
+        reader.join(5_000);
+        assertEquals("one read for both", 1, slow.reads.get());
     }
 
     @Test

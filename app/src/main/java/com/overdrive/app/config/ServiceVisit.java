@@ -32,6 +32,8 @@ public final class ServiceVisit {
     public static final String ALERT_CATEGORY = "service_visit";
 
     static final long CONFIG_CACHE_MS = 2_000L;
+    /** How long a caller waits for the read under way when there is no value yet to answer with (bounded). */
+    private static final long FIRST_READ_WAIT_MS = 15_000L;
 
     /** Told when a hidden visit starts (true) or ends (false). */
     public interface Listener {
@@ -50,6 +52,10 @@ public final class ServiceVisit {
     // Guarded by LOCK.
     private static boolean configRead;
     private static long configReadAtMs;
+    /** A config read is under way, outside LOCK: one at a time, and the other callers keep the last value. */
+    private static boolean reading;
+    /** Bumped by every state installed other than by a config read: a read begun before one is older and is dropped. */
+    private static long installs;
     private static Supplier<JSONObject> configSource = DEFAULT_SOURCE;
     private static LongSupplier wallClock = System::currentTimeMillis;
     private static LongSupplier monotonicClock = () -> System.nanoTime() / 1_000_000L;
@@ -98,6 +104,8 @@ public final class ServiceVisit {
     public static boolean apply(boolean nowHidden, JSONObject nowKeep) {
         synchronized (LOCK) {
             daemonOwned = true;
+            installs++;
+            LOCK.notifyAll();
             return installLocked(nowHidden, nowKeep);
         }
     }
@@ -107,31 +115,73 @@ public final class ServiceVisit {
         synchronized (LOCK) {
             configRead = true;
             configReadAtMs = monotonicClock.getAsLong();
+            installs++;
+            LOCK.notifyAll();
             installLocked(nowHidden, nowKeep);
         }
     }
 
+    /**
+     * Reads the shared section when the cached value is older than {@link #CONFIG_CACHE_MS}. The read runs outside
+     * LOCK (it can wait seconds on the config file's lock) and one at a time: meanwhile every other caller answers
+     * with the last value at once, or, before there is any, waits for that read (bounded). A read never overwrites
+     * the camera daemon's own state, nor a push or apply that came in while it ran.
+     */
     private static void refreshFromConfigIfStale() {
         if (daemonOwned) return;
+        Supplier<JSONObject> source;
+        long seen;
         synchronized (LOCK) {
+            if (daemonOwned) return;
             long now = monotonicClock.getAsLong();
             if (configRead && now - configReadAtMs < CONFIG_CACHE_MS) return;
-            configReadAtMs = now;
-            JSONObject section;
-            try {
-                section = configSource.get();
-            } catch (Throwable unreadable) {
-                // Keep the last good value: a transient read failure must not flash OverDrive back on screen.
+            if (reading) {
+                if (!configRead) awaitFirstReadLocked();
                 return;
             }
-            configRead = true;
-            // The same rule as LauncherVisit.hiddenIn (rails/bundle/LauncherVisit.java): keep the two in step.
-            boolean next = section != null
-                    && section.optBoolean("enabled", false)
-                    && section.optBoolean("hidden", false)
-                    && !section.optBoolean("ending", false)
-                    && section.optLong("endsAtEpochMs", 0L) > wallClock.getAsLong();
-            installLocked(next, section == null ? null : section.optJSONObject("keep"));
+            reading = true;
+            configReadAtMs = now;
+            source = configSource;
+            seen = installs;
+        }
+        JSONObject section = null;
+        boolean read = false;
+        try {
+            section = source.get();
+            read = true;
+        } catch (Throwable unreadable) {
+            // Keep the last good value: a transient read failure must not flash OverDrive back on screen.
+        } finally {
+            synchronized (LOCK) {
+                reading = false;
+                if (read && !daemonOwned && installs == seen) {
+                    configRead = true;
+                    configReadAtMs = monotonicClock.getAsLong();
+                    // The same rule as LauncherVisit.hiddenIn (rails/bundle/LauncherVisit.java): keep the two in step.
+                    boolean next = section != null
+                            && section.optBoolean("enabled", false)
+                            && section.optBoolean("hidden", false)
+                            && !section.optBoolean("ending", false)
+                            && section.optLong("endsAtEpochMs", 0L) > wallClock.getAsLong();
+                    installLocked(next, section == null ? null : section.optJSONObject("keep"));
+                }
+                LOCK.notifyAll();
+            }
+        }
+    }
+
+    /** Guarded by LOCK: no value yet, so waits (bounded) for the read under way, an apply or a push. */
+    private static void awaitFirstReadLocked() {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FIRST_READ_WAIT_MS);
+        while (reading && !configRead && !daemonOwned) {
+            long leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (leftMs <= 0) return;
+            try {
+                LOCK.wait(leftMs);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
         }
     }
 
@@ -221,6 +271,9 @@ public final class ServiceVisit {
             daemonOwned = false;
             configRead = false;
             configReadAtMs = 0L;
+            reading = false;
+            installs = 0L;
+            LOCK.notifyAll();
             configSource = DEFAULT_SOURCE;
             wallClock = System::currentTimeMillis;
             monotonicClock = () -> System.nanoTime() / 1_000_000L;
