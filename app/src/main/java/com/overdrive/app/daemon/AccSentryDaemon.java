@@ -8292,6 +8292,40 @@ public class AccSentryDaemon {
         }
     }
 
+    // A hidden Service Mode visit wants the bot running while the car is on: the owner's /service and the visit's
+    // alerts ride it. Asked for through telegramReconciler, so the start path's own checks apply.
+    private static final ServiceVisitTelegramKeeper serviceVisitTelegram =
+            new ServiceVisitTelegramKeeper(new ServiceVisitTelegramKeeper.Host() {
+                @Override public boolean carOn() {
+                    return !latestSentryTransition.sentryMode;
+                }
+
+                @Override public long generation() {
+                    return latestSentryTransition.generation;
+                }
+
+                @Override public boolean hiddenVisit() {
+                    try {
+                        return com.overdrive.app.config.ServiceVisit.isHiddenInConfig();
+                    } catch (Throwable t) {
+                        log("Service visit check failed: " + t.getMessage());
+                        return false;
+                    }
+                }
+
+                @Override public Boolean telegramEnabled() {
+                    return isTelegramAutoStartEnabled();
+                }
+
+                @Override public void request(long generation, boolean running) {
+                    telegramReconciler.request(generation, running);
+                }
+
+                @Override public void log(String message) {
+                    AccSentryDaemon.log(message);
+                }
+            });
+
     private static final class TelegramProcessState {
         final boolean daemonRunning;
         final boolean watchdogRunning;
@@ -8754,6 +8788,11 @@ public class AccSentryDaemon {
         }
         if (!parkedOnlyMode) {
             log("Telegram not in parked-only mode, not stopping");
+            return true;
+        }
+        // A hidden Service Mode visit keeps the bot through ACC on, and starts it when it is down; the status
+        // check stops it again once the visit is over.
+        if (serviceVisitTelegram.keepInsteadOfStop(transitionGeneration)) {
             return true;
         }
         if (shouldAbortTelegramReconciliation(
@@ -10600,6 +10639,7 @@ public class AccSentryDaemon {
             public void run() {
                 try {
                     pumpFallbackReconcilerRetries();
+                    serviceVisitTelegram.tick();
                     long uptimeSeconds = (System.currentTimeMillis() - startTime) / 1000;
                     long uptimeMinutes = uptimeSeconds / 60;
                     

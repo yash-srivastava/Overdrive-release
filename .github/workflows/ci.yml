@@ -86,6 +86,8 @@ jobs:
         run: node app/src/test/js/proximity_ble_monitor_harness.js
       - name: Recording settings hydration and refresh
         run: node app/src/test/js/recording_config_reload_harness.js
+      - name: Service Mode start hides only the apps shown selected
+        run: node app/src/test/js/service_mode_preset_apps_harness.js
       - name: Trips metrics rendering and request ordering
         run: node app/src/test/js/trips_metrics_harness.js
       - name: Performance chart rendering and hover geometry

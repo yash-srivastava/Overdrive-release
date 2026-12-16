@@ -1,5 +1,7 @@
 package com.overdrive.app.server;
 
+import static com.overdrive.app.server.ServiceVisitTestSupport.body;
+import static com.overdrive.app.server.ServiceVisitTestSupport.read;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -19,12 +21,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.io.ByteArrayOutputStream;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,8 +55,8 @@ public class ServiceModeHiddenTest {
 
     @Before
     public void setUp() throws Exception {
-        pinEnglish();
-        resetShared();
+        ServiceVisitTestSupport.pinEnglish();
+        ServiceVisitTestSupport.resetShared();
         fake = new FakePlatform();
         ServiceModeManager.platformForTest(fake);
         ServiceVisitAlerts.sinkForTest(new ServiceVisitAlerts.Sink() {
@@ -74,7 +71,7 @@ public class ServiceModeHiddenTest {
     public void tearDown() throws Exception {
         ServiceModeManager.platformForTest(null);
         ServiceVisitAlerts.resetForTest();
-        resetShared();
+        ServiceVisitTestSupport.resetShared();
         LocaleManager.invalidateCaches();
     }
 
@@ -1019,14 +1016,6 @@ public class ServiceModeHiddenTest {
                 .put("lastError", "");
     }
 
-    /** A method's body in [src]: from [declaration] to its closing brace at [indent]. */
-    private static String body(String src, String declaration, String indent) {
-        int from = src.indexOf(declaration);
-        assertTrue("not found: " + declaration, from >= 0);
-        int next = src.indexOf("\n" + indent + "}\n", from);
-        return src.substring(from, next < 0 ? src.length() : next);
-    }
-
     private static String unquote(String quoted) {
         return quoted.startsWith("'") && quoted.endsWith("'") ? quoted.substring(1, quoted.length() - 1) : quoted;
     }
@@ -1150,43 +1139,6 @@ public class ServiceModeHiddenTest {
                 + "guard_alive \"$(cat " + quote(lock + "/pid") + " 2>/dev/null)\"; then :; else "
                 + "(nohup sh " + quote(guardScript)
                 + " </dev/null >/dev/null 2>&1 & ); fi";
-    }
-
-    /** Messages in English from the shipped catalog, without the persisted locale pick. */
-    private static void pinEnglish() throws Exception {
-        Field locale = LocaleManager.class.getDeclaredField("cachedLocale");
-        Field at = LocaleManager.class.getDeclaredField("cachedAt");
-        locale.setAccessible(true);
-        at.setAccessible(true);
-        locale.set(null, "en");
-        at.setLong(null, Long.MAX_VALUE);
-        Field catalogsField = Messages.class.getDeclaredField("CATALOGS");
-        catalogsField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, JSONObject> catalogs = (Map<String, JSONObject>) catalogsField.get(null);
-        synchronized (Messages.class) {
-            catalogs.put("en", new JSONObject(read("app/src/main/assets/server-i18n/en.json")));
-        }
-    }
-
-    private static void resetShared() throws Exception {
-        ServiceModeParticipants.resetForTest();
-        Method reset = ServiceVisit.class.getDeclaredMethod("resetForTest");
-        reset.setAccessible(true);
-        reset.invoke(null);
-        ServiceModeFeatureGate.apply(null);
-        ServiceModeAutomationGate.setPaused(false);
-    }
-
-    private static String read(String relativePath) throws Exception {
-        Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath();
-        for (int depth = 0; depth < 6 && current != null; depth++, current = current.getParent()) {
-            Path candidate = current.resolve(relativePath);
-            if (Files.isRegularFile(candidate)) {
-                return new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8);
-            }
-        }
-        throw new AssertionError("Missing " + relativePath);
     }
 
     /** A head unit in memory: OverDrive's entry, the global setting, apps, the saved config and two clocks. */

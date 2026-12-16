@@ -207,6 +207,10 @@ public final class ServiceVisit {
     }
 
     static void resetForTest() {
+        // Every listener call queued so far finishes first. shutdownNow alone does not wait for one the old thread
+        // has already taken, which would then reach a listener the next test adds. Outside LOCK: a listener may read
+        // the visit.
+        drainForTest();
         synchronized (LOCK) {
             notifier.shutdownNow();
             notifier = newNotifier();

@@ -72,6 +72,8 @@ public final class ServiceModeManager {
     public static final String END_EXPIRED = "expired";
     /** The on-car exit combo by default: Next three times, then Previous three times. */
     private static final int[] DEFAULT_EXIT_KEYS = {87, 87, 87, 88, 88, 88};
+    /** At least this many presses: fewer would let anyone in the car end a hidden visit by chance. */
+    private static final int MIN_EXIT_KEYS = 3;
     private static final int MAX_EXIT_KEYS = 16;
     // Key Mapping accepts key codes up to 1000 (KeymapApiHandler).
     private static final int MAX_KEY_CODE = 1000;
@@ -724,7 +726,8 @@ public final class ServiceModeManager {
         state.put("lastError", error);
         persist(state);
         refreshFeatureGates(state);
-        if (newError && alertsKept(state)) ServiceVisitAlerts.restoreFailed(error);
+        // A failed restore is a safety signal: told for every hidden visit, even one that keeps no alerts.
+        if (newError && state.optBoolean("hidden", false)) ServiceVisitAlerts.restoreFailed(error);
 
         JSONObject result = getStatus();
         result.put("success", false);
@@ -1146,11 +1149,11 @@ public final class ServiceModeManager {
         return preset;
     }
 
-    /** [value] as an exit combo: 1 to 16 key codes, each from 1 to 1000; null when it is not one. */
+    /** [value] as an exit combo: 3 to 16 key codes, each an int from 1 to 1000; null when it is not one. */
     private static JSONArray exitKeys(Object value) {
         if (!(value instanceof JSONArray)) return null;
         JSONArray given = (JSONArray) value;
-        if (given.length() == 0 || given.length() > MAX_EXIT_KEYS) return null;
+        if (given.length() < MIN_EXIT_KEYS || given.length() > MAX_EXIT_KEYS) return null;
         JSONArray keys = new JSONArray();
         for (int i = 0; i < given.length(); i++) {
             Object code = given.opt(i);

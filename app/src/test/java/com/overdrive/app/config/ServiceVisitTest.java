@@ -11,6 +11,8 @@ import org.junit.Test;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -175,6 +177,40 @@ public class ServiceVisitTest {
         ServiceVisit.apply(true, new JSONObject());
         now.addAndGet(ServiceVisit.CONFIG_CACHE_MS + 1);
         assertTrue("the camera daemon's own state is authoritative there", ServiceVisit.isHiddenInConfig());
+    }
+
+    @Test
+    public void resetDrainsPendingListenerCalls() throws Exception {
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        List<Boolean> before = new CopyOnWriteArrayList<>();
+        ServiceVisit.addListener(hidden -> {
+            before.add(hidden);
+            if (!hidden) return;
+            inside.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        // One listener call is running (held), and one more is queued behind it, when the reset comes.
+        ServiceVisit.apply(true, new JSONObject());
+        assertTrue(inside.await(5, TimeUnit.SECONDS));
+        ServiceVisit.apply(false, null);
+        Thread reset = new Thread(ServiceVisit::resetForTest, "reset");
+        reset.start();
+        reset.join(300);
+        release.countDown();
+        reset.join(10_000);
+        assertFalse(reset.isAlive());
+
+        // Both calls were delivered before the reset finished: none dropped, none left to run into the next test.
+        assertEquals(List.of(true, false), before);
+        ServiceVisit.addListener(seen::add);
+        ServiceVisit.apply(true, new JSONObject());
+        ServiceVisit.drainForTest();
+        assertEquals("only what happened after the reset", List.of(true), seen);
     }
 
     @Test
