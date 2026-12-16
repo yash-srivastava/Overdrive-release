@@ -1,5 +1,8 @@
 package com.overdrive.app.overlay;
 
+import static com.overdrive.app.config.SourceTextForTest.body;
+import static com.overdrive.app.config.SourceTextForTest.count;
+import static com.overdrive.app.config.SourceTextForTest.withoutComments;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -341,65 +344,7 @@ public class ServiceVisitOverlayGatesTest {
                 .contains("ServiceModeFeatureGate.isPaused(\"widgets\")"));
     }
 
-    // ── source helpers ──────────────────────────────────────────────────────────────────────────────────
-
-    /** The code of the method that starts at {@code signature}, through its closing brace, without comments. */
-    private static String body(String source, String signature) {
-        String code = withoutComments(source);
-        int start = code.indexOf(signature);
-        assertTrue("missing: " + signature, start >= 0);
-        assertEquals("not unique: " + signature, start, code.lastIndexOf(signature));
-        int depth = 0;
-        for (int i = code.indexOf('{', start); i >= 0 && i < code.length(); i++) {
-            char c = code.charAt(i);
-            if (c == '"' || c == '\'') {
-                i = endOfLiteral(code, i);
-            } else if (c == '{') {
-                depth++;
-            } else if (c == '}' && --depth == 0) {
-                return code.substring(start, i + 1);
-            }
-        }
-        throw new AssertionError("unbalanced: " + signature);
-    }
-
-    /** {@code source} without its line and block comments; string and char literals are kept as they are. */
-    private static String withoutComments(String source) {
-        StringBuilder code = new StringBuilder(source.length());
-        for (int i = 0; i < source.length(); i++) {
-            char c = source.charAt(i);
-            if (c == '"' || c == '\'') {
-                int end = endOfLiteral(source, i);
-                code.append(source, i, end + 1);
-                i = end;
-            } else if (c == '/' && i + 1 < source.length() && source.charAt(i + 1) == '/') {
-                int lineEnd = source.indexOf('\n', i);
-                i = (lineEnd < 0 ? source.length() : lineEnd) - 1;
-            } else if (c == '/' && i + 1 < source.length() && source.charAt(i + 1) == '*') {
-                int commentEnd = source.indexOf("*/", i + 2);
-                i = commentEnd < 0 ? source.length() : commentEnd + 1;
-            } else {
-                code.append(c);
-            }
-        }
-        return code.toString();
-    }
-
-    private static int endOfLiteral(String source, int open) {
-        char quote = source.charAt(open);
-        for (int i = open + 1; i < source.length(); i++) {
-            char c = source.charAt(i);
-            if (c == '\\') i++;
-            else if (c == quote) return i;
-        }
-        throw new AssertionError("unterminated literal at " + open);
-    }
-
-    private static int count(String text, String needle) {
-        int n = 0;
-        for (int at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length())) n++;
-        return n;
-    }
+    // ── source helpers (the parser is SourceTextForTest's) ─────────────────────────────────────────────
 
     private static String read(String relativePath) throws Exception {
         Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
