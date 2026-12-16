@@ -675,6 +675,50 @@ public class ServiceModeHiddenTest {
         }
     }
 
+    @Test
+    public void shellReadAppsAreCheckedAboutOnceAMinute() throws Exception {
+        // Another user below Android 11: each read of an app is a dumpsys under the manager's lock. Found disabled, it
+        // is read again after a minute; at once after any change; End always reads.
+        fake.user = 10;
+        fake.cheapReads = false;
+        fake.addApp(APP, 0);
+        assertTrue(ServiceModeManager.startServiceMode(tomorrow(), new JSONArray().put(APP),
+                new JSONArray().put("keymap")).optBoolean("success"));
+        assertEquals(3, (int) fake.apps.get(APP));
+        fake.appReads = 0;
+        tickAfter(15_000L);
+        assertEquals("right after the disable, checked", 1, fake.appReads);
+        tickAfter(15_000L);
+        tickAfter(15_000L);
+        tickAfter(15_000L);
+        assertEquals("found disabled 45 s ago: not read", 1, fake.appReads);
+        tickAfter(15_000L);
+        assertEquals("a minute on", 2, fake.appReads);
+        // Turned back on meanwhile: that read finds it, it is disabled again, and checked at the next tick.
+        fake.apps.put(APP, 0);
+        tickAfter(ServiceModeManager.APP_VERIFY_MS);
+        assertEquals(3, (int) fake.apps.get(APP));
+        assertEquals(2, count(fake.shells, "pm disable-user --user 10 " + quote(APP)));
+        int before = fake.appReads;
+        tickAfter(15_000L);
+        assertEquals(before + 1, fake.appReads);
+        // End reads whatever was verified, and puts it back.
+        before = fake.appReads;
+        assertTrue(ServiceModeManager.endServiceMode().optBoolean("success"));
+        assertTrue(fake.appReads > before);
+        assertEquals(0, (int) fake.apps.get(APP));
+
+        // Read in process (the head unit's own user, or Android 11 on): every tick, as before.
+        fake.reset();
+        fake.addApp(APP, 0);
+        assertTrue(ServiceModeManager.startServiceMode(tomorrow(), new JSONArray().put(APP),
+                new JSONArray().put("keymap")).optBoolean("success"));
+        fake.appReads = 0;
+        for (int i = 0; i < 4; i++) tickAfter(15_000L);
+        assertEquals(4, fake.appReads);
+        ServiceModeManager.endServiceMode();
+    }
+
     // ---- Restart mid-visit ----
 
     @Test
@@ -1300,6 +1344,10 @@ public class ServiceModeHiddenTest {
         final Map<String, Integer> coresApps = new HashMap<>();
         /** The user a visit acts in (ShellUser.targetUserId): -1 when unknown, the commands then name none. */
         int user = -1;
+        /** An app's state is read in process (cheap); false: through the shell (another user below Android 11). */
+        boolean cheapReads = true;
+        /** Reads of an app's state. */
+        int appReads;
         long now = System.currentTimeMillis();
         long elapsed = 5_000_000L;
         final long bootCount = 7L;
@@ -1340,6 +1388,8 @@ public class ServiceModeHiddenTest {
             apps.clear();
             coresApps.clear();
             user = -1;
+            cheapReads = true;
+            appReads = 0;
             global = null;
             entry = 0;
             entryFailures = 0;
@@ -1449,8 +1499,11 @@ public class ServiceModeHiddenTest {
 
         @Override public int targetUser() { return user; }
 
+        @Override public boolean packageReadsCheap(int user) { return cheapReads; }
+
         @Override
         public int packageState(String pkg, int user) {
+            appReads++;
             Integer state = (user == this.user ? apps : coresApps).get(pkg);
             if (state == null) throw new IllegalArgumentException("Unknown package: " + pkg);
             return state;

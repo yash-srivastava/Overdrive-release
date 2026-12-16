@@ -105,6 +105,12 @@ interface ServiceModePlatform {
     /** Whether [pkg] is installed for [user]; true when that can't be told. */
     boolean packageInstalled(String pkg, int user);
 
+    /**
+     * Whether a package's state in [user] is read in process (cheap); false when each read is a shell `dumpsys` (another
+     * user below Android 11), which the reconcile tick then reads about once a minute once verified.
+     */
+    boolean packageReadsCheap(int user);
+
     /** The third-party launchable apps Service Mode may hide. */
     JSONArray launchableApps();
 
@@ -413,6 +419,11 @@ interface ServiceModePlatform {
             }
         }
 
+        @Override
+        public boolean packageReadsCheap(int user) {
+            return contexts.forUser(user) != null;
+        }
+
         /** [pkg] as `dumpsys package` prints it (its per-user lines among the rest); throws when that fails. */
         private String dumpPackage(String pkg) {
             Shell dump = shell.run("dumpsys package " + ServiceModeManager.shellQuote(pkg), SHELL_TIMEOUT_MS);
@@ -420,40 +431,9 @@ interface ServiceModePlatform {
             return dump.out;
         }
 
-        /**
-         * [pkg]'s enabled state in [user] from `dumpsys package` [dump]: its first "User N:" line (the package; a
-         * hidden system copy would follow) gives installed= and enabled=. IllegalArgumentException only when the dump
-         * says it is not installed for [user] (installed=false) or at all (Unable to find package: [pkg]);
-         * IllegalStateException for anything else it can't tell, so the step tries again.
-         */
+        /** [pkg]'s enabled state in [user] from `dumpsys package` [dump] ({@link com.overdrive.app.util.PackageDump}). */
         static int userPackageState(String dump, String pkg, int user) {
-            String text = dump == null ? "" : dump;
-            java.util.regex.Matcher line = java.util.regex.Pattern
-                    .compile("(?m)^\\s*User " + user + ": (.*)$").matcher(text);
-            if (!line.find()) {
-                if (!text.contains("Package [" + pkg + "]")
-                        && text.contains("Unable to find package: " + pkg)) {
-                    throw new IllegalArgumentException("Unknown package: " + pkg);
-                }
-                throw new IllegalStateException("no state for " + pkg + " in user " + user);
-            }
-            java.util.regex.Matcher installed =
-                    java.util.regex.Pattern.compile("\\binstalled=(true|false)\\b").matcher(line.group(1));
-            java.util.regex.Matcher enabled =
-                    java.util.regex.Pattern.compile("\\benabled=(\\d+)\\b").matcher(line.group(1));
-            boolean said = installed.find();
-            if (said && "false".equals(installed.group(1))) {
-                throw new IllegalArgumentException("Not installed for user " + user + ": " + pkg);
-            }
-            if (!said || !enabled.find()) {
-                throw new IllegalStateException("unreadable state for " + pkg + " in user " + user);
-            }
-            try {
-                return Integer.parseInt(enabled.group(1));
-            } catch (NumberFormatException garbled) {
-                // (An IllegalArgumentException, which would read as "not installed".)
-                throw new IllegalStateException("unreadable state for " + pkg + " in user " + user);
-            }
+            return com.overdrive.app.util.PackageDump.enabledState(dump, pkg, user);
         }
 
         /**

@@ -101,6 +101,13 @@ public final class ServiceModeManager {
      * at the very next tick after any hide or failure.
      */
     static final long ENTRY_VERIFY_MS = 60_000L;
+    /**
+     * A hidden app found disabled, when each read of it is a shell dumpsys (another user below Android 11), is read
+     * again after this long; at once after any change or failure; End always reads.
+     */
+    static final long APP_VERIFY_MS = 60_000L;
+    // When each such app was last found disabled (elapsed, ms). Guarded by LOCK.
+    private static final java.util.Map<String, Long> appVerifiedAtMs = new java.util.HashMap<>();
     // When the entry was last found off (elapsed, ms), -1 when it must be asked at the next tick. Guarded by LOCK.
     private static long entryVerifiedAtMs = -1L;
     private static final DaemonLogger logger = DaemonLogger.getInstance(TAG);
@@ -632,13 +639,19 @@ public final class ServiceModeManager {
         // A hidden visit's own steps come before any app, and are re-asserted on every tick.
         boolean entryChanged = state.optBoolean("hidden", false) && hideLocked(state, failures);
         JSONArray packages = state.optJSONArray("hiddenPackages");
+        // Read through the shell (a dumpsys each, under this lock): an app found disabled is read about once a minute.
+        boolean shellReads = packages != null && packages.length() > 0
+                && !platform.packageReadsCheap(targetUser(state));
+        long tickAt = platform.elapsedRealtime();
         if (packages != null) {
             for (int i = 0; i < packages.length(); i++) {
                 String pkg = packages.optString(i, "");
                 if (pkg.isEmpty()) continue;
+                if (shellReads && appVerifiedLocked(pkg, tickAt)) continue;
 
                 int currentState = getPackageEnabledState(pkg, targetUser(state));
                 if (currentState < 0) {
+                    appVerifiedAtMs.remove(pkg);
                     if (isPackageInstalled(pkg, targetUser(state))) {
                         failures.add(Messages.get("service_mode.package_state_unreadable", pkg));
                     }
@@ -647,7 +660,12 @@ public final class ServiceModeManager {
                 // A disabled app may no longer appear in the launchable-app picker.
                 // Revalidate only when re-disabling an enabled app, immediately
                 // before invoking pm disable-user, including on later ticks.
-                if (!isEnabledState(currentState)) continue;
+                if (!isEnabledState(currentState)) {
+                    if (shellReads) appVerifiedAtMs.put(pkg, tickAt);
+                    continue;
+                }
+                // Changed below: checked again at the next tick.
+                appVerifiedAtMs.remove(pkg);
                 if (!platform.isLaunchable(pkg)) {
                     failures.add(Messages.get("service_mode.package_not_verified_skipped", pkg));
                     continue;
@@ -678,6 +696,12 @@ public final class ServiceModeManager {
         return error;
     }
 
+    /** Guarded by LOCK: [pkg] was found disabled less than {@link #APP_VERIFY_MS} ago (by a shell read). */
+    private static boolean appVerifiedLocked(String pkg, long now) {
+        Long at = appVerifiedAtMs.get(pkg);
+        return at != null && now >= at && now - at < APP_VERIFY_MS;
+    }
+
     /**
      * Restore everything the visit changed (the gates are already off): a hidden
      * visit's entry, then its setting, then the apps. The state is cleared only
@@ -685,6 +709,8 @@ public final class ServiceModeManager {
      */
     private static JSONObject restoreLocked(JSONObject state) throws Exception {
         platform.requireContext(platform.targetUser());
+        // End reads every app, whatever was verified; a later visit starts from fresh reads.
+        appVerifiedAtMs.clear();
         List<String> failures = new ArrayList<>();
         boolean hidden = state.optBoolean("hidden", false);
         if (hidden) {
@@ -1520,6 +1546,7 @@ public final class ServiceModeManager {
             manualTicks = test != null;
             guardInitialized = false;
             entryVerifiedAtMs = -1L;
+            appVerifiedAtMs.clear();
             if (scheduler != null) {
                 scheduler.shutdownNow();
                 scheduler = null;
