@@ -866,12 +866,13 @@ var RemoteAccess = (function () {
     function actionsLocked() {
         return !!(state.status && state.status.capabilities && state.status.capabilities.actionsLocked === true);
     }
-    // BYD100F: detection only. The server holds the switches off too.
+    // BYD100F: detection only. The server holds the switches off too. Cloud fallback stays live: the
+    // dashboard Lock and Unlock buttons use it.
     function applyActionsLock() {
         var locked = actionsLocked();
         el('raActionsLocked').hidden = !locked;
         if (!locked) return;
-        ['raUnlockOnArrival', 'raLockOnDeparture', 'raCloudFallback', 'raKeyFobLockEnabled', 'raPhonePriority',
+        ['raUnlockOnArrival', 'raLockOnDeparture', 'raKeyFobLockEnabled', 'raPhonePriority',
             'raLockWithKeyInside', 'raRestrictUnlockSafeZones', 'raRestrictLockSafeZones',
             'raParkedBluetoothSafeZones', 'raNotifyPush', 'raNotifyTelegram'].forEach(function (id) {
             el(id).checked = false;
