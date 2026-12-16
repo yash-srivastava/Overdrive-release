@@ -176,6 +176,8 @@ final class Pane implements PaneLayers.ProbeListener {
     /** panenav: until when (uptime ms) the launch waits for Android to let a held-back start through. */
     private long heldUntil;
     private int heldTries;
+    /** A held-back start that waits for the pane to show ({@link #setShown}); null when none. Host thread. */
+    @Nullable private Runnable heldForShown;
     /** panenav: roots moved (or tried) off the display from under the pane's app, by root id, with the time. */
     private final java.util.HashMap<Integer, Long> outTried = new java.util.HashMap<>(4);
     /**
@@ -467,6 +469,7 @@ final class Pane implements PaneLayers.ProbeListener {
     private int newApp() {
         heldUntil = 0L;
         heldTries = 0;
+        heldForShown = null;
         outTried.clear();
         openedUntil = 0L; // paneapps
         openedTakes = 0;
@@ -701,6 +704,15 @@ final class Pane implements PaneLayers.ProbeListener {
                 heldUntil = 0L; // Android ran the held start after all
                 return;
             }
+        }
+        if (!shown) {
+            // Hidden (BYD's camera view over the home, which is what holds the starts back): the app would start out of
+            // sight on a busy head unit (OverDrive Map's cold start under the view, car log 2026-12-16). It waits as
+            // starting and asks again as soon as the pane shows.
+            heldUntil = Long.MAX_VALUE;
+            heldForShown = () -> retryHeldStart(intent, seq);
+            logger.info("Pane " + key + ": held start of " + pkg + " waits for the pane to show");
+            return;
         }
         int r = PaneTasks.start(intent, displayId, ownerUid / 100_000);
         logger.info("Pane " + key + ": held start of " + pkg + " asked again -> " + r);
@@ -1328,6 +1340,13 @@ final class Pane implements PaneLayers.ProbeListener {
             return;
         }
         wake();
+        Runnable held = heldForShown;
+        if (held != null) {
+            // The start that waited for the pane to show asks now (Android may still hold it a moment: it waits again).
+            heldForShown = null;
+            heldUntil = SystemClock.uptimeMillis() + HELD_MS;
+            handler.post(held);
+        }
         // Showing a promoted pane brings its app home from full screen.
         if (state.phase == PanesContract.PHASE_PROMOTED && promotedTask > 0) demote(-2, null);
     }

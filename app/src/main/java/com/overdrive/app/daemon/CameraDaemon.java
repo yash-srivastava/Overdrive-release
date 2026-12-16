@@ -676,9 +676,6 @@ public class CameraDaemon {
         }
         log("PID: " + android.os.Process.myPid() + ", UID: " + android.os.Process.myUid());
 
-        // Grant all manifest permissions via shell (supplements PermissionBypassContext)
-        PermissionGranter.grantAllPermissions(APP_PACKAGE_NAME());
-
         // Global exception handler - NEVER let the daemon die from uncaught exceptions
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             if (!(throwable instanceof ThreadDeath)) {
@@ -826,6 +823,9 @@ public class CameraDaemon {
                 sharedAppContext = createAppContext();
             } catch (Throwable ignored) {}
         }
+        // Grant all manifest permissions via shell (supplements PermissionBypassContext). After the context: its
+        // package manager says which permissions pm grant could ever change, so the rest cost no process.
+        PermissionGranter.grantAllPermissions(APP_PACKAGE_NAME(), packageManagerOf(sharedAppContext));
         // BYD SDK vehicle events on their own thread, bound before the first device is made (BydEventThread): on the
         // main thread they fell minutes behind on a drive (2026-12-05).
         if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
@@ -841,6 +841,8 @@ public class CameraDaemon {
         // Whether BYD's camera view closes by itself after R, and what OverDrive did since R when it doesn't (idle
         // between R exits).
         com.overdrive.app.camera.BydCameraViewWatch.start();
+        // OverDrive steps back while BYD's camera view is up, and non-critical work waits out the ACC-on start-up.
+        com.overdrive.app.priority.ReversePriority.start();
 
         try {
             com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
@@ -1102,7 +1104,10 @@ public class CameraDaemon {
                     if (idxOk) {
                         log("RecordingsIndex initialized in "
                                 + (System.currentTimeMillis() - t0) + "ms — kicking off async warmup");
-                        com.overdrive.app.server.RecordingsIndex.getInstance().warmupAsync();
+                        // (its full pass over every indexed file waits out the start-up and BYD's camera view; new
+                        // clips are indexed by the event queue meanwhile)
+                        com.overdrive.app.priority.ReversePriority.whenFree(
+                                com.overdrive.app.server.RecordingsIndex.getInstance()::warmupAsync);
                         try { com.overdrive.app.server.timeline.TimelineEnricher.start(); } catch (Throwable ignored) { }
                         try {
                             RecordingsIndexFileWatcher.getInstance().start();
@@ -2649,8 +2654,9 @@ public class CameraDaemon {
         // reconcile cadence for the rest of the daemon's life.
         memoryLogScheduler.scheduleAtFixedRate(() -> {
             try {
-                com.overdrive.app.server.RecordingsIndex.getInstance()
-                        .requestReconcile("hourly-integrity");
+                // (not while BYD's camera view is up: it waits for it to close)
+                com.overdrive.app.priority.ReversePriority.whenFree(() -> com.overdrive.app.server.RecordingsIndex
+                        .getInstance().requestReconcile("hourly-integrity"));
             } catch (Throwable t) {
                 log("RecordingsIndex reconcile request failed: "
                     + t.getClass().getSimpleName() + ": " + t.getMessage());
@@ -2676,6 +2682,8 @@ public class CameraDaemon {
         geoBackfillScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("GeoBackfill", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
         geoBackfillScheduler.scheduleAtFixedRate(() -> {
             try {
+                // Non-critical while OverDrive steps back (BYD's camera view, the start-up): the next tick sweeps.
+                if (com.overdrive.app.priority.ReversePriority.held()) return;
                 com.overdrive.app.geo.GeoBackfillSweep.run();
             } catch (Throwable t) {
                 log("Geo backfill tick failed: "
@@ -2695,6 +2703,8 @@ public class CameraDaemon {
         // scheduleAtFixedRate cancels a recurring task on first uncaught throw.
         memoryLogScheduler.scheduleAtFixedRate(() -> {
             try {
+                // Non-critical while OverDrive steps back: the next hourly tick sends it.
+                if (com.overdrive.app.priority.ReversePriority.held()) return;
                 com.overdrive.app.analytics.AnalyticsPinger.INSTANCE.maybePing(
                     System.currentTimeMillis());
             } catch (Throwable t) {
@@ -8816,8 +8826,11 @@ public class CameraDaemon {
         } catch (Throwable t) {
             log("Trip Briefing ACC edge failed: " + t.getMessage());
         }
-        // A scheduled AI insight the car slept through (or the provider kept refusing) is made at the next start.
-        if (!accIsOff) com.overdrive.app.genai.GenAiInsights.catchUpAsync();
+        // A scheduled AI insight the car slept through (or the provider kept refusing) is made at the next start, once
+        // the ACC-on start-up (and BYD's camera view) is over.
+        if (!accIsOff) {
+            com.overdrive.app.priority.ReversePriority.whenFree(com.overdrive.app.genai.GenAiInsights::catchUpAsync);
+        }
 
         if (accIsOff) {
             // DiLink 5 must retain an independent local ACC-ON recovery path
@@ -9591,6 +9604,10 @@ public class CameraDaemon {
         try {
             // After each R: does BYD's camera view close by itself (posts and returns).
             com.overdrive.app.camera.BydCameraViewWatch.onGearChanged(gear);
+        } catch (Throwable ignored) {}
+        try {
+            // R: OverDrive steps back for BYD's camera view (posts and returns).
+            com.overdrive.app.priority.ReversePriority.onGear(gear);
         } catch (Throwable ignored) {}
         try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);
@@ -11039,6 +11056,17 @@ public class CameraDaemon {
             e.printStackTrace();
         } catch (LinkageError e) {
             log("Failed to initialize Vehicle Data Monitor: " + e);
+        }
+    }
+
+    /** {@code context}'s package manager, or null without a context or when it has none. */
+    @androidx.annotation.Nullable
+    private static android.content.pm.PackageManager packageManagerOf(
+            @androidx.annotation.Nullable android.content.Context context) {
+        try {
+            return context != null ? context.getPackageManager() : null;
+        } catch (Throwable unavailable) {
+            return null;
         }
     }
 

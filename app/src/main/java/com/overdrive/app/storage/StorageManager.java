@@ -710,11 +710,16 @@ public class StorageManager {
 
     private void enqueueMediaScan(Runnable task) {
         if (task == null || mediaScanExecutor.isShutdown()) return;
-        try {
-            mediaScanExecutor.execute(task);
-        } catch (RejectedExecutionException ignored) {
-            // shutdown race: media indexing is best-effort
-        }
+        // Gallery indexing is non-critical: while OverDrive steps back (BYD's camera view, the ACC-on start-up) it
+        // waits, in order; the clip itself is already saved.
+        com.overdrive.app.priority.ReversePriority.whenFree(() -> {
+            if (mediaScanExecutor.isShutdown()) return;
+            try {
+                mediaScanExecutor.execute(task);
+            } catch (RejectedExecutionException ignored) {
+                // shutdown race: media indexing is best-effort
+            }
+        });
     }
 
     // Deferred-cleanup queue: when a save event fires while encoder is mid-

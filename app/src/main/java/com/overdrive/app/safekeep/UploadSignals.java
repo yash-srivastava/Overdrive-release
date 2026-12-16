@@ -76,6 +76,8 @@ public final class UploadSignals {
         public boolean bsVisible;
         public boolean voiceBusy;
         public boolean devView;
+        /** OverDrive steps back (BYD's camera view, the ACC-on start-up): clips wait as for the views above. */
+        public boolean priorityHeld;
         public boolean eventActive;
         public boolean writing;
         public long writerLagMs;
@@ -92,7 +94,7 @@ public final class UploadSignals {
         }
 
         public boolean interactive() {
-            return bsVisible || voiceBusy || devView;
+            return bsVisible || voiceBusy || devView || priorityHeld;
         }
     }
 
@@ -245,6 +247,7 @@ public final class UploadSignals {
             s.devView = RemoteDevViewApiHandler.isSessionActive();
         } catch (Throwable ignored) {
         }
+        s.priorityHeld = com.overdrive.app.priority.ReversePriority.held();
         try {
             GpuSurveillancePipeline p = CameraDaemon.getGpuPipeline();
             if (p != null) {

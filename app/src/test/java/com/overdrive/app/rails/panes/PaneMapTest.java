@@ -224,6 +224,46 @@ public class PaneMapTest {
     }
 
     @Test
+    public void bydsCameraViewHidesTheMapsPaneWhateverBecameOfThePanesWord() {
+        com.overdrive.app.navmap.MapPaneVisibility.State s = new com.overdrive.app.navmap.MapPaneVisibility.State();
+        // The map started behind BYD's view: the pane's "hidden" came before its receiver; the priority word didn't.
+        assertTrue(s.camera(true, 1_000L));
+        assertTrue(s.getHidden());
+        assertEquals(1_000L, s.getHiddenAt());
+        // a start on its display doesn't show it while the view is up
+        assertFalse(s.shownBy(4, 2_000L, false));
+        assertTrue(s.getHidden());
+        // the pane's own word comes too: still hidden; the view closes: the pane's word decides
+        assertFalse(s.core(4, false, 4, 3_000L));
+        assertFalse(s.camera(false, 4_000L));
+        assertTrue(s.getHidden());
+        // the next view, over a pane already hidden by its word; the pane in view again means the view went too
+        // (the priority word's "over" comes after a short hold)
+        assertFalse(s.camera(true, 5_000L));
+        assertTrue(s.core(4, true, 4, 6_000L));
+        assertFalse(s.getHidden());
+        assertFalse(s.getBehindCamera());
+        // the priority word over: shown at once, the pane's word lost or not
+        assertTrue(s.camera(true, 7_000L));
+        assertTrue(s.camera(false, 8_000L));
+        assertFalse(s.getHidden());
+        // a touch means the owner sees it
+        assertTrue(s.camera(true, 9_000L));
+        assertTrue(s.shownBy(4, 10_000L, true));
+        assertFalse(s.getHidden());
+    }
+
+    @Test
+    public void theMapsPaneFollowsThePriorityWordFromItsStart() throws Exception {
+        String map = read("app/src/main/java/com/overdrive/app/navmap/RoadSenseMapActivity.kt");
+        String register = body(map, "private fun registerPaneVisibility()");
+        // the value as the process knows it now, before any change is heard
+        assertTrue(register.contains("paneBehindCamera(com.overdrive.app.priority.PriorityClient.reverse())"));
+        assertTrue(register.contains("PriorityClient.addListener(cameraWord)"));
+        assertTrue(body(map, "private fun paneBehindCamera(").contains("onPaneShownChanged("));
+    }
+
+    @Test
     public void theStartsMainThreadStallsAddUpLateBeats() {
         com.overdrive.app.navmap.MapPaneVisibility.MainThreadStalls m =
                 new com.overdrive.app.navmap.MapPaneVisibility.MainThreadStalls(50L, 16L);
