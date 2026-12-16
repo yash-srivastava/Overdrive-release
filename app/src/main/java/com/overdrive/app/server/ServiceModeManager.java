@@ -1041,7 +1041,8 @@ public final class ServiceModeManager {
         return Messages.get("service_mode.entry_restore_failed", describe(result));
     }
 
-    private static int snapshotEntryState(JSONObject state) {
+    /** The entry state End puts back: the snapshot's, when it is an enabled state, else DEFAULT. */
+    static int snapshotEntryState(JSONObject state) {
         JSONObject snapshot = state.optJSONObject("snapshot");
         int recorded = snapshot == null ? PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
                 : snapshot.optInt("entryState", PackageManager.COMPONENT_ENABLED_STATE_DEFAULT);
@@ -1049,13 +1050,13 @@ public final class ServiceModeManager {
     }
 
     /** Whether the visit recorded the app-info icons setting: only then is it changed, restored or rescued. */
-    private static boolean hasIconSnapshot(JSONObject state) {
+    static boolean hasIconSnapshot(JSONObject state) {
         JSONObject snapshot = state.optJSONObject("snapshot");
         return snapshot != null && snapshot.optBoolean(SNAPSHOT_GLOBAL_APPLIES, true) && snapshot.has(SNAPSHOT_ICONS);
     }
 
     /** The app-info icons setting before the visit; null when it was unset. */
-    private static String iconSnapshot(JSONObject state) {
+    static String iconSnapshot(JSONObject state) {
         JSONObject snapshot = state.optJSONObject("snapshot");
         if (snapshot == null || snapshot.isNull(SNAPSHOT_ICONS)) return null;
         return snapshot.optString(SNAPSHOT_ICONS, "");

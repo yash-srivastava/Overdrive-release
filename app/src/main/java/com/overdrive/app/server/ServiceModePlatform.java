@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.os.SystemClock;
 
 import com.overdrive.app.automation.Automations;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.launcher.AppLauncher;
@@ -120,6 +121,10 @@ interface ServiceModePlatform {
         private static final DaemonLogger logger = DaemonLogger.getInstance("ServiceMode");
         private static final String APP_PACKAGE = "com.overdrive.app";
         private static final String MAIN_ACTIVITY = "com.overdrive.app.ui.MainActivity";
+        /** The app's provider, whose serviceVisit method changes the app's own entry (ServiceVisitEntry). */
+        private static final String ENTRY_URI = "content://" + com.overdrive.rails.RailsContract.AUTHORITY;
+        /** How `content call` prints the provider's answer. */
+        private static final String ANSWER = "Result: Bundle[{";
 
         /** A global setting from the settings provider: null when it is unset; throws when it can't be read. */
         interface GlobalReader {
@@ -223,8 +228,74 @@ interface ServiceModePlatform {
 
         @Override
         public Entry entry(int user, String action, int state) {
-            // Only the app may change its own component; until its provider method answers, nothing is changed.
-            return new Entry(false, entryState(user), "the app's entry switch is not available");
+            // Only the app may change its own component: its shell-only provider does it as the app, the way
+            // LauncherBundle has the launcher flip its own HOME alias.
+            return entryAnswer(shell(entryCommand(user, action, state)));
+        }
+
+        /** The content call for [action] in [user]: show carries the state to restore, hide the visit's keep options. */
+        private static String entryCommand(int user, String action, int state) {
+            StringBuilder command = new StringBuilder("content call");
+            String userFlag = ServiceModeManager.userFlag(user);
+            if (!userFlag.isEmpty()) command.append(' ').append(userFlag);
+            command.append(" --uri ").append(ENTRY_URI)
+                    .append(" --method ").append(ServiceVisit.PROVIDER_METHOD)
+                    .append(" --arg ").append(ServiceModeManager.shellQuote(action));
+            if ("show".equals(action)) {
+                command.append(" --extra ").append(ServiceModeManager.shellQuote("state:i:" + state));
+            } else if ("hide".equals(action)) {
+                command.append(" --extra ").append(ServiceModeManager.shellQuote("keep:s:" + visitKeep()));
+            }
+            return command.toString();
+        }
+
+        /** The visit's keep options as this daemon applied them, every option present. */
+        private static String visitKeep() {
+            JSONObject keep = new JSONObject();
+            try {
+                for (String option : new String[] {
+                        ServiceVisit.KEEP_DASHCAM, ServiceVisit.KEEP_CABIN_AUDIO, ServiceVisit.KEEP_ALERTS}) {
+                    keep.put(option, ServiceVisit.keeps(option));
+                }
+            } catch (JSONException impossible) {
+                // A boolean under a constant key can't fail.
+            }
+            return keep.toString();
+        }
+
+        /**
+         * The app's answer as `content call` prints it: "Result: Bundle[{ok=true, state=2}]". The command exits 0
+         * even when the provider can't be reached or answers null, so nothing else counts. A Bundle prints its keys
+         * in hash order (ok, error, state): the first "ok=" and the last "state=" are the app's, whatever its error
+         * text says.
+         */
+        private static Entry entryAnswer(Shell result) {
+            int start = result.out.indexOf(ANSWER);
+            if (!result.ok || start < 0) {
+                String why = result.out.isEmpty() || result.out.endsWith("Result: null")
+                        ? "the app did not answer" : result.out;
+                return new Entry(false, -1, why);
+            }
+            String reply = result.out.substring(start + ANSWER.length());
+            int end = reply.lastIndexOf("}]");
+            if (end >= 0) reply = reply.substring(0, end);
+            int stateKey = reply.lastIndexOf("state=");
+            int state = -1;
+            if (stateKey >= 0) {
+                try {
+                    state = Integer.parseInt(reply.substring(stateKey + "state=".length()).trim());
+                } catch (NumberFormatException unreadable) {
+                    state = -1;
+                }
+            }
+            boolean ok = reply.equals("ok=true") || reply.startsWith("ok=true, ");
+            if (ok && state >= 0) return new Entry(true, state, "");
+            if (ok) return new Entry(false, -1, "unexpected answer: " + reply);
+            int error = reply.indexOf("error=");
+            int errorEnd = reply.lastIndexOf(", state=");
+            String why = error < 0 ? reply
+                    : reply.substring(error + "error=".length(), errorEnd > error ? errorEnd : reply.length());
+            return new Entry(false, state, why.isEmpty() ? reply : why);
         }
 
         @Override
