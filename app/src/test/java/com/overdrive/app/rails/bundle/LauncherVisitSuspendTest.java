@@ -1051,6 +1051,30 @@ public class LauncherVisitSuspendTest {
     }
 
     @Test
+    public void homeMovedAfterAKeptRoundReadsTheEntriesNextRound() throws Exception {
+        // No other home at the start: the launcher stays the home and keeps its HOME entry. BYD's home turns up (turned
+        // on, say) less than a minute after the entries were read: HOME moves at once, without a read, and the HOME
+        // entry it kept goes off at the next round, not up to a minute later.
+        car.stock = null;
+        LauncherVisit v = visit();
+        v.onVisit(true, false);
+        assertEquals(ENABLED, car.homeEntry);
+        car.stock = BYD_HOME;
+        car.clock += 10_000L;
+        v.tick();
+        assertEquals(BYD_HOME, car.home);
+        car.clock += 10_000L;
+        car.changes.clear();
+        v.tick();
+        assertEquals(Collections.singletonList("setHomeEntry off"), car.changes);
+        assertEquals(DISABLED, car.homeEntry);
+        v.onVisit(false, false);
+        assertEquals(LAUNCHER_HOME, car.home);
+        assertEquals(ENABLED, car.homeEntry);
+        assertFalse(file.exists());
+    }
+
+    @Test
     public void nothingChangesOutsideAVisit() throws Exception {
         LauncherVisit v = visit();
         assertFalse(v.mutes());

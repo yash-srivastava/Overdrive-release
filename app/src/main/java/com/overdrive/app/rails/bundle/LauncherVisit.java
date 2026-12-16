@@ -480,7 +480,9 @@ final class LauncherVisit {
                 }
             }
             entriesCheckedAtMs = asWanted ? now : NOT_CHECKED;
-        } else if (!on) {
+        } else if (!on || moveHome) {
+            // Off: read at once when it is on again. HOME moved without a read (the last round kept it, with no other
+            // home then): the HOME entry it kept on is read, and goes off, at the next round.
             entriesCheckedAtMs = NOT_CHECKED;
         }
         if (moveHome) add(how, env.awaitHome(false) ? "HOME moved" : "HOME not confirmed yet");
