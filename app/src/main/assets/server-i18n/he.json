@@ -2929,7 +2929,8 @@
     "entry_restore_failed": "הסמל של OverDrive עדיין לא חזר: {0}",
     "icon_setting_failed": "הגדרת הסמלים של פרטי האפליקציה עדיין לא שונתה: {0}",
     "icon_setting_restore_failed": "הגדרת הסמלים של פרטי האפליקציה עדיין לא שוחזרה: {0}",
-    "paused_hidden": "מושהה בזמן ש-OverDrive מוסתר על ידי מצב שירות."
+    "paused_hidden": "מושהה בזמן ש-OverDrive מוסתר על ידי מצב שירות.",
+    "update_held": "סיים את מצב השירות לפני עדכון OverDrive."
   },
   "screen_deterrent": {
     "default_headline": "אתה מצולם",
