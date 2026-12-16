@@ -70,14 +70,15 @@ class CardValues(private val values: Map<String, Any?>, val currency: String = "
 }
 
 /**
- * Car controls: what the car's core can do: [available] false while it can't run any (an older core, core away);
- * [unsupported] the controls it can't do on this car (com.overdrive.glasskit.car.CarControls ids); [locked] the ones a
- * Launcher Mode locks now. Immutable, equal by content.
+ * Car controls: what the car's core can do: [available] false while it can't run any (an older core, core away;
+ * [older] says it is the first); [unsupported] the controls it can't do on this car (com.overdrive.glasskit.car.CarControls
+ * ids); [locked] the ones a Launcher Mode locks now. Immutable, equal by content.
  */
 data class CardControls(
     val available: Boolean = false,
     val unsupported: Set<String> = emptySet(),
     val locked: Set<String> = emptySet(),
+    val older: Boolean = false,
 )
 
 /**

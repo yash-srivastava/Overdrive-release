@@ -19,10 +19,11 @@ import kotlin.math.min
 
 /**
  * A Car value tile: one car reading ([CarSignals], key [key]) with its name, in the owner's style ([CardTile.style]):
- * a large figure with its unit, a gauge or a bar through the reading's range, an on/off light, or a line of text. The
- * units are the car's ([CarValueFormat]). A reading the car hasn't given shows a dash beside its name, never an empty
- * tile; while core is away the header says when the readings are from, as every card's does. Nothing moves: it redraws
- * only when its own reading changes.
+ * a large figure with its unit, a gauge or a bar through the reading's range (or the tile's own), an on/off light, or a
+ * line of text; boxed, or round at a square span ([CardTile.circle]). The units are the car's unless the tile picked
+ * its own ([CardTile.unit]); past the tile's warning bounds the figure takes the warning colour. A reading the car
+ * hasn't given shows a dash beside its name, never an empty tile; while core is away the header says when the readings
+ * are from, as every card's does. Nothing moves: it redraws only when what it shows changes.
  */
 class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
     private val signal = CarSignals.of(key)
@@ -33,46 +34,70 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
     private var currency = ""
     private var shown = CarValueFormat.Shown(CarValueFormat.DASH, "", false, Float.NaN, 0.0, 1.0, null)
     private var style = CarValueFormat.STYLE_NUMBER
+    private var round = false
+    private var glyph: CardIcon? = null
     private val valueFit = Fit()
     private val unitFit = Fit()
     private val labelFit = Fit()
     private val track = RectF()
     private val arc = RectF()
     private val ring = RectF()
+    /** A round tile's circle (the cell's centred square). */
+    private val disc = RectF()
     private val valueP = textPaint()
     private val unitP = textPaint()
     private val nameP = textPaint()
     private val arcP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private var bigSize = 44f
+    private var iconSize = 0f
+    // the bar's fills, made with its track (never per frame)
+    private var glowShader: android.graphics.Shader? = null
+    private var warnShader: android.graphics.Shader? = null
 
     override fun hasData(data: GlassDataSource) = true
 
     override fun layout() {
         clearRegions()
         val s = signal
-        style = if (s == null) CarValueFormat.STYLE_TEXT else CarValueFormat.styleOf(s, cardStyle.tile.style)
-        cardStyle.tile.label?.trim()?.takeIf { it.isNotEmpty() }?.let { labelText = it.uppercase(GlassStrings.locale) }
+        val tile = cardStyle.tile
+        style = if (s == null) CarValueFormat.STYLE_TEXT else CarValueFormat.styleOf(s, tile.style)
+        round = tile.circle && cols == rows && com.overdrive.glasskit.car.CarTileSpans.roundSuits(style)
+        tile.label?.trim()?.takeIf { it.isNotEmpty() }?.let { labelText = it.uppercase(GlassStrings.locale) }
+        glyph = if (tile.iconHidden || s == null) null else iconOf(s)
         val one = shape == GlassShape.PILL || shape == GlassShape.STRIP
+        val d = min(w, h)
+        disc.set(w / 2f - d / 2f, h / 2f - d / 2f, w / 2f + d / 2f, h / 2f + d / 2f)
         bigSize = when {
+            round -> if (cols <= 1) 22f else if (style == CarValueFormat.STYLE_GAUGE) 34f else if (style == CarValueFormat.STYLE_ONOFF) 26f else 40f
             shape == GlassShape.PILL && cols <= 1 -> 24f
             one -> 30f
             shape == GlassShape.SQUARE -> if (style == CarValueFormat.STYLE_GAUGE) 38f else 46f
             else -> if (style == CarValueFormat.STYLE_GAUGE) 46f else 54f
         }
-        type(nameP, BOLD, if (shape == GlassShape.PILL && cols <= 1) 10f else 12f, 0.12f); nameP.color = t.ink3
+        iconSize = if (round) (if (cols <= 1) 0f else 18f * u) else if (one) 18f * u else 20f * u
+        type(nameP, BOLD, if ((shape == GlassShape.PILL && cols <= 1) || (round && cols <= 1)) 10f else 12f, 0.12f); nameP.color = t.ink3
         val th = 10f * u
-        when (shape) {
-            GlassShape.PILL, GlassShape.STRIP -> {
+        arcP.strokeWidth = (if (round && cols <= 1) 6f else 9f) * u
+        when {
+            round -> {
+                track.setEmpty()
+                if (style == CarValueFormat.STYLE_GAUGE) {
+                    val inset = d * .12f
+                    arc.set(disc.left + inset, disc.top + inset, disc.right - inset, disc.bottom - inset)
+                } else arc.setEmpty()
+            }
+            one -> {
                 track.set(pad, h - padY - th * .6f, w - pad, h - padY)
                 arc.setEmpty()
             }
             else -> {
                 val top = padY + headerH(false) + 10f * u
                 if (style == CarValueFormat.STYLE_GAUGE) {
+                    // the dial as large as the room under the name allows, centred
                     val room = min(w - pad * 2, (h - top - padY) * 1.6f)
-                    val d = min(room, h - top - padY + room * .1f).coerceAtLeast(20f * u)
+                    val dd = min(room, h - top - padY + room * .1f).coerceAtLeast(20f * u)
                     val cx = w / 2f
-                    arc.set(cx - d / 2f, top, cx + d / 2f, top + d)
+                    arc.set(cx - dd / 2f, top, cx + dd / 2f, top + dd)
                     track.setEmpty()
                 } else {
                     track.set(pad, h - padY - th, w - pad, h - padY)
@@ -80,9 +105,13 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
                 }
             }
         }
-        arcP.strokeWidth = 9f * u
         val inset = arcP.strokeWidth / 2f
         if (arc.isEmpty) ring.setEmpty() else ring.set(arc.left + inset, arc.top + inset, arc.right - inset, arc.bottom - inset)
+        if (track.isEmpty) { glowShader = null; warnShader = null } else {
+            glowShader = partnerGlowShader(track.left, track.right)
+            warnShader = android.graphics.LinearGradient(track.left, 0f, track.right, 0f, CardColor.alpha(t.warn, .7f), t.warn,
+                android.graphics.Shader.TileMode.CLAMP)
+        }
         reformat()
     }
 
@@ -93,27 +122,51 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
         if (v == raw && cur == currency) return false
         raw = v
         currency = cur
+        val before = shown
         reformat()
-        return true
+        // a reading that moved under what the tile shows (a speed's decimals) draws nothing new
+        return !sameLook(before, shown)
     }
+
+    private fun sameLook(a: CarValueFormat.Shown, b: CarValueFormat.Shown): Boolean {
+        if (a.text != b.text || a.unit != b.unit || a.known != b.known || a.on != b.on || a.warn != b.warn) return false
+        if (style != CarValueFormat.STYLE_BAR && style != CarValueFormat.STYLE_GAUGE) return true
+        return quarter(a.fraction) == quarter(b.fraction)
+    }
+
+    /** A fraction to a quarter of a percent (below a pixel on a tile's bar or dial). */
+    private fun quarter(f: Float): Int = if (f.isNaN()) -1 else Math.round(f * 400f)
 
     override fun unitsChanged() { raw = UNSET }
 
     private fun reformat() {
         val s = signal
+        val tile = cardStyle.tile
         val value = if (raw === UNSET) null else raw
         shown = if (s == null) CarValueFormat.Shown(CarValueFormat.DASH, "", false, Float.NaN, 0.0, 1.0, null)
-        else CarValueFormat.format(s, value, CarValueFormat.Units(env.miles, env.fahrenheit, env.units, currency),
-            { str(it) }, cardStyle.tile.decimals, GlassStrings.decimalSeparator)
+        else {
+            val units = CarValueFormat.unitsFor(s, CarValueFormat.Units(env.miles, env.fahrenheit, env.units, currency), tile.unit)
+            CarValueFormat.format(s, value, units, { str(it) }, tile.decimals, GlassStrings.decimalSeparator,
+                CarValueFormat.Bounds(tile.min, tile.max, tile.warnBelow, tile.warnAbove))
+        }
         val text = style == CarValueFormat.STYLE_TEXT
         type(valueP, if (text) SEMIBOLD else MEDIUM, if (text) min(bigSize, 24f) else bigSize, if (text) 0f else -0.02f)
-        valueP.color = if (shown.known) t.ink else t.ink3
-        type(unitP, SEMIBOLD, max(12f, (if (text) 18f else bigSize) * .38f), 0.02f); unitP.color = t.ink2
+        valueP.color = when {
+            !shown.known -> t.ink3
+            shown.warn -> t.warn
+            cardStyle.accent -> t.accent
+            else -> t.ink
+        }
+        type(unitP, SEMIBOLD, max(10f, (if (text) 18f else bigSize) * .38f), 0.02f); unitP.color = t.ink2
     }
 
+    /** The figure's colour on a bar or dial: the warning's past its bounds, else the accent. */
+    private fun fillColor(): Int = if (shown.warn) t.warn else t.accent
+
     override fun draw(c: Canvas) {
-        when (shape) {
-            GlassShape.PILL, GlassShape.STRIP -> drawRow(c)
+        when {
+            round -> drawRound(c)
+            shape == GlassShape.PILL || shape == GlassShape.STRIP -> drawRow(c)
             else -> drawCard(c)
         }
     }
@@ -137,8 +190,18 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
             return
         }
         val cy = if (bar) (padY + track.top) / 2f else h / 2f
-        if (style == CarValueFormat.STYLE_ONOFF) drawLight(c, pad + 7f * u, cy, 7f * u)
-        val nameX = pad + if (style == CarValueFormat.STYLE_ONOFF) 22f * u else 0f
+        var nameX = pad
+        if (style == CarValueFormat.STYLE_ONOFF) {
+            drawLight(c, pad + 7f * u, cy, 7f * u)
+            nameX += 22f * u
+        } else {
+            val g = glyph
+            if (g != null && cols >= 3) {
+                icon.color = t.ink3
+                g.drawCentered(c, pad + iconSize / 2f, cy, iconSize, icon)
+                nameX += iconSize + 10f * u
+            }
+        }
         val valueW = bigWidthOf()
         val nameRoom = w - pad - nameX - valueW - 12f * u
         val nm = labelFit.of(labelText, nameP, max(0f, nameRoom))
@@ -147,9 +210,13 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
         if (bar) drawBar(c)
     }
 
-    /** A card: the name on top, the reading large, and its gauge or bar. */
+    /** A card: the name on top (its glyph at the other end), the reading large, and its gauge or bar. */
     private fun drawCard(c: Canvas) {
         drawLabel(c, false)
+        glyph?.let { g ->
+            icon.color = t.ink3
+            g.drawCentered(c, w - pad - iconSize / 2f, padY + headerH(false) / 2f, iconSize, icon)
+        }
         val top = padY + headerH(false)
         when (style) {
             CarValueFormat.STYLE_GAUGE -> {
@@ -181,10 +248,38 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
         }
     }
 
-    /** The width the reading and its unit take (fitted to the tile's room). */
-    private fun bigWidthOf(): Float {
+    /** A round tile: the figure (its dial or light) in the middle, the name under it, the glyph over it. */
+    private fun drawRound(c: Canvas) {
+        val d = disc.width()
+        val cx = disc.centerX()
+        val cy = disc.centerY()
+        val small = cols <= 1
+        when (style) {
+            CarValueFormat.STYLE_GAUGE -> drawGauge(c)
+            CarValueFormat.STYLE_ONOFF -> {
+                val r = d * (if (small) .16f else .085f)
+                drawLight(c, cx, cy - d * (if (small) .08f else .17f), r)
+            }
+        }
+        val nameY = cy + d * (if (small) .26f else .25f)
+        if (style != CarValueFormat.STYLE_ONOFF || !small) {
+            val vy = if (style == CarValueFormat.STYLE_ONOFF) cy + d * .06f else cy
+            val vw = bigWidthOf(d * .74f)
+            drawValue(c, cx - vw / 2f, valueP.baselineFor(vy), d * .74f)
+        }
+        val nm = labelFit.of(labelText, nameP, d * (if (small) .78f else .62f))
+        c.drawText(nm, 0, nm.length, cx - labelFit.width / 2f, nameP.baselineFor(nameY), nameP)
+        val g = glyph
+        if (g != null && iconSize > 0f && style != CarValueFormat.STYLE_ONOFF) {
+            icon.color = t.ink3
+            g.drawCentered(c, cx, cy - d * .27f, iconSize, icon)
+        }
+    }
+
+    /** The width the reading and its unit take (fitted to [room], the tile's own by default). */
+    private fun bigWidthOf(room: Float = w - pad * 2): Float {
         val vw = valueP.measureText(shown.text)
-        return min(vw + unitWidth(), w - pad * 2)
+        return min(vw + unitWidth(), room)
     }
 
     /** A degree unit (°, °C, °F) rides high against the figure, as the bar's temperatures do; others follow a space. */
@@ -217,7 +312,7 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
     private fun drawBar(c: Canvas) {
         if (track.isEmpty) return
         val f = if (shown.fraction.isNaN()) 0f else shown.fraction
-        drawTrack(c, track.left, track.top, track.right, track.bottom, f, null, partnerGlowShader(track.left, track.right))
+        drawTrack(c, track.left, track.top, track.right, track.bottom, f, null, if (shown.warn) warnShader else glowShader)
     }
 
     private fun drawGauge(c: Canvas) {
@@ -227,7 +322,7 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
         c.drawArc(ring, START, SWEEP, false, arcP)
         val f = if (shown.fraction.isNaN()) 0f else shown.fraction
         if (f > 0f) {
-            arcP.color = t.accent
+            arcP.color = fillColor()
             c.drawArc(ring, START, SWEEP * f, false, arcP)
         }
     }
@@ -250,11 +345,54 @@ class ValueFace(ctx: Context, private val key: String) : CardFace(ctx) {
 
     override fun describe(): CharSequence = labelText + " " + shown.text + (if (shown.known && shown.unit.isNotEmpty()) " " + shown.unit else "")
 
-    private companion object {
+    companion object {
         /** A reading drawn for nothing yet: the first bind formats it. */
-        val UNSET = Any()
-        const val START = 150f
-        const val SWEEP = 240f
+        private val UNSET = Any()
+        private const val START = 150f
+        private const val SWEEP = 240f
+
+        /** A reading's glyph: its own where it has one, else its group's. */
+        fun iconOf(s: CarSignals.Signal): CardIcon {
+            val k = s.key
+            return when {
+                k == "locked" || k.startsWith("child_lock") -> CardIcons.lock
+                k.startsWith("window") -> CardIcons.window
+                k.startsWith("sunroof") || k.startsWith("sunshade") -> CardIcons.sunroof
+                k == "boot" -> CardIcons.trunk
+                k.startsWith("mirror") -> CardIcons.mirror
+                k.startsWith("fan") -> CardIcons.fan
+                k.startsWith("seat_heat") -> CardIcons.seatHeat
+                k.startsWith("seat_vent") -> CardIcons.seatVent
+                k.startsWith("steering") -> CardIcons.steer
+                k == "defrost_front" -> CardIcons.defrostF
+                k == "defrost_rear" -> CardIcons.defrostR
+                k == "recirculation" -> CardIcons.recirc
+                k == "sync" -> CardIcons.sync
+                k == "climate_auto" -> CardIcons.auto
+                k.startsWith("pm25") -> CardIcons.leaf
+                k.startsWith("sentry") -> CardIcons.shield
+                k.startsWith("bt_") -> CardIcons.bt
+                k.startsWith("regen") -> CardIcons.regen
+                k.startsWith("location") -> CardIcons.pin
+                k.startsWith("hazard") -> CardIcons.warn
+                k == "gear" || k == "power_state" -> CardIcons.car
+                else -> when (s.group) {
+                    CarSignals.Group.BATTERY -> CardIcons.bolt
+                    CarSignals.Group.CHARGING -> CardIcons.plug
+                    CarSignals.Group.DRIVING -> CardIcons.gauge
+                    CarSignals.Group.CLIMATE, CarSignals.Group.OUTSIDE -> CardIcons.thermo
+                    CarSignals.Group.SEATS -> CardIcons.seat
+                    CarSignals.Group.BODY -> CardIcons.car
+                    CarSignals.Group.LIGHTS -> CardIcons.beam
+                    CarSignals.Group.TYRES -> CardIcons.gauge
+                    CarSignals.Group.SAFETY -> CardIcons.shield
+                    CarSignals.Group.ROAD -> CardIcons.road
+                    CarSignals.Group.TRIP -> CardIcons.route
+                    CarSignals.Group.SECURITY -> CardIcons.shield
+                    CarSignals.Group.CONNECTIONS -> CardIcons.phone
+                }
+            }
+        }
     }
 }
 
@@ -301,12 +439,25 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
     private val capsFit = Fit()
     private val glyph: CardIcon = iconOf(control?.icon)
     private var name = ""
+    /** Drawn round ([CardTile.circle] at a square span): [main] is then the cell's centred square. */
+    private var round = false
+    private var keyRadius = 0f
+    private var showGlyph = true
 
     override fun hasData(data: GlassDataSource) = true
 
     override fun layout() {
         clearRegions()
-        main.set(0f, 0f, w, h)
+        round = cardStyle.tile.circle && cols == rows && com.overdrive.glasskit.car.CarTileSpans.roundSuits(control)
+        showGlyph = !cardStyle.tile.iconHidden
+        if (round) {
+            val d = min(w, h)
+            main.set(w / 2f - d / 2f, h / 2f - d / 2f, w / 2f + d / 2f, h / 2f + d / 2f)
+            keyRadius = d / 2f
+        } else {
+            main.set(0f, 0f, w, h)
+            keyRadius = cardRadius
+        }
         val own = cardStyle.tile.label?.trim()?.takeIf { it.isNotEmpty() }
         name = own ?: str(labelRes)
         if (own != null) labelText = own.uppercase(GlassStrings.locale)
@@ -340,10 +491,14 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         val rest = data.card(CardKeys.BODY)?.resting == true || data.driving()
         val key = control?.state
         val changed = cp != caps || rest != resting || (key != null && v[key] != values[key]) || v.currency != currency
+        val wasText = stateText
+        val wasOn = on
+        val wasEnabled = enabled()
         values = v; caps = cp; resting = rest; currency = v.currency
         if (!changed) return false
         refresh()
-        return true
+        // redrawn only when what it shows changed
+        return stateText != wasText || on != wasOn || enabled() != wasEnabled
     }
 
     // ── state ───────────────────────────────────────────────────────────────────────────
@@ -438,7 +593,7 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
 
     private fun enabled(): Boolean {
         val c = control ?: return false
-        if (!caps.available || id in caps.unsupported) return false
+        if (!caps.available || id in caps.unsupported || id in caps.locked) return false
         return !(c.parkedOnly && resting)
     }
 
@@ -452,10 +607,18 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
     /** The arg a press of region [region] sends now, or null when it can't send (a step whose value isn't known). */
     private fun argFor(region: Int): Int? {
         val c = control ?: return null
+        // the owner's one-shot: a tap that only ever sends its one choice
+        val once = cardStyle.tile.tap
         return when (c.kind) {
             CarControls.Kind.TAP -> 1
-            CarControls.Kind.TOGGLE -> if (shownState() == 1.0) 0 else 1
+            CarControls.Kind.TOGGLE -> when (once) {
+                "on" -> 1
+                "off" -> 0
+                else -> if (shownState() == 1.0) 0 else 1
+            }
             CarControls.Kind.CYCLE -> {
+                val pick = once?.let { o -> c.options.indexOfFirst { it.value == o } } ?: -1
+                if (pick >= 0) return pick
                 val i = shownState()?.toInt() ?: -1
                 if (i < 0) 0 else (i + 1) % c.options.size
             }
@@ -500,8 +663,10 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
     private fun press(region: Int) {
         val c = control ?: return
         when {
-            !caps.available -> { say(str(R.string.ct_needs_newer)); return }
+            !caps.available -> { say(str(if (caps.older) R.string.ct_needs_newer else R.string.glass_card_not_connected)); return }
             id in caps.unsupported -> { say(str(R.string.glass_card_not_on_car)); return }
+            // a Launcher Mode locks it: said here, nothing sent
+            id in caps.locked -> { say(str(R.string.ct_locked)); return }
             c.parkedOnly && resting -> { say(str(R.string.glass_card_parked_only)); return }
         }
         if (isBusy(region)) return
@@ -555,31 +720,57 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
         val tinted = on && en
         if (tinted) {
             fill.color = CardColor.alpha(tone, if (t.light) .08f else .10f)
-            c.drawRoundRect(main, cardRadius, cardRadius, fill)
+            c.drawRoundRect(main, keyRadius, keyRadius, fill)
         }
-        val ink = if (!en) CardColor.fade(t.ink3, .8f) else if (tinted) tone else t.ink2
+        val ink = if (!en) CardColor.fade(t.ink3, .8f) else if (tinted) tone else if (cardStyle.accent) t.accent else t.ink2
         nameP.color = if (!en) CardColor.fade(t.ink3, .9f) else t.ink
         if (control?.kind == CarControls.Kind.STEP) drawStep(c, nowMs, ink) else drawKey(c, nowMs, ink)
     }
 
     private fun drawKey(c: Canvas, nowMs: Long, ink: Int) {
-        drawFeedback(c, main, cardRadius, ID_MAIN, nowMs)
-        drawHold(c, main, cardRadius, ID_MAIN, nowMs)
+        drawFeedback(c, main, keyRadius, ID_MAIN, nowMs)
+        drawHold(c, main, keyRadius, ID_MAIN, nowMs)
         icon.color = ink
         when {
+            round -> {
+                // a round key: its glyph in the middle; a 2×2 one names itself and says its state under it, a 1×1 one
+                // only says a note there (its light says the state)
+                val d = main.width()
+                val cx = main.centerX()
+                val cy = main.centerY()
+                val big = cols >= 2
+                val s = d * (if (big) .26f else .34f)
+                if (showGlyph) glyph.drawCentered(c, cx, cy - (if (big) d * .1f else 0f), s, icon)
+                if (big) {
+                    val nm = nameFit.of(name, nameP, d * .7f)
+                    val ny = if (showGlyph) cy + d * .14f else cy - 4f * u
+                    c.drawText(nm, 0, nm.length, cx - nameFit.width / 2f, nameP.baselineFor(ny), nameP)
+                    if (stateText.isNotEmpty()) {
+                        val st = stateFit.of(stateText, stateP, d * .62f)
+                        c.drawText(st, 0, st.length, cx - stateFit.width / 2f, stateP.baselineFor(ny + nameP.textSize + 4f * u), stateP)
+                    }
+                } else if (note.isNotEmpty() || !showGlyph) {
+                    val line = if (note.isNotEmpty()) note else name
+                    val p = if (note.isNotEmpty()) stateP else nameP
+                    val st = stateFit.of(line, p, d * .8f)
+                    val y = if (showGlyph) cy + s * .5f + p.textSize else cy
+                    c.drawText(st, 0, st.length, cx - stateFit.width / 2f, p.baselineFor(y), p)
+                }
+            }
             shape == GlassShape.PILL && cols <= 1 -> {
                 // one cell: the glyph and the name (lit while on); a note takes the name's place for a moment
                 val s = min(30f * u, min(w, h) * .4f)
-                glyph.drawCentered(c, w / 2f, h * .42f, s, icon)
+                if (showGlyph) glyph.drawCentered(c, w / 2f, h * .42f, s, icon)
                 val line = if (note.isNotEmpty()) note else name
                 val p = if (note.isNotEmpty()) stateP else nameP
                 val st = stateFit.of(line, p, w - pad)
-                c.drawText(st, 0, st.length, w / 2f - stateFit.width / 2f, p.baselineFor(h - padY - p.textSize * .2f), p)
+                val y = if (showGlyph) h - padY - p.textSize * .2f else h / 2f
+                c.drawText(st, 0, st.length, w / 2f - stateFit.width / 2f, p.baselineFor(y), p)
             }
             shape == GlassShape.PILL || shape == GlassShape.STRIP -> {
                 val s = min(30f * u, h * .5f)
-                glyph.draw(c, pad, h / 2f - s / 2f, s, icon)
-                val x = pad + s + 14f * u
+                if (showGlyph) glyph.draw(c, pad, h / 2f - s / 2f, s, icon)
+                val x = if (showGlyph) pad + s + 14f * u else pad
                 val nm = nameFit.of(name, nameP, w - x - pad)
                 if (stateText.isEmpty()) {
                     c.drawText(nm, 0, nm.length, x, nameP.baselineFor(h / 2f), nameP)
@@ -591,7 +782,7 @@ class ControlFace(ctx: Context, private val id: String) : CardFace(ctx) {
             }
             else -> {
                 val s = min(40f * u, h * .34f)
-                glyph.draw(c, pad, padY, s, icon)
+                if (showGlyph) glyph.draw(c, pad, padY, s, icon)
                 val nm = nameFit.of(name, nameP, w - pad * 2)
                 val base = h - padY - stateP.textSize - 6f * u
                 c.drawText(nm, 0, nm.length, pad, base, nameP)

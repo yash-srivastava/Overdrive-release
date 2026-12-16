@@ -100,3 +100,43 @@ class CarValueFormatTest {
         for (s in CarSignals.ALL) assertTrue(s.key, CarValueFormat.styles(s).isNotEmpty())
     }
 }
+
+/** Car values: a tile's own range, warning bounds and unit. */
+class CarValueFormatTileTest {
+    private val words = CarValueFormat.Words { "w$it" }
+    private val metric = CarValueFormat.Units()
+
+    @Test
+    fun aTilesOwnRangeAndWarningBounds() {
+        val soc = CarSignals.of("soc")!!
+        val plain = CarValueFormat.format(soc, 25.0, metric, words)
+        org.junit.Assert.assertEquals(.25f, plain.fraction, 1e-4f)
+        org.junit.Assert.assertFalse(plain.warn)
+        val own = CarValueFormat.format(soc, 25.0, metric, words, range = CarValueFormat.Bounds(20.0, 30.0, warnBelow = 30.0))
+        org.junit.Assert.assertEquals(.5f, own.fraction, 1e-4f)
+        org.junit.Assert.assertTrue(own.warn)
+        // a range upside down is no range of its own
+        val upside = CarValueFormat.format(soc, 25.0, metric, words, range = CarValueFormat.Bounds(30.0, 20.0))
+        org.junit.Assert.assertEquals(.25f, upside.fraction, 1e-4f)
+        org.junit.Assert.assertTrue(CarValueFormat.Bounds(warnAbove = 90.0).warns(91.0))
+        org.junit.Assert.assertFalse(CarValueFormat.Bounds(warnAbove = 90.0).warns(90.0))
+    }
+
+    @Test
+    fun aTileMayPickItsOwnUnit() {
+        val speed = CarSignals.of("speed")!!
+        org.junit.Assert.assertEquals(listOf("kmh", "mph"), CarValueFormat.unitChoices(speed))
+        val mph = CarValueFormat.unitsFor(speed, metric, "mph")
+        org.junit.Assert.assertEquals("mph", CarValueFormat.format(speed, 100.0, mph, words).unit)
+        // another kind's word is ignored
+        org.junit.Assert.assertEquals(metric, CarValueFormat.unitsFor(speed, metric, "psi"))
+        val tyre = CarSignals.of("tyre_fl")!!
+        org.junit.Assert.assertEquals("psi", CarValueFormat.format(tyre, 2.4, CarValueFormat.unitsFor(tyre, metric, "psi"), words).unit)
+        // typed bounds go back to the catalog's unit
+        val f = CarValueFormat.unitsFor(CarSignals.of("cabin_temp")!!, metric, "f")
+        org.junit.Assert.assertEquals(20.0, CarValueFormat.toCatalog(CarSignals.of("cabin_temp")!!, f, 68.0), 1e-6)
+        org.junit.Assert.assertEquals(68.0, CarValueFormat.toShown(CarSignals.of("cabin_temp")!!, f, 20.0), 1e-6)
+        org.junit.Assert.assertEquals(emptyList<String>(), CarValueFormat.unitChoices(CarSignals.of("soc")!!))
+        org.junit.Assert.assertEquals("°F", CarValueFormat.unitSymbol("f"))
+    }
+}
