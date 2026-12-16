@@ -81,6 +81,10 @@ public final class CampMode {
     private static ScheduledFuture<?> nextPass;
     /** The Park check, running only while the policy asks for it. Guarded by the class lock. */
     private static ScheduledFuture<?> parkWatch;
+    /** Park watch: passes it ran in a row with Park still not confirmed. Loop thread only. */
+    private static int watchPasses;
+    /** Park watch: when it last ran a pass. Loop thread only. */
+    private static long watchPassAt;
     private static boolean restingLogged;
     /** A wake came in and no pass has started since: the next pass runs at once. */
     private static final java.util.concurrent.atomic.AtomicBoolean wakePending =
@@ -194,6 +198,7 @@ public final class CampMode {
             }
             boolean watch = policy().watchingPark();
             if (watch && parkWatch == null) {
+                watchPasses = 0;
                 parkWatch = loop().scheduleWithFixedDelay(CampMode::watchPark, 0L, PARK_WATCH_MS,
                         TimeUnit.MILLISECONDS);
             } else if (!watch && parkWatch != null) {
@@ -378,19 +383,29 @@ public final class CampMode {
      * A car on source with something still to put back: a pass at once when the movement guard no
      * longer says parked, so the lights come back on before the car drives off. Nothing while
      * the car reads off, as the car switching off runs its own pass. A check that throws runs the
-     * pass anyway, so a broken guard never leaves the lights off. Never throws.
+     * pass anyway, so a broken guard never leaves the lights off. While Park stays unconfirmed,
+     * the passes after the first only retry what failed, so they come further apart
+     * ({@link CampModePolicy#parkWatchWaitMs}); Park confirmed again starts over. Never throws.
      */
     static void watchPark() {
         String why;
         try {
             if (!policy().watchingPark() || DrivingSafetyGuard.isAccConfirmedOff()) return;
             String reason = DrivingSafetyGuard.getMovementBlockReason();
-            if (reason == null) return;
+            if (reason == null) {
+                watchPasses = 0;
+                return;
+            }
             why = "Park check says " + reason;
         } catch (Throwable t) {
             why = "Park check failed (" + t.getMessage() + ")";
         }
-        logger.info("camp mode: " + why + ", running a pass now");
+        long now = System.currentTimeMillis();
+        if (now - watchPassAt < CampModePolicy.parkWatchWaitMs(watchPasses, PARK_WATCH_MS)) return;
+        watchPasses++;
+        watchPassAt = now;
+        logger.info("camp mode: " + why + ", running a pass now"
+                + (watchPasses > 1 ? " (" + watchPasses + " in a row)" : ""));
         pass();
     }
 
