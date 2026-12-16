@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.surveillance.GpuPipelineConfig;
 import com.overdrive.app.surveillance.GpuSurveillancePipeline;
@@ -875,6 +876,12 @@ public class StreamingApiHandler {
             return true;
         }
         if (clean.equals("/api/camview/show")) {
+            // A hidden Service Mode visit shows nothing on the car's screens: refused before any session, config
+            // write or camera warm-up, and the caller is told why.
+            if (ServiceVisit.isHidden()) {
+                HttpResponse.sendJsonError(out, Messages.get("service_mode.paused_hidden"));
+                return true;
+            }
             java.util.Map<String, String> p = parseQuery(query);
             int mode = parseCamMode(p.get("cam"));
             String target = "cluster".equals(p.get("target")) ? "cluster" : "head_unit";

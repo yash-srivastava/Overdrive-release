@@ -47,6 +47,12 @@ public class AudioApiHandler {
         }
 
         if (cleanPath.equals("/api/audio/test-avas") && method.equals("POST")) {
+            // It plays a tone, speech or a file, through the cabin's audio when the exterior speaker isn't there.
+            String refused = com.overdrive.app.byd.AudioPlaybackController.refusal();
+            if (refused != null) {
+                HttpResponse.sendJsonError(out, refused);
+                return true;
+            }
             handleTestAvas(out, body);
             return true;
         }

@@ -44,6 +44,7 @@ public class ServiceVisitOverlayGatesTest {
     private static final String GLASS_OVERLAY = SRC + "overlay/GlassWidgetsOverlayService.kt";
     private static final String GLASS_API = SRC + "server/GlassWidgetsApiHandler.java";
     private static final String SERVER_EN = "app/src/main/assets/server-i18n/en.json";
+    private static final String VIDEO_PLAYER = SRC + "ui/VideoPlaybackActivity.java";
 
     @Before
     public void setUp() throws Exception {
@@ -53,6 +54,26 @@ public class ServiceVisitOverlayGatesTest {
     @After
     public void tearDown() throws Exception {
         ServiceVisitTestSupport.resetShared();
+    }
+
+    @Test
+    public void videoPlaybackFinishesDuringAVisit() throws Exception {
+        // A video the daemon dispatched in the instant before the visit began: the player finishes at once, before
+        // any window content, and its config read runs off the main thread with the driving check.
+        String player = read(VIDEO_PLAYER);
+        String create = body(player, "@Override protected void onCreate(Bundle savedInstanceState) {");
+        int quick = create.indexOf("if (ServiceVisit.isHidden()) {");
+        assertTrue(create, quick > create.indexOf("super.onCreate(savedInstanceState);"));
+        assertTrue(create, create.indexOf("finish();", quick) < create.indexOf("registerReceiver("));
+        String start = body(player, "private void requestSafeStart(Intent intent) {");
+        int hidden = start.indexOf("boolean hidden = ServiceVisit.isHiddenInConfig();");
+        assertTrue(start, hidden > start.indexOf("executor.execute(() -> {"));
+        int finishes = start.indexOf("if (hidden) {");
+        assertTrue(start, finishes > hidden && finishes < start.indexOf("ensurePlaybackUi();"));
+        assertTrue(start, start.indexOf("finish();", finishes) < start.indexOf("ensurePlaybackUi();"));
+        // A visit starting while it plays ends it too, at the next safety check.
+        String monitor = body(player, "private void startSafetyMonitor() {");
+        assertTrue(monitor, monitor.contains("if (!ServiceVisit.isHidden() && !DrivingSafetyGuard.isActionBlockedViaDaemon("));
     }
 
     @Test

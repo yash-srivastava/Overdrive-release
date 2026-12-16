@@ -48,6 +48,8 @@ public class ServiceVisitDaemonGatesTest {
     private static final String NAV_VOICE = SRC + "navmap/nav/NavVoice.kt";
     private static final String HOME_NOTICES = SRC + "rails/bundle/HomeNotices.kt";
     private static final String SERVER_EN = "app/src/main/assets/server-i18n/en.json";
+    private static final String STREAMING_API = SRC + "server/StreamingApiHandler.java";
+    private static final String COMMUNICATE_JS = "app/src/main/assets/web/shared/communicate.js";
 
     @Before
     public void setUp() throws Exception {
@@ -354,6 +356,57 @@ public class ServiceVisitDaemonGatesTest {
         int testAsks = api.indexOf("RemoteCommunicationAvailability.voice(", speakerTest);
         assertTrue("the speaker test asks too", speakerTest >= 0 && testAsks > speakerTest
                 && testAsks < api.indexOf("RemoteVoiceController.testSpeaker();", speakerTest));
+    }
+
+    @Test
+    public void camViewShowRefusedWhileHidden() throws Exception {
+        // The phone (or an automation, a key) asks for a camera view during a visit: refused with the visit's reason,
+        // before any session, config write or camera warm-up.
+        String routes = body(read(STREAMING_API), "private static boolean handleCamView(String path, OutputStream out)");
+        String show = routes.substring(routes.indexOf("if (clean.equals(\"/api/camview/show\")) {"));
+        int gate = show.indexOf("if (ServiceVisit.isHidden()) {");
+        assertTrue(show, gate > 0);
+        String refusal = show.substring(gate, show.indexOf("}", gate));
+        assertTrue(refusal, refusal.contains("HttpResponse.sendJsonError(out, Messages.get(\"service_mode.paused_hidden\"));"));
+        assertTrue(refusal, show.indexOf("return true;", gate) < show.indexOf("noteCamViewShowRequest("));
+        for (String effect : new String[] {"noteCamViewShowRequest(", "persistCamViewGeometry(", "setCamViewValues(",
+                "ensurePanoStartedNonBlocking(", "enableCamView("}) {
+            assertTrue(effect, show.indexOf(effect) > gate);
+        }
+        // Hide and status stay open.
+        assertFalse(routes.substring(routes.indexOf("if (clean.equals(\"/api/camview/hide\")) {"),
+                routes.indexOf("if (clean.equals(\"/api/camview/show\")) {")).contains("ServiceVisit"));
+    }
+
+    @Test
+    public void avasTestRefusedWhileHidden() throws Exception {
+        // The AVAS test plays a tone, speech or a file, through the cabin's own audio when the exterior speaker isn't
+        // there: refused with the visit's reason before anything is switched or played.
+        String handle = body(read(AUDIO_API), "public static boolean handle(String method, String path, String body, "
+                + "OutputStream out) throws Exception {");
+        String route = handle.substring(handle.indexOf("if (cleanPath.equals(\"/api/audio/test-avas\")"));
+        route = route.substring(0, route.indexOf("return true;", route.indexOf("handleTestAvas(")) + 1);
+        int asks = route.indexOf("AudioPlaybackController.refusal()");
+        assertTrue(route, asks > 0 && asks < route.indexOf("handleTestAvas(out, body);"));
+        assertTrue(route, route.contains("HttpResponse.sendJsonError(out, refused);"));
+    }
+
+    @Test
+    public void communicatePageSaysTalkIsUnavailableWhilePaused() throws Exception {
+        // Not "Setup required": nothing is to be set up, talk is paused for the visit (the reason line says why).
+        String page = read(COMMUNICATE_JS);
+        String render = page.substring(page.indexOf("renderStatus: function () {"),
+                page.indexOf("renderMessageAvailability: function (carState) {"));
+        assertTrue(render.contains("var paused = status.audioState === 'paused_hidden';"));
+        String line = render.substring(render.indexOf("} else if (status.audioState === 'busy') {"),
+                render.indexOf("if (availability) {"));
+        assertTrue(line, line.indexOf("} else if (paused) {") < line.indexOf("communicate.setup_required"));
+        assertTrue(line, line.contains("this.ttSuffix('communicate.talk_unavailable', ' \\u2022 Talk unavailable')"));
+        String title = render.substring(render.indexOf("var title = carOff"));
+        title = title.substring(0, title.indexOf(";") + 1);
+        assertTrue(title, title.indexOf("paused") < title.indexOf("communicate.setup_required"));
+        assertTrue(title, title.contains("status.audioState === 'busy' || paused"));
+        assertTrue(read("app/src/main/assets/web/local/communicate.html").contains("../shared/communicate.js?v=16\""));
     }
 
     @Test
