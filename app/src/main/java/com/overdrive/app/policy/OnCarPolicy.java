@@ -21,6 +21,11 @@ public final class OnCarPolicy {
     public static final String KEYMAP = "keymap";
     /** The launcher's vehicle commands over the rails. */
     public static final String RAILS = "rails";
+    /**
+     * The OverDrive Launcher Home's Car control tiles: the action is the control's id (glasskit CarControls), whose
+     * Launcher Modes lock its catalog entry names (CarControls.Control.lock).
+     */
+    public static final String HOME = "home";
 
     /** Decides whether a surface may act. Any thread; keep it quick (it runs on input and command paths). */
     public interface Veto {
