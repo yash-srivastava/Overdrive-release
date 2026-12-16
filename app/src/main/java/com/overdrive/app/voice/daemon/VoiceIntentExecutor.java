@@ -51,6 +51,8 @@ public final class VoiceIntentExecutor {
             "For safety, use Vehicle Control for that. It needs Face ID or fingerprint.";
     static final String STEP_UP_REFUSAL_CAR =
             "For safety, use Vehicle Control on the car screen for that.";
+    /** What a command the on-car policy refuses answers ({@link com.overdrive.app.policy.OnCarPolicy}). */
+    static final String VETOED_TEXT = "That isn't available on the car right now.";
     // Seats a person may name that the car has no voice control for (the matcher reports "rear").
     private static final Set<String> UNSUPPORTED_SEATS = new HashSet<>(Arrays.asList(
             "rear", "back", "left", "right", "all"));
@@ -165,6 +167,10 @@ public final class VoiceIntentExecutor {
         if (slots == null) slots = new JSONObject();
         slots = withDefaults(intent, slots);
         int tier = tierOf(intent);
+        // A feature may turn voice control off on the car for now (the phone is never asked).
+        if (!com.overdrive.app.policy.OnCarPolicy.allows(com.overdrive.app.policy.OnCarPolicy.VOICE, intent)) {
+            return response(false, REFUSED, tier, new JSONArray(), VETOED_TEXT);
+        }
         if (tier == 3) {
             return response(false, REFUSED, 3, new JSONArray(),
                     "adas.off".equals(intent) ? "Driver assistance can only be turned on by voice."
@@ -1130,7 +1136,7 @@ public final class VoiceIntentExecutor {
             plan.message = "The volume could not be read.";
             return;
         }
-        setVolume(plan, channel, Math.max(0, Math.min(now[1], now[0] + delta)), now[1]);
+        setVolume(plan, channel, Math.max(now[2], Math.min(now[1], now[0] + delta)), now[1]);
     }
 
     private static void volumeSet(Plan plan, JSONObject slots) {
@@ -1144,7 +1150,7 @@ public final class VoiceIntentExecutor {
         }
         int target = percent != null && level == null
                 ? Math.round(Math.max(0, Math.min(100, percent)) * now[1] / 100f) : level;
-        setVolume(plan, channel, Math.max(0, Math.min(now[1], target)), now[1]);
+        setVolume(plan, channel, Math.max(now[2], Math.min(now[1], target)), now[1]);
     }
 
     private static void setVolume(Plan plan, String channel, int target, int max) {
@@ -1171,9 +1177,11 @@ public final class VoiceIntentExecutor {
         }
     }
 
-    /** {current, max} of the channel's stream in the daemon, or null. */
+    /** {current, max, min} of the channel's car volume group (DiLink 5) or stream, or null. */
     private static int[] streamVolume(String channel) {
         try {
+            int[] level = com.overdrive.app.server.MediaDuckControl.channelLevel(channel);
+            if (level != null) return new int[] {level[0], level[2], level[1]};
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
             android.media.AudioManager am = ctx == null ? null
                     : (android.media.AudioManager) ctx.getSystemService(android.content.Context.AUDIO_SERVICE);
@@ -1182,7 +1190,7 @@ public final class VoiceIntentExecutor {
                     : "phone".equals(channel) ? android.media.AudioManager.STREAM_VOICE_CALL
                     : android.media.AudioManager.STREAM_MUSIC;
             int max = am.getStreamMaxVolume(stream);
-            return max > 0 ? new int[] {am.getStreamVolume(stream), max} : null;
+            return max > 0 ? new int[] {am.getStreamVolume(stream), max, 0} : null;
         } catch (Throwable t) {
             return null;
         }

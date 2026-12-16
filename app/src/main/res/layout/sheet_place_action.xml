@@ -18,6 +18,7 @@
     android:paddingBottom="24dp">
 
     <View
+        android:id="@+id/sheetHandle"
         android:layout_width="32dp"
         android:layout_height="4dp"
         android:layout_gravity="center_horizontal"

@@ -124,4 +124,7 @@
         <item quantity="two">%d התרעות</item>
         <item quantity="other">%d התרעות</item>
     </plurals>
+    <string name="timeline_dashcam_view">תצוגת מצלמת דרך</string>
+    <string name="timeline_dashcam_view_desc">מצלמת השמשה למעלה, ומצלמות הצד והאחור למטה, כמו בתצוגת מצלמת הדרך. נבנה מההקלטות שלך כשאתה מנגן אותן, כך שהרכב לא עושה עבודה נוספת בזמן הנהיגה. כבה כדי לצפות בהזנת מצלמה אחת בכל פעם.</string>
+    <string name="timeline_source_dashcam_view">תצוגת מצלמת דרך</string>
 </resources>

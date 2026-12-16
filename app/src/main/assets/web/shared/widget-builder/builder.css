@@ -2,6 +2,12 @@
    the car-screen stage with its glass shell, the layer list and the community grid. Colours come from the design
    tokens only; the stage and the template thumbnails draw the car's own night/day look. */
 
+/* The car's widget faces (GlassFonts: Barlow 500/600/700 with tabular digits), from glasskit's APK assets through
+   the daemon's /shared/fonts/ route. Only the canvases use them: engine.js draws text in Barlow. */
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 500; font-feature-settings: "tnum"; src: url('../fonts/barlow-500.ttf?v=1') format('truetype'); }
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 600; font-feature-settings: "tnum"; src: url('../fonts/barlow-600.ttf?v=1') format('truetype'); }
+@font-face { font-family: 'Barlow'; font-style: normal; font-weight: 700; font-feature-settings: "tnum"; src: url('../fonts/barlow-700.ttf?v=1') format('truetype'); }
+
 .wb-page .main-content > .page-body { overflow: visible; }   /* the pinned preview sticks to the page, not this box */
 .wb-page { --wb-stage-bg: linear-gradient(160deg, #13212A 0%, #0B141A 55%, #070D10 100%); }
 .wb-page[data-wb-look="day"] { --wb-stage-bg: linear-gradient(160deg, #E9EEEA 0%, #D9E2DD 55%, #C9D4CE 100%); }
@@ -206,6 +212,16 @@
 .wb-docstate[data-state="status_new"], .wb-docstate[data-state="status_unsaved"] { background: var(--warning-soft); color: var(--status-warning); }
 .wb-docstate[data-state="status_saved"], .wb-docstate[data-state="status_saved_shown"] { background: var(--status-success-container); color: var(--status-success); }
 .wb-mtabs-row { display: none; }
+/* Pinned, the preview reads as one block with the bars above it: a band in the page colour from the page header down,
+   under the section tabs and behind the card (its surface moves onto ::after, above the band), so nothing scrolls by in
+   the gaps or at the card's corners. The band takes taps too, so none land on a control hidden under it. */
+.wb .wb-preview { overflow: visible; background: none; box-shadow: none; }
+.wb-preview::before, .wb-preview::after { content: ''; position: absolute; z-index: -1; }
+.wb-preview::before { left: -16px; right: -16px; top: calc(-1px - var(--tabs-h, 48px) - 16px); bottom: -1px; background: var(--page); }
+.wb-preview::after {
+    left: -1px; top: -1px; right: -1px; bottom: -1px; border-radius: inherit; box-shadow: var(--tile-shadow); pointer-events: none;
+    background-color: var(--tile); background-image: linear-gradient(180deg, var(--sheen) 0%, rgba(255, 255, 255, 0) 140px);
+}
 
 /* the car screen: the overlay's own look, night or day */
 .wb-stage {
@@ -357,7 +373,10 @@
 .wb-group > .wb-note:first-of-type { margin-top: 4px; }
 .wb-group > .wb-seg { margin: 10px 0 2px; }
 .wb-prop { min-width: 0; }
-.setting-name > .wb-mode { flex: none; margin-inline-start: auto; }
+/* choices here keep inside the card: a long label wraps in its pill, and Fixed value · From car data drops under the name */
+.wb-edit .filter-tab, .wb-sim .filter-tab { flex-shrink: 1; padding-top: 4px; padding-bottom: 4px; white-space: normal; text-align: center; }
+.wb-prop .setting-name { flex-wrap: wrap; }
+.setting-name > .wb-mode { flex: 0 1 auto; max-width: 100%; margin-inline-start: auto; }
 .wb-mode .filter-tab { min-height: 32px; padding: 0 12px; }
 .wb-row { display: flex; align-items: center; min-width: 0; }
 .wb-row > * + * { margin-inline-start: 10px; }
@@ -477,8 +496,16 @@
 .wb.wb-narrow .wb-sim { margin-top: 0; }
 .wb.wb-narrow[data-panel="layers"] .wb-left, .wb.wb-narrow[data-panel="edit"] .wb-right { display: flex; }
 .wb.wb-narrow[data-panel="data"] .wb-sim { display: block; }
-.wb.wb-narrow .wb-stagehead { grid-template-areas: "ctl save"; padding: 12px 12px 10px 14px; }
+/* the saved state takes its own row, on one line, so the card keeps its height as it changes (a jump moved layers off the finger) */
+.wb.wb-narrow .wb-stagehead { grid-template-areas: "ctl save" "state state"; padding: 12px 12px 10px 14px; }
 [dir="rtl"] .wb.wb-narrow .wb-stagehead { padding: 12px 14px 10px 12px; }
+.wb.wb-narrow .wb-st-ctl { display: contents; }
+.wb.wb-narrow .wb-st-ctl > * { margin: 0; }
+.wb.wb-narrow #wbTheme { grid-area: ctl; justify-self: start; }
+.wb.wb-narrow .wb-docstate { grid-area: state; justify-self: start; display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@media (min-width: 600px) {
+    .wb.wb-narrow .wb-stagehead { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ctl state save"; }
+}
 .wb.wb-narrow .wb-st-title, .wb.wb-narrow .wb-zoom, .wb.wb-narrow .wb-meter { display: none; }
 .wb.wb-narrow .wb-save-long { display: none; }
 .wb.wb-narrow .wb-save-short { display: inline; }
@@ -494,6 +521,9 @@
 .wb.wb-narrow .wb-act .btn.btn-icon { width: 40px; height: 40px; min-height: 40px; }
 .wb.wb-narrow .wb-cm-grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
 .wb.wb-narrow .text-input, .wb.wb-narrow .wb-select { font-size: 16px; }
+/* toasts show over the section tabs, not over the few controls left in view under the pinned preview: the page's width
+   (not half of it) so a long message stays a line or two, and taps pass through to the tabs */
+body.wb-is-narrow #toastContainer { top: calc(var(--page-header-h, 64px) + 8px); bottom: auto; left: 16px; right: 16px; transform: none; pointer-events: none; }
 /* short screens: the preview scrolls with the page instead of covering it */
 @media (max-height: 699px) {
     .wb.wb-narrow .wb-preview { position: relative; top: auto; }

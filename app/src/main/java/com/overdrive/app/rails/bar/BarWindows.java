@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -27,12 +28,21 @@ import com.overdrive.rails.bar.BarContract;
  *   <li>{@link BarContract#SURFACE_BAR}: the band at the bottom. Not focusable, so apps keep key focus.</li>
  *   <li>{@link BarContract#SURFACE_SHEET}: full screen while expanded, above the bar (added after it). Focusable, so
  *       Back reaches the launcher while it is open; gone (surface freed) while closed.</li>
+ *   <li>{@link BarContract#SURFACE_TOP}: the top band, exactly over BYD's status bar ({@link BarTop}). Not focusable.
+ *       Android 12+ marks every input window an untrusted uid owns as obscuring the apps beside and under it, and
+ *       drops the touches an untouchable one passes through: so its SurfaceView's layer is made a trusted overlay each
+ *       time it is created ({@link #setTrusted}).</li>
  * </ul>
  *
  * Touches and keys go straight to the {@link Sink} on this window thread, as the window's input queue batched them
- * (one MotionEvent per input frame). Window thread only.
+ * (one MotionEvent per input frame). A window can be made untouchable (FLAG_NOT_TOUCHABLE), passing every touch to the
+ * window under it: the bar's edge strip while BYD's own screen is up. Window thread only.
+ *
+ * <p>lv2-reverse: the bar's window can also paint a plain cover under the launcher's surface ({@link #setCover}), over
+ * BYD's own bar parked below it while BYD's camera view holds ours away; it may swallow the touches then, so none
+ * reaches BYD's bar under it.
  */
-final class BarWindows {
+final class BarWindows implements BarClose.Windows {
     interface Sink {
         void surface(int id, int generation, @NonNull Surface surface, int width, int height);
 
@@ -43,7 +53,22 @@ final class BarWindows {
         void key(int id, @NonNull KeyEvent event);
 
         void systemUi(int visibility);
+
+        /** Window thread: the top band's window heard a system UI visibility (Android 10; see {@link TopSensor}). */
+        void topSystemUi(int visibility);
+
+        /** Window thread: window id's surface was made a trusted overlay (ok), or that failed. */
+        void trusted(int id, boolean ok);
+
+        /**
+         * lv2-reverseshown, window thread: a gesture that started on window id was held off (it swallows touches now,
+         * {@link #setCover}): none of it goes to the launcher.
+         */
+        void held(int id);
     }
+
+    /** lv2-reverse: the cover's paint, black like the panel's edge below the overscan and most camera pictures. */
+    static final int COVER_COLOR = 0xFF000000;
 
     /** WindowManager.LayoutParams.TYPE_NAVIGATION_BAR_PANEL (hidden in the SDK). */
     static final int TYPE_NAVIGATION_BAR_PANEL = WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW + 24;
@@ -55,7 +80,11 @@ final class BarWindows {
     private final Sink sink;
     /** LayoutParams.hasSystemUiListeners is hidden; without it, the listener is registered again after each update. */
     private static boolean listenerFieldMissing;
-    private final Slot[] slots = {new Slot(BarContract.SURFACE_BAR), new Slot(BarContract.SURFACE_SHEET)};
+    private final Slot[] slots = {new Slot(BarContract.SURFACE_BAR), new Slot(BarContract.SURFACE_SHEET),
+            new Slot(BarContract.SURFACE_TOP)};
+    /** SurfaceControl.Transaction.setTrustedOverlay(SurfaceControl, boolean), hidden; looked up once. */
+    private static java.lang.reflect.Method setTrustedOverlay;
+    private static boolean trustLooked;
 
     BarWindows(Context context, Sink sink) {
         this.context = context;
@@ -69,7 +98,18 @@ final class BarWindows {
      * resizes it. Throws when the window manager refuses it.
      */
     void show(int id, Rect frame, int parentLeft, int parentTop) {
+        show(id, frame, parentLeft, parentTop, true);
+    }
+
+    /**
+     * {@link #show(int, Rect, int, int)}, taking touches or not: an untouchable window passes every touch through to
+     * the window under it (the bar's edge strip while BYD's own screen is up, see {@link BarNativeScreens}).
+     */
+    void show(int id, Rect frame, int parentLeft, int parentTop, boolean touchable) {
         Slot s = slots[id];
+        s.touchable = touchable;
+        s.parentLeft = parentLeft;
+        s.parentTop = parentTop;
         WindowManager.LayoutParams lp = s.params(frame, parentLeft, parentTop);
         if (!s.added) {
             if (s.root == null) s.build();
@@ -78,9 +118,7 @@ final class BarWindows {
         } else {
             if (s.root.getVisibility() != View.VISIBLE) s.root.setVisibility(View.VISIBLE);
             wm.updateViewLayout(s.root, lp);
-            if (listenerFieldMissing && id == BarContract.SURFACE_BAR) {
-                s.root.setOnSystemUiVisibilityChangeListener(sink::systemUi);
-            }
+            if (listenerFieldMissing) s.listenAgain();
         }
         s.frame.set(frame);
     }
@@ -95,13 +133,94 @@ final class BarWindows {
         if (s.root.getSystemUiVisibility() != visibility) s.root.setSystemUiVisibility(visibility);
     }
 
+    /**
+     * Window id takes touches again, or passes them through to the window under it, staying where it is and keeping
+     * its surface (a slide the launcher is drawing goes on undisturbed). Nothing to do for a window not added.
+     */
+    @Override
+    public void setTouchable(int id, boolean touchable) {
+        Slot s = slots[id];
+        if (s.touchable == touchable) return;
+        s.touchable = touchable;
+        if (!s.added || s.root == null) return;
+        wm.updateViewLayout(s.root, s.params(s.frame, s.parentLeft, s.parentTop));
+        if (listenerFieldMissing) s.listenAgain();
+    }
+
+    /**
+     * Makes window id's SurfaceView layer a trusted overlay (Android 12+: {@code SurfaceControl.Transaction
+     * #setTrustedOverlay}, which SurfaceFlinger takes from a caller with ACCESS_SURFACE_FLINGER, as the shell is), and
+     * tells the sink. A new layer comes with every new surface, so this runs on each surfaceCreated. Android 11 and
+     * earlier have no such marking to do: true at once.
+     */
+    void setTrusted(int id) {
+        Slot s = slots[id];
+        if (Build.VERSION.SDK_INT < 31) {
+            sink.trusted(id, true);
+            return;
+        }
+        boolean ok = false;
+        try {
+            if (s.view != null) {
+                if (!trustLooked) {
+                    trustLooked = true;
+                    BarSystem.bypassHiddenApi();
+                    setTrustedOverlay = android.view.SurfaceControl.Transaction.class.getMethod("setTrustedOverlay",
+                            android.view.SurfaceControl.class, boolean.class);
+                }
+                android.view.SurfaceControl sc = s.view.getSurfaceControl();
+                if (setTrustedOverlay != null && sc != null && sc.isValid()) {
+                    android.view.SurfaceControl.Transaction t = new android.view.SurfaceControl.Transaction();
+                    setTrustedOverlay.invoke(t, sc, true);
+                    t.apply();
+                    ok = true;
+                }
+            }
+        } catch (Throwable t) {
+            ok = false;
+        }
+        sink.trusted(id, ok);
+    }
+
+    /** lv2-reverse and the top band's debug cover: the cover's colour for window id. */
+    void setCoverColor(int id, int argb) {
+        Slot s = slots[id];
+        s.coverColor = argb;
+        if (s.coverView != null) s.coverView.setBackgroundColor(argb);
+    }
+
+    /**
+     * lv2-reverse: window id paints a plain cover under its surface (seen wherever the launcher draws nothing, as over
+     * a slid-away bar), and, with {@code swallow}, takes every touch that starts on it without passing it on.
+     */
+    void setCover(int id, boolean cover, boolean swallow) {
+        Slot s = slots[id];
+        s.cover = cover;
+        s.swallow = swallow;
+        if (s.coverView != null) s.coverView.setVisibility(cover ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * lv2-reverseshown: window id's surface goes, and with it everything the launcher drew, leaving the window and its
+     * plain cover where they are (our bar gone over BYD's screen); or a new one comes, which the sink hands to the
+     * launcher attached then. Nothing to do for a window not added.
+     */
+    void setSurfaceShown(int id, boolean shown) {
+        Slot s = slots[id];
+        if (!s.added || s.view == null) return;
+        int v = shown ? View.VISIBLE : View.GONE;
+        if (s.view.getVisibility() != v) s.view.setVisibility(v);
+    }
+
     /** Hides window id and frees its surface, keeping the window for a fast show. */
-    void hide(int id) {
+    @Override
+    public void hide(int id) {
         Slot s = slots[id];
         if (s.added && s.root.getVisibility() != View.GONE) s.root.setVisibility(View.GONE);
     }
 
-    void remove(int id) {
+    @Override
+    public void remove(int id) {
         Slot s = slots[id];
         if (!s.added) return;
         s.added = false;
@@ -112,9 +231,17 @@ final class BarWindows {
         }
         s.root = null;
         s.view = null;
+        s.coverView = null;
     }
 
+    /** Every window, the top band's too: core stopping. */
     void removeAll() {
+        removeBottom();
+        remove(BarContract.SURFACE_TOP);
+    }
+
+    /** The bottom bar's windows: the bar and its sheet. The top band is the top's own ({@link BarTop}). */
+    void removeBottom() {
         // The sheet first: it must never outlive the bar it sits above.
         remove(BarContract.SURFACE_SHEET);
         remove(BarContract.SURFACE_BAR);
@@ -146,9 +273,18 @@ final class BarWindows {
         final int id;
         Root root;
         SurfaceView view;
+        /** lv2-reverse: the plain cover under the surface, and whether touches that start on the window stop here. */
+        View coverView;
+        boolean cover;
+        boolean swallow;
+        int coverColor = COVER_COLOR;
         boolean added;
         int generation;
         final Rect frame = new Rect();
+        /** Takes touches (false: FLAG_NOT_TOUCHABLE, every touch goes to the window under it). */
+        boolean touchable = true;
+        int parentLeft;
+        int parentTop;
 
         Slot(int id) {
             this.id = id;
@@ -156,6 +292,13 @@ final class BarWindows {
 
         void build() {
             root = new Root(context, id);
+            // lv2-reverse: drawn in the window's own surface, so under the SurfaceView's (on top): it shows only where
+            // the launcher draws nothing.
+            coverView = new View(context);
+            coverView.setBackgroundColor(coverColor);
+            coverView.setVisibility(cover ? View.VISIBLE : View.GONE);
+            root.addView(coverView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
             view = new SurfaceView(context);
             view.setZOrderOnTop(true);
             SurfaceHolder holder = view.getHolder();
@@ -164,6 +307,9 @@ final class BarWindows {
                 @Override
                 public void surfaceCreated(SurfaceHolder h) {
                     generation++;
+                    // The top band's layer is trusted before the launcher hears of the surface: no touch beside it
+                    // reads obscured, not even the first.
+                    if (id == BarContract.SURFACE_TOP) setTrusted(id);
                     Rect r = h.getSurfaceFrame();
                     sink.surface(id, generation, h.getSurface(), r.width(), r.height());
                 }
@@ -180,16 +326,32 @@ final class BarWindows {
             });
             root.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT));
+            listenAgain();
+        }
+
+        /**
+         * The bar's window hears the system UI visibility; so does the top band's on Android 10 (above the status bar,
+         * Android 11+ tells it nothing: {@link TopSensor} hears it there).
+         */
+        void listenAgain() {
+            if (root == null) return;
             if (id == BarContract.SURFACE_BAR) {
                 root.setOnSystemUiVisibilityChangeListener(sink::systemUi);
+            } else if (id == BarContract.SURFACE_TOP && Build.VERSION.SDK_INT < 30) {
+                root.setOnSystemUiVisibilityChangeListener(sink::topSystemUi);
             }
+        }
+
+        boolean listens() {
+            return id == BarContract.SURFACE_BAR || (id == BarContract.SURFACE_TOP && Build.VERSION.SDK_INT < 30);
         }
 
         WindowManager.LayoutParams params(Rect f, int parentLeft, int parentTop) {
             int flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                     | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                     | WindowManager.LayoutParams.FLAG_SPLIT_TOUCH;
-            if (id == BarContract.SURFACE_BAR) {
+            if (!touchable) flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            if (id == BarContract.SURFACE_BAR || id == BarContract.SURFACE_TOP) {
                 flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
             } else {
                 // Modal and focused while open: the app below keeps its state, Back comes here.
@@ -201,7 +363,7 @@ final class BarWindows {
             lp.x = f.left - parentLeft;
             lp.y = f.top - parentTop;
             lp.windowAnimations = 0;
-            lp.setTitle(id == BarContract.SURFACE_BAR ? "OverDriveBar" : "OverDriveBarSheet");
+            lp.setTitle(title(id));
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
             try {
                 java.lang.reflect.Field pf = WindowManager.LayoutParams.class.getField("privateFlags");
@@ -209,7 +371,7 @@ final class BarWindows {
             } catch (Throwable ignored) {
                 // Shown for the current user only, and animated moves: cosmetic.
             }
-            if (id == BarContract.SURFACE_BAR) {
+            if (listens()) {
                 // Every move or resize hands over fresh params, and the window manager only tells a window about a
                 // fullscreen app going away while its params say it listens: a fresh copy would say it doesn't, and the
                 // bar would stay hidden over the next ordinary app.
@@ -223,10 +385,21 @@ final class BarWindows {
         }
     }
 
-    /** The window's root: hands every touch and key to the sink, draws nothing. */
+    /** Window id's title, as the window manager's dumps name it. */
+    static String title(int id) {
+        return id == BarContract.SURFACE_BAR ? "OverDriveBar"
+                : id == BarContract.SURFACE_TOP ? TOP_TITLE : "OverDriveBarSheet";
+    }
+
+    /** The top band's window title (its SurfaceView's layer is named after it). */
+    static final String TOP_TITLE = "OverDriveBarTop";
+
+    /** The window's root: hands every touch and key to the sink, draws nothing (but the cover, when it is on). */
     @SuppressLint("ViewConstructor")
     private final class Root extends FrameLayout {
         private final int id;
+        /** lv2-reverse: the gesture under way started on the cover while it swallowed touches. */
+        private boolean swallowing;
 
         Root(Context c, int id) {
             super(c);
@@ -238,6 +411,12 @@ final class BarWindows {
 
         @Override
         public boolean dispatchTouchEvent(MotionEvent ev) {
+            // lv2-reverse: decided once per gesture, so the launcher never gets half of one
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                swallowing = slots[id].swallow;
+                if (swallowing) sink.held(id); // lv2-reverseshown
+            }
+            if (swallowing) return true;
             sink.touch(id, ev);
             return true;
         }

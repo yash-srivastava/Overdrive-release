@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_channel_roadsense_overlay">RoadSense-Overlay</string>
+    <string name="notif_roadsense_overlay_text">Gefahren-Overlay aktiv</string>
+    <string name="notif_channel_roadsense_imu">RoadSense-IMU</string>
+    <string name="notif_roadsense_imu_text">Straßensensorik aktiv</string>
+    <string name="notif_channel_onscreen_messages">Bildschirmnachrichten</string>
+    <string name="notif_onscreen_message_title">Bildschirmnachricht</string>
+    <string name="notif_channel_parked_impact">Aufprallüberwachung im Stand</string>
+    <string name="notif_parked_impact_title">Wächtermodus</string>
+    <string name="notif_parked_impact_text">Überwacht im Stand auf Erschütterungen/Aufprall</string>
+    <string name="notif_channel_proximity_collector">Annäherungssperre</string>
+    <string name="notif_proximity_collector_title">Annäherung</string>
+    <string name="notif_proximity_collector_text">Überwacht im Stand auf Ihr Smartphone</string>
+    <string name="notif_network_hotspot">Netzwerk &amp; Hotspot</string>
+    <string name="notif_channel_media_playback">Medienwiedergabe</string>
+    <string name="notif_roadsense_chime_title">RoadSense-Warnung</string>
+    <string name="notif_roadsense_chime_text">Warnton wird abgespielt</string>
+    <string name="notif_channel_location">Standortdienst</string>
+    <string name="notif_channel_location_desc">GPS-Verfolgung für Überwachung</string>
+    <string name="notif_location_title">Standort aktiv</string>
+    <string name="notif_location_text">GPS-Verfolgung läuft</string>
+    <string name="notif_vehicle_control">Fahrzeugsteuerung</string>
+    <string name="notif_media_title">Audio wird wiedergegeben</string>
+    <string name="notif_media_text">OverDrive-Automation</string>
+    <string name="notif_channel_keepalive">Daemon-Wachhaltung</string>
+    <string name="notif_channel_keepalive_desc">Hält Daemons im Hintergrund aktiv</string>
+    <string name="notif_channel_summary">OverDrive-Status</string>
+    <string name="notif_channel_summary_desc">Kombinierte Statuszeile für die Hintergrunddienste von OverDrive</string>
+    <string name="notif_channel_remote_voice">Fern-Sprachausgabe</string>
+    <string name="notif_channel_status_overlay">Status-Overlay</string>
+    <string name="notif_channel_status_overlay_desc">Status-Overlay für Aufnahme und Fahrt</string>
+</resources>

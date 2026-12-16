@@ -447,7 +447,8 @@
     "charging_tariff_latitude_range": "Latitudine fuori intervallo",
     "charging_tariff_longitude_range": "Longitudine fuori intervallo",
     "charging_tariff_label_too_long": "L'etichetta è troppo lunga",
-    "charging_tariff_reprice_queue_failed": "La tariffa è stata salvata, ma non è stato possibile mettere in coda il ricalcolo dei prezzi della cronologia"
+    "charging_tariff_reprice_queue_failed": "La tariffa è stata salvata, ma non è stato possibile mettere in coda il ricalcolo dei prezzi della cronologia",
+    "vehicle_seat_level_range": "Il livello deve essere un numero intero da 0 a {0}"
   },
   "notifications": {
     "charging_started": "Ricarica avviata",
@@ -628,10 +629,13 @@
       "verification_failed": "Verifica del pacchetto fallita.",
       "install_failed": "Installazione fallita.",
       "unknown_daemon": "Il demone richiesto è sconosciuto.",
-      "generic": "Vedere i registri del dispositivo per i dettagli."
+      "generic": "Vedere i registri del dispositivo per i dettagli.",
+      "caller_refused": "OverDrive ha rifiutato questa richiesta del bot. Riavvia OverDrive e riprova."
     },
     "router": {
-      "unknown_command": "Comando sconosciuto. Usa /help per i comandi disponibili."
+      "unknown_command": "Comando sconosciuto. Usa /help per i comandi disponibili.",
+      "feature_unavailable": "Comando sconosciuto, oppure l'auto non risponde in questo momento. Usa /help per i comandi disponibili.",
+      "feature_failed": "Non ha funzionato. Riprova tra un momento."
     },
     "daemon_names": {
       "camera": "Fotocamera",
@@ -1862,7 +1866,12 @@
     "vent_vertical": "Verticale (gradi)",
     "unnamed_name": "Automazione {0}",
     "insights_schedule_daily": "Approfondimenti IA · Giornaliero {0}",
-    "insights_schedule_weekly": "Approfondimenti IA · Settimanale {0}"
+    "insights_schedule_weekly": "Approfondimenti IA · Settimanale {0}",
+    "hard_brake": "Frenata brusca",
+    "hard_brake_description": "Si attiva una volta ogni volta che l'auto frena bruscamente: rallenta di almeno 0,45 g per almeno 0,3 secondi, calcolato dalla velocità. Il valore è la frenata più intensa, in centesimi di g (57 = 0,57 g), e torna a 0 un minuto dopo. Aggiungi una condizione come \"almeno 60\" per attivarlo solo con frenate più decise.",
+    "hard_accel": "Accelerazione brusca",
+    "hard_accel_description": "Si attiva una volta ogni volta che l'auto accelera bruscamente: di almeno 0,35 g per almeno 0,3 secondi, calcolato dalla velocità. Il valore è l'accelerazione più intensa, in centesimi di g (40 = 0,40 g), e torna a 0 un minuto dopo. Aggiungi una condizione come \"almeno 50\" per attivarlo solo con accelerazioni più decise.",
+    "hundredths_g": "Centesimi di g"
   },
   "messages": {
     "logged_out": "Disconnesso",
@@ -2508,6 +2517,7 @@
     "confirm_action": "Confermare questa azione",
     "control_the_car_screen": "Controllare lo schermo dell'auto",
     "control_the_cluster_screen": "Controllare lo schermo del quadro strumenti",
+    "export_a_backup": "Esportare un backup",
     "install_an_update": "Installare un aggiornamento",
     "open_trunk": "Aprire il bagagliaio",
     "play_sound_in_the_car": "Riprodurre un suono nell'auto",
@@ -2856,7 +2866,8 @@
     "invalid_request": "Richiesta di Modalità servizio non valida.",
     "start_failed": "Impossibile avviare la Modalità servizio.",
     "end_failed": "Non è stato ancora possibile ripristinare la Modalità servizio.",
-    "unknown_route": "Percorso della Modalità servizio sconosciuto."
+    "unknown_route": "Percorso della Modalità servizio sconosciuto.",
+    "blocked": "La modalità Service non può partire ora: {0}"
   },
   "screen_deterrent": {
     "default_headline": "SEI RIPRESO",

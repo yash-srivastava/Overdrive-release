@@ -71,6 +71,10 @@ public final class ActorTracker {
      * most ~(N-1)*100ms (~300ms here) before it can escalate — imperceptible.
      */
     private static final int MIN_ESCALATION_FRAMES = 3;
+    // Longest gap between two observations that still counts as continuous dwell.
+    // Must exceed the engine's HEARTBEAT_COOLDOWN_MS (5000), the sparsest cadence
+    // at which a still person is re-checked, and stay under TRACK_TTL_MS (8000).
+    private static final long DWELL_MAX_GAP_MS = 6500;
 
     /**
      * Vehicles get a much shorter static window. The classic failure to prevent:
@@ -169,6 +173,73 @@ public final class ActorTracker {
     // can't latch a lifetime VERY_CLOSE.
     private static final int FEET_LOW_FRAMES_NEEDED = 2;
 
+    /**
+     * Foveated person-height reference for one frame, built by the engine
+     * from the cropper's geometry. {@code scale} is the geometry-capped
+     * factor min(640, stripRows) / cropRows — 4/3 on this car's 960-row
+     * tiles, at most 1.125 on DiLink 5's 540-row tiles — and the edge flags
+     * say whether the window's top/bottom row sits ON the tile edge, in
+     * which case a box touching that row is cut by the CAMERA, not by the
+     * window, and must not be rescaled.
+     */
+    public static final class FoveatedPersonRef {
+        /** No rescaling: mosaic frames, the no-affine fallback, legacy callers. */
+        public static final FoveatedPersonRef NONE =
+                new FoveatedPersonRef(1f, true, true);
+
+        public final float scale;
+        public final boolean topAtTileEdge;
+        public final boolean bottomAtTileEdge;
+
+        public FoveatedPersonRef(float scale, boolean topAtTileEdge, boolean bottomAtTileEdge) {
+            this.scale = scale;
+            this.topAtTileEdge = topAtTileEdge;
+            this.bottomAtTileEdge = bottomAtTileEdge;
+        }
+
+        /** Geometry-capped factor from the tile and window heights (both in rows). */
+        public static float factorFor(int tileRows, int cropRows) {
+            if (tileRows <= 0) tileRows = 960;
+            return Math.min(640, tileRows) / (float) cropRows;
+        }
+
+        /**
+         * Tile (role) height in rows, derived from the cropper's affine:
+         * {@code |mapAy| = 240 / tileRows} exactly, for both the 4-strip
+         * layout (role = full strip height) and the corner layout (role =
+         * half the producer). The engine's cameraStripHeightPx is the FULL
+         * producer height (1080 on DiLink 5's 2x2 layout, whose tiles are
+         * 540 rows), so the factor must NOT be derived from it.
+         */
+        public static int tileRowsFromAffine(float mapAy) {
+            float abs = Math.abs(mapAy);
+            if (abs <= 1e-6f) return 0;
+            return Math.round(240f / abs);
+        }
+    }
+
+    /**
+     * Whether a person box (native crop coords, {@code cropRows} tall crop)
+     * is clipped by the foveated window itself AND spans about the whole
+     * window — the single case where the 0.50 quadrant cap blocks VERY_CLOSE
+     * and the geometry factor may be applied.
+     */
+    private static boolean personWindowClipped(int y, int h, int cropRows,
+                                               FoveatedPersonRef ref) {
+        if (ref == null || ref.scale == 1f || cropRows <= 0) return false;
+        boolean topClippedByWindow = y <= 0 && !ref.topAtTileEdge;
+        boolean bottomClippedByWindow = y + h >= cropRows && !ref.bottomAtTileEdge;
+        // "About the whole window" (owner review): a fixed, conservative 90 %
+        // span. The rescaled ratio can only cross a NEW tier on this car's
+        // 960-row tiles, where 90 % of the 480-row window is exactly where
+        // the rescaled ratio reaches the 0.60 VERY_CLOSE threshold; on the
+        // other known profiles (Tang 720, DiLink 5's 540) a full-span box
+        // is already VERY_CLOSE unscaled, so the guard never changes a
+        // tier there.
+        boolean spansWindow = h >= 0.9f * cropRows;
+        return (topClippedByWindow || bottomClippedByWindow) && spansWindow;
+    }
+
     private long nextActorId = 1;
     private final List<Track> tracks = new ArrayList<>();
     private final long bornWallMs;
@@ -237,9 +308,9 @@ public final class ActorTracker {
      * {@code detections}, boxes affine-mapped into the constant 320×240 quadrant
      * frame — the engine already builds this list for CrossQuadrantTracker).
      *
-     * Rationale: {@code detections} arrive in the crop's NATIVE space (640×640
+     * Rationale: {@code detections} arrive in the crop's NATIVE space (640×480
      * foveated window or 320×240 mosaic). The foveated window is a moving
-     * ~160×160 SUB-REGION of the quadrant, so even per-own-dims normalization
+     * ~160×120 SUB-REGION of the quadrant, so even per-own-dims normalization
      * (audit R3b Ext-8) leaves a ~3× normalized-area step across every
      * mosaic↔foveated flip: stableFrames reset on every flip, computeTrend could
      * manufacture APPROACHING, and Path-B IoU failed off-center. All
@@ -261,6 +332,32 @@ public final class ActorTracker {
                                            int quadrantH,
                                            long recordingStartWallMs,
                                            long wallNowMs) {
+        return update(detections, quadDetections, xqTrackIdHints, quadrant,
+                      quadrantW, quadrantH, recordingStartWallMs, wallNowMs,
+                      FoveatedPersonRef.NONE);
+    }
+
+    /**
+     * Full variant with the foveated person-height reference. A person box
+     * CLIPPED BY THE WINDOW ITSELF (touched edge strictly inside the tile)
+     * and spanning about the whole window is the one case the 0.50 quadrant
+     * cap blocks from VERY_CLOSE on 960-row tiles; the engine passes a
+     * {@link FoveatedPersonRef} whose geometry-capped factor maps it back
+     * to the 640-row reference. Mosaic frames, the no-affine fallback and
+     * legacy callers pass {@link FoveatedPersonRef#NONE} and keep the old
+     * behaviour. Applied to PERSON only — bike/animal proximity is
+     * intentionally not widened — and mirrored in toActor() so
+     * peakProximity and lastProximity stay consistent for the same frame.
+     */
+    public synchronized List<Actor> update(List<Detection> detections,
+                                           List<Detection> quadDetections,
+                                           int[] xqTrackIdHints,
+                                           int quadrant,
+                                           int quadrantW,
+                                           int quadrantH,
+                                           long recordingStartWallMs,
+                                           long wallNowMs,
+                                           FoveatedPersonRef personRef) {
         pruneStale(wallNowMs);
 
         // (audit R5-6) Reference dims of the quadrant-space boxes: constant
@@ -383,7 +480,8 @@ public final class ActorTracker {
                     best.xqTrackId = hint;
                 }
                 best.observe(d, qd, quadrant, quadrantW, quadrantH,
-                             qSpaceW, qSpaceH, recordingStartWallMs, wallNowMs);
+                             qSpaceW, qSpaceH, recordingStartWallMs, wallNowMs,
+                             personRef);
             }
         }
 
@@ -503,6 +601,10 @@ public final class ActorTracker {
         // lastQuadW/H for ThumbnailBuffer/toActor coherence.
         int qLastX, qLastY, qLastW, qLastH;
         int qLastQuadW = 0, qLastQuadH = 0;
+        // Foveated person-height reference for the CURRENT frame (NONE
+        // otherwise); stored so toActor() recomputes lastProximity with the
+        // same policy observe() used for peakProximity.
+        FoveatedPersonRef personRef = FoveatedPersonRef.NONE;
         int cameraMask = 0;
 
         // History for trend / static — stored NORMALIZED in QUADRANT space
@@ -524,7 +626,7 @@ public final class ActorTracker {
         // First-observation anchor for the everMoved net-displacement test, stored
         // NORMALIZED to [0,1] of the quadrant so the test is scale-invariant: the
         // engine feeds update() bboxes in TWO pixel spaces (mosaic 320×240 and
-        // foveated 640×640) for the SAME persistent track, and a raw-pixel net test
+        // foveated 640×480) for the SAME persistent track, and a raw-pixel net test
         // would cross scales and mis-fire. haveAnchor gates the sentinel.
         boolean haveAnchor = false;
         int anchorQuadrant = -1;   // quadrant the everMoved anchor was captured in
@@ -566,6 +668,10 @@ public final class ActorTracker {
 
         // Dwell at current peak proximity
         long peakProxStartWallMs = 0;
+        // Longest continuous dwell seen at the current peakProximity.
+        long maxPeakDwellMs = 0;
+        // Whether the previous observation was at peakProximity (dwell continuity).
+        boolean lastObsAtPeak = false;
 
         Track(long id, ClassGroup g, int quadrant) {
             this.actorId = id;
@@ -576,7 +682,9 @@ public final class ActorTracker {
 
         void observe(Detection d, Detection qd, int newQuadrant,
                      int quadW, int quadH, int qQuadW, int qQuadH,
-                     long recordingStartWallMs, long wallNowMs) {
+                     long recordingStartWallMs, long wallNowMs,
+                     FoveatedPersonRef personRef) {
+            this.personRef = personRef;
             // (audit R5-6) CROSS-CAMERA HANDOFF RESET. A Path-A cross-quadrant
             // hint match re-points this Track to a DIFFERENT physical camera;
             // the trend/stability histories then span two incomparable lens
@@ -599,6 +707,7 @@ public final class ActorTracker {
                     firstSeenRelMs = wallNowMs - recordingStartWallMs;
                 }
             }
+            final long prevSeenWallMs = lastSeenWallMs;
             lastSeenWallMs = wallNowMs;
             lastSeenRelMs = recordingStartWallMs > 0 ? wallNowMs - recordingStartWallMs : -1;
 
@@ -640,7 +749,7 @@ public final class ActorTracker {
             // foveated boxes into the constant 320×240 quadrant frame before
             // update(), so a mosaic↔foveated crop flip is a genuine no-op here.
             // (The R3b Ext-8 per-own-dims normalization was NOT flip-immune: the
-            // foveated window is a moving ~160×160 sub-region of the quadrant,
+            // foveated window is a moving ~160×120 sub-region of the quadrant,
             // so normalized area still stepped ~3× on every flip and reset
             // stableFrames on a genuinely still object.) The normalized-space
             // formulation is kept as the minimal diff — with constant 320×240
@@ -787,7 +896,7 @@ public final class ActorTracker {
             // constants' own doc ("foveated path is rescaled to quadrant
             // first"): the native-dims ratio was self-consistent within a
             // frame but MAGNIFICATION-biased — the foveated window covers a
-            // ~160×160 sub-region of the 320×240 quadrant, inflating the
+            // ~160×120 sub-region of the 320×240 quadrant, inflating the
             // person ratio 1.5× and the vehicle ratio 2×, crossing proximity
             // tiers (MID→CLOSE, CLOSE→VERY_CLOSE) and lifetime-latching
             // escalated severity via peakProximity. Mosaic frames are
@@ -798,6 +907,19 @@ public final class ActorTracker {
                 ratio = qQuadW > 0 ? (float) qw / qQuadW : 0f;
             } else {
                 ratio = qQuadH > 0 ? (float) qh / qQuadH : 0f;
+                // PERSON ONLY, and only in the one case the 0.50 quadrant cap
+                // blocks VERY_CLOSE: the box is clipped by the WINDOW ITSELF
+                // (the touched edge is strictly INSIDE the tile — a head cut
+                // by the camera's own edge is not the window's doing) AND it
+                // spans about the whole window. Anything smaller keeps its
+                // unscaled ratio: a fully-visible box already measures the
+                // same in mosaic and foveated quadrant units, and a barely
+                // clipped passer-by must not ride the factor to CLOSE.
+                // Bikes/animals are not scaled.
+                if (classGroup == ClassGroup.PERSON && personWindowClipped(
+                        y, h, quadH, personRef)) {
+                    ratio *= personRef.scale;
+                }
             }
             Proximity prox = ratioToProximity(ratio);
             if (classGroup == ClassGroup.PERSON) {
@@ -812,6 +934,7 @@ public final class ActorTracker {
                     || prox.ordinal() < peakProximity.ordinal()) {
                 peakProximity = prox;
                 peakProxStartWallMs = wallNowMs;
+                maxPeakDwellMs = 0;
                 // Refresh peakBbox + its crop space whenever proximity
                 // upgrades (got closer). The thumbnail capture rule is
                 // "the moment threat was highest", and a closer actor
@@ -902,7 +1025,16 @@ public final class ActorTracker {
                 peakProxStartWallMs = wallNowMs;
             }
 
+            // Dwell must be continuous: restart it when the actor comes back to the
+            // peak band or after an observation gap, so time spent farther away or
+            // unseen is never credited as time at the peak band.
+            boolean atPeak = prox == peakProximity;
+            if (atPeak && (!lastObsAtPeak || wallNowMs - prevSeenWallMs > DWELL_MAX_GAP_MS)) {
+                peakProxStartWallMs = wallNowMs;
+            }
+            lastObsAtPeak = atPeak;
             long dwellMs = wallNowMs - peakProxStartWallMs;
+            if (atPeak) maxPeakDwellMs = Math.max(maxPeakDwellMs, dwellMs);
             int staticThreshold = (classGroup == ClassGroup.VEHICLE)
                     ? STATIC_FRAMES_NEEDED_VEHICLE : STATIC_FRAMES_NEEDED;
             Severity sev = SeverityClassifier.classify(classGroup, prox, peakProximity,
@@ -932,7 +1064,7 @@ public final class ActorTracker {
                 // Snapshot the crop dims THIS frame's bbox is in. Without
                 // these, downstream consumers (ThumbnailBuffer, baseline
                 // promotion) can't tell whether to interpret the bbox in
-                // 320×240 mosaic or 640×640 foveated coords.
+                // 320×240 mosaic or 640×480 foveated coords.
                 peakBboxQuadW = quadW;
                 peakBboxQuadH = quadH;
                 peakCamera = newQuadrant;
@@ -982,6 +1114,12 @@ public final class ActorTracker {
                 ratio = qLastQuadW > 0 ? (float) qLastW / qLastQuadW : 0f;
             } else {
                 ratio = qLastQuadH > 0 ? (float) qLastH / qLastQuadH : 0f;
+                // Same clipping condition as observe(): lastX/Y/W/H are the
+                // native crop box, lastQuadH its native crop height.
+                if (classGroup == ClassGroup.PERSON && personWindowClipped(
+                        lastY, lastH, lastQuadH, personRef)) {
+                    ratio *= personRef.scale;
+                }
             }
             Proximity lastProx = classGroup == ClassGroup.PERSON && feetLowStreak >= FEET_LOW_FRAMES_NEEDED
                     ? Proximity.VERY_CLOSE
@@ -1050,7 +1188,7 @@ public final class ActorTracker {
                     && peakProximity != Proximity.UNKNOWN) {
                 Severity proxSev = SeverityClassifier.classify(
                         classGroup, peakProximity, peakProximity,
-                        trend, isStatic, 0L);
+                        trend, isStatic, maxPeakDwellMs);
                 if (proxSev.ordinal() > effSeverity.ordinal()) {
                     effSeverity = proxSev;
                 }

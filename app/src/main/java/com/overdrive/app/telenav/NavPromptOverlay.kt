@@ -18,7 +18,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatDelegate
 import com.google.android.material.R as MR
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
@@ -64,14 +63,10 @@ object NavPromptOverlay {
         dismiss() // never stack two
 
         // Theme the context: match OverDrive's night choice (AppCompatDelegate has no
-        // Activity here, so resolve it ourselves), then wrap in Theme.Overdrive.M3 so
-        // the same day/night palette as the rest of the app resolves from attributes.
-        val nightYes = when (AppCompatDelegate.getDefaultNightMode()) {
-            AppCompatDelegate.MODE_NIGHT_YES -> true
-            AppCompatDelegate.MODE_NIGHT_NO -> false
-            else -> (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
-        }
+        // Activity here, so resolve it ourselves; over OverDrive's home, the home's look),
+        // then wrap in Theme.Overdrive.M3 so the same day/night palette as the rest of the
+        // app resolves from attributes.
+        val nightYes = com.overdrive.app.overlay.HomeFront.night(app)
         // Start from the app language: below Android 13 the Application context keeps the system one.
         val base = AppLocaleContext.of(app)
         val cfg = Configuration(base.resources.configuration).apply {

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const common = fs.readFileSync(path.resolve(__dirname, '../../../app/src/main/assets/web/shared/safekeep-common.js'), 'utf8');
 const source = fs.readFileSync(path.resolve(__dirname, '../../../app/src/main/assets/web/shared/safekeep.js'), 'utf8');
 
 class Element {
@@ -77,6 +78,7 @@ function fixture(provider = 'gdrive') {
     };
     context.window = context;
     vm.createContext(context);
+    vm.runInContext(common, context, { filename: 'safekeep-common.js', timeout: 1000 });
     vm.runInContext(source, context, { filename: 'safekeep.js', timeout: 1000 });
     const modal = () => body.children.at(-1).children[0];
     const button = (index) => modal().querySelector('.soh-modal-actions').children[index];

@@ -87,17 +87,15 @@
         android:clipToPadding="false"
         android:orientation="vertical">
 
-        <!-- Leading search glyph (submit), the input, and a clear (X) shown only when non-empty. -->
-        <com.google.android.material.card.MaterialCardView
+        <!-- Leading search glyph (submit), the input, and a clear (X) shown only when non-empty. The row is the
+             field's glass pill (MapGlassChrome.field: its shadow, and an accent rim while the input is focused). -->
+        <FrameLayout
             android:id="@+id/navSearchBar"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            app:cardCornerRadius="28dp"
-            app:cardElevation="@dimen/map_float_elevation"
-            app:strokeWidth="0dp"
-            app:cardBackgroundColor="?attr/colorSurfaceContainerHighest">
+            android:layout_height="wrap_content">
 
             <LinearLayout
+                android:id="@+id/navSearchRow"
                 android:layout_width="match_parent"
                 android:layout_height="@dimen/map_float_size"
                 android:gravity="center_vertical"
@@ -146,25 +144,22 @@
                     android:visibility="gone"
                     app:tint="?attr/colorOnSurfaceVariant" />
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
 
-        <!-- Autocomplete dropdown — a rounded surface card holding a
-             RecyclerView of search-result rows. The geocoder is capped at 6
-             suggestions so the card never grows past ~6 short rows; it scrolls
-             internally if needed. Animated in/out + hidden when empty by the
-             Activity. nestedScrollingEnabled is left on so it scrolls inside
-             the card without dragging the map. -->
-        <com.google.android.material.card.MaterialCardView
+        <!-- Autocomplete dropdown — a glass panel (MapGlassChrome.surface) holding a
+             RecyclerView of search-result rows over a fixed attribution footer. The geocoder
+             is capped at 6 suggestions so the panel never grows past ~6 short rows. It is
+             no taller than the room down to the window's bottom inset (the column's bottom
+             margin, applyChromeSizing); past that the list scrolls internally, above the
+             footer. Animated in/out + hidden when empty by the Activity.
+             nestedScrollingEnabled is left on so it scrolls inside the panel without
+             dragging the map. -->
+        <FrameLayout
             android:id="@+id/navSearchDropdown"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:visibility="gone"
-            app:cardCornerRadius="24dp"
-            app:cardElevation="1dp"
-            app:strokeWidth="1dp"
-            app:strokeColor="?attr/colorOutlineVariant"
-            app:cardBackgroundColor="?attr/colorSurfaceContainer">
+            android:visibility="gone">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -176,12 +171,12 @@
                      by RoadSenseMapActivity.showRecentSearches() → buildSavedChips().
                      Tapping a chip routes there; tapping an unset Home/Work chip
                      prompts to set it. Horizontally scrollable so many custom
-                     favourites stay reachable. -->
+                     favourites stay reachable. Chips start where the rows' icons do. -->
                 <HorizontalScrollView
                     android:id="@+id/navSavedScroll"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingHorizontal="12dp"
+                    android:paddingHorizontal="14dp"
                     android:paddingTop="12dp"
                     android:paddingBottom="4dp"
                     android:scrollbars="none"
@@ -195,18 +190,32 @@
                         app:chipSpacingHorizontal="8dp" />
                 </HorizontalScrollView>
 
+                <!-- Rows sit 6 dp in, so their rounded highlight (the panel's radius less 6 dp) is concentric.
+                     The weight only ever shrinks the list (the panel wraps it): when the panel is capped,
+                     the list gives up the room the chips and the footer need and scrolls, its rows clipped
+                     inside its padding so a cut row keeps clear of the chips and the footer. -->
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/navSearchResults"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:clipToPadding="false"
+                    android:layout_weight="1"
+                    android:clipToPadding="true"
                     android:overScrollMode="ifContentScrolls"
+                    android:paddingHorizontal="6dp"
                     android:paddingVertical="8dp"
                     android:scrollbars="vertical"
                     tools:itemCount="3"
                     tools:listitem="@layout/item_nav_search_result" />
+
+                <!-- The Google Maps attribution while any shown result is Google-sourced: a fixed footer
+                     outside the list, so it never scrolls away or off the pane (a legal requirement).
+                     Shown by RoadSenseMapActivity.showSearchAttribution. -->
+                <include
+                    android:id="@+id/navSearchAttribution"
+                    layout="@layout/item_nav_search_attribution"
+                    android:visibility="gone" />
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+        </FrameLayout>
     </LinearLayout>
 
     <!-- Turn-by-turn maneuver banner — top card shown only while navigating.
@@ -318,18 +327,28 @@
         android:stateListAnimator="@null"
         tools:ignore="ImageContrastCheck" />
 
-    <!-- Recenter: a 56dp round float at bottom-end, under the zoom capsule. -->
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fabLocate"
-        style="@style/Widget.Overdrive.Map.FloatButton"
+    <!-- Recenter: a 56dp round float at bottom-end, under the zoom capsule. A one-key capsule, so the Glass kit can
+         put glass behind it (a FAB takes no background of its own); it collapses with the key when that is hidden. -->
+    <LinearLayout
+        android:id="@+id/locateCapsule"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
         android:layout_marginEnd="@dimen/map_float_margin"
         android:layout_marginBottom="@dimen/map_float_margin"
-        android:contentDescription="@string/roadsense_map_recenter"
-        android:src="@drawable/ic_my_location"
-        tools:ignore="ImageContrastCheck" />
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:orientation="vertical">
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/fabLocate"
+            style="@style/Widget.Overdrive.Map.FloatButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/roadsense_map_recenter"
+            android:src="@drawable/ic_my_location"
+            tools:ignore="ImageContrastCheck" />
+    </LinearLayout>
 
     <!-- Top-end capsule: hazard filter, charging/fuel, map layers, theme, 2D/3D. Flat 56dp
          buttons with hairlines between the visible ones; toggles tint their button when on. -->
@@ -436,22 +455,19 @@
          route (label / distance / ETA / fastest hint) over a "Start" primary
          button and a "Cancel" affordance. Hidden (peekHeight 0 + GONE via the
          Activity) until routes are ready, and torn down when guidance starts
-         or the user cancels. -->
-    <com.google.android.material.card.MaterialCardView
+         or the user cancels. On the head unit the map's Glass kit puts the HUD's
+         glass on routeSheetContent, over a backing here that casts the soft shadow
+         (RouteSheetGlass.sheet). A plain frame: a card paints its own background. -->
+    <FrameLayout
         android:id="@+id/routeOptionsSheet"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@drawable/bg_route_options_sheet"
+        android:elevation="8dp"
         android:visibility="gone"
-        app:cardBackgroundColor="?attr/colorSurfaceContainer"
-        app:cardCornerRadius="28dp"
-        app:cardElevation="8dp"
-        app:strokeWidth="1dp"
-        app:strokeColor="?attr/colorOutlineVariant"
-        app:cardPreventCornerOverlap="false"
         app:behavior_hideable="true"
         app:behavior_peekHeight="220dp"
-        app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior"
-        app:shapeAppearanceOverlay="@style/ShapeAppearance.Overdrive.RouteSheet">
+        app:layout_behavior="com.google.android.material.bottomsheet.BottomSheetBehavior">
 
         <LinearLayout
             android:id="@+id/routeSheetContent"
@@ -463,20 +479,21 @@
 
             <!-- Drag handle -->
             <View
+                android:id="@+id/routeSheetHandle"
                 android:layout_width="36dp"
                 android:layout_height="4dp"
                 android:layout_gravity="center_horizontal"
                 android:layout_marginBottom="14dp"
                 android:background="@drawable/sheet_drag_handle" />
 
-            <!-- Header row: title + close affordance -->
+            <!-- Header row: title + close affordance (48 dp keys) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="20dp"
-                android:paddingEnd="10dp">
+                android:paddingEnd="6dp">
 
                 <TextView
                     android:id="@+id/tvRouteSheetTitle"
@@ -492,35 +509,33 @@
 
                 <ImageButton
                     android:id="@+id/btnRouteCarNav"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_nav_leading_icon"
                     android:contentDescription="@string/carnav_section_header"
-                    android:padding="8dp"
+                    android:padding="12dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_directions_car"
                     app:tint="?attr/colorOnSurfaceVariant" />
 
                 <ImageButton
                     android:id="@+id/btnRouteSheetSave"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_marginEnd="4dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_nav_leading_icon"
                     android:contentDescription="@string/roadsense_map_save_place"
-                    android:padding="9dp"
+                    android:padding="13dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_star"
                     app:tint="?attr/colorOnSurfaceVariant" />
 
                 <ImageButton
                     android:id="@+id/btnRouteSheetClose"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="@drawable/bg_nav_leading_icon"
                     android:contentDescription="@string/roadsense_map_routes_cancel"
-                    android:padding="9dp"
+                    android:padding="13dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_clear"
                     app:tint="?attr/colorOnSurfaceVariant" />
@@ -529,13 +544,14 @@
             <!-- Scrollable middle: itinerary + route candidates. Header (above) and
                  the Start button (below) stay pinned; only this region scrolls when
                  there are many routes, so the header car icon never scrolls off-screen.
-                 Its height is capped in code (RoadSenseMapActivity.showRouteOptionsSheet)
-                 so the whole sheet fits the short landscape screen; short content keeps
-                 the sheet compact (wrap_content). -->
+                 The sheet's height is capped in code (RoadSenseMapActivity.applyChromeSizing):
+                 short content keeps it compact (wrap_content), tall content shrinks only
+                 this weighted middle. -->
             <androidx.core.widget.NestedScrollView
                 android:id="@+id/routeSheetScroll"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
                 android:fillViewport="true"
                 android:overScrollMode="ifContentScrolls">
 
@@ -556,7 +572,8 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:orientation="vertical" />
+                        android:orientation="vertical"
+                        android:paddingHorizontal="12dp" />
 
                     <!-- Thin divider between the itinerary and the route candidates. -->
                     <View
@@ -575,6 +592,7 @@
                         android:clipToPadding="false"
                         android:nestedScrollingEnabled="false"
                         android:overScrollMode="never"
+                        android:paddingHorizontal="12dp"
                         android:paddingVertical="2dp"
                         tools:itemCount="2"
                         tools:listitem="@layout/item_nav_route_option" />
@@ -613,6 +631,6 @@
             <!-- "Send to car navigation" lives as a header icon (btnRouteCarNav) so it
                  stays visible; the old bottom buttons scrolled off the short screen. -->
         </LinearLayout>
-    </com.google.android.material.card.MaterialCardView>
+    </FrameLayout>
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

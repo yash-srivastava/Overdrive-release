@@ -9,6 +9,22 @@ import java.util.List;
 import org.junit.Test;
 
 public class ClusterAdasControllerTest {
+    @Test public void pollsFastOnlyWhileWorkIsInFlightOrAHideCanStart() {
+        int[] configReads = {0};
+        java.util.function.BooleanSupplier hideOn = () -> { configReads[0]++; return true; };
+        assertEquals(ClusterAdasController.ACTIVE_POLL_MS,
+                ClusterAdasController.nextPollDelayMs(false, () -> false, hideOn));
+        assertEquals(ClusterAdasController.IDLE_POLL_MS,
+                ClusterAdasController.nextPollDelayMs(true, () -> false, hideOn));
+        assertEquals("ACC off never reads the setting", 0, configReads[0]);
+        assertEquals(ClusterAdasController.IDLE_POLL_MS,
+                ClusterAdasController.nextPollDelayMs(true, () -> true, () -> false));
+        assertEquals(ClusterAdasController.ACTIVE_POLL_MS,
+                ClusterAdasController.nextPollDelayMs(true, () -> true, hideOn));
+        assertEquals(50L, ClusterAdasController.ACTIVE_POLL_MS);
+        assertEquals(1_000L, ClusterAdasController.IDLE_POLL_MS);
+    }
+
     @Test public void nativeStatusAndVerdictAreBothRequiredOnDiLink5() {
         assertEquals(COMPLETED, classify(0, false, "Result: Parcel(00000000 00000001 '........')", true));
         assertEquals(REJECTED, classify(0, false, "Result: Parcel(00000000 ffffffff '........')", true));

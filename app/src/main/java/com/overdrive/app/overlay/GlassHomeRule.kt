@@ -12,6 +12,15 @@ package com.overdrive.app.overlay
  */
 internal object GlassHomeRule {
 
+    /**
+     * The widgets stay off the screen: in Home Screen mode while no launcher's home is on top ([homeHidden]), and in
+     * either mode while OverDrive's own home is in front ([ourHomeInFront]): it has its own cards for the same data
+     * (battery, charging, trip, power), and its app drawer and editors open in the same window, so floating widgets
+     * would cover its cards and car and take their taps. Over any other app, and over another launcher's home, nothing
+     * changes.
+     */
+    fun awayFromScreen(homeHidden: Boolean, ourHomeInFront: Boolean): Boolean = homeHidden || ourHomeInFront
+
     fun accessibilityHome(
         pkg: String?,
         cls: String?,

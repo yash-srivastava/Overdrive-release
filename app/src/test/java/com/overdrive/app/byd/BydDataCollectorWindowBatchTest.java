@@ -19,6 +19,22 @@ import org.junit.Test;
 public class BydDataCollectorWindowBatchTest {
 
     @Test
+    public void fastPollReadsOnceASecondWhileStandingAndEveryTickWhileMoving() {
+        BydDataCollector.FastDynamics still = new BydDataCollector.FastDynamics(0.0, 0, 10, 3, 0L);
+        BydDataCollector.FastDynamics moving = new BydDataCollector.FastDynamics(42.0, 20, 0, 3, 0L);
+        // Standing: reads on ticks 0, 4, 8 (once a second at 250 ms), skips the rest.
+        assertFalse(BydDataCollector.skipStillTick(true, still, 0L));
+        assertTrue(BydDataCollector.skipStillTick(true, still, 1L));
+        assertTrue(BydDataCollector.skipStillTick(true, still, 3L));
+        assertFalse(BydDataCollector.skipStillTick(true, still, 4L));
+        // Moving, unknown speed, no sample yet or the switch off: every tick reads.
+        assertFalse(BydDataCollector.skipStillTick(true, moving, 1L));
+        assertFalse(BydDataCollector.skipStillTick(true, new BydDataCollector.FastDynamics(Double.NaN, 0, 0, 3, 0L), 1L));
+        assertFalse(BydDataCollector.skipStillTick(true, null, 1L));
+        assertFalse(BydDataCollector.skipStillTick(false, still, 1L));
+    }
+
+    @Test
     public void allSideWindowFeedbackRequiresFourValidPercentages() {
         assertTrue(BydDataCollector.hasCompleteSideWindowPositionFeedback(
                 new int[] {0, 15, 50, 100}));

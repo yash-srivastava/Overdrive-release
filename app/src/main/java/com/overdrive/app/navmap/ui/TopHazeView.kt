@@ -42,6 +42,7 @@ class TopHazeView @JvmOverloads constructor(context: Context, attrs: AttributeSe
     }
 
     companion object {
+        /** The mock's haze height; NavHudLayout uses the size class's [HudMetrics.hazeH]. */
         const val HEIGHT = 300f
     }
 }

@@ -1,6 +1,9 @@
 package com.overdrive.app.ui.util
 
+import android.app.Dialog
+import android.os.Build
 import android.view.View
+import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
@@ -34,6 +37,26 @@ object SheetInsets {
             ViewCompat.getRootWindowInsets(v)?.let { apply(v, it) }
         }
     }
+
+    /**
+     * Lays [dialog]'s window out over the display's overscan on Android 10, so a bottom sheet in it ends where the
+     * bars at the bottom of the window begin. With OverDrive's system bar up, Android 10 shrinks the display with
+     * overscan: a sheet dialog's decor already sets its content above the bar by the full bottom inset, and its two
+     * window-fitting content roots (the platform's and AppCompat's) each inset it by the overscan again, so the sheet
+     * would end that overscan counted twice above the bar. Laid out over the overscan, the window has no overscan
+     * inset and the decor sets it above the bar once. Call before the dialog shows. Android 11 removed overscan (the
+     * flag does nothing there), so later versions and windows without overscan, such as a pane's, are unchanged.
+     */
+    @JvmStatic
+    fun layOutInOverscan(dialog: Dialog) {
+        val flags = overscanLayoutFlags(Build.VERSION.SDK_INT)
+        if (flags != 0) dialog.window?.addFlags(flags)
+    }
+
+    /** The window flags [layOutInOverscan] adds on [sdkInt]: the overscan layout flag below Android 11, else none. */
+    @Suppress("DEPRECATION")
+    internal fun overscanLayoutFlags(sdkInt: Int): Int =
+        if (sdkInt < Build.VERSION_CODES.R) WindowManager.LayoutParams.FLAG_LAYOUT_IN_OVERSCAN else 0
 
     private fun apply(v: View, insets: WindowInsetsCompat) {
         val bars = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom

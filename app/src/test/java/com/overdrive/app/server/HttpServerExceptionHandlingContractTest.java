@@ -25,6 +25,20 @@ public class HttpServerExceptionHandlingContractTest {
     }
 
     @Test
+    public void confirmedResponseDisconnectSkipsErrorReplyButStillRunsCleanup() throws IOException {
+        String source = read("app/src/main/java/com/overdrive/app/server/HttpServer.java");
+        int disconnect = source.indexOf("responseBuffer.isPeerDisconnect(e)");
+        int ordinaryError = source.indexOf("CameraDaemon.log(\"HTTP error: ", disconnect);
+        assertTrue(disconnect > 0 && ordinaryError > disconnect);
+        String branch = source.substring(disconnect, ordinaryError);
+        assertTrue(branch.contains("Level.DEBUG"));
+        assertTrue(branch.contains("return;"));
+        int cleanup = source.indexOf("} finally {", ordinaryError);
+        assertTrue(cleanup > ordinaryError);
+        assertTrue(source.substring(cleanup, cleanup + 900).contains("client.close()"));
+    }
+
+    @Test
     public void impactStatusPostGuardsJsonParsing() throws IOException {
         String source = read(
                 "app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java");

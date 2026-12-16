@@ -239,7 +239,7 @@ public final class BydCloudDeterrent {
     }
 
     /** {@code any} (default) | {@code person} | {@code person_or_vehicle}. */
-    static boolean triggerAllows(String trigger, boolean sawPerson, boolean sawMovingObject) {
+    public static boolean triggerAllows(String trigger, boolean sawPerson, boolean sawMovingObject) {
         if ("person".equals(trigger)) return sawPerson;
         if ("person_or_vehicle".equals(trigger)) return sawPerson || sawMovingObject;
         return true;
@@ -251,7 +251,7 @@ public final class BydCloudDeterrent {
     }
 
     /** {@code follow} (default) and {@code extended} add no filter; {@code close}/{@code normal} need motion in that zone's rows. */
-    static boolean zoneAllows(String zone, float nearestRow) {
+    public static boolean zoneAllows(String zone, float nearestRow) {
         if (!"close".equals(zone) && !"normal".equals(zone)) return true;
         return !Float.isNaN(nearestRow) && !Float.isInfinite(nearestRow)
                 && nearestRow >= com.overdrive.app.surveillance.MotionPipelineV2.Config

@@ -7,7 +7,7 @@ const path = require('path');
 const vm = require('vm');
 const source = fs.readFileSync(path.resolve(__dirname, '../../main/assets/web/shared/search.js'), 'utf8');
 
-function browser(cached) {
+function browser(cached, mode) {
     const nodes = [], timers = new Map(), requests = [];
     let nextTimer = 0;
     function element() {
@@ -36,12 +36,17 @@ function browser(cached) {
     };
     const pages = [
         { type: 'page', href: 'trips.html', label: 'Trips' },
-        { type: 'page', href: 'charging.html', label: 'Charging' }
+        { type: 'page', href: 'charging.html', label: 'Charging' },
+        { type: 'page', href: 'mqtt.html', label: 'MQTT', adv: true }
     ];
+    // A live-harvested setting carries the served path, without .html.
+    const entries = pages.concat([{ type: 'setting', href: 'mqtt', label: 'Broker host', pageLabel: 'MQTT' },
+        { type: 'setting', href: 'charging.html', label: 'Charge limit', pageLabel: 'Charging' },
+        { type: 'setting', href: 'charging.html', label: 'Charge curve', pageLabel: 'Charging', adv: 1 }]);
     const window = {
         location: { pathname: '/index.html', href: '/index.html' },
-        OverdriveAppShell: { getPages: () => pages },
-        localStorage: { getItem: () => cached ? JSON.stringify({ ver: '2:', entries: pages }) : null }
+        OverdriveAppShell: { getPages: () => pages, uiMode: () => mode || '' },
+        localStorage: { getItem: () => cached ? JSON.stringify({ ver: '2:', entries }) : null }
     };
     vm.runInNewContext(source, {
         window, document,
@@ -128,4 +133,22 @@ function browser(cached) {
     b.enter();
     assert.strictEqual(b.window.location.href, 'charging.html');
 }
-console.log('search_query_activation_harness: 6 scenarios passed');
+// Simple mode of the new interface leaves advanced pages, their settings and
+// advanced rows of other pages out.
+for (const mode of ['', 'simple', 'advanced']) {
+    const b = browser(true, mode);
+    const shown = mode !== 'simple';
+    assert.strictEqual(b.results.innerHTML.includes('MQTT'), shown, mode + ' page list');
+    b.type('broker');
+    b.flushQuery();
+    assert.strictEqual(b.results.innerHTML.includes('Broker host'), shown, mode + ' setting');
+    b.type('charge');
+    b.flushQuery();
+    assert.ok(b.results.innerHTML.includes('Charge limit'), mode + ' row');
+    assert.strictEqual(b.results.innerHTML.includes('Charge curve'), shown, mode + ' advanced row');
+    b.type('mqtt');
+    b.flushQuery();
+    b.enter();
+    assert.strictEqual(b.window.location.href, shown ? 'mqtt.html' : '/index.html', mode + ' page result');
+}
+console.log('search_query_activation_harness: 9 scenarios passed');

@@ -9,18 +9,21 @@
     - an ETA (large, prominent, primary) and a selected-row check on the right.
   The whole row is selectable; the host highlights the selected row by tinting
   its leading glyph + label and showing the check. All colours are theme attrs
-  so it is correct in day + night.
+  so it is correct in day + night; on the head unit the map's Glass kit paints
+  the row instead (the chosen route on the accent wash and rim). The list's
+  12 dp padding keeps that rounded highlight inside the panel.
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
+    android:layout_marginVertical="2dp"
     android:background="?attr/selectableItemBackground"
     android:gravity="center_vertical"
     android:minHeight="72dp"
     android:orientation="horizontal"
-    android:paddingHorizontal="20dp"
+    android:paddingHorizontal="8dp"
     android:paddingVertical="12dp">
 
     <ImageView

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_navigation_title">Navigation</string>
+    <string name="settings_navigation_subtitle">Wählen Sie aus, welche optionalen Ziele in der linken Navigation angeheftet bleiben.</string>
+    <string name="settings_navigation_fixed_hint">Dashboard, Einstellungen und Info bleiben stets verfügbar.</string>
+    <string name="settings_navigation_reset">Auf Standard zurücksetzen</string>
+    <string name="settings_navigation_reset_done">Navigation wiederhergestellt</string>
+    <string name="settings_navigation_shown">angezeigt</string>
+    <string name="settings_navigation_hidden">ausgeblendet</string>
+    <string name="settings_navigation_option_state">%1$s, %2$s in der Navigation</string>
+</resources>

@@ -97,7 +97,7 @@ object DeferredNavManager {
             val stored = UnifiedConfigManager.setPendingNav(
                 name ?: "", lat, lng, System.currentTimeMillis(),
             )
-            if (stored) Log.i(TAG, "queued pending navigate: '$name' ($lat,$lng)")
+            if (stored) Log.i(TAG, "queued pending navigate")
             else Log.w(TAG, "failed to persist pending navigate")
             stored
         } catch (t: Throwable) {

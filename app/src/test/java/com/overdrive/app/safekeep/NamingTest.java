@@ -1,7 +1,9 @@
 package com.overdrive.app.safekeep;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -52,6 +54,33 @@ public class NamingTest {
         assertEquals(Naming.Kind.CLIP_SIDECAR, Naming.classify("cam1_20240229_140312.srt"));
         assertNull(Naming.classify("unrelated.mp4"));
         assertNull(Naming.classify(null));
+    }
+
+    @Test
+    public void sentryThumbnailSelectionDefaultsOnAndIsDestinationSpecific() throws Exception {
+        JSONArray routes = new JSONArray()
+                .put(new JSONObject().put("lane", "evidence").put("dest", new JSONArray().put("legacy")))
+                .put(new JSONObject().put("lane", "evidence").put("dest", new JSONArray().put("disabled"))
+                        .put("includeSentryThumbnails", false))
+                .put(new JSONObject().put("lane", "evidence").put("dest", new JSONArray().put("enabled"))
+                        .put("includeSentryThumbnails", true));
+        SafeKeepConfig cfg = SafeKeepConfig.from(new JSONObject().put(SafeKeepConfig.SECTION,
+                new JSONObject().put("routes", routes)));
+        assertTrue(cfg.includesSentryThumbnails("legacy"));
+        assertFalse(cfg.includesSentryThumbnails("disabled"));
+        assertTrue(cfg.includesSentryThumbnails("enabled"));
+        assertTrue(cfg.includesSentryThumbnails("unrouted"));
+        assertTrue(cfg.route(SafeKeepConfig.Lane.EVIDENCE, "disabled").includeSentry);
+    }
+
+    @Test
+    public void onlySentryJpegsAreThumbnails() {
+        assertTrue(Naming.isSentryThumbnail(Naming.Kind.EVENT_SIDECAR, "event_20240229_140312.JPG"));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.EVENT_SIDECAR, SIDECAR));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.EVENT_SIDECAR, "event_20240229_140312.srt"));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.EVENT_CLIP, EVENT));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.CLIP_SIDECAR, "proximity_20240229_140312.jpg"));
+        assertFalse(Naming.isSentryThumbnail(Naming.Kind.CLIP_SIDECAR, "replay_20240229_140312.jpg"));
     }
 
     @Test

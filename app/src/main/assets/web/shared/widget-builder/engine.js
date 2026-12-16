@@ -8,7 +8,10 @@
   const dict = o => Object.assign(Object.create(null), o);
   const SIZES = dict({ small: [272, 184], medium: [400, 184], wide: [520, 184] });
   const MAX_LAYERS = 24, MAX_EXPR = 400, MAX_NAME = 60, MAX_ABOUT = 500, MAX_BYTES = 16384;
+  // The car's faces: GlassFonts picks Barlow 500, 600 or 700 by weight, with tabular digits. builder.css loads the
+  // same files (the daemon serves glasskit's copies); until they're in, text falls back down this list.
   const FONT = "Barlow, Roboto, 'Segoe UI', system-ui, -apple-system, sans-serif";
+  const glassWeight = w => (w >= 700 ? 700 : w >= 600 ? 600 : 500);
   const clamp01 = v => Math.min(1, Math.max(0, v));
   const nv = (v, d) => (v == null ? d : v);
   const numOr = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
@@ -703,7 +706,7 @@
         case 'pulse': { const r = numOr(s.r, 80); return [numOr(s.cx, 80) - r, numOr(s.cy, 92) - r, 2 * r, 2 * r]; }
         case 'text': {
           const size = numOr(s.size, 24), x = numOr(s.x, 26), y = numOr(s.y, 100);
-          g.font = numOr(s.weight, 600) + ' ' + size + 'px ' + FONT;
+          g.font = glassWeight(numOr(s.weight, 600)) + ' ' + size + 'px ' + FONT;
           const tw = g.measureText(this.str(L, 'text')).width;
           const u = this.str(L, 'unit');
           g.font = '500 ' + (size * 0.5) + 'px ' + FONT;
@@ -791,7 +794,7 @@
     text(g, W, L) {
       const t = W.tokens;
       const x = W.n(L, 'x', 26), y = W.n(L, 'y', 100), size = Math.min(300, Math.max(1, W.n(L, 'size', 24)));
-      const wt = num(L.vals.weight), weight = wt == null ? 600 : wt >= 700 ? 700 : wt >= 600 ? 600 : 500;
+      const wt = num(L.vals.weight), weight = glassWeight(wt == null ? 600 : wt);
       const c = nv(W.col(L, 'color', t.text), t.text);
       const s = W.str(L, 'text'), u = W.str(L, 'unit');
       g.font = weight + ' ' + size + 'px ' + FONT;
@@ -1010,7 +1013,7 @@
   const CAR_PART_NAMES = ['body', 'pack', 'motors', 'tyres', 'pressures', 'flow', 'port'];
   const PART_BOX = dict({
     body: [158, 45, 233, 94], pack: [235, 76, 82, 38], motors: [167, 51, 214, 76], tyres: [155, 6, 246, 172],
-    pressures: [198, 23, 152, 138], flow: [191, 45, 166, 94], port: [267, 101, 14, 44],
+    pressures: [196, 23, 156, 138], flow: [191, 45, 166, 94], port: [267, 101, 14, 44],
   });
   const ROAD_LEFT = [0, 21, 357, 163], ROAD_RIGHT = [43, 21, 357, 163];
   // GlassPowerView's layout: centre line, front and rear axles, wheel rows, wheel size, pack
@@ -1422,6 +1425,20 @@
     c.beginPath(); c.moveTo(r, 0); c.arcTo(w, 0, w, h, r); c.arcTo(w, h, 0, h, r); c.arcTo(0, h, 0, 0, r); c.arcTo(0, 0, w, 0, r); c.closePath();
   }
 
+  // Canvas text drawn before a face has loaded keeps the fallback, so pages draw again once the faces are in.
+  let faces = null, facesIn = false;
+  /** Loads the page's three Barlow faces; true once they all are, false without them (no @font-face, offline). */
+  function loadFaces() {
+    if (!faces) {
+      const set = typeof document !== 'undefined' ? document.fonts : null;
+      faces = set && typeof set.load === 'function'
+        ? Promise.all([500, 600, 700].map(w => set.load(w + ' 16px Barlow')))
+          .then(found => (facesIn = found.every(f => f.length > 0)), () => false)
+        : Promise.resolve(false);
+    }
+    return faces;
+  }
+
   /** Draws a doc once, fitted into the canvas's laid-out box on a plain glass plate. Null when it has no size yet. */
   function renderStill(cv, doc, opts) {
     opts = opts || {};
@@ -1467,6 +1484,6 @@
     color, parse, template, collect, evaluate: safeEval, truthy, num, text, Widget, ExprError,
     PARTS: { names: CAR_PART_NAMES, of: partsOf },
     cleanDoc, docProblems, byteLength, carBytes, renderStill, sampleHistory, SAMPLE, now,
-    MQTT_CHANNEL, mqttValue,
+    MQTT_CHANNEL, mqttValue, loadFaces, facesLoaded: () => facesIn,
   };
 })(window);

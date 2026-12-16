@@ -838,6 +838,9 @@ public class CameraDaemon {
                         + action.substring(action.lastIndexOf('.') + 1))) == null) {
             log("BYD ignition broadcast receiver could not be registered");
         }
+        // Whether BYD's camera view closes by itself after R, and what OverDrive did since R when it doesn't (idle
+        // between R exits).
+        com.overdrive.app.camera.BydCameraViewWatch.start();
 
         try {
             com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
@@ -1636,6 +1639,8 @@ public class CameraDaemon {
         com.overdrive.app.updater.AutoUpdateScheduler.start(getAppContext());
         // Library and SDK threads (H2 writers, MQTT, OkHttp, the BYD SDK's event thread) onto their tiers.
         DaemonThreads.startSweep();
+        // The BYD SDK's debug log tags quiet (again on each ACC on).
+        log(com.overdrive.app.byd.BydSdkLogQuiet.apply());
 
         // RESILIENT LOOPER: BYD framework listeners (gearbox, bodywork, etc.) can throw
         // uncaught exceptions from their internal processing (e.g., learningEPB → CarSettings
@@ -4389,17 +4394,11 @@ public class CameraDaemon {
                     if (delayMs > 0) Thread.sleep(delayMs);
                     com.overdrive.app.storage.StorageManager sm =
                             com.overdrive.app.storage.StorageManager.getInstance();
-                    java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
                     java.util.List<java.io.File> dirs = new java.util.ArrayList<>();
                     dirs.addAll(sm.getAllSurveillanceDirs());
                     dirs.addAll(sm.getAllProximityDirs());
                     dirs.addAll(sm.getAllRecordingsDirs());
-                    int recovered = 0;
-                    for (java.io.File dir : dirs) {
-                        if (dir != null && seen.add(dir.getAbsolutePath())) {
-                            recovered += com.overdrive.app.surveillance.SegmentRecovery.recoverOrphans(dir);
-                        }
-                    }
+                    int recovered = com.overdrive.app.surveillance.SegmentRecovery.recoverOrphans(dirs);
                     if (recovered > 0) log("Interrupted-clip recovery: " + recovered + " clip(s) rebuilt");
                 }
             } catch (Throwable t2) {
@@ -5356,6 +5355,13 @@ public class CameraDaemon {
                     + ") — master preference is disabled");
                 return false;
             }
+            // BYD100F (#1911): every parked arm path (lock/unlock re-arm, power arm, schedule,
+            // safe-zone exit, self-heal, API/IPC/TCP enable) lands here before the pipeline
+            // start, so this keeps the camera closed while parked without the opt-in.
+            if (com.overdrive.app.camera.Byd100fParkedSentryGate.blocksParkedSurveillance()) {
+                logByd100fParkedSentryBlocked(lease.generation, source);
+                return false;
+            }
             com.overdrive.app.surveillance.GpuSurveillancePipeline pipeline =
                 gpuPipeline;
             if (pipeline == null) {
@@ -5486,6 +5492,14 @@ public class CameraDaemon {
     /** Lock-free read of the admitted ACC state: TRUE off, FALSE on, null not yet known. */
     public static Boolean admittedAccOffHint() {
         return latestAccIsOff;
+    }
+
+    /**
+     * #1911: elapsedRealtime of the admitted ACC ON-to-OFF edge of the current parked cycle, or 0
+     * at ACC ON and when this process has not seen the car switched off (it started parked).
+     */
+    public static long admittedAccOffEdgeElapsedMs() {
+        return admittedAccOffEdgeElapsedMs;
     }
 
     /** False while ACC is ON or not yet known; {@link #enableSurveillance()} arms nothing then. */
@@ -7261,6 +7275,9 @@ public class CameraDaemon {
      * the current OFF generation can never disarm a later parked session.
      */
     private static long latestAccTransitionAdmittedAtElapsedMs;
+    // #1911 (BYD100F parked Sentry window): elapsedRealtime of the admitted ACC ON-to-OFF edge
+    // that started the current parked cycle; 0 at ACC ON and when this process never saw ACC ON.
+    private static volatile long admittedAccOffEdgeElapsedMs;
     /** True once parked shutdown has planted its marker and made teardown irreversible. */
     private static boolean parkShutdownCommitted;
     /** Exact OFF generation whose marker crossed the terminal commit point. */
@@ -8430,6 +8447,10 @@ public class CameraDaemon {
                 accTransitionGeneration++;
                 latestAccTransitionAdmittedAtElapsedMs =
                     android.os.SystemClock.elapsedRealtime();
+                admittedAccOffEdgeElapsedMs =
+                    com.overdrive.app.camera.Byd100fParkedWindow.admittedOffEdge(
+                        previousRequestedState, accIsOff,
+                        latestAccTransitionAdmittedAtElapsedMs, edgeElapsedMs);
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     long since = edgeElapsedMs > 0L && edgeElapsedMs <= latestAccTransitionAdmittedAtElapsedMs
                             ? edgeElapsedMs : latestAccTransitionAdmittedAtElapsedMs;
@@ -8481,6 +8502,10 @@ public class CameraDaemon {
                 accTransitionGeneration++;
                 latestAccTransitionAdmittedAtElapsedMs =
                     android.os.SystemClock.elapsedRealtime();
+                admittedAccOffEdgeElapsedMs =
+                    com.overdrive.app.camera.Byd100fParkedWindow.admittedOffEdge(
+                        previousRequestedState, accIsOff,
+                        latestAccTransitionAdmittedAtElapsedMs, sourceElapsedMs);
                 if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                     AccMonitor.noteDiLink5IgnitionAdmission(!accIsOff,
                             sourceElapsedMs > 0L ? sourceElapsedMs : latestAccTransitionAdmittedAtElapsedMs);
@@ -9016,6 +9041,14 @@ public class CameraDaemon {
                     log("Surveillance NOT enabled in config — skipping auto-start on ACC OFF");
                     return;  // SD card is mounted + watchdog running
                 }
+                // BYD100F (#1911): without the owner's opt-in, parked surveillance never opens
+                // the camera, exactly as with Surveillance off. No pipeline start, no lock gate,
+                // no schedule checker, no AVC keep-alive; the RMM ACC-OFF teardown above has
+                // already closed the driving camera.
+                if (com.overdrive.app.camera.Byd100fParkedSentryGate.blocksParkedSurveillance()) {
+                    logByd100fParkedSentryBlocked(transitionGeneration, "ACC OFF");
+                    return;  // SD card is mounted + watchdog running
+                }
 
                 // Safe zone check — don't start surveillance if parked at home/work
                 com.overdrive.app.surveillance.SafeLocationManager safeMgr =
@@ -9516,6 +9549,8 @@ public class CameraDaemon {
                     false,
                     "WARN: clearing lastDispatchedAccIsOff so next ACC heartbeat re-runs full ACC ON dispatch");
             }
+            // Last, after both recording starts: BYD SDK debug log tags quiet again (no writes if already at info).
+            log(com.overdrive.app.byd.BydSdkLogQuiet.apply());
         }
     }
 
@@ -9550,6 +9585,14 @@ public class CameraDaemon {
             com.overdrive.app.monitor.ParkedPosition.get().onGear(gear);
         } catch (Throwable ignored) {}
         try {
+            // dock-native: OverDrive's bar steps aside in R for BYD's reverse view (posts and returns).
+            com.overdrive.app.rails.bar.BarHost.onGearChanged(gear);
+        } catch (Throwable ignored) {}
+        try {
+            // After each R: does BYD's camera view close by itself (posts and returns).
+            com.overdrive.app.camera.BydCameraViewWatch.onGearChanged(gear);
+        } catch (Throwable ignored) {}
+        try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);
         } catch (Throwable ignored) {}
         try {
@@ -9560,6 +9603,12 @@ public class CameraDaemon {
         if (!redundant) {
             try {
                 com.overdrive.app.launcher.DriveModeWindow.onGear(gear);
+            } catch (Throwable ignored) {}
+        }
+        // #2193: OverDrive Launcher as the home comes back in P after the car's block screen made it give way.
+        if (!redundant) {
+            try {
+                com.overdrive.app.rails.bundle.HomeDrivingYield.onGear(gear);
             } catch (Throwable ignored) {}
         }
 
@@ -9652,6 +9701,28 @@ public class CameraDaemon {
         }
         com.overdrive.app.camera.OemDashcamPipeline oem = oemDashcamPipeline;
         return oem == null || !oem.isRecording();
+    }
+
+    /** Logs the BYD100F parked-surveillance block once per ACC OFF generation (#1911). */
+    private static void logByd100fParkedSentryBlocked(long accOffGeneration, String source) {
+        if (com.overdrive.app.camera.Byd100fParkedSentryGate.shouldLogBlock(accOffGeneration)) {
+            log(com.overdrive.app.camera.Byd100fParkedSentryGate.BLOCKED_LOG
+                + " [" + source + "]");
+        }
+    }
+
+    /**
+     * BYD100F (#1911): true while parked with Surveillance on but held off because the owner has
+     * not opted in, so the UI shows "unavailable while parked" instead of armed. False elsewhere.
+     */
+    public static boolean isByd100fParkedSentryBlocked() {
+        try {
+            return isAccOffAdmitted()
+                && com.overdrive.app.config.UnifiedConfigManager.isSurveillanceEnabled()
+                && com.overdrive.app.camera.Byd100fParkedSentryGate.blocksParkedSurveillance();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** True if surveillance was requested but suppressed because car is in a safe zone. */
@@ -10172,6 +10243,9 @@ public class CameraDaemon {
             status.put("events", new java.util.ArrayList<>());
         }
 
+        // BYD100F (#1911): Surveillance on, parked, camera held closed (no opt-in).
+        status.put("byd100fParkedSentryBlocked", isByd100fParkedSentryBlocked());
+
         // SOTA: Safe Location status
         com.overdrive.app.surveillance.SafeLocationManager safeMgr =
             com.overdrive.app.surveillance.SafeLocationManager.getInstance();
@@ -10529,6 +10603,8 @@ public class CameraDaemon {
             boolean odLoaded = com.overdrive.app.od.Od.tryLoadLibrary(nativeLibDir);
             log("od native lib loaded (daemon): " + odLoaded);
         }
+        // Core placement for time-critical threads (DaemonThreads); without it every thread keeps all cores.
+        if (!CpuAffinity.load(nativeLibDir)) log("WARN: thread placement library not loaded: " + CpuAffinity.loadError());
     }
 
     private static void loadSurveillanceFromPath(String nativeLibDir) {
@@ -10627,7 +10703,7 @@ public class CameraDaemon {
         DaemonLogger.Config cfg = DaemonLogger.Config.defaults()
             .withStdoutLog(true)  // Enable stdout for daemon processes
             .withFileLog(true)
-            .withConsoleLog(true);
+            .withConsoleLog(!com.overdrive.app.logging.DaemonLogger.QUIET_LOGS);
         // The default minLevel is INFO and withMinLevel() was never called anywhere, so every
         // logger.debug(...) in the whole daemon was discarded at runtime. That silently gutted the
         // BYD_TELEMETRY capture: the lines explaining WHY a HAL read failed (accessor-width misses,
@@ -11188,6 +11264,9 @@ public class CameraDaemon {
             try { return super.getPackageName(); } catch (NullPointerException e) { return APP_PACKAGE_NAME(); }
         }
         @Override public Object getSystemService(String name) {
+            // No autofill in the daemon: Android 13's AutofillManager reads DeviceConfig through an Application this
+            // hand-made process doesn't have, and a window's first touch asks for it (a NullPointerException there).
+            if ("autofill".equals(name)) return null; // Context.AUTOFILL_MANAGER_SERVICE, hidden
             try { return super.getSystemService(name); } catch (NullPointerException e) { return null; }
         }
         @Override public android.content.pm.ApplicationInfo getApplicationInfo() {

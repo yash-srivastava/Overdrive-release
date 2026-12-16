@@ -2,6 +2,7 @@ package com.overdrive.app.rails.widgets;
 
 import androidx.annotation.Nullable;
 
+import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.rails.VehicleCommand;
 import com.overdrive.rails.VehicleSnapshot;
 import com.overdrive.rails.widgets.WidgetsState;
@@ -22,6 +23,16 @@ public interface DebugCarHooks {
     /** Feed thread: overwrites the snapshot's fields with the scene's. */
     void sample(VehicleSnapshot out, long nowUptimeMs);
 
+    /**
+     * lv2-power, feed thread: the collector's vehicle data as the scene's car would have it, else {@code vd} itself.
+     * A scene with the word {@code bus} is a DiLink 3/4 battery-electric car: no pack reading, and the engine device's
+     * bus power as the collector's 5 s poll reads it. Core then works the snapshot's power out of it as on such a car,
+     * and {@link #sample} leaves that power as it is.
+     */
+    default BydVehicleData vehicleData(BydVehicleData vd, long nowUptimeMs) {
+        return vd;
+    }
+
     /** Command thread: carries out a vehicle-control request; the reply as the real path would give it. */
     JSONObject execute(String path, String body);
 
@@ -30,6 +41,12 @@ public interface DebugCarHooks {
 
     /** Widgets worker: the scene's trip, charging session, departure, range, places, shortcuts and seats. */
     void fill(WidgetsState out, long nowWallMs);
+
+    /**
+     * lv2-widgetkeys, widgets worker: the scene's Widget Builder readings for the groups in {@code interest}
+     * (WidgetsContract.INTEREST_SIGNALS_*), as core's feed would give them for such a car. None by default.
+     */
+    default void signals(WidgetsState out, int interest, long nowUptimeMs) {}
 
     /** Widgets action thread: an extension action against the scene. */
     void act(int action, int arg, @Nullable String text);

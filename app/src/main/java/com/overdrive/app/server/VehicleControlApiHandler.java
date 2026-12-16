@@ -124,6 +124,17 @@ public class VehicleControlApiHandler {
         String[] palette = com.overdrive.app.byd.light.AmbientPalette.paletteFor(count, true);
         return palette != null ? palette : LightConstants.AMBIENT_COLOURS;
     }
+
+    /**
+     * lv2-ambientaccent: what this DiLink 5 car's colour numbers mean, as ARGB, from the same cached read as the
+     * vehicle page's swatches (made in the background when due); null while that isn't known.
+     */
+    public static int[] diLink5AmbientArgb() {
+        diLink5AmbientOptions();
+        return com.overdrive.app.byd.light.AmbientPalette.carPalette(
+                diLink5AmbientColours, true, diLink5AmbientCarPalette);
+    }
+
     static final long IVI_REBOOT_GUARD_MS = 5L * 60_000L;
     private static final String IVI_REBOOT_BOOT_ID_KEY = "iviRebootGuardBootId";
     private static final String IVI_REBOOT_ELAPSED_KEY = "iviRebootGuardElapsedMs";
@@ -149,6 +160,8 @@ public class VehicleControlApiHandler {
         boolean di5Selected = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
         response.put("profile",
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile.fromVehicle(vehicle).toJson());
+        response.put("whileDriving",
+                com.overdrive.app.byd.assist.DiLink5AssistOffProfile.whileDrivingFromVehicle(vehicle));
         response.put("modelId", modelId);
         response.put("modelSource", modelSource);
         response.put("modelConfirmed",
@@ -1606,6 +1619,12 @@ public class VehicleControlApiHandler {
             }
             seats.put("ventilatedSupportedBySeat", support);
         }
+        // 3 on a seat that has a max cooling level, so the page can offer it.
+        JSONArray coolTop = new JSONArray();
+        for (int position = 1; position <= 2; position++) {
+            coolTop.put(collector.getSeatCoolingTopLevel(position));
+        }
+        seats.put("coolTopLevel", coolTop);
         // Equipment the car says it lacks, so the page can disable those tiles. Unknown is
         // left out (seat heat as null), which keeps the control usable.
         JSONArray heatSupport = new JSONArray();
@@ -1864,6 +1883,11 @@ public class VehicleControlApiHandler {
         JSONObject remoteAccess = com.overdrive.app.remoteaccess.RemoteAccessSettings.read();
 
         CommandResult sdk = router.executeSdkOnly(cmd);
+        // #1860: D50F ignores the local unlock while the head unit is on Wi-Fi; log the state per command,
+        // off this thread so its shell read never delays the confirmation or the reply.
+        String wifiLine = (lock ? "Lock" : "Unlock") + ": head unit ";
+        String sdkOutcome = " sdk=" + sdk.outcome;
+        com.overdrive.app.monitor.WifiStateProbe.describeAsync(state -> logger.info(wifiLine + state + sdkOutcome));
         if (sdk.outcome == VehicleCommandRouter.Outcome.BLOCKED_DRIVING) {
             logger.info(logPrefix + sdk.outcome + " path=" + sdk.path
                     + " confirmation=none outcome=blocked_driving");
@@ -2819,6 +2843,20 @@ public class VehicleControlApiHandler {
                 case "defrost_front_off": cmd = new VehicleCommandRouter.FrontDefrostCommand(false); break;
                 case "defrost_rear_on":  cmd = new VehicleCommandRouter.RearDefrostCommand(true);  break;
                 case "defrost_rear_off": cmd = new VehicleCommandRouter.RearDefrostCommand(false); break;
+                // Rear cabin (separate from the front-zone climate entities above).
+                // Offered only where the rear readback answers; the router refuses
+                // otherwise (isRearAcSupported gate in the commands).
+                case "rear_power_on":  cmd = new VehicleCommandRouter.RearAcPowerCommand(true);  break;
+                case "rear_power_off": cmd = new VehicleCommandRouter.RearAcPowerCommand(false); break;
+                case "set_rear_fan": {
+                    Integer rearFanValue = jsonInteger(req, "fan");
+                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > 4) {
+                        sendClimateInputError(out, response, "fan must be an integer from 1 to 4");
+                        return;
+                    }
+                    cmd = new VehicleCommandRouter.RearAcFanCommand(rearFanValue.intValue());
+                    break;
+                }
                 // Front vent mode per side: { side: driver|passenger, mode: free|focus|avoid|swing|off }.
                 case "vent_mode": {
                     int side = climateSide(req);
@@ -3097,9 +3135,9 @@ public class VehicleControlApiHandler {
      * fresh complete driver/passenger state from local telemetry or BYD cloud.
      *
      * Body: { "action": "heating"|"ventilation"|"position"|"save",
-     *         "position": 1|2, "level": 0-2,
-     *         "driverHeat": 0-2, "driverVent": 0-2,
-     *         "passengerHeat": 0-2, "passengerVent": 0-2 }
+     *         "position": 1|2, "level": 0-2 (0-3 for cooling on a seat with max),
+     *         "driverHeat": 0-2, "driverVent": 0-3,
+     *         "passengerHeat": 0-2, "passengerVent": 0-3 }
      *
      * <p>{@code level} is 0=off / 1=low / 2=high — the HAL has three states. The doc previously
      * advertised 0-3; a 3 was accepted, silently collapsed to 2, and echoed back as 3, so a caller
@@ -3107,7 +3145,10 @@ public class VehicleControlApiHandler {
      *
      * <p>"position" recalls a stored driver-seat memory slot (1-2); "save" stores
      * the seat's current physical position into that slot. Both are driver-only,
-     * SDK-only (no BYD cloud equivalent for seat memory).
+     * SDK-only (no BYD cloud equivalent for seat memory). One held back on purpose
+     * fails with a {@code reason}: seat_memory_moving, seat_memory_just_sent,
+     * seat_memory_unreadable (Sealion 7, #2018), seat_memory_busy, or
+     * seat_memory_car_off (a DiLink 5 recall while the car isn't on).
      */
     private static void handleSeat(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
@@ -3143,7 +3184,7 @@ public class VehicleControlApiHandler {
                     && passengerHeat != null && passengerVent != null;
             if (hasAnySeatState && !hasCompleteSeatState) {
                 response.put("success", false);
-                response.put("error", "seat climate state must include all four levels (0-2)");
+                response.put("error", "seat climate state must include all four levels (0-3)");
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
@@ -3153,9 +3194,12 @@ public class VehicleControlApiHandler {
             } else if ("save".equals(action)) {
                 cmd = new VehicleCommandRouter.SeatMemoryCommand(position, true);
             } else {
-                if (levelValue == null || levelValue.intValue() < 0 || levelValue.intValue() > 2) {
+                int topLevel = "ventilation".equals(action)
+                        ? BydDataCollector.getInstance().getSeatCoolingTopLevel(position) : 2;
+                if (levelValue == null || levelValue.intValue() < 0 || levelValue.intValue() > topLevel) {
                     response.put("success", false);
-                    response.put("error", "level must be an integer from 0 to 2");
+                    response.put("error", Messages.get("errors.vehicle_seat_level_range",
+                            String.valueOf(topLevel)));
                     HttpResponse.sendJson(out, response.toString());
                     return;
                 }
@@ -3181,13 +3225,18 @@ public class VehicleControlApiHandler {
                             localSeatStateFresh ? snap.seatClimateAtMs : 0L);
                 }
             }
-            CommandResult r = VehicleCommandRouter.getInstance().execute(cmd);
             // "position"/"save" carry a memory slot, not a seat (#1794).
             boolean memory = "position".equals(action) || "save".equals(action);
+            // Only this request's hold counts: drop one an earlier command left on this thread.
+            if (memory) takeSeatMemoryHold();
+            CommandResult r = VehicleCommandRouter.getInstance().execute(cmd);
+            String hold = memory ? takeSeatMemoryHold() : null;
+            if (r.outcome != VehicleCommandRouter.Outcome.FAILED) hold = null;
             logger.info("Seat: action=" + action
                     + (memory ? " slot=" + position : " pos=" + seatPosName(position))
-                    + " level=" + levelValue + " " + r.outcome);
+                    + " level=" + levelValue + " " + r.outcome + (hold != null ? " (" + hold + ")" : ""));
             JSONObject resp = routedResponse(r, action);
+            if (hold != null) resp.put("reason", hold);
             resp.put("position", position);
             if (levelValue != null) resp.put("level", levelValue.intValue());
             HttpResponse.sendJson(out, resp.toString());
@@ -4119,7 +4168,7 @@ public class VehicleControlApiHandler {
     /** Any caller off the car screen: remote cabin audio needs the lock's approval. */
     static boolean isRemoteCaller() {
         HttpServer.CallerFacts f = HttpServer.callerFacts();
-        return f != null && (f.tunnelRelayed || !f.loopback);
+        return f != null && !StepUpGate.fromCarScreen(f);
     }
 
     private static void handlePlayAudio(OutputStream out, String body) throws Exception {
@@ -4231,6 +4280,14 @@ public class VehicleControlApiHandler {
      * no context / AudioManager is available.
      */
     private static boolean setChannelVolumeIndex(String channel, int index) {
+        // DiLink 5 fixes the Android streams; the car's volume groups are the real levels.
+        int[] group = MediaDuckControl.channelLevel(channel);
+        if (group != null) {
+            int applied = MediaDuckControl.setChannelLevel(channel, index);
+            logger.info("setChannelVolumeIndex: channel=" + channel + " index=" + applied
+                    + "/" + group[2]);
+            return applied >= 0;
+        }
         try {
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
             if (ctx == null) {
@@ -4294,6 +4351,10 @@ public class VehicleControlApiHandler {
      * adjustStreamVolume so the same authoritative path as the absolute action is used.
      */
     private static boolean stepChannelVolume(String channel, int dir) {
+        int[] level = MediaDuckControl.channelLevel(channel);
+        if (level != null) {
+            return setChannelVolumeIndex(channel, level[0] + (dir >= 0 ? 1 : -1));
+        }
         try {
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
             if (ctx == null) return false;
@@ -4958,7 +5019,8 @@ public class VehicleControlApiHandler {
     private static Integer optionalSeatLevel(JSONObject request, String key) {
         if (request == null || !request.has(key) || request.isNull(key)) return null;
         Integer value = jsonInteger(request, key);
-        return value != null && value.intValue() >= 0 && value.intValue() <= 2 ? value : null;
+        // 3 is max cooling on seats that have it.
+        return value != null && value.intValue() >= 0 && value.intValue() <= 3 ? value : null;
     }
 
     private static boolean isValidClimateTemperature(double temp) {
@@ -5044,6 +5106,16 @@ public class VehicleControlApiHandler {
         int index = position == 1 ? (ventilation ? 1 : 0) : (ventilation ? 3 : 2);
         state[index] = level;
         return state;
+    }
+
+    /**
+     * Why a seat-memory write on this thread was held back, or null: the app process's answer on a
+     * DiLink 5 (through the bridge), else this process's own collector. Reading clears both.
+     */
+    private static String takeSeatMemoryHold() {
+        String bridged = com.overdrive.app.byd.VehicleActuatorBridge.takeLastDiLink5SeatMemoryHold();
+        String local = BydDataCollector.getInstance().takeSeatMemoryHold();
+        return bridged != null ? bridged : local;
     }
 
     private static String seatPosName(int pos) {

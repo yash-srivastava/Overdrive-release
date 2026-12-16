@@ -95,8 +95,10 @@ public class ProximityRecordingHandler {
                 logger.warn("Proximity storage mount check failed: " + e.getMessage());
             }
 
-            // Ensure space available (reserve 50MB)
-            boolean spaceAvailable = storageManager.ensureProximitySpace(50 * 1024 * 1024);
+            // Reserve 50MB of physical space, the recorder's own fast check: the shared pool's limit
+            // is enforced by the async cleanup. A lock-held reap of the whole pool here could take
+            // many seconds on a full card, all of it before the clip starts.
+            boolean spaceAvailable = storageManager.ensureRecordingsSpaceForRecorder(50 * 1024 * 1024, null);
             if (!spaceAvailable) {
                 logger.error("Insufficient space for proximity recording");
                 return;

@@ -42,10 +42,14 @@ public final class RailsBroker {
     }
 
     // Binding already needs the permission; a broker binder passed on to another app still does not work.
+    // lv2-contribcore: a build that carries no launcher leaves binding open (the official launcher, signed with another
+    // key, can't hold the permission there), so this is the check: the permission, or the official launcher itself.
     private boolean callerAllowed() {
         android.content.Context c = context;
-        return c == null || c.checkCallingOrSelfPermission(RailsContract.PERMISSION)
-                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (c == null) return false;
+        if (c.checkCallingOrSelfPermission(RailsContract.PERMISSION)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
+        return com.overdrive.app.rails.host.OfficialLauncher.isCaller(c.getPackageManager(), Binder.getCallingUid());
     }
 
     /** Core's registration. Returns the reply for core, or null when the binder is not core's rails. */

@@ -346,6 +346,9 @@ public class VehicleActuatorService extends Service {
         return VehicleActuatorBridge.isDiLink5CabinLightCommand(command)
                 || command instanceof VehicleCommandRouter.AcChargeCurrentLimitCommand
                 || command instanceof VehicleCommandRouter.DiLink5DiPilotCpdCommand
+                // Sealion 7 seat memory: whether the seat moved is only in this log line.
+                || (command instanceof VehicleCommandRouter.SeatMemoryCommand
+                        && com.overdrive.app.byd.Sealion7SeatMemory.applies())
                 || (proximity != null && (command instanceof VehicleCommandRouter.LockCommand
                         || command instanceof VehicleCommandRouter.UnlockCommand));
     }
@@ -519,6 +522,11 @@ public class VehicleActuatorService extends Service {
             String lockOutcome = collector.takeLastDiLink5LockOutcome();
             if (lockOutcome != null) {
                 result.putString(VehicleActuatorBridge.DILINK5_RESULT_LOCK_OUTCOME, lockOutcome);
+            }
+            // Why a seat-memory recall or save was held back on this thread (the seat moves, one just went out).
+            String seatMemoryHold = collector.takeSeatMemoryHold();
+            if (seatMemoryHold != null) {
+                result.putString(VehicleActuatorBridge.DILINK5_RESULT_SEAT_MEMORY_HOLD, seatMemoryHold);
             }
             if (command instanceof VehicleCommandRouter.ClimateStepTempCommand) {
                 result.putInt(

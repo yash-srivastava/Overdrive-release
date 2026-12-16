@@ -11,10 +11,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=28"></script>
+    <script src="../shared/app-shell.js?v=40"></script>
     <link rel="stylesheet" href="../shared/leaflet.css">
     <link rel="stylesheet" href="../shared/styles.css?v=39">
-    <link rel="stylesheet" href="../shared/revamp.css?v=3">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
 </head>
 <body class="dashboard-page">
     <!-- Styles before the markup so a slow load never paints it unstyled; in <body> so they stay after styles injected into <head>. -->
@@ -78,7 +78,7 @@
            One grid holds the hero, the AI insight and the reorderable
            cards. Spans sit on classes (the drag ghost copies the card's
            className) and dense auto-flow keeps every row full in any
-           saved order:
+           saved order. SafeKeep spans the full row at every width when shown:
              3 columns  hero 2x2; AI, location, charging 1; commands 2;
                         main info full width, or 1 while the AI tile is
                         hidden (it then fills the ninth cell)
@@ -96,6 +96,7 @@
         .dash-grid > .dash-hero { grid-column: span 2; grid-row: span 2; }
         .dash-grid > .dash-actions-card { grid-column: span 2; }
         .dash-grid > .dash-info-card { grid-column: 1 / -1; }
+        .dash-grid > .dash-safekeep-card { grid-column: 1 / -1; }
         .dash-grid > .dash-charge-card,
         #dashAiInsight[hidden] ~ .dash-info-card { grid-column: auto; }
 
@@ -132,7 +133,13 @@
             min-width: 0;
         }
 
+        .dash-safekeep-card[hidden] { display: none; }
+        .dash-safekeep-summary { color: var(--on-surface-variant); font-size: 13px; }
+        .dash-safekeep-transfer { margin-top: 10px; overflow-wrap: break-word; }
+        .dash-safekeep-transfer .dash-mini-bar { margin-top: 4px; }
+
         .dash-module-faults-card {
+            margin-bottom: 16px;
             border: 1px solid var(--status-warning);
             background-image: linear-gradient(180deg, var(--status-warning-container, rgba(245, 158, 11, .10)) 0%, var(--tile) 150px);
         }
@@ -1505,6 +1512,7 @@
             .dash-hero,
             .dash-card,
             .dash-ai-insight { padding: 16px; }
+            .dash-module-faults-card { margin-bottom: 12px; }
             .dash-location-card { padding: 0; }
             .dash-location-card > .dash-card-head { padding: 14px 16px 0; }
             .dash-location-card > .dash-action-row { padding: 14px 16px 16px; }
@@ -2100,6 +2108,15 @@
         .dash-net-detail { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; }
         .dash-metric .dash-net-detail small { margin: 4px 0 0; }
         .dash-net-rssi { white-space: nowrap; }
+        .dash-wifi-picker { display: grid; gap: 6px; margin-top: 8px; }
+        .dash-wifi-picker[hidden], .dash-wifi-picker [hidden], #dashWifiSaved[hidden] { display: none; }
+        .dash-wifi-picker select, .dash-wifi-picker button, #dashWifiSaved {
+            width: 100%; min-width: 0; padding: 7px; border-radius: 6px;
+            border: 1px solid var(--outline-variant); background: var(--well-2);
+            color: var(--on-surface); font: inherit; box-sizing: border-box;
+        }
+        #dashWifiSaved { margin-top: 8px; color: var(--primary); }
+        .dash-wifi-picker button:disabled, #dashWifiSaved:disabled { opacity: .5; }
         .dash-wifi-note {
             margin: 8px 0 0;
             color: var(--on-surface-variant);
@@ -2587,6 +2604,20 @@
                     <p id="dashParkedDrain" class="dash-parked-drain" hidden aria-live="polite"></p>
                 </div>
 
+                <!-- Keep diagnostic warnings outside the reorderable bento grid. -->
+                <article class="dash-card dash-module-faults-card" id="dashModuleFaults" hidden aria-live="polite">
+                    <div class="dash-card-head">
+                        <div>
+                            <span class="dash-card-kicker" data-i18n="moduleFaults.dashboard_kicker">Vehicle health</span>
+                            <h2 data-i18n="moduleFaults.dashboard_title">Module faults detected</h2>
+                        </div>
+                        <span class="dash-module-faults-count" id="dashModuleFaultsCount"></span>
+                    </div>
+                    <p class="dash-module-faults-summary" id="dashModuleFaultsSummary" data-i18n="moduleFaults.dashboard_summary">The vehicle is reporting diagnostic warnings.</p>
+                    <ul class="dash-module-faults-list" id="dashModuleFaultsList"></ul>
+                    <a class="dash-module-faults-link" href="module-faults.html" data-i18n="moduleFaults.dashboard_details">View module fault details</a>
+                </article>
+
                 <!-- Bento grid. The hero and the AI insight come first and carry
                      no data-card-id, so the reorder controller below never moves
                      them; the remaining cards carry data-card-id for layout
@@ -2732,7 +2763,7 @@
                             </div>
                         </div>
                         <div class="dash-hero-status">
-                            <a class="dash-chip" id="dashSurvChip" href="surveillance.html" data-ico="shield"><span class="dash-chip-text" data-i18n="dashboard.chip_surveillance_pending">Surveillance --</span></a>
+                            <a class="dash-chip" id="dashSurvChip" href="surveillance.html" data-ico="shield"><span class="dash-chip-text" data-i18n="dashboard.chip_surveillance_pending">Sentry --</span></a>
                             <a class="dash-chip alert is-live" id="dashRecChip" href="events.html" hidden><span class="dash-chip-text" data-i18n="dashboard.chip_recording">Recording</span></a>
                             <span class="dash-chip" id="dashGpsChip" data-ico="nav"><span class="dash-chip-text" data-i18n="dashboard.chip_gps_pending">GPS --</span></span>
                             <a class="dash-chip" id="dashConnChip" href="network.html" data-ico="wifi"><span class="dash-chip-text" data-i18n="dashboard.chip_network_pending">Network --</span></a>
@@ -2804,19 +2835,6 @@
                         <path d="m6 9 6 6 6-6"/>
                     </svg>
                 </button>
-
-                    <article class="dash-card dash-module-faults-card" id="dashModuleFaults" hidden aria-live="polite">
-                        <div class="dash-card-head">
-                            <div>
-                                <span class="dash-card-kicker" data-i18n="moduleFaults.dashboard_kicker">Vehicle health</span>
-                                <h2 data-i18n="moduleFaults.dashboard_title">Module faults detected</h2>
-                            </div>
-                            <span class="dash-module-faults-count" id="dashModuleFaultsCount"></span>
-                        </div>
-                        <p class="dash-module-faults-summary" id="dashModuleFaultsSummary" data-i18n="moduleFaults.dashboard_summary">The vehicle is reporting diagnostic warnings.</p>
-                        <ul class="dash-module-faults-list" id="dashModuleFaultsList"></ul>
-                        <a class="dash-module-faults-link" href="module-faults.html" data-i18n="moduleFaults.dashboard_details">View module fault details</a>
-                    </article>
 
                     <article class="dash-card dash-actions-card" data-card-id="commands">
                         <div class="dash-card-head">
@@ -2927,13 +2945,38 @@
                         </div>
                         <div class="dash-mini-bar" aria-hidden="true"><i id="dashChargeSocBar"></i></div>
                         <div class="dash-metric-grid dash-metric-grid--4">
-                            <div class="dash-metric"><span data-i18n="charge.metric_soc">SoC</span><strong id="dashChargeSoc">--</strong></div>
+                            <div class="dash-metric"><span data-i18n="charge.metric_soc">Battery level</span><strong id="dashChargeSoc">--</strong></div>
                             <div class="dash-metric"><span data-i18n="charge.metric_power">Power</span><strong id="dashChargePower">--</strong></div>
                             <div class="dash-metric"><span data-i18n="charge.metric_session">Session</span><strong id="dashChargeKwh">--</strong></div>
                         </div>
                         <div class="dash-action-row">
                             <button class="dash-primary-btn dash-tile-link" type="button" onclick="location.href='charging.html'">
                                 <span data-i18n="charge.open">Charging details</span>
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                            </button>
+                        </div>
+                    </article>
+
+                    <article class="dash-card dash-safekeep-card" id="dashSafeKeep" data-card-id="safekeep" hidden>
+                        <div class="dash-card-head">
+                            <div>
+                                <span class="dash-card-kicker" data-i18n="safekeep.status_title">Status</span>
+                                <h2 data-i18n="nav.safekeep">SafeKeep</h2>
+                            </div>
+                            <button class="dash-card-grip" type="button" aria-label="Drag to reorder" tabindex="-1" data-i18n-attr="aria-label:dashboard.drag_to_reorder">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="18" r="1"/></svg>
+                            </button>
+                        </div>
+                        <div class="dash-charge-chip" role="status">
+                            <span class="ic_status_dot dot-idle" id="dashSafeKeepDot" aria-hidden="true"></span>
+                            <span id="dashSafeKeepState"></span>
+                        </div>
+                        <div class="dash-safekeep-summary" id="dashSafeKeepReason"></div>
+                        <div class="dash-safekeep-summary" id="dashSafeKeepQueue"></div>
+                        <div id="dashSafeKeepTransfers"></div>
+                        <div class="dash-action-row">
+                            <button class="dash-primary-btn dash-tile-link" type="button" onclick="location.href='safekeep.html'">
+                                <span data-i18n="nav.safekeep">SafeKeep</span>
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
                             </button>
                         </div>
@@ -2978,7 +3021,7 @@
                             <div class="dash-metric"><span id="dashRangeLabel" data-i18n="dashboard.metric_range"><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="3"/><circle cx="18" cy="5" r="3"/><path d="M9 19h4a4 4 0 0 0 0-8H9a4 4 0 0 1 0-8h2"/></svg>Range</span><strong id="dashRange">--</strong><small id="dashRangeBreakdown" style="display:none"></small></div>
                             <!-- PHEV-only; unhidden when /api/status carries range.fuelPercent -->
                             <div class="dash-metric" id="dashFuelMetric" style="display:none"><span data-i18n="vehicle.fuel"><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 22V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16"/><path d="M2 22h12"/><path d="M13 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V9l-3-3"/><path d="M5 8h6"/></svg>Fuel</span><strong id="dashFuel">--</strong></div>
-                            <div class="dash-metric"><span><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v5"/></svg>12V</span><strong id="dash12v">--</strong></div>
+                            <div class="dash-metric"><span data-i18n="dashboard.metric_12v_battery"><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6M15 2v6M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v5"/></svg>12V battery</span><strong id="dash12v">--</strong></div>
                             <div class="dash-metric" id="dashPowerMetric"><span data-i18n="dashboard.metric_power"><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Power</span><strong id="dashAcc">--</strong></div>
                             <div class="dash-connectivity-metrics">
                                 <!-- Value = SSID / Mobile Data / Ethernet; small = IPv4, then Wi-Fi dBm, when known.
@@ -2988,7 +3031,16 @@
                                         <label class="toggle-switch dash-wifi-switch" id="dashWifiSwitch"><input type="checkbox" id="dashWifiToggle" onchange="BYD.dashboard.toggleWifi(this.checked)"><span class="toggle-slider"></span></label>
                                     </div><strong id="dashNetwork">--</strong>
                                     <div class="dash-net-detail"><small id="dashNetworkIp" style="display:none"></small><small id="dashNetworkRssi" class="dash-net-rssi" style="display:none"></small><button type="button" class="dash-wifi-info" id="dashWifiInfoBtn" hidden aria-expanded="false" aria-controls="dashWifiNote" data-i18n-attr="title:dashboard.wifi_note_title;aria-label:dashboard.wifi_note_title" title="Wi-Fi and BYD connected services" aria-label="Wi-Fi and BYD connected services" onclick="BYD.dashboard.toggleWifiNote()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg></button></div>
+                                    <p class="dash-wifi-note" id="dashWifiHeld" hidden><a href="/daemons.html" data-i18n="dashboard.wifi_keepalive_held">Wi-Fi is kept off while parked. Change it in Background services → Wi-Fi.</a></p>
                                     <p class="dash-wifi-note" id="dashWifiNote" hidden data-i18n="dashboard.wifi_cloud_note">Joining Wi-Fi can switch off the car's own SIM link to BYD, so BYD app remote controls may stop working until Wi-Fi is off.</p>
+                                    <button type="button" id="dashWifiSaved" hidden onclick="BYD.dashboard.loadSavedWifi()" data-i18n="dashboard.wifi_saved">Join a saved Wi-Fi network</button>
+                                    <div class="dash-wifi-picker" id="dashWifiPicker" hidden>
+                                        <label for="dashWifiNetworks" data-i18n="dashboard.wifi_networks">Saved networks</label>
+                                        <select id="dashWifiNetworks" onchange="BYD.dashboard.selectWifi()"></select>
+                                        <button type="button" id="dashWifiConnect" disabled onclick="BYD.dashboard.connectWifi()" data-i18n="dashboard.wifi_connect">Connect</button>
+                                        <button type="button" id="dashWifiCancel" onclick="BYD.dashboard.closeWifiPicker()" data-i18n="dashboard.wifi_cancel">Close</button>
+                                        <p class="dash-wifi-note" id="dashWifiResult" role="status" aria-live="polite"></p>
+                                    </div>
                                 </div>
                                 <div class="dash-metric dash-bluetooth-metric" id="dashBluetoothMetric" data-state="unknown">
                                     <span data-i18n="dashboard.metric_bluetooth"><svg class="dash-metric-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10-5 4V3l5 4L7 17"/></svg>Bluetooth</span>
@@ -3012,10 +3064,12 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=18"></script>
+    <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/module-faults-dashboard.js?v=1"></script>
+    <script src="../shared/safekeep-common.js?v=1"></script>
+    <script src="../shared/safekeep-dashboard.js?v=2"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- Load Leaflet after the dashboard markup to avoid blocking its parsing
          on slow connections; keep it ahead of the map module. -->
@@ -3645,7 +3699,9 @@
             },
             // The car's Wi-Fi client radio (not the hotspot), via /api/network/wifi.
             wifiEnabled: null,
+            wifiKeepAliveHeld: false,
             wifiBusy: false,
+            wifiJoinAvailable: false,
             wifiText: function(key, fallback) {
                 var value = BYD.i18n.t(key);
                 return value && value !== key ? value : fallback;
@@ -3665,11 +3721,20 @@
                 }
                 input.checked = this.wifiEnabled === true;
                 input.disabled = this.wifiBusy;
+                var held = document.getElementById('dashWifiHeld');
+                if (held) held.hidden = ctrl.hidden || !this.wifiKeepAliveHeld;
                 var label = this.wifiEnabled
                     ? this.wifiText('dashboard.wifi_turn_off', 'Turn Wi-Fi off')
                     : this.wifiText('dashboard.wifi_turn_on', 'Turn Wi-Fi on');
                 input.setAttribute('aria-label', label);
                 if (sw) sw.title = label;
+                var saved = document.getElementById('dashWifiSaved');
+                if (saved) {
+                    saved.hidden = this.wifiEnabled !== true || !this.wifiJoinAvailable;
+                    saved.disabled = this.wifiBusy;
+                    if (this.wifiEnabled === false || !this.wifiJoinAvailable) this.closeWifiPicker();
+                    this.selectWifi();
+                }
             },
             refreshWifi: function() {
                 var self = this;
@@ -3683,12 +3748,15 @@
                     if (seq > (self.wifiReadLast || 0)) self.wifiReadLast = seq;
                     return true;
                 };
-                fetch('/api/network/wifi', { cache: 'no-store' }).then(function(r) {
+                return fetch('/api/network/wifi', { cache: 'no-store' }).then(function(r) {
                     return r.ok ? r.json() : null;
                 }).then(function(data) {
                     var known = !!(data && data.success && typeof data.enabled === 'boolean');
                     if (!applies(known)) return;
                     self.wifiEnabled = known ? data.enabled : null;
+                    if (data && data.success) self.wifiJoinAvailable = data.manualJoinAvailable === true;
+                    // #1860: the saved keep-alive intent can differ from the live radio the switch shows.
+                    self.wifiKeepAliveHeld = !!(known && data.autoEnable === false);
                     self.renderWifi();
                 }).catch(function() {
                     if (!applies(false)) return;
@@ -3720,6 +3788,7 @@
                     });
                 }).then(function() {
                     self.wifiEnabled = enable;
+                    self.wifiKeepAliveHeld = !enable;
                 }, function() {
                     if (BYD.utils && BYD.utils.toast) {
                         BYD.utils.toast(self.wifiText('dashboard.wifi_toggle_failed', "Couldn't switch Wi-Fi."), 'error');
@@ -3729,6 +3798,110 @@
                     self.renderWifi();
                     setTimeout(function() { self.refreshWifi(); }, 3000);
                 });
+            },
+            wifiNetworks: [],
+            closeWifiPicker: function() {
+                var picker = document.getElementById('dashWifiPicker');
+                if (picker) picker.hidden = true;
+            },
+            selectWifi: function() {
+                var select = document.getElementById('dashWifiNetworks');
+                var network = select.value === '' ? null : this.wifiNetworks[Number(select.value)];
+                document.getElementById('dashWifiConnect').disabled = this.wifiBusy
+                    || this.wifiEnabled !== true || !this.wifiJoinAvailable || !network || network.ambiguous || network.inRange !== true;
+            },
+            wifiManualRequest: function(path, payload, onSuccess, failureText) {
+                var self = this;
+                var select = document.getElementById('dashWifiNetworks');
+                var result = document.getElementById('dashWifiResult');
+                this.wifiBusy = true;
+                this.wifiReadOk = this.wifiReadLast = (this.wifiReadSeq || 0) + 1;
+                this.wifiReadSeq = this.wifiReadOk;
+                this.renderWifi();
+                select.disabled = true;
+                document.getElementById('dashWifiCancel').disabled = true;
+                // Allow the existing fetch wrapper to complete the step-up sheet and retry.
+                var abort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                var timer;
+                var timeout = new Promise(function(resolve, reject) {
+                    timer = setTimeout(function() {
+                        if (abort) abort.abort();
+                        reject(new Error('Wi-Fi request timed out'));
+                    }, 90000);
+                });
+                var options = { method: 'POST', cache: 'no-store',
+                    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) };
+                if (abort) options.signal = abort.signal;
+                return Promise.race([fetch(path, options).then(function(r) {
+                    return r.json().then(function(data) {
+                        if (!r.ok || !data || !data.success) {
+                            if (data && typeof data.code === 'string' && data.code.indexOf('step_up_') === 0) {
+                                failureText = data.message || failureText;
+                            }
+                            throw new Error('Wi-Fi request failed');
+                        }
+                        return data;
+                    });
+                }), timeout]).then(onSuccess).catch(function() {
+                    result.textContent = failureText;
+                }).then(function() {
+                    clearTimeout(timer);
+                    self.wifiBusy = false;
+                    select.disabled = false;
+                    document.getElementById('dashWifiCancel').disabled = false;
+                    self.renderWifi();
+                    self.refreshWifi();
+                });
+            },
+            loadSavedWifi: function() {
+                if (this.wifiBusy || this.wifiEnabled !== true || !this.wifiJoinAvailable) return;
+                var self = this;
+                var select = document.getElementById('dashWifiNetworks');
+                var result = document.getElementById('dashWifiResult');
+                document.getElementById('dashWifiPicker').hidden = false;
+                this.wifiNetworks = [];
+                select.textContent = '';
+                this.selectWifi();
+                result.textContent = this.wifiText('dashboard.wifi_loading', 'Loading saved networks…');
+                return this.wifiManualRequest('/api/network/wifi/saved', {}, function(data) {
+                    self.wifiNetworks = Array.isArray(data.networks) ? data.networks : [];
+                    self.wifiNetworks.forEach(function(network, index) {
+                        var option = document.createElement('option');
+                        option.value = String(index);
+                        var security = network.openOrLegacy
+                            ? self.wifiText('dashboard.wifi_open_legacy', 'Open or legacy security')
+                            : self.wifiText('dashboard.wifi_secured', 'Secured');
+                        option.textContent = network.ssid.replace(/^"|"$/g, '') + ' (' + security + ', #' + network.id + ')';
+                        if (network.ambiguous) option.textContent += ' — ' + self.wifiText('dashboard.wifi_ambiguous',
+                            'Same name as a secured saved network — use the car dashboard');
+                        if (network.inRange !== true) option.textContent += ' — ' + self.wifiText('dashboard.wifi_not_in_range',
+                            'Not in recent Wi-Fi scan results');
+                        option.disabled = network.ambiguous || network.inRange !== true;
+                        select.appendChild(option);
+                    });
+                    select.selectedIndex = -1;
+                    result.textContent = self.wifiNetworks.length
+                        ? self.wifiText('dashboard.wifi_choose', 'Choose a saved network. Add new networks on the car dashboard.')
+                        : self.wifiText('dashboard.wifi_empty', 'No saved networks found.');
+                }, this.wifiText('dashboard.wifi_list_failed', 'Could not load saved Wi-Fi networks. Try again.'));
+            },
+            connectWifi: function() {
+                if (this.wifiBusy || this.wifiEnabled !== true || !this.wifiJoinAvailable) return;
+                var self = this;
+                var select = document.getElementById('dashWifiNetworks');
+                var network = select.value === '' ? null : this.wifiNetworks[Number(select.value)];
+                if (!network || network.ambiguous || network.inRange !== true) return;
+                if (!window.confirm(this.wifiText('dashboard.wifi_connect_confirm',
+                        "This network stays saved and can auto-join. Switching can disconnect this page. On some firmware, BYD's cloud link drops while Wi-Fi is connected. Continue?"))) return;
+                var result = document.getElementById('dashWifiResult');
+                result.textContent = this.wifiText('dashboard.wifi_connecting', 'Requesting connection…');
+                return this.wifiManualRequest('/api/network/wifi/connect', {
+                    id: network.id, ssid: network.ssid, openOrLegacy: network.openOrLegacy
+                }, function() {
+                    result.textContent = self.wifiText('dashboard.wifi_requested',
+                        'Connection requested. Check the network name above to confirm.');
+                }, this.wifiText('dashboard.wifi_connect_failed',
+                    "Could not confirm the request. Check the car's current network before trying again."));
             },
             toggleWifiNote: function() {
                 var note = document.getElementById('dashWifiNote');
@@ -4496,7 +4669,7 @@
                     ? 'dashboard.drive_detail_parked_sentry'
                     : 'dashboard.drive_detail_parked';
                 var detailFallback = status.gpuSurveillance
-                    ? 'Vehicle off · surveillance active'
+                    ? 'Vehicle off · Sentry active'
                     : 'Vehicle powered down';
                 var detailVars = null;
 
@@ -4766,7 +4939,7 @@
                     CONTINUOUS: ['recording.mode_continuous_name', 'Continuous'],
                     DRIVE_MODE: ['recording.mode_drive_name', 'Drive Mode'],
                     PROXIMITY_GUARD: ['recording.mode_proximity_name', 'Proximity Guard'],
-                    SURVEILLANCE: ['status.sentry', 'Surveillance']
+                    SURVEILLANCE: ['status.sentry', 'Sentry']
                 }[clip.kind];
                 if (mode) parts.push(tr(mode[0], mode[1]));
                 parts.push(clip.layout === 'dashcam'
@@ -4872,9 +5045,9 @@
                         ? tr('dashboard.chip_safe_zone_named', 'Safe zone · {name}', { name: status.safeZoneName })
                         : tr('dashboard.chip_safe_zone', 'Safe zone'), '', 'home');
                 } else if (status.gpuSurveillance) {
-                    setChip('dashSurvChip', tr('dashboard.chip_surveillance_armed', 'Surveillance armed'), 'good is-live');
+                    setChip('dashSurvChip', tr('dashboard.chip_surveillance_armed', 'Sentry armed'), 'good is-live');
                 } else {
-                    setChip('dashSurvChip', tr('dashboard.chip_surveillance_off', 'Surveillance off'), '', 'shield-off');
+                    setChip('dashSurvChip', tr('dashboard.chip_surveillance_off', 'Sentry off'), '', 'shield-off');
                 }
                 var recChip = document.getElementById('dashRecChip');
                 var isRecording = !!(status.recordingStatus && status.recordingStatus.isRecording);
@@ -5118,6 +5291,7 @@
         BYD.i18n.init().then(function() {
             BYD.core.init();
             if (BYD.moduleFaultsDashboard) BYD.moduleFaultsDashboard.init();
+            if (BYD.safeKeepDashboard) BYD.safeKeepDashboard.init();
             if (BYD.map) BYD.map.init();
             // The map fills its tile, whose height follows the bento row; Leaflet
             // only re-measures on window resize, so re-measure when the box changes.
@@ -5209,6 +5383,7 @@
                     dash.refreshParkingDrain();
                     dash.refreshSecurityDigest();
                     dash.refreshWifi();
+                    if (BYD.safeKeepDashboard) BYD.safeKeepDashboard.refresh();
                     if (BYD.moduleFaultsDashboard && typeof BYD.moduleFaultsDashboard.refresh === 'function') {
                         BYD.moduleFaultsDashboard.refresh();
                     }
@@ -5272,7 +5447,7 @@
 
             function siblingCards() {
                 return Array.prototype.filter.call(grid.children, function (c) {
-                    return c !== ghost && c !== dragging
+                    return c !== ghost && c !== dragging && !c.hidden
                         && c.getAttribute('data-card-id') !== null;
                 });
             }

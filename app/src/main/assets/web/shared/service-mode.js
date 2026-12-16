@@ -191,7 +191,7 @@
                     this.formatDateTime(status.endsAtEpochMs, status.timeZoneId));
             } else if (restoring) {
                 title.textContent = this.t('status_restoring', 'Restoring apps and features…');
-                meta.textContent = this.t('status_restoring_desc', 'The daemon is retrying any item that has not yet been restored.');
+                meta.textContent = this.t('status_restoring_desc', 'OverDrive\'s background service is retrying any item that has not yet been restored.');
             } else {
                 title.textContent = this.t('status_inactive', 'Service Mode is off');
                 meta.textContent = this.t('hero_desc', 'Temporarily hide selected third-party apps during a dealer visit. OverDrive remains available.');

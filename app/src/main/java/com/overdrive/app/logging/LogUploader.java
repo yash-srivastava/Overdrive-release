@@ -45,6 +45,43 @@ public final class LogUploader {
 
     private LogUploader() {}
 
+    /** A line a feature puts at the top of every uploaded log, as "name: value". It must never carry a secret. */
+    public interface HeaderLine {
+        /** The line now, or null for none. */
+        String line();
+    }
+
+    private static final java.util.concurrent.CopyOnWriteArrayList<HeaderLine> HEADER_LINES =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Adds a header line to every upload from this process. Any thread. */
+    public static void addHeaderLine(HeaderLine source) {
+        if (source != null) HEADER_LINES.addIfAbsent(source);
+    }
+
+    /** The header lines now, each kept to one line of at most 200 characters; "" when there are none. */
+    static String header() {
+        StringBuilder b = new StringBuilder();
+        for (HeaderLine h : HEADER_LINES) {
+            String l;
+            try {
+                l = h.line();
+            } catch (Throwable broken) {
+                continue;
+            }
+            if (l == null) continue;
+            l = l.replace('\r', ' ').replace('\n', ' ').trim();
+            if (l.isEmpty()) continue;
+            b.append(l.length() > 200 ? l.substring(0, 200) : l).append('\n');
+        }
+        return b.toString();
+    }
+
+    /** The log as uploaded: the header lines, then the log, redacted together. */
+    static String withHeader(String content) {
+        return redact(header() + content);
+    }
+
     /** True when this build has a Worker URL configured (braveheart). */
     public static boolean isUploadConfigured() {
         return BuildConfig.LOG_UPLOAD_URL != null && !BuildConfig.LOG_UPLOAD_URL.isEmpty();
@@ -83,7 +120,7 @@ public final class LogUploader {
         if (content == null || content.trim().isEmpty()) {
             return Result.failure("empty", "Log is empty or missing");
         }
-        content = redact(content);
+        content = withHeader(content);
 
         try {
             return doUpload(content, daemonLabel, appVersion);
@@ -94,25 +131,90 @@ public final class LogUploader {
     }
 
     /**
-     * #1911: the launcher rotates a daemon log to {@code <log>.1} on restart and when it grows past
-     * 5 MB. When the current file is shorter than the budget, the rest comes from the end of the
-     * previous generation, older text first and marked, so a restart doesn't hide what led up to it.
+     * #1911: before a daemon restart the launcher moves the last run's log to
+     * {@code logs/<name>-<stamp>.log} and gzips it there; without gzip, or past 5 MB, it becomes
+     * {@code <log>.1}. When the current file is shorter than the budget, the rest comes from the
+     * end of the newest of those, older text first and marked, so a restart doesn't hide what led
+     * up to it. Any failure reading the previous run falls back to the current log alone.
      */
     static String readTailWithPrevious(String path, long maxBytes) throws Exception {
         String current = readTail(path, maxBytes);
         long used = current == null ? 0 : current.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         long room = maxBytes - used - PREVIOUS_LOG_MARKER_BYTES;
         if (room < MIN_PREVIOUS_LOG_BYTES) return current;
+        File source = previousGeneration(path);
+        if (source == null) return current;
         String previous;
         try {
-            previous = readTail(path + ".1", room);
-        } catch (Exception unreadable) {
+            previous = source.getName().endsWith(".gz")
+                    ? readGzipTail(source, room) : readTail(source.getPath(), room);
+        } catch (Throwable unreadable) {
             return current;
         }
         if (previous == null || previous.isEmpty()) return current;
         return previous + (previous.endsWith("\n") ? "" : "\n")
-                + "----- previous log above (" + new File(path).getName() + ".1); current log below -----\n"
+                + "----- previous log above (" + source.getName() + "); current log below -----\n"
                 + (current == null ? "" : current);
+    }
+
+    /**
+     * The newest previous generation of {@code path}: {@code <log>.1}, or an archived
+     * {@code logs/<name>-YYYYMMDD-HHMMSS.log[.gz]} next to it. A plain archive wins over its
+     * {@code .gz} twin, which may still be mid-compression. Null when there is none.
+     */
+    static File previousGeneration(String path) {
+        File log = new File(path);
+        File best = null;
+        File rotated = new File(path + ".1");
+        if (rotated.isFile() && rotated.length() > 0) best = rotated;
+        String base = log.getName().endsWith(".log")
+                ? log.getName().substring(0, log.getName().length() - 4) : log.getName();
+        File dir = log.getAbsoluteFile().getParentFile();
+        File[] archived = dir == null ? null : new File(dir, "logs").listFiles();
+        if (archived != null) {
+            java.util.regex.Pattern name = java.util.regex.Pattern.compile(
+                    java.util.regex.Pattern.quote(base) + "-\\d{8}-\\d{6}\\.log(\\.gz)?");
+            for (File f : archived) {
+                if (!f.isFile() || f.length() == 0 || !name.matcher(f.getName()).matches()) continue;
+                if (f.getName().endsWith(".gz")
+                        && new File(f.getParentFile(), f.getName().substring(0, f.getName().length() - 3)).isFile()) {
+                    continue; // plain twin still there: gzip has not finished
+                }
+                if (best == null || f.lastModified() > best.lastModified()) best = f;
+            }
+        }
+        return best;
+    }
+
+    /** Cap on decompressed bytes scanned for a gzipped tail, so a huge archive can't stall an upload. */
+    private static final long MAX_GZIP_SCAN_BYTES = 64L * 1024 * 1024;
+
+    /** The last {@code maxBytes} of a gzipped log (UTF-8), partial first line dropped. */
+    static String readGzipTail(File gz, long maxBytes) throws Exception {
+        int cap = (int) Math.max(1, Math.min(maxBytes, Integer.MAX_VALUE - 8));
+        byte[] ring = new byte[cap];
+        long total = 0;
+        try (java.io.InputStream in = new java.util.zip.GZIPInputStream(
+                new java.io.BufferedInputStream(new java.io.FileInputStream(gz)))) {
+            byte[] chunk = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(chunk)) > 0) {
+                for (int i = 0; i < n; i++) ring[(int) ((total + i) % cap)] = chunk[i];
+                total += n;
+                if (total > MAX_GZIP_SCAN_BYTES) break;
+            }
+        }
+        if (total == 0) return null;
+        int len = (int) Math.min(total, cap);
+        byte[] out = new byte[len];
+        long start = total - len;
+        for (int i = 0; i < len; i++) out[i] = ring[(int) ((start + i) % cap)];
+        String s = new String(out, java.nio.charset.StandardCharsets.UTF_8);
+        if (start > 0) {
+            int nl = s.indexOf('\n');
+            s = nl >= 0 ? s.substring(nl + 1) : "";
+        }
+        return s;
     }
 
     private static final long PREVIOUS_LOG_MARKER_BYTES = 128;
@@ -134,7 +236,7 @@ public final class LogUploader {
             String s = new String(buf, java.nio.charset.StandardCharsets.UTF_8);
             if (start > 0) {
                 int nl = s.indexOf('\n');
-                if (nl >= 0 && nl + 1 < s.length()) s = s.substring(nl + 1);
+                s = nl >= 0 ? s.substring(nl + 1) : "";
             }
             return s;
         }
@@ -173,12 +275,61 @@ public final class LogUploader {
     private static final Pattern QUERY_TOKEN_REDACTOR =
             Pattern.compile("([?&]t=)[A-Za-z0-9._~-]{20,}");
 
+    // Redact exported network locations, not the live logs or tunnel configuration.
+    private static final Pattern URL_REDACTOR = Pattern.compile(
+            "(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'<>]+");
+    private static final Pattern IPV4_REDACTOR = Pattern.compile(
+            "(?<![\\w.])(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?!\\w|\\.[0-9])");
+    private static final Pattern IPV6_CANDIDATE = Pattern.compile(
+            "(?i)(?<![\\w:])(?:[0-9a-f]{0,4}:){2,8}"
+                    + "(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[0-9a-f]{0,4})"
+                    + "(?:%[\\w.~-]+)?(?![\\w:])");
+    private static final Pattern HOST_PORT_REDACTOR = Pattern.compile(
+            "(?i)(?<![\\w.-])(?:[a-z0-9-]+\\.){1,20}"
+                    + "(?!(?:java|kt|kts|go|cpp|c|h|js|ts|xml|json|so|py):)[a-z][a-z0-9-]*"
+                    + "(?=:[0-9]{1,5}\\b)");
+    private static final Pattern DNS_HOST_REDACTOR = Pattern.compile(
+            "(?i)(\\b(?:lookup|unable to resolve host)\\s+[\"']?)([a-z0-9-]+(?:\\.[a-z0-9-]+){1,20})");
+    private static final Pattern ZROK_HOST_REDACTOR = Pattern.compile(
+            "(?i)(?<![\\w.-])[a-z0-9-]+\\.share\\.zrok\\.io(?![\\w.-])");
+    private static final String COORDINATE = "[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?";
+    private static final Pattern GPS_PAIR_REDACTOR = Pattern.compile(
+            "(?i)(\\bGPS:\\s*)" + COORDINATE + "\\s*,\\s*" + COORDINATE);
+    private static final Pattern GPS_FIELD_REDACTOR = Pattern.compile(
+            "(?i)(\\b(?:lat(?:itude)?|lon(?:gitude)?|lng)\"?\\s*[:=]\\s*\"?)" + COORDINATE);
+
+    // Validate colon-separated candidates without DNS or confusing timestamps/MACs with IPv6.
+    private static String redactIpv6(String text) {
+        Matcher matcher = IPV6_CANDIDATE.matcher(text);
+        StringBuffer out = new StringBuffer();
+        while (matcher.find()) {
+            String literal = matcher.group();
+            String address = literal.split("%", 2)[0];
+            boolean compressed = address.contains("::");
+            int groups = 0;
+            for (String part : address.split(":")) {
+                if (!part.isEmpty()) groups += part.contains(".") ? 2 : 1;
+            }
+            if (compressed ? groups < 8 : groups == 8) {
+                matcher.appendReplacement(out, "[REDACTED_IP]");
+            }
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
     static String redact(String s) {
         if (s == null) return null;
-        String out = s;
-        // Telegram token → mask whole match (covers both bare and bot<token> URL forms).
+        String out = URL_REDACTOR.matcher(s).replaceAll("[REDACTED_URL]");
+        // Telegram token → mask whole match outside already-redacted URLs.
         out = REDACTORS[0].matcher(out).replaceAll("[REDACTED_TOKEN]");
         out = REDACTORS[1].matcher(out).replaceAll("$1[REDACTED]");
+        out = redactIpv6(out); // before IPv4, to cover IPv4-mapped IPv6 literals
+        out = out.replace("[[REDACTED_IP]]", "[REDACTED_IP]");
+        out = IPV4_REDACTOR.matcher(out).replaceAll("[REDACTED_IP]");
+        out = HOST_PORT_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
+        out = DNS_HOST_REDACTOR.matcher(out).replaceAll("$1[REDACTED_HOST]");
+        out = ZROK_HOST_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
         // key=value → keep the key, mask the value.
         Matcher m = REDACTORS[2].matcher(out);
         StringBuffer sb = new StringBuffer();
@@ -189,7 +340,9 @@ public final class LogUploader {
         out = sb.toString();
         out = PROSE_DEVICE_ID_REDACTOR.matcher(out).replaceAll("$1$2[REDACTED]");
         // Query-param thumb tokens → keep the key, mask the value.
-        return QUERY_TOKEN_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
+        out = QUERY_TOKEN_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
+        out = GPS_PAIR_REDACTOR.matcher(out).replaceAll("$1[REDACTED_COORDINATE]");
+        return GPS_FIELD_REDACTOR.matcher(out).replaceAll("$1[REDACTED_COORDINATE]");
     }
 
     /**
@@ -201,6 +354,18 @@ public final class LogUploader {
         long maxBytes = Math.max(
                 1L, Math.min(requestedMaxBytes, MAX_TAIL_BYTES));
         return redact(readTail(path, maxBytes));
+    }
+
+    /**
+     * Same tail budget, previous-generation stitch and redaction as
+     * {@link #upload(String, String, String)}, without uploading.
+     *
+     * @return redacted log text, or null when empty/missing
+     */
+    public static String readRedactedForSupport(String logFilePath) throws Exception {
+        String content = readTailWithPrevious(logFilePath, MAX_TAIL_BYTES);
+        if (content == null || content.trim().isEmpty()) return null;
+        return withHeader(content);
     }
 
     private static Result doUpload(String content, String daemonLabel, String appVersion)

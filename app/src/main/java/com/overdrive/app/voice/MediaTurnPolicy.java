@@ -103,6 +103,11 @@ final class MediaTurnPolicy {
         return voiceAudible || !navigationAudible ? "voice" : "navigation";
     }
 
+    /** The daemon can lower the car's media volume instead of the BYD duck, with pausing off and media playing. */
+    static boolean lowersVolume(boolean available, boolean cabinDuck, boolean mediaPlaying, boolean pauseEnabled) {
+        return available && !cabinDuck && mediaPlaying && !pauseEnabled;
+    }
+
     /** At the end of the turn: resume only media this engine paused, and only if the user wants it back. */
     static boolean shouldResume(boolean pausedByEngine, boolean resumeEnabled) {
         return pausedByEngine && resumeEnabled;

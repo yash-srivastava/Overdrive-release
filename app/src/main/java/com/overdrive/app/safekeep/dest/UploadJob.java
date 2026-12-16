@@ -31,6 +31,9 @@ public final class UploadJob {
 
         boolean cancelled();
 
+        /** False when the next source read must not start. */
+        default boolean beforeRead() { return !cancelled(); }
+
         void onCall(Call call);
 
         void onBytes(int n);
@@ -125,8 +128,10 @@ public final class UploadJob {
     private long copyRange(long offset, long len, ByteWriter writer, boolean detailedEof) throws IOException {
         byte[] buf = new byte[64 * 1024];
         long sent = 0;
+        if (!hooks.beforeRead()) throw new IOException("cancelled");
         try (InputStream in = source.open(offset)) {
             while (sent < len) {
+                if (!hooks.beforeRead()) throw new IOException("cancelled");
                 int n = in.read(buf, 0, (int) Math.min(buf.length, len - sent));
                 if (n < 0) throw new IOException(detailedEof
                         ? "source ended early at " + (offset + sent) : "source ended early");

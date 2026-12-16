@@ -7,6 +7,7 @@ import android.os.SystemClock;
 import com.overdrive.app.byd.assist.DiLink5AssistOffControls;
 import com.overdrive.app.byd.assist.DiLink5AssistOffGate;
 import com.overdrive.app.byd.assist.DiLink5AssistOffPlan;
+import com.overdrive.app.byd.assist.ParkedAssistOff;
 import com.overdrive.app.byd.bodywork.BodyworkConstants;
 import com.overdrive.app.byd.can.AdasCanMonitor;
 import com.overdrive.app.byd.can.AdasCanSnapshot;
@@ -162,6 +163,8 @@ public class BydDataCollector {
     // only PM2.5 source used to be the BYD cloud snapshot — leaving the local reading, and the
     // pm25 automation signal, permanently empty offline.
     private Object pm25Device;
+    /** When the periodic path last read PM2.5 (elapsedRealtime; 0 = not yet). Poll thread only. */
+    private long lastPm25ReadAt;
     private Object lightDevice;
     private Object wiperDevice;
     private Object adasDevice;
@@ -621,6 +624,7 @@ public class BydDataCollector {
         for (int attempt = 0; attempt < 2; attempt++) {
             if (!isDiLink5Vehicle()) {
                 if (collector.diLink5ProducerActive) collector.stop();
+                com.overdrive.app.byd.dilink5.DiLink5CarAdapterDynamicsFeed.stop();
                 com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.stop();
                 return;
             }
@@ -649,11 +653,16 @@ public class BydDataCollector {
                             : null;
                     // Boot with ACC already on produces no edge in setAccState: give the opt-in
                     // assist-off profile its once-per-cycle run here (idempotent per cycle).
+                    // Re-arm only on a known OFF: an unknown ACC also returns false above.
+                    if (Boolean.FALSE.equals(accOn) && !collector.accIsOn) {
+                        collector.parkedAssistOff.onAccOff(appContext);
+                    }
                     if (Boolean.TRUE.equals(accOn) && collector.isDiLink5ProducerActive()) {
                         com.overdrive.app.byd.assist.DiLink5AssistOffApplier
                                 .onProducerStarted(appContext);
                         com.overdrive.app.byd.assist.D50fDmsOffApplier
                                 .onProducerStarted(appContext);
+                        collector.parkedAssistOff.onPowerOn(appContext, collector);
                     }
                     return;
                 }
@@ -717,6 +726,7 @@ public class BydDataCollector {
                     com.overdrive.app.byd.assist.D50fDmsOffApplier
                             .onProducerStarted(appCtx);
                 }
+                collector.parkedAssistOff.onPowerOn(appCtx, collector);
             }
         }
     }
@@ -3323,6 +3333,7 @@ public class BydDataCollector {
         startPolling();
         if (isDiLink5ProducerActive()) {
             startFastDynamicsPoll();
+            startDiLink5AdapterDynamicsFeed();
         }
         com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance()
                 .addSnapshotListener(cloudCabinPollTrigger);
@@ -3738,6 +3749,14 @@ public class BydDataCollector {
     /** Fast-poll cadence: 250 ms ≈ event-aligned for ~200 ms jolts without hammering
      *  the SDK (4 Hz on three cheap getters, vs the 5 s full poll). */
     private static final long FAST_POLL_INTERVAL_MS = 250;
+    /** Under this speed (km/h) the car is standing: the fast poll reads once a second, not four times. */
+    static final double FAST_POLL_STILL_KMH = 5.0;
+
+    /** Whether a fast-poll tick may skip its reads: standing still, and not on the 1 Hz tick. */
+    static boolean skipStillTick(boolean enabled, FastDynamics last, long stillTick) {
+        if (!enabled || last == null || Double.isNaN(last.speedKmh) || last.speedKmh < 0) return false;
+        return last.speedKmh < FAST_POLL_STILL_KMH && (stillTick & 0x3L) != 0L;
+    }
 
     static boolean useDiLink5FastRefresh(
             boolean producerActive, boolean schedulerRunning) {
@@ -3846,6 +3865,9 @@ public class BydDataCollector {
             return t;
         });
         final long[] tick = {0L};
+        final long[] stillTick = {0L};
+        // Standing still, four reads a second into BYD's autoservice buy nothing: once a second until it moves.
+        final boolean slowWhenStill = com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.FAST_POLL_STILL);
         fastPollScheduler.scheduleWithFixedDelay(() -> {
             try {
                 if (isDiLink5Vehicle() && !isDiLink5ProducerActive()) return;
@@ -3977,6 +3999,7 @@ public class BydDataCollector {
                     return;
                 }
 
+                if (skipStillTick(slowWhenStill, fastDynamics.get(), stillTick[0]++)) return;
                 double speedKmh = Double.NaN;
                 int accel = BydVehicleData.UNAVAILABLE;
                 int brake = BydVehicleData.UNAVAILABLE;
@@ -5001,8 +5024,9 @@ public class BydDataCollector {
                 String getter = heat ? "getSeatHeatingState" : "getSeatVentilatingState";
                 Object v = BydDeviceHelper.callGetter(settingDevice, getter, area);
                 if (v instanceof Number) {
-                    int norm = ((Number) v).intValue() - 1;
-                    if (norm >= 0 && norm <= 2) return norm;
+                    int raw = ((Number) v).intValue();
+                    int norm = heat ? raw - 1 : coolLevelFromRaw(area, raw);
+                    if (norm >= 0 && norm <= (heat ? 2 : 3)) return norm;
                 }
                 // #1844: on DiLink 5 the passenger's plain getter answers 0 (invalid) and the level
                 // lives in the "NotL1P" getter, same 1 off / 2 low / 3 high encoding.
@@ -5021,6 +5045,22 @@ public class BydDataCollector {
             return values[index];
         }
         return BydVehicleData.UNAVAILABLE;
+    }
+
+    /**
+     * seatcaps: BYD's raw answer for seat {@code area}'s heating ({@code heat}) or ventilation on DiLink 3/4 (1 off,
+     * 2 low, 3 high, 4 max cooling; 65535 for a seat without it), or UNAVAILABLE when the getter gave none. DiLink 5
+     * reads its seats in the app process, so it always gets UNAVAILABLE here.
+     */
+    public int readSeatClimateRaw(boolean heat, int area) {
+        if (area < 1 || area > 2 || settingDevice == null || isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
+        try {
+            Object v = BydDeviceHelper.callGetter(settingDevice,
+                    heat ? "getSeatHeatingState" : "getSeatVentilatingState", area);
+            return v instanceof Number ? ((Number) v).intValue() : BydVehicleData.UNAVAILABLE;
+        } catch (Throwable t) {
+            return BydVehicleData.UNAVAILABLE;
+        }
     }
 
     /** Live bodywork power level: 0=off, 1=ACC, 2=on, 3=OK, or UNAVAILABLE for any other answer. */
@@ -5858,6 +5898,7 @@ public class BydDataCollector {
     }
 
     public synchronized void stop() {
+        parkedAssistOff.stop();
         // Make shutdown a publication barrier for charging transitions, charging-rate callbacks,
         // and occupancy samples. A callback that already passed its optimistic outer check either
         // finishes before these locks are acquired or fails its final check after initialized=false.
@@ -5911,6 +5952,7 @@ public class BydDataCollector {
         unregisterPlugEdgeReceiver();
         if (stopDiLink5Bridge) {
             snapshot.set(null);
+            com.overdrive.app.byd.dilink5.DiLink5CarAdapterDynamicsFeed.stop();
             com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.stop();
             com.overdrive.app.byd.dilink5.Dilink5RadarBridge.resetProducer();
         }
@@ -6140,6 +6182,7 @@ public class BydDataCollector {
 
     // ACC state: when off, skip polling speed/engine/gearbox (always 0 when parked)
     private volatile boolean accIsOn = true;
+    private final ParkedAssistOff parkedAssistOff = new ParkedAssistOff();
 
     // Whether the latest poll's AC_TEMP_INSIDE read answered (the poll's cabinTempHalSucceeded).
     private volatile boolean lastCabinTempHalSucceeded;
@@ -6442,7 +6485,28 @@ public class BydDataCollector {
                 com.overdrive.app.byd.assist.D50fDmsOffApplier.onProducerStarted(context);
             }
         }
-        if (isDiLink5ProducerActive()) startFastDynamicsPoll();
+        // Only the SDK owner handles parked startup requests, including a cold start with ACC on.
+        if (context != null && (isDiLink5Vehicle() ? isDiLink5ProducerProcess() : !isMainAppProcess())) {
+            if (!isOn) {
+                parkedAssistOff.onAccOff(context);
+            } else if (!isDiLink5Vehicle() || isDiLink5ProducerActive()) {
+                parkedAssistOff.onPowerOn(context, this);
+            }
+        }
+        if (isDiLink5ProducerActive()) {
+            startFastDynamicsPoll();
+            startDiLink5AdapterDynamicsFeed();
+        }
+    }
+
+    /** #1869: car adapter speed/gear for the daemon while this producer runs with ACC on. */
+    private void startDiLink5AdapterDynamicsFeed() {
+        try {
+            com.overdrive.app.byd.dilink5.DiLink5CarAdapterDynamicsFeed.start(
+                    context, () -> isDiLink5ProducerActive() && accIsOn);
+        } catch (Throwable t) {
+            logger.debug("DI5 car adapter feed start failed: " + t.getMessage());
+        }
     }
 
     /**
@@ -6768,8 +6832,13 @@ public class BydDataCollector {
         // climbing in a tunnel would never reach a "PM2.5 above X" rule, and — because
         // mergeCloudData below only fills when the field is still UNAVAILABLE — a stale local
         // value would also block the cloud value that used to refresh every poll.
-        if (anyReferenced(com.overdrive.app.automation.condition.BydEvent.PM25_INSIDE,
-                com.overdrive.app.automation.condition.BydEvent.PM25_OUTSIDE)) {
+        // Read every poll while a rule needs it, and otherwise at least every
+        // Pm25Refresh.DISPLAY_MS for the screens (the launcher's status strip, widgets, the web
+        // page, MQTT): without a rule the reading used to stay at its ACC-on value all drive.
+        long pm25Now = android.os.SystemClock.elapsedRealtime();
+        if (Pm25Refresh.due(anyReferenced(com.overdrive.app.automation.condition.BydEvent.PM25_INSIDE,
+                com.overdrive.app.automation.condition.BydEvent.PM25_OUTSIDE), pm25Now, lastPm25ReadAt)) {
+            lastPm25ReadAt = pm25Now;
             collectPm25(b);
         }
         if (!isDiLink5Vehicle()) refreshSpeedLimitWarning(b);
@@ -10541,6 +10610,18 @@ public class BydDataCollector {
                 int level = ((Number) fanLevel).intValue();
                 if (level >= 0 && level <= 7) b.acFanLevel(level);
             }
+            // Rear cabin: fill only where the capability gate passes (cached),
+            // so trims without rear AC keep UNAVAILABLE (no HA sensor) instead
+            // of a stuck-at-0 reading. Fan is published for 1-4 only: it reads
+            // 0 while the rear AC is off, which HA would log as out of range.
+            if (isRearAcSupported()) {
+                int rearPower = readRearAcPowerNow();
+                if (rearPower == 0 || rearPower == 1) b.rearAcPower(rearPower);
+                int rearWind = readRearAcWindLevelNow();
+                if (rearWind >= REAR_AC_FAN_LEVEL_MIN && rearWind <= REAR_AC_FAN_LEVEL_MAX) {
+                    b.rearAcFanLevel(rearWind);
+                }
+            }
             Object unit = BydDeviceHelper.callGetter(acDevice, "getTemperatureUnit");
             int observedUnit = unit instanceof Number
                     ? normalizeAcTemperatureUnit(
@@ -11055,8 +11136,8 @@ public class BydDataCollector {
                 }
                 Object cool = BydDeviceHelper.callGetter(settingDevice, "getSeatVentilatingState", i + 1);
                 if (cool instanceof Number) {
-                    int v = ((Number) cool).intValue() - 1;
-                    if (v >= 0 && v <= 2) {
+                    int v = coolLevelFromRaw(i + 1, ((Number) cool).intValue());
+                    if (v >= 0) {
                         seatCool[i] = v;
                         seatClimateReadCount++;
                         if (diLink5 && v > 0) {
@@ -11072,11 +11153,7 @@ public class BydDataCollector {
             b.seatClimateAtMs(seatClimateFresh ? System.currentTimeMillis() : 0L);
             int wheelHeat = getSteeringWheelHeatingState();
             if (wheelHeat != BydVehicleData.UNAVAILABLE) b.steeringWheelHeat(wheelHeat);
-            int childPresenceDetection = diLink5
-                    ? readDiLink5ChildPresenceDetection()
-                    : BydDeviceHelper.callGetSingle(
-                            settingDevice,
-                            BydFeatureIds.SETTING_CPD_SWITCH_STATUS);
+            int childPresenceDetection = readChildPresenceDetectionNow();
             // Domain 1=on, 2=off, 3=delay — the SAME range the event handler for this id enforces.
             // A bare `>= 0` also admitted 0 (unpopulated) and 65535 (the not-available rail), and
             // the API then reports "detection disabled" for a car that never answered.
@@ -11186,6 +11263,15 @@ public class BydDataCollector {
     /** Accurate capability name for new callers; HEV and PHEV are intentionally one bucket. */
     public boolean isFuelCapableHybridPublic() {
         return computeIsPhev();
+    }
+
+    /**
+     * The drivetrain as last probed, without probing (a field read, any thread): TRUE for a fuel-capable hybrid, FALSE
+     * for a battery-electric car, null before a verdict was cached.
+     */
+    public Boolean fuelCapableHybridAsProbed() {
+        int d = cachedDrivetrain;
+        return d == DRIVETRAIN_PHEV ? Boolean.TRUE : d == DRIVETRAIN_BEV ? Boolean.FALSE : null;
     }
 
     private static final int DRIVETRAIN_VERDICT_BEV = 0;
@@ -12641,38 +12727,23 @@ public class BydDataCollector {
     // level, e.g. slow->fast leak, or low->deflated pressure); a same-or-lower
     // reading never re-fires. So a persisting alarm produces at most one push
     // per severity step, and re-arms (latch back to 0) after the corner reads
-    // normal for TYRE_ALARM_REARM_STREAK consecutive valid polls.
-    private final int[] tyrePressureLatchedLevel = new int[4];
-    // Monotone-threshold debounce: consecutive confirmed reads at or above each
-    // severity. warnStreak counts level>=1 reads, critStreak counts level>=2.
-    // A severity fires only once ITS OWN streak meets the required count — so a
-    // lone transient deflation spike bumps critStreak to 1 (no CRITICAL) while
-    // warnStreak stays continuous (WARN still holds), and a tyre flapping right
-    // at the CRITICAL boundary still fires WARN (level>=1 is continuous) without
-    // firing a flappy CRITICAL. Escalation earns its own confirming reads
-    // instead of inheriting the lower level's count.
-    private final int[] tyrePressureWarnStreak = new int[4];
-    private final int[] tyrePressureCritStreak = new int[4];
-    private final int[] tyrePressureNormalStreak = new int[4];
-    // Per corner: has the firmware pressureState enum EVER reported non-zero?
-    // This tells us the enum channel is actually live on this firmware. On the
-    // stuck-at-0 firmwares the kPa fallback exists to serve, this stays false
-    // forever, so a bare enum==0 is NOT accepted as proof-of-normal for re-arm
-    // (only a valid kPa reading is) — otherwise a kPa signal dropout, which
-    // leaves enum stuck at 0, would masquerade as a normal read, re-arm the
-    // latch, and let the SAME persisting low tyre notify again (duplicate).
-    private final boolean[] tyrePressureEnumEverWorked = new boolean[4];
-    // Per corner: consecutive reads where kPa was INVALID (getter null / sentinel)
-    // while the corner was still being evaluated. kPa is the ground-truth channel,
-    // so a SHORT dropout must HOLD the latch — we can't confirm the tyre recovered
-    // without a real reading, and an intermittent enum lying with 0 during the
-    // dropout must not re-arm us (that re-fires the same persisting low tyre =
-    // duplicate). But once kPa has been dead for TYRE_KPA_DEAD_STREAK reads it is
-    // treated as a dead channel, and we fall back to trusting a proven enum's 0
-    // for re-arm — otherwise a firmware whose kPa dies (or a single spurious
-    // startup kPa reading) would latch the corner forever and suppress every
-    // future alarm on it (a missed SAFETY alarm, worse than a duplicate).
-    private final int[] tyrePressureKpaInvalidStreak = new int[4];
+    // normal for TYRE_ALARM_REARM_STREAK consecutive valid polls (the pressure
+    // latch also requires the reading to be past the limit by a margin).
+    // The per-corner pressure state machine lives in TyreAlarmLatch; its latched
+    // level is persisted so a daemon restart does not re-notify a wheel that is
+    // still low.
+    private final TyreAlarmLatch tyrePressureLatch = new TyreAlarmLatch();
+    private boolean tyrePressureLatchRestored;
+    // Per corner: a fire published while the notification bus was still buffering.
+    // The publish is not dropped, so the latch must be marked delivered on a later
+    // pass once the bus is sealed, or the persisted state misses the fire and a
+    // restart replays the push. Cleared by rollback (the fire must notify again).
+    private final boolean[] tyreDeliveryPending = new boolean[4];
+    // Per corner: the buffered event whose delivery is pending, so a rollback can
+    // drop it from the bus buffer (a dropped-then-rollback fire must not reach the
+    // sinks through the seal flush after the latch was rolled back).
+    private final com.overdrive.app.notifications.NotificationEvent[] tyreDeliveryEvent =
+            new com.overdrive.app.notifications.NotificationEvent[4];
     private final int[] tyreLeakLatchedSeverity = new int[4];
     private final int[] tyreLeakNormalStreak = new int[4];
     private final Object tyreAlarmLock = new Object();
@@ -12696,17 +12767,9 @@ public class BydDataCollector {
             com.overdrive.app.config.UnifiedConfigManager.TYRE_HIGH_DEFAULT_KPA;
     private static final int TYRE_CRITICAL_LOW_DEFAULT_KPA =
             com.overdrive.app.config.UnifiedConfigManager.TYRE_CRITICAL_LOW_DEFAULT_KPA;
-    // Consecutive-read debounce so a single transient kPa sample (hard cornering,
-    // temperature spike) can't fire, and a single blip can't re-arm.
-    private static final int TYRE_ALARM_FIRE_STREAK = 2;
-    private static final int TYRE_ALARM_REARM_STREAK = 2;
-    // How many consecutive invalid-kPa reads before kPa is considered a DEAD
-    // channel (vs. a transient dropout). Above this, a proven-live enum's 0 is
-    // allowed to re-arm the latch again. Kept comfortably above the dropout
-    // lengths seen in practice so a brief signal gap can't re-enable enum re-arm
-    // and re-fire a persisting alarm, while a genuinely dead kPa channel still
-    // recovers its ability to re-arm within a few polls.
-    private static final int TYRE_KPA_DEAD_STREAK = 4;
+    // Leak re-arm debounce; the pressure latch uses the same count (TyreAlarmLatch.REARM_STREAK).
+    private static final int TYRE_ALARM_REARM_STREAK = TyreAlarmLatch.REARM_STREAK;
+    private static final String TYRE_LATCH_FILE = "tyre_alarm_latch.json";
 
     private final int[] tyreTemperatureCache = new int[]{
             BydVehicleData.UNAVAILABLE, BydVehicleData.UNAVAILABLE,
@@ -12884,6 +12947,51 @@ public class BydDataCollector {
         }
 
         synchronized (tyreAlarmLock) {
+            java.io.File latchFile = com.overdrive.app.util.ScratchRoot.file(TYRE_LATCH_FILE);
+            if (!tyrePressureLatchRestored) {
+                tyrePressureLatchRestored = true;
+                // On DiLink 5 this runs in the app process, which cannot write ScratchRoot.
+                if (isDiLink5ProducerProcess()) tyrePressureLatch.disablePersistence();
+                tyrePressureLatch.restoreFrom(latchFile, System.currentTimeMillis());
+            }
+            // A fire published while the bus was still buffering settles here, per event:
+            // while UNSEALED, a pending fire that is no longer queued was evicted by the
+            // bounded boot buffer (16+ other publishes) and rolls the latch back, so the
+            // next abnormal read fires again. The seal can land between the two reads;
+            // the re-check routes that case to the sealed handling instead. Once SEALED
+            // there is never a rollback — the send already happened or never will — and
+            // the fire is delivered only when the seal can prove it flushed our event
+            // (publish() returning false means queued, so absent from the flush record
+            // can only mean evicted); an evicted one is left unsaved, so the file stores
+            // it un-latched and a restart replays it.
+            com.overdrive.app.notifications.NotificationBus bus =
+                    com.overdrive.app.notifications.NotificationBus.get();
+            boolean sealed = bus.isSealed();
+            for (int i = 0; i < tyreDeliveryPending.length; i++) {
+                if (!tyreDeliveryPending[i]) continue;
+                com.overdrive.app.notifications.NotificationEvent ev = tyreDeliveryEvent[i];
+                if (!sealed) {
+                    if (bus.isBuffered(ev)) continue;   // still queued, keep waiting
+                    if (!bus.isSealed()) {
+                        // Genuinely evicted while unsealed: never reached the sinks.
+                        tyreDeliveryPending[i] = false;
+                        tyreDeliveryEvent[i] = null;
+                        tyrePressureLatch.rollback(i);
+                        logger.warn("Tyre fire evicted from the notification boot buffer, will re-fire: "
+                                + tyreWheelLabel(i));
+                        continue;
+                    }
+                    // The seal landed between the two reads: fall through sealed.
+                }
+                tyreDeliveryPending[i] = false;
+                tyreDeliveryEvent[i] = null;
+                if (bus.isFlushedAtSeal(ev)) {
+                    tyrePressureLatch.markDelivered(i);
+                } else {
+                    logger.warn("Tyre fire lost before the notification seal, left unsaved: "
+                            + tyreWheelLabel(i));
+                }
+            }
             for (int i = 0; i < 4; i++) {
                 int kPa = i < pressuresKpa.length ? pressuresKpa[i] : -1;
                 int pState = i < pressureStates.length ? pressureStates[i] : -1;
@@ -12897,6 +13005,9 @@ public class BydDataCollector {
                         criticalLow);
                 evaluateLeakCorner(i, kPa, leak);
             }
+            if (tyrePressureLatch.isDirty() && !tyrePressureLatch.saveTo(latchFile)) {
+                logger.warn("Tyre latch persistence disabled, write failed: " + latchFile);
+            }
         }
     }
 
@@ -12909,116 +13020,23 @@ public class BydDataCollector {
      */
     private void evaluatePressureCorner(int i, int kPa, int pState,
                                         int lowWarnKpa, int highWarnKpa, int lowAlertKpa) {
-        // kPa is valid only when the getter answered with a real reading.
-        // BydVehicleData.UNAVAILABLE (Integer.MIN_VALUE) and the -1 dropout
-        // sentinel both mean "no pressure data". <=0 is never a real tyre.
-        boolean kPaValid = kPa > 0 && kPa != BydVehicleData.UNAVAILABLE;
-        boolean enumOver = BydVehicleData.isTyreOverpressureState(pState);
-        boolean enumUnder = BydVehicleData.isTyreUnderpressureState(pState);
-        boolean stateValid =
-                pState == BydVehicleData.TYRE_PRESSURE_STATE_NORMAL
-                        || enumOver || enumUnder;
-        boolean enumAlarm = enumOver || enumUnder;
-        if (enumAlarm) tyrePressureEnumEverWorked[i] = true;
-        // Track kPa channel liveness: reset on any valid reading, count up while
-        // it's invalid. A single valid read clears the "dead" state, so one
-        // spurious startup blip can't poison re-arm forever.
-        if (kPaValid) tyrePressureKpaInvalidStreak[i] = 0;
-        else if (tyrePressureKpaInvalidStreak[i] < Integer.MAX_VALUE) tyrePressureKpaInvalidStreak[i]++;
-
-        // No usable signal at all this poll — don't advance either streak so a
-        // dropout neither fires nor re-arms; hold the latch as-is.
-        if (!kPaValid && !stateValid) return;
-
-        // Severity = max(firmware enum, kPa fallback). The kPa net is what
-        // catches firmwares whose pressureState stays stuck at 0. Direction
-        // (under/over) is taken from kPa when we have a real reading — the kPa
-        // is ground truth; the enum's 1=OVER/2=UNDER is only a fallback for the
-        // direction word when kPa is absent, and it can disagree with reality
-        // on a misreporting firmware, so kPa wins when present.
-        int level = 0;
-        boolean under = false, over = false;
-        if (enumAlarm) {
-            level = 1;
-            over = enumOver;
-            under = enumUnder;
-        }
-        if (kPaValid) {
-            if (kPa <= lowAlertKpa) { level = 2; under = true; over = false; }
-            else if (kPa < lowWarnKpa) { level = Math.max(level, 1); under = true; over = false; }
-            else if (kPa > highWarnKpa) { level = Math.max(level, 1); over = true; under = false; }
-            // else: kPa is in the normal band. It does NOT clear an enum alarm
-            // (level stays 1 from enumAlarm above) — the firmware enum is
-            // authoritative for "there is a problem"; we just can't name a kPa
-            // direction, so leave the enum's under/over.
-        }
-
-        if (level == 0) {
-            // Normal reading — but re-arm ONLY on positive proof of normal, not
-            // mere absence of an alarm. Channel priority mirrors firing: kPa is
-            // ground truth, the enum is only trusted where kPa isn't answering.
-            //   - kPa valid & in-band  -> confirmed normal.
-            //   - kPa dead (invalid for >= TYRE_KPA_DEAD_STREAK reads) but a
-            //     proven-live enum reads 0 -> confirmed normal (enum is all we
-            //     have; refusing forever would suppress every future alarm on a
-            //     firmware whose kPa channel died = missed safety alarm).
-            //   - kPa merely dropped out briefly (invalid but under the dead
-            //     threshold) -> NOT confirmed, even if a proven enum reads 0:
-            //     without a real kPa we can't tell the tyre recovered, and an
-            //     intermittent enum lying with 0 during the dropout would
-            //     otherwise re-arm and re-fire the same persisting low tyre
-            //     (duplicate). Hold the latch instead.
-            //   - stuck-at-0 enum never proven + kPa invalid -> NOT confirmed.
-            boolean kPaDead = tyrePressureKpaInvalidStreak[i] >= TYRE_KPA_DEAD_STREAK;
-            boolean normalConfirmed = kPaValid
-                    || (stateValid && tyrePressureEnumEverWorked[i] && kPaDead);
-            if (!normalConfirmed) return; // hold latch + streaks; no re-arm, no reset
-
-            tyrePressureWarnStreak[i] = 0;
-            tyrePressureCritStreak[i] = 0;
-            if (tyrePressureLatchedLevel[i] != 0) {
-                if (++tyrePressureNormalStreak[i] >= TYRE_ALARM_REARM_STREAK) {
-                    tyrePressureLatchedLevel[i] = 0;
-                    tyrePressureNormalStreak[i] = 0;
-                    logger.info("Tyre pressure re-armed (normal): " + tyreWheelLabel(i)
-                            + (kPaValid ? " " + kPa + " kPa" : ""));
-                }
-            }
+        TyreAlarmLatch.Result r = tyrePressureLatch.evaluate(
+                i, kPa, pState, lowWarnKpa, highWarnKpa, lowAlertKpa, System.currentTimeMillis());
+        if (r == null) return;
+        if (r.rearmed) {
+            logger.info("Tyre pressure re-armed (normal): " + tyreWheelLabel(i)
+                    + (kPa > 0 ? " " + kPa + " kPa" : ""));
             return;
         }
 
-        // Abnormal reading. Advance monotone per-severity streaks: any abnormal
-        // read (level>=1) advances warnStreak; only a deflated read (level==2)
-        // advances critStreak. A read that drops from CRITICAL back to WARN
-        // resets critStreak (the deflation didn't persist) while warnStreak
-        // keeps climbing — so boundary flapping still holds WARN and a lone
-        // deflation spike can't fire CRITICAL. A firmware-enum alarm is already
-        // debounced by the TPMS firmware, so it fires on the first read;
-        // the noisier kPa-only fallback waits for a confirming read.
-        tyrePressureNormalStreak[i] = 0;
-        tyrePressureWarnStreak[i]++;
-        if (level >= 2) tyrePressureCritStreak[i]++; else tyrePressureCritStreak[i] = 0;
-
-        // WARN may fire on the first read when the firmware enum confirms it
-        // (already firmware-debounced); a kPa-only WARN waits for a confirming
-        // read. CRITICAL is ALWAYS kPa-derived (level 2 comes only from
-        // kPa<=deflated threshold, never from the enum), so it ALWAYS waits for
-        // a confirming read — a single transient deflation sample never fires
-        // CRITICAL, even when an enum WARN alarm is simultaneously active.
-        int warnRequired = enumAlarm ? 1 : TYRE_ALARM_FIRE_STREAK;
-        int critRequired = TYRE_ALARM_FIRE_STREAK;
-
-        // The severity we're allowed to fire is the HIGHEST whose own streak has
-        // met its required count. Check CRITICAL first, then WARN.
-        int fireLevel = 0;
-        if (level >= 2 && tyrePressureCritStreak[i] >= critRequired) fireLevel = 2;
-        else if (tyrePressureWarnStreak[i] >= warnRequired) fireLevel = 1;
-
-        // Notify only on strict escalation above the latched level. A
-        // same-or-lower fireLevel while already latched is the persisting alarm
-        // — stay silent.
-        if (fireLevel > tyrePressureLatchedLevel[i]) {
-            tyrePressureLatchedLevel[i] = fireLevel;
+        boolean over = r.over;
+        int fireLevel = r.fireLevel;
+        boolean kPaValid = kPa > 0 && kPa != BydVehicleData.UNAVAILABLE;
+        boolean stateValid =
+                pState == BydVehicleData.TYRE_PRESSURE_STATE_NORMAL
+                        || BydVehicleData.isTyreOverpressureState(pState)
+                        || BydVehicleData.isTyreUnderpressureState(pState);
+        if (fireLevel > 0) {
             String kPaText = kPaValid ? formatTyrePressure(kPa)
                     : Messages.get("notifications.tyre_no_reading");
             String title = fireLevel >= 2
@@ -13035,7 +13053,16 @@ public class BydDataCollector {
                 if (kPaValid) data.put("kPa", kPa);
                 if (stateValid) data.put("state", pState);
                 data.put("level", fireLevel);
-                com.overdrive.app.notifications.NotificationBus.get().publish(
+                // Before the bus is sealed a publish is only buffered, so it is not yet
+                // delivered and must not suppress the push after a restart. publish()
+                // returns true when it dispatched live (the bus was sealed, or the seal
+                // won the boundary race and this call fell through): delivered now.
+                // False means queued: the bounded buffer may still evict it, so the
+                // event is kept and re-checked on later passes (isBuffered) and, after
+                // the seal, only the seal's own flush record counts as delivered.
+                com.overdrive.app.notifications.NotificationBus busRef =
+                        com.overdrive.app.notifications.NotificationBus.get();
+                com.overdrive.app.notifications.NotificationEvent event =
                         new com.overdrive.app.notifications.NotificationEvent(
                                 "vehicle.health.tyre.pressure",
                                 sev,
@@ -13044,11 +13071,28 @@ public class BydDataCollector {
                                         tyreWheelLabel(i), kPaText),
                                 "tyre-pressure-" + i,
                                 null,
-                                data));
+                                data);
+                boolean dispatchedLive = busRef.publish(event);
+                if (dispatchedLive) {
+                    tyrePressureLatch.markDelivered(i);
+                    tyreDeliveryPending[i] = false;
+                } else {
+                    tyreDeliveryPending[i] = true;
+                    tyreDeliveryEvent[i] = event;
+                }
             } catch (Throwable t) {
                 // Roll the latch back so a publish failure doesn't permanently
                 // suppress this corner — next abnormal read retries.
-                tyrePressureLatchedLevel[i] = 0;
+                tyrePressureLatch.rollback(i);
+                if (tyreDeliveryEvent[i] != null) {
+                    // The publish failed before delivery: if the event is still
+                    // queued it must not be flushed to the sinks, or the rollback
+                    // would end with both a replayed push AND the original message.
+                    com.overdrive.app.notifications.NotificationBus.get()
+                            .dropBuffered(tyreDeliveryEvent[i]);
+                    tyreDeliveryEvent[i] = null;
+                }
+                tyreDeliveryPending[i] = false;
                 logger.debug("tyre.pressure notify failed: " + t.getMessage());
             }
         }
@@ -14551,8 +14595,11 @@ public class BydDataCollector {
      * ("only if SDK returned UNAVAILABLE"), so populating it here makes local the primary
      * source and leaves cloud as the fallback, with no change to that merge.
      *
-     * <p>Negative slots are left UNAVAILABLE rather than published: the HAL fills an unreadable
-     * sensor with a sentinel, and 0 µg/m³ is a legitimate reading that must not be invented.
+     * <p>A negative slot is published as UNAVAILABLE: the HAL fills an unreadable sensor with a
+     * sentinel, and 0 µg/m³ is a legitimate reading that must not be invented. It clears the
+     * slot rather than leaving it: the builder carries the last reading forward, so a sensor
+     * that stops measuring would otherwise show its old value as current (and block the cloud
+     * fallback, which only fills an UNAVAILABLE field). A failed call keeps the last reading.
      */
     private void collectPm25(BydVehicleData.Builder b) {
         if (pm25Device == null) return;
@@ -14560,8 +14607,8 @@ public class BydDataCollector {
             Object raw = BydDeviceHelper.callGetter(pm25Device, "getPM2p5Value");
             if (!(raw instanceof int[])) return;
             int[] pm = (int[]) raw;
-            if (pm.length > 0 && pm[0] >= 0) b.pm25Inside(pm[0]);
-            if (pm.length > 1 && pm[1] >= 0) b.pm25Outside(pm[1]);
+            if (pm.length > 0) b.pm25Inside(Pm25Refresh.slot(pm[0]));
+            if (pm.length > 1) b.pm25Outside(Pm25Refresh.slot(pm[1]));
         } catch (Exception e) {
             logger.debug("collectPm25 error: " + e.getMessage());
         }
@@ -15602,17 +15649,19 @@ public class BydDataCollector {
 
     /**
      * #1911: the Energy device re-sends unchanged values about 6 times a second, which filled most
-     * of a 1.5 MB log upload. Each id's first event, every value change and the first event after
-     * 30 s of silence still log in full; plain repeats become one count line per minute.
+     * of a 1.5 MB log upload. Each id's first event and the first event after 30 s of silence still
+     * log in full; plain repeats become one count line per minute. On BYD100F two ids
+     * (0x36d00020, 0x36d00028) also CHANGE value ~10 times a second (87% of a fresh upload), so a
+     * value change logs at most once per 10 s per id; held-back changes are counted in that line.
      */
     private final com.overdrive.app.logging.LogFloodGate energyDiagnosticGate =
-            new com.overdrive.app.logging.LogFloodGate(60_000L, 30_000L, 64);
+            new com.overdrive.app.logging.LogFloodGate(60_000L, 30_000L, 10_000L, 64);
 
     private void logEnergyDiagnostic(String key, String value, String line) {
         com.overdrive.app.logging.LogFloodGate.Verdict verdict =
                 energyDiagnosticGate.offer(key, value, System.nanoTime() / 1_000_000L);
         if (verdict.summary != null) {
-            logger.info("[mode-diag] energy events unchanged: " + verdict.summary);
+            logger.info("[mode-diag] energy events not logged: " + verdict.summary);
         }
         if (verdict.log) logger.info(line);
     }
@@ -17033,10 +17082,16 @@ public class BydDataCollector {
             // which would otherwise swallow the 0 (off) edge — the very state this reports.
             if (applyAmbientEnabledEvent(eventId, iVal)) return;
 
-            // SDK reports 1=off, 2=low, 3=high for seats. Anything else is unknown — ignore.
-            if (iVal < 1 || iVal > 3) return;
+            // SDK reports 1=off, 2=low, 3=high for seats; 4 is the max cooling level of some
+            // seats. Anything else is unknown — ignore.
+            boolean coolEvent = eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
+                    || eventId == BydFeatureIds.SET_PASSENGER_SEAT_VENTILATING_STATE;
+            if (iVal < 1 || iVal > (coolEvent ? 4 : 3)) return;
 
-            int normalized = iVal - 1;
+            int normalized = coolEvent
+                    ? coolLevelFromRaw(eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
+                            ? 1 : 2, iVal)
+                    : iVal - 1;
             BydVehicleData current = snapshot.get();
             if (current == null) return;
             BydVehicleData.Builder b = current.toBuilder();
@@ -17533,7 +17588,10 @@ public class BydDataCollector {
                     result instanceof Integer && ((Integer) result).intValue() == 0;
             if (!accepted || !dilink5) return accepted;
 
-            for (int attempt = 0; attempt < 3; attempt++) {
+            // The car shows a new setpoint a few hundred ms after it took the write: three reads over 225 ms missed
+            // steps that had landed (the next step read the new value), so each one was reported refused.
+            long confirmUntil = SystemClock.elapsedRealtime() + DI5_SETPOINT_CONFIRM_MS;
+            while (true) {
                 int driver = zone == AC_TEMP_AREA_PASSENGER
                         ? BydVehicleData.UNAVAILABLE
                         : readAcSetpointNow(AC_TEMP_AREA_DRIVER);
@@ -17544,7 +17602,11 @@ public class BydDataCollector {
                         zone, displayTemp, driver, passenger)) {
                     return true;
                 }
-                if (attempt < 2) SystemClock.sleep(75L);
+                if (SystemClock.elapsedRealtime() >= confirmUntil
+                        || VehicleActuatorBridge.isDiLink5RequestExpired()) {
+                    break;
+                }
+                SystemClock.sleep(DI5_SETPOINT_POLL_MS);
             }
             logger.warn("setAcTemperatureRaw: accepted write did not reach setpoint "
                     + displayTemp + " in zone " + zone);
@@ -17554,6 +17616,10 @@ public class BydDataCollector {
             return false;
         }
     }
+
+    /** DiLink 5: how long an accepted setpoint write may take to read back, and how often it is read meanwhile. */
+    static final long DI5_SETPOINT_CONFIRM_MS = 1_500L;
+    static final long DI5_SETPOINT_POLL_MS = 100L;
 
     static boolean isAcSetpointReadbackConfirmed(
             int zone, int target, int driver, int passenger) {
@@ -17724,6 +17790,198 @@ public class BydDataCollector {
         return target;
     }
 
+    // ── Rear HVAC (M6/eMax 7, DiLink 3.0; verified live with readback) ──────
+    // Writes use the exact tested call: BYDAutoDeviceManager.setInt(devType,
+    // id, value), which enforces no calling-uid check on the tested firmware.
+    // (The named setRearAc* setters need signature BYDAUTO_AC_SET and the
+    // IAirConditioningService process* calls enforce an unregistered permission.)
+    // Reads try the BYDAutoAcDevice named getters first (preferred where
+    // BYDAUTO_AC_GET is granted), then fall back to IAirConditioningService's
+    // NAMED getters (getRearAcPowerButtonState / getRearAcWindLevelButtonValue):
+    // no permission, no firmware-dependent transaction numbers. Verified live
+    // on the M6 that the SDK getters throw SecurityException for BYDAUTO_AC_GET
+    // on a UID without that permission (even with BYDAUTO_AC_COMMON granted,
+    // and GET is not pm-grantable) — the on-car OverDrive holds COMMON but not
+    // GET, so the service path is what answers on this trim. The first
+    // SecurityException disables the SDK path for the process (sticky flag).
+    // Power semantics: write 0 = ON, 1 = OFF; reads back 1 = on, 0 = off
+    // (-1 while the rear system is down). Wind is 4-level on the unit.
+    /** Rear fan levels a write accepts. */
+    public static final int REAR_AC_FAN_LEVEL_MIN = 1, REAR_AC_FAN_LEVEL_MAX = 4;
+
+    /** Sticky once a rear SDK getter throws SecurityException (signature-walled). */
+    private volatile boolean rearSdkGetterDead;
+    /** Cached once answered readback proves the rear (read-only, see below). */
+    private volatile Boolean rearAcSupported;
+
+    /** IAirConditioningService via Stub.asInterface, or null. No permission needed. */
+    private static Object rearAcService() {
+        try {
+            Class<?> sm = Class.forName("android.os.ServiceManager");
+            java.lang.reflect.Method get = sm.getDeclaredMethod("getService", String.class);
+            android.os.IBinder b = (android.os.IBinder) get.invoke(null, "airconditioning");
+            if (b == null) return null;
+            Class<?> stub = Class.forName("android.os.IAirConditioningService$Stub");
+            return stub.getDeclaredMethod("asInterface", android.os.IBinder.class).invoke(null, b);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** SDK rear getter attempt, or null (sticky-off after SecurityException). */
+    private Object tryRearSdkGetter(String method) {
+        if (rearSdkGetterDead || acDevice == null) return null;
+        try {
+            return acDevice.getClass().getMethod(method).invoke(acDevice);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            if (e.getCause() instanceof SecurityException) {
+                rearSdkGetterDead = true;
+                logger.info("Rear SDK getters need BYDAUTO_AC_GET; using service readback");
+                return null;
+            }
+            logger.debug("rear SDK " + method + " error: " + e.getCause());
+            return null;
+        } catch (Throwable t) {
+            logger.debug("rear SDK " + method + " error: " + t.getMessage());
+            return null;
+        }
+    }
+
+    /** Service-named rear int read, or UNAVAILABLE. No permission needed. */
+    private static int readRearServiceInt(String method) {
+        try {
+            Object svc = rearAcService();
+            if (svc == null) return BydVehicleData.UNAVAILABLE;
+            Object val = svc.getClass().getMethod(method).invoke(svc);
+            if (val instanceof Number) return ((Number) val).intValue();
+        } catch (Throwable ignored) {
+        }
+        return BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Live rear power: 1 = on, 0 = off, or UNAVAILABLE. SDK first, service fallback. */
+    public int readRearAcPowerNow() {
+        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
+        Object viaSdk = tryRearSdkGetter("getRearAcStartState");
+        if (viaSdk instanceof Number) {
+            int raw = ((Number) viaSdk).intValue();
+            if (raw == 0 || raw == 1) return raw;
+        }
+        int raw = readRearServiceInt("getRearAcPowerButtonState");
+        return (raw == 0 || raw == 1) ? raw : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Live rear wind level 0..4 (0 observed while rear is off), or UNAVAILABLE. */
+    public int readRearAcWindLevelNow() {
+        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
+        Object viaSdk = tryRearSdkGetter("getRearAcWindLevel");
+        if (viaSdk instanceof Number) {
+            int raw = ((Number) viaSdk).intValue();
+            if (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) return raw;
+        }
+        int raw = readRearServiceInt("getRearAcWindLevelButtonValue");
+        return (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) ? raw : BydVehicleData.UNAVAILABLE;
+    }
+
+    /**
+     * Offer rear controls only where the rear readback answers (power 0/1 plus
+     * wind 0-4), cached once proven. Strictly read-only: no speculative writes,
+     * no sleeps. A Build.MODEL allowlist cannot work (this firmware reports
+     * model "BYD AUTO" / device "DiLink3.0" on every trim), and the SDK
+     * max-wind getter is signature-walled, so answered readback is the only
+     * deployable signal; a trim that answers with the rear down stays hidden
+     * (UNAVAILABLE) until the system is up.
+     */
+    public boolean isRearAcSupported() {
+        Boolean known = rearAcSupported;
+        if (known != null) return known.booleanValue();
+        int power = readRearAcPowerNow();
+        int wind = readRearAcWindLevelNow();
+        if ((power == 0 || power == 1) && wind >= 0 && wind <= REAR_AC_FAN_LEVEL_MAX) {
+            rearAcSupported = Boolean.TRUE;
+            logger.info("Rear AC supported: power=" + power + " wind=" + wind);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * The tested write: BYDAutoDeviceManager.setInt(devType, id, value) with
+     * the devType read live off the AC device. Returns the raw result
+     * (0 = accepted, -2147482648 = rejected) or MIN_VALUE on local failure.
+     */
+    private int writeRearAcRaw(int featureId, int value) {
+        try {
+            Context ctx = getRuntimeContext();
+            if (ctx == null || acDevice == null) return Integer.MIN_VALUE;
+            Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            Class<?> mgrCls = Class.forName("android.hardware.bydauto.BYDAutoDeviceManager");
+            Object mgr = mgrCls.getMethod("getInstance", Context.class).invoke(null, appCtx);
+            if (mgr == null) return Integer.MIN_VALUE;
+            Object devType = acDevice.getClass().getMethod("getDevicetype").invoke(acDevice);
+            int dev = ((Number) devType).intValue();
+            Object r = mgr.getClass().getMethod("setInt", int.class, int.class, int.class)
+                    .invoke(mgr, dev, featureId, value);
+            // Only an Integer result is meaningful (0 = accepted). Anything else —
+            // null, Boolean, unexpected type — is a local failure, never success.
+            if (!(r instanceof Integer)) {
+                logger.debug("writeRearAcRaw non-Integer result: " + r);
+                return Integer.MIN_VALUE;
+            }
+            return (Integer) r;
+        } catch (Throwable t) {
+            logger.debug("writeRearAcRaw failed: " + t.getMessage());
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    /**
+     * Rear power write. Returns true when the HAL accepts the write (rc 0).
+     * Skips the write entirely when the readback already matches (a write
+     * while already in the target state is a no-op by design, never a
+     * toggle). Per-poll telemetry (rear_ac_power) is the source of truth.
+     */
+    public boolean setRearAcPower(boolean on) {
+        if (isDiLink5Vehicle() || acDevice == null) return false;
+        int id = BydFeatureIds.AC_REAR_POWER_STATE_SET;
+        if (!BydFeatureIds.isResolved(id) || id == 0) {
+            logger.debug("setRearAcPower: rear power id unresolved");
+            return false;
+        }
+        int want = on ? 1 : 0;
+        if (readRearAcPowerNow() == want) {
+            logger.info("setRearAcPower on=" + on + " already matching, write skipped");
+            return true;
+        }
+        int value = on ? 0 : 1;
+        int rc = writeRearAcRaw(id, value);
+        int readback = readRearAcPowerNow();
+        logger.info("setRearAcPower on=" + on + " rc=" + rc + " readback=" + readback);
+        return rc == 0;
+    }
+
+    /**
+     * Rear wind 1..4 write. Same return-on-accept rule as power, including
+     * the already-matching skip; telemetry carries the confirmed state.
+     */
+    public boolean setRearAcWindLevel(int level) {
+        if (isDiLink5Vehicle() || acDevice == null) return false;
+        if (level < REAR_AC_FAN_LEVEL_MIN || level > REAR_AC_FAN_LEVEL_MAX) return false;
+        int id = BydFeatureIds.AC_REAR_WIND_LEVEL_SET;
+        if (!BydFeatureIds.isResolved(id) || id == 0) {
+            logger.debug("setRearAcWindLevel: rear wind id unresolved");
+            return false;
+        }
+        if (readRearAcWindLevelNow() == level) {
+            logger.info("setRearAcWindLevel level=" + level + " already matching, write skipped");
+            return true;
+        }
+        int rc = writeRearAcRaw(id, level);
+        int readback = readRearAcWindLevelNow();
+        logger.info("setRearAcWindLevel level=" + level + " rc=" + rc + " readback=" + readback);
+        return rc == 0;
+    }
+
     /** SDK AC_WINDMODE_FACE .. AC_WINDMODE_FACEDEFROST. */
     public static final int AC_WIND_MODE_MIN = 1, AC_WIND_MODE_MAX = 7;
 
@@ -17832,6 +18090,18 @@ public class BydDataCollector {
                 ? BydDeviceHelper.callGetter(acDevice, method)
                 : BydDeviceHelper.callGetter(acDevice, method, arg.intValue());
         return value instanceof Number ? ((Number) value).intValue() : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Recirculation as the AC device reads it now (getAcCycleMode 1 recirculation, 0 fresh air), null when unknown. */
+    public Boolean readAcRecirculationNow() {
+        int mode = readAcGetterNow("getAcCycleMode", null);
+        return mode == 1 ? Boolean.TRUE : mode == 0 ? Boolean.FALSE : null;
+    }
+
+    /** The air outlets as the AC device reads them now (getAcWindMode 1..7), or UNAVAILABLE. */
+    public int readAcWindModeNow() {
+        int mode = readAcGetterNow("getAcWindMode", null);
+        return mode >= AC_WIND_MODE_MIN && mode <= AC_WIND_MODE_MAX ? mode : BydVehicleData.UNAVAILABLE;
     }
 
     /** SYNC: true when the zones are linked (AC_TEMPCTRL_SEPARATE_OFF 0), null when unknown. */
@@ -18007,10 +18277,14 @@ public class BydDataCollector {
         }
     }
 
-    /** OEM temperature-zone control: SYNC links passenger to driver (mode 0); off restores separate control (mode 1). */
+    /**
+     * OEM temperature-zone control: SYNC links passenger to driver (mode 0); off restores separate control (mode 1). The
+     * first argument is the control source: the UI key (0), as BYD's own calls and every other write here send it (1 is
+     * the voice assistant's).
+     */
     public boolean setAcTemperatureSync(boolean synced) {
         Object result = BydDeviceHelper.callMethod(
-                acDevice, "setAcTemperatureControlMode", 1, synced ? 0 : 1);
+                acDevice, "setAcTemperatureControlMode", AC_CTRL_SOURCE_UI_KEY, synced ? 0 : 1);
         return result instanceof Integer
                 && isSdkWriteSuccess(acDevice, result, "setAcTemperatureControlMode");
     }
@@ -18040,6 +18314,8 @@ public class BydDataCollector {
      */
     public boolean setFanOnlyMode(boolean on) {
         int state = on ? 1 : 0;
+        // DiLink 5: BYD's (setSource, state); its setter answers 0 while the HVAC adapter is still connecting.
+        if (isDiLink5Vehicle()) return diLink5HvacWrite("setAcVentilationState", 0, state);
         try {
             Object r = BydDeviceHelper.callMethod(acDevice, "setAcVentilationState", state);
             if (r instanceof Integer && ((Integer) r).intValue() == 0) return true;
@@ -18058,6 +18334,7 @@ public class BydDataCollector {
     /** Max cooling on=1/off=0 via setAcMaxCoolingState; 1-arg form first, then (0, state). */
     public boolean setAcMaxCooling(boolean on) {
         int state = on ? 1 : 0;
+        if (isDiLink5Vehicle()) return diLink5HvacWrite("setAcMaxCoolingState", state);
         try {
             Object r = BydDeviceHelper.callMethod(acDevice, "setAcMaxCoolingState", state);
             if (r instanceof Integer && ((Integer) r).intValue() == 0) return true;
@@ -18073,8 +18350,12 @@ public class BydDataCollector {
         }
     }
 
-    /** Cabin air purification on=1/off=2 via setAutoCleanAirState. */
+    /**
+     * BYD's "Automatic purification" (the climate cleans the cabin air when its PM2.5 reading is high), on=1/off=2 via
+     * setAutoCleanAirState: a setting, not a purification run. Read back with {@link #readAirPurifyNow}.
+     */
     public boolean setAirPurify(boolean on) {
+        if (isDiLink5Vehicle()) return diLink5HvacWrite("setAutoCleanAirState", on ? 1 : 2);
         try {
             Object r = BydDeviceHelper.callMethod(acDevice, "setAutoCleanAirState", on ? 1 : 2);
             logger.info("setAirPurify(" + on + ") rc=" + r);
@@ -18083,6 +18364,12 @@ public class BydDataCollector {
             logger.debug("setAirPurify failed: " + e.getMessage());
             return false;
         }
+    }
+
+    /** Automatic purification as BYD reads it (getAutoCleanAirState 1 on / 2 off), null when unknown (DiLink 5 too). */
+    public Boolean readAirPurifyNow() {
+        int state = readAcGetterNow("getAutoCleanAirState", null);
+        return state == 1 ? Boolean.TRUE : state == 2 ? Boolean.FALSE : null;
     }
 
     /** Close windows automatically when rain is sensed: on=1/off=2 via setRainCloseWindow. */
@@ -19673,6 +19960,32 @@ public class BydDataCollector {
         String outcome = lastDiLink5LockOutcome.get();
         lastDiLink5LockOutcome.remove();
         return outcome;
+    }
+
+    /** True when this DiLink 5 build has verified local {@code setAllDoorsLock} actuation. */
+    public static boolean isDiLink5LocalLockWriteVerified() {
+        return DiLink5DoorLockControl.shouldInvertWritePolarity();
+    }
+
+    /**
+     * Action-aware variant of {@link #isDiLink5LocalLockWriteVerified()}: on verified Sealion 7
+     * DiLink 5 firmware, local {@code setAllDoorsLock(2)} locks natively when parked and local
+     * {@code setAllDoorsLock(1)} unlocks natively when unarmed ({@code ANTI_THEFT_STATUS_R == 0}),
+     * whereas fob/handle/cloud-armed unlocks ({@code ANTI_THEFT_STATUS_R == 2}) are silently
+     * ignored by the BCM and require BYD Cloud {@code OPENDOOR}.
+     */
+    public static boolean isDiLink5LocalLockWriteVerified(String action) {
+        return isDiLink5LocalLockWriteVerifiedForAction(
+                isDiLink5LocalLockWriteVerified(), action, CarSvcTelemetry.cachedAntiTheftStatus());
+    }
+
+    public static boolean isDiLink5LocalLockWriteVerifiedForAction(
+            boolean firmwareVerified, String action, Integer antiTheftStatus) {
+        if (!firmwareVerified) return false;
+        if ("unlock".equals(action)) {
+            return antiTheftStatus != null && antiTheftStatus.intValue() == 0;
+        }
+        return true;
     }
 
     /** Newer default-mode firmware may expose the verified cabin SDK as well as the OTA getter. */
@@ -22534,6 +22847,16 @@ public class BydDataCollector {
         return setAmbientLightZoned(zone, colour) ? colour : -1;
     }
 
+    /**
+     * lv2-ambientaccent: how many ambient colours this DiLink 3/4 trim has (7, 31, 64 or 127), uncapped, through the
+     * collector's own setting handle; UNAVAILABLE without one, and on DiLink 5 (its count comes over the app bridge).
+     */
+    public int ambientColourCount() {
+        if (isDiLink5Vehicle() || settingDevice == null) return BydVehicleData.UNAVAILABLE;
+        int count = AmbientProbe.colourCountFor(settingDevice);
+        return count > 0 ? count : BydVehicleData.UNAVAILABLE;
+    }
+
     // DiLink 5 ambient: the setting adapter's per-zone IAL calls, front=1 and rear=2, the way the
     // SDK's own feature-id dispatch makes them. Runs in the app process (the adapter binds there).
 
@@ -22899,9 +23222,9 @@ public class BydDataCollector {
                 logger.warn("setSeatVentilation: setting adapter is not ready");
                 return false;
             }
-            // Level normalization: coerceIn(level, 0, 2) + 1 → 0→1(off), 1→2(low), 2→3(high).
-            // Matches the OEM firmware's seat-level normalization.
-            int normalizedLevel = Math.min(level, 2) + 1;
+            // Level normalization: coerceIn(level, 0, top) + 1 → 0→1(off), 1→2(low), 2→3(high),
+            // and 3→4(max) only on a seat proven to have it.
+            int normalizedLevel = Math.min(level, getSeatCoolingTopLevel(position)) + 1;
 
             // Capability probe via BYDAutoSettingDevice.hasFeature() — ADVISORY ONLY. A trim
             // without ventilated seats (e.g. Atto 3 base) reports NOT_HAS_THE_FEATURE, which is
@@ -22955,7 +23278,8 @@ public class BydDataCollector {
             // to BYD Cloud instead of reporting a false local success.
             int requestedLevel = normalizedLevel - 1;
             int actualLevel = BydVehicleData.UNAVAILABLE;
-            for (int attempt = 0; attempt < 3; attempt++) {
+            // A New E2 can take over 150 ms to report a change, most often from off to max.
+            for (int attempt = 0; attempt < 6; attempt++) {
                 actualLevel = readSeatClimateNow(false, position);
                 if (actualLevel == requestedLevel) {
                     if (dilink5) {
@@ -22963,7 +23287,7 @@ public class BydDataCollector {
                     }
                     return true;
                 }
-                if (attempt < 2) SystemClock.sleep(75L);
+                if (attempt < 5) SystemClock.sleep(75L);
             }
             if (actualLevel == BydVehicleData.UNAVAILABLE) {
                 if (dilink5) {
@@ -23019,6 +23343,25 @@ public class BydDataCollector {
         return raw.append(']').toString();
     }
 
+    /** Another seat-memory recall or save was still running, so this one was not sent. */
+    static final String SEAT_MEMORY_HOLD_BUSY = "seat_memory_busy";
+    /** A DiLink 5 recall needs the car on (fresh ACC on) and it wasn't, so it was not sent. */
+    static final String SEAT_MEMORY_HOLD_CAR_OFF = "seat_memory_car_off";
+
+    /**
+     * Why the last seat-memory write on this thread was held back on purpose, as the seat API's
+     * {@code reason}; null when it was sent or failed otherwise. The app process hands it to the
+     * daemon in the bridge result ({@code VehicleActuatorService}).
+     */
+    private final ThreadLocal<String> seatMemoryHold = new ThreadLocal<>();
+
+    /** Get-and-clear of the hold reason left by the last seat-memory write on this thread. */
+    public String takeSeatMemoryHold() {
+        String hold = seatMemoryHold.get();
+        seatMemoryHold.remove();
+        return hold;
+    }
+
     /**
      * Recall a stored driver-side seat memory position (slot 1 or 2) — moves the
      * seat to whatever was previously saved into that slot.
@@ -23032,6 +23375,7 @@ public class BydDataCollector {
     */
     public boolean setSeatMemoryPosition(int position) {
         DiLink5Confirmation confirmation = null;
+        seatMemoryHold.remove();
         try {
             if (position < 1 || position > 2) return false;
             if (drivingSafetyBlocked(DrivingSafetyGuard.GUARD_POSITIONING)) return false;
@@ -23050,12 +23394,18 @@ public class BydDataCollector {
                                         .isAccStateFreshForSafety()
                                 && com.overdrive.app.monitor.AccMonitor.isAccOn();
                 accReady = accReady && !Boolean.FALSE.equals(liveAccOn);
+                boolean sealion7 = Sealion7SeatMemory.applies();
                 if (!accReady) {
-                    logger.warn("setSeatMemoryPosition: fresh ACC-on state is required");
+                    logger.warn("setSeatMemoryPosition: fresh ACC-on state is required"
+                            + (sealion7 ? " (daemon=" + requestAccOn + ", live=" + liveAccOn + ")" : ""));
+                    seatMemoryHold.set(SEAT_MEMORY_HOLD_CAR_OFF);
                     return false;
                 }
-                if (!BydDeviceHelper.isDiLink5AdapterReady(
-                        context, settingDevice, "getSettingAdapterManager")) {
+                // Sealion 7: the adapter binds asynchronously after the app process starts; wait briefly.
+                if (!(sealion7
+                        ? awaitDiLink5Adapter(settingDevice, "getSettingAdapterManager", "setSeatMemoryPosition")
+                        : BydDeviceHelper.isDiLink5AdapterReady(
+                                context, settingDevice, "getSettingAdapterManager"))) {
                     logger.warn("setSeatMemoryPosition: setting adapter is not ready");
                     return false;
                 }
@@ -23063,6 +23413,7 @@ public class BydDataCollector {
                 if (!diLink5SeatMemoryConfirmation.compareAndSet(
                         null, confirmation)) {
                     logger.warn("setSeatMemoryPosition: another seat-memory operation is pending");
+                    seatMemoryHold.set(SEAT_MEMORY_HOLD_BUSY);
                     return false;
                 }
                 // #1844: DiLink 5 has no SET_LF_MEMORY_LOCATION_WAKE_SET; its setting adapter
@@ -23131,11 +23482,14 @@ public class BydDataCollector {
     */
     public boolean setSeatMemorySave(int position) {
         DiLink5Confirmation confirmation = null;
+        seatMemoryHold.remove();
         try {
             if (position < 1 || position > 2) return false;
             if (isDiLink5Vehicle()) {
-                if (!BydDeviceHelper.isDiLink5AdapterReady(
-                        context, settingDevice, "getSettingAdapterManager")) {
+                if (!(Sealion7SeatMemory.applies()
+                        ? awaitDiLink5Adapter(settingDevice, "getSettingAdapterManager", "setSeatMemorySave")
+                        : BydDeviceHelper.isDiLink5AdapterReady(
+                                context, settingDevice, "getSettingAdapterManager"))) {
                     logger.warn("setSeatMemorySave: setting adapter is not ready");
                     return false;
                 }
@@ -23143,6 +23497,7 @@ public class BydDataCollector {
                 if (!diLink5SeatMemoryConfirmation.compareAndSet(
                         null, confirmation)) {
                     logger.warn("setSeatMemorySave: another seat-memory operation is pending");
+                    seatMemoryHold.set(SEAT_MEMORY_HOLD_BUSY);
                     return false;
                 }
                 // #1844: the SL7 adapter has no saveSeatParamsAll(int, int); it saves the
@@ -23182,6 +23537,9 @@ public class BydDataCollector {
      */
     private boolean diLink5SeatMemoryWrite(String method, int slot,
             DiLink5Confirmation confirmation, String action) {
+        if (Sealion7SeatMemory.applies()) {
+            return sealion7SeatMemoryWrite(method, slot, confirmation, action);
+        }
         final Object[] raw = new Object[1];
         DiLink5VehicleReadiness.Outcome outcome = dispatchDiLink5SdkWrite(
                 settingDevice,
@@ -23214,6 +23572,128 @@ public class BydDataCollector {
         return seatMemoryWriteSucceeded(raw[0], confirmed, confirmation.code);
     }
 
+    /**
+     * Sealion 7 ({@link Sealion7SeatMemory}): the car answers a recall with nothing, and a second recall while
+     * the seat moves stops it. So nothing is sent while the seat moves or just after a recall, the slot is sent
+     * once, and the seat position is then watched for the confirmation budget. A sent recall reports success
+     * (sent), moved or not; a callback that comes still counts, and its non-zero code with no move fails it.
+     */
+    private boolean sealion7SeatMemoryWrite(String method, int slot,
+            DiLink5Confirmation confirmation, String action) {
+        boolean recall = "recall".equals(action);
+        String tag = "seat memory " + action + " (Sealion 7) slot=" + slot;
+        if (Sealion7SeatMemory.justSent(
+                Sealion7SeatMemory.sinceLastRecall(SystemClock.elapsedRealtime()))) {
+            logger.warn(tag + ": not sent, "
+                    + Sealion7SeatMemory.reason(Sealion7SeatMemory.Gate.JUST_SENT));
+            seatMemoryHold.set(Sealion7SeatMemory.holdCode(Sealion7SeatMemory.Gate.JUST_SENT));
+            return false;
+        }
+        Object body = null;
+        try {
+            body = BydDeviceHelper.awaitDiLink5CarAdapter(
+                    context, null, "getCarBodyManager", "body", 10, 100L);
+        } catch (Throwable unreadable) {
+            // No position: only the time since the last recall can hold this one back.
+        }
+        int checks = Sealion7SeatMemory.stillChecks(
+                Sealion7SeatMemory.sinceLastRecall(SystemClock.elapsedRealtime()));
+        long deadline = VehicleActuatorBridge.currentDiLink5RequestDeadline();
+        if (deadline > 0L && deadline - SystemClock.elapsedRealtime()
+                <= checks * Sealion7SeatMemory.STILL_CHECK_MS) {
+            logger.warn(tag + ": not sent, no time left to check that the seat is still");
+            return false;
+        }
+        double[][] reads = new double[checks + 1][];
+        reads[0] = Sealion7SeatMemory.sample(body);
+        for (int i = 1; i <= checks; i++) {
+            SystemClock.sleep(Sealion7SeatMemory.STILL_CHECK_MS);
+            reads[i] = Sealion7SeatMemory.sample(body);
+        }
+        double[] first = reads[0];
+        double[] before = reads[checks];
+        Sealion7SeatMemory.Gate gate = Sealion7SeatMemory.gate(
+                Sealion7SeatMemory.sinceLastRecall(SystemClock.elapsedRealtime()),
+                Sealion7SeatMemory.movedAcross(reads));
+        if (gate != Sealion7SeatMemory.Gate.SEND) {
+            logger.warn(tag + ": not sent, " + Sealion7SeatMemory.reason(gate) + "; seat "
+                    + Sealion7SeatMemory.describe(first) + " -> " + Sealion7SeatMemory.describe(before));
+            seatMemoryHold.set(Sealion7SeatMemory.holdCode(gate));
+            return false;
+        }
+        final Object[] raw = new Object[1];
+        final Object[] used = new Object[2]; // route, setting adapter
+        DiLink5VehicleReadiness.Outcome outcome = dispatchDiLink5SdkWrite(
+                settingDevice,
+                "getSettingAdapterManager",
+                "setting",
+                () -> !drivingSafetyBlocked(DrivingSafetyGuard.GUARD_POSITIONING),
+                adapter -> {
+                    used[1] = adapter;
+                    Sealion7SeatMemory.Call call = Sealion7SeatMemory.resolve(adapter, method);
+                    if (call == null) {
+                        raw[0] = "missing";
+                        return DiLink5VehicleReadiness.Outcome.REJECTED;
+                    }
+                    used[0] = call.route;
+                    try {
+                        raw[0] = call.invoke(slot);
+                    } catch (Throwable failure) {
+                        raw[0] = failure.getClass().getSimpleName();
+                        return DiLink5VehicleReadiness.Outcome.UNCERTAIN;
+                    }
+                    return seatMemoryDispatchOutcome(raw[0]);
+                });
+        String sent = (used[0] != null ? used[0] + " " : "") + method + "(" + slot + ") -> " + raw[0];
+        // An uncertain dispatch may have reached the car, so it holds the next recall like a sent one.
+        if (recall && (outcome == DiLink5VehicleReadiness.Outcome.ACCEPTED
+                || outcome == DiLink5VehicleReadiness.Outcome.UNCERTAIN)) {
+            Sealion7SeatMemory.noteRecallSent(SystemClock.elapsedRealtime());
+        }
+        if (outcome != DiLink5VehicleReadiness.Outcome.ACCEPTED) {
+            logger.warn(tag + ": " + sent + " outcome=" + outcome);
+            return false;
+        }
+        long timeoutMs = diLink5CommandConfirmationTimeoutMs(
+                VehicleActuatorBridge.currentDiLink5RequestDeadline(),
+                SystemClock.elapsedRealtime());
+        if (!recall) {
+            boolean confirmed = confirmation.await(timeoutMs);
+            logger.info(tag + ": " + sent
+                    + (confirmed ? "; callback code=" + confirmation.code : "; no callback"));
+            return seatMemoryWriteSucceeded(raw[0], confirmed, confirmation.code);
+        }
+        long until = SystemClock.elapsedRealtime() + timeoutMs;
+        double[] after = before;
+        boolean moved = false;
+        boolean called = false;
+        while (!Thread.currentThread().isInterrupted()) {
+            long left = until - SystemClock.elapsedRealtime();
+            if (left <= 0L) break;
+            long step = Math.min(Sealion7SeatMemory.OBSERVE_POLL_MS, left);
+            if (called) {
+                SystemClock.sleep(step);
+            } else {
+                called = confirmation.await(step);
+            }
+            double[] now = Sealion7SeatMemory.sample(body);
+            if (now != null) after = now;
+            if (Boolean.TRUE.equals(Sealion7SeatMemory.moved(before, now))) {
+                moved = true;
+                break;
+            }
+        }
+        boolean refused = called && !moved && !isDiLink5SeatMemorySuccess(confirmation.code);
+        // Not moving can mean the seat is already there; the line keeps both readings to tell.
+        logger.info(tag + ": " + sent
+                + (moved ? "; moving" : "; not moved in " + timeoutMs + " ms")
+                + (called ? "; callback code=" + confirmation.code : "; no callback")
+                + "; seatWork=" + Sealion7SeatMemory.workStatus(used[1])
+                + "; seat " + Sealion7SeatMemory.describe(before)
+                + " -> " + Sealion7SeatMemory.describe(after));
+        return !refused;
+    }
+
     /** A void adapter call that returned normally was dispatched; an int answer is classified. */
     static DiLink5VehicleReadiness.Outcome seatMemoryDispatchOutcome(Object result) {
         return result == null ? DiLink5VehicleReadiness.Outcome.ACCEPTED
@@ -23224,6 +23704,18 @@ public class BydDataCollector {
     static boolean seatMemoryWriteSucceeded(Object result, boolean confirmed, int callbackCode) {
         if (confirmed) return isDiLink5SeatMemorySuccess(callbackCode);
         return result instanceof Number && ((Number) result).intValue() == 0;
+    }
+
+    /** The shared SDK tables alone do not establish that the car has child detection. */
+    public boolean hasChildPresenceDetection() {
+        int id = BydFeatureIds.SETTING_CPD_CONFIG;
+        return !isDiLink5Vehicle() && id > 0 && settingDevice != null
+                && BydDeviceHelper.callGetSingle(settingDevice, id) == 1;
+    }
+
+    public int readChildPresenceDetectionNow() {
+        return isDiLink5Vehicle() ? readDiLink5ChildPresenceDetection()
+                : BydDeviceHelper.callGetSingle(settingDevice, BydFeatureIds.SETTING_CPD_SWITCH_STATUS);
     }
 
     private int readDiLink5ChildPresenceDetection() {
@@ -23685,6 +24177,47 @@ public class BydDataCollector {
         return null;
     }
 
+    // Seats with a fourth cooling strength (SDK 4, level 3): proven by a read of 4, or on BYD100F
+    // by the car service's range. A write the car merely accepted never counts.
+    private final boolean[] seatCoolMax = new boolean[2];
+    private volatile boolean seatCoolRangeRead;
+    private volatile long seatCoolRangeRetryAtMs;
+    /** The page polls state every few seconds; don't ask a car service that isn't ready each time. */
+    private static final long SEAT_COOL_RANGE_RETRY_MS = 30_000L;
+
+    /** Highest cooling level of seat 1/2: 3 once the seat has proven it, otherwise 2. */
+    public int getSeatCoolingTopLevel(int position) {
+        if (position < 1 || position > 2) return 2;
+        long now = SystemClock.elapsedRealtime();
+        if (!seatCoolMax[position - 1] && !seatCoolRangeRead && now >= seatCoolRangeRetryAtMs
+                && com.overdrive.app.camera.DiLink100Platform.isByd100f()) {
+            int max = SeatVentilationRange.readFrontMax();
+            if (max == SeatVentilationRange.NOT_READ) {
+                seatCoolRangeRetryAtMs = now + SEAT_COOL_RANGE_RETRY_MS;
+            } else {
+                seatCoolRangeRead = true;
+                if (max >= 3) {
+                    seatCoolMax[0] = true;
+                    seatCoolMax[1] = true;
+                }
+                logger.info("Seat cooling range from the car service: max=" + max);
+            }
+        }
+        return seatCoolMax[position - 1] ? 3 : 2;
+    }
+
+    /** SDK cooling value as a level (-1 when unknown); a 4 proves the seat's max level. */
+    private int coolLevelFromRaw(int position, int raw) {
+        int level = seatCoolLevel(raw);
+        if (level == 3 && position >= 1 && position <= 2) seatCoolMax[position - 1] = true;
+        return level;
+    }
+
+    /** SDK cooling 1 off, 2 low, 3 high, 4 max as level 0..3, or -1. */
+    static int seatCoolLevel(int raw) {
+        return raw >= 1 && raw <= 4 ? raw - 1 : -1;
+    }
+
     /** Whether the steering wheel has a heater, or null when unknown. Only decided on BYD100F for now. */
     public Boolean getSteeringWheelHeatSupport() {
         if (!com.overdrive.app.camera.DiLink100Platform.isByd100f()) return null;
@@ -23863,6 +24396,11 @@ public class BydDataCollector {
      * (0 = accepted).
      */
     public boolean setSpeedLimitWarning(boolean enable) {
+        return setSpeedLimitWarning(enable, true);
+    }
+
+    /** Startup must only target the switch whose state can be verified. */
+    public boolean setSpeedLimitWarning(boolean enable, boolean allowIslaFallback) {
         if (isDiLink5Vehicle()) {
             return setDiLink5SpeedLimitSwitch("setIntelligentSpeedLimitAlertState", enable,
                     "getIntelligentSpeedLimitAlert2B4State", "getIntelligentSpeedLimitAlert2D5State");
@@ -23879,6 +24417,7 @@ public class BydDataCollector {
             if (setAdasFeature(BydFeatureIds.ADAS_SLW_FUNC_SWITCH_STATE_SET, v)) {
                 return true;
             }
+            if (!allowIslaFallback) return false;
             // Primary id refused → fall back to the reference-confirmed ISLA id.
             logger.info("setSpeedLimitWarning: SLW id refused, trying ISLA id");
             return setAdasFeature(BydFeatureIds.ADAS_ISLA_SWITCH_SET, v);

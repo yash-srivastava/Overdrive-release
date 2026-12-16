@@ -1,5 +1,6 @@
 // Run with Node.js from any directory. Drives the real BYD.surveillance.applyAssistOffUI with a
-// minimal DOM: D50F shows only the DMS + SLW rows; the Sealion 7 profile shows all five rows.
+// minimal DOM: D50F shows only the DMS + SLW rows; the Sealion 7 profile shows all five rows plus
+// the while-driving opt-in.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -36,7 +37,7 @@ function mount(config) {
     Object.assign(s.config, config);
     s.applyAssistOffUI();
     const state = {};
-    for (const c of ['cpd', 'lda', 'elka', 'dms', 'slw']) {
+    for (const c of ['cpd', 'lda', 'elka', 'dms', 'slw', 'whileDriving']) {
         const t = document.getElementById(s._assistOffInputId(c));
         state[c] = { enabled: !t.disabled, hidden: t.row.style.display === 'none', checked: t.checked };
     }
@@ -53,7 +54,7 @@ test('D50F shows DMS and SLW only, enabled, with the D50F heading', () => {
     for (const c of ['dms', 'slw']) {
         assert.deepStrictEqual([st[c].enabled, st[c].hidden, st[c].checked], [true, false, true], c);
     }
-    for (const c of ['cpd', 'lda', 'elka']) assert.strictEqual(st[c].hidden, true, c);
+    for (const c of ['cpd', 'lda', 'elka', 'whileDriving']) assert.strictEqual(st[c].hidden, true, c);
     assert.strictEqual(st.section, 'surveillance.assist_off_section_d50f');
 });
 
@@ -67,6 +68,19 @@ test('Sealion 7 profile shows and enables all five rows including SLW', () => {
     assert.strictEqual(st.section, 'surveillance.assist_off_section');
 });
 
+test('Sealion 7 profile offers the while-driving opt-in, default off', () => {
+    const off = mount({ assistOffAvailable: true, assistOffDmsAvailable: false,
+        assistOff: { cpd: true, lda: false, elka: false, dms: false, slw: false } });
+    assert.deepStrictEqual([off.whileDriving.enabled, off.whileDriving.hidden,
+        off.whileDriving.checked], [true, false, false]);
+    const on = mount({ assistOffAvailable: true, assistOffDmsAvailable: false,
+        assistOff: { cpd: true, lda: false, elka: false, dms: false, slw: false, whileDriving: true } });
+    assert.strictEqual(on.whileDriving.checked, true);
+    const other = mount({ assistOffAvailable: false, assistOffDmsAvailable: false,
+        assistOff: { whileDriving: true } });
+    assert.deepStrictEqual([other.whileDriving.enabled, other.whileDriving.hidden], [false, false]);
+});
+
 test('Other cars: all five rows visible but disabled', () => {
     const st = mount({ assistOffAvailable: false, assistOffDmsAvailable: false,
         assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false } });
@@ -75,4 +89,4 @@ test('Other cars: all five rows visible but disabled', () => {
     }
 });
 
-console.log(passed + '/3 assist-off D50F row tests passed');
+console.log(passed + '/4 assist-off D50F row tests passed');

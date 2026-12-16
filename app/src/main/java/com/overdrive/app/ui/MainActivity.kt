@@ -49,6 +49,7 @@ import com.overdrive.app.ui.model.TunnelDisplayPolicy
 import com.overdrive.app.ui.fragment.SettingsFragment
 import com.overdrive.app.ui.navigation.NavigationRailCatalog
 import com.overdrive.app.ui.privacy.ScreenshotPrivacyController
+import com.overdrive.app.ui.util.NavigationVisibilityPolicy
 import com.overdrive.app.ui.util.PreferencesManager
 import com.overdrive.app.ui.widget.RailPlateDrawable
 import com.overdrive.app.ui.widget.SwipeExpandableRailScrollView
@@ -195,6 +196,8 @@ open class MainActivity : AppCompatActivity() {
     private var themeSnapshotView: ImageView? = null
     private var railItems: List<RailItem> = emptyList()
     private var railActionItems: List<RailActionItem> = emptyList()
+    // New interface in Simple mode, read by refreshUiMode(); destination changes reuse it.
+    private var railSimple = false
     // Order here must track the include order in both activity_main_new.xml
     // variants; the layouts are what actually place headers among the rows.
     private val railSections = listOf(
@@ -238,6 +241,7 @@ open class MainActivity : AppCompatActivity() {
             R.id.railSectionSystem, R.string.rail_section_system,
             setOf(
                 NavigationRailCatalog.NOTIFICATIONS,
+                NavigationRailCatalog.MODULE_FAULTS,
                 NavigationRailCatalog.NETWORK,
                 NavigationRailCatalog.DIAGNOSTICS,
                 RAIL_KEY_SETTINGS,
@@ -604,13 +608,16 @@ open class MainActivity : AppCompatActivity() {
         setIntent(intent)
         val parsed = NavigateTarget.parse(raw) ?: return
         val target = parsed.page
-        if (target == "assistant_briefing") {
-            // Trip Briefing's "Name this place": the Assistant page, opened on its Trip Briefing tab.
+        if (target == "assistant_briefing" || target == "assistant_voice") {
+            // Trip Briefing's "Name this place": the Assistant page, opened on its Trip Briefing tab. The home's MIC chip
+            // while only the voice assistant has the microphone: the same page at the voice assistant's settings (its
+            // "voice" tab is the Provider tab scrolled to that card).
+            val tab = if (target == "assistant_voice") "voice" else "briefing"
             val open = currentNavFragment() as? com.overdrive.app.ui.fragment.WebViewFragment
             if (navController.currentDestination?.id == R.id.genAiFragment &&
                 open?.view != null && open.isForPagePath("/assistant")
             ) {
-                open.showPagePath("/assistant#briefing")
+                open.showPagePath("/assistant#$tab")
                 return
             }
             // The tab goes in its own argument so no #briefing pins later reloads to it.
@@ -618,7 +625,21 @@ open class MainActivity : AppCompatActivity() {
                 R.id.genAiFragment,
                 android.os.Bundle().apply {
                     putString("page_path", "/assistant")
-                    putString(com.overdrive.app.ui.fragment.WebViewFragment.ARG_PAGE_TAB, "briefing")
+                    putString(com.overdrive.app.ui.fragment.WebViewFragment.ARG_PAGE_TAB, tab)
+                },
+            )
+            return
+        }
+        // The home's MIC chip while the web console listens to the cabin: Settings at its Status overlay section, whose
+        // Remote communication card has the listener's switch.
+        if (target == "remote_communication") {
+            navigateToRailDestination(
+                R.id.settingsFragment,
+                android.os.Bundle().apply {
+                    putString(
+                        com.overdrive.app.ui.fragment.SettingsFragment.KEY_SECTION,
+                        com.overdrive.app.ui.fragment.SettingsFragment.SECTION_OVERLAY,
+                    )
                 },
             )
             return
@@ -1025,6 +1046,8 @@ open class MainActivity : AppCompatActivity() {
         // RoadSense on/off in the web UI and returned to the app, or granted the
         // overlay permission. Cheap — a no-op if the state already matches.
         if (!remoteDevSession) syncRoadSenseOverlay()
+        // The new-interface flags may have changed from the web UI while we were away.
+        refreshUiMode()
 
         // Daemon-ready flush of any pending onboarding operating-mode choice. The
         // auth-granted callback fires BEFORE the user reaches the MODE step (and only
@@ -2043,6 +2066,10 @@ open class MainActivity : AppCompatActivity() {
             RailItem(NavigationRailCatalog.NOTIFICATIONS, R.id.railDestNotifications,
                 R.id.notificationsFragment,
                 R.drawable.ic_notifications, R.string.rail_notifications),
+            RailItem(NavigationRailCatalog.MODULE_FAULTS, R.id.railDestModuleFaults,
+                R.id.moduleFaultsFragment,
+                R.drawable.ic_diagnostics, R.string.diagnostics_section_module_faults,
+                simpleOnly = true),
             RailItem(NavigationRailCatalog.NETWORK, R.id.railDestNetwork,
                 R.id.networkFragment,
                 R.drawable.ic_hotspot, R.string.rail_network),
@@ -2154,8 +2181,10 @@ open class MainActivity : AppCompatActivity() {
             var node: NavDestination? = destination
             while (node != null && match == null) {
                 val nodeId = node.id
+                // A Simple-only row owns its page only in Simple; Advanced highlights the hub that owns it.
                 match = syncItems.firstOrNull {
-                    it.destinationId == nodeId || nodeId in it.ownedDestinationIds
+                    (!it.simpleOnly || railSimple)
+                        && (it.destinationId == nodeId || nodeId in it.ownedDestinationIds)
                 }
                 node = node.parent
             }
@@ -2177,6 +2206,7 @@ open class MainActivity : AppCompatActivity() {
         val iconRes: Int,
         val labelRes: Int,
         val ownedDestinationIds: Set<Int> = emptySet(),
+        val simpleOnly: Boolean = false,
         // When non-null, the row launches this Activity via startActivity()
         // instead of navigating to a nav-graph fragment. Such rows have no
         // NavController destination (destinationId == 0) and are skipped by
@@ -2194,10 +2224,30 @@ open class MainActivity : AppCompatActivity() {
         val destinationId = navController.currentDestination?.id
         val activeKey = destinationId?.let { id ->
             railItems.firstOrNull {
-                it.destinationId == id || id in it.ownedDestinationIds
+                (!it.simpleOnly || railSimple)
+                    && (it.destinationId == id || id in it.ownedDestinationIds)
             }?.key
         }
         applyNavigationRailVisibility(activeKey)
+    }
+
+    /**
+     * Re-reads the new-interface flags (on resume, after Appearance saved them, or from the
+     * WebView's syncUiMode bridge) off the main thread, since a stale cache re-parses the config
+     * file, then redraws the rail.
+     * shortcut: a change from a phone browser while the app stays in front shows at the next
+     * resume or WebView page load; re-read on destination change if needed.
+     */
+    fun refreshUiMode() {
+        actionIoExecutor.execute {
+            val simple = runCatching {
+                NavigationVisibilityPolicy.isSimple(com.overdrive.app.config.UnifiedConfigManager.getAppearance())
+            }.getOrNull() ?: return@execute
+            runOnUiThread {
+                railSimple = simple
+                refreshNavigationRailVisibility()
+            }
+        }
     }
 
     private fun applyNavigationRailVisibility(activeKey: String?) {
@@ -2205,8 +2255,15 @@ open class MainActivity : AppCompatActivity() {
         val visibleKeys = PreferencesManager.getVisibleNavigationKeys(customizableKeys)
         val shownKeys = mutableSetOf<String>()
         railItems.forEach { item ->
+            if (item.simpleOnly && !railSimple) {
+                navigationRail.findViewById<View>(item.rowId)?.visibility = View.GONE
+                return@forEach
+            }
             val fixed = item.key !in customizableKeys
-            val visible = fixed || item.key in visibleKeys || item.key == activeKey
+            val visible = NavigationVisibilityPolicy.isRowVisible(
+                fixed, item.key in visibleKeys, item.key == activeKey,
+                railSimple && item.key in NavigationRailCatalog.advancedKeys,
+            )
             if (visible) shownKeys += item.key
             navigationRail.findViewById<View>(item.rowId)?.visibility =
                 if (visible) View.VISIBLE else View.GONE
@@ -4847,6 +4904,9 @@ open class MainActivity : AppCompatActivity() {
             "sealion7" -> "BYD Sealion 7"
             "shark" -> "BYD Shark"
             "sealu", "seal-u" -> "BYD Seal U"
+            "seal6ev", "seal6-ev", "seal-6-ev" -> "BYD Seal 6 EV / Qin L EV"
+            "destroyer", "destroyer05", "king", "kinggs", "king-gs" ->
+                "BYD King GS / Destroyer 05"
             else -> modelId.replaceFirstChar { it.uppercase() }
         }
     }
@@ -5648,8 +5708,14 @@ open class MainActivity : AppCompatActivity() {
             it.onFinished = { launcherOptIn?.recheck() } // lv2-optin: the invitation waits for the guide
         }
 
-    /** Rail "Guided tour" row: opens the Expert chapter menu (the on-demand help tour). */
-    fun startOnboardingReplay() = ensureOnboardingHost().startExpertTour()
+    /**
+     * Rail "Guided tour" row. Simple mode replays the basics on the dashboard (its spotlights
+     * need it on screen); classic and Advanced open the Expert chapter menu.
+     */
+    fun startOnboardingReplay() {
+        if (railSimple) navigateForOnboardingThen(R.id.dashboardFragment) { if (it != null) ensureOnboardingHost().startReplay() }
+        else ensureOnboardingHost().startExpertTour()
+    }
 
     /** Hidden Diagnostics long-press — wipe onboarding state and re-run the full novice track. */
     fun resetAndReplayOnboarding() {

@@ -517,6 +517,8 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
 .vc-dock.is-open .vc-tabs {
     border-top: 1px solid var(--vc-border-subtle);
 }
+/* Simple mode: the "Custom settings active" note sits above the tabs it reveals. */
+.vc-dock .od-custom-note { margin: 8px 10px 0; }
 
 /* Expanded panel — slides up above tabs */
 .vc-panel {
@@ -807,13 +809,14 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
 .vc-tile.active svg { background: var(--primary); color: var(--on-primary); }
 .vc-tile.heat.on1, .vc-tile.heat.on2 { background: var(--danger-soft); color: var(--danger); }
 .vc-tile.heat.on1 svg, .vc-tile.heat.on2 svg { background: var(--danger); color: var(--on-primary); }
-.vc-tile.cool.on1, .vc-tile.cool.on2 { background: var(--tertiary-soft); color: var(--tertiary); }
-.vc-tile.cool.on1 svg, .vc-tile.cool.on2 svg { background: var(--tertiary); color: var(--on-primary); }
-/* State is never colour-only: a dot marks an engaged control, two dots seat level 2. */
+.vc-tile.cool.on1, .vc-tile.cool.on2, .vc-tile.cool.on3 { background: var(--tertiary-soft); color: var(--tertiary); }
+.vc-tile.cool.on1 svg, .vc-tile.cool.on2 svg, .vc-tile.cool.on3 svg { background: var(--tertiary); color: var(--on-primary); }
+/* State is never colour-only: a dot marks an engaged control, two or three dots the seat level. */
 .vc-tile.on::before,
 .vc-tile.active::before,
 .vc-tile.on1::before,
-.vc-tile.on2::before {
+.vc-tile.on2::before,
+.vc-tile.on3::before {
     content: "";
     position: absolute;
     top: 8px; right: 8px;
@@ -822,11 +825,14 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
     background: currentColor;
 }
 .vc-tile.on2::before { box-shadow: -10px 0 0 currentColor; }
+.vc-tile.on3::before { box-shadow: -10px 0 0 currentColor, -20px 0 0 currentColor; }
 [dir="rtl"] .vc-tile.on::before,
 [dir="rtl"] .vc-tile.active::before,
 [dir="rtl"] .vc-tile.on1::before,
-[dir="rtl"] .vc-tile.on2::before { right: auto; left: 8px; }
+[dir="rtl"] .vc-tile.on2::before,
+[dir="rtl"] .vc-tile.on3::before { right: auto; left: 8px; }
 [dir="rtl"] .vc-tile.on2::before { box-shadow: 10px 0 0 currentColor; }
+[dir="rtl"] .vc-tile.on3::before { box-shadow: 10px 0 0 currentColor, 20px 0 0 currentColor; }
 /* The wheel heater is on/off (JS marks it on2), so it shows one dot. */
 #btnSteeringHeat.on2::before { box-shadow: none; }
 /* Reboot keeps its inline danger colour and outline; the fill makes it a danger-tonal tile. */

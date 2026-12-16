@@ -74,7 +74,7 @@ public class IpcCallerPolicyTest {
             assertNull(name, refusal(shell, command(name)));
         }
         for (String name : new String[]{"INSTALL_UPDATE", "SET_CHANNEL", "EXPORT_CONFIG", "UPLOAD_LOG",
-                "START", "STOP", "PARKING_STATUS"}) {
+                "START", "STOP", "PARKING_STATUS", "FEATURE_COMMAND"}) {
             assertNotNull(name, refusal(shell, command(name)));
             assertNotNull(name, refusal(shell, command(name).put("jwt", "forged")));
             assertNull(name, refusal(shell, command(name).put("jwt", "valid-session")));

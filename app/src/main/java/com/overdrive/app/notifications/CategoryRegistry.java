@@ -16,6 +16,11 @@ import java.util.Map;
  */
 public final class CategoryRegistry {
 
+    /** Driving alerts a feature sends (speeding, hard braking and the like): warn, quiet hours honoured. */
+    public static final String DRIVING_ALERTS = "driving_alerts";
+    /** The urgent driving alerts (the cabin too hot, the car switched off): critical, delivered in quiet hours. */
+    public static final String DRIVING_ALERTS_CRITICAL = "driving_alerts_critical";
+
     public static final class Entry {
         public final String id;
         public final String label;

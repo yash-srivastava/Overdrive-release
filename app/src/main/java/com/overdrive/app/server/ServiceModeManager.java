@@ -70,6 +70,28 @@ public final class ServiceModeManager {
 
     private ServiceModeManager() {}
 
+    /** A feature that can't run beside Service Mode ({@link #setStartGuard}). */
+    public interface StartGuard {
+        /** Why Service Mode can't start now (shown to the owner), or null when it may. Quick; any thread. */
+        String refusal();
+    }
+
+    private static volatile StartGuard startGuard;
+
+    /** The guard asked before Service Mode starts; null removes it. With none, Service Mode starts as before. */
+    public static void setStartGuard(StartGuard guard) {
+        startGuard = guard;
+    }
+
+    /** Whether Service Mode is on now (its saved state; false when that can't be read). */
+    public static boolean isActive() {
+        try {
+            return readSectionQuietly().optBoolean("enabled", false);
+        } catch (Throwable unreadable) {
+            return false;
+        }
+    }
+
     /** Start the 15-second reconciliation worker only while Service Mode is active. */
     public static void start() {
         synchronized (LOCK) {
@@ -164,6 +186,17 @@ public final class ServiceModeManager {
                 } else {
                     return failure("service_mode.already_active");
                 }
+            }
+            StartGuard guard = startGuard;
+            String refusal = null;
+            try {
+                refusal = guard != null ? guard.refusal() : null;
+            } catch (Throwable t) {
+                logger.warn("Service Mode start guard failed: " + t.getClass().getSimpleName());
+            }
+            if (refusal != null && !refusal.trim().isEmpty()) {
+                logger.info("Service Mode not started: " + refusal);
+                return failure("service_mode.blocked", refusal);
             }
 
             long now = System.currentTimeMillis();

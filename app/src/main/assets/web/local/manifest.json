@@ -1,7 +1,7 @@
 {
   "name": "OverDrive Dashboard",
   "short_name": "OverDrive",
-  "description": "Vehicle dashboard, surveillance, and alerts for your BYD",
+  "description": "Vehicle dashboard, Sentry, and alerts for your BYD",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

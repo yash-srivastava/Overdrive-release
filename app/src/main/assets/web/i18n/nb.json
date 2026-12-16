@@ -3565,6 +3565,7 @@
     "confirm_powerOn": "Vil du slå på bilen?",
     "confirm_run": "Vil du kjøre denne handlingen?",
     "confirm_config": "Vil du lagre denne endringen?",
+    "confirm_backup": "Vil du eksportere en sikkerhetskopi?",
     "confirm_settings": "Vil du endre innstillingene for beskyttelsen?",
     "confirm_screenControl": "Vil du styre bilskjermen?",
     "confirm_keyInject": "Vil du sende en tast til bilskjermen?",

@@ -131,4 +131,13 @@ public final class DiLink5AssistOffGate {
         }
         return null;
     }
+
+    /**
+     * The while-driving opt-in in force right now: on at the ACC edge AND still on in the live
+     * config, the same two terms as {@link #writeDenial}. Turned on mid-cycle it waits for the next
+     * ignition; turned off mid-cycle the stationary rule is back for the remaining writes.
+     */
+    public static boolean whileDrivingAllowed(boolean atAccEdge, boolean live) {
+        return atAccEdge && live;
+    }
 }
