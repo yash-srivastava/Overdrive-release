@@ -121,4 +121,27 @@ class CarControlRunnerTest {
             CarControlRunner.ofRouter(VehicleCommandRouter.CommandResult.failed(path, "x", 0L, null)).reason)
         assertEquals(CommandResult.REASON_FAILED, CarControlRunner.ofRouter(null).reason)
     }
+
+    @Test
+    fun aRefusalCarriesTheCarsOwnWordsForItsTile() {
+        val off = CarControlRunner.ofReply("{\"success\":false,\"outcome\":\"failed\",\"message\":\"Climate is off\"}")
+        assertEquals(CommandResult.REASON_FAILED, off.reason)
+        assertEquals("Climate is off", off.say)
+        assertEquals("Not while driving",
+            CarControlRunner.ofReply("{\"success\":false,\"outcome\":\"blocked_driving\",\"message\":\"Not while driving\"}").say)
+        assertEquals("No sunroof", CarControlRunner.ofReply("{\"success\":false,\"outcome\":\"not_supported\",\"message\":\"No sunroof\"}").say)
+        assertEquals("Already charging", CarControlRunner.ofReply("HTTP/1.1 409 Conflict\r\n\r\n{\"success\":false,\"message\":\"Already charging\"}").say)
+        // a code or a diagnostic says nothing there (the tile has its own words)
+        assertEquals("", CarControlRunner.ofReply("{\"success\":false,\"error\":\"timeout\"}").say)
+        assertEquals("", CarControlRunner.ofReply(null).say)
+        assertEquals("", CarControlRunner.ofReply("{\"success\":true,\"message\":\"Done\"}").say)
+        // the router's display text
+        assertEquals("Not while driving", CarControlRunner.ofRouter(VehicleCommandRouter.CommandResult.blocked("Not while driving")).say)
+        assertEquals("", CarControlRunner.ofRouter(VehicleCommandRouter.CommandResult.success(VehicleCommandRouter.Path.SDK, "ok", 0L)).say)
+        // one short line, never a link
+        assertEquals("Climate is off", CarControlRunner.shown("  Climate\n is\toff "))
+        assertEquals("", CarControlRunner.shown("see https://example.com"))
+        assertEquals("", CarControlRunner.shown("x".repeat(65)))
+        assertEquals("", CarControlRunner.shown(null))
+    }
 }

@@ -691,9 +691,10 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         long started = SystemClock.elapsedRealtime();
         result(cb, id, CommandResult.PHASE_REQUESTED, CommandResult.REASON_OK, "requested");
         CarControlRunner.Outcome o = controls.run(control, arg);
-        result(cb, id, o.phase, o.reason, o.why);
+        // a control's message is what its tile may say (the car's own words for a refusal, else ""); the log has why
+        result(cb, id, o.phase, o.reason, o.say);
         logger.info("Widgets control " + control + ": " + CommandResult.phaseName(o.phase) + " reason " + o.reason
-                + " after " + (SystemClock.elapsedRealtime() - started) + " ms");
+                + (o.say.isEmpty() ? "" : " (said)") + " after " + (SystemClock.elapsedRealtime() - started) + " ms");
         refreshSoon();
     }
 

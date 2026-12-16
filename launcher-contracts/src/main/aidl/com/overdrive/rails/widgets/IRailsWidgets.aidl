@@ -72,7 +72,8 @@ interface IRailsWidgets {
      * through the automation action behind it, so every safety rule of the car's own paths applies. A
      * RailsContract.STATUS_OK return means its progress follows on callback.onResult with requestId: REQUESTED, then
      * CONFIRMED (the car's path took it) or REVERTED with a CommandResult REASON_* (BLOCKED while driving, REFUSED by a
-     * Launcher Mode, STEP_UP, UNSUPPORTED, …).
+     * Launcher Mode, STEP_UP, UNSUPPORTED, …). For a control, onResult's message is what its tile may say: the car's
+     * own short words for a refusal ("Climate is off"; one line, at most 64 characters, no links), or empty.
      */
     int runControl(IWidgetsCallback callback, long requestId, String id, int arg);
 }

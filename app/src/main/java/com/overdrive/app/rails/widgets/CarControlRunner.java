@@ -47,11 +47,18 @@ final class CarControlRunner {
         final int phase;
         final int reason;
         final String why;
+        /** What the tile may say for it: the car's own words for a refusal ("Climate is off"), else "". */
+        final String say;
 
         Outcome(int phase, int reason, String why) {
+            this(phase, reason, why, "");
+        }
+
+        Outcome(int phase, int reason, String why, String say) {
             this.phase = phase;
             this.reason = reason;
             this.why = why;
+            this.say = say;
         }
 
         static Outcome confirmed(String why) {
@@ -62,10 +69,25 @@ final class CarControlRunner {
             return new Outcome(CommandResult.PHASE_REVERTED, reason, why);
         }
 
+        /** Refused for [reason] in the car's own [words] (a handler's message, the router's display text). */
+        static Outcome refused(int reason, String words) {
+            return new Outcome(CommandResult.PHASE_REVERTED, reason, words, shown(words));
+        }
+
         @Override
         public String toString() {
             return CommandResult.phaseName(phase) + "/" + reason + " (" + why + ")";
         }
+    }
+
+    /** Words the tile may show: at most 64 characters on one line, no control characters, no links; "" otherwise. */
+    static String shown(@Nullable String words) {
+        if (words == null) return "";
+        String s = words.replaceAll("[\\p{Cc}\\u202A-\\u202E\\u2066-\\u2069]", " ").replaceAll("\\s+", " ").trim();
+        if (s.isEmpty() || s.length() > 64) return "";
+        String low = s.toLowerCase(java.util.Locale.ROOT);
+        if (low.contains("://") || low.contains("www.") || low.contains("javascript:")) return "";
+        return s;
     }
 
     private static final DaemonLogger log = DaemonLogger.getInstance("LauncherWidgets");
@@ -184,20 +206,24 @@ final class CarControlRunner {
         String outcome = j != null ? j.optString("outcome", "") : "";
         String error = j != null ? j.optString("error", "") : "";
         String message = j != null ? j.optString("message", error) : "";
+        // a refusal's own words go to the tile (its "message"; an "error" code alone says nothing there)
+        String words = j != null ? j.optString("message", "") : "";
         boolean ok = status >= 200 && status < 300 && (j == null || j.optBoolean("starting", false)
                 || j.optBoolean("success", j.optBoolean("ok", !j.has("success"))));
         if (ok) return Outcome.confirmed(message.isEmpty() ? "accepted" : message);
         if (error.startsWith("step_up_") || status == 428) return Outcome.reverted(CommandResult.REASON_STEP_UP, error);
-        if ("blocked_driving".equals(outcome)) return Outcome.reverted(CommandResult.REASON_BLOCKED, message);
+        if ("blocked_driving".equals(outcome)) return Outcome.refused(CommandResult.REASON_BLOCKED, words.isEmpty() ? message : words);
         if ("not_supported".equals(outcome) || "auth_required".equals(outcome) || status == 404 || status == 501) {
-            return Outcome.reverted(CommandResult.REASON_UNSUPPORTED, message.isEmpty() ? outcome : message);
+            return words.isEmpty() ? Outcome.reverted(CommandResult.REASON_UNSUPPORTED, message.isEmpty() ? outcome : message)
+                    : Outcome.refused(CommandResult.REASON_UNSUPPORTED, words);
         }
-        if ("rate_limited".equals(outcome)) return Outcome.reverted(CommandResult.REASON_BUSY, message);
+        if ("rate_limited".equals(outcome)) return Outcome.refused(CommandResult.REASON_BUSY, words);
         String hold = j != null ? j.optString("reason", "") : "";
-        if ("car_off".equals(hold)) return Outcome.reverted(CommandResult.REASON_NEEDS_POWER, message);
-        if ("seat_memory_moving".equals(hold)) return Outcome.reverted(CommandResult.REASON_MOVING, message);
-        if (status == 403) return Outcome.reverted(CommandResult.REASON_REFUSED, message);
-        return Outcome.reverted(CommandResult.REASON_FAILED, message.isEmpty() ? "HTTP " + status : message);
+        if ("car_off".equals(hold)) return Outcome.refused(CommandResult.REASON_NEEDS_POWER, words);
+        if ("seat_memory_moving".equals(hold)) return Outcome.refused(CommandResult.REASON_MOVING, words);
+        if (status == 403) return Outcome.refused(CommandResult.REASON_REFUSED, words);
+        return words.isEmpty() ? Outcome.reverted(CommandResult.REASON_FAILED, message.isEmpty() ? "HTTP " + status : message)
+                : Outcome.refused(CommandResult.REASON_FAILED, words);
     }
 
     /** The router's result as an outcome. */
@@ -208,19 +234,20 @@ final class CarControlRunner {
             case SUCCESS:
             case ACCEPTED_UNVERIFIED:
                 return Outcome.confirmed(m.isEmpty() ? "accepted" : m);
+            // the router's display text is for the owner: the tile says it
             case BLOCKED_DRIVING:
-                return Outcome.reverted(CommandResult.REASON_BLOCKED, m);
+                return Outcome.refused(CommandResult.REASON_BLOCKED, m);
             case NOT_SUPPORTED:
             case AUTH_REQUIRED:
-                return Outcome.reverted(CommandResult.REASON_UNSUPPORTED, m);
+                return Outcome.refused(CommandResult.REASON_UNSUPPORTED, m);
             case RATE_LIMITED:
-                return Outcome.reverted(CommandResult.REASON_BUSY, m);
+                return Outcome.refused(CommandResult.REASON_BUSY, m);
             case VEHICLE_UNREACHABLE:
-                return Outcome.reverted(CommandResult.REASON_NOT_CONNECTED, m);
+                return Outcome.refused(CommandResult.REASON_NOT_CONNECTED, m);
             case REJECTED:
-                return Outcome.reverted(CommandResult.REASON_REFUSED, m);
+                return Outcome.refused(CommandResult.REASON_REFUSED, m);
             default:
-                return Outcome.reverted(CommandResult.REASON_FAILED, m);
+                return m.isEmpty() ? Outcome.reverted(CommandResult.REASON_FAILED, "no result") : Outcome.refused(CommandResult.REASON_FAILED, m);
         }
     }
 
