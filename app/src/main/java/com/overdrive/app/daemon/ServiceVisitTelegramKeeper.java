@@ -18,7 +18,10 @@ import org.json.JSONObject;
  * last answer. Once the section is cleared, the car-on stop is asked for again, and the configured mode applies as
  * before.</p>
  *
- * <p>With no hidden visit nothing here asks for anything. Pure: AccSentryDaemon supplies the {@link Host}.</p>
+ * <p>With no hidden visit nothing here asks for anything, and the status check reads nothing strictly: Telegram's
+ * mode first (only parked-only mode stops the bot at car on), then whether the config as cached holds a hidden visit;
+ * the strict read of the visit only once one is saved, or while the bot is being kept for one. Pure: AccSentryDaemon
+ * supplies the {@link Host}.</p>
  */
 final class ServiceVisitTelegramKeeper {
 
@@ -43,6 +46,15 @@ final class ServiceVisitTelegramKeeper {
 
         /** The owner's Telegram is set up to run (auto-start, or the daemon switched on); null when unreadable. */
         Boolean telegramEnabled();
+
+        /**
+         * Telegram stops the bot when the car comes on (parked-only: auto-start without the daemon switched on), from
+         * the config as cached; null when unreadable. Asked at every status check.
+         */
+        Boolean parkedOnly();
+
+        /** The config as cached (no lock, may lag the file) holds a hidden visit: whether a strict read is worth it. */
+        boolean visitSaved();
 
         /**
          * Asks the Telegram reconciler for the bot [running] at [generation]: its start or its stop path. [force]d,
@@ -91,10 +103,20 @@ final class ServiceVisitTelegramKeeper {
     void tick() {
         Transition car = host.latest();
         if (!car.carOn) return;
-        boolean wanted = wanted(car);
+        // Only parked-only mode stops the bot at car on: in any other there is nothing to keep, and nothing more is
+        // read. Unreadable: as it is.
+        Boolean parkedOnly = host.parkedOnly();
+        if (parkedOnly == null) return;
+        boolean kept;
+        synchronized (this) {
+            kept = keeping;
+        }
+        // No strict read outside a visit: one must be saved (as cached), or the bot already kept for one.
+        boolean wanted = parkedOnly && (kept || host.visitSaved()) && wanted(car);
         boolean stopAgain;
         synchronized (this) {
-            stopAgain = !wanted && keeping;
+            // A mode that runs the bot at car on itself needs no stop.
+            stopAgain = !wanted && keeping && parkedOnly;
             keeping = wanted;
         }
         if (wanted) {

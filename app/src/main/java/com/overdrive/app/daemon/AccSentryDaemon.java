@@ -8312,6 +8312,25 @@ public class AccSentryDaemon {
                     return isTelegramAutoStartEnabled();
                 }
 
+                @Override public Boolean parkedOnly() {
+                    // The config as cached, at every status check: no reload, no lock.
+                    try {
+                        return com.overdrive.app.telegram.config.UnifiedTelegramConfig.isAutoStartAccOff()
+                                && !com.overdrive.app.telegram.config.UnifiedTelegramConfig.isDaemonEnabled();
+                    } catch (Throwable unreadable) {
+                        return null;
+                    }
+                }
+
+                @Override public boolean visitSaved() {
+                    try {
+                        org.json.JSONObject config = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
+                        return ServiceVisitTelegramKeeper.holdsBot(config.optJSONObject("serviceMode"));
+                    } catch (Throwable unreadable) {
+                        return false;
+                    }
+                }
+
                 @Override public void request(long generation, boolean running, boolean force) {
                     if (force) {
                         telegramReconciler.requestReapply(generation, running);

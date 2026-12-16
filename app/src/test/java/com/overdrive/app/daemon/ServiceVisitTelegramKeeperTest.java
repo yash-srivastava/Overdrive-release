@@ -35,6 +35,10 @@ public class ServiceVisitTelegramKeeperTest {
         JSONObject section;
         boolean unreadable;
         Boolean telegram = Boolean.TRUE;
+        /** Telegram's mode: parked-only (stops the bot at car on); null when unreadable. */
+        Boolean parkedOnly = Boolean.TRUE;
+        /** Strict reads of Service Mode's section (under the config file's lock). */
+        int strictReads;
         /** A parked-shutdown marker: the start path skips the start and counts it as done. */
         boolean parkedMarker;
         /** The bot as the reconciler's last applied request left it. */
@@ -54,9 +58,15 @@ public class ServiceVisitTelegramKeeperTest {
         }
 
         @Override public JSONObject savedVisit() throws Exception {
+            strictReads++;
             if (unreadable) throw new IllegalStateException("config lock unavailable");
             return section;
         }
+
+        /** The config as cached: here the same section, read without the lock. */
+        @Override public boolean visitSaved() { return ServiceVisitTelegramKeeper.holdsBot(section); }
+
+        @Override public Boolean parkedOnly() { return parkedOnly; }
 
         @Override public Boolean telegramEnabled() { return telegram; }
 
@@ -198,6 +208,50 @@ public class ServiceVisitTelegramKeeperTest {
     }
 
     @Test
+    public void noStrictReadOutsideAVisit() throws Exception {
+        // The car on, no hidden visit: the status checks read the cached config only, never the locked strict read.
+        for (int i = 0; i < 3; i++) keeper.tick();
+        car.section = new JSONObject().put("enabled", true).put("hidden", false)
+                .put("endsAtEpochMs", System.currentTimeMillis() + 86_400_000L);
+        for (int i = 0; i < 3; i++) keeper.tick();
+        assertEquals(0, car.strictReads);
+        assertTrue(car.requests.isEmpty());
+
+        // A mode that doesn't stop the bot at car on has nothing to keep: no read of the visit at all.
+        car.visit(false);
+        car.parkedOnly = Boolean.FALSE;
+        keeper.tick();
+        car.parkedOnly = null;
+        keeper.tick();
+        assertEquals(0, car.strictReads);
+        assertTrue(car.requests.isEmpty());
+
+        // Parked-only with a hidden visit saved: the strict read decides, as before.
+        car.parkedOnly = Boolean.TRUE;
+        keeper.tick();
+        assertEquals(1, car.strictReads);
+        assertEquals(Collections.singletonList("5:run!"), car.requests);
+    }
+
+    @Test
+    public void aModeThatKeepsTheBotIsLeftAlone() throws Exception {
+        car.visit(false);
+        keeper.tick();
+        assertTrue(car.botRunning);
+        // The owner turns the Telegram daemon on for good mid-visit: that mode runs the bot at car on itself, so the
+        // keeper lets go without asking for the car-on stop.
+        car.parkedOnly = Boolean.FALSE;
+        keeper.tick();
+        keeper.tick();
+        assertEquals(Collections.singletonList("5:run!"), car.requests);
+        assertTrue(car.botRunning);
+        // Parked-only again, the visit still on: kept again.
+        car.parkedOnly = Boolean.TRUE;
+        keeper.tick();
+        assertEquals(Arrays.asList("5:run!", "5:run!"), car.requests);
+    }
+
+    @Test
     public void withoutAVisitTheStopRunsAndNothingIsAsked() {
         assertFalse(keeper.keepInsteadOfStop(5L));
         keeper.tick();
@@ -259,6 +313,17 @@ public class ServiceVisitTelegramKeeperTest {
         assertFalse(host.contains("isHiddenInConfig()"));
         // Set up to run is the start path's own test; its checks (user stop, parked marker) stay in force.
         assertTrue(host.contains("return isTelegramAutoStartEnabled();"));
+        // Asked at every status check, so from the config as cached: the mode, then whether a hidden visit is saved.
+        String mode = body(host, "public Boolean parkedOnly()");
+        assertTrue(mode.contains("UnifiedTelegramConfig.isAutoStartAccOff()"));
+        assertTrue(mode.contains("UnifiedTelegramConfig.isDaemonEnabled()"));
+        String saved2 = body(host, "public boolean visitSaved()");
+        assertTrue(saved2.contains("UnifiedConfigManager.loadConfig()"));
+        assertTrue(saved2.contains("ServiceVisitTelegramKeeper.holdsBot("));
+        for (String cheap : new String[] {mode, saved2}) {
+            assertFalse(cheap.contains("forceReload"));
+            assertFalse(cheap.contains("readDurableConfigStrict"));
+        }
         String request = body(host, "public void request(long generation, boolean running, boolean force)");
         assertTrue(request.contains("telegramReconciler.requestReapply(generation, running);"));
         assertTrue(request.contains("telegramReconciler.request(generation, running);"));
