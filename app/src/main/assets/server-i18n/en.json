@@ -2140,7 +2140,7 @@
     "voice_audio_refused": "The connection to your AI provider was lost",
     "voice_connection_failed": "The connection to your AI provider failed",
     "voice_time_limit": "Live voice stops after 10 minutes. Tap the microphone to start again.",
-    "voice_inactive": "Live voice stopped: no sound from the microphone for 2 minutes",
+    "voice_inactive": "Live voice stopped: no audio from the microphone for 2 minutes",
     "incident_default_title": "OverDrive Incident Evidence Report",
     "routine_enabled": "Routine learning enabled.",
     "routine_disabled": "Routine learning disabled and observations cleared.",
