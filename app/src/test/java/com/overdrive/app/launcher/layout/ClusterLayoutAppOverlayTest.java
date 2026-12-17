@@ -47,4 +47,20 @@ public class ClusterLayoutAppOverlayTest {
     @Test public void noSlotsNoArea() {
         assertNull(ClusterLayoutAppOverlay.unionArea(Collections.emptyList()));
     }
+
+    @Test public void filledBandUsesTheBoundingBox() {
+        List<int[]> boxes = Arrays.asList(
+                new int[] {0, 75, 639, 569}, new int[] {639, 75, 641, 569}, new int[] {1280, 75, 640, 569});
+        assertArrayEquals(new int[] {0, 75, 1920, 569}, ClusterLayoutAppOverlay.chooseArea(boxes));
+    }
+
+    @Test public void sideSlotsAroundAGapUseTheLargestSlot() {
+        // Two slots either side of the car's own speedometer: their box would cover it.
+        List<int[]> boxes = Arrays.asList(new int[] {0, 0, 600, 720}, new int[] {1320, 0, 500, 720});
+        assertArrayEquals(new int[] {0, 0, 600, 720}, ClusterLayoutAppOverlay.chooseArea(boxes));
+    }
+
+    @Test public void noSlotsNoChoice() {
+        assertNull(ClusterLayoutAppOverlay.chooseArea(Collections.emptyList()));
+    }
 }

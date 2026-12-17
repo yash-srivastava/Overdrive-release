@@ -1108,7 +1108,7 @@
     "app_command_package": "App",
     "app_command_action": "Action (e.g. com.example.phone.UP)",
     "open_app_window": "Open app window",
-    "open_app_window_description": "Opens the app on the driver cluster while a projection is shown there (on top of it, the projection keeps running), otherwise on the head unit. Over a layout it covers only the projection area. While the car moves it is refused on the cluster unless the driving-safety guard \"App window on the cluster\" is off.",
+    "open_app_window_description": "Opens the app on the driver cluster while a projection is shown there (on top of it, the projection keeps running), otherwise on the head unit. Over a layout it covers only the projection area. During a single-app cast it opens on the head unit. While the car moves it is refused on the cluster unless the driving-safety guard \"App window on the cluster\" is off.",
     "open_app_window_package": "App",
     "app_window": "App window",
     "app_window_description": "Where an app's window is visible right now: on the head unit, on the cluster, or not at all.",

@@ -12,7 +12,6 @@ import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.launcher.AppLauncher;
 import com.overdrive.app.launcher.ClusterCast;
 import com.overdrive.app.launcher.ClusterLayouts;
-import com.overdrive.app.launcher.ClusterTaskSnapshot;
 import com.overdrive.app.launcher.layout.ClusterLayoutAppOverlay;
 import com.overdrive.app.rails.bar.BarSystem;
 import com.overdrive.app.server.Messages;
@@ -75,9 +74,13 @@ public class OpenAppWindowAction extends BaseAction {
             int overlay = ClusterLayoutAppOverlay.displayForApp();
             display = overlay > 0 ? overlay : 0;
         }
+        if (display > 0 && ClusterCast.isActive()) {
+            // A single-app cast fills a fullscreen display, where launch bounds don't apply: the window
+            // would cover the whole panel (speed and warnings included). Use the head unit instead.
+            logger.info("OpenAppWindowAction: " + pkg + " opened on the head unit (single-app cast on the cluster)");
+            display = 0;
+        }
         if (display <= 0) display = 0;
-        // A single-app cast: the window is limited to the cast's projection area.
-        android.graphics.Rect castArea = display > 0 && ClusterCast.isActive() ? ClusterCast.projectionArea() : null;
         long t0 = System.nanoTime();
         try {
             Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -85,20 +88,15 @@ public class OpenAppWindowAction extends BaseAction {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             ActivityOptions o = ActivityOptions.makeBasic();
             o.setLaunchDisplayId(display);
-            if (castArea != null) o.setLaunchBounds(castArea);
             // As the shell, like am start but without a process (the daemon's Context can't start activities).
             int r = BarSystem.startActivity(i, o.toBundle(), 0);
             if (notStarted(r)) throw new IllegalStateException("activity manager did not start it (" + r + ")");
-            if (castArea != null) watchOverCast(pkg, display);
-            return comp + " on display " + display + (castArea != null ? " bounds " + castArea.toShortString() : "")
-                    + " " + (System.nanoTime() - t0) / 1_000_000 + "ms";
+            return comp + " on display " + display + " " + (System.nanoTime() - t0) / 1_000_000 + "ms";
         } catch (Throwable t) {
             if (!directFailureLogged) {
                 directFailureLogged = true;
                 logger.error("OpenAppWindowAction: direct start failed (logged once per run), falling back to am", t);
             }
-            // am start can't bound the window: over a cast it would cover the whole cast display.
-            if (castArea != null) display = 0;
             try {
                 Process pr = new ProcessBuilder("am", "start", "--user", "0", "--display", String.valueOf(display), "-n", comp)
                         .redirectErrorStream(true).start();
@@ -116,45 +114,6 @@ public class OpenAppWindowAction extends BaseAction {
             } catch (Throwable t2) {
                 return "failed: " + comp + ": " + t2;
             }
-        }
-    }
-
-    private static final java.util.concurrent.ScheduledExecutorService CAST_WATCH =
-            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "AppWindowCastWatch");
-                t.setDaemon(true);
-                return t;
-            });
-
-    /**
-     * While [pkg]'s window is shown over a single-app cast, checks the driving-safety guard every
-     * second, as the layout overlay does: once the car moves with the guard on, the app goes back to
-     * the head unit. Stops when the app has left [castDisplay] or the cast ended.
-     */
-    private static void watchOverCast(String pkg, int castDisplay) {
-        CAST_WATCH.schedule(() -> checkOverCast(pkg, castDisplay), 3, java.util.concurrent.TimeUnit.SECONDS);
-    }
-
-    private static void checkOverCast(String pkg, int castDisplay) {
-        try {
-            java.util.List<com.overdrive.app.launcher.ClusterTask> tasks = ClusterTaskSnapshot.read();
-            if (tasks == null) {
-                CAST_WATCH.schedule(() -> checkOverCast(pkg, castDisplay), 1, java.util.concurrent.TimeUnit.SECONDS);
-                return;
-            }
-            com.overdrive.app.launcher.ClusterTask task = null;
-            for (com.overdrive.app.launcher.ClusterTask t : tasks)
-                if (t.getDisplayId() == castDisplay && pkg.equals(t.getPkg())) task = t;
-            if (task == null || !ClusterCast.isActive()) return;
-            if (DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_CLUSTER_APP_WINDOW)) {
-                boolean moved = ClusterTaskSnapshot.moveToHeadUnitInBackground(task.getTaskId(), pkg);
-                logger.info("OpenAppWindowAction: car moving, driving-safety guard: " + pkg
-                        + (moved ? " moved back to the head unit" : " could not be moved back (will retry)"));
-                if (moved) return;
-            }
-            CAST_WATCH.schedule(() -> checkOverCast(pkg, castDisplay), 1, java.util.concurrent.TimeUnit.SECONDS);
-        } catch (Throwable t) {
-            logger.warn("OpenAppWindowAction: cast watch stopped: " + t);
         }
     }
 
