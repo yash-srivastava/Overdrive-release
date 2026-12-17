@@ -69,8 +69,6 @@ public final class KeyGrabDaemon {
     private static final long STALL_MS = 5000;
     /** One loop iteration slower than this gets a timing line, to find what stalls. */
     private static final long SLOW_ITERATION_MS = 500;
-    /** Lets Android's EventHub open the clone before the source goes quiet (when it can't be checked). */
-    private static final long CLONE_SETTLE_MS = 500;
     /** How long Android gets to open the clone before the grab is given up for this try. */
     private static final long CLONE_CONFIRM_MS = 3000;
     /** Grab attempts while a key is held down at the start (one every HELD_KEY_WAIT_MS). */
@@ -379,11 +377,14 @@ public final class KeyGrabDaemon {
         KeyLayout layout = SteeringKeys.layout();
         if (layout == null) return "no key layout for " + DEVICE_NAME;
 
+        // Android's devices with this name before the clone exists: the clone is the one that is new.
+        java.util.Set<Integer> before = androidDeviceIdsNamed(DEVICE_NAME);
+        if (before == null) return "can't read Android's input devices, so the clone can't be confirmed; not grabbing";
         int rc = KeyGrabNative.nativeOpen(device);
         if (rc == -EOPNOTSUPP) return device + " also reports a dial or axis (EV_REL/EV_ABS); not grabbing it";
         if (rc != 0) return "open " + device + " failed errno " + -rc;
         // Grab only once Android has opened the clone: otherwise every wheel key would be dead.
-        String cloneProblem = waitForClone();
+        String cloneProblem = waitForClone(before);
         if (cloneProblem != null) {
             KeyGrabNative.nativeClose();
             return cloneProblem;
@@ -457,43 +458,45 @@ public final class KeyGrabDaemon {
     }
 
     /**
-     * Waits until Android lists the clone (a second input device with the wheel device's name).
-     * Null when it does, or when Android's device list can't be read (then a short settle). A
-     * reason when it never shows up: the grab would leave the wheel keys dead.
+     * Waits until Android lists the clone: an input device with the wheel device's name whose id
+     * was not there before the clone was made ([before]). Null when it does; a reason when it
+     * never shows up or the list can't be read, as the grab would then leave the wheel keys dead.
      */
-    private static String waitForClone() throws InterruptedException {
+    private static String waitForClone(java.util.Set<Integer> before) throws InterruptedException {
         long until = SystemClock.elapsedRealtime() + CLONE_CONFIRM_MS;
         while (true) {
-            int n = androidDevicesNamed(DEVICE_NAME);
-            if (n < 0) {
-                log.info("can't read Android's input devices; assuming the clone is in use after " + CLONE_SETTLE_MS + " ms");
-                Thread.sleep(CLONE_SETTLE_MS);
-                return null;
-            }
-            if (n >= 2) return null;
+            java.util.Set<Integer> now = androidDeviceIdsNamed(DEVICE_NAME);
+            if (now == null) return "can't read Android's input devices, so the clone can't be confirmed";
+            if (isNewDevice(before, now)) return null;
             if (SystemClock.elapsedRealtime() >= until) {
-                return "Android did not open the key clone within " + CLONE_CONFIRM_MS + " ms (" + n + " device(s) named "
-                        + DEVICE_NAME + ")";
+                return "Android did not open the key clone within " + CLONE_CONFIRM_MS + " ms (" + now.size()
+                        + " device(s) named " + DEVICE_NAME + ", none new)";
             }
             Thread.sleep(100);
         }
     }
 
-    /** Input devices Android has open with this name, or -1 when the list can't be read. */
-    private static int androidDevicesNamed(String name) {
+    /** True when [now] has a device id that [before] didn't: the clone made in between. */
+    static boolean isNewDevice(java.util.Set<Integer> before, java.util.Set<Integer> now) {
+        for (int id : now) if (!before.contains(id)) return true;
+        return false;
+    }
+
+    /** Ids of the input devices Android has open with this name, or null when the list can't be read. */
+    private static java.util.Set<Integer> androidDeviceIdsNamed(String name) {
         try {
             Class<?> im = Class.forName("android.hardware.input.InputManager");
             Object m = im.getMethod("getInstance").invoke(null);
             int[] ids = (int[]) im.getMethod("getInputDeviceIds").invoke(m);
             java.lang.reflect.Method get = im.getMethod("getInputDevice", int.class);
-            int n = 0;
+            java.util.Set<Integer> out = new java.util.HashSet<>();
             for (int id : ids) {
                 Object d = get.invoke(m, id);
-                if (d instanceof android.view.InputDevice && name.equals(((android.view.InputDevice) d).getName())) n++;
+                if (d instanceof android.view.InputDevice && name.equals(((android.view.InputDevice) d).getName())) out.add(id);
             }
-            return n;
+            return out;
         } catch (Throwable t) {
-            return -1;
+            return null;
         }
     }
 
