@@ -34,6 +34,12 @@ class OverdriveApplication : Application() {
             return
         }
 
+        // A hidden Service Mode visit turns MainActivity off. If that visit is gone, turn it back on, so the owner is
+        // never locked out. In the background; nothing is read or changed while MainActivity is on (the normal case).
+        if (packageName == android.app.Application.getProcessName()) {
+            com.overdrive.app.server.ServiceVisitEntry.selfHeal(this)
+        }
+
         // The device secret's private copy (the shared config only hands it over).
         com.overdrive.app.auth.AuthManager.useAppPrivateDir(filesDir)
         com.overdrive.app.auth.AuthManager.useDaemonSecretReader(com.overdrive.app.auth.DaemonSecretShellReader(this))

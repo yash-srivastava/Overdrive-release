@@ -48,4 +48,41 @@ final class PaneMap {
     static ComponentName component() {
         return new ComponentName(CORE, ACTIVITY);
     }
+
+    /** {@link #parkAfterMs}: never. */
+    static final long NEVER = Long.MAX_VALUE;
+
+    /**
+     * How long a hidden pane renders before it parks (its display stops and its app stops) at core's FidelityGate
+     * level {@code fidelity}: two minutes, recording and a warm SoC included (owner, 2026-12-17: a quick trip to
+     * another app must not cost Waze a restart), and one second only when hot while recording (MINIMAL).
+     * OverDrive Map told it is hidden ({@code map}) never parks: it draws nothing meanwhile
+     * ({@link com.overdrive.app.navmap.MapPaneVisibility}), so parking it saves no work, hot or not, and only gives
+     * back its window's buffers (about 24 MB in a 1048x944 pane). Woken, its activity starts again and builds its GL
+     * surface anew, seconds on the car, whose main thread the cluster HUD shares: the pane showed black meanwhile
+     * (2026-12-16). Kept, its last frame is there the moment the pane shows, and it catches up from there.
+     */
+    static long parkAfterMs(int fidelity, boolean map) {
+        if (map) return NEVER;
+        if (fidelity >= PanesContract.FIDELITY_MINIMAL) return 1_000L;
+        return 120_000L;
+    }
+
+    /**
+     * Whether OverDrive Map, running here as task {@code task}, is to hear that its pane shows ({@code shown}):
+     * when it never heard ({@code told} null), heard otherwise, or heard as another task (the map started again).
+     */
+    static boolean mustTell(@Nullable Boolean told, int toldTask, boolean shown, int task) {
+        return told == null || told != shown || toldTask != task;
+    }
+
+    /** The word itself: to OverDrive's own registered receiver only, on the foreground queue (a showing map catches up). */
+    static android.content.Intent shownIntent(int displayId, boolean shown) {
+        return new android.content.Intent(com.overdrive.app.navmap.MapPaneVisibility.ACTION)
+                .setPackage(CORE)
+                .addFlags(android.content.Intent.FLAG_RECEIVER_REGISTERED_ONLY
+                        | android.content.Intent.FLAG_RECEIVER_FOREGROUND)
+                .putExtra(com.overdrive.app.navmap.MapPaneVisibility.EXTRA_DISPLAY, displayId)
+                .putExtra(com.overdrive.app.navmap.MapPaneVisibility.EXTRA_SHOWN, shown);
+    }
 }

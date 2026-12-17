@@ -182,6 +182,25 @@ class AdasCanCaptureTest {
     }
 
     @Test
+    fun aDiLink5ClockPrefixIsLeftOutOfTheRecordAndFlagged() {
+        // #2337: the record keeps the 8 CAN data bytes after the 4-byte clock, with the length as received.
+        val s = session()
+        s.pump()
+        val data = byteArrayOf(0xFD.toByte(), 0x81.toByte(), 0x55, 0xF0.toByte(), 1, 2, 3, 4)
+        s.offer(frame(0x418, 0, byteArrayOf(0x1E, 0x7D, 0x00, 0x12) + data), 0x418, 0, owned = true)
+        s.offer(frame(0x418, 0, data), 0x418, 0, owned = true)
+        nowNs += 30_000_000L
+        s.finish()
+
+        val records = CaptureTestSupport.read(dir)
+        assertEquals(2, records.size)
+        assertEquals(data.toList(), records[0].payload.toList())
+        assertEquals(listOf(12, CaptureFormat.OWNED or CaptureFormat.CLOCK_PREFIX), listOf(records[0].length, records[0].flags))
+        assertEquals(data.toList(), records[1].payload.toList())
+        assertEquals(listOf(8, CaptureFormat.OWNED), listOf(records[1].length, records[1].flags))
+    }
+
+    @Test
     fun offeringAFrameAllocatesNothing() {
         val counter = AllocationCounter.create()
         assumeTrue("this JVM does not count allocations", counter != null)

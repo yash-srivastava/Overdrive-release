@@ -84,14 +84,17 @@ public class PanoramicCameraGpu {
     private final boolean PACE_LEGACY_RECORDER =
         !USE_DILINK5_QCARCAM_PATH && !USE_CAMERA2_AVM_PATH && !USE_OEM_SURFACE_TEXTURE_PATH;
     private final RecorderFramePacer recorderPacer = new RecorderFramePacer();
-    // Legacy CPU-reader head units (DiLink 3, D50F trinket on "default"): the HAL stays
-    // at its native rate and frames are picked by capture time (BYD's own limiter spaces
-    // them unevenly). The legacy windshield camera then stays at native rate too. Kill
-    // switch: camera.evenCadence=false.
+    // Legacy CPU-reader head units (DiLink 3, D50F trinket on "default"): the HAL is asked
+    // for the target rate (setCameraFps returns false but the rate applies live, no restart)
+    // and BYD's limiter paces the frames. Frames are picked by capture time (even cadence)
+    // only after a refused live change or with debug.od.opt.hal_target 0, which also asks
+    // the native rate as before. Kill switch for all of it: camera.evenCadence=false.
     private final boolean EVEN_CADENCE = PACE_LEGACY_RECORDER && !USE_SURFACE_TEXTURE_CONSUMER
         && com.overdrive.app.surveillance.RecordingEngine.isLegacyCpuReaderHeadUnit()
         && resolveEvenCadenceFromConfig();
     private final CaptureCadenceGate cadenceGate = new CaptureCadenceGate();  // GL thread
+    // Recorder pacing under the gate's range (parked idle): GL thread, see admitRecorderFrame().
+    private final CaptureCadenceGate recorderCadenceGate = new CaptureCadenceGate();
     private final FrameCadenceStats cadenceStats = new FrameCadenceStats();   // GL thread
     private final FrameCadenceStats halCadenceStats = new FrameCadenceStats(); // GL thread
     // DiLink 4-only compatibility path: leave the OEM panorama output untouched
@@ -212,9 +215,91 @@ public class PanoramicCameraGpu {
         }
     }
 
-    /** Rate to ask the HAL for: its native rate when {@link CaptureCadenceGate} paces instead. */
+    /** Hidden kill switch ({@code debug.od.opt.hal_target 0}): the HAL at its native rate for every gated target, with even cadence, as before. */
+    private final boolean OPT_HAL_TARGET =
+        com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.HAL_TARGET);
+    /** The rate last asked of the HAL on the cadence-managed path (0 until the camera opens). */
+    private volatile int halFpsAsked;
+    /** Earliest time (ms, nanoTime) for the next re-ask while the HAL's rate lags what it should be: one ask every 2 s at most. */
+    private volatile long halReaskAtMs;
+    /** Whether live HAL rate changes take on this camera, judged from delivered frames (legacy CPU-reader units). */
+    private final HalRateCheck halRateCheck = new HalRateCheck();
+
+    /**
+     * Even cadence: {@link CaptureCadenceGate} picks evenly spaced frames by capture time. With the switch off the HAL runs
+     * native for it; after a refused live change the HAL delivers faster than asked and the gate keeps the target out of
+     * that. Otherwise the HAL runs at the target and BYD paces the frames.
+     */
+    private boolean evenCadenceNow() {
+        return EVEN_CADENCE && (!OPT_HAL_TARGET || halRateCheck.refused());
+    }
+
+    /**
+     * Rate to ask the HAL for at a target of {@code fps}: the target itself (setCameraFps returns false on DiLink 3 but
+     * the rate applies live, no restart), so blind-spot keep-warm runs at 1, Proximity's monitor at 8 and recording at its
+     * own rate. With the switch off, native for the gate's targets as before.
+     */
     private int halFpsFor(int fps) {
-        return EVEN_CADENCE && CaptureCadenceGate.handles(fps) ? CaptureCadenceGate.NATIVE_FPS : fps;
+        return EVEN_CADENCE ? CaptureCadenceGate.halFps(!OPT_HAL_TARGET, fps) : fps;
+    }
+
+    /**
+     * GL thread, per frame on legacy CPU-reader units: whether the last live HAL rate change took. setCameraFps's
+     * return value says nothing either way (one DiLink 3 returns false yet applies the rate; some units refuse every
+     * change once a consumer is bound), so the delivered frame spacing decides ({@link HalRateCheck}). After a refused
+     * change the gate picks evenly spaced frames out of the faster delivery for this camera session (the ask stays the
+     * target); the next camera open tries again.
+     */
+    private void checkHalRate(long frameNs) {
+        HalRateCheck.Verdict v = halRateCheck.frame(cameraObj, frameNs, halFpsAsked);
+        if (v == HalRateCheck.Verdict.REFUSED) {
+            logger.warn("Camera HAL live rate change refused (asked " + halRateCheck.askedFps() + ", delivering "
+                + halRateCheck.deliveredText() + "): even cadence from what arrives");
+        } else if (v == HalRateCheck.Verdict.VERIFIED) {
+            logger.info("Camera HAL live rate change verified (asked " + halRateCheck.askedFps() + ", delivering "
+                + halRateCheck.deliveredText() + ")");
+        } else if (v == HalRateCheck.Verdict.SLOW) {
+            logger.info("Camera HAL live rate change slow (asked " + halRateCheck.askedFps() + ", delivering "
+                + halRateCheck.deliveredText() + "): a busy camera, the ask stays");
+        }
+    }
+
+    /**
+     * GL thread, per frame: the HAL's last ask should match the target; when a vendor call failed or raced a change,
+     * ask it once more, off this thread (the managed legacy path's own executor).
+     */
+    private void maybeReapplyHalFps() {
+        int asked = halFpsAsked;
+        if (asked == 0) return;
+        int want = halFpsFor(targetFps);
+        if (want == asked) return;
+        long now = System.nanoTime() / 1_000_000L;
+        if (now < halReaskAtMs) return;
+        halReaskAtMs = now + 2_000L;
+        logger.info("Camera HAL " + asked + " -> " + want + " fps (the target)");
+        if (usesManagedLegacyFps()) {
+            LegacyFpsOwner owner;
+            synchronized (legacyFpsLock) {
+                legacyFpsRevision++;
+                owner = legacyFpsOwner;
+            }
+            applyLatestLegacyFps(owner, false, true);
+            return;
+        }
+        final Object cam = cameraObj;
+        if (cam == null || USE_CAMERA2_AVM_PATH || USE_DILINK5_QCARCAM_PATH) return;
+        try {
+            legacyFpsExecutor.execute(() -> {
+                try {
+                    AvmCameraHelper.setCameraFps(cam, want);
+                } catch (Throwable t) {
+                    logger.warn("Live setCameraFps failed: " + t.getMessage());
+                }
+                halFpsAsked = want;
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // the next frame after the 2 s wait asks again
+        }
     }
 
     private static int resolveCameraLayoutModeFromConfig() {
@@ -1404,7 +1489,28 @@ public class PanoramicCameraGpu {
     private long stageWorstBindNs = 0;
     private long stageWorstLagNs = 0;
 
-    private int targetFps = 15;  // Desired frame rate for camera
+    private volatile int targetFps = 15;  // Desired frame rate for camera
+    private final Object legacyFpsLock = new Object();
+    // A wedged HAL can block the vendor call indefinitely: keep follow-ups on one
+    // thread of their own, never on the common pool other daemon work shares.
+    private static final java.util.concurrent.Executor LEGACY_FPS_THREAD =
+        java.util.concurrent.Executors.newSingleThreadExecutor(
+            com.overdrive.app.daemon.DaemonThreads.factory("LegacyCameraFps",
+                com.overdrive.app.daemon.DaemonThreads.Work.CONTROL));
+    private final java.util.concurrent.Executor legacyFpsExecutor = LEGACY_FPS_THREAD;
+    private volatile LegacyFpsOwner legacyFpsOwner;
+    private long legacyFpsRevision;  // guarded by legacyFpsLock
+
+    private static final class LegacyFpsOwner {
+        final Object camera;
+        long attemptedRevision = -1;
+        boolean inFlight;
+        boolean live;
+
+        LegacyFpsOwner(Object camera) {
+            this.camera = camera;
+        }
+    }
 
     // Cached AI-lane readback pacing (parked-idle throttle). The AiLaneGl is
     // created/torn down lazily on the GL thread and is null while disarmed, so a
@@ -1438,6 +1544,8 @@ public class PanoramicCameraGpu {
     // read by the GL render thread — same single-writer/single-reader pattern as
     // bsLayerVisible / recorderFrameStride.
     private volatile boolean recorderLaneEnabled = true;
+    private final Object recorderLaneHistoryLock = new Object();
+    private long recorderLaneHistoryFloorUs = Long.MIN_VALUE; // guarded by recorderLaneHistoryLock
     // Counter that advances every consumed camera frame and selects which
     // frames clear the stride gate (drawn when counter % stride == 0). The GL
     // render thread increments it; setRecorderFrameStride resets it to 0 from
@@ -2517,6 +2625,7 @@ public class PanoramicCameraGpu {
         }
         
         // Store encoder reference for draining in render loop
+        encoder.setRecorderLaneHistoryFloor(this::recordingHistoryFloorUs);
         this.encoder = encoder;
 
         // Decoupled lane: the recorder's GL (shaders, encoder EGL surface,
@@ -4701,6 +4810,7 @@ public class PanoramicCameraGpu {
     private boolean closeCameraForPath(
             Object cam, boolean preserveDiLink5Avm) {
         if (cam == null) return true;
+        if (usesManagedLegacyFps()) retireLegacyFpsOwner(cam);
         if (cam instanceof com.overdrive.app.camera.camera2.Camera2AvmBackend) {
             return ((com.overdrive.app.camera.camera2.Camera2AvmBackend) cam).close();
         }
@@ -4802,8 +4912,52 @@ public class PanoramicCameraGpu {
             previewKickArming.set(false);
             clearAvmCameraCallbacks(cam);
         }
+        // BYD100F (#1911): remove the preview Surface first, then stopPreview + close.
+        removeLegacyPreviewSurfaceBeforeClose(cam);
         // Steps 5+6 (and disablePreviewCallback in legacy compat).
         return BydCameraCoordinator.closeCamera(cam, cameraSurfaceMode);
+    }
+
+    // Legacy-path preview Surface binding of the primary camera: which handle got which Surface
+    // at which index, so a close removes exactly that binding and never a replacement's.
+    private final Object legacyPreviewSurfaceLock = new Object();
+    private Object legacyPreviewSurfaceCamera;
+    private Surface legacyPreviewSurface;
+    private int legacyPreviewSurfaceIndex;
+
+    private void recordLegacyPreviewSurface(Object cam, Surface surface, int index) {
+        synchronized (legacyPreviewSurfaceLock) {
+            legacyPreviewSurfaceCamera = cam;
+            legacyPreviewSurface = surface;
+            legacyPreviewSurfaceIndex = index;
+        }
+    }
+
+    /**
+     * BYD100F on an AVMCamera path only (#1911): rmPreviewSurface/removePreviewSurface on the
+     * handle being closed, if this pipeline attached a Surface to it. Never throws; a firmware
+     * without the method simply goes on to stopPreview + close as before. Other head units are
+     * unchanged.
+     */
+    private void removeLegacyPreviewSurfaceBeforeClose(Object cam) {
+        if (!byd100fRecovery || cam == null) return;
+        Surface surface;
+        int index;
+        synchronized (legacyPreviewSurfaceLock) {
+            if (legacyPreviewSurfaceCamera != cam) return;
+            surface = legacyPreviewSurface;
+            index = legacyPreviewSurfaceIndex;
+            legacyPreviewSurfaceCamera = null;
+            legacyPreviewSurface = null;
+        }
+        if (surface == null) return;
+        try {
+            String outcome = AvmPreviewSurfaceRemoval.remove(cam, Surface.class, surface, index);
+            logger.info("BYD100F: preview Surface " + outcome + " before stopPreview/close"
+                    + " (index=" + index + ", #1911)");
+        } catch (Throwable t) {
+            logger.warn("BYD100F: preview Surface removal failed: " + t.getMessage());
+        }
     }
 
     private boolean releaseDiLink5GlResourcesBeforeClose(
@@ -5450,10 +5604,8 @@ public class PanoramicCameraGpu {
     }
 
     /**
-     * Rate to ask the legacy windshield HAL for. With even cadence the 360 runs at its
-     * native rate and the windshield is polled once per kept 360 frame, so a windshield
-     * throttled by the same uneven BYD limiter repeats frames (#2039); it stays native
-     * too ({@link #halFpsFor}). Otherwise it follows the pano target fps.
+     * Rate to ask the legacy windshield HAL for: the same as the 360 ({@link #halFpsFor}), the target, or native with
+     * the switch off (the 360 then runs native and polls the windshield once per kept frame, #2039).
      */
     private int legacyWindshieldFpsFor(int fps) {
         return halFpsFor(fps);
@@ -5660,7 +5812,11 @@ public class PanoramicCameraGpu {
                     + " ON (BYD100F)");
                 return;
             }
-            if (window == Byd100fParkedWindow.OPEN) {
+            if (window == Byd100fParkedWindow.LIFTED) {
+                if (Byd100fCameraRecovery.shouldLogNoTimeLimit()) {
+                    logger.warn(Byd100fParkedWindow.NO_LIMIT_LOG);
+                }
+            } else if (window == Byd100fParkedWindow.OPEN) {
                 logger.info("Parked Sentry window: camera open for at most "
                     + (Byd100fCameraRecovery.parkedWindowRemainingMs(nowElapsed) / 1000L)
                     + "s more (BYD100F, #1911)");
@@ -6058,11 +6214,23 @@ public class PanoramicCameraGpu {
             }
         }
         
-        // Set FPS BEFORE attaching any consumer. On DiLink 3.x firmware the
-        // HAL rejects setCameraFps once a consumer is bound — even before
-        // startPreview. Order matches both oem's AVMCameraRecorder and the
-        // legacy ImageReader path: open → setCameraFps → attach → start.
-        AvmCameraHelper.setCameraFps(cameraObj, halFpsFor(targetFps));
+        // Set FPS BEFORE attaching any consumer.
+        // Order matches both oem's AVMCameraRecorder and the legacy ImageReader
+        // path: open → setCameraFps → attach → start. setCameraFps's false says
+        // nothing: DiLink 3 returns it and still applies later live changes;
+        // HalRateCheck judges them from the delivered frames.
+        LegacyFpsOwner openingFpsOwner = null;
+        if (usesManagedLegacyFps()) {
+            openingFpsOwner = beginLegacyFpsOwner(cameraObj);
+            applyLatestLegacyFps(openingFpsOwner, true, false);
+            // Catch one concurrent update before the consumer makes some HALs
+            // reject rate changes. Persistent changes are coalesced after open.
+            applyLatestLegacyFps(openingFpsOwner, true, false);
+        } else {
+            int hal = halFpsFor(targetFps);
+            AvmCameraHelper.setCameraFps(cameraObj, hal);
+            halFpsAsked = hal;
+        }
 
         // oem-parity: register the AVMCamera IEventCallback BEFORE the
         // consumer attach so the 1003 first-frame event and any pre-frame
@@ -6086,6 +6254,8 @@ public class PanoramicCameraGpu {
             // mode 0 works on Seal; other models may need different mode.
             Method mAddSurface = avmClass.getDeclaredMethod("addPreviewSurface", Surface.class, int.class);
             mAddSurface.setAccessible(true);
+            // Recorded before the call so a close after a half-done attach still removes it.
+            recordLegacyPreviewSurface(cameraObj, cameraSurface, cameraSurfaceMode);
             mAddSurface.invoke(cameraObj, cameraSurface, cameraSurfaceMode);
 
             // Start preview — required for real frame data on BYD Seal HAL.
@@ -6098,6 +6268,7 @@ public class PanoramicCameraGpu {
             logger.info("Camera started (id=" + (cameraIdOverride >= 0 ? cameraIdOverride : cameraId)
                 + ", targetFps=" + targetFps + ")");
         }
+        if (openingFpsOwner != null) makeLegacyFpsOwnerLive(openingFpsOwner);
     }
 
     /** The opt-in transport keeps default geometry and camera-sharing policy. */
@@ -6289,7 +6460,9 @@ public class PanoramicCameraGpu {
             }
             final long frameNs = nextFrameTimestampNs(image, pickupNs);
             if (captureClockEligible) halCadenceStats.add(frameNs);
-            if (EVEN_CADENCE && captureClockEligible && !cadenceGate.admit(frameNs, targetFps)) {
+            if (captureClockEligible && EVEN_CADENCE && OPT_HAL_TARGET) checkHalRate(frameNs);
+            if (EVEN_CADENCE && OPT_HAL_TARGET) maybeReapplyHalFps();
+            if (EVEN_CADENCE && captureClockEligible && evenCadenceNow() && !cadenceGate.admit(frameNs, targetFps)) {
                 return false;  // not due: straight back to the HAL (closed below)
             }
             if (gpuBindOptional && !gpuSkipBroken && !gpuFrameWanted() && keepFrameUnbound(image)) {
@@ -7522,6 +7695,7 @@ public class PanoramicCameraGpu {
         }
         // Keep this pipeline's encoder field in step for the lane path only —
         // the legacy path deliberately keeps its historical behaviour.
+        enc.setRecorderLaneHistoryFloor(this::recordingHistoryFloorUs);
         this.encoder = enc;
         return lane.initRecorderAndWait(rec, enc, timeoutMs);
     }
@@ -8316,15 +8490,18 @@ public class PanoramicCameraGpu {
                 }
                 if (PACE_LEGACY_RECORDER) {
                     long[] paced = recorderPacer.drainCounts();
-                    if (paced[0] < paced[1]) {
-                        logger.info("Recorder pacing: drew " + paced[0] + " of " + paced[1]
+                    long[] idle = recorderCadenceGate.drainCounts();
+                    long drew = paced[0] + idle[0];
+                    long seen = paced[1] + idle[0] + idle[1];
+                    if (drew < seen) {
+                        logger.info("Recorder pacing: drew " + drew + " of " + seen
                             + " camera frames (target=" + targetFps + ")");
                     }
                 }
                 String cadence = cadenceStats.drainSummary();
                 String halCadence = halCadenceStats.drainSummary();
                 if (cadence != null) {
-                    logger.info("Frame cadence (target=" + targetFps + ", HAL=" + halFpsFor(targetFps)
+                    logger.info("Frame cadence (target=" + targetFps + ", HAL=" + halFpsAsked
                         + ", even=" + EVEN_CADENCE + "): used " + cadence
                         + (halCadence != null ? " | delivered " + halCadence : ""));
                 }
@@ -8332,8 +8509,8 @@ public class PanoramicCameraGpu {
                     long[] cad = cadenceGate.drainCounts();
                     if (cad[1] > 0) {
                         logger.info("Even cadence: used " + cad[0] + ", returned " + cad[1]
-                            + " camera frames (target=" + targetFps + ", HAL="
-                            + halFpsFor(targetFps) + ")");
+                            + " camera frames" + (cad[2] > 0 ? ", kept the grid through " + cad[2] + " late ones" : "")
+                            + " (target=" + targetFps + ", HAL=" + halFpsAsked + ")");
                     }
                 }
 
@@ -9884,7 +10061,16 @@ public class PanoramicCameraGpu {
 
     /** GL thread: recorder admission at stride 1; true everywhere except a legacy HAL that overshoots targetFps. */
     private boolean admitRecorderFrame() {
-        return !PACE_LEGACY_RECORDER || recorderPacer.admit(System.nanoTime(), targetFps);
+        if (!PACE_LEGACY_RECORDER) return true;
+        // Parked idle (5 fps) sits under the even-cadence gate's range, so BYD's limiter paces the
+        // camera: about 6 fps, 133-200 ms apart. The recorder takes those frames by capture time
+        // on the gate's grid and floor, so the idle clip keeps its 5 fps spacing (the pickup-time
+        // pacer let 133 ms gaps through); every frame still reaches the AI lane and live view.
+        if (EVEN_CADENCE && captureClockEligible
+                && targetFps > 0 && targetFps < CaptureCadenceGate.MIN_FPS) {
+            return recorderCadenceGate.admitAnyRate(currentFrameTimestampNs, targetFps);
+        }
+        return recorderPacer.admit(System.nanoTime(), targetFps);
     }
 
     /** GL thread: paces frames to targetFps; an early frame goes straight back to the HAL. */
@@ -10396,7 +10582,15 @@ public class PanoramicCameraGpu {
      */
     private void byd100fParkedWindowTick(long nowElapsed) {
         if (byd100fWindowEndQueued || Byd100fCameraRecovery.isStoodDown()) return;
-        if (!Byd100fParkedWindow.closes(Byd100fCameraRecovery.parkedWindowNow(nowElapsed))) return;
+        int window = Byd100fCameraRecovery.parkedWindowNow(nowElapsed);
+        if (window == Byd100fParkedWindow.LIFTED) {
+            // Owner's test switch (#1911): no 4-min cap; event 3/5 still closes at once.
+            if (Byd100fCameraRecovery.shouldLogNoTimeLimit()) {
+                logger.warn(Byd100fParkedWindow.NO_LIMIT_LOG);
+            }
+            return;
+        }
+        if (!Byd100fParkedWindow.closes(window)) return;
         final Handler handler = glHandler;
         if (handler == null) return;
         byd100fWindowEndQueued = true;
@@ -11770,8 +11964,10 @@ public class PanoramicCameraGpu {
      */
     public void setStreamingComponents(com.overdrive.app.streaming.GpuStreamScaler streamScaler,
                                       HardwareEventRecorderGpu streamEncoder) {
-        this.streamScaler = streamScaler;
-        this.streamEncoder = streamEncoder;
+        synchronized (legacyFpsLock) {
+            this.streamScaler = streamScaler;
+            this.streamEncoder = streamEncoder;
+        }
     }
 
     /**
@@ -11867,10 +12063,12 @@ public class PanoramicCameraGpu {
      * This prevents the render loop from trying to use released surfaces.
      */
     public void clearStreamingComponents() {
-        this.streamScaler = null;
-        this.streamEncoder = null;
-        this.streamFrameStride = 1;
-        this.streamStrideCounter = 0;
+        synchronized (legacyFpsLock) {
+            this.streamScaler = null;
+            this.streamEncoder = null;
+            this.streamFrameStride = 1;
+            this.streamStrideCounter = 0;
+        }
         this.streamClientProbe = () -> true;
         this.streamWasActive = false;
     }
@@ -11970,6 +12168,10 @@ public class PanoramicCameraGpu {
      *            method just stores and applies)
      */
     public void setTargetFps(int fps) {
+        if (usesManagedLegacyFps()) {
+            setLegacyTargetFps(fps);
+            return;
+        }
         // Idempotent: skip the work (and the reflective HAL call) when the rate
         // is unchanged. RecordingModeManager.reconcileCameraProfile may re-assert
         // the same fps on every BS show/hide edge and lifecycle transition; with
@@ -11998,16 +12200,121 @@ public class PanoramicCameraGpu {
             com.overdrive.app.camera.dilink5.DiLink5QCarCamBackend
                 .setOutputFps(fps);
         } else if (cam != null) {
+            int hal = halFpsFor(fps);
             try {
-                AvmCameraHelper.setCameraFps(cam, halFpsFor(fps));
+                AvmCameraHelper.setCameraFps(cam, hal);
             } catch (Throwable t) {
                 logger.warn("Live setCameraFps failed: " + t.getMessage());
             }
+            halFpsAsked = hal;
         }
         // Keep the stream-lane stride in sync: a recording-mode change can move
         // the camera HAL rate (e.g. 15→30) while a live stream is active, and the
         // stride is camFps/streamFps. No-op when no stream encoder is attached.
         updateStreamFrameStride();
+    }
+
+    private boolean usesManagedLegacyFps() {
+        return isLegacyAvmPath() && !USE_AVM_SURFACE_TEXTURE_PATH;
+    }
+
+    private LegacyFpsOwner beginLegacyFpsOwner(Object camera) {
+        synchronized (legacyFpsLock) {
+            if (camera == null || camera != cameraObj) return null;
+            LegacyFpsOwner owner = new LegacyFpsOwner(camera);
+            legacyFpsOwner = owner;
+            return owner;
+        }
+    }
+
+    private void makeLegacyFpsOwnerLive(LegacyFpsOwner owner) {
+        synchronized (legacyFpsLock) {
+            if (owner != legacyFpsOwner || owner.camera != cameraObj) return;
+            owner.live = true;
+        }
+        applyLatestLegacyFps(owner, false, true);
+    }
+
+    private void retireLegacyFpsOwner(Object camera) {
+        synchronized (legacyFpsLock) {
+            if (legacyFpsOwner != null && legacyFpsOwner.camera == camera) {
+                legacyFpsOwner = null;
+            }
+        }
+    }
+
+    private void setLegacyTargetFps(int fps) {
+        LegacyFpsOwner owner;
+        boolean changed;
+        synchronized (legacyFpsLock) {
+            changed = targetFps != fps;
+            if (changed) {
+                targetFps = fps;
+                legacyFpsRevision++;
+            }
+            owner = legacyFpsOwner;
+        }
+        if (changed) {
+            logger.info("Target FPS set to: " + fps);
+            updateStreamFrameStride();
+        }
+        applyLatestLegacyFps(owner, false, false);
+    }
+
+    private void applyLatestLegacyFps(LegacyFpsOwner owner, boolean opening, boolean deferred) {
+        synchronized (legacyFpsLock) {
+            if (owner == null || owner != legacyFpsOwner || owner.camera != cameraObj
+                    || owner.inFlight || (!opening && !owner.live)
+                    || owner.attemptedRevision == legacyFpsRevision) {
+                return;
+            }
+            owner.inFlight = true;
+        }
+        if (!deferred) {
+            runLegacyFpsUpdate(owner, opening);
+            return;
+        }
+        try {
+            legacyFpsExecutor.execute(() -> runLegacyFpsUpdate(owner, false));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            synchronized (legacyFpsLock) {
+                owner.inFlight = false;
+            }
+            logger.warn("Legacy FPS update could not be scheduled: " + e.getMessage());
+        }
+    }
+
+    private void runLegacyFpsUpdate(LegacyFpsOwner owner, boolean opening) {
+        long revision;
+        int fps;
+        synchronized (legacyFpsLock) {
+            if (owner != legacyFpsOwner || owner.camera != cameraObj) {
+                owner.inFlight = false;
+                return;
+            }
+            revision = legacyFpsRevision;
+            fps = targetFps;
+        }
+        try {
+            // Never hold the intent lock across a call into the vendor HAL.
+            if (owner != legacyFpsOwner || owner.camera != cameraObj) return;
+            // Record exactly what was sent, so the per-frame catch-up compares against the real ask.
+            int hal = halFpsFor(fps);
+            AvmCameraHelper.setCameraFps(owner.camera, hal);
+            halFpsAsked = hal;
+        } catch (Throwable t) {
+            if (opening) throw t;
+            logger.warn("Live setCameraFps failed: " + t.getMessage());
+        } finally {
+            synchronized (legacyFpsLock) {
+                // A false return may still apply the rate; do not retry an identical revision.
+                owner.attemptedRevision = fps == targetFps ? legacyFpsRevision : revision;
+                owner.inFlight = false;
+            }
+            // Coalesce updates arriving during the call. Each worker makes one
+            // attempt and yields so sustained changes cannot trap its caller.
+            if (!opening) applyLatestLegacyFps(owner, false, true);
+        }
     }
 
     /**
@@ -12067,32 +12374,35 @@ public class PanoramicCameraGpu {
      * encoder's lower fps — same approach as {@link #setRecorderFrameStride}.
      */
     public void updateStreamFrameStride() {
-        HardwareEventRecorderGpu enc = streamEncoder;
-        if (enc == null) {
-            streamFrameStride = 1;
-            return;
+        int camFps;
+        int sFps;
+        int requestedStride;
+        int appliedStride;
+        boolean changed;
+        synchronized (legacyFpsLock) {
+            HardwareEventRecorderGpu enc = streamEncoder;
+            if (enc == null) {
+                streamFrameStride = 1;
+                return;
+            }
+            camFps = targetFps;
+            sFps = enc.getFps();
+            requestedStride = (sFps > 0 && camFps > sFps) ? camFps / sFps : 1;
+            // DiLink 4 ignores requested FPS. Do not drop frames on its slower HAL.
+            appliedStride = USE_DILINK4_AVM_PATH ? 1 : requestedStride;
+            changed = appliedStride != streamFrameStride;
+            if (changed) {
+                streamFrameStride = appliedStride;
+                streamStrideCounter = 0;
+            }
         }
-        int camFps = targetFps;
-        int sFps = enc.getFps();
-        int stride = (sFps > 0 && camFps > sFps) ? camFps / sFps : 1;
-        // NEVER decimate on dilink4. This HAL emits at its own fixed low rate
-        // (~4.5 fps observed) and refuses setCameraFps, so `targetFps` is a request
-        // it ignored — comparing it against the encoder's rate is meaningless here,
-        // and any stride > 1 would throw away real frames from a source that is
-        // already starving the encoder. (Concretely: the SMOOTH preset asks 25
-        // while the encoder is clamped to 10, giving stride 2 and halving an
-        // already-slow feed.) Legacy keeps the full stride behaviour, where
-        // targetFps is genuinely honoured by the HAL and skipping saves real work.
-        if (USE_DILINK4_AVM_PATH && stride > 1) {
-            logger.info("dilink4: forcing stream stride 1 (was " + stride
+        if (requestedStride != appliedStride) {
+            logger.info("dilink4: forcing stream stride 1 (was " + requestedStride
                 + ") — HAL rate is fixed and below the request, so decimating"
                 + " would drop real frames");
-            stride = 1;
         }
-        if (stride != streamFrameStride) {
-            streamFrameStride = Math.max(1, stride);
-            streamStrideCounter = 0;
-            logger.info("Stream frame stride set to " + streamFrameStride
+        if (changed) {
+            logger.info("Stream frame stride set to " + appliedStride
                 + " (camera " + camFps + " fps → stream " + sFps + " fps)");
         }
     }
@@ -12109,12 +12419,27 @@ public class PanoramicCameraGpu {
      * <p>Thread-safe: writes a volatile read by the GL render thread.
      */
     public void setRecorderLaneEnabled(boolean enabled) {
-        if (enabled != recorderLaneEnabled) {
+        synchronized (recorderLaneHistoryLock) {
+            if (enabled == recorderLaneEnabled) return;
+            GpuMosaicRecorder current = recorder;
+            if (enabled && (current == null || !current.isRecording())) {
+                // The live-clip override otherwise keeps drawing while the idle gate is off.
+                recorderLaneHistoryFloorUs = System.nanoTime() / 1000;
+            }
             recorderLaneEnabled = enabled;
-            // Reset the stride phase so re-enabling starts on a drawn frame
-            // (mirrors setRecorderFrameStride's reset rationale).
+            // Reset the stride phase so re-enabling starts on a drawn frame.
             if (enabled) recorderStrideCounter = 0;
-            logger.info("Recorder lane " + (enabled ? "ENABLED" : "DISABLED (PASS 1A skipped)"));
+        }
+        logger.info("Recorder lane " + (enabled ? "ENABLED" : "DISABLED (PASS 1A skipped)"));
+    }
+
+    /** PTS is in the same nanoTime domain for both panoramic encoder input paths. */
+    public long recordingHistoryFloorUs() {
+        synchronized (recorderLaneHistoryLock) {
+            // A direct trigger can start drawing via the live-clip override without
+            // opening the idle lane. Do not replay older frames on that route either.
+            if (!recorderLaneEnabled) recorderLaneHistoryFloorUs = System.nanoTime() / 1000;
+            return recorderLaneHistoryFloorUs;
         }
     }
 

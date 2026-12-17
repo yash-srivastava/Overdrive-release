@@ -8,6 +8,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.view.Display
 import com.overdrive.app.camera.dilink5.ClusterTransport
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.customlayouts.model.Panel
 import com.overdrive.app.daemon.CameraDaemon
@@ -456,6 +457,13 @@ object DiLink5ClusterCast {
 
     /** Automatic starts and guardian migrations cannot turn off the user's Custom Layouts selection. */
     private fun startTarget(target: LaunchTarget, preempt: Boolean = true): StartTicket? {
+        // A hidden Service Mode visit keeps the cluster stock: no app, map or Custom Layouts session starts. Read at
+        // this moment, so the first start after the visit is admitted.
+        if (ServiceVisit.isHidden()) {
+            lastFailureReason = servicePausedReason()
+            logger.info("DI5 cluster cast: ${target.kind} start refused during a hidden Service Mode visit")
+            return null
+        }
         val admission = com.overdrive.app.launcher.layout.LayoutModeGate.enterStandard()
             ?: run {
                 lastFailureReason = userReason("stop_layouts_first")
@@ -980,6 +988,9 @@ object DiLink5ClusterCast {
 
     /** Reason shown to the user, in the app language. */
     private fun userReason(key: String, vararg args: Any?): String = projectionReason(key, *args)
+
+    /** Why a start is refused during a hidden Service Mode visit, in the app language. */
+    private fun servicePausedReason(): String = Messages.get("service_mode.paused_hidden")
 
     /** User-facing start failure: English message (or [logMessage]) for the log, [localized] for the user. */
     private class ProjectionFailure(key: String, logMessage: String? = null) :
@@ -2410,6 +2421,13 @@ object DiLink5ClusterCast {
         val pkg = target.pkg
         try {
             if (!isCurrent(expectedGeneration, pkg)) return
+            // A hidden Service Mode visit that began after this start was admitted ends it here, before the cluster
+            // changes. The visit's pause stops a session it finds published, so neither order leaves one running.
+            if (ServiceVisit.isHidden()) {
+                logger.info("DI5 cluster cast: ${target.kind} start ended by a hidden Service Mode visit")
+                failCurrent(expectedGeneration, pkg, servicePausedReason())
+                return
+            }
             val context = CameraDaemon.getAppContext()
                 ?: throw ProjectionFailure("internal_state_failed", "daemon context unavailable")
 

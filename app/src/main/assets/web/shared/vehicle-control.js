@@ -2693,14 +2693,14 @@ var VC = {
 
         this.bindBtn('btnIviReboot', function() {
             var body = self.translatedText('vehicle.ivi_reboot_confirm_body',
-                'The display and OverDrive will be unavailable while the IVI restarts.');
-            var title = self.translatedText('vehicle.ivi_reboot_confirm_title', 'Reboot IVI?');
+                'The display and OverDrive will be unavailable while the head unit restarts.');
+            var title = self.translatedText('vehicle.ivi_reboot_confirm_title', 'Restart head unit?');
             var confirmation = window.BYD && BYD.utils
                     && BYD.utils.confirmDialog
                 ? BYD.utils.confirmDialog({
                     title: title,
                     body: body,
-                    confirmLabel: self.translatedText('vehicle.ivi_reboot', 'Reboot IVI'),
+                    confirmLabel: self.translatedText('vehicle.ivi_reboot', 'Restart head unit'),
                     cancelLabel: self.translatedText('common.cancel', 'Cancel'),
                     danger: true
                 })
@@ -2714,8 +2714,8 @@ var VC = {
                     self.setPending('btnIviReboot', false);
                     self.toastFromResult(
                         result,
-                        self.translatedText('vehicle.ivi_reboot_requested', 'IVI reboot requested'),
-                        self.translatedText('vehicle.ivi_reboot_failed', 'IVI reboot failed'));
+                        self.translatedText('vehicle.ivi_reboot_requested', 'Head unit restart requested'),
+                        self.translatedText('vehicle.ivi_reboot_failed', 'Head unit restart failed'));
                 });
             });
         });

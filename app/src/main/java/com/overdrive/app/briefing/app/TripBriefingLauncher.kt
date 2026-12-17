@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.view.Display
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.navmap.NavTripStore
 import com.overdrive.app.navmap.RoadSenseMapActivity
 import com.overdrive.app.navmap.nav.SearchResult
@@ -35,9 +36,16 @@ object TripBriefingLauncher {
         return listOf(first) + all.filter { it != first }
     }
 
-    /** Main thread. False when nothing could be started. */
+    /**
+     * Main thread. False when nothing could be started. A hidden Service Mode visit starts nothing on purpose: true,
+     * so no failure toast shows either.
+     */
     @JvmStatic
     fun start(ctx: Context, app: String, label: String, lat: Double, lng: Double): Boolean {
+        if (ServiceVisit.isHiddenInConfig()) {
+            Log.i(TAG, "directions not started: OverDrive is hidden by Service Mode")
+            return true
+        }
         val c = ctx.applicationContext ?: ctx
         return try {
             when (app) {
@@ -62,9 +70,10 @@ object TripBriefingLauncher {
         }
     }
 
-    /** Opens the Assistant page on its Trip Briefing tab. */
+    /** Opens the Assistant page on its Trip Briefing tab; nothing during a hidden Service Mode visit. */
     @JvmStatic
     fun openSettings(ctx: Context) {
+        if (ServiceVisit.isHiddenInConfig()) return
         val c = ctx.applicationContext ?: ctx
         val i = Intent(c, MainActivity::class.java)
             .putExtra(MainActivity.EXTRA_NAVIGATE_TO, "assistant_briefing")

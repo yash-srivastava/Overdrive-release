@@ -32,6 +32,10 @@ public final class SafeKeepAdmin {
     }
 
     public static boolean mutate(Mutation m) {
+        return mutate(m, true);
+    }
+
+    private static boolean mutate(Mutation m, boolean notifyEngine) {
         final JSONObject[] result = new JSONObject[1];
         boolean ok;
         synchronized (writeLock) {
@@ -50,7 +54,7 @@ public final class SafeKeepAdmin {
                 ok = false;
             }
         }
-        if (ok && result[0] != null) {
+        if (notifyEngine && ok && result[0] != null) {
             boolean enabled = result[0].optBoolean("enabled", false);
             if (enabled != SafeKeep.isActive()) {
                 SafeKeep.converge();
@@ -142,6 +146,42 @@ public final class SafeKeepAdmin {
                 }
             }
         });
+    }
+
+    static boolean replaceDestinationConnection(String id, String newId, String type, JSONObject params, String proxyMode) {
+        return mutate(s -> replaceConnection(s, id, newId, type, params, proxyMode), false);
+    }
+
+    /** Preserve destination settings and route membership, but never reuse the old remote identity. */
+    static void replaceConnection(JSONObject s, String id, String newId, String type, JSONObject params,
+                                  String proxyMode) throws Exception {
+        JSONArray dests = s.optJSONArray("destinations");
+        JSONObject found = null;
+        if (dests != null) for (int i = 0; i < dests.length(); i++) {
+            JSONObject d = dests.optJSONObject(i);
+            if (d == null) continue;
+            if (newId.equals(d.optString("id"))) throw new IllegalStateException("save_failed");
+            if (id.equals(d.optString("id"))) found = d;
+        }
+        if (found == null || !type.equals(found.optString("type"))) {
+            throw new IllegalStateException("destination_unavailable");
+        }
+        JSONObject oldParams = found.optJSONObject("params");
+        if (oldParams != null && "nextcloud".equals(oldParams.optString("mode"))) {
+            throw new IllegalStateException("use_link_flow");
+        }
+        if (oldParams != null && SafeKeepApi.defaultName(type, oldParams).equals(found.optString("name"))) {
+            found.put("name", SafeKeepApi.defaultName(type, params));
+        }
+        found.put("id", newId).put("params", params).put("proxyMode", proxyMode);
+        JSONArray routes = s.optJSONArray("routes");
+        if (routes != null) for (int i = 0; i < routes.length(); i++) {
+            JSONObject route = routes.optJSONObject(i);
+            JSONArray ids = route == null ? null : route.optJSONArray("dest");
+            if (ids != null) for (int j = 0; j < ids.length(); j++) {
+                if (id.equals(ids.optString(j))) ids.put(j, newId);
+            }
+        }
     }
 
     static boolean removeDestination(String id) {

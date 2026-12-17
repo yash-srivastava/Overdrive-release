@@ -62,7 +62,7 @@
       "defaultEnabled": true,
       "severity": "warn",
       "defaultClickUrl": "/vehicle-control.html",
-      "note": "Underpressure or overpressure detected by TPMS"
+      "note": "Tyre pressure too low or too high"
     },
     {
       "id": "vehicle.health.tyre.leak",
@@ -71,7 +71,7 @@
       "defaultEnabled": true,
       "severity": "auto",
       "defaultClickUrl": "/vehicle-control.html",
-      "note": "Slow or fast leak detected by TPMS sensor"
+      "note": "Slow or fast leak detected by a tyre sensor"
     },
     {
       "id": "vehicle.health.battery",
@@ -119,7 +119,7 @@
       "defaultEnabled": false,
       "severity": "warn",
       "defaultClickUrl": "/vehicle-control.html",
-      "note": "Fires when any door, hood, or trunk is opened while parked (ACC OFF)"
+      "note": "Fires when a door, hood, or trunk is opened while the car is parked"
     },
     {
       "id": "vehicle.security.door.closed",
@@ -128,7 +128,7 @@
       "defaultEnabled": false,
       "severity": "info",
       "defaultClickUrl": "/vehicle-control.html",
-      "note": "Fires when any door, hood, or trunk is closed while parked (ACC OFF)"
+      "note": "Fires when a door, hood, or trunk is closed while the car is parked"
     },
     {
       "id": "vehicle.charging.started",
@@ -137,7 +137,7 @@
       "defaultEnabled": true,
       "severity": "info",
       "defaultClickUrl": "/vehicle-control.html",
-      "note": "Fires when the BMS reports a charging session has begun"
+      "note": "Fires when the car starts charging"
     },
     {
       "id": "vehicle.charging.stopped",
@@ -156,7 +156,7 @@
       "severity": "warn",
       "bypassQuietHours": true,
       "defaultClickUrl": "/vehicle-control.html",
-      "note": "Fires once per session when the pack reaches near-full or the BMS marks the session FINISHED. Suppressed if you plug in an already-full car. Bypasses quiet hours so you wake up to an unplug reminder."
+      "note": "Fires once per session when the battery is nearly full or stops rising near the top. Suppressed if you plug in an already-full car. Bypasses quiet hours so you wake up to an unplug reminder."
     },
     {
       "id": "vehicle.charging.fault",
@@ -165,7 +165,7 @@
       "defaultEnabled": true,
       "severity": "critical",
       "defaultClickUrl": "/vehicle-control.html",
-      "note": "AC, DC charger, charging gun, or C10 breakdown reported by BMS"
+      "note": "AC, charger, charging gun, or other charging fault reported by the car"
     },
     {
       "id": "vehicle.health.soh.frame_mismatch",
@@ -174,7 +174,7 @@
       "defaultEnabled": true,
       "severity": "warn",
       "defaultClickUrl": "/performance.html#soh-fix",
-      "note": "Fires once per anchor lifetime when the BMS's full-charge kWh disagrees with the user-set pack capacity by >15% — usually a nameplate-vs-usable mix-up on PHEV (e.g. Tang DM-i 21.5 nominal vs ~13 usable). The Battery Health dialog has a one-tap fix."
+      "note": "Fires when the battery size the car reports is more than 15% smaller than the size you set, often because the rated and usable sizes were mixed up on a plug-in hybrid. The Battery Health dialog has a one-tap fix."
     },
     {
       "id": "automation.action",
@@ -201,7 +201,7 @@
       "defaultEnabled": true,
       "severity": "info",
       "defaultClickUrl": "/parking.html",
-      "note": "About 90 s after switch-off: place, GPS freshness, whether Sentry was armed, and the four-camera still. Requires Parking Intelligence to be turned on in Parking → Settings."
+      "note": "About 90 s after switch-off: place, how recent the location is, whether Sentry was armed, and the four-camera still. Requires Parking Intelligence to be turned on in Parking → Settings."
     },
     {
       "id": "parking.session.ended",
@@ -230,6 +230,16 @@
       "bypassQuietHours": true,
       "defaultClickUrl": "/trips.html",
       "note": "The urgent driving alerts, such as the cabin getting too hot or the car switching off. Delivered during quiet hours too."
+    },
+    {
+      "id": "service_visit",
+      "label": "Service visit",
+      "group": "Security",
+      "defaultEnabled": true,
+      "severity": "auto",
+      "bypassQuietHours": true,
+      "defaultClickUrl": "/service-mode",
+      "note": "While OverDrive is hidden for a service visit: when the visit starts and ends, when the car is switched on or driven, and any problem putting everything back. Delivered during quiet hours too."
     },
     {
       "id": "network.hotspot.limit",

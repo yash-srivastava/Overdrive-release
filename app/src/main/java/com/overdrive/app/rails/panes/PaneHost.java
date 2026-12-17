@@ -490,7 +490,7 @@ public final class PaneHost {
         watchTurns(); // panefit
         if (panes.size() > 0 && !ended) {
             if (moves == null) {
-                PaneTaskMoves m = new PaneTaskMoves(handler, this::onTaskOnHeadUnit);
+                PaneTaskMoves m = new PaneTaskMoves(handler, this::onTaskOnHeadUnit, this::onLaunchRefused);
                 if (m.start()) {
                     moves = m;
                 } else {
@@ -551,6 +551,18 @@ public final class PaneHost {
 
     private void onTaskOnHeadUnit(int taskId) {
         for (int i = 0; i < panes.size(); i++) panes.valueAt(i).taskOnHeadUnit(taskId);
+    }
+
+    /** panestay: Android refused a screen on display {@code requested}; the pane on it decides. */
+    private void onLaunchRefused(int taskId, @Nullable android.content.ComponentName top,
+            @Nullable android.content.ComponentName base, int requested) {
+        for (int i = 0; i < panes.size(); i++) {
+            Pane p = panes.valueAt(i);
+            if (p.displayId == requested) {
+                p.launchRefused(taskId, top, base);
+                return;
+            }
+        }
     }
 
     /**
@@ -779,14 +791,30 @@ public final class PaneHost {
                 : recording || warm ? PanesContract.FIDELITY_REDUCED : PanesContract.FIDELITY_FULL;
     }
 
-    /** Hidden panes stop rendering after a while; the owner's recording and the SoC's heat shorten the while. */
+    /**
+     * Hidden panes stop rendering after two minutes, after one second only when the SoC is hot while recording. The
+     * launcher's own level (Reduce motion, its recording look) shapes its drawing, never how long a pane app stays
+     * ready, so it isn't read here. OverDrive Map told it is hidden draws nothing meanwhile and never parks
+     * ({@link PaneMap#parkAfterMs}).
+     */
     private void park(long now) {
-        int level = Math.max(coreFidelity, launcherFidelity);
-        long after = level == PanesContract.FIDELITY_MINIMAL ? 1_000L
-                : level == PanesContract.FIDELITY_REDUCED ? 5_000L : 120_000L;
+        int level = coreFidelity;
         for (int i = 0; i < panes.size(); i++) {
             Pane p = panes.valueAt(i);
-            if (!p.shown && !p.parked() && now - p.hiddenSince >= after) p.park();
+            if (!p.shown && !p.parked() && now - p.hiddenSince >= PaneMap.parkAfterMs(level, p.mapQuiet())) p.park();
+        }
+    }
+
+    /** odmap: tells OverDrive Map on pane display {@code displayId} whether it shows. False when it wasn't sent. */
+    boolean tellMap(int displayId, boolean shown) {
+        Context c = shell();
+        if (c == null) return false;
+        try {
+            c.sendBroadcast(PaneMap.shownIntent(displayId, shown));
+            return true;
+        } catch (Throwable t) {
+            logger.warn("Panes: OverDrive Map not told its pane " + (shown ? "shows" : "is hidden") + ": " + t);
+            return false;
         }
     }
 

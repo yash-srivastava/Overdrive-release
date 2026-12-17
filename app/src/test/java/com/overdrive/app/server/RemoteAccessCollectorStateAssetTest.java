@@ -30,7 +30,7 @@ public class RemoteAccessCollectorStateAssetTest {
         String detail = script.substring(master, script.indexOf("text('raRadioNote',", master));
         String collectorBranch =
                 "phonesActive && !runtime.active ? tr('enabled_detail', 'Enabled · {detail}', { detail: reasonText(runtime.reason || 'waiting_for_collector') }) :";
-        String monitoringBranch = "runtime.active || fob.active ? supports('keyFob') && state.config && state.config.keyFobEnabled === true ?";
+        String monitoringBranch = "fob.active ?";
         int collector = detail.indexOf(collectorBranch);
         int monitoring = detail.indexOf(monitoringBranch);
         // The collector branch is evaluated before any "Monitoring approved phones" text can win,
@@ -62,7 +62,7 @@ public class RemoteAccessCollectorStateAssetTest {
         String html = readRepositoryFile(PAGE);
         // 18 Oct snappy-proximity run bumped the script (new Advanced fields and the sent outcome label);
         // 19 Oct bumped it again for the keyfob unlock-trigger switch; 20 Oct for the snappy-locks controls.
-        assertTrue(html.contains("<script src=\"../shared/remote-access.js?v=46\"></script>"));
+        assertTrue(html.contains("<script src=\"../shared/remote-access.js?v=49\"></script>"));
         assertFalse(html.contains("remote-access.js?v=23"));
         assertFalse(html.contains("remote-access.js?v=24"));
         assertFalse(html.contains("remote-access.js?v=25"));
@@ -71,6 +71,7 @@ public class RemoteAccessCollectorStateAssetTest {
         assertFalse(html.contains("remote-access.js?v=30")); // 18 Nov: parked Bluetooth safe zones (#792)
         assertFalse(html.contains("remote-access.js?v=31")); // 26 Nov: parked phone audio (#1084)
         assertFalse(html.contains("remote-access.js?v=32")); // 27 Nov: safe-zone Bluetooth after an unlocked walk-away
+        assertFalse(html.contains("remote-access.js?v=47")); // 16 Dec: BYD100F keeps the cloud fallback switch live
         assertEquals(1, count(html, "remote-access.js?v="));
     }
 

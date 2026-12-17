@@ -130,7 +130,8 @@ abstract class CardFace(protected val ctx: Context) {
     abstract fun hasData(data: GlassDataSource): Boolean
 
     /** A frame while something moves; true while it still needs frames. */
-    open fun animate(nowMs: Long): Boolean = pendingId >= 0 || flashUntil > nowMs
+    open fun animate(nowMs: Long): Boolean = pendingId >= 0 || flashUntil > nowMs ||
+        (pressedId >= 0 && holdMs(pressedId) > 0L)
 
     /** A short description for accessibility, from the bound state. */
     open fun describe(): CharSequence = labelText
@@ -168,6 +169,24 @@ abstract class CardFace(protected val ctx: Context) {
     /** The control under the finger, or -1. */
     var pressedId = -1
         internal set
+
+    /** When the finger went down on [pressedId] (uptime ms): a hold's ring fills from it ([holdMs]). */
+    var pressedAt = 0L
+        internal set
+
+    /**
+     * Car controls: control [id] confirms with a hold of this many ms instead of a tap (0: a tap): the card fires
+     * [onLongPress] once held that long, and frames run meanwhile so its ring can fill ([holdProgress]).
+     */
+    open fun holdMs(id: Int): Long = 0L
+
+    /** How far a hold on [id] has come now (0..1), 0 while it isn't held. */
+    protected fun holdProgress(id: Int, nowMs: Long): Float {
+        if (pressedId != id) return 0f
+        val ms = holdMs(id)
+        if (ms <= 0L || pressedAt <= 0L) return 0f
+        return ((nowMs - pressedAt).toFloat() / ms).coerceIn(0f, 1f)
+    }
 
     /** Registers a tap target with [id] (≥ 0), in view px; call from [layout]. */
     protected fun region(id: Int, r: RectF) = region(id, r.left, r.top, r.right, r.bottom)

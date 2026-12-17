@@ -1170,8 +1170,15 @@ public final class KeymapApiHandler {
     private static void handleFire(OutputStream out, String body) throws Exception {
         try {
             JSONObject req = new JSONObject(body == null ? "" : body);
-            // A feature may turn key mappings off on the car for now: the key does nothing mapped.
             String kind = req.optString("kind", "");
+            // Service Mode's Key Mapping pause holds this route too, not only the car's key filter (whose cached
+            // pause can lag the visit by a moment).
+            if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("keymap")) {
+                logger.info("Keymap fire refused: Key Mapping is paused by Service Mode (" + kind + ")");
+                HttpResponse.sendError(out, 423, "Paused by Service Mode");
+                return;
+            }
+            // A feature may turn key mappings off on the car for now: the key does nothing mapped.
             if (!com.overdrive.app.policy.OnCarPolicy.allows(com.overdrive.app.policy.OnCarPolicy.KEYMAP, kind)) {
                 logger.info("Keymap fire refused by the on-car policy: " + kind);
                 HttpResponse.sendError(out, 403, "Refused");
@@ -1837,7 +1844,7 @@ public final class KeymapApiHandler {
         }
         Thread t = new Thread(() -> {
             try {
-                com.overdrive.app.automation.Automations.runActionList(
+                com.overdrive.app.automation.Automations.runActionListExplicitly(
                         com.overdrive.app.automation.ActionGroups.getActions(id));
             } catch (Throwable e) {
                 logger.error("Keymap action group " + id + " failed", e);

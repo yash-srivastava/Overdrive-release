@@ -589,7 +589,23 @@
     "remote_access_device_phone_suffix": "טלפון: {0}.",
     "safekeep_quota": "SafeKeep: {0} מלא ב-{1}%. הגיבויים הישנים ביותר נמחקים לפי הגדרות השמירה שלך.",
     "safekeep_mobile_cap": "SafeKeep: מכסת נתוני הסלולר של החודש ({0} MB) נוצלה. ההעלאות ממשיכות ב-Wi-Fi.",
-    "safekeep_clip_saved": "SafeKeep: {0} נשמר ב-{1}"
+    "safekeep_clip_saved": "SafeKeep: {0} נשמר ב-{1}",
+    "service_visit_started_title": "הביקור במוסך התחיל",
+    "service_visit_started_body": "OverDrive מוסתר ברכב עד {0}. הוא ממשיך לעקוב ומדווח כאן.",
+    "service_visit_ended_title": "הביקור במוסך הסתיים",
+    "service_visit_ended_phone": "סיימת אותו מהטלפון. OverDrive חזר לרכב, והכול כפי שהיה.",
+    "service_visit_ended_telegram": "סיימת אותו מ-Telegram. OverDrive חזר לרכב, והכול כפי שהיה.",
+    "service_visit_ended_combo": "הוא הסתיים בצירוף המקשים ברכב. OverDrive חזר, והכול כפי שהיה.",
+    "service_visit_ended_manual": "OverDrive חזר לרכב, והכול כפי שהיה.",
+    "service_visit_expired_title": "הביקור במוסך נגמר",
+    "service_visit_expired_body": "תאריך הסיום עבר. OverDrive חזר לרכב, והכול כפי שהיה.",
+    "service_visit_restore_failed_title": "ביקור במוסך: עדיין לא הכול חזר",
+    "service_visit_restore_failed_body": "סיום הביקור נתקע: {0}. OverDrive ממשיך לנסות שוב.",
+    "service_visit_car_on_title": "הרכב הותנע",
+    "service_visit_car_on_body": "הרכב הותנע במהלך הביקור במוסך.",
+    "service_visit_driving_title": "נוסעים ברכב",
+    "service_visit_driving_body": "הרכב התחיל לנסוע במהלך הביקור במוסך.",
+    "service_visit_location": "מיקום אחרון ידוע: {0}"
   },
   "parking": {
     "notify": {
@@ -643,6 +659,38 @@
       "motion": "תנועה"
     },
     "proximity_alert": "🚨 *התרעת קרבה*\nשעה: {0}\nגורם מפעיל: {1} ({2})\nההקלטה החלה…",
+    "service_help": "🔧 *מצב שירות*\n`/service status` - מה מצב השירות עושה\n`/service on [ימים]` - התחלת ביקור עם הבחירות השמורות בדף מצב השירות, ל-1 עד 30 ימים (7 אם לא צוין)\n`/service off` - סיום הביקור והחזרת הכול למקומו",
+    "service_usage": "שלח `/service on [ימים]` כדי להתחיל ביקור, או `/service off` כדי לסיים אותו.",
+    "service_state_off": "🔧 *מצב השירות כבוי.*",
+    "service_state_on": "🔧 *מצב השירות פעיל* עד {0}.",
+    "service_state_on_hidden": "🔧 *מצב השירות פעיל* עד {0}. OverDrive מוסתר ברכב.",
+    "service_state_restoring": "🔧 *מצב השירות מסתיים.* מחזיר הכול למקומו…",
+    "service_icon_hidden": "הסמל של OverDrive: מוסתר (נבדק).",
+    "service_icon_pending": "הסמל של OverDrive: עדיין לא מוסתר, מנסה שוב.",
+    "service_apps": "אפליקציות מוסתרות: {0}",
+    "service_features": "תכונות מושהות: {0}",
+    "service_error": "הבעיה האחרונה: {0}",
+    "service_already_off": "מצב השירות כבר כבוי.",
+    "service_ending": "⏳ מסיים את מצב השירות… שלח `/service status` כדי לראות מתי הכול חזר.",
+    "service_days_invalid": "מספר הימים חייב להיות מספר שלם בין {0} ל-{1}.",
+    "service_already_on": "מצב השירות כבר פעיל. שלח `/service off` כדי לסיים אותו.",
+    "service_still_restoring": "הביקור הקודם עדיין מחזיר דברים למקומם. נסה שוב בעוד דקה.",
+    "service_nothing_set": "עדיין לא הוגדר דבר לביקור. הפעל קודם את הסתרת OverDrive או בחר אפליקציות בדף מצב השירות.",
+    "service_started": "✅ *מצב השירות פעיל* עד {0}.",
+    "service_started_hidden": "✅ *מצב השירות פעיל* עד {0}. OverDrive מוסתר ברכב.",
+    "service_starting": "⏳ מפעיל את מצב השירות… שלח `/service status` בעוד דקה כדי לבדוק.",
+    "service_start_failed": "❌ מצב השירות לא הופעל: {0}",
+    "service_failed": "❌ זה לא הצליח: {0}",
+    "service_icon_back": "הסמל של OverDrive: חזר.",
+    "service_icon_not_back": "הסמל של OverDrive: עדיין לא חזר, מנסה שוב.",
+    "service_home_byd": "מסך הבית: מסך הבית של BYD.",
+    "service_home_handing": "מסך הבית: OverDrive Launcher, עדיין לא הועבר, מנסה שוב.",
+    "service_home_kept": "מסך הבית: OverDrive Launcher. אין ברכב הזה מסך בית אחר, ולכן הוא נשאר במהלך הביקור.",
+    "service_home_restoring": "מסך הבית: OverDrive Launcher חוזר, מנסה שוב.",
+    "service_cluster_stock": "לוח המחוונים: של BYD.",
+    "service_cluster_overdrive": "לוח המחוונים: של OverDrive, עדיין נסגר.",
+    "service_home_deferred": "מסך הבית: OverDrive Launcher כבוי. הוא יחזור כשיופעל שוב.",
+    "service_home_launcher": "מסך הבית: OverDrive Launcher.",
     "proximity": {
       "distance_red": "0 עד 0.5 מ'",
       "distance_yellow": "0 עד 0.8 מ'",
@@ -723,7 +771,7 @@
       "error": "⚠️ שגיאה: {0}"
     },
     "help": {
-      "text": "📖 *פקודות*\n_OverDrive {0}_\n\n*מעקב*\n`/start` - הפעל מעקב\n`/stop` - עצור מעקב\n`/status` - סטטוס מערכת\n\n*אירועים*\n`/events [שעות] [עמוד]` - רשימת הקלטות\n`/download <קובץ>` - הורדת סרטון\n\n*תהליכי רקע*\n`/daemons` - רשימת כל תהליכי הרקע\n`/daemon <שם> start|stop`\n\n*מערכת*\n`/url` - כתובת מנהרה\n`/update` - בדיקת עדכון לאפליקציה\n`/backup` - ייצוא גיבוי הגדרות\n`/backup trips` - גיבוי כולל היסטוריית נסיעות\n`/where` - איפה חניתי?\n`/help` - הודעה זו"
+      "text": "📖 *פקודות*\n_OverDrive {0}_\n\n*מעקב*\n`/start` - הפעל מעקב\n`/stop` - עצור מעקב\n`/status` - סטטוס מערכת\n\n*אירועים*\n`/events [שעות] [עמוד]` - רשימת הקלטות\n`/download <קובץ>` - הורדת סרטון\n\n*תהליכי רקע*\n`/daemons` - רשימת כל תהליכי הרקע\n`/daemon <שם> start|stop`\n\n*מצב שירות*\n`/service status|on [ימים]|off` - ביקור במוסך\n\n*מערכת*\n`/url` - כתובת מנהרה\n`/update` - בדיקת עדכון לאפליקציה\n`/backup` - ייצוא גיבוי הגדרות\n`/backup trips` - גיבוי כולל היסטוריית נסיעות\n`/where` - איפה חניתי?\n`/help` - הודעה זו"
     },
     "parking": {
       "where": {
@@ -2865,7 +2913,7 @@
     "restore_incomplete": "מצב שירות מסתיים, אך לא ניתן היה לשחזר חלק מהפריטים. השירות ינסה שוב אוטומטית. {0}",
     "invalid_end_date": "בחר תאריך סיום תקין.",
     "invalid_package_name": "שם חבילת האפליקציה בבחירה אינו תקין.",
-    "overdrive_dedicated_option": "OverDrive נשלט על ידי האפשרות הייעודית שלו.",
+    "overdrive_dedicated_option": "OverDrive עצמו מוסתר באמצעות הסתרת OverDrive, ולא כאחת מהאפליקציות.",
     "app_not_eligible": "ניתן לבחור רק אפליקציות צד שלישי מאומתות שניתן להפעיל: {0}",
     "unsupported_feature": "תכונה לא נתמכת במצב שירות: {0}",
     "context_not_ready": "הקשר חבילת השירות אינו מוכן.",
@@ -2873,7 +2921,18 @@
     "invalid_request": "בקשת מצב שירות לא תקינה.",
     "start_failed": "לא ניתן היה להפעיל את מצב שירות.",
     "end_failed": "לא ניתן היה לשחזר את מצב שירות עדיין.",
-    "unknown_route": "נתיב מצב שירות לא מוכר."
+    "unknown_route": "נתיב מצב שירות לא מוכר.",
+    "invalid_option": "אפשרות לא נתמכת במצב שירות: {0}",
+    "invalid_end_reason": "דרך לא נתמכת לסיום מצב שירות: {0}",
+    "invalid_preset": "ערך לא תקין בבחירות השמורות של מצב שירות: {0}",
+    "snapshot_failed": "לא ניתן היה לקרוא את ההגדרות הנוכחיות של מערכת המולטימדיה, ולכן דבר לא שונה: {0}",
+    "entry_hide_failed": "הסמל של OverDrive עדיין לא מוסתר: {0}",
+    "entry_tasks_failed": "OverDrive עדיין מופיע באפליקציות האחרונות: {0}",
+    "entry_restore_failed": "הסמל של OverDrive עדיין לא חזר: {0}",
+    "icon_setting_failed": "הגדרת הסמלים של פרטי האפליקציה עדיין לא שונתה: {0}",
+    "icon_setting_restore_failed": "הגדרת הסמלים של פרטי האפליקציה עדיין לא שוחזרה: {0}",
+    "paused_hidden": "מושהה בזמן ש-OverDrive מוסתר על ידי מצב שירות.",
+    "update_held": "סיים את מצב השירות לפני עדכון OverDrive."
   },
   "screen_deterrent": {
     "default_headline": "אתה מצולם",

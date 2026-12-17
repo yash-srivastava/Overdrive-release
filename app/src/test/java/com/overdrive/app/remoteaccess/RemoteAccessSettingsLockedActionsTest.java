@@ -48,8 +48,15 @@ public class RemoteAccessSettingsLockedActionsTest {
         for (String key : LOCKED) assertFalse(key, result.getBoolean(key));
         assertFalse(result.getBoolean("dryRun"));
         assertTrue(result.getBoolean("keyFobEnabled"));
-        assertFalse(result.has("cloudFallback"));
         assertEquals(1, RemoteAccessSettings.lockedPatch(
                 new JSONObject().put("keepBluetoothOn", true)).length());
+    }
+
+    @Test
+    public void saveRequestsKeepTheCloudFallbackChoiceForTheDashboardButtons() throws Exception {
+        assertFalse(RemoteAccessSettings.lockedPatch(new JSONObject().put("cloudFallback", false))
+                .optBoolean("cloudFallback", true));
+        assertTrue(RemoteAccessSettings.lockedPatch(new JSONObject().put("cloudFallback", true))
+                .optBoolean("cloudFallback", false));
     }
 }

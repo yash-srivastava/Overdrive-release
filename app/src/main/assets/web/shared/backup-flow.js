@@ -141,7 +141,7 @@
                 '<b data-i18n="backup.trips_opt_title">Include trip history</b>' +
                 '<span data-i18n="backup.trips_opt_desc">' +
                   escapeHtml(t('backup.trips_opt_desc',
-                    'Adds your trip stats (distance, energy, cost, scores, start/end locations) to the export. Detailed per-trip telemetry is not included. The file will contain your location history — keep it private.')) +
+                    'Adds your trip stats (distance, energy, cost, scores, start/end locations) to the export. Detailed route and chart data for each trip is not included. The file will contain your location history — keep it private.')) +
                 '</span>' +
               '</span>' +
             '</label>' +
@@ -380,7 +380,7 @@
         modal.innerHTML =
             '<h2>' + escapeHtml(t('backup.restored', 'Settings restored')) + '</h2>' +
             '<div class="bk-sub">' + escapeHtml(t('backup.restart_hint',
-                'Restart the camera daemon (Daemons → Camera → Restart) to make sure every restored setting is applied.')) + '</div>' +
+                'Turn the Camera service off and on again in Background services to make sure every restored setting is applied.')) + '</div>' +
             warnHtml +
             '<div class="bk-actions">' +
               '<button class="bk-btn bk-btn-primary" id="bkDone">' + escapeHtml(t('common.ok', 'OK')) + '</button>' +

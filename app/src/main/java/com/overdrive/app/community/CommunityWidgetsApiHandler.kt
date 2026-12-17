@@ -329,6 +329,9 @@ object CommunityWidgetsApiHandler {
         return Canon(json, obj)
     }
 
+    /** [doc] as this handler would publish or import it (canonical, `tap` stripped), or null when it refuses it. */
+    internal fun shareableDoc(doc: JSONObject): String? = try { canonicalise(doc).json } catch (_: Throwable) { null }
+
     private fun utf8Size(s: String): Int = s.toByteArray(Charsets.UTF_8).size
 
     /** Removes every `tap` key (v1 widgets carry no actions); true when anything was removed. */

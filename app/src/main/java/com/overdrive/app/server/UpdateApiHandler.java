@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.updater.AppUpdater;
+import com.overdrive.app.updater.UpdateHold;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -420,6 +421,12 @@ public class UpdateApiHandler {
         // "Install Anyway" in the confirmation modal.
         if (!path.contains("confirm=true")) {
             HttpResponse.sendJsonError(out, Messages.get("errors.update_missing_confirm"));
+            return;
+        }
+
+        // A hidden Service Mode visit holds every update: the owner ends the visit first.
+        if (UpdateHold.isHeld()) {
+            HttpResponse.sendJsonError(out, Messages.get("service_mode.update_held"));
             return;
         }
 

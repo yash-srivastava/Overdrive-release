@@ -700,7 +700,7 @@ public final class AutomationApiHandler {
         }
         TEST_EXECUTOR.submit(() -> {
             try {
-                Automations.runActionList(ActionGroups.getActions(id));
+                Automations.runActionListExplicitly(ActionGroups.getActions(id));
             } catch (Throwable t) {
                 logger.error("Action group " + id + " failed", t);
             }

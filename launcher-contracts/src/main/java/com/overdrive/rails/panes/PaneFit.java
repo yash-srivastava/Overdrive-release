@@ -22,7 +22,9 @@ import androidx.annotation.Nullable;
  * Auto: an app that can't resize is scaled (Android keeps it at its first size on every display); one that asks for
  * the other orientation at run time gets a display of that shape; one that declares portrait only gets the phone
  * column; any other gets the tablet layout where that stays readable, else the phone column if it is a portrait app on
- * phones ({@link #SHAPE_PORTRAIT_FIRST}), else the pane as it is.
+ * phones ({@link #SHAPE_PORTRAIT_FIRST}), else the pane as it is. On an upright head unit screen, a pane at least as
+ * tall as it is wide is a portrait window already: Auto's phone column is then the whole pane, with no bands
+ * ({@link #column}); the owner's Phone choice keeps today's phone shape.
  */
 public final class PaneFit {
     private PaneFit() {}
@@ -151,7 +153,7 @@ public final class PaneFit {
             case MODE_SCALED:
                 return scaled(paneW, paneH, dpi, headW, headH, headDpi, shape);
             default:
-                return auto(paneW, paneH, dpi, shape);
+                return auto(paneW, paneH, dpi, shape, upright(headW, headH, headDpi));
         }
     }
 
@@ -169,19 +171,40 @@ public final class PaneFit {
 
     @NonNull
     static Plan auto(int paneW, int paneH, int dpi, int shape) {
+        return auto(paneW, paneH, dpi, shape, false);
+    }
+
+    /** {@link #auto}, on a head unit screen that is {@code uprightScreen} (taller than wide, as the Seal's turned one). */
+    @NonNull
+    static Plan auto(int paneW, int paneH, int dpi, int shape, boolean uprightScreen) {
         // What it asks for now wins over what it declares or is known for
-        if ((shape & SHAPE_ASKS_PORTRAIT) != 0) return phone(paneW, paneH, dpi);
+        if ((shape & SHAPE_ASKS_PORTRAIT) != 0) return column(paneW, paneH, dpi, uprightScreen);
         if ((shape & SHAPE_ASKS_LANDSCAPE) != 0) {
             Plan t = tablet(paneW, paneH, dpi);
             return t.readable ? t : fill(paneW, paneH, dpi);
         }
         if ((shape & SHAPE_FILLS_PANE) != 0) return fill(paneW, paneH, dpi);
         // It turns portrait whatever its window (Android 10 lays it out in a landscape one anyway; 12 letterboxes it)
-        if ((shape & SHAPE_PORTRAIT) != 0) return phone(paneW, paneH, dpi);
+        if ((shape & SHAPE_PORTRAIT) != 0) return column(paneW, paneH, dpi, uprightScreen);
         Plan t = tablet(paneW, paneH, dpi);
         if (t.readable) return t;
-        if ((shape & SHAPE_PORTRAIT_FIRST) != 0) return phone(paneW, paneH, dpi);
+        if ((shape & SHAPE_PORTRAIT_FIRST) != 0) return column(paneW, paneH, dpi, uprightScreen);
         return fill(paneW, paneH, dpi);
+    }
+
+    /**
+     * Auto's phone column: on an upright screen a pane at least as tall as it is wide is a portrait window already, so
+     * its app gets all of it (no bands left and right); anywhere else the {@link #phone} column.
+     */
+    @NonNull
+    static Plan column(int paneW, int paneH, int dpi, boolean uprightScreen) {
+        if (uprightScreen && paneH >= paneW) return new Plan(KIND_PHONE, paneW, paneH, dpi, 1f, 0f, 0f, false);
+        return phone(paneW, paneH, dpi);
+    }
+
+    /** Whether the head unit's app area {@code w} by {@code h} at {@code dpi} is upright (taller than wide); false when unknown. */
+    static boolean upright(int w, int h, int dpi) {
+        return valid(w, h, dpi) && h > w;
     }
 
     /**

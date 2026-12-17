@@ -172,7 +172,7 @@ final class WifiConnectionInfoReader {
         return null;
     }
 
-    private static Object wifiService() throws Exception {
+    static Object wifiService() throws Exception {
         try {
             com.overdrive.app.shell.HiddenApiBypass.INSTANCE.bypass();
         } catch (Throwable ignored) {
@@ -217,8 +217,21 @@ final class WifiConnectionInfoReader {
         }
         int networkId = info.getNetworkId();
         Boolean apHint = meterHint(info);
+        for (Object value : configuredNetworks(service)) {
+            if (!(value instanceof WifiConfiguration)) continue;
+            WifiConfiguration config = (WifiConfiguration) value;
+            if (config.networkId != networkId) continue;
+            // Both fields are @SystemApi (absent from the compile SDK); a missing field refuses.
+            int override = WifiConfiguration.class.getField("meteredOverride").getInt(config);
+            boolean savedHint = WifiConfiguration.class.getField("meteredHint").getBoolean(config);
+            return new OwnerMetering(networkId, apHint, savedHint, override);
+        }
+        throw new IllegalStateException("connected Wi-Fi config absent or redacted");
+    }
+
+    static List<?> configuredNetworks(Object service) throws Exception {
         Class<?> api = Class.forName("android.net.wifi.IWifiManager");
-        // Android 10: (package); Android 11: (package, featureId);
+        // Android 9: (); Android 10: (package); Android 11: (package, featureId);
         // newer framework: (package, featureId, callerNetworksOnly).
         Method method = connectionInfoMethod(api, "getConfiguredNetworks", String.class, String.class, boolean.class);
         Object result;
@@ -230,8 +243,12 @@ final class WifiConnectionInfoReader {
                 result = method.invoke(service, SHELL_PACKAGE, null);
             } else {
                 method = connectionInfoMethod(api, "getConfiguredNetworks", String.class);
-                if (method == null) throw new NoSuchMethodException("getConfiguredNetworks");
-                result = method.invoke(service, SHELL_PACKAGE);
+                if (method != null) {
+                    result = method.invoke(service, SHELL_PACKAGE);
+                } else {
+                    // Android 9 also masks saved credentials in this non-privileged API.
+                    result = api.getMethod("getConfiguredNetworks").invoke(service);
+                }
             }
         }
         // IWifiManager returns ParceledListSlice, not List, on Android 10+.
@@ -240,16 +257,19 @@ final class WifiConnectionInfoReader {
         if (!(entries instanceof List)) {
             throw new IllegalStateException("saved Wi-Fi configs unavailable");
         }
-        for (Object value : (List<?>) entries) {
-            if (!(value instanceof WifiConfiguration)) continue;
-            WifiConfiguration config = (WifiConfiguration) value;
-            if (config.networkId != networkId) continue;
-            // Both fields are @SystemApi (absent from the compile SDK); a missing field refuses.
-            int override = WifiConfiguration.class.getField("meteredOverride").getInt(config);
-            boolean savedHint = WifiConfiguration.class.getField("meteredHint").getBoolean(config);
-            return new OwnerMetering(networkId, apHint, savedHint, override);
+        return (List<?>) entries;
+    }
+
+    /** Read the existing scan cache without asking the radio to start a scan. */
+    static List<?> cachedScanResults(Object service) throws Exception {
+        Class<?> api = Class.forName("android.net.wifi.IWifiManager");
+        Method method = connectionInfoMethod(api, "getScanResults", String.class, String.class);
+        Object result = method != null ? method.invoke(service, SHELL_PACKAGE, null)
+                : api.getMethod("getScanResults", String.class).invoke(service, SHELL_PACKAGE);
+        if (!(result instanceof List)) {
+            throw new IllegalStateException("cached Wi-Fi scan results unavailable");
         }
-        throw new IllegalStateException("connected Wi-Fi config absent or redacted");
+        return (List<?>) result;
     }
 
     /** Android 11+ takes (package, featureId); Android 10 takes (package). */

@@ -14,6 +14,7 @@ import android.util.Log;
 import com.overdrive.app.auth.PinSession;
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.overlay.SetupGuideDialog;
 
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -164,6 +165,8 @@ public final class AutoStartReapply {
 
     /** Null when BYD's dialog may open now; reads the daemon, so off the main thread. */
     private static String gateReason(Context context) {
+        // A hidden Service Mode visit opens nothing by itself; the attempt waits for the visit to end.
+        if (ServiceVisit.isHiddenInConfig()) return "hidden Service Mode visit";
         if (!isScreenOn(context)) return "screen off or unknown";
         return DrivingSafetyGuard.isMovementBlockedViaDaemon()
                 ? "not parked (or vehicle state unavailable)" : null;

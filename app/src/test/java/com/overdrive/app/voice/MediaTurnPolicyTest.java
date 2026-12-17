@@ -50,6 +50,16 @@ public class MediaTurnPolicyTest {
     }
 
     @Test
+    public void mediaVolumeIsLoweredOnlyWithTheToggleOffAndMediaPlaying() {
+        assertTrue(MediaTurnPolicy.lowersVolume(true, false, true, false));
+        assertFalse(MediaTurnPolicy.lowersVolume(false, false, true, false));
+        assertFalse(MediaTurnPolicy.lowersVolume(true, true, true, false));
+        assertFalse(MediaTurnPolicy.lowersVolume(true, false, false, false));
+        assertFalse(MediaTurnPolicy.lowersVolume(true, false, true, true));
+        assertFalse(MediaTurnPolicy.lowersVolume(false, true, false, true));
+    }
+
+    @Test
     public void onlyMediaTheEnginePausedIsResumedAndOnlyWhenTheUserWantsItBack() {
         assertTrue(MediaTurnPolicy.shouldResume(true, true));
         assertFalse(MediaTurnPolicy.shouldResume(true, false));

@@ -3,6 +3,7 @@ package com.overdrive.app.recording;
 import android.content.Context;
 
 import com.overdrive.app.camera.AvcHalWarmup;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.logging.DaemonLogger;
@@ -57,7 +58,22 @@ public class RecordingModeManager {
     
     // User selection loaded from persisted config. DiLink 5 ACC/gear lifecycle
     // transitions change modeActive only; they must not overwrite this value.
+    // A hidden Service Mode visit that doesn't keep the dashcam is the exception:
+    // it runs NONE here and keeps the user's selection in serviceVisitHeld.
     private volatile Mode currentMode = Mode.NONE;  // Default: no recording
+    // The user's configured mode while a hidden Service Mode visit holds car-on
+    // recording off (the manager runs NONE meanwhile), else null. Nothing is
+    // saved: getCurrentMode() and the persisted mode stay the user's. Written
+    // under the manager monitor.
+    private volatile Mode serviceVisitHeld = null;
+    // Visit changes, followed off the visit's notifier thread: a hold or a
+    // release can take a few seconds (recording stop, warmup, camera start).
+    private final ServiceVisit.Listener serviceVisitListener = hidden -> {
+        Thread worker = new Thread(() -> followServiceVisit(hidden ? "visit started" : "visit ended"),
+                "RecordingServiceVisit");
+        worker.setDaemon(true);
+        worker.start();
+    };
     private volatile boolean accIsOn = false;  // Default: ACC OFF — wait for AccSentryDaemon to confirm
     private volatile int currentGear = GEAR_P;  // Default: Park
 
@@ -106,6 +122,10 @@ public class RecordingModeManager {
         this.context = context;
         this.pipeline = pipeline;
         this.proximityController = new ProximityGuardController(context, pipeline);
+        // Back to monitoring, the camera drops to the monitor rate at once. Off the controller's lock and its trigger
+        // scheduler: a profile change can call the vendor HAL inline.
+        proximityController.setCameraProfileListener(
+                () -> cameraProfileExecutor.execute(this::reconcileCameraProfile));
         this.avcWarmup = new AvcHalWarmup();
 
         // Tell the pipeline to consult us before idle-shutdown tears it down.
@@ -151,6 +171,13 @@ public class RecordingModeManager {
 
         // Load persisted mode from config
         loadPersistedMode();
+
+        // A hidden Service Mode visit that doesn't keep the dashcam holds car-on
+        // recording off: one already on (a daemon restart mid-visit) before the
+        // boot auto-activate below, and every later start or end. ACC still reads
+        // OFF here, so this only sets the mode.
+        ServiceVisit.addListener(serviceVisitListener);
+        reconcileServiceVisit("manager start");
 
         logger.info("RecordingModeManager initialized: mode=" + currentMode);
         
@@ -415,6 +442,13 @@ public class RecordingModeManager {
                     continue;
                 }
                 if (!resyncTickerRunning) return;
+                // Backstop for a visit whose keep options change while it stays
+                // hidden (the visit's listener hears only hidden/shown changes).
+                try {
+                    followServiceVisit("periodic check");
+                } catch (Exception e) {
+                    logger.warn("Service Mode recording check error: " + e.getMessage());
+                }
                 try {
                     resyncFromHardware("periodic");
                 } catch (Exception e) {
@@ -1698,9 +1732,83 @@ public class RecordingModeManager {
     // see modeActive=false, and queue a redundant retry.
     private static final long COLD_START_RESYNC_DELAY_MS = 8_000L;
     
+    // ── Service Mode: a hidden visit that doesn't keep the dashcam ──────────
+
+    /** A hidden Service Mode visit that doesn't keep the dashcam: car-on recording is treated as off. */
+    public static boolean dashcamHeldOff() {
+        return ServiceVisit.suppresses(ServiceVisit.KEEP_DASHCAM);
+    }
+
+    /** Follows a visit change; the OEM dashcam mirror then resolves again, since its car-on axis follows too. */
+    private void followServiceVisit(String reason) {
+        if (reconcileServiceVisit(reason)) {
+            com.overdrive.app.server.OemDashcamApiHandler.scheduleLifecycleRecalc();
+        }
+    }
+
     /**
-     * Set recording mode.
+     * Puts the manager in step with the visit: NONE while it holds the dashcam
+     * off, the configured mode again after it. With ACC on this is the normal
+     * mode switch (recording stops, or starts again through the warmup and its
+     * usual gates). With ACC off only the mode changes, so a parked Sentry
+     * recording is never touched and the next ACC ON starts what is configured.
+     * Nothing is saved. Returns whether anything changed.
+     */
+    private boolean reconcileServiceVisit(String reason) {
+        if (dashcamHeldOff() == (serviceVisitHeld != null)) return false;  // in step (the usual case)
+        synchronized (lifecycleSerializer) {
+            if (shuttingDown) return false;
+            boolean holdOff = dashcamHeldOff();
+            Mode target;
+            synchronized (this) {
+                Mode held = serviceVisitHeld;
+                if (holdOff == (held != null)) return false;
+                if (holdOff) {
+                    serviceVisitHeld = currentMode;
+                    target = Mode.NONE;
+                } else {
+                    serviceVisitHeld = null;
+                    target = held;
+                }
+                logger.info("Service Mode " + reason + ": car-on recording "
+                    + (holdOff ? "held off (configured " + currentMode + ")" : "resumes (" + target + ")")
+                    + ", ACC " + (accIsOn ? "ON" : "OFF"));
+                if (!accIsOn || currentMode == target) {
+                    currentMode = target;
+                    return true;
+                }
+            }
+            switchMode(target, false);
+            return true;
+        }
+    }
+
+    /**
+     * Set recording mode (the user's pick; saved).
      * Enforces mutual exclusivity by deactivating current mode before activating new.
+     *
+     * <p>While a hidden Service Mode visit holds car-on recording off, the pick
+     * is saved and starts when the visit ends.
+     */
+    public void setMode(Mode mode) {
+        synchronized (lifecycleSerializer) {
+            boolean held;
+            synchronized (this) {
+                held = serviceVisitHeld != null;
+                if (held) serviceVisitHeld = mode;
+            }
+            if (held) {
+                logger.info("Recording mode " + mode + " saved; car-on recording stays off until the "
+                    + "Service Mode visit ends");
+                persistMode(mode);
+                return;
+            }
+            switchMode(mode, true);
+        }
+    }
+
+    /**
+     * Switch the recording mode, saving it only when {@code persist}.
      *
      * <p>Held under {@link #lifecycleSerializer} for the duration so concurrent
      * setMode/onAccStateChanged calls can't interleave their snapshot+I/O
@@ -1710,7 +1818,7 @@ public class RecordingModeManager {
      * post-acquire re-validation so a state change between the snapshot and
      * the I/O (e.g., ACC OFF arriving on a sibling thread) is honored.
      */
-    public void setMode(Mode mode) {
+    private void switchMode(Mode mode, boolean persist) {
         synchronized (lifecycleSerializer) {
             Mode oldMode;
             final Mode targetMode = mode;
@@ -1912,10 +2020,12 @@ public class RecordingModeManager {
             // monitor-acquisition note above). Still done EARLY (before
             // activation) so a crash during activation doesn't lose the
             // user's persisted setting.
-            try {
-                persistMode(mode);
-            } catch (Exception persistErr) {
-                logger.warn("persistMode failed for " + mode + ": " + persistErr.getMessage());
+            if (persist) {
+                try {
+                    persistMode(mode);
+                } catch (Exception persistErr) {
+                    logger.warn("persistMode failed for " + mode + ": " + persistErr.getMessage());
+                }
             }
 
             // Deactivate runs unconditionally with no re-validation.
@@ -1956,10 +2066,12 @@ public class RecordingModeManager {
     }
     
     /**
-     * Get current recording mode.
+     * Get current recording mode: the user's, also while a hidden Service Mode
+     * visit holds car-on recording off.
      */
     public Mode getCurrentMode() {
-        return currentMode;
+        Mode held = serviceVisitHeld;
+        return held != null ? held : currentMode;
     }
     
     /**
@@ -2947,10 +3059,12 @@ public class RecordingModeManager {
     }
 
     /**
-     * Pushed by the surveillance engine when motion activity begins (first
-     * motion) or ends (recording stops) so the parked-idle throttle can ramp
-     * the camera fps between idle and full promptly, rather than waiting for the
-     * 30s resync tick. reconcileCameraProfile self-serializes on reconcileLock;
+     * Pushed by the surveillance engine when its full-rate hold changes (an
+     * event recording starts; the hold after the event runs out) so the
+     * parked-idle throttle can ramp the camera fps between idle and full
+     * promptly, rather than waiting for the 30s resync tick — and when a motion
+     * candidate ends a quiet-tier run, so the AI cadence restores at once.
+     * reconcileCameraProfile self-serializes on reconcileLock;
      * a no-op when the throttle is off (desiredCameraState returns the same
      * intent). Cheap and idempotent — safe to call on every motion edge.
      */
@@ -3019,6 +3133,11 @@ public class RecordingModeManager {
     // pipeline setters are volatile + idempotent, so cross-reconcile coherence is
     // the only requirement). Always innermost — reconcile takes no other lock.
     private final Object reconcileLock = new Object();
+    // Reconciles asked by the proximity controller (see its setCameraProfileListener).
+    private final java.util.concurrent.Executor cameraProfileExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(
+                    com.overdrive.app.daemon.DaemonThreads.factory("CameraProfile",
+                            com.overdrive.app.daemon.DaemonThreads.Work.CONTROL));
 
     private void reconcileCameraProfile() {
         // Serialize against peer reconciles so the setter group (lane/stride/
@@ -3055,15 +3174,34 @@ public class RecordingModeManager {
                                          // (ProximityGuardController, or nobody for BS-only)
         final String why;            // for the log line
         final boolean idle;          // rung 4: no consumer needs the camera
+        final int sentryRate;        // parked Sentry idle-throttle verdict: SENTRY_RATE_*, 0 = n/a
         CameraIntent(boolean laneEnabled, int fps, boolean ownStrideBitrate, String why) {
-            this(laneEnabled, fps, ownStrideBitrate, why, false);
+            this(laneEnabled, fps, ownStrideBitrate, why, false, 0);
         }
         CameraIntent(boolean laneEnabled, int fps, boolean ownStrideBitrate, String why,
                 boolean idle) {
+            this(laneEnabled, fps, ownStrideBitrate, why, idle, 0);
+        }
+        CameraIntent(boolean laneEnabled, int fps, boolean ownStrideBitrate, String why,
+                boolean idle, int sentryRate) {
             this.laneEnabled = laneEnabled; this.fps = fps;
             this.ownStrideBitrate = ownStrideBitrate; this.why = why;
             this.idle = idle;
+            this.sentryRate = sentryRate;
         }
+    }
+
+    private static final int SENTRY_RATE_IDLE = 1;
+    private static final int SENTRY_RATE_FULL = 2;
+    // Verdict behind the last applied intent, for one "Sentry rate" line per real switch.
+    private int lastSentryRate = 0;  // guarded by reconcileLock
+    // The last reconcile applied the quiet-tier AI cadence (#174). Written under reconcileLock,
+    // read by the surveillance engine: a motion candidate must reconcile at once only then.
+    private volatile boolean quietTierApplied = false;
+
+    /** True while the quiet-tier AI cadence (#174) is applied, so a motion candidate must reconcile at once. */
+    public boolean isQuietTierApplied() {
+        return quietTierApplied;
     }
 
     /**
@@ -3097,8 +3235,9 @@ public class RecordingModeManager {
      * (desiredCameraState's parity floor and reconcileCameraProfileLocked's AI
      * interval) so they can never disagree within a reconcile pass. Because it
      * requires {@code !hasActiveSurveillanceMotion()}, the first motion edge
-     * makes it false in the SAME reconcile that the engine pushes — so HAL fps
-     * and AI cadence ramp back to full together, atomically.
+     * makes it false in the SAME reconcile that the engine pushes — so the idle
+     * HAL floor and the AI cadence restore to the full cadence together,
+     * atomically (the HAL itself leaves the idle fps only for confirmed motion).
      *
      * <p>{@code surveillanceQuietTierMinutes == 0} disables the tier (returns
      * false always), preserving the pre-#174 constant cadence.
@@ -3184,21 +3323,25 @@ public class RecordingModeManager {
                                 + ", controller owns stride/bitrate)");
             }
             // Parked-idle surveillance throttle (default-OFF opt-in): while ARMED
-            // surveillance sits idle (no active motion, not CONTINUOUS mode) drop
+            // surveillance sits idle (no confirmed motion, not CONTINUOUS mode) drop
             // the shared camera HAL to the low idle fps to cut capture-rail +
             // compose/encode power. The recorder lane stays ON at stride 1 so the
             // pre-record ring keeps filling; detection parity is preserved because
             // reconcileCameraProfileLocked() co-sets the AI-lane wall-clock readback
             // interval so the motion cadence is held at today's rate regardless of
-            // this HAL fps. On first-motion the engine pushes a reconcile
-            // (onSurveillanceActivityChanged) → hasActiveSurveillanceMotion() flips
-            // true → this branch is skipped → HAL ramps back to the full fps below.
-            // streamFps floor is preserved so an open live-view is never starved.
+            // this HAL fps. The camera leaves the idle fps only for CONFIRMED motion:
+            // when an event recording starts the engine pushes a reconcile
+            // (onSurveillanceActivityChanged) → holdsSurveillanceFullRate() flips true
+            // → full fps below; it stays there until the event has ended and the hold
+            // after the last confirmed motion has run out. A motion candidate that is
+            // not yet sustained or confirmed keeps the idle fps (the pre-roll and first
+            // second of an event at the idle fps are accepted); detection keeps its
+            // cadence because the idle floor below equals the AI cadence. streamFps
+            // floor is preserved so an open live-view is never starved.
             if (!proximity
                     && UnifiedConfigManager.isSurveillanceIdleThrottle()
                     && pipeline.isSurveillanceMode()
-                    && !pipeline.isContinuousSurveillance()
-                    && !pipeline.hasActiveSurveillanceMotion()) {
+                    && !pipeline.isContinuousSurveillance()) {
                 // Self-enforcing parity floor: the wall-clock readback gate can only
                 // DROP frames the HAL delivers, never manufacture them — so if the
                 // idle HAL fps were below the motion cadence (survFps/aiReadbackModulo,
@@ -3226,7 +3369,12 @@ public class RecordingModeManager {
                 // Only actually throttle if idle fps is below the full rate;
                 // otherwise fall through so we don't log a misleading "idle".
                 if (idleFps < fps) {
-                    return new CameraIntent(true, idleFps, true, "recording:surveillance-idle");
+                    if (!pipeline.holdsSurveillanceFullRate()) {
+                        return new CameraIntent(true, idleFps, true, "recording:surveillance-idle",
+                                false, SENTRY_RATE_IDLE);
+                    }
+                    return new CameraIntent(true, fps, true, "recording:continuous-style",
+                            false, SENTRY_RATE_FULL);
                 }
             }
             // Continuous-style: own stride/bitrate (stride 1 + full bitrate).
@@ -3326,7 +3474,11 @@ public class RecordingModeManager {
      *  Applies {@link #desiredCameraState()}. No START/STOP here (see SCOPE note). */
     private void reconcileCameraProfileLocked() {
         try {
-            if (!pipeline.isRunning()) return;
+            if (!pipeline.isRunning()) {
+                lastSentryRate = 0;
+                quietTierApplied = false;
+                return;
+            }
             CameraIntent want = desiredCameraState();
             reconcileDiLink5IdleSource(want);
             boolean freshFrameDemand = want.laneEnabled
@@ -3338,6 +3490,14 @@ public class RecordingModeManager {
             int prevFps = pipeline.getCameraTargetFps();
             pipeline.setRecorderLaneEnabled(want.laneEnabled);
             pipeline.setCameraTargetFps(want.fps);
+            // One line per real parked Sentry rate switch, with its reason (a motion
+            // candidate never switches it; the engine notes those, rate-limited).
+            int prevSentryRate = lastSentryRate;
+            lastSentryRate = want.sentryRate;
+            if (prevSentryRate != 0 && want.sentryRate != 0 && want.sentryRate != prevSentryRate) {
+                logger.info("Sentry rate: " + prevFps + " -> " + want.fps + " fps, "
+                        + pipeline.surveillanceRateReason());
+            }
             // Parked-idle throttle: pin the AI motion-readback cadence to today's
             // rate (survFps/3 Hz → period 3000/survFps ms) via a wall-clock gate,
             // so the frame-counted native motion pipeline sees IDENTICAL cadence
@@ -3373,14 +3533,17 @@ public class RecordingModeManager {
                 // same reconcile, restoring the full-rate targetMs above alongside the
                 // HAL ramp-up. Accepted tradeoff: worst-case first-motion detection
                 // latency rises to ~1/quietTierAiFps() for that first frame only.
-                if (isQuietTierActive()) {
+                boolean quietTier = isQuietTierActive();
+                if (quietTier) {
                     int quietFps = quietTierAiFps();
                     if (quietFps > 0) {
                         targetMs = Math.round(1000.0 / quietFps * 0.8);
                     }
                 }
+                quietTierApplied = quietTier;
                 pipeline.setAiReadbackMinIntervalMs(targetMs);
             } else {
+                quietTierApplied = false;
                 pipeline.setAiReadbackMinIntervalMs(0L);
             }
             if (want.ownStrideBitrate) {
@@ -3866,20 +4029,28 @@ public class RecordingModeManager {
     private static final long ACC_OFF_CONFIRM_SPACING_MS = 180L;
 
     private void loadPersistedMode() {
+        Mode loaded;
         try {
             JSONObject recording = UnifiedConfigManager.getRecording();
             String modeStr = recording.optString("mode", "NONE");
-            
+
             try {
-                currentMode = Mode.valueOf(modeStr.toUpperCase());
-                logger.info("Loaded persisted mode: " + currentMode);
+                loaded = Mode.valueOf(modeStr.toUpperCase());
+                logger.info("Loaded persisted mode: " + loaded);
             } catch (IllegalArgumentException e) {
                 logger.warn("Invalid persisted mode: " + modeStr + ", using NONE");
-                currentMode = Mode.NONE;
+                loaded = Mode.NONE;
             }
         } catch (Exception e) {
             logger.error("Failed to load persisted mode: " + e.getMessage());
-            currentMode = Mode.NONE;
+            loaded = Mode.NONE;
+        }
+        // While a hidden Service Mode visit holds car-on recording off the
+        // manager keeps running NONE; the loaded mode starts when it ends.
+        if (serviceVisitHeld != null) {
+            serviceVisitHeld = loaded;
+        } else {
+            currentMode = loaded;
         }
     }
     
@@ -3924,6 +4095,7 @@ public class RecordingModeManager {
      */
     public void shutdown() {
         logger.info("Shutting down RecordingModeManager...");
+        ServiceVisit.removeListener(serviceVisitListener);
 
         // Set the abort flag BEFORE acquiring lifecycleSerializer. Any peer
         // setMode/onAccStateChanged/onGearChanged that's already queued on

@@ -1,0 +1,49 @@
+  Window #9 Window{77a1b2c u0 Splash Screen com.byd.avc EXITING}:
+    mDisplayId=0 stackId=31 mSession=Session{e2f3a41 5120:u0a10133} mClient=android.os.BinderProxy@2a3b4c5
+    mOwnerUid=10133 mShowToOwnerOnly=true package=com.byd.avc appop=NONE
+    mAttrs={(0,0)(fillxfill) sim={adjust=pan} ty=APPLICATION_STARTING fmt=TRANSLUCENT wanim=0x1030465
+      fl=NOT_FOCUSABLE NOT_TOUCHABLE LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR ALT_FOCUSABLE_IM HARDWARE_ACCELERATED DRAWS_SYSTEM_BAR_BACKGROUNDS
+      pfl=FAKE_HARDWARE_ACCELERATED FORCE_DRAW_STATUS_BAR_BACKGROUND}
+    Requested w=1920 h=1080 mLayoutSeq=2208
+    mViewVisibility=0x0 mHaveFrame=true mObscured=false
+    mSeq=0 mSystemUiVisibility=0x0
+    mGivenContentInsets=[0,0][0,0] mGivenVisibleInsets=[0,0][0,0]
+    mHasSurface=false isReadyForDisplay()=false mWindowRemovalAllowed=true
+    Frames: containing=[0,0][1920,1080] parent=[0,0][1920,1080]
+        display=[0,0][1920,1080] overscan=[0,0][1920,1066]
+        content=[0,84][1920,976] visible=[0,84][1920,976]
+        decor=[0,0][1920,1080]
+        outset=[0,0][1920,1080]
+    mFrame=[0,0][1920,1080] last=[0,0][1920,1080]
+    isOnScreen=false
+    isVisible=false
+    mEmbeddedDisplayContents={}
+  Window #10 Window{3d5e6f1 u0 com.byd.avc/com.byd.avc.AutoVideoActivity}:
+    mDisplayId=0 stackId=31 mSession=Session{e2f3a41 5120:u0a10133} mClient=android.os.BinderProxy@8c7d6e5
+    mOwnerUid=10133 mShowToOwnerOnly=true package=com.byd.avc appop=NONE
+    mAttrs={(0,0)(fillxfill) sim={adjust=pan forwardNavigation} ty=BASE_APPLICATION wanim=0x1030465
+      fl=KEEP_SCREEN_ON LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR SPLIT_TOUCH HARDWARE_ACCELERATED TRANSLUCENT_STATUS TRANSLUCENT_NAVIGATION DRAWS_SYSTEM_BAR_BACKGROUNDS
+      vsysui=LAYOUT_STABLE LAYOUT_HIDE_NAVIGATION LAYOUT_FULLSCREEN}
+    Requested w=1920 h=1080 mLayoutSeq=2210
+    mBaseLayer=21000 mSubLayer=0    mToken=AppWindowToken{b4c5d6e token=Token{f6e7d8c ActivityRecord{a1b2c3d u0 com.byd.avc/.AutoVideoActivity t31}}}
+    mViewVisibility=0x0 mHaveFrame=true mObscured=false
+    mSeq=0 mSystemUiVisibility=0x0
+    mGivenContentInsets=[0,0][0,0] mGivenVisibleInsets=[0,0][0,0]
+    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false
+    Frames: containing=[0,0][1920,1080] parent=[0,0][1920,1080]
+        display=[0,0][1920,1080] overscan=[0,0][1920,1066]
+        content=[0,84][1920,976] visible=[0,84][1920,976]
+        decor=[0,0][1920,1080]
+        outset=[0,0][1920,1080]
+    mFrame=[0,0][1920,1080] last=[0,0][1920,1080]
+     cutout=DisplayCutout{insets=Rect(0, 0 - 0, 0) boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]}} last=DisplayCutout{insets=Rect(0, 0 - 0, 0) boundingRect={Bounds=[Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0), Rect(0, 0 - 0, 0)]}}
+    Cur insets: overscan=[0,0][0,14] content=[0,84][0,104] visible=[0,84][0,104] stable=[0,84][0,104] outsets=[0,0][0,0]    Lst insets: overscan=[0,0][0,14] content=[0,84][0,104] visible=[0,84][0,104] stable=[0,84][0,104] outset=[0,0][0,0]
+     surface=[0,0][0,0]
+    WindowStateAnimator{c7d8e9f com.byd.avc/com.byd.avc.AutoVideoActivity}:
+      mSurface=Surface(name=com.byd.avc/com.byd.avc.AutoVideoActivity)/@0x1b2c3d4
+      Surface: shown=true layer=0 alpha=1.0 rect=(0.0,0.0) 1920 x 1080 transform=(1.0, 0.0, 1.0, 0.0)
+      mDrawState=HAS_DRAWN       mLastHidden=false
+    mForceSeamlesslyRotate=false seamlesslyRotate: pending=null finishedFrameNumber=0
+    isOnScreen=true
+    isVisible=true
+    mEmbeddedDisplayContents={}
