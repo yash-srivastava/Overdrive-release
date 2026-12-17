@@ -108,11 +108,15 @@ public final class ClusterLayoutAppOverlay {
         });
     }
 
-    /** The bounding box of the layout's slots (the area it projects into); null without slots. */
+    /**
+     * The area the layout projects into: the slots' bounding box when the slots fill it (a band), else
+     * the largest slot, so a box spanning a gap (two side slots around the car's own speedometer) is
+     * never used. Null without slots.
+     */
     static Rect projectionArea(List<ClusterLayouts.InputSlot> slots) {
         List<int[]> boxes = new ArrayList<>();
         for (ClusterLayouts.InputSlot s : slots) boxes.add(new int[] {s.left, s.top, s.width, s.height});
-        int[] b = unionArea(boxes);
+        int[] b = chooseArea(boxes);
         return b == null ? null : new Rect(b[0], b[1], b[0] + b[2], b[1] + b[3]);
     }
 
@@ -127,6 +131,21 @@ public final class ClusterLayoutAppOverlay {
             b = Math.max(b, x[1] + x[3]);
         }
         return l == Integer.MAX_VALUE ? null : new int[] {l, t, r - l, b - t};
+    }
+
+    /** The bounding box when the boxes fill it (within 1 %), else the largest box; null if none. */
+    static int[] chooseArea(List<int[]> boxes) {
+        int[] union = unionArea(boxes);
+        if (union == null) return null;
+        long sum = 0;
+        int[] largest = null;
+        for (int[] x : boxes) {
+            if (x[2] <= 0 || x[3] <= 0) continue;
+            sum += (long) x[2] * x[3];
+            if (largest == null || (long) x[2] * x[3] > (long) largest[2] * largest[3]) largest = x;
+        }
+        long box = (long) union[2] * union[3];
+        return sum >= box - box / 100 ? union : largest;
     }
 
     /** True while [tasks] has a task on [displayId]; true also when the list could not be read. */
@@ -145,7 +164,9 @@ public final class ClusterLayoutAppOverlay {
         try {
             return DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_CLUSTER_APP_WINDOW);
         } catch (Throwable t) {
-            return false;
+            // Fail closed: a guard that can't be read must not leave a window up over the cluster.
+            CameraDaemon.log("Cluster layouts: app overlay guard check failed, removing: " + t);
+            return true;
         }
     }
 
@@ -153,9 +174,14 @@ public final class ClusterLayoutAppOverlay {
         synchronized (LOCK) {
             if (current != resource) return;
         }
-        String why = !live.getAsBoolean() ? "layout ended"
-                : movingBlocked() ? "car moving, driving-safety guard"
-                : hasTask(ClusterTaskSnapshot.read(), resource.virtualDisplayId) ? null : "app closed";
+        String why;
+        try {
+            why = !live.getAsBoolean() ? "layout ended"
+                    : movingBlocked() ? "car moving, driving-safety guard"
+                    : hasTask(ClusterTaskSnapshot.read(), resource.virtualDisplayId) ? null : "app closed";
+        } catch (Throwable t) {
+            why = "check failed: " + t;   // fail closed
+        }
         if (why == null) {
             WORKER.schedule(() -> check(resource, live), CHECK_MS, TimeUnit.MILLISECONDS);
             return;
