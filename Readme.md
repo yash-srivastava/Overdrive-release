@@ -548,6 +548,39 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v72.0: Community Home Designs, Car Tiles & Hide OverDrive in Service Mode
+
+#### 🏠 OverDrive Launcher
+
+- **Community home designs** — Browse, try, use and share home designs under Customise › Community, and keep up to 12 saved layouts with a one-tap switch while parked.
+- **Car value and Car control tiles** — New home tiles show a live car reading or control a car function, in several sizes, as a Box or Circle, with or without a card. Controls go through the same safety checks as automations.
+- **Climate power** — An Off/On key with the bar's climate keys, and a Turn off button in the climate panel.
+- **Heading-up maps** — The OD map and the cluster's Navigator map keep the direction of travel up, in free drive and navigation, and hold it while standing and in R.
+- **Reverse camera view** — The bar over BYD's camera view sits exactly on BYD's bar, with no strip of BYD's bar above it, and the launcher holds back its work while the view is up.
+- **Smoother panes** — No black pane after Home, a hidden pane app stays ready for two minutes, and open panels lay out at once when the screen turns.
+- **Languages** — Updated Italian.
+
+##### 🎛️ Custom Layouts
+
+- **8.8" clusters** — The bars can now be removed on 8.8" clusters with the verified cluster firmware.
+
+#### 🚗 OverDrive Core
+
+- **Hide OverDrive in Service Mode** — During a service visit, OverDrive can disappear from the car while it keeps watching quietly, and everything comes back when the visit ends.
+- **Steps back in reverse** — While BYD's camera view is up, and for 45 s after the car turns on, OverDrive pauses voice listening, road sensing and other work that can wait.
+- **Storage limits kept** — An SD card or USB drive that mounts late no longer cuts storage limits above 100 GB, which could delete older recordings.
+- **Faster unlock** — Unlock sends the four-door command first on cars where it works, and falls back to the old order if a door stays locked.
+- **DiLink 3 camera** — The camera runs at each mode's own frame rate instead of always 30.
+- **Less CPU while parked** — Settings, mobile data and screen deterrent checks run far less often, and storage cleanup skips needless lookups on the SD card.
+- **New car** — BYD Song Plus EV.
+- **DiLink 5 ADAS** — ADAS readings from the car's CAN bus now work on DiLink 5.
+- **Clearer English** — "Head unit" instead of IVI, and plain words for driver assistance, location, trip data and notifications.
+- **Languages** — Updated Italian.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the storage-limit fix, the parked CPU savings and the clearer English, and [stecekk](https://github.com/stecekk) for Italian.
+
 ### v71.1: Video in Panes, Save Clips as One Video & a Lighter App
 
 #### 🏠 OverDrive Launcher
