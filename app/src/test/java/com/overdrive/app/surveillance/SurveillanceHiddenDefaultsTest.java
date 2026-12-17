@@ -258,6 +258,9 @@ public class SurveillanceHiddenDefaultsTest {
         v.put("scheduleEnabled", surv.has("scheduleEnabled") ? surv.get("scheduleEnabled")
                 : optFallback(handler, "survCfg", "scheduleEnabled"));
         v.put("bluetoothKeepAlive", BluetoothKeepAlivePolicy.enabled(root));
+        JSONObject power = root.optJSONObject("power");
+        v.put("lowSocCutoffPercent", power != null && power.has("lowSocCutoffPercent")
+                ? power.get("lowSocCutoffPercent") : optFallback(handler, "powerConfig", "lowSocCutoffPercent"));
 
         // assistOff.* comes from the vehicle section's assistOff* keys.
         JSONObject assistOff = DiLink5AssistOffProfile.fromVehicle(vehicle).toJson();

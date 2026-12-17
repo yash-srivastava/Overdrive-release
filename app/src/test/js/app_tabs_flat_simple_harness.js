@@ -102,7 +102,8 @@ function surveillance(mode, optIn, stored) {
     const toasts = [];
     const doc = {
         documentElement: { getAttribute: k => k === 'data-od-ui' ? mode : null },
-        querySelector: sel => sel === '.page-body[data-ot-flat-simple]' && optIn ? {} : null,
+        querySelector: sel => sel === '.page-body[data-ot-flat-simple]' && optIn
+            ? { getAttribute: () => optIn === true ? '' : optIn } : null,
         getElementById: id => id === 'btnApply' ? btn : null,
         querySelectorAll: () => [], addEventListener() {}, readyState: 'loading', body: {}
     };
@@ -142,8 +143,9 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
         const ui = mountTabs(true, 'simple', 'detection');
         assert.deepStrictEqual(ui.visible(), ['general', 'detection', 'recording', 'untagged']);
         const page = read('local/surveillance.html');
-        assert.ok(page.includes('<div class="page-body" data-ot-flat-simple>'));
-        assert.ok(/html\[data-od-ui="simple"\] body\.ot-tabs-on \.bottom-tabs-track,[^{]*\{ display: none; \}/.test(page));
+        assert.ok(page.includes('<div class="page-body" data-ot-flat-simple="always">'));
+        assert.ok(page.includes('shared/one-page.css'));
+        assert.ok(/html\[data-od-ui\] body\.ot-tabs-on \.bottom-tabs-track,[^{]*\{ display: none; \}/.test(read('shared/one-page.css')));
     });
     await test('a live switch to Advanced restores the remembered tab, and back to Simple shows all again', () => {
         const ui = mountTabs(true, 'simple', 'detection');
@@ -170,7 +172,7 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
         assert.ok(read('local/recording.html').includes('<div class="page-body" data-ot-flat-simple="always">'));
     });
     await test('Apply follows any dirty tab in flat Simple, only the active tab elsewhere', () => {
-        for (const [mode, optIn, enabled] of [['simple', true, true], ['advanced', true, false], ['simple', false, false]]) {
+        for (const [mode, optIn, enabled] of [['simple', true, true], ['advanced', true, false], ['advanced', 'always', true], ['simple', false, false], [null, 'always', false]]) {
             const { s, btn } = surveillance(mode, optIn, 'general');
             s.markChanged();
             assert.strictEqual(btn.disabled, !enabled, mode + ' opt-in=' + optIn);
@@ -254,5 +256,36 @@ function test(name, fn) { return Promise.resolve(fn()).then(() => { passed++; co
         await s.applySettings();
         assert.deepStrictEqual(posts, [['/api/surveillance/config', { preRecordSeconds: 8 }]]);
     });
-    console.log(passed + '/14 flat Simple tab tests passed');
+    // Every write goes through _writeJson: record it, and refuse it when asked.
+    const deterrent = async (mode, config, value, refuse) => {
+        const { s } = surveillance(mode, 'always', 'general');
+        const sent = [];
+        Object.assign(s.config, config);
+        s.savedConfig = plain(s.config);
+        s._writeJson = (url, body) => { sent.push(plain(body)); return refuse ? Promise.reject(new Error('no')) : Promise.resolve({}); };
+        s.chooseDeterrent(value);
+        await new Promise(setImmediate);
+        return { sent, now: [s.config.deterrentAction, s.config.deterrentTrigger] };
+    };
+    await test('Simple: lights or horn are saved with the people-only trigger, in one request', async () => {
+        const fresh = { deterrentAction: 'silent', deterrentTrigger: 'any', detectPerson: true };
+        assert.deepStrictEqual((await deterrent('simple', fresh, 'find_car')).sent, [{ deterrentAction: 'find_car', deterrentTrigger: 'person' }]);
+        assert.deepStrictEqual((await deterrent('simple', fresh, 'silent')).sent, [{ deterrentAction: 'silent' }]);
+        assert.deepStrictEqual((await deterrent('simple', fresh, 'find_car', true)).now, ['silent', 'any']);
+        // A trigger picked in Advanced stays; with people not detected, "person" would never fire.
+        for (const [mode, change] of [['advanced', {}], ['simple', { deterrentTrigger: 'person_or_vehicle' }], ['simple', { detectPerson: false }]]) {
+            assert.deepStrictEqual((await deterrent(mode, Object.assign({}, fresh, change), 'flash_lights')).sent, [{ deterrentAction: 'flash_lights' }]);
+        }
+    });
+    await test('What stops Sentry while parked', () => {
+        const { s } = surveillance('simple', 'always', 'general');
+        const block = (config, camera) => { Object.assign(s.config, { operatingMode: 'onAndOff', di5ParkedKeepAlive: false, byd100fParkedSentrySupported: false, byd100fParkedSentry: false }, config); s._cameraMode = camera || null; return s._parkedBlock(); };
+        assert.strictEqual(block({}), '');
+        assert.strictEqual(block({ operatingMode: 'onOnly' }, 'dilink5'), 'stop');
+        assert.strictEqual(block({}, 'dilink5'), 'power');
+        assert.strictEqual(block({ di5ParkedKeepAlive: true }, 'dilink5'), '');
+        assert.strictEqual(block({ byd100fParkedSentrySupported: true }), 'cameras');
+        assert.strictEqual(block({ byd100fParkedSentrySupported: true, byd100fParkedSentry: true }), '');
+    });
+    console.log(passed + '/16 one-page tab tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });
