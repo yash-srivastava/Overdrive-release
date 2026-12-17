@@ -95,6 +95,13 @@ public class VoiceIntentExecutorContractTest {
         assertTrue(body.contains("\"seat.vent\""));
     }
 
+    @Test
+    public void appOpenIsATierOneExtendedIntent() {
+        assertTrue(VoiceIntentExecutor.EXTENDED.contains("app.open"));
+        assertTrue(!VoiceIntentExecutor.RISKY.contains("app.open"));
+        assertEquals(1, VoiceIntentExecutor.tierOf("app.open"));
+    }
+
     /** Returns the text between a method's opening line and its closing brace at the same indent. */
     private static String block(String src, String openingLine) {
         int start = src.indexOf(openingLine);

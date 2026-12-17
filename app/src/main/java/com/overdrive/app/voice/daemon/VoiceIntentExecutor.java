@@ -62,7 +62,7 @@ public final class VoiceIntentExecutor {
     /** Intents beyond the local catalog's: media, navigation, phone and the rest of the car (I21). */
     static final Set<String> EXTENDED = new HashSet<>(Arrays.asList(
             "media.pause", "media.play", "media.next", "media.previous", "media.search",
-            "volume.step", "volume.set", "nav.go", "phone.call",
+            "volume.step", "volume.set", "nav.go", "phone.call", "app.open",
             "vehicle.lock", "vehicle.unlock", "vehicle.power_off", "trunk.open", "trunk.close",
             "windows.open_all", "window.set", "windows.rain_close", "sunroof", "child_lock",
             "mirrors.fold", "lights.headlights", "lights.drl", "lights.hazard", "lights.reading",
@@ -775,6 +775,8 @@ public final class VoiceIntentExecutor {
         String code = response == null ? FAILED : response.optString("code", FAILED);
         String message = response == null ? "" : response.optString("message", "").trim();
         if (DONE.equals(code) || message.isEmpty()) return code;
+        // The installed-app list is for the model's retry, not the field log.
+        message = VoiceAppOpener.notFoundLogMessage(message);
         return code + ": " + message.replace('\r', ' ').replace('\n', ' ');
     }
 
@@ -911,6 +913,7 @@ public final class VoiceIntentExecutor {
             case "phone.call":
                 result(plan, VoicePhone.call(slots.optString("query", ""), slots.optString("number", "")));
                 return true;
+            case "app.open": openApp(plan, slots); return true;
             case "vehicle.lock": single(plan, new VehicleCommandRouter.LockCommand(), "Locking the car."); return true;
             case "vehicle.unlock": single(plan, new VehicleCommandRouter.UnlockCommand(), "Unlocking the car."); return true;
             case "vehicle.power_off":
@@ -1120,6 +1123,35 @@ public final class VoiceIntentExecutor {
         } else {
             plan.code = FAILED;
             plan.message = "The music app did not play it.";
+        }
+    }
+
+    /** "Open YouTube Music": opens an installed app by its name, full screen. */
+    private static void openApp(Plan plan, JSONObject slots) {
+        String query = slots.optString("query", "").trim();
+        if (query.isEmpty()) {
+            unsupported(plan, "Say which app to open.");
+            return;
+        }
+        JSONArray apps = null;
+        JSONObject app = null;
+        boolean ok = false;
+        try {
+            apps = com.overdrive.app.launcher.AppLauncher.listLaunchableApps();
+            app = VoiceAppOpener.match(query, apps);
+            ok = app != null && com.overdrive.app.launcher.AppLauncher.launch(app.optString("package"), false);
+        } catch (Throwable t) {
+            logger.warn("Voice app.open failed: " + t);
+        }
+        plan.note("app-open", ok ? "done" : "failed");
+        String label = app == null ? "" : app.optString("label", "");
+        if (ok) {
+            plan.code = DONE;
+            plan.message = "Opening " + label + ".";
+        } else {
+            plan.code = FAILED;
+            plan.message = app == null ? VoiceAppOpener.notFoundMessage(query, apps)
+                    : label + " did not open.";
         }
     }
 

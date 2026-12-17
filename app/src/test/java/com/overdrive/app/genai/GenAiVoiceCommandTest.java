@@ -148,7 +148,7 @@ public class GenAiVoiceCommandTest {
         assertTrue(requiredNames.containsAll(propertyNames));
         JSONArray intents = parameters.getJSONObject("properties")
                 .getJSONObject("intent").getJSONArray("enum");
-        assertEquals(65, intents.length());
+        assertEquals(66, intents.length());
         assertEquals("climate.power", intents.getString(0));
         assertEquals("recording.save_clip", intents.getString(17));
         assertFalse(openAi.toString().contains("transcription"));
@@ -173,7 +173,7 @@ public class GenAiVoiceCommandTest {
             assertTrue(name, gemini.getString("description").contains(
                     name + ": " + openAiProperty.getString("description")));
         }
-        assertEquals(65, geminiProperties.getJSONObject("intent").getJSONArray("enum").length());
+        assertEquals(66, geminiProperties.getJSONObject("intent").getJSONArray("enum").length());
         assertTrue(gemini.getString("description").startsWith(openAi.getString("description")));
         assertFalse(gemini.toString().contains("transcription"));
     }
@@ -194,6 +194,14 @@ public class GenAiVoiceCommandTest {
     public void pageInstructionsAreUnchanged() {
         assertEquals(PAGE_INSTRUCTIONS, GenAiAction.realtimeInstructions(false));
         assertEquals(PAGE_INSTRUCTIONS, GenAiAction.realtimeInstructions());
+    }
+
+    @Test
+    public void appOpenPassesTheAppNameAsTheQuery() throws Exception {
+        JSONObject request = GenAiVoiceCommand.toIntentRequest(
+                sentinels().put("intent", "app.open").put("query", "YouTube Music"), "u", "th");
+        assertEquals("app.open", request.getString("intent"));
+        assertEquals("YouTube Music", request.getJSONObject("slots").getString("query"));
     }
 
     private static JSONObject sentinels() throws Exception {
