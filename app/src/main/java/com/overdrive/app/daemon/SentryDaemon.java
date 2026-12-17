@@ -54,8 +54,8 @@ public class SentryDaemon {
         
         // CRITICAL: Check if another instance is already running BEFORE doing anything else
         if (isDaemonRunning()) {
-            log("ERROR: Another SentryDaemon instance is already running. Exiting.");
-            System.exit(1);
+            log("SentryDaemon is already running; skipping duplicate launch.");
+            System.exit(0);
             return;
         }
 
@@ -72,39 +72,44 @@ public class SentryDaemon {
             return;
         }
 
+        // Claim the control port before context creation. Context setup can take
+        // several seconds on some head units, so claiming it first closes the
+        // window in which concurrent launchers could all pass the initial PING.
+        if (!startControlSocket()) {
+            if (isDaemonRunning()) {
+                log("Another SentryDaemon instance claimed the control socket; skipping duplicate launch.");
+                System.exit(0);
+            } else {
+                log("Control socket unavailable; refusing to start SentryDaemon.");
+                System.exit(1);
+            }
+            return;
+        }
+
+        // The PID belongs only to the process that successfully claimed the port.
+        writePidFile();
+
         log("=== Sentry Daemon Starting ===");
         log("UID: " + myUid + " (" + uidToName(myUid) + ")");
         log("PID: " + android.os.Process.myPid());
-        
+
         if (Looper.myLooper() == null) {
             Looper.prepare();
         }
-        
+
         try {
             Context context = createAppContext();
             if (context == null) {
                 log("createAppContext failed, trying getSystemContext...");
                 context = getSystemContext();
             }
-            
+
             if (context != null) {
                 log("Got context: " + context);
                 appContext = context;
             } else {
                 log("WARNING: Running without context - using shell fallbacks");
             }
-
-            // Claim the port before writing the PID or changing device state. A
-            // second launcher can pass the PING check before the first socket is
-            // ready; the bind is the atomic singleton decision.
-            if (!startControlSocket()) {
-                log("Control socket unavailable; refusing to start another SentryDaemon instance.");
-                System.exit(1);
-                return;
-            }
-
-            // Write the PID only after this process owns the control socket.
-            writePidFile();
 
             // Do not acquire ACC protection here: raising camera priority can
             // deprive the vehicle's factory dashcam of its AVM feed.
