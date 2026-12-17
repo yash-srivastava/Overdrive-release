@@ -42,6 +42,8 @@ public final class DrivingSafetyGuard {
     public static final String GUARD_DISPLAY_BRIGHTNESS = "displayBrightness";
     public static final String GUARD_DISPLAY_POWER = "displayPower";
     public static final String GUARD_SCREEN_MEDIA = "screenMedia";
+    /** An app window opened on the driver cluster by an automation (Open app window). */
+    public static final String GUARD_CLUSTER_APP_WINDOW = "clusterAppWindow";
     /**
      * Vehicle power on/off. Deliberately absent from GUARD_KEYS: an unlisted key reads as
      * permanently enabled, and the settings API rejects writes to it.
@@ -64,7 +66,8 @@ public final class DrivingSafetyGuard {
             GUARD_HEADLIGHT_OFF,
             GUARD_DISPLAY_BRIGHTNESS,
             GUARD_DISPLAY_POWER,
-            GUARD_SCREEN_MEDIA
+            GUARD_SCREEN_MEDIA,
+            GUARD_CLUSTER_APP_WINDOW
     };
 
     /**

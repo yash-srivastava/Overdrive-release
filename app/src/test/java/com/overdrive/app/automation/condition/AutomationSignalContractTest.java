@@ -50,6 +50,9 @@ public class AutomationSignalContractTest {
         // These two are deliberately dynamic keys rather than one static EventData instance.
         publishedTypes.add(BydEvent.VARIABLE_TYPE);
         publishedTypes.add("mqttTrigger");
+        // Steering-key presses are never published: the key-grab fast path
+        // (Automations.matchKeyNow) evaluates the trigger directly.
+        publishedTypes.add(SteeringKeyTrigger.TYPE);
 
         Field field = Conditions.class.getDeclaredField("conditions");
         field.setAccessible(true);
@@ -58,6 +61,9 @@ public class AutomationSignalContractTest {
                 (Map<String, EventCondition>) field.get(conditions);
         for (String type : registered.keySet()) {
             if (!conditions.isAdvertised(type)) continue;
+            // Condition-only types (app window, audio mode) are read live when a rule is
+            // evaluated (Automations.getStateValue); they never fire, so nothing publishes them.
+            if (!registered.get(type).canTrigger()) continue;
             assertTrue("Condition is advertised without a publisher: " + type,
                     publishedTypes.contains(type));
         }

@@ -203,6 +203,9 @@
 -keep class com.overdrive.app.od.Od {
     native <methods>;
 }
+-keep class com.overdrive.app.keygrab.KeyGrabNative {
+    native <methods>;
+}
 -keep class com.overdrive.app.power.ParkedLink {
     native <methods>;
 }

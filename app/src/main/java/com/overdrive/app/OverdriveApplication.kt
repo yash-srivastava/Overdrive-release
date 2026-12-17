@@ -96,6 +96,10 @@ class OverdriveApplication : Application() {
         // HTTP endpoint (the daemon can't bindService itself). Idempotent.
         com.overdrive.app.telenav.TelenavIpcServer.start(this)
 
+        // App end of exclusive wheel-key capture: the daemon asks here per bound key
+        // whether KeyMapDispatcher consumes it. Listens only while that setting is on.
+        com.overdrive.app.keygrab.KeyGrabBridge.start()
+
         // Signal relays for the daemon (it cannot read call/Bluetooth state from
         // UID 2000). Started HERE, on plain process start, and not only from
         // KeepAliveAccessibilityService.onServiceConnected as before.
