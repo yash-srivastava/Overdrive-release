@@ -451,7 +451,16 @@
     "vehicle_seat_level_range": "Il livello deve essere un numero intero da 0 a {0}",
     "bydcloud_login_pin_step_refused": "Login riuscito ma il cloud BYD ha rifiutato la verifica del PIN di controllo (codice {0}).",
     "bydcloud_login_pin_step_refused_with_detail": "Login riuscito ma il cloud BYD ha rifiutato la verifica del PIN di controllo (codice {0}: {1}).",
-    "post_required": "Questa azione richiede una richiesta POST."
+    "post_required": "Questa azione richiede una richiesta POST.",
+    "safekeep_connection_invalid_host_port": "Host o porta non validi",
+    "safekeep_connection_invalid_smb": "SMB richiede host, porta, condivisione e cartella validi",
+    "safekeep_connection_bucket_required": "Inserisci il nome del bucket",
+    "safekeep_connection_invalid_url": "Inserisci un indirizzo server HTTP o HTTPS valido",
+    "safekeep_connection_keys_required": "Inserisci entrambe le chiavi di accesso",
+    "safekeep_connection_username_required": "Inserisci il nome utente",
+    "safekeep_connection_sftp_credentials_required": "Inserisci una password o una chiave privata",
+    "safekeep_connection_needs_trust": "Conferma l'impronta del server prima di salvare la connessione.",
+    "safekeep_use_link_flow": "Usa la procedura di accesso per questo tipo di archiviazione."
   },
   "notifications": {
     "charging_started": "Ricarica avviata",
