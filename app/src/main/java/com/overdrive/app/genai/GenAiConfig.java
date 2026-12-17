@@ -9,8 +9,10 @@ import org.json.JSONObject;
 
 import java.net.URI;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -40,6 +42,18 @@ public final class GenAiConfig {
     public static final int DEFAULT_INSIGHT_DAY = 7;
 
     public static final int DEFAULT_MAX_OUTPUT_TOKENS = 1200;
+    public static final String DEFAULT_OPENAI_VOICE = "marin";
+    public static final String DEFAULT_GEMINI_VOICE = "Kore";
+    static final List<String> OPENAI_VOICES = Collections.unmodifiableList(Arrays.asList(
+            "marin", "cedar", "alloy", "ash", "ballad", "coral",
+            "echo", "sage", "shimmer", "verse"));
+    static final List<String> GEMINI_VOICES = Collections.unmodifiableList(Arrays.asList(
+            "Kore", "Zephyr", "Puck", "Charon", "Fenrir", "Leda", "Orus",
+            "Aoede", "Callirrhoe", "Autonoe", "Enceladus", "Iapetus",
+            "Umbriel", "Algieba", "Despina", "Erinome", "Algenib",
+            "Rasalgethi", "Laomedeia", "Achernar", "Alnilam", "Schedar",
+            "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi",
+            "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat"));
     private static final int MIN_OUTPUT_TOKENS = 64;
     private static final int MAX_OUTPUT_TOKENS = 8192;
     private static final int MAX_API_KEY_CHARS = 8192;
@@ -67,6 +81,8 @@ public final class GenAiConfig {
     public final String realtimeModel;
     /** Optional realtime model for one setup retry when the main one is busy or out of quota; "" = none. */
     public final String realtimeFallbackModel;
+    /** Optional realtime voice; "" = the provider's default voice. */
+    public final String realtimeVoice;
     public final String apiKey;
     /** Extra request headers for OpenAI-compatible endpoints (name to value); never blank. */
     public final JSONObject customHeaders;
@@ -132,12 +148,27 @@ public final class GenAiConfig {
                 boolean insightDashboard, boolean insightNotifications,
                 boolean routineLearningEnabled, String realtimeFallbackModel,
                 Object customHeaders) {
+        this(enabled, provider, baseUrl, model, realtimeModel, apiKey,
+                maxOutputTokens, insightSchedule, insightHour, insightMinute,
+                insightDay, insightMode, insightDashboard,
+                insightNotifications, routineLearningEnabled,
+                realtimeFallbackModel, customHeaders, "");
+    }
+
+    GenAiConfig(boolean enabled, String provider, String baseUrl, String model,
+                String realtimeModel, String apiKey, int maxOutputTokens,
+                String insightSchedule, int insightHour, int insightMinute,
+                int insightDay, String insightMode,
+                boolean insightDashboard, boolean insightNotifications,
+                boolean routineLearningEnabled, String realtimeFallbackModel,
+                Object customHeaders, String realtimeVoice) {
         this.enabled = enabled;
         this.provider = normalizeProvider(provider);
         this.baseUrl = normalizeBaseUrlOrDefault(baseUrl, this.provider);
         this.model = cleanModel(model);
         this.realtimeModel = cleanModel(realtimeModel);
         this.realtimeFallbackModel = cleanModel(realtimeFallbackModel);
+        this.realtimeVoice = cleanVoice(this.provider, realtimeVoice);
         this.apiKey = apiKey == null ? "" : apiKey;
         this.customHeaders = normalizeCustomHeaders(customHeaders);
         this.maxOutputTokens = clampTokens(maxOutputTokens);
@@ -186,7 +217,8 @@ public final class GenAiConfig {
                 section.optBoolean("insightNotifications", false),
                 section.optBoolean("routineLearningEnabled", false),
                 section.optString("realtimeFallbackModel", ""),
-                decryptCustomHeaders(section.optJSONObject("customHeaders"))
+                decryptCustomHeaders(section.optJSONObject("customHeaders")),
+                section.optString("realtimeVoice", "")
         );
     }
 
@@ -240,6 +272,9 @@ public final class GenAiConfig {
             String realtimeFallbackModel = input.has("realtimeFallbackModel")
                     ? cleanModel(input.optString("realtimeFallbackModel", ""))
                     : cleanModel(existing.optString("realtimeFallbackModel", ""));
+            String realtimeVoice = input.has("realtimeVoice")
+                    ? input.optString("realtimeVoice", "")
+                    : existing.optString("realtimeVoice", "");
             int maxOutputTokens = input.has("maxOutputTokens")
                     ? clampTokens(input.optInt(
                             "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS))
@@ -326,7 +361,7 @@ public final class GenAiConfig {
                     insightHour, insightMinute, insightDay, insightMode,
                     insightDashboard, insightNotifications,
                     routineLearningEnabled, realtimeFallbackModel,
-                    customHeaders);
+                    customHeaders, realtimeVoice);
             String validationError = candidate.validationError();
             if (validationError != null) return SaveResult.error(validationError);
 
@@ -336,6 +371,8 @@ public final class GenAiConfig {
             section.put("baseUrl", candidate.baseUrl);
             section.put("model", candidate.model);
             section.put("realtimeModel", candidate.realtimeModel);
+            // Always written: updateSection merges per key, so omitting it would keep the old voice.
+            section.put("realtimeVoice", candidate.realtimeVoice);
             if (!candidate.realtimeFallbackModel.isEmpty()) {
                 section.put("realtimeFallbackModel", candidate.realtimeFallbackModel);
             }
@@ -408,6 +445,7 @@ public final class GenAiConfig {
             json.put("model", model);
             json.put("realtimeModel", realtimeModel);
             json.put("realtimeFallbackModel", realtimeFallbackModel);
+            json.put("realtimeVoice", realtimeVoice);
             // Values are credentials: only the names leave the daemon.
             JSONObject headerNames = new JSONObject();
             Iterator<String> names = customHeaders.keys();
@@ -794,6 +832,25 @@ public final class GenAiConfig {
             }
         }
         return value;
+    }
+
+    /** Exact, case-sensitive match; a voice of one provider never reaches the other. */
+    static String cleanVoice(String provider, String voice) {
+        String value = voice == null ? "" : voice.trim();
+        if (PROVIDER_OPENAI.equals(provider)) {
+            return OPENAI_VOICES.contains(value) ? value : "";
+        }
+        if (PROVIDER_GEMINI.equals(provider)) {
+            return GEMINI_VOICES.contains(value) ? value : "";
+        }
+        return "";
+    }
+
+    /** The saved voice, or the provider's default when none is saved. */
+    public String realtimeVoiceOrDefault() {
+        if (!realtimeVoice.isEmpty()) return realtimeVoice;
+        return PROVIDER_GEMINI.equals(provider)
+                ? DEFAULT_GEMINI_VOICE : DEFAULT_OPENAI_VOICE;
     }
 
     private static int clampTokens(int value) {

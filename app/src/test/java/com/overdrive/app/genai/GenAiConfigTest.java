@@ -4,6 +4,13 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+
 import org.json.JSONObject;
 import org.junit.Test;
 
@@ -189,5 +196,118 @@ public class GenAiConfigTest {
         assertEquals("", publicHeaders.optString("x-opencode-session"));
         assertFalse(publicJson.toString().contains("ses_0a1b2c3d4e5fABCDEFGHIJKLMN"));
         assertFalse(publicJson.toString().contains("secret-value"));
+    }
+
+    @Test
+    public void realtimeVoiceDefaultsToTheProviderDefault() {
+        GenAiConfig openAi = new GenAiConfig(
+                true,
+                GenAiConfig.PROVIDER_OPENAI,
+                "https://api.openai.com",
+                "example-model",
+                "",
+                "secret-value",
+                1200);
+        assertEquals("", openAi.realtimeVoice);
+        assertEquals("marin", openAi.realtimeVoiceOrDefault());
+
+        GenAiConfig gemini = new GenAiConfig(
+                true,
+                GenAiConfig.PROVIDER_GEMINI,
+                "https://generativelanguage.googleapis.com",
+                "example-model",
+                "",
+                "secret-value",
+                1200);
+        assertEquals("", gemini.realtimeVoice);
+        assertEquals("Kore", gemini.realtimeVoiceOrDefault());
+    }
+
+    @Test
+    public void chosenRealtimeVoiceIsKeptTrimmedAndExposed() {
+        GenAiConfig config = new GenAiConfig(
+                true,
+                GenAiConfig.PROVIDER_OPENAI,
+                "https://api.openai.com",
+                "example-model",
+                "example-realtime",
+                "secret-value",
+                1200,
+                GenAiConfig.INSIGHT_SCHEDULE_OFF,
+                GenAiConfig.DEFAULT_INSIGHT_HOUR,
+                GenAiConfig.DEFAULT_INSIGHT_MINUTE,
+                GenAiConfig.DEFAULT_INSIGHT_DAY,
+                GenAiConfig.DEFAULT_INSIGHT_MODE,
+                false, false, false, "", null, "  cedar  ");
+
+        assertEquals("cedar", config.realtimeVoice);
+        assertEquals("cedar", config.realtimeVoiceOrDefault());
+        assertEquals("cedar", config.toPublicJson().optString("realtimeVoice"));
+    }
+
+    @Test
+    public void cleanVoiceRejectsForeignUnknownWrongCaseAndNullNames() {
+        assertEquals("cedar", GenAiConfig.cleanVoice(
+                GenAiConfig.PROVIDER_OPENAI, "cedar"));
+        assertEquals("Puck", GenAiConfig.cleanVoice(
+                GenAiConfig.PROVIDER_GEMINI, "Puck"));
+        assertEquals("", GenAiConfig.cleanVoice(
+                GenAiConfig.PROVIDER_OPENAI, "Kore"));
+        assertEquals("", GenAiConfig.cleanVoice(
+                GenAiConfig.PROVIDER_GEMINI, "marin"));
+        assertEquals("", GenAiConfig.cleanVoice(
+                GenAiConfig.PROVIDER_OPENAI, "unknown"));
+        assertEquals("", GenAiConfig.cleanVoice(
+                GenAiConfig.PROVIDER_OPENAI, "Marin"));
+        assertEquals("", GenAiConfig.cleanVoice(
+                GenAiConfig.PROVIDER_OPENAI, null));
+        assertEquals("", GenAiConfig.cleanVoice(
+                GenAiConfig.PROVIDER_OPENAI_COMPATIBLE, "marin"));
+    }
+
+    @Test
+    public void pageOffersTheSameRealtimeVoices() throws Exception {
+        String script = readProjectFile("src/main/assets/web/shared/genai.js");
+        int start = script.indexOf("var REALTIME_VOICES");
+        assertTrue(start >= 0);
+        int end = script.indexOf("};", start);
+        assertTrue(end > start);
+        String block = script.substring(start, end);
+
+        assertEquals(GenAiConfig.OPENAI_VOICES,
+                quotedNames(block, "openai:"));
+        assertEquals(GenAiConfig.GEMINI_VOICES,
+                quotedNames(block, "gemini:"));
+    }
+
+    private static List<String> quotedNames(String block, String marker) {
+        int listStart = block.indexOf(marker);
+        assertTrue(listStart >= 0);
+        int open = block.indexOf('[', listStart);
+        int close = block.indexOf(']', open);
+        assertTrue(open >= 0 && close > open);
+        String list = block.substring(open, close);
+        List<String> names = new ArrayList<>();
+        int from = 0;
+        while (true) {
+            int openQuote = list.indexOf('\'', from);
+            if (openQuote < 0) break;
+            int closeQuote = list.indexOf('\'', openQuote + 1);
+            assertTrue(closeQuote > openQuote);
+            names.add(list.substring(openQuote + 1, closeQuote));
+            from = closeQuote + 1;
+        }
+        return names;
+    }
+
+    private static String readProjectFile(String relativePath) throws Exception {
+        Path current = Paths.get("").toAbsolutePath();
+        Path direct = current.resolve(relativePath);
+        Path file = Files.exists(direct)
+                ? direct : current.resolve("app").resolve(relativePath);
+        if (!Files.exists(file)) {
+            throw new AssertionError("Could not locate project file: " + relativePath);
+        }
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
     }
 }
