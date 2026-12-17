@@ -14,6 +14,7 @@ import android.util.Log;
 import com.overdrive.app.R;
 import com.overdrive.app.audio.AppAudioCaptureController;
 import com.overdrive.app.communication.RemoteCommunicationSettings;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.ui.MainActivity;
 
 import java.util.concurrent.Executors;
@@ -76,7 +77,10 @@ public final class CabinAudioCaptureService extends Service {
         }
         RemoteCommunicationSettings.Snapshot settings =
                 RemoteCommunicationSettings.load();
-        if (settings.emergencyDisabled || !settings.listenerEnabled) {
+        // The daemon refuses a listener during a hidden Service Mode visit that doesn't keep cabin audio; this
+        // catches a start that raced the visit.
+        if (settings.emergencyDisabled || !settings.listenerEnabled
+                || ServiceVisit.suppressesInConfig(ServiceVisit.KEEP_CABIN_AUDIO)) {
             stopSelf();
             return START_NOT_STICKY;
         }

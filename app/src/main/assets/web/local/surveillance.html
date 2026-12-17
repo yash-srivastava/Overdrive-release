@@ -396,7 +396,7 @@
                             <div class="info-note setting-stack" style="border:0;padding:0;">
                                 <div class="setting-info has-hint">
                                     <div class="setting-hint" data-i18n="surveillance.di5_sentry_keepalive_note">On DiLink 5, Sentry while parked needs DiLink 5 parked keep-alive. Without it the car cuts power to the head unit shortly after you park, so OverDrive now lets the head unit sleep instead, as in Vehicle ON only: nothing is recorded while parked, and the next start is quick. Turn on parked keep-alive to record while parked.</div>
-                                    <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_desc">For DiLink 5 head units, with any camera mode. Helps keep the head unit and vehicle systems awake while parked, without BYD Cloud or internet access. Uses more 12V battery and depends on the vehicle firmware; verify parked ADB and camera availability on your vehicle. Stops below the voltage cutoff and stays off until the car is switched on or charging is detected.</div>
+                                    <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_desc">For DiLink 5 head units, with any camera mode. Helps keep the head unit and the car's systems awake while parked, without BYD Cloud or internet access. Uses more 12V battery and depends on the car's own software, so after turning it on, check that OverDrive and the cameras still work while parked. Stops when the car reports a low 12V battery and stays off until the car is switched on or charging is detected.</div>
                                 </div>
                                 <button class="btn btn-secondary" style="margin-top:8px;width:auto;align-self:flex-start;justify-self:start;" onclick="SurvSettings.enableDi5ParkedKeepAliveFromNotice()" data-i18n="surveillance.di5_sentry_keepalive_enable">Enable parked keep-alive</button>
                             </div>
@@ -429,7 +429,7 @@
                         <!-- ACC-OFF mode: Smart (motion + AI events) vs Continuous (plain rolling) -->
                         <div class="setting-row r-choice-row" data-advanced="1">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.accoff_mode">ACC-OFF Mode</div>
+                                <div class="setting-name" data-i18n="surveillance.accoff_mode">Parked Recording Mode</div>
                                 <div class="setting-desc" data-i18n="surveillance.accoff_mode_desc">Smart records motion-triggered events. Continuous records the whole time the car is parked, with no filters and no AI.</div>
                             </div>
                             <div class="setting-control">
@@ -450,7 +450,7 @@
                         <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" id="survKeepUsbPowerName" data-i18n="surveillance.keep_usb_power">Keep USB powered while parked</div>
-                                <div class="setting-desc" id="survKeepUsbPowerDesc" data-i18n="surveillance.keep_usb_power_desc">Keeps the USB ports powered after the car is switched off (for example to charge a phone or power an accessory). Turn off to let the head unit sleep and save the 12V battery. Note: the SD-card slot shares the USB power rail, so turning this off also powers down the SD card while parked — Sentry will record to Internal storage instead. Takes effect the next time the car is switched off.</div>
+                                <div class="setting-desc" id="survKeepUsbPowerDesc" data-i18n="surveillance.keep_usb_power_desc">Keeps the USB ports powered after the car is switched off (for example to charge a phone or power an accessory). Turn off to let the head unit sleep and save the 12V battery. Note: the SD-card slot shares power with the USB ports, so turning this off also powers down the SD card while parked — Sentry will record to Internal storage instead. Takes effect the next time the car is switched off.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -459,7 +459,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-hint" id="survKeepUsbPowerCapabilityNote" data-i18n="surveillance.keep_usb_wake_capability_note" style="display:none;">This mode can keep Android awake, but parked USB and SD-card power remains best-effort because the vehicle firmware controls the physical rail.</div>
+                        <div class="setting-hint" id="survKeepUsbPowerCapabilityNote" data-i18n="surveillance.keep_usb_wake_capability_note" style="display:none;">This can keep the head unit awake, but whether the USB ports and SD card stay powered while parked is up to the car's own software, so it is not guaranteed.</div>
 
                         <!-- Parked cellular keep-alive. Default OFF (opt-in): on some
                              models the data module sleeps a while after the car is
@@ -500,8 +500,8 @@
                              schedule + active HTTP request on ACC ON or shutdown. -->
                         <div class="setting-row" data-advanced="1" id="survDi5CloudKeepAliveRow" style="display:none;">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.di5_cloud_keepalive">Experimental: Keep DI5 awake using BYD Cloud</div>
-                                <div class="setting-desc" data-i18n="surveillance.di5_cloud_keepalive_desc">While ACC is off, requests vehicle status through BYD Cloud every 15 seconds. Requires a connected BYD account and internet access. It may use vehicle SIM data, prevent deep sleep, and increase parked battery use. It stops on ACC-on or when the daemon stops.</div>
+                                <div class="setting-name" data-i18n="surveillance.di5_cloud_keepalive">Experimental: Keep DiLink 5 awake using BYD Cloud</div>
+                                <div class="setting-desc" data-i18n="surveillance.di5_cloud_keepalive_desc">While the car is off, requests vehicle status through BYD Cloud every 15 seconds. Requires a connected BYD account and internet access. It may use vehicle SIM data, prevent deep sleep, and increase parked battery use. It stops when the car is turned on or when the camera service stops.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -525,7 +525,7 @@
                         <div class="setting-row" data-advanced="1" id="survDi5ParkedKeepAliveRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.di5_parked_keepalive">DiLink 5 parked keep-alive</div>
-                                <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_desc">For DiLink 5 head units, with any camera mode. Helps keep the head unit and vehicle systems awake while parked, without BYD Cloud or internet access. Uses more 12V battery and depends on the vehicle firmware; verify parked ADB and camera availability on your vehicle. Stops below the voltage cutoff and stays off until the car is switched on or charging is detected.</div>
+                                <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_desc">For DiLink 5 head units, with any camera mode. Helps keep the head unit and the car's systems awake while parked, without BYD Cloud or internet access. Uses more 12V battery and depends on the car's own software, so after turning it on, check that OverDrive and the cameras still work while parked. Stops when the car reports a low 12V battery and stays off until the car is switched on or charging is detected.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -553,25 +553,34 @@
                             </div>
                         </div>
 
-                        <!-- Opt-in DiLink 5 assist-off profile: FIVE independent per-control
-                             toggles (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF. Each one
-                             turns a driver-assistance feature off at every ignition, because the
-                             car re-enables them per power cycle. Available only when the DiLink 5
-                             mode is selected AND the vehicle model is explicitly confirmed as the
-                             Sealion 7 (assistOffAvailable from /api/surveillance/config); otherwise
-                             the inputs stay disabled and the hint below explains why. Inputs start
-                             disabled (hydration lock) and are enabled by applyAssistOffUI(). Turning
-                             any of them ON asks for confirmation (driver-assistance change). The
-                             rows are NOT part of the onOnly dimming: they act at ignition ON. -->
+                        <!-- BYD100F only (#1911): test switch that lifts the parked window's
+                             4-min camera limit. Shown only while the opt-in above is on
+                             (SurvSettings.applyByd100fParkedSentryUI). Turning ON asks for
+                             confirmation. -->
+                        <div class="setting-row" id="survByd100fParkedNoTimeLimitRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.byd100f_parked_no_limit">Test: no 4-minute limit while parked (BYD100F)</div>
+                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_no_limit_desc">For testing only, off by default. Keeps the parked camera open past the first 4 minutes after you switch the car off, to test whether the car still powers its cameras down at about 5-6 minutes. Sentry still closes the camera as soon as the car starts powering the cameras down. Warning: lifting the limit can lock the car's cameras (360 and reverse view) until the head unit is rebooted.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survByd100fParkedNoTimeLimit" disabled onchange="SurvSettings.toggleByd100fParkedNoTimeLimit()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <!-- Startup assistance. The server selects the available rows.
+                             Each toggle starts disabled and requires confirmation to enable. -->
                         <!-- Wrapped so app-shell's inlineHints() doesn't take this section label
                              (a .setting-hint right after a .setting-row) as the keep-alive row's subtitle. -->
                         <div class="assist-off-section" data-advanced="1">
-                            <div class="setting-hint" id="survAssistOffSection" data-i18n="surveillance.assist_off_section">DiLink 5 (Sealion 7): turn driver-assistance features off at every ignition</div>
+                            <div class="setting-hint" id="survAssistOffSection" data-i18n="surveillance.assist_off_section">DiLink 5 (Sealion 7): turn driver-assistance features off every time the car turns on</div>
                         </div>
                         <div class="setting-row" data-advanced="1" id="survAssistOffCpdRow">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.assist_off_cpd">Child presence detection off at every ignition</div>
-                                <div class="setting-desc" data-i18n="surveillance.assist_off_cpd_desc">For cars with no cabin-camera CPD switch, such as the Sealion 7 model: the DiPilot CPD setting is written to off once the car's assist service is ready after each power-on, then read back to confirm. Only applied while the car is stationary, unless &quot;Apply even when already driving&quot; is on.</div>
+                                <div class="setting-name" data-i18n="surveillance.assist_off_cpd">Child presence detection off every time the car turns on</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_cpd_desc">For cars with no cabin-camera child presence detection switch, such as the Sealion 7 model: each time the car turns on, OverDrive turns child presence detection off once the car is ready, then checks that it is off. Only while the car is stopped, unless &quot;Apply even when already driving&quot; is on.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -582,8 +591,8 @@
                         </div>
                         <div class="setting-row" data-advanced="1" id="survAssistOffLdaRow">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.assist_off_lda">Lane departure assist mode off at every ignition</div>
-                                <div class="setting-desc" data-i18n="surveillance.assist_off_lda_desc">Sets the lane departure assist mode (the car calls it LKA in its own dialog) to off after each power-on and reads it back to confirm. The car resets this mode at every power cycle, so the write repeats each ignition. Only applied while stationary, unless &quot;Apply even when already driving&quot; is on.</div>
+                                <div class="setting-name" data-i18n="surveillance.assist_off_lda">Lane departure assist mode off every time the car turns on</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_lda_desc">Turns the lane departure assist mode (the car shows it as LKA) off each time the car turns on, then checks that it is off. The car resets this mode every time it turns on, so this repeats each time. Only while the car is stopped, unless &quot;Apply even when already driving&quot; is on.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -594,8 +603,8 @@
                         </div>
                         <div class="setting-row" data-advanced="1" id="survAssistOffElkaRow">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.assist_off_elka">Emergency lane keeping assist off at every ignition</div>
-                                <div class="setting-desc" data-i18n="surveillance.assist_off_elka_desc">Turns emergency lane keeping assist (ELKA) off after each power-on and reads it back to confirm. ELKA can steer the car; disable it only if you accept that. Only applied while stationary, unless &quot;Apply even when already driving&quot; is on.</div>
+                                <div class="setting-name" data-i18n="surveillance.assist_off_elka">Emergency lane keeping assist off every time the car turns on</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_elka_desc">Turns emergency lane keeping assist off each time the car turns on, then checks that it is off. It can steer the car; turn it off only if you accept that. Only while the car is stopped, unless &quot;Apply even when already driving&quot; is on.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -606,8 +615,8 @@
                         </div>
                         <div class="setting-row" data-advanced="1" id="survAssistOffDmsRow">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.assist_off_dms">Driver monitoring (Cabin Perception) off at every ignition</div>
-                                <div class="setting-desc" data-i18n="surveillance.assist_off_dms_desc">Asks the car's settings service to turn the driver monitoring switches (monitoring, fatigue, attention) off after each power-on. This route has no readback, so the status can only say the request was sent; check Settings › Cabin Perception on the car.</div>
+                                <div class="setting-name" data-i18n="surveillance.assist_off_dms">Driver monitoring (Cabin Perception) off every time the car turns on</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_dms_desc">Asks the car to turn the driver monitoring switches (monitoring, fatigue, attention) off each time the car turns on. OverDrive cannot see whether the switches really changed, so look in Settings › Cabin Perception on the car.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -618,8 +627,8 @@
                         </div>
                         <div class="setting-row" data-advanced="1" id="survAssistOffSlwRow">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.assist_off_slw">Speed-limit warning off at every ignition</div>
-                                <div class="setting-desc" data-i18n="surveillance.assist_off_slw_desc">Turns the speed-limit warning (SLW) off after each power-on, then reads it back to confirm. Only applied while the car is stationary, unless &quot;Apply even when already driving&quot; is on.</div>
+                                <div class="setting-name" data-i18n="surveillance.assist_off_slw">Speed-limit warning off every time the car turns on</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_slw_desc">Turns the speed-limit warning off each time the car turns on, then checks that it is off. Only while the car is stopped, unless &quot;Apply even when already driving&quot; is on.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -631,7 +640,7 @@
                         <div class="setting-row" data-advanced="1" id="survAssistOffWhileDrivingRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_while_driving">Apply even when already driving</div>
-                                <div class="setting-desc" data-i18n="surveillance.assist_off_while_driving_desc">Switches the features selected above off as soon as the car is ready after each power-on, even if you have already pulled away, so you don't have to do it in the car's settings while driving. When off, an ignition where the car moves before it is ready is skipped.</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_while_driving_desc">Switches the features selected above off as soon as the car is ready after it turns on, even if you have already pulled away, so you don't have to do it in the car's settings while driving. When this is off, a start where the car moves before it is ready is skipped.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -640,7 +649,7 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-hint" data-advanced="1" id="survAssistOffUnavailableHint" style="display:none;" data-i18n="surveillance.assist_off_unavailable_hint">Available only in DiLink 5 mode with the vehicle model set to Sealion 7 in Settings.</div>
+                        <div class="setting-hint" data-advanced="1" id="survAssistOffUnavailableHint" style="display:none;" data-i18n="surveillance.startup_assist_unavailable">No compatible startup switches were detected on this car.</div>
 
                         <!-- Shown only while USB power is OFF: SD card is unpowered while
                              parked, so surveillance records to Internal. Visibility driven
@@ -1156,7 +1165,7 @@
                         </div>
 
                         <div id="scheduleContent" style="display:none;">
-                            <div class="setting-hint" style="margin-bottom:12px;" data-i18n="surveillance.schedule_hint">Add time windows when Sentry should be active. Outside these windows, Sentry won't start even if ACC is off.</div>
+                            <div class="setting-hint" style="margin-bottom:12px;" data-i18n="surveillance.schedule_hint">Add time windows when Sentry should be active. Outside these windows, Sentry stays off while the car is parked.</div>
 
                             <div id="scheduleRulesList"></div>
 
@@ -1185,7 +1194,7 @@
                         </div>
                     </div>
                     <div class="card-body">
-                        <div class="setting-hint" style="margin-bottom:12px;" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and GPS freshness, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while Sentry watched, and two notifications ("Parked", "Back at car"). Off = no threads, no store, no compute.</div>
+                        <div class="setting-hint" style="margin-bottom:12px;" data-i18n="parking.settings_desc">Opens a session at every switch-off: location and how recent it is, four-camera stills when you walk away and when you return, the vehicles that arrived or left next to you while Sentry watched, and two notifications ("Parked", "Back at car"). When off, no session is saved and nothing runs in the background.</div>
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="parking.settings_enabled">Enable Parking Intelligence</div>
@@ -1238,7 +1247,7 @@
                             <div class="setting-row">
                                 <div class="setting-info">
                                     <div class="setting-name" data-i18n="parking.settings_geocoding">Address lookup</div>
-                                    <div class="setting-desc" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS fix into a district / street label for the Parked message and the session list. Until you set it here, parking follows your Sentry or dashcam place-tagging choice.</div>
+                                    <div class="setting-desc" data-i18n="parking.settings_geocoding_desc">Turn the parking GPS position into a district / street label for the Parked message and the session list. Until you set it here, parking follows your Sentry or dashcam place-tagging choice.</div>
                                 </div>
                                 <div class="setting-control">
                                     <label class="toggle-switch">
@@ -1309,12 +1318,63 @@
                         <div class="setting-row" data-advanced="1">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.screen_deterrent_duration">Tail duration</div>
-                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_duration_desc">How long the warning stays visible after motion stops. While motion continues, the warning stays up.</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_duration_desc">How long the warning stays visible after motion stops. While motion continues it stays up until the longest warning limit, or the built-in 60 s limit, ends it.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="slider-control">
                                     <span class="slider-value" id="screenDeterrentDurationValue">8s</span>
                                     <input type="range" class="slider" id="screenDeterrentDurationSlider" min="3" max="30" value="8" oninput="SurvSettings.previewScreenDeterrentDuration(this.value)" onchange="SurvSettings.updateScreenDeterrent('duration', this.value)">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentTriggerRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_trigger">Show on</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_trigger_desc">Hold the warning back until detection confirms what moved. "Any motion" keeps the previous behaviour.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="screenDeterrentTrigger" onchange="SurvSettings.updateScreenDeterrent('trigger', this.value)">
+                                    <option value="any" data-i18n="surveillance.deterrent_trigger_any">Any motion</option>
+                                    <option value="person" data-i18n="surveillance.deterrent_trigger_person">Person only</option>
+                                    <option value="person_or_vehicle" data-i18n="surveillance.deterrent_trigger_person_vehicle">Person or vehicle</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentZoneRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_zone">Warning zone</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_zone_desc">Only show the warning when motion is this close. Recording still uses the detection zone.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="screenDeterrentZone" onchange="SurvSettings.updateScreenDeterrent('zone', this.value)">
+                                    <option value="follow" data-i18n="surveillance.deterrent_zone_follow">Same as detection zone</option>
+                                    <option value="close" data-i18n="surveillance.det_close">Close (~3m)</option>
+                                    <option value="normal" data-i18n="surveillance.det_normal">Normal (~6m)</option>
+                                    <option value="extended" data-i18n="surveillance.det_extended">Extended (full frame)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentMaxSessionRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_max_session">Longest warning</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_max_session_desc">Ends the warning after this long even if motion continues. It then does not return until motion has stopped for the tail duration. Off leaves only the built-in 60 s limit, after which the warning can return right away unless a pause is set.</div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="slider-control">
+                                    <span class="slider-value" id="screenDeterrentMaxSessionValue">Off</span>
+                                    <input type="range" class="slider" id="screenDeterrentMaxSessionSlider" min="0" max="60" step="10" value="0" oninput="SurvSettings.previewScreenDeterrentLimit('maxSession', this.value)" onchange="SurvSettings.updateScreenDeterrent('maxSession', this.value)">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="screenDeterrentCooldownRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.screen_deterrent_cooldown">Pause between warnings</div>
+                                <div class="setting-desc" data-i18n="surveillance.screen_deterrent_cooldown_desc">After a warning ends, wait this long before showing another. Off allows one right away.</div>
+                            </div>
+                            <div class="setting-control">
+                                <div class="slider-control">
+                                    <span class="slider-value" id="screenDeterrentCooldownValue">Off</span>
+                                    <input type="range" class="slider" id="screenDeterrentCooldownSlider" min="0" max="300" step="10" value="0" oninput="SurvSettings.previewScreenDeterrentLimit('cooldown', this.value)" onchange="SurvSettings.updateScreenDeterrent('cooldown', this.value)">
                                 </div>
                             </div>
                         </div>
@@ -1399,7 +1459,7 @@
                                 </button>
                             </div>
                         </div>
-                        <div class="setting-hint" data-i18n="surveillance.screen_deterrent_hint">The screen wakes only while ACC is off. When the car turns on, the deterrent is suppressed.</div>
+                        <div class="setting-hint" data-i18n="surveillance.screen_deterrent_hint">The screen wakes only while the car is off. When the car is turned on, the deterrent stops.</div>
                     </div>
                 </div>
 
@@ -1572,7 +1632,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.geocoding_enabled_name">Tag Sentry events with place names</div>
-                                <div class="setting-desc" data-i18n="surveillance.geocoding_enabled_desc">Reverse-geocode the event-start GPS into a district/city label and save it next to each clip's sidecar. Off by default to keep parked-at-home addresses out of shared notifications.</div>
+                                <div class="setting-desc" data-i18n="surveillance.geocoding_enabled_desc">Look up the district or city where each event starts and save it with the clip. Off by default to keep parked-at-home addresses out of shared notifications.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1644,7 +1704,7 @@
                                 <div class="setting-name">
                                     <span data-i18n="surveillance.recording_quality">Sentry Quality</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="surveillance.recording_quality_desc">Quality for parked (ACC-off) Sentry recording — independent of the driving dashcam quality. Higher tiers preserve more detail at the cost of more storage.</div>
+                                <div class="setting-desc" data-i18n="surveillance.recording_quality_desc">Quality for parked Sentry recording — independent of the driving dashcam quality. Higher tiers preserve more detail at the cost of more storage.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survQualityBtns">
@@ -1687,7 +1747,7 @@
                                 <div class="setting-name">
                                     <span data-i18n="surveillance.camera_fps">Sentry FPS</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="surveillance.camera_fps_desc_split">Frame rate for parked (ACC-off) Sentry — independent of the driving dashcam. Lower saves power &amp; storage while parked.</div>
+                                <div class="setting-desc" data-i18n="surveillance.camera_fps_desc_split">Frame rate for parked Sentry — independent of the driving dashcam. Lower saves power &amp; storage while parked.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="survFpsBtns">
@@ -1769,7 +1829,7 @@
                                     <span data-i18n="recording.layout_label">Camera Layout</span>
                                     <span class="setting-badge" data-i18n="recording.applies_live">Applies live</span>
                                 </div>
-                                <div class="setting-desc" data-i18n="recording.layout_desc">Standard records the four 360 cameras as a 2×2 grid. Dashcam puts the forward road view across the top with the 360 left, rear and right cameras along the bottom. Telemetry overlay is preserved either way.</div>
+                                <div class="setting-desc" data-i18n="recording.layout_desc">Standard records the four 360 cameras as a 2×2 grid. Dashcam puts the forward road view across the top with the 360 left, rear and right cameras along the bottom. The car data overlay is kept either way.</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group btn-group-vertical" id="survLayoutBtns">
@@ -1807,7 +1867,7 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
                             </svg>
-                            <span data-i18n="recording.telemetry_overlay_title">Telemetry Overlay</span>
+                            <span data-i18n="recording.telemetry_overlay_title">Car Data Overlay</span>
                         </div>
                     </div>
                     <div class="card-body">
@@ -1816,7 +1876,7 @@
                         <div class="setting-row" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.telemetry_show_label">Show on Sentry Recordings</div>
-                                <div class="setting-desc" data-i18n="surveillance.telemetry_show_desc">Burn vehicle data into ACC-off Sentry event clips. Separate from the ACC-on recording overlay.</div>
+                                <div class="setting-desc" data-i18n="surveillance.telemetry_show_desc">Adds car data to Sentry clips. Separate from the overlay on driving recordings.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -1827,7 +1887,7 @@
                         </div>
                         <div class="setting-row telemetry-fields" id="telemetryFieldsSurveillance" style="display:none;">
                             <div class="setting-info" style="width:100%;">
-                                <div class="setting-name" data-i18n="recording.telemetry_fields_label">Fields to burn in</div>
+                                <div class="setting-name" data-i18n="recording.telemetry_fields_label">Items to show</div>
                                 <div class="setting-desc" data-i18n="surveillance.telemetry_fields_desc">Choose what the overlay draws on Sentry clips.</div>
                                 <div class="telemetry-fields-grid" id="telemetryFieldsSurveillanceGrid"></div>
                             </div>
@@ -1961,7 +2021,7 @@
                         <div class="setting-row" id="oemDashcamIdUnsetRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="oem_dashcam.id_unset_title">Camera ID not configured</div>
-                                <div class="setting-desc" data-i18n="oem_dashcam.id_unset_desc">Open the camera-mapping dialog from the Android settings to pick which AVMCamera id is the windshield camera. Auto = pano XOR 1; on Seal/Han pano is id 1 so the windshield camera defaults to id 0.</div>
+                                <div class="setting-desc" data-i18n="oem_dashcam.id_unset_desc">Open Diagnostics → Camera mapping to pick which camera ID is the windshield camera. Auto uses the ID the 360 camera does not use; on Seal/Han the 360 camera is ID 1, so the windshield camera defaults to ID 0.</div>
                             </div>
                         </div>
 
@@ -1980,7 +2040,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_off">Off</span>
-                                        <span class="mode-desc" id="oemSurvModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_surveillance">Don't record from the windshield camera on Sentry. Pano Sentry keeps writing event_*.mp4 normally.</span>
+                                        <span class="mode-desc" id="oemSurvModeDesc_off" data-i18n="oem_dashcam.mode_off_desc_surveillance">Don't record from the windshield camera on Sentry. Sentry's 360 recording keeps writing event_*.mp4 normally.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -2006,7 +2066,7 @@
                                     </span>
                                     <span class="mode-body">
                                         <span class="mode-name" data-i18n="oem_dashcam.mode_smart">Smart</span>
-                                        <span class="mode-desc" id="oemSurvModeDesc_smart" data-i18n="oem_dashcam.mode_smart_desc_surveillance">Mirror pano motion detection: when Sentry fires (motion + AI confirms a person/vehicle), write dvr_*.mp4 alongside event_*.mp4. Honors the same Safe Locations, Schedule, and per-camera filters as the pano Sentry.</span>
+                                        <span class="mode-desc" id="oemSurvModeDesc_smart" data-i18n="oem_dashcam.mode_smart_desc_surveillance">Follow Sentry's 360 recording: when Sentry fires (motion + AI confirms a person/vehicle), write dvr_*.mp4 alongside event_*.mp4. Honors the same Safe Locations, Schedule, and per-camera filters as Sentry's 360 recording.</span>
                                     </span>
                                     <span class="mode-radio" aria-hidden="true"></span>
                                 </div>
@@ -2016,7 +2076,7 @@
                         <div class="setting-row" id="oemPipelineStatusRow" style="border-bottom:none;">
                             <div class="setting-info" style="flex:1 1 auto;">
                                 <div class="setting-name" id="oemPipelineStatus" data-i18n="oem_dashcam.status_idle">Idle</div>
-                                <div class="setting-desc" id="oemPipelineStatusHint" data-i18n="oem_dashcam.status_hint_off">Pick Continuous or Smart above to enable surveillance recording on the windshield camera.</div>
+                                <div class="setting-desc" id="oemPipelineStatusHint" data-i18n="oem_dashcam.status_hint_off">Pick Continuous or Smart above to enable windshield camera recording.</div>
                             </div>
                         </div>
                     </div>
@@ -2068,7 +2128,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1"></script>
     <script src="../shared/safe-locations.js?v=7"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>

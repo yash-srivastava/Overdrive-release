@@ -1,14 +1,57 @@
 (function () {
     'use strict';
 
+    // Feature id -> its checkbox, in the page's order.
+    const FEATURES = {
+        automations: 'smPauseAutomations',
+        keymap: 'smPauseKeymap',
+        proximity: 'smPauseProximity',
+        roadsense: 'smPauseRoadSense',
+        widgets: 'smPauseWidgets',
+        seat_positions: 'smPauseSeatPositions'
+    };
+    // The keys Key Mapping knows (its own labels): code -> [i18n key, English].
+    const KEYS = {
+        87: ['keymap.btn_next', 'Next track'],
+        88: ['keymap.btn_prev', 'Previous track'],
+        289: ['keymap.btn_mode', 'Mode'],
+        291: ['keymap.btn_vol_up', 'Volume up'],
+        292: ['keymap.btn_vol_down', 'Volume down'],
+        293: ['keymap.btn_mute', 'Mute'],
+        294: ['keymap.btn_surround', 'Surround view'],
+        304: ['keymap.btn_voice', 'Voice'],
+        305: ['keymap.btn_rotate', 'Rotate screen'],
+        313: ['keymap.btn_phone', 'Phone'],
+        317: ['keymap.btn_power', 'Power'],
+        302: ['keymap.btn_next_long', 'Next (long press)'],
+        303: ['keymap.btn_prev_long', 'Previous (long press)'],
+        306: ['keymap.btn_rotate_long', 'Rotate (long press)'],
+        312: ['keymap.btn_voice_long', 'Voice (long press)']
+    };
+    const DEFAULT_EXIT_KEYS = [87, 87, 87, 88, 88, 88];
+    // Fewer presses could end a visit by accident; the head unit takes at most 16.
+    const MIN_EXIT_KEYS = 3;
+    const MAX_EXIT_KEYS = 16;
+
     const page = {
         apps: [],
         selectedPackages: new Set(),
+        // The owner's own feature picks: what a visit without Hide OverDrive pauses, kept while it forces all on.
+        ownFeatures: new Set(),
+        exitKeys: DEFAULT_EXIT_KEYS.slice(),
+        draftKeys: null,
+        mappedKeys: [],
+        mappedKeysLoaded: false,
+        // The last visit's apps: selected only once the app list has loaded, and only those still in it.
+        presetPackages: null,
         dateInitialized: false,
         busy: false,
         statusTimer: null,
+        presetTimer: null,
         lastStatus: null,
         appsLoaded: false,
+        // Whether an owner PIN guards the on-car exit, as the car says (null: not known).
+        ownerPin: null,
 
         async request(path, options) {
             const response = await fetch(path, Object.assign({
@@ -56,6 +99,7 @@
             if (this.lastStatus) this.renderStatus(this.lastStatus);
             if (this.appsLoaded) this.renderApps();
             else this.renderAppsNote(this.t('loading_apps', 'Loading installed apps…'));
+            this.renderCombo();
         },
 
         addOneDay(dateValue) {
@@ -130,6 +174,10 @@
                 this.appsLoaded = true;
                 // A selection that is no longer listed can't be started.
                 const listed = new Set(this.apps.map(app => app && app.package));
+                if (this.presetPackages) {
+                    this.presetPackages.forEach(pkg => { if (listed.has(pkg)) this.selectedPackages.add(pkg); });
+                    this.presetPackages = null;
+                }
                 Array.from(this.selectedPackages).forEach(pkg => {
                     if (!listed.has(pkg)) this.selectedPackages.delete(pkg);
                 });
@@ -169,10 +217,288 @@
             });
         },
 
+        // ---- Hide OverDrive ----
+
+        hidden() { return this.byId('smHideOverDrive').checked; },
+
+        keepChoice() {
+            return {
+                dashcam: this.byId('smKeepDashcam').checked,
+                cabin_audio: this.byId('smKeepCabinAudio').checked,
+                alerts: this.byId('smKeepAlerts').checked
+            };
+        },
+
+        // While Hide OverDrive is on, every feature shows as paused and can't be changed; off, the owner's picks.
+        applyHideState() {
+            const on = this.hidden();
+            this.byId('smHideOptions').hidden = !on;
+            this.byId('smHideToggleRow').classList.toggle('sm-last', !on);
+            this.byId('smFeaturesHiddenNote').hidden = !on;
+            Object.keys(FEATURES).forEach(feature => {
+                const box = this.byId(FEATURES[feature]);
+                if (on) {
+                    box.checked = true;
+                    box.disabled = true;
+                } else {
+                    box.checked = this.ownFeatures.has(feature);
+                    box.disabled = false;
+                }
+            });
+        },
+
+        onFeatureChange(feature, box) {
+            if (box.disabled) return;
+            if (box.checked) this.ownFeatures.add(feature);
+            else this.ownFeatures.delete(feature);
+        },
+
+        async loadPreset() {
+            let preset = {};
+            try {
+                const data = await this.request('/api/service-mode/preset');
+                preset = data.preset || {};
+                this.ownerPin = typeof data.ownerPin === 'boolean' ? data.ownerPin : null;
+            } catch (_) {
+                // The defaults below.
+            }
+            const keep = preset.keep || {};
+            this.byId('smHideOverDrive').checked = preset.hidden === true;
+            this.byId('smKeepDashcam').checked = keep.dashcam !== false;
+            this.byId('smKeepCabinAudio').checked = keep.cabin_audio === true;
+            this.byId('smKeepAlerts').checked = keep.alerts !== false;
+            this.ownFeatures = new Set((preset.disabledFeatures || []).filter(f => FEATURES[f]));
+            // Shown selected (and so sent) only once the list loads: see loadApps.
+            this.presetPackages = (preset.hiddenPackages || []).slice();
+            this.exitKeys = this.validKeys(preset.exitKeys) ? preset.exitKeys.slice() : DEFAULT_EXIT_KEYS.slice();
+            this.applyHideState();
+            this.renderCombo();
+            // A status shown before this answer came gets its combo note too.
+            if (this.lastStatus) this.renderStatus(this.lastStatus);
+        },
+
+        // The Hide OverDrive choices are what Telegram's /service on starts from: saved as they change.
+        savePresetSoon() {
+            if (this.presetTimer) window.clearTimeout(this.presetTimer);
+            this.presetTimer = window.setTimeout(() => {
+                this.presetTimer = null;
+                this.request('/api/service-mode/preset', {
+                    method: 'POST',
+                    body: JSON.stringify({ hidden: this.hidden(), keep: this.keepChoice() })
+                }).catch(error => {
+                    this.notify(error.message || this.t('hide_preset_failed', 'Could not save the Hide OverDrive choice.'), 'error');
+                });
+            }, 400);
+        },
+
+        validKeys(keys) {
+            return Array.isArray(keys) && keys.length >= 1 && keys.length <= MAX_EXIT_KEYS
+                && keys.every(code => Number.isInteger(code) && code >= 1 && code <= 1000);
+        },
+
+        keyName(code) {
+            const known = KEYS[code];
+            if (known) return this.tk(known[0], known[1]);
+            return this.t('hide_combo_key', 'Key {code}').split('{code}').join(String(code));
+        },
+
+        // [87,87,87,88] -> chips "Next track ×3", "Previous track"; runs of one key collapse into one chip.
+        renderKeys(container, keys) {
+            container.textContent = '';
+            let i = 0;
+            while (i < keys.length) {
+                let run = 1;
+                while (i + run < keys.length && keys[i + run] === keys[i]) run++;
+                const chip = document.createElement('bdi');
+                chip.className = 'sm-key';
+                chip.textContent = this.keyName(keys[i]);
+                if (run > 1) {
+                    const count = document.createElement('span');
+                    count.className = 'sm-key-count';
+                    count.textContent = '×' + run;
+                    chip.appendChild(count);
+                }
+                container.appendChild(chip);
+                i += run;
+            }
+        },
+
+        renderCombo() {
+            this.renderKeys(this.byId('smExitCombo'), this.exitKeys);
+            // No owner PIN: the combo alone ends a visit, so the page asks for one (only when the car says so).
+            this.byId('smComboPinNote').hidden = this.ownerPin !== false;
+            if (this.draftKeys) this.renderKeys(this.byId('smComboDraft'), this.draftKeys);
+            this.renderKeyPicker();
+        },
+
+        // The keys Key Mapping knows, then any other key the owner mapped there.
+        renderKeyPicker() {
+            const select = this.byId('smComboKey');
+            const chosen = select.value;
+            select.textContent = '';
+            const codes = Object.keys(KEYS).map(Number);
+            this.mappedKeys.forEach(code => { if (codes.indexOf(code) < 0) codes.push(code); });
+            codes.forEach(code => {
+                const option = document.createElement('option');
+                option.value = String(code);
+                option.textContent = this.keyName(code);
+                select.appendChild(option);
+            });
+            if (chosen) select.value = chosen;
+        },
+
+        // Read when the editor first opens, not with the page: Key Mapping's config read also checks its service.
+        async loadMappedKeys() {
+            this.mappedKeysLoaded = true;
+            try {
+                const data = await this.request('/api/keymap/config');
+                const codes = [];
+                (data.bindings || []).forEach(binding => {
+                    const code = binding && Number(binding.keycode);
+                    if (Number.isInteger(code) && code >= 1 && code <= 1000 && codes.indexOf(code) < 0) codes.push(code);
+                });
+                this.mappedKeys = codes;
+            } catch (_) {
+                this.mappedKeys = [];
+            }
+            this.renderKeyPicker();
+        },
+
+        editCombo(open) {
+            this.draftKeys = open ? this.exitKeys.slice() : null;
+            this.byId('smComboEditor').hidden = !open;
+            this.byId('smComboEdit').hidden = open;
+            if (open) this.renderKeys(this.byId('smComboDraft'), this.draftKeys);
+            if (open && !this.mappedKeysLoaded) this.loadMappedKeys();
+            if (open) this.revealAboveStartBar(this.byId('smComboSave'));
+        },
+
+        // Scrolls [element] up until it clears the floating Start bar (and, on a phone, the bottom nav under it).
+        // By hand: the car's Chrome 74 ignores scroll margins in scrollIntoView here.
+        revealAboveStartBar(element) {
+            const bar = this.byId('smStartBar');
+            const limit = (bar && !bar.hidden ? bar.getBoundingClientRect().top : window.innerHeight) - 24;
+            const overlap = element.getBoundingClientRect().bottom - limit;
+            if (overlap <= 0) return;
+            let scroller = element.parentElement;
+            while (scroller && scroller !== document.body) {
+                const overflow = window.getComputedStyle(scroller).overflowY;
+                if ((overflow === 'auto' || overflow === 'scroll') && scroller.scrollHeight > scroller.clientHeight) break;
+                scroller = scroller.parentElement;
+            }
+            if (scroller && scroller !== document.body) scroller.scrollTop += overlap;
+            else window.scrollBy(0, overlap);
+        },
+
+        changeDraft(change) {
+            if (!this.draftKeys) return;
+            change(this.draftKeys);
+            this.renderKeys(this.byId('smComboDraft'), this.draftKeys);
+        },
+
+        async saveCombo() {
+            const keys = this.draftKeys || [];
+            if (keys.length < MIN_EXIT_KEYS) {
+                this.notify(this.t('hide_combo_too_short', 'Use at least 3 presses so the visit can\'t end by accident.'), 'error');
+                return;
+            }
+            if (keys.length > MAX_EXIT_KEYS) {
+                this.notify(this.t('hide_combo_too_long', 'Use at most 16 presses.'), 'error');
+                return;
+            }
+            this.byId('smComboSave').disabled = true;
+            try {
+                const data = await this.request('/api/service-mode/preset', {
+                    method: 'POST',
+                    body: JSON.stringify({ exitKeys: keys })
+                });
+                const saved = data.preset && data.preset.exitKeys;
+                this.exitKeys = this.validKeys(saved) ? saved.slice() : keys.slice();
+                this.editCombo(false);
+                this.renderCombo();
+                this.notify(this.t('hide_combo_saved', 'On-car exit saved.'), 'success');
+            } catch (error) {
+                this.notify(error.message || this.t('hide_combo_failed', 'Could not save the on-car exit.'), 'error');
+            } finally {
+                this.byId('smComboSave').disabled = false;
+            }
+        },
+
+        // status.home: {state, stockHome} from OverDrive Launcher's bundle. state says what the visit has done with
+        // HOME (none, handing, handed, kept, restoring, deferred); stockHome whether BYD's own home has it now.
+        homeLabel(home, back) {
+            const state = home ? home.state : '';
+            if (state === 'kept') {
+                return this.t('hide_home_kept', 'OverDrive Launcher: this car has no other home screen');
+            }
+            if (state === 'handing') return this.t('hide_home_overdrive', 'OverDrive Launcher, not handed over yet');
+            if (state === 'restoring') return this.t('hide_home_restoring', 'OverDrive Launcher coming back, retrying');
+            if (state === 'deferred') {
+                return this.t('hide_home_deferred', 'OverDrive Launcher is off; it comes back when it is turned on');
+            }
+            if (home && home.stockHome === true) return this.t('hide_home_byd', 'BYD\'s home screen');
+            if (home && home.stockHome === false) {
+                return back ? this.t('hide_home_overdrive_back', 'OverDrive Launcher')
+                    : this.t('hide_home_overdrive', 'OverDrive Launcher, not handed over yet');
+            }
+            return this.t('hide_home_unknown', 'Not known yet');
+        },
+
+        keptLabel(keep) {
+            const kept = [];
+            if (keep.dashcam) kept.push(this.t('hide_keep_dashcam', 'Dashcam while driven'));
+            if (keep.cabin_audio) kept.push(this.t('hide_keep_cabin_audio', 'Cabin audio'));
+            if (keep.alerts) kept.push(this.t('hide_keep_alerts', 'Phone alerts'));
+            return kept.length ? kept.join(', ') : this.t('hide_kept_none', 'Nothing');
+        },
+
+        // status.cluster: "stock" (the car's own) or "overdrive" (a takeover of OverDrive's still closing).
+        clusterLabel(cluster) {
+            if (cluster === 'stock') return this.t('hide_cluster_stock', 'BYD\'s own');
+            if (cluster === 'overdrive') return this.t('hide_cluster_overdrive', 'OverDrive\'s, still closing');
+            return this.t('hide_home_unknown', 'Not known yet');
+        },
+
+        // What a hidden visit shows: OverDrive hidden, its icon checked off, who has HOME, what it keeps, the exit.
+        // While it ends, the same rows say what is back yet.
+        renderHiddenRows(details, status) {
+            const keep = status.keep || {};
+            const back = !!status.restoring;
+            details.appendChild(this.row(this.t('hide_status_overdrive', 'OverDrive'), back
+                ? this.t('hide_status_returning', 'Coming back')
+                : this.t('hide_status_hidden', 'Hidden on the car')));
+            let icon;
+            if (back) {
+                icon = status.entryHidden ? this.t('hide_status_icon_not_back', 'Not back yet, retrying')
+                    : this.t('hide_status_icon_back', 'Back');
+            } else {
+                icon = status.entryHidden ? this.t('hide_status_icon_hidden', 'Hidden (checked)')
+                    : this.t('hide_status_icon_pending', 'Not hidden yet, retrying');
+            }
+            details.appendChild(this.row(this.t('hide_status_icon', 'Icon'), icon));
+            details.appendChild(this.row(this.t('hide_status_home', 'Home screen'), this.homeLabel(status.home, back)));
+            details.appendChild(this.row(this.t('hide_status_kept', 'Kept'), this.keptLabel(keep)));
+            if (back) return;
+            details.appendChild(this.row(this.t('hide_status_cluster', 'Cluster'), this.clusterLabel(status.cluster)));
+            const exit = this.row(this.t('hide_combo', 'On-car exit'));
+            const chips = document.createElement('div');
+            chips.className = 'sm-combo';
+            this.renderKeys(chips, this.exitKeys);
+            exit.querySelector('.setting-info').appendChild(chips);
+            if (this.ownerPin === false) {
+                const note = document.createElement('div');
+                note.className = 'setting-desc';
+                note.textContent = this.t('hide_combo_no_pin', 'Set an owner PIN so the combo can\'t end the visit by accident.');
+                exit.querySelector('.setting-info').appendChild(note);
+            }
+            details.appendChild(exit);
+        },
+
         renderStatus(status) {
             this.lastStatus = status;
             const active = !!status.active;
             const restoring = !!status.restoring;
+            const hidden = !!status.hidden;
             const packages = status.hiddenPackages || [];
             const features = status.disabledFeatures || [];
 
@@ -186,15 +512,17 @@
             const title = this.byId('smStatusTitle');
             const meta = this.byId('smStatusMeta');
             if (active) {
-                title.textContent = this.t('status_active', 'Service Mode is active');
+                title.textContent = hidden
+                    ? this.t('hide_status_active', 'Service Mode is active, OverDrive hidden')
+                    : this.t('status_active', 'Service Mode is active');
                 this.fill(meta, this.t('status_until', 'Automatic restoration: {date}'), '{date}',
                     this.formatDateTime(status.endsAtEpochMs, status.timeZoneId));
             } else if (restoring) {
                 title.textContent = this.t('status_restoring', 'Restoring apps and features…');
-                meta.textContent = this.t('status_restoring_desc', 'The daemon is retrying any item that has not yet been restored.');
+                meta.textContent = this.t('status_restoring_desc', 'OverDrive\'s background service is retrying any item that has not yet been restored.');
             } else {
                 title.textContent = this.t('status_inactive', 'Service Mode is off');
-                meta.textContent = this.t('hero_desc', 'Temporarily hide selected third-party apps during a dealer visit. OverDrive remains available.');
+                meta.textContent = this.t('hero_desc', 'Temporarily hide selected third-party apps during a dealer visit. OverDrive stays on the car unless you turn on Hide OverDrive.');
             }
 
             const labels = {
@@ -214,19 +542,27 @@
             this.byId('smActiveCard').hidden = !(active || restoring);
             const details = this.byId('smActiveDetails');
             details.textContent = '';
+            if (hidden) this.renderHiddenRows(details, status);
             packages.forEach(pkg => details.appendChild(this.row(pkg)));
 
             const errorBox = this.byId('smRestoreError');
             errorBox.hidden = !status.lastError;
             errorBox.querySelector('.info-note').textContent = status.lastError || '';
 
+            // The ADB rescue: for hidden apps, and for a hidden visit (it also brings OverDrive's own icon back), which
+            // writes no Downloads copy.
             const hint = this.byId('smRecoveryHint');
-            hint.hidden = !(status.enabled && packages.length);
-            this.fill(hint.querySelector('.info-note'), this.t('manual_recovery',
-                'If OverDrive is uninstalled before restoration, use a trusted ADB shell to run {command}. Do not execute the editable Downloads copy.'),
+            hint.hidden = !(status.enabled && (packages.length || hidden));
+            this.fill(hint.querySelector('.info-note'), hidden
+                ? this.t('manual_recovery_hidden',
+                    'If OverDrive can\'t end the visit itself, or is uninstalled before restoration, use a trusted ADB shell to run {command}.')
+                : this.t('manual_recovery',
+                    'If OverDrive is uninstalled before restoration, use a trusted ADB shell to run {command}. Do not execute the editable Downloads copy.'),
                 '{command}', 'sh ' + (status.rescueScriptPath || '/data/local/tmp/overdrive-service-mode-rescue.sh'), 'sm-path');
 
             this.byId('smEndActions').hidden = !active;
+            this.byId('smEndDesc').hidden = hidden;
+            this.byId('smEndDescHidden').hidden = !hidden;
             this.byId('smEndButton').disabled = this.busy;
             const setupVisible = !active && !restoring;
             this.byId('smSetup').hidden = !setupVisible;
@@ -268,6 +604,16 @@
             this.byId('smRefreshApps').disabled = value;
         },
 
+        // Hiding OverDrive takes it off the car's screen, this page too when it is open there: ask first.
+        async confirmHide() {
+            if (!(window.BYD && BYD.utils && typeof BYD.utils.confirmDialog === 'function')) return true;
+            return BYD.utils.confirmDialog({
+                title: this.t('hide_confirm_title', 'Hide OverDrive now?'),
+                body: this.t('hide_confirm_body', 'OverDrive leaves the car\'s screens until the visit ends. End it here, with /service off on Telegram, or with the key combo on the car.'),
+                confirmLabel: this.t('hide_confirm_start', 'Hide and start')
+            });
+        },
+
         async start() {
             const endDate = this.byId('smEndDate').value;
             if (!/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
@@ -275,18 +621,17 @@
                 return;
             }
 
-            const disabledFeatures = [];
-            if (this.byId('smPauseAutomations').checked) disabledFeatures.push('automations');
-            if (this.byId('smPauseKeymap').checked) disabledFeatures.push('keymap');
-            if (this.byId('smPauseProximity').checked) disabledFeatures.push('proximity');
-            if (this.byId('smPauseRoadSense').checked) disabledFeatures.push('roadsense');
-            if (this.byId('smPauseWidgets').checked) disabledFeatures.push('widgets');
-            if (this.byId('smPauseSeatPositions').checked) disabledFeatures.push('seat_positions');
+            const hidden = this.hidden();
+            if (hidden && !(await this.confirmHide())) return;
+            // The owner's own picks: Hide OverDrive pauses everything anyway, and they stay saved for later.
+            const disabledFeatures = Object.keys(FEATURES).filter(feature => this.ownFeatures.has(feature));
 
             const payload = {
                 endDate: endDate,
                 hiddenPackages: Array.from(this.selectedPackages),
-                disabledFeatures: disabledFeatures
+                disabledFeatures: disabledFeatures,
+                hidden: hidden,
+                keep: this.keepChoice()
             };
 
             this.setBusy(true);
@@ -313,7 +658,7 @@
             try {
                 const result = await this.request('/api/service-mode/end', {
                     method: 'POST',
-                    body: '{}'
+                    body: JSON.stringify({ reason: 'phone' })
                 });
                 if (!result.success) throw new Error(result.error || 'Restoration is still pending.');
                 this.notify(this.t('ended', 'Service Mode ended. Apps and features have been restored.'), 'success');
@@ -333,8 +678,34 @@
             this.byId('smStartButton').addEventListener('click', () => this.start());
             this.byId('smEndButton').addEventListener('click', () => this.end());
             this.byId('smRefreshApps').addEventListener('click', () => this.loadApps());
+            Object.keys(FEATURES).forEach(feature => {
+                const box = this.byId(FEATURES[feature]);
+                box.addEventListener('change', () => this.onFeatureChange(feature, box));
+            });
+            this.byId('smHideOverDrive').addEventListener('change', () => {
+                this.applyHideState();
+                this.savePresetSoon();
+            });
+            ['smKeepDashcam', 'smKeepCabinAudio', 'smKeepAlerts'].forEach(id => {
+                this.byId(id).addEventListener('change', () => this.savePresetSoon());
+            });
+            this.byId('smComboEdit').addEventListener('click', () => this.editCombo(true));
+            this.byId('smComboCancel').addEventListener('click', () => this.editCombo(false));
+            this.byId('smComboAdd').addEventListener('click', () => {
+                const code = Number(this.byId('smComboKey').value);
+                if (!Number.isInteger(code)) return;
+                this.changeDraft(keys => { if (keys.length < MAX_EXIT_KEYS) keys.push(code); });
+            });
+            this.byId('smComboUndo').addEventListener('click', () => this.changeDraft(keys => { keys.pop(); }));
+            this.byId('smComboDefault').addEventListener('click', () => this.changeDraft(keys => {
+                keys.length = 0;
+                DEFAULT_EXIT_KEYS.forEach(code => keys.push(code));
+            }));
+            this.byId('smComboSave').addEventListener('click', () => this.saveCombo());
+            this.renderCombo();
             try {
-                await Promise.all([this.loadStatus(), this.loadApps()]);
+                // The preset first: its apps are selected once the list arrives.
+                await Promise.all([this.loadStatus(), this.loadPreset().then(() => this.loadApps())]);
             } catch (error) {
                 this.notify(error.message || this.t('start_failed', 'Could not start Service Mode.'), 'error');
             }

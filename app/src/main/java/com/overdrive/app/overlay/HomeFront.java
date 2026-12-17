@@ -11,6 +11,7 @@ import android.os.Messenger;
 import android.os.RemoteException;
 import android.util.Log;
 
+import androidx.annotation.AnyThread;
 import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -40,8 +41,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * which the main app's floating glass widgets over other apps draw in while their theme follows it; an older launcher
  * says none, and the launcher's process dying takes it away.
  *
- * <p>Listeners and state changes run on the main thread; {@link #state}, {@link #look} and {@link #launcherTheme} may be
- * read from any thread.
+ * <p>And so does {@link #clusterNight}: the launcher's day or night for OverDrive's layouts on the driver's cluster
+ * ({@link BarContract#EXTRA_CLUSTER_NIGHT}), while its "Cluster follows day / night" is on; an older launcher, the
+ * setting off or the launcher's process dying leaves the cluster to decide itself.
+ *
+ * <p>Listeners and state changes run on the main thread; {@link #state}, {@link #look}, {@link #launcherTheme} and
+ * {@link #clusterNight} may be read from any thread.
  */
 public final class HomeFront {
     private static final String TAG = "HomeFront";
@@ -157,6 +162,48 @@ public final class HomeFront {
             alive = null;
             if (theme == null) return false;
             theme = null;
+            return true;
+        }
+    }
+
+    /**
+     * The launcher's day or night for OverDrive's cluster layouts ({@link BarContract#EXTRA_CLUSTER_NIGHT}) while the
+     * process that said it lives. Pure, so it is tested on the JVM; the binder is the broadcast's
+     * {@link BarContract#EXTRA_HOME_ALIVE} (any token in tests).
+     */
+    static final class ClusterNight {
+        @Nullable private Boolean night;
+        @Nullable private Object alive;
+
+        /** True night, false day; null: the cluster decides itself. */
+        @Nullable
+        Boolean night() {
+            return night;
+        }
+
+        @Nullable
+        Object alive() {
+            return alive;
+        }
+
+        /**
+         * What one broadcast said ([said] null: the launcher's setting is off, or an older launcher), with the binder that
+         * dies with its process (null: nothing to watch it by, so nothing is taken); true when that changed it.
+         */
+        boolean take(@Nullable Boolean said, @Nullable Object binder) {
+            Boolean next = binder != null ? said : null;
+            alive = next != null ? binder : null;
+            if (next == null ? night == null : next.equals(night)) return false;
+            night = next;
+            return true;
+        }
+
+        /** Process {@code binder} died; true when it had said the night, which is gone now. */
+        boolean died(@Nullable Object binder) {
+            if (binder == null || binder != alive) return false;
+            alive = null;
+            if (night == null) return false;
+            night = null;
             return true;
         }
     }
@@ -386,6 +433,15 @@ public final class HomeFront {
         themeAlive = null;
         if (themeState.died(b)) tellTheme();
     });
+    /** The launcher's day or night for the cluster ({@link ClusterNight}), and the process it said it from. */
+    private static final ClusterNight clusterState = new ClusterNight();
+    private static volatile Boolean clusterNight;
+    private static IBinder clusterAlive;
+    private static final IBinder.DeathRecipient clusterDied = () -> main.post(() -> {
+        IBinder b = clusterAlive;
+        clusterAlive = null;
+        if (clusterState.died(b)) tellCluster();
+    });
     /** The home has spoken at least once in this process: it is installed, on and running. */
     private static volatile boolean heard;
     private static boolean registered;
@@ -407,6 +463,9 @@ public final class HomeFront {
             takeTop(intent.getBooleanExtra(BarContract.EXTRA_TOP_SHOWS_STATUS, false), binder);
             // an older launcher says no theme: the widgets keep their own
             takeTheme(ThemeState.parse(extras(intent)), binder);
+            // the setting off, or an older launcher, says no cluster night: the cluster decides itself
+            takeCluster(intent.hasExtra(BarContract.EXTRA_CLUSTER_NIGHT)
+                    ? intent.getBooleanExtra(BarContract.EXTRA_CLUSTER_NIGHT, false) : null, binder);
         }
     };
 
@@ -451,9 +510,12 @@ public final class HomeFront {
                 i.getIntExtra(BarContract.EXTRA_HOME_BOTTOM, 0), chips);
     }
 
-    /** Starts following the home, once per process; later calls do nothing. Main thread. */
-    @MainThread
-    public static void ensure(@NonNull Context context) {
+    /**
+     * Starts following the home, once per process; later calls do nothing. Any thread (the cluster's HUD calls it from
+     * its own); what the home says is heard on the main thread.
+     */
+    @AnyThread
+    public static synchronized void ensure(@NonNull Context context) {
         if (registered) return;
         Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         try {
@@ -660,6 +722,44 @@ public final class HomeFront {
                 Log.w(TAG, "theme listener failed: " + e.getMessage());
             }
         }
+    }
+
+    /**
+     * OverDrive's cluster layouts follow this while their theme is Auto: the launcher's night (true) or day (false), as
+     * its last broadcast said with "Cluster follows day / night" on; null while that's off, until a launcher said it (an
+     * older one never does), and again once its process died. Any thread.
+     */
+    @Nullable
+    public static Boolean clusterNight() {
+        return clusterNight;
+    }
+
+    @MainThread
+    private static void takeCluster(@Nullable Boolean said, @Nullable IBinder binder) {
+        IBinder watch = said != null ? binder : null;
+        if (watch != clusterAlive) {
+            if (clusterAlive != null) {
+                try { clusterAlive.unlinkToDeath(clusterDied, 0); } catch (Throwable ignored) {}
+            }
+            clusterAlive = null;
+            if (watch != null) {
+                try {
+                    watch.linkToDeath(clusterDied, 0);
+                    clusterAlive = watch;
+                } catch (RemoteException dead) {
+                    // Dead already: the cluster decides itself.
+                    watch = null;
+                }
+            }
+        }
+        if (clusterState.take(watch != null ? said : null, watch)) tellCluster();
+    }
+
+    @MainThread
+    private static void tellCluster() {
+        Boolean n = clusterState.night();
+        clusterNight = n;
+        Log.i(TAG, n == null ? "the cluster's day/night: its own" : "the cluster's day/night: the launcher's " + (n ? "night" : "day"));
     }
 
     /** Px a bottom-anchored floating window rises by now: the home's own bar while it is in front. Any thread. */

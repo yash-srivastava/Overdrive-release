@@ -3227,7 +3227,7 @@ BYD.events = {
             }
             const packId = String(data.id || data.packId || '');
             if (!/^[a-f0-9-]{36}$/i.test(packId)) {
-                throw new Error(tEv('events.pack_invalid_id', 'The daemon returned an invalid pack id'));
+                throw new Error(tEv('events.pack_invalid_id', 'OverDrive returned an invalid evidence pack ID'));
             }
             if (BYD.core && BYD.core.toast) {
                 BYD.core.toast(tEv('events.pack_ready', 'Evidence pack ready'), 'success');
@@ -3422,6 +3422,8 @@ BYD.events = {
         const toolbar = document.getElementById('selectToolbar');
         const selectBtn = document.getElementById('selectModeBtn');
         const count = document.getElementById('selectedCount');
+        const queueBtn = document.getElementById('selectSafeKeepBtn');
+        if (queueBtn) queueBtn.disabled = !this.selectMode || !this.selectedFiles.size || !!this._safeKeepBusy;
         
         if (this.selectMode) {
             if (toolbar) toolbar.style.display = 'flex';
@@ -3433,6 +3435,33 @@ BYD.events = {
         }
     },
     
+    async batchSafeKeep() {
+        if (this._safeKeepBusy || !this.selectMode || !this.selectedFiles.size || !window.SafeKeepBadges) return;
+        const files = new Set();
+        this.selectedFiles.forEach(key => {
+            const rec = this.findRecording(key) || this._selRows.get(key);
+            if (rec) [rec].concat(this._eventPartners(rec)).forEach(video => {
+                if (video.filename) files.add(video.filename);
+            });
+        });
+        if (!files.size) return;
+
+        this._safeKeepBusy = true;
+        this.updateSelectUI();
+        try {
+            const ok = await BYD.utils.confirmDialog({
+                title: BYD.i18n.t('safekeep.queue_selected'),
+                body: BYD.i18n.t('safekeep.queue_confirm', { n: files.size }),
+                confirmLabel: BYD.i18n.t('safekeep.queue_selected'),
+                cancelLabel: BYD.i18n.t('common.cancel')
+            });
+            if (ok) await window.SafeKeepBadges.queueFiles(Array.from(files));
+        } finally {
+            this._safeKeepBusy = false;
+            this.updateSelectUI();
+        }
+    },
+
     async batchDelete() {
         const count = this.selectedFiles.size;
         if (count === 0) return;

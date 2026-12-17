@@ -209,7 +209,7 @@ public class CameraDaemonRestartSafetyContractTest {
                 "app/src/main/assets/server-i18n/en.json");
 
         assertTrue(actions.contains("applyCurrentAccState"));
-        assertTrue(messages.contains("all OverDrive daemons after ACC turns off"));
+        assertTrue(messages.contains("shuts OverDrive down completely once the car is off"));
 
         int operatingModePost = handler.indexOf("// Operating mode:");
         int persist = handler.indexOf("UnifiedConfigManager.updateValues(", operatingModePost);

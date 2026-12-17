@@ -229,6 +229,13 @@ class RoadSenseController @JvmOverloads constructor(
     // Sidecar stall-recovery relaunch throttle (daemon tick thread only) — don't spam
     // `am start` while a just-relaunched sidecar is still coming up.
     private var lastSidecarRelaunchMs = 0L
+    /** What the IMU sidecar was last asked for (null: stopped); [lifecycleLock]. */
+    private var sidecarAsked: RoadSenseImuSidecarService.ImuRate? = null
+    /**
+     * A sidecar start or the fast dynamics poll held back while OverDrive steps back (BYD's camera view, the ACC-on
+     * start-up); the tick sends it within half a second of that ending ([resumeDetectionLocked]). [lifecycleLock].
+     */
+    @Volatile private var detectionOwed = false
     // Last confirmed forward gear + timestamp so transient UNAVAILABLE/0 staleness blips
     // from GearMonitor (e.g. DiLink 5 bridge jitter) don't thrash DRIVING ↔ RELAXED.
     private var lastForwardGear = 0
@@ -554,6 +561,8 @@ class RoadSenseController @JvmOverloads constructor(
         // during teardown and guarantees the app-process service is torn
         // down even if a later step wedges and the process is halted.
         RoadSenseImuSidecarService.stop()
+        sidecarAsked = null
+        detectionOwed = false
         // The overlay is an app-process service, independent of this daemon-side
         // detector. The master-disable reconcile stops the ticker immediately, so no
         // later vehicle-state edge exists to tear the overlay down for us.
@@ -779,6 +788,14 @@ class RoadSenseController @JvmOverloads constructor(
         // no IMU, no pipeline. This is the master switch's teeth.
         val newRegime = if (!featureEnabled) VehicleStateGate.Regime.OFF
         else VehicleStateGate.evaluate(accOn, accAuth, gear)
+        // OverDrive steps back while RoadSense detects (BYD's turn-signal or radar view in D: no regime edge): the
+        // stream pauses on this tick; held back, it starts again on the tick after the hold ends.
+        val held = com.overdrive.app.priority.ReversePriority.held()
+        if (held && !detectionOwed && regime == VehicleStateGate.Regime.DRIVING) {
+            synchronized(lifecycleLock) { if (started) pauseDetectionLocked() }
+        } else if (!held && detectionOwed) {
+            synchronized(lifecycleLock) { if (started) resumeDetectionLocked(now) }
+        }
         if (newRegime == regime) return
         // RACE FIX: serialize the edge with stop()/detach(). This tick may have
         // passed the started check at the top just before shutdown or a toggle-
@@ -808,15 +825,24 @@ class RoadSenseController @JvmOverloads constructor(
         gear: Int,
     ) {
         val action = VehicleStateGate.transition(regime, newRegime)
+        val from = regime
+        // While OverDrive steps back (BYD's camera view up, the ACC-on start-up) RoadSense's detection waits: no IMU
+        // stream, no fast dynamics poll, no service start; the regime (the overlay, approach warnings) goes on.
+        val held = com.overdrive.app.priority.ReversePriority.held()
         Log.i(TAG, "regime $regime → $newRegime")
         // Persist regime transitions (survives a no-ADB drive). gear + acc context so
         // a post-drive read explains WHY it did/didn't reach DRIVING.
-        plog.info("regime $regime → $newRegime (acc=$accOn auth=$accAuth gear=$gear feature=$featureEnabled)")
+        plog.info("regime $regime → $newRegime (acc=$accOn auth=$accAuth gear=$gear feature=$featureEnabled" +
+            (if (held) ", detection held: OverDrive steps back)" else ")"))
         regime = newRegime
 
+        val runningFast = sidecarAsked == RoadSenseImuSidecarService.ImuRate.FAST
         when {
-            action.startImu -> {
+            action.startImu -> if (VehicleStateGate.sidecarWaits(true, runningFast, held)) {
+                detectionOwed = true
+            } else {
                 RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.FAST)
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.FAST
                 // Give the freshly-launched sidecar its grace window before the warn-tick
                 // stall check would consider relaunching it: lastFeedMs can be stale from
                 // a prior DRIVING stint (live stays true across RELAXED/OFF), so without
@@ -824,8 +850,17 @@ class RoadSenseController @JvmOverloads constructor(
                 // fire a redundant `am start` on the service we just launched.
                 lastSidecarRelaunchMs = now
             }
-            action.slowImu -> RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.SLOW)
-            action.stopImu -> RoadSenseImuSidecarService.stop()
+            action.slowImu -> if (VehicleStateGate.sidecarWaits(false, runningFast, held)) {
+                detectionOwed = true
+            } else {
+                RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.SLOW)
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.SLOW
+            }
+            action.stopImu -> {
+                RoadSenseImuSidecarService.stop()
+                sidecarAsked = null
+                detectionOwed = false
+            }
         }
 
         // App-side overlay lifecycle (D-024): show the floating pill/card whenever the
@@ -843,9 +878,12 @@ class RoadSenseController @JvmOverloads constructor(
         // (audio is daemon-owned, independent of this app window). So when the user has
         // hidden it, DON'T launch the overlay on a regime edge (and the service's own poll
         // self-stops if it was already up). We still tear it down on OFF unconditionally.
+        //
+        // While OverDrive steps back, a DRIVING↔RELAXED flip re-sends nothing: the overlay is up since ACC-on, and a
+        // parking shuffle's R/D flips under BYD's camera view were an `am` each.
         if (newRegime == VehicleStateGate.Regime.OFF || !cfgSnap.overlayVisible) {
             com.overdrive.app.roadsense.overlay.RoadSenseOverlayService.stopFromDaemon()
-        } else {
+        } else if (!held || from == VehicleStateGate.Regime.OFF) {
             com.overdrive.app.roadsense.overlay.RoadSenseOverlayService.startFromDaemon()
         }
 
@@ -865,7 +903,9 @@ class RoadSenseController @JvmOverloads constructor(
         // active) — and since !featureEnabled forces regime=OFF above, this is
         // implicitly gated on RoadSense being enabled too. Any non-DRIVING regime
         // (RELAXED/OFF) stops it, so it costs nothing when parked or feature-off.
-        if (newRegime == VehicleStateGate.Regime.DRIVING) {
+        if (newRegime == VehicleStateGate.Regime.DRIVING && held) {
+            detectionOwed = true
+        } else if (newRegime == VehicleStateGate.Regime.DRIVING) {
             try { vehicleSource.collectorOrNull()?.startFastDynamicsPoll() }
             catch (t: Throwable) { Log.w(TAG, "startFastDynamicsPoll: ${t.message}") }
         } else {
@@ -874,6 +914,44 @@ class RoadSenseController @JvmOverloads constructor(
         }
 
         if (newRegime == VehicleStateGate.Regime.DRIVING) imuStream.start(ImuStream.Rate.FULL)
+    }
+
+    /**
+     * OverDrive steps back while DRIVING: the IMU stream drops to the resident pause and the fast dynamics poll
+     * stops, owed until the hold ends ([resumeDetectionLocked]). MUST be called under [lifecycleLock] with started.
+     */
+    private fun pauseDetectionLocked() {
+        detectionOwed = true
+        if (sidecarAsked == RoadSenseImuSidecarService.ImuRate.FAST) {
+            RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.SLOW)
+            sidecarAsked = RoadSenseImuSidecarService.ImuRate.SLOW
+        }
+        try { vehicleSource.collectorOrNull()?.stopFastDynamicsPoll() }
+        catch (t: Throwable) { Log.w(TAG, "stopFastDynamicsPoll: ${t.message}") }
+        plog.info("detection held: OverDrive steps back")
+    }
+
+    /**
+     * OverDrive no longer steps back: what the regime wanted meanwhile starts now (the IMU stream and the fast
+     * dynamics poll in DRIVING, the resident service in RELAXED). MUST be called under [lifecycleLock] with started.
+     */
+    private fun resumeDetectionLocked(now: Long) {
+        detectionOwed = false
+        when (regime) {
+            VehicleStateGate.Regime.DRIVING -> {
+                RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.FAST)
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.FAST
+                lastSidecarRelaunchMs = now
+                try { vehicleSource.collectorOrNull()?.startFastDynamicsPoll() }
+                catch (t: Throwable) { Log.w(TAG, "startFastDynamicsPoll: ${t.message}") }
+                plog.info("detection resumed: OverDrive no longer steps back")
+            }
+            VehicleStateGate.Regime.RELAXED -> if (sidecarAsked == null) {
+                RoadSenseImuSidecarService.start(RoadSenseImuSidecarService.ImuRate.SLOW)
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.SLOW
+            }
+            VehicleStateGate.Regime.OFF -> {}
+        }
     }
 
     /**
@@ -1065,7 +1143,9 @@ class RoadSenseController @JvmOverloads constructor(
         // FAST, throttled so we don't spam `am` while a freshly-launched sidecar is still
         // coming up. Only meaningful once data has flowed at least once (isStalled guards
         // lastFeedMs>0), so a not-yet-started stream on a cold tick doesn't false-trip.
-        if (imuStream.isStalled(now) && (now - lastSidecarRelaunchMs) > SIDECAR_RELAUNCH_MS) {
+        // (not while detection is held back for OverDrive stepping back: no batches are due then)
+        if (imuStream.isStalled(now) && (now - lastSidecarRelaunchMs) > SIDECAR_RELAUNCH_MS && !detectionOwed &&
+            !com.overdrive.app.priority.ReversePriority.held()) {
             // RACE FIX (same as onVehicleStatePoll's edge): recheck started under
             // lifecycleLock before relaunching — this tick may have passed the
             // started check at the top just before stop() flipped it, and a
@@ -1073,6 +1153,7 @@ class RoadSenseController @JvmOverloads constructor(
             synchronized(lifecycleLock) {
                 if (!started) return
                 lastSidecarRelaunchMs = now
+                sidecarAsked = RoadSenseImuSidecarService.ImuRate.FAST
                 Log.w(TAG, "IMU sidecar stalled → relaunch FAST")
                 plog.info("imu sidecar stalled (no batch >${DaemonImuStream.DEFAULT_STALL_MS}ms) → relaunching FAST")
                 try {
@@ -1165,6 +1246,8 @@ class RoadSenseController @JvmOverloads constructor(
      */
     private fun maybeSync(cfg: RoadSenseConfig.Snapshot, pose: com.overdrive.app.roadsense.detect.Pose, now: Long) {
         if (!cfg.crowdDownload && !cfg.crowdUpload) return
+        // Non-critical while OverDrive steps back (BYD's camera view, the ACC-on start-up): a later tick syncs.
+        if (com.overdrive.app.priority.ReversePriority.held()) return
         // Already syncing on syncExecutor → don't queue another (one at a time).
         if (syncInFlight) return
         // Lazy-load the persisted last-sync time on first use so a reboot doesn't
@@ -1824,8 +1907,7 @@ class RoadSenseController @JvmOverloads constructor(
         val id = store.upsertDetection(hazard, now)
         val msg = "hazard ${v.type}/${sev.severity} realness=${"%.2f".format(v.realnessScore)} " +
             "${if (v.pitchCoupletUsed) (if (v.pitchCoupletSign < 0) "pitch:pot " else "pitch:brk ") else ""}" +
-            "cross=${"%.2f".format(v.crossingScore)} conf=${"%.2f".format(sev.confidence)} " +
-            "@${pose.lat},${pose.lng} id=$id"
+            "cross=${"%.2f".format(v.crossingScore)} conf=${"%.2f".format(sev.confidence)} id=$id"
         Log.i(TAG, msg)
         plog.info(msg)
 
@@ -1923,7 +2005,7 @@ class RoadSenseController @JvmOverloads constructor(
             altitudeM = pose.altitudeM,
         )
         val id = store.upsertDetection(hazard, now)
-        Log.i(TAG, "rough_section sev=$severity @${pose.lat},${pose.lng} id=$id")
+        Log.i(TAG, "rough_section sev=$severity id=$id")
     }
 
     // Rolling candidate-rate window for washboard rejection (R-DET-5).

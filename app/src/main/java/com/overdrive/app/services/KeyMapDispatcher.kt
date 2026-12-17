@@ -85,7 +85,7 @@ object KeyMapDispatcher {
     // time (>>100ms) — still promotes. ~90ms comfortably clears the mechanical burst
     // span yet sits far below a real inter-tap gap. Distinct from FIRE_DEBOUNCE_MS
     // (400ms), which cannot be reused here: 400ms > 300ms would swallow real doubles.
-    private const val BURST_COALESCE_MS = 90L
+    internal const val BURST_COALESCE_MS = 90L
     // When a "long" binding co-exists with a "single" on the same keycode we must
     // defer the single until we know the hold didn't cross the platform long-press
     // timeout (~400-500 ms, longer than DOUBLE_WINDOW_MS). We park the single for
@@ -197,6 +197,12 @@ object KeyMapDispatcher {
     // Guarded by `this`; cleared alongside the other transient maps in refresh()/teardown().
     private val downPassedThrough = HashSet<Int>()
 
+    // Keycodes whose DOWN went on to the OEM while Service Mode paused key mapping: their UP goes on too, whatever the
+    // pause says by then (the snapshot refreshes off the key path and can lift between the two), or the OEM's handler
+    // would keep a stuck DOWN. Unlike the maps above, no refresh clears it: only the UP and [teardown]. Concurrent, so
+    // the UP's check costs no lock while nothing is in it.
+    private val pausedPassOn: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
     // A camera-view mapping that was ineligible because the native panorama app
     // was not active must let the complete firmware key burst reach the OEM. The
     // first passed-through DOWN may itself open that app; without this short grace
@@ -247,6 +253,8 @@ object KeyMapDispatcher {
      */
     fun warmUp() {
         io.submit { refresh() }
+        // A hidden Service Mode visit already on is known before the first key (ServiceVisitExit).
+        ServiceVisitExit.warmUp()
     }
 
     /**
@@ -407,14 +415,21 @@ object KeyMapDispatcher {
      * @param repeatCount KeyEvent.getRepeatCount() (>0 ⇒ held → long-press)
      */
     fun onKey(keyCode: Int, isDown: Boolean, repeatCount: Int): Boolean {
+        // A hidden Service Mode visit: the key goes to the on-car exit combo first and always passes on untouched,
+        // so the technician's keys keep working. Before the pause check below, as a hidden visit pauses mapping too.
+        if (ServiceVisitExit.watch(keyCode, isDown, repeatCount)) return false
+
         // Service Mode pauses mapping without consuming hardware keys. Keep the
         // throttled refresh alive while paused: otherwise a missed FileObserver
         // event can leave the cached pause flag stuck after Service Mode ends.
         val current = cache
         if (current?.serviceModePaused == true) {
+            if (isDown) pausedPassOn.add(keyCode) else pausedPassOn.remove(keyCode)
             maybeRefresh()
             return false
         }
+        // The UP of a DOWN passed on while paused takes the same route, before anything below could take it.
+        if (!isDown && pausedPassOn.isNotEmpty() && pausedPassOn.remove(keyCode)) return false
 
         // Capture mode: the Key Mapping "press a button to capture it" box (in the
         // WebView) can't see hardware keys — they arrive HERE, not as WebView DOM
@@ -779,13 +794,13 @@ object KeyMapDispatcher {
                                 // Arm the guard BEFORE injecting so the round-tripped event
                                 // (which may arrive before the injecting call even returns)
                                 // is recognised and passed through, not re-processed.
-                                // Not under exclusive capture: the daemon replays through
-                                // its uinput clone, which the a11y service ignores, so no
-                                // event comes back to clear the guard.
-                                if (!com.overdrive.app.keygrab.KeyGrabBridge.isActive()) {
-                                    injectGuard.add(keyCode)
-                                    injectGuardUntilMs[keyCode] = System.currentTimeMillis() + INJECT_GUARD_TTL_MS
-                                }
+                                // Always, also under exclusive capture: the daemon replays through
+                                // its clone when it can (that event never comes back, and
+                                // injectNativeKey clears the guard), but a keycode the clone can't
+                                // send goes through `input keyevent` and does come back here.
+                                // Unguarded, it would re-arm the double and loop.
+                                injectGuard.add(keyCode)
+                                injectGuardUntilMs[keyCode] = System.currentTimeMillis() + INJECT_GUARD_TTL_MS
                                 true
                             } else false
                         } else false
@@ -952,6 +967,7 @@ object KeyMapDispatcher {
      * enabled→disabled edge, which is where it was started.)
      */
     fun teardown() {
+        pausedPassOn.clear()
         synchronized(this) {
             pending.clear(); pendingEpoch.clear(); suppressLongUntilUp.clear()
             // Also drop per-keycode DOWN timestamps and completed-cycle flags so a
@@ -962,6 +978,8 @@ object KeyMapDispatcher {
             nativeCameraDefaultGesture.clear()
             injectGuard.clear(); injectGuardUntilMs.clear()
         }
+        // The hidden-visit watcher's presses under way end too.
+        ServiceVisitExit.teardown()
         foregroundPackage = null
         topApp = null
         windowEventAtMs = 0L
@@ -985,8 +1003,13 @@ object KeyMapDispatcher {
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.outputStream.use { it.write(payload.toString().toByteArray()) }
                 val code = conn.responseCode
-                Log.i(TAG, "keymap inject native keycode=$keyCode -> HTTP $code")
+                val via = try {
+                    JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optString("via", "")
+                } catch (_: Throwable) { "" }
+                Log.i(TAG, "keymap inject native keycode=$keyCode via=$via -> HTTP $code")
                 conn.disconnect()
+                // Replayed through the clone: nothing comes back to consume the guard.
+                if (via == "clone") synchronized(this) { injectGuard.remove(keyCode); injectGuardUntilMs.remove(keyCode) }
             } catch (t: Throwable) {
                 // Injection failed — clear the guard we optimistically armed so a later
                 // real press of this key isn't swallowed waiting for an event that will

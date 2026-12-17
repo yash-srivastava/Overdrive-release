@@ -227,4 +227,77 @@ public class Byd100fParkedWindowTest {
         assertEquals(Byd100fCameraRecovery.NO_VIDEO_IGNORE,
                 Byd100fCameraRecovery.noVideoAction(true, true, true));
     }
+
+    // --- #1911 test switch: byd100fParkedNoTimeLimit lifts the 4-min cap ---
+
+    @Test
+    public void testSwitchKeyName() {
+        assertEquals("byd100fParkedNoTimeLimit", Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT);
+        assertEquals("BYD100F parked test: 4-minute limit lifted (#1911)",
+                Byd100fParkedWindow.NO_LIMIT_LOG);
+    }
+
+    @Test
+    public void testSwitchOnLiftsTheCapPastFourMinutes() {
+        for (long now : new long[] {OFF, OFF + W - 1L, OFF + W, OFF + 6 * W, OFF + 100 * W}) {
+            int d = Byd100fParkedWindow.decision(true, Boolean.TRUE, true, true, OFF, now);
+            assertEquals(Byd100fParkedWindow.LIFTED, d);
+            assertFalse(Byd100fParkedWindow.closes(d));
+        }
+    }
+
+    @Test
+    public void testSwitchOnAlsoSkipsTheUnknownEdgeFailClose() {
+        // No window to time, so a daemon restarted while parked is not closed by the cap.
+        assertEquals(Byd100fParkedWindow.LIFTED,
+                Byd100fParkedWindow.decision(true, Boolean.TRUE, true, true, 0L, OFF));
+        assertEquals(Byd100fParkedWindow.LIFTED,
+                Byd100fParkedWindow.decision(true, Boolean.TRUE, true, true, OFF + 1L, OFF));
+    }
+
+    @Test
+    public void testSwitchOffIsTodaysCapExactly() {
+        long[] edges = {0L, OFF, OFF + 1L};
+        long[] nows = {OFF, OFF + W - 1L, OFF + W, OFF + 6 * W};
+        Boolean[] accs = {Boolean.TRUE, Boolean.FALSE, null};
+        for (boolean applies : new boolean[] {true, false}) {
+            for (Boolean acc : accs) {
+                for (boolean optIn : new boolean[] {true, false}) {
+                    for (long edge : edges) {
+                        for (long now : nows) {
+                            assertEquals(
+                                    Byd100fParkedWindow.decision(applies, acc, optIn, edge, now),
+                                    Byd100fParkedWindow.decision(applies, acc, optIn, false,
+                                            edge, now));
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(Byd100fParkedWindow.ENDED,
+                Byd100fParkedWindow.decision(true, Boolean.TRUE, true, false, OFF, OFF + W));
+    }
+
+    @Test
+    public void testSwitchHasNoEffectWithoutTheOptIn() {
+        assertEquals(Byd100fParkedWindow.NOT_GATED,
+                Byd100fParkedWindow.decision(true, Boolean.TRUE, false, true, OFF, OFF + 6 * W));
+    }
+
+    @Test
+    public void testSwitchHasNoEffectOnOtherHeadUnitsOrAtAccOn() {
+        assertEquals(Byd100fParkedWindow.NOT_GATED,
+                Byd100fParkedWindow.decision(false, Boolean.TRUE, true, true, OFF, OFF + 6 * W));
+        assertEquals(Byd100fParkedWindow.NOT_GATED,
+                Byd100fParkedWindow.decision(true, Boolean.FALSE, true, true, OFF, OFF + 6 * W));
+        assertEquals(Byd100fParkedWindow.NOT_GATED,
+                Byd100fParkedWindow.decision(true, null, true, true, OFF, OFF + 6 * W));
+    }
+
+    @Test
+    public void testSwitchKeepsTheImmediateCloseAtTheFirstParkedEvent() {
+        // The switch only touches the window: event 3/5 parked with the opt-in still closes now.
+        assertEquals(Byd100fCameraRecovery.NO_VIDEO_CLOSE_NOW,
+                Byd100fCameraRecovery.noVideoAction(true, false, true));
+    }
 }

@@ -9,6 +9,7 @@ import com.overdrive.app.byd.BydDeviceHelper;
 import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.byd.dilink5.Dilink5SdkInjector;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
 
@@ -128,6 +129,9 @@ public final class D50fDmsOffApplier {
 
     private static void schedule(Context context, long cycle, String trigger) {
         if (context == null || !available()) return;
+        // A hidden Service Mode visit changes nothing on the car by itself. Asked before the cycle is marked, so a
+        // visit doesn't use it up.
+        if (ServiceVisit.isHiddenInConfig()) return;
         synchronized (LOCK) {
             if (evaluatedCycle == cycle) return;
             evaluatedCycle = cycle;
@@ -413,7 +417,15 @@ public final class D50fDmsOffApplier {
 
     private static boolean current(long cycle) {
         return cycleGeneration.get() == cycle && !Thread.currentThread().isInterrupted()
-                && available();
+                && available() && !heldForServiceVisit();
+    }
+
+    /**
+     * True when a hidden Service Mode visit stops the ignition pass and its watch at their next step. An explicit
+     * request (the automation action, the owner's dms-off) still runs.
+     */
+    private static boolean heldForServiceVisit() {
+        return MANUAL.get() != Boolean.TRUE && ServiceVisit.isHiddenInConfig();
     }
 
     /** Null when stationary (known speed at most 3 km/h, or gear P), otherwise the reason. */

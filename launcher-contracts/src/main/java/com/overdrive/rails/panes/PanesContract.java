@@ -137,6 +137,12 @@ public final class PanesContract {
      * turn the head unit to landscape as it resumed); it wakes once the screen is landscape again.
      */
     public static final int STATE_UPRIGHT_HOLD = 32;
+    /**
+     * panesecure: the pane's app shows a secure window (FLAG_SECURE: most streaming apps' players), which Android draws
+     * black on a display that isn't secure, and a pane's display can't be: its picture (the video) is black here. The
+     * launcher offers full screen.
+     */
+    public static final int STATE_PROTECTED = 64;
 
     // ── Spec flags ({@link PaneSpec#flags}) ──────────────────────────────────────────────────────────────────────
     /** The floating pane; only naming and the parking order differ. */

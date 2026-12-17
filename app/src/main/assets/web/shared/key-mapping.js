@@ -768,6 +768,7 @@ window.KM = (function () {
                 state.modelId = s.modelId || '';
                 state.modelConfirmed = !!s.modelConfirmed;
                 state.modelAcknowledged = !!s.modelAcknowledged;
+                state.exclusiveSupported = s.exclusiveSupported !== false;
                 if (typeof s.doubleTapWindowMs === 'number') state.doubleTapWindowMs = s.doubleTapWindowMs;
                 state.bindings = (s.bindings && s.bindings.length) ? s.bindings : [];
                 state.a11yEnabled = !!s.a11yEnabled;
@@ -874,8 +875,10 @@ window.KM = (function () {
         $('kmAllowAdvanced').checked = state.allowAdvanced;
         var exc = $('kmExclusiveCapture');
         if (exc) exc.checked = state.exclusiveCapture;
+        if (exc) exc.disabled = state.exclusiveSupported === false;
         var excStatus = $('kmExclusiveStatus');
-        if (excStatus) excStatus.textContent = !state.exclusiveCapture ? ''
+        if (excStatus) excStatus.textContent = state.exclusiveSupported === false ? '(' + tr('keymap.exclusive_unsupported') + ')'
+            : !state.exclusiveCapture ? ''
             : '(' + tr(state.exclusiveCaptureActive ? 'keymap.exclusive_capture_active' : 'keymap.exclusive_capture_waiting') + ')';
         // Double-tap window slider + live read-out (seconds, 1 decimal).
         var dtRange = $('kmDoubleTapWindow');

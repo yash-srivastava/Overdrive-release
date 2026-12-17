@@ -27,7 +27,7 @@ import java.lang.reflect.Method;
  * SettingsProvider's external access (the daemon's own ContentResolver is not attached to the activity manager), the
  * display's overscan and stable insets through the window manager, key injection through the input manager, and
  * external provider references through the activity manager. Every method is bounded and throws only checked failures
- * the caller logs; nothing here spawns a process.
+ * the caller logs; nothing here spawns a process. {@link #globalGet} is also how Service Mode reads a global setting.
  */
 public final class BarSystem {
     static final String POLICY_CONTROL = "policy_control";
@@ -71,7 +71,7 @@ public final class BarSystem {
 
     /** A global setting, or null when unset. Throws when SettingsProvider can't be reached. */
     @Nullable
-    static String globalGet(String name) throws Exception {
+    public static String globalGet(String name) throws Exception {
         Bundle reply = settingsCall("GET_global", name, null);
         if (reply == null) return null;
         Object v = reply.get("value");

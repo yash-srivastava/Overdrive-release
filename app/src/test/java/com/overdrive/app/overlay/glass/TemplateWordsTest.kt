@@ -55,8 +55,8 @@ class TemplateWordsTest {
         val status = texts(ring)[4]
         assertTrue(status, status.contains("'" + words.getValue("charge_soon") + "'"))
         assertTrue(status, status.contains("' " + words.getValue("min_left") + "'"))
-        // words the table has no key for stay as written
-        assertTrue(texts(ring)[1].contains("'DC'") && texts(ring)[1].contains("'SoC'"))
+        // words the table has no key for stay as written; "Battery" takes the catalog word
+        assertTrue(texts(ring)[1].contains("'DC'") && texts(ring)[1].contains("'" + words.getValue("battery") + "'"))
         val trip = TemplateWords.localize(readRepositoryFile("$templates/efficiency.json"), "fr") { catalog }
         assertEquals(words.getValue("this_trip"), texts(trip)[0])
     }

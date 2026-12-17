@@ -38,7 +38,6 @@ public final class SteeringKeys {
 
     private static final DaemonLogger log = DaemonLogger.getInstance("KeyGrab");
 
-    static final String LAYOUT = "/system/usr/keylayout/simulate-keys.kl";
     private static final String STATE_FILE = com.overdrive.app.util.ScratchRoot.path("key_observer.json");
 
     /** Models exclusive capture was built and tested on (lower case, as the vehicle settings store them). */
@@ -52,7 +51,9 @@ public final class SteeringKeys {
     };
 
     private static volatile KeyLayout layout;
-    private static volatile boolean layoutTried;
+    /** The .kl file the layout was read from (or looked for), as Android picks it for the device. */
+    private static volatile String layoutPath;
+    private static volatile int devVendor, devProduct, devVersion;
     /** longToShort of the loaded layout, computed once (resolve() runs on every key). */
     private static volatile Map<Integer, Integer> l2s = new HashMap<>();
 
@@ -60,22 +61,39 @@ public final class SteeringKeys {
 
     // ── Layout and physical keys ─────────────────────────────────────────────────────────
 
-    /** The grabbed device's layout, loaded once; null when the file is missing. */
+    /** The wheel device's ids, from the daemon's device scan, so the layout matches Android's choice. */
+    static void setDeviceIds(int vendor, int product, int version) {
+        devVendor = vendor;
+        devProduct = product;
+        devVersion = version;
+    }
+
+    /**
+     * The wheel device's layout, found like Android does ({@link KeyLayout#findPath}: vendor and
+     * product file, then the device name, then Generic) and loaded once per file; null without one.
+     */
     static KeyLayout layout() {
+        String want = KeyLayout.findPath(KeyGrabDaemon.DEVICE_NAME, devVendor, devProduct, devVersion);
         KeyLayout l = layout;
-        if (l != null || layoutTried) return l;
+        if (want == null ? layoutPath == null && l == null : want.equals(layoutPath)) return l;
         synchronized (SteeringKeys.class) {
-            if (layout == null && !layoutTried) {
-                layoutTried = true;
-                try {
-                    KeyLayout l0 = KeyLayout.load(LAYOUT);
-                    l2s = longToShort(l0);
-                    layout = l0;
-                    log.info("layout " + LAYOUT + ": " + layout.size() + " keys [" + layout.describe()
-                            + "] unresolved: " + layout.unresolved());
-                } catch (Throwable t) {
-                    log.info("no layout " + LAYOUT + " (" + t.getMessage() + "): key list from keys seen only");
-                }
+            if (want == null) {
+                if (layoutPath != null || layout != null) log.info("no key layout for " + KeyGrabDaemon.DEVICE_NAME);
+                layout = null;
+                layoutPath = null;
+                return null;
+            }
+            if (want.equals(layoutPath)) return layout;
+            layoutPath = want;
+            try {
+                KeyLayout l0 = KeyLayout.load(want);
+                l2s = longToShort(l0);
+                layout = l0;
+                log.info("layout " + want + ": " + l0.size() + " keys [" + l0.describe()
+                        + "] unresolved: " + l0.unresolved());
+            } catch (Throwable t) {
+                layout = null;
+                log.info("no layout " + want + " (" + t.getMessage() + "): key list from keys seen only");
             }
             return layout;
         }
@@ -401,19 +419,33 @@ public final class SteeringKeys {
         flush();
     }
 
-    /** Confirmed, or acknowledged by the owner: the grab may run on this car. */
+    /**
+     * False on DiLink 5: the wheel keys don't reach Android's input devices there, so there is
+     * nothing to grab. Refused whatever the model or an acknowledgement says.
+     */
+    public static boolean captureSupported() {
+        try {
+            return !com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** Supported here, and confirmed or acknowledged by the owner: the grab may run on this car. */
     public static boolean modelAllowed() {
+        if (!captureSupported()) return false;
         String m = modelId();
         return isModelConfirmed(m) || isModelAcknowledged(m);
     }
 
-    /** modelId, modelConfirmed, modelAcknowledged, for the key mapping page. */
+    /** modelId, modelConfirmed, modelAcknowledged, exclusiveSupported, for the key mapping page. */
     public static void putGate(JSONObject out) {
         String m = modelId();
         try {
             out.put("modelId", m.isEmpty() ? JSONObject.NULL : m);
             out.put("modelConfirmed", isModelConfirmed(m));
             out.put("modelAcknowledged", isModelAcknowledged(m));
+            out.put("exclusiveSupported", captureSupported());
         } catch (Throwable ignored) { }
     }
 }

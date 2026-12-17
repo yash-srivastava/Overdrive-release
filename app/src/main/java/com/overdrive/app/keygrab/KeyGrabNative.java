@@ -23,7 +23,7 @@ final class KeyGrabNative {
 
     static String loadError() { return loadError; }
 
-    /** "name|phys" of an evdev node, or null if it can't be opened. */
+    /** "name|phys|vendor|product|version" of an evdev node, or null if it can't be opened. */
     static native String nativeDeviceInfo(String device);
 
     /** Opens the source device and creates the uinput clone. 0, or a negative errno. */
@@ -31,6 +31,9 @@ final class KeyGrabNative {
 
     /** EVIOCGRAB on/off on the source. 0, or a negative errno. */
     static native int nativeGrab(boolean on);
+
+    /** Keys the source reports as down right now (EVIOCGKEY), or a negative errno. */
+    static native int nativeKeysDown();
 
     /**
      * Next key event into out[0]=raw code, out[1]=value, out[2]/out[3]=event time (monotonic

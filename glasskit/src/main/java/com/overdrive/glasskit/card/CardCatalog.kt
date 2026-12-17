@@ -10,7 +10,8 @@ import com.overdrive.glasskit.R
  * Every home grid card kind: its id (the layouts' wire id), name, the shapes it lays out for, the span it is
  * dropped at, and its face. The glass widgets' ids ("battery", "charging", "trip", ...) are kinds here too: the grid
  * shows them in its own look at any span, while the app's overlay keeps their original glass. An app tile's id is
- * [APP_PREFIX] plus its package.
+ * [APP_PREFIX] plus its package; a Car value tile's [VALUE_PREFIX] plus its reading's key
+ * (com.overdrive.glasskit.car.CarSignals), a Car control tile's [CONTROL_PREFIX] plus its control's id (CarControls).
  */
 object CardCatalog {
     enum class Group {
@@ -46,6 +47,10 @@ object CardCatalog {
     }
 
     const val APP_PREFIX = "app:"
+    /** Car values: "value:<key>", a catalog reading's key (CarSignals). */
+    const val VALUE_PREFIX = "value:"
+    /** Car controls: "control:<id>", a catalog control's id (CarControls). */
+    const val CONTROL_PREFIX = "control:"
 
     private val ALL_SHAPES = setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.SQUARE, GlassShape.CARD, GlassShape.LARGE)
     private val NO_PILL = setOf(GlassShape.STRIP, GlassShape.SQUARE, GlassShape.CARD, GlassShape.LARGE)
@@ -102,16 +107,46 @@ object CardCatalog {
     /** The app tile: one kind for every package. */
     val APP = Kind(APP_PREFIX, R.string.glass_card_app, Group.NEW, TILES, span(1, 1), maxCols = 4, maxRows = 2, face = { AppTileFace(it, "") })
 
+    private val VALUE_SHAPES = setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.SQUARE, GlassShape.CARD, GlassShape.LARGE)
+
+    /**
+     * Car values: one kind for every reading, as small as a pill and as large as a 4×4 gauge; a square when added. Which
+     * spans a tile takes is its style's and shape's (com.overdrive.glasskit.car.CarTileSpans); this is all of them.
+     * Its glass can go ([CardStyle.Option.GLASS]) and its figures take the accent ([CardStyle.Option.COLOUR]).
+     */
+    val VALUE = Kind(VALUE_PREFIX, R.string.glass_card_car_value, Group.NEW, VALUE_SHAPES, span(2, 2), maxCols = 6, maxRows = 4,
+        styles = setOf(CardStyle.Option.GLASS, CardStyle.Option.COLOUR), face = { ValueFace(it, "") })
+
+    /** Car controls: one kind for every control, 1×1 to 3×2 (CarTileSpans); a 2×2 square when added. */
+    val CONTROL = Kind(CONTROL_PREFIX, R.string.glass_card_car_control, Group.NEW, setOf(GlassShape.PILL, GlassShape.STRIP, GlassShape.SQUARE, GlassShape.CARD),
+        span(2, 2), maxCols = 3, maxRows = 2, styles = setOf(CardStyle.Option.GLASS, CardStyle.Option.COLOUR), face = { ControlFace(it, "") })
+
     private val byId = KINDS.associateBy { it.id }
 
-    /** The kind of [id], app tiles included; null for an unknown id. */
-    fun kind(id: String): Kind? = if (id.startsWith(APP_PREFIX)) APP.takeIf { id.length > APP_PREFIX.length } else if (id == MISSING) missing else byId[id]
+    /** The kind of [id], app tiles and Car value and control tiles included; null for an unknown id. */
+    fun kind(id: String): Kind? = when {
+        id.startsWith(APP_PREFIX) -> APP.takeIf { id.length > APP_PREFIX.length }
+        id.startsWith(VALUE_PREFIX) -> VALUE.takeIf { valueKey(id) != null }
+        id.startsWith(CONTROL_PREFIX) -> CONTROL.takeIf { controlId(id) != null }
+        id == MISSING -> missing
+        else -> byId[id]
+    }
 
     /** The package of an app tile's [id], or null. */
     fun appPackage(id: String): String? = if (id.startsWith(APP_PREFIX) && id.length > APP_PREFIX.length) id.substring(APP_PREFIX.length) else null
 
+    /** Car values: the reading key of a Car value tile's [id] ("value:<key>", a valid key), or null. */
+    fun valueKey(id: String): String? =
+        if (id.startsWith(VALUE_PREFIX)) id.substring(VALUE_PREFIX.length).takeIf { com.overdrive.glasskit.car.CarSignals.KEY.matches(it) } else null
+
+    /** Car controls: the control id of a Car control tile's [id] ("control:<id>", a valid id), or null. */
+    fun controlId(id: String): String? =
+        if (id.startsWith(CONTROL_PREFIX)) id.substring(CONTROL_PREFIX.length).takeIf { com.overdrive.glasskit.car.CarSignals.KEY.matches(it) } else null
+
     internal fun face(id: String, context: Context): CardFace? {
         appPackage(id)?.let { return AppTileFace(context, it) }
+        valueKey(id)?.let { return ValueFace(context, it) }
+        controlId(id)?.let { return ControlFace(context, it) }
         if (id == MISSING) return MissingFace(context)
         return byId[id]?.face?.invoke(context)
     }

@@ -81,6 +81,7 @@ object ConfigBackupService {
     private val EXCLUDED_SECTIONS = listOf(
         "updates",
         "serviceMode", // Device-local temporary state; never export or restore it.
+        "serviceModePreset", // Service Mode's own saved choices; device-local like its state.
         "lastModified",
         "version",
         "configSeq",

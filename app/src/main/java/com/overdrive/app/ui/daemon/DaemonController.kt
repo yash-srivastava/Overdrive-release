@@ -31,7 +31,10 @@ interface DaemonController {
      * Check if the daemon is currently running.
      */
     fun isRunning(callback: (Boolean) -> Unit)
-    
+
+    /** [isRunning]'s verdict from a shared snapshot, or null to probe on its own. */
+    fun isRunning(snapshot: com.overdrive.app.launcher.ProcessSnapshot): Boolean? = null
+
     /**
      * Perform full cleanup without callbacks.
      * Called during app shutdown or emergency cleanup.

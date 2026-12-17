@@ -156,6 +156,58 @@ public class VehicleControlAction extends DeclaredAction {
         return triggerInternal(automationAction, true);
     }
 
+    /**
+     * Car controls on the OverDrive Launcher's Home: runs {@code automationAction} as an automation does (the same
+     * entity, payload and routed command, so the router's motion safety and capability guards apply) and hands back the
+     * router's result; null when the entity or its command can't be built.
+     */
+    public VehicleCommandRouter.CommandResult run(AutomationAction automationAction) {
+        Resolved r = resolve(automationAction);
+        if (r == null) return null;
+        VehicleCommandRouter.CommandResult result = VehicleCommandRouter.getInstance().execute(r.action.command);
+        if (result != null) r.action.commitIfAttempted(result.outcome);
+        if (result != null && result.outcome != VehicleCommandRouter.Outcome.SUCCESS) {
+            logger.warn("Vehicle control '" + getLabel().getId() + "' payload='" + r.payload
+                    + "' -> " + r.action.command.name() + " " + result.outcome + " (" + result.displayMessage + ")");
+        }
+        return result;
+    }
+
+    /** The catalog entity {@code automationAction} names (its variables joined onto the action's id), or null. */
+    public VehicleControlCatalog.ControlEntity entityOf(AutomationAction automationAction) {
+        VehicleControlCatalog.ControlEntity entity = null;
+        if (automationAction.getVariables().size() > 1) {
+            String suffix = super.getVariables().stream()
+                    .filter(variable -> !"payload".equals(variable.getLabel().getId()))
+                    .map(variable -> Objects.requireNonNullElse(automationAction.getVariables().get(variable.getLabel().getId()), "").toString())
+                    .filter(variable -> !variable.isBlank())
+                    .collect(Collectors.joining("_"));
+            if (!suffix.isBlank()) entity = VehicleControlCatalog.get(getLabel().getId() + "_" + suffix);
+        }
+        return entity != null ? entity : VehicleControlCatalog.get(getLabel().getId());
+    }
+
+    private static final class Resolved {
+        final String payload;
+        final VehicleControlCatalog.ControlAction action;
+
+        Resolved(String payload, VehicleControlCatalog.ControlAction action) {
+            this.payload = payload;
+            this.action = action;
+        }
+    }
+
+    private Resolved resolve(AutomationAction automationAction) {
+        VehicleControlCatalog.ControlEntity entity = entityOf(automationAction);
+        if (entity == null) return null;
+        String rawPayload = Objects.requireNonNullElse(automationAction.getVariables().get("payload"), "").toString();
+        String payload = controlPayload(rawPayload, entity);
+        BydVehicleData snapshot = BydDataCollector.getInstance().getData();
+        VehicleControlCatalog.ControlAction action = entity.toAction(null, payload, snapshot);
+        if (action == null || action.command == null) return null;
+        return new Resolved(payload, action);
+    }
+
     private boolean triggerInternal(
             AutomationAction automationAction, boolean stateSetterOnly) {
         VehicleControlCatalog.ControlEntity entity = null;

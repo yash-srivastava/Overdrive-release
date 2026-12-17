@@ -582,6 +582,8 @@ var CommunicatePage = {
         var unreachable = carState === 'unreachable';
         var ready = !carOff && !unreachable && !!status.audioReady;
         var warning = !carOff && !unreachable && !ready;
+        // Paused for a hidden Service Mode visit: nothing to set up, the reason line says why.
+        var paused = status.audioState === 'paused_hidden';
         var carLabel = carState === 'unknown'
             ? this.tt('communicate.car_reachable', 'Car reachable')
             : this.tt('communicate.car_online', 'Car online');
@@ -594,6 +596,8 @@ var CommunicatePage = {
             text = carLabel + this.ttSuffix('communicate.audio_ready', ' \u2022 Audio ready');
         } else if (status.audioState === 'busy') {
             text = carLabel + this.ttSuffix('communicate.talk_busy', ' \u2022 Talk busy');
+        } else if (paused) {
+            text = carLabel + this.ttSuffix('communicate.talk_unavailable', ' \u2022 Talk unavailable');
         } else {
             text = carLabel + this.ttSuffix('communicate.setup_required', ' \u2022 Setup required');
         }
@@ -622,7 +626,7 @@ var CommunicatePage = {
                     ? this.tt('communicate.car_off', 'Car is off')
                     : unreachable
                         ? this.tt('communicate.car_unreachable', 'Car unreachable')
-                        : status.audioState === 'busy'
+                        : status.audioState === 'busy' || paused
                             ? this.tt('communicate.talk_unavailable', 'Talk unavailable')
                             : this.tt('communicate.setup_required', 'Setup required');
                 this.setTalkState(

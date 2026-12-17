@@ -29,8 +29,11 @@ object CustomWidgetStore {
     const val MAX_BYTES = 16 * 1024
     const val SOURCE_LOCAL = "local"
     const val SOURCE_COMMUNITY = "community"
+    /** Copied in with a community home design (OverDrive Launcher); otherwise it is a local widget. */
+    const val SOURCE_COMMUNITY_LAYOUT = "community-layout"
     /** Car-side id prefix, as used in `glassWidgets.custom` and `glassWidgets.layout`. */
     const val CAR_PREFIX = "custom:"
+    private val SOURCES = setOf(SOURCE_LOCAL, SOURCE_COMMUNITY, SOURCE_COMMUNITY_LAYOUT)
 
     private const val SECTION = "glassWidgets"
     private const val KEY_SHOWN = "custom"
@@ -162,7 +165,7 @@ object CustomWidgetStore {
             throw Full(Messages.get("errors.widgets_full", MAX_WIDGETS.toString()))
         }
         val (source, communityId) = origin(prev)
-        require(source == SOURCE_LOCAL || source == SOURCE_COMMUNITY) { "invalid source" }
+        require(source in SOURCES) { "invalid source" }
         require(communityId == null || communityId.length in 1..MAX_COMMUNITY_ID) { "invalid communityId" }
         val version = nextVersion(store)
         // an identical save (a retry after a failed refresh) only refreshes the car
@@ -278,10 +281,13 @@ object CustomWidgetStore {
         val id = o.optString("id")
         val doc = o.optJSONObject("doc") ?: return null
         if (!isValidId(id)) return null
-        val source = if (o.optString("source") == SOURCE_COMMUNITY) SOURCE_COMMUNITY else SOURCE_LOCAL
+        val source = sourceOf(o.optString("source"))
         val communityId = if (o.isNull("communityId")) null else o.optString("communityId").takeIf { it.isNotEmpty() }
         return Entry(id, doc, o.optLong("updatedMs", 0L), source, communityId)
     }
+
+    /** A saved entry's source as read back; none or one this build doesn't know reads as local. */
+    internal fun sourceOf(raw: String?): String = raw?.takeIf { it in SOURCES } ?: SOURCE_LOCAL
 
     /** tmp + fsync + rename: a reader sees the old file or the new one, never a torn write. */
     private fun write(store: Snapshot, version: Int, failure: String = Messages.get("errors.widgets_save_failed")) {

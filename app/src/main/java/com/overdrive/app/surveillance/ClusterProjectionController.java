@@ -466,6 +466,16 @@ public final class ClusterProjectionController {
         if (i != null) i.forceClose(reason);
     }
 
+    /**
+     * A hidden Service Mode visit keeps the gauges stock: no takeover opens the projection (the map, an app cast, the
+     * camera view, the head-unit mirrors, Layouts, the blind-spot card, Custom Layouts). Read at the moment of each
+     * attempt, never from a flag a listener keeps, so the first open after the visit is admitted. What is open when a
+     * visit starts is closed by AccMonitor's pause, in the ACC-off order.
+     */
+    public static boolean pausedForServiceVisit() {
+        return com.overdrive.app.config.ServiceVisit.isHidden();
+    }
+
     // ── Public API (called from the BS turn loop / pipeline) ────────────────────
 
     /** Cheap volatile reads for the show-gate in the pipeline. */
@@ -586,6 +596,8 @@ public final class ClusterProjectionController {
         // shutdown() runs the authoritative restore and clears the recovery flags,
         // and a re-open here would undo it with boot-recovery disarmed.
         if (shuttingDown) return false;
+        // A hidden Service Mode visit: no takeover, and no "already open" answer below either.
+        if (pausedForServiceVisit()) return false;
         lastSignalMs = System.currentTimeMillis();
         // After a max-cap close, refuse to re-open until the indicator has cycled
         // off at least once (notifySignalCleared). A normal blink reaches off
@@ -599,6 +611,9 @@ public final class ClusterProjectionController {
             if (isLegacyProjectionAdmissionBlocked()) {
                 return false;
             }
+            // Again under the lock forceClose takes: an open racing the start of a visit is refused here, or it is
+            // already opening when the visit's pause force-closes.
+            if (pausedForServiceVisit()) return false;
             if (projState == ST_OPEN || projState == ST_OPENING) {
                 return true;
             }
@@ -652,6 +667,8 @@ public final class ClusterProjectionController {
     }
 
     private boolean acquireSustained(String token, boolean notifySelection) {
+        // A hidden Service Mode visit: nothing is held (requestOpen below would refuse it too).
+        if (pausedForServiceVisit()) return false;
         if (!com.overdrive.app.launcher.layout.LayoutModeGate.allowsSustainedToken(
                 token, com.overdrive.app.launcher.ClusterLayouts.isActive())) {
             logger.warn("cluster projection: Layouts owns admission");

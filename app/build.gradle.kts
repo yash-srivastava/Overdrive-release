@@ -539,8 +539,8 @@ android {
         // value (e.g. `-PoverdriveVersionName=27.4 -PoverdriveVersionCode=12`)
         // without a source edit per release; the defaults track the current
         // rolling head so a plain local build is still accurate.
-        versionCode = (project.findProperty("overdriveVersionCode") as? String)?.toIntOrNull() ?: 242
-        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "70.3"
+        versionCode = (project.findProperty("overdriveVersionCode") as? String)?.toIntOrNull() ?: 244
+        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "71.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Note: abiFilters removed - using splits.abi instead for size optimization
@@ -861,6 +861,8 @@ dependencies {
     // Encrypted SharedPreferences for secure token/owner storage
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
+    // SafeKeep SMB2/3 destination (pure Java; shares the existing Bouncy Castle dependency).
+    implementation("com.hierynomus:smbj:0.14.0")
     // SafeKeep SFTP destination (pure Java, BSD-style licence, no mandatory dependencies).
     implementation("com.github.mwiede:jsch:2.28.8")
     // SafeKeep age encryption uses Tink's X25519/HKDF. Already on the runtime classpath at this
