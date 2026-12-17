@@ -2,6 +2,7 @@ package com.overdrive.app.launcher.layout;
 
 import android.graphics.Rect;
 
+import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.launcher.ClusterLayouts;
 import com.overdrive.app.launcher.ClusterTask;
@@ -18,10 +19,12 @@ import java.util.function.BooleanSupplier;
 /**
  * A display for an app window opened on the cluster while a layout runs. Layout slots are
  * compositor layers above every window of the physical cluster display, so an app started there
- * opens hidden behind them. This display covers only the layout's projection area (its map slot,
- * else its largest slot), so it never hides what the layout leaves visible, and it is composited
+ * opens hidden behind them. This display covers only the layout's projection area (the bounding
+ * box of its slots), so it never hides what the layout leaves visible, and it is composited
  * one step above the slots and below OverDrive's speed and camera layers. It is see-through
  * wherever the app draws nothing. It is removed once no task is left on it, and when the layout
+ * stops, changes or its projection closes, and when the car starts moving while the owner keeps the
+ * "App window on the cluster" driving-safety guard on (checked every second while it is shown);
  * stops, changes or its projection closes; a release that does not complete is retried until it
  * does, and a display being removed is never handed out again.
  */
@@ -38,7 +41,6 @@ public final class ClusterLayoutAppOverlay {
     });
     private static ClusterLayoutSurfaceHost.SlotResource current;
     private static long currentGeneration;
-    private static boolean currentWhole;
     private static volatile int currentDisplay = -1;
 
     private ClusterLayoutAppOverlay() {}
@@ -47,26 +49,16 @@ public final class ClusterLayoutAppOverlay {
      * The display to start an app on over the running layout, created when needed; -1 when no
      * layout runs or the display cannot be made. Blocking; call on a worker, not the main thread.
      */
-    public static int displayForApp() { return displayForApp(false); }
-
-    /** As {@link #displayForApp()}; {@code wholeCluster}: the overlay covers the whole panel. */
-    public static int displayForApp(boolean wholeCluster) {
+    public static int displayForApp() {
         synchronized (LOCK) {
             long generation = ClusterLayouts.generation();
             int physical = ClusterLayouts.physicalDisplayId();
             if (!ClusterLayouts.isActive() || physical <= 0 || generation <= 0) return -1;
-            if (current != null && currentGeneration == generation && currentWhole == wholeCluster
+            if (current != null && currentGeneration == generation
                     && !current.isReleased() && current.lastFailure().isEmpty())
                 return current.virtualDisplayId;
             retireLocked("replaced");
-            Rect area;
-            try {
-                area = wholeCluster ? ClusterLayoutSurfaceHost.physicalDisplayBounds(physical)
-                        : projectionArea(ClusterLayouts.inputSlots());
-            } catch (ClusterLayoutSurfaceHost.CreateException e) {
-                CameraDaemon.log("Cluster layouts: app overlay failed: " + e.getMessage());
-                return -1;
-            }
+            Rect area = projectionArea(ClusterLayouts.inputSlots());
             if (area == null) {
                 CameraDaemon.log("Cluster layouts: app overlay not made (layout has no slot)");
                 return -1;
@@ -90,7 +82,6 @@ public final class ClusterLayoutAppOverlay {
             }
             current = resource;
             currentGeneration = generation;
-            currentWhole = wholeCluster;
             currentDisplay = resource.virtualDisplayId;
             CameraDaemon.log("Cluster layouts: app overlay display=" + resource.virtualDisplayId
                     + " over physical=" + physical + " bounds=" + area.toShortString()
@@ -117,28 +108,25 @@ public final class ClusterLayoutAppOverlay {
         });
     }
 
-    /** The map slot's bounds when the layout has one, else the largest slot's; null without slots. */
+    /** The bounding box of the layout's slots (the area it projects into); null without slots. */
     static Rect projectionArea(List<ClusterLayouts.InputSlot> slots) {
         List<int[]> boxes = new ArrayList<>();
-        int map = -1;
-        for (ClusterLayouts.InputSlot s : slots) {
-            if (map < 0 && LayoutPreset.MAP_PACKAGE.equals(s.pkg)) map = boxes.size();
-            boxes.add(new int[] {s.left, s.top, s.width, s.height});
-        }
-        int[] b = chooseArea(boxes, map);
+        for (ClusterLayouts.InputSlot s : slots) boxes.add(new int[] {s.left, s.top, s.width, s.height});
+        int[] b = unionArea(boxes);
         return b == null ? null : new Rect(b[0], b[1], b[0] + b[2], b[1] + b[3]);
     }
 
-    /** [boxes] are {left, top, width, height}; the box at [mapIndex] wins, else the largest. */
-    static int[] chooseArea(List<int[]> boxes, int mapIndex) {
-        if (mapIndex >= 0 && mapIndex < boxes.size() && boxes.get(mapIndex)[2] > 0
-                && boxes.get(mapIndex)[3] > 0) return boxes.get(mapIndex);
-        int[] best = null;
-        for (int[] b : boxes) {
-            if (b[2] <= 0 || b[3] <= 0) continue;
-            if (best == null || (long) b[2] * b[3] > (long) best[2] * best[3]) best = b;
+    /** [boxes] are {left, top, width, height}; their bounding box, ignoring empty ones; null if none. */
+    static int[] unionArea(List<int[]> boxes) {
+        int l = Integer.MAX_VALUE, t = Integer.MAX_VALUE, r = Integer.MIN_VALUE, b = Integer.MIN_VALUE;
+        for (int[] x : boxes) {
+            if (x[2] <= 0 || x[3] <= 0) continue;
+            l = Math.min(l, x[0]);
+            t = Math.min(t, x[1]);
+            r = Math.max(r, x[0] + x[2]);
+            b = Math.max(b, x[1] + x[3]);
         }
-        return best;
+        return l == Integer.MAX_VALUE ? null : new int[] {l, t, r - l, b - t};
     }
 
     /** True while [tasks] has a task on [displayId]; true also when the list could not be read. */
@@ -148,11 +136,25 @@ public final class ClusterLayoutAppOverlay {
         return false;
     }
 
+    /**
+     * True when the car moves and the owner keeps the "App window on the cluster" guard on: the window
+     * was opened while parked and must not stay up while driving. Removing the overlay moves the app
+     * back to the head unit.
+     */
+    private static boolean movingBlocked() {
+        try {
+            return DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_CLUSTER_APP_WINDOW);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static void check(ClusterLayoutSurfaceHost.SlotResource resource, BooleanSupplier live) {
         synchronized (LOCK) {
             if (current != resource) return;
         }
         String why = !live.getAsBoolean() ? "layout ended"
+                : movingBlocked() ? "car moving, driving-safety guard"
                 : hasTask(ClusterTaskSnapshot.read(), resource.virtualDisplayId) ? null : "app closed";
         if (why == null) {
             WORKER.schedule(() -> check(resource, live), CHECK_MS, TimeUnit.MILLISECONDS);

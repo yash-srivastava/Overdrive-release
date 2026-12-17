@@ -109,7 +109,7 @@ public final class AutomationCategories {
         put(DISPLAYS, "screenBrightness", "clusterBrightness", "hudBrightness", "launcherAccent",
                 "hudPower", "screenPower", "appWindow", "openAppWindow", "clusterProjection");
         // ── System / apps / notification ──
-        put(SYSTEM, "notification", "showToast", "showDialog", "openApp", "openAppSplit",
+        put(SYSTEM, "notification", "showToast", "showDialog", "openApp", "appCommand", "openAppSplit",
                 "openAppsSplit", "shell", "radio",
                 "mqttPublish", "mqttTrigger",
                 "wifiState", "wifiSsid", "btState", "btDeviceName", "locationZone",
