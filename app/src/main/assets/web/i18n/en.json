@@ -2922,7 +2922,18 @@
     "settings_not_loaded": "Could not read the saved recording settings — reload the page before changing them.",
     "list_card_title": "Recordings list",
     "list_advanced": "Show advanced options",
-    "list_advanced_desc": "Shows file names, and lets you share, lock or delete each video of an event on its own."
+    "list_advanced_desc": "Shows file names, and lets you share, lock or delete each video of an event on its own.",
+    "simple_when": "When to record",
+    "simple_driving": "While driving",
+    "simple_car_on": "Whenever the car is on",
+    "simple_close": "When something gets close",
+    "simple_state_off": "Off. Your drives are not recorded.",
+    "simple_state_recording": "Recording now",
+    "simple_state_driving": "On. Records while you drive.",
+    "simple_state_car_on": "On. Records whenever the car is on.",
+    "simple_state_close": "On. Records when something gets close.",
+    "simple_sound": "Record sound in the car",
+    "simple_today": "{n} today"
   },
   "events": {
     "player_volume": "Volume",

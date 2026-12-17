@@ -73,6 +73,8 @@ BYD.recording = {
     _geocodingWriteVersion: 0,
     _listAdvancedWrites: 0,
     _audioHoldWrites: 0,
+    _modeWrites: 0,
+    _modeWriteVersion: 0,
 
     _enqueueWrite(task) {
         const run = () => task();
@@ -130,7 +132,9 @@ BYD.recording = {
             BYD.utils.unlockSettingsHydration();
         }
         // The hero line is composed from option labels; rebuild it once they are re-translated.
-        if (BYD.i18n && BYD.i18n.onChange) BYD.i18n.onChange(() => this.renderHeroSummary());
+        if (BYD.i18n && BYD.i18n.onChange) BYD.i18n.onChange(() => { this.renderHeroSummary(); this.renderSimple(); });
+        // The new interface is one page: Apply follows every group there, only the open tab's in classic.
+        window.addEventListener('od:ui-mode', () => this.markChanged());
 
         // Status polling is handled by core.js - no need to duplicate
         
@@ -279,6 +283,7 @@ BYD.recording = {
 
     _applyUnifiedRecording(config, reload) {
         const recording = config.recording;
+        this._storageType = config.storage && config.storage.recordingsStorageType;
         // Recordings list advanced options (shared with the app): enabled once the saved value is known.
         const listToggle = document.getElementById('recordingsListAdvanced');
         if (listToggle && !this._listAdvancedWrites) {
@@ -334,6 +339,7 @@ BYD.recording = {
     },
 
     async _loadRecordingConfig(reload) {
+        const modeVersion = this._modeWriteVersion;
         await this._loadQualityConfig(reload);
 
         // Keep the reads serial: unified mode wins. During a refresh defer publication
@@ -357,6 +363,7 @@ BYD.recording = {
             if (data.success && data.config) {
                 if (!reload) this._unifiedLoaded = true;
                 const recording = data.config.recording;
+                if (recording && !this._modeWrites && modeVersion === this._modeWriteVersion) this._lastMode = recording.lastMode;
                 if (recording && recording.mode) {
                     mode = recording.mode;
                     if (!reload) {
@@ -370,7 +377,7 @@ BYD.recording = {
         } catch (e) {
             if (!reload) console.warn('Failed to load unified config:', e);
         }
-        if (reload && mode && !this.hasUnsavedChanges) {
+        if (reload && mode && !this.hasUnsavedChanges && modeVersion === this._modeWriteVersion) {
             this.config.recordingMode = mode;
             if (this.savedConfig) this.savedConfig.recordingMode = mode;
             this._modeLoaded = true;
@@ -378,7 +385,7 @@ BYD.recording = {
     },
 
     async reloadConfig() {
-        if (this.hasUnsavedChanges) return;
+        if (this.hasUnsavedChanges || this._modeWrites) return;
         await this._loadRecordingConfig(true);
         await this.loadTelemetryOverlay();
         await this.loadAudioRecording();
@@ -386,7 +393,7 @@ BYD.recording = {
         await this.loadRecordingLayout();
 
         // Recheck after the awaited reads before resetting the dirty baseline.
-        if (this.hasUnsavedChanges) return;
+        if (this.hasUnsavedChanges || this._modeWrites) return;
         this.savedConfig = JSON.parse(JSON.stringify(this.config));
         this.updateUI();
     },
@@ -404,6 +411,8 @@ BYD.recording = {
             if (data.indexUnavailable) {
                 this._indexDown = true;
                 if (today) today.textContent = '--';
+                this._todayCount = null;
+                this.renderSimple();
                 return;
             }
             this._indexDown = false;
@@ -419,6 +428,8 @@ BYD.recording = {
                         return sum + (value || 0);
                     }, 0);
                     today.textContent = count + ' →';
+                    this._todayCount = count;
+                    this.renderSimple();
                 }
 
                 // Retain the single warming retry chain so the count catches up with the index.
@@ -647,11 +658,12 @@ BYD.recording = {
         var btn = document.getElementById('btnApply');
         if (btn) {
             var activeTab = this._activeTabId();
-            var activeIsDirty = !!dirtyByTab[activeTab];
+            var activeIsDirty = this._onePage() ? this.hasUnsavedChanges : !!dirtyByTab[activeTab];
             btn.disabled = !activeIsDirty;
             btn.classList.toggle('has-changes', activeIsDirty);
         }
         this.renderHeroSummary();
+        this.renderSimple();
     },
 
     // Hero sub-line: the applied mode, tier, codec and clip length, using the option labels shown on the page.
@@ -755,8 +767,105 @@ BYD.recording = {
             btn.disabled = true;
         }
         this.renderHeroSummary();
+        this.renderSimple();
     },
     
+    // ==================== New interface (#1944) ====================
+    // One Dashcam switch and one question, saved at each tap; the rest waits behind "Show advanced options".
+
+    /** Every group shows on one page there (app-tabs.js, data-ot-flat-simple="always"). */
+    _onePage() {
+        return !!document.documentElement.getAttribute('data-od-ui');
+    },
+
+    /** Back on: the mode used before it was switched off, else while driving. */
+    setDashcam(on) {
+        const last = this._lastMode;
+        return this.setMode(!on ? 'NONE' : last === 'CONTINUOUS' || last === 'PROXIMITY_GUARD' ? last : 'DRIVE_MODE');
+    },
+
+    async setMode(mode) {
+        if (!this._hydrated) return;
+        if (!this._modeLoaded) {
+            this.renderSimple();
+            this._toastNotLoaded();
+            return;
+        }
+        this._rememberMode(this.config.recordingMode);
+        this.config.recordingMode = mode;
+        this._modeWrites++;
+        this._modeWriteVersion++;
+        this._showMode();
+        try {
+            await this._enqueueWrite(() => this._postMode(mode));
+            this.savedConfig.recordingMode = mode;
+        } catch (e) {
+            console.error('recording.setMode error:', e);
+            // A newer tap keeps its own pick.
+            if (this.config.recordingMode === mode) this.config.recordingMode = this.savedConfig.recordingMode;
+            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.save_settings_failed'), 'error');
+        } finally {
+            this._modeWrites--;
+            this._showMode();
+            this.markChanged();
+        }
+    },
+
+    /** The mode to come back to when the Dashcam is switched on again. */
+    _rememberMode(mode) {
+        if (mode && mode !== 'NONE') this._lastMode = mode;
+    },
+
+    _showMode() {
+        const radio = document.querySelector('input[name="recordingMode"][value="' + this.config.recordingMode + '"]');
+        if (radio) radio.checked = true;
+        this.updateProximitySettingsVisibility();
+        this.renderSimple();
+    },
+
+    /** Sets the mode on the car and in the shared settings, with the mode to come back to when it is switched off. */
+    async _postMode(mode) {
+        const post = async (url, body) => {
+            const resp = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            const data = await resp.json();
+            if (!resp.ok || !data || (data.success !== true && data.status !== 'ok')) {
+                throw new Error((data && (data.error || data.message)) || (url + ' ' + resp.status));
+            }
+        };
+        const data = { mode: mode };
+        if (mode === 'NONE' && this._lastMode) data.lastMode = this._lastMode;
+        await post('/api/recording/mode', { mode: mode });
+        await post('/api/settings/unified', { section: 'recording', data: data });
+    },
+
+    renderSimple() {
+        const dash = document.getElementById('recDash');
+        if (!dash) return;
+        const mode = this.config.recordingMode;
+        const on = mode !== 'NONE';
+        // What the car reports counts only for the mode shown: after a tap it is one poll behind.
+        const live = this._live && this._live.mode === mode ? this._live.cls : '';
+        dash.classList.toggle('is-on', on);
+        dash.classList.toggle('is-fault', live === 'errored');
+        document.getElementById('recDashOn').checked = on;
+        document.querySelectorAll('input[name="recWhen"]').forEach(r => { r.checked = r.value === mode; });
+        const idle = { DRIVE_MODE: 'simple_state_driving', CONTINUOUS: 'simple_state_car_on', PROXIMITY_GUARD: 'simple_state_close' };
+        const key = !this._modeLoaded ? '' : !on ? 'simple_state_off' : live === 'active' ? 'simple_state_recording'
+            : live === 'errored' ? 'state_problem' : idle[mode];
+        const text = key ? BYD.i18n.t('recording.' + key) : '';
+        const state = document.getElementById('recDashState');
+        // Unchanged text stays put, so a screen reader hears only real changes.
+        if (state.textContent !== text) state.textContent = text;
+        document.getElementById('recSimpleToday').textContent = this._todayCount == null ? ''
+            : BYD.i18n.t('recording.simple_today', { n: this._todayCount });
+        const storage = { INTERNAL: 'events.storage_internal', SD_CARD: 'events.storage_sd_card', USB: 'events.storage_usb' }[this._storageType];
+        document.getElementById('recSimpleStorage').textContent = storage ? BYD.i18n.t(storage) : '';
+    },
+
     onModeChange(mode) {
         this.config.recordingMode = mode;
         this.updateProximitySettingsVisibility();
@@ -1025,7 +1134,25 @@ BYD.recording = {
     },
 
     async _saveSettingsNow() {
-        if (!this._tabLoaded(this._activeTabId())) {
+        if (!this._onePage()) return this._saveTab(this._activeTabId());
+        // Quality last: a changed recording engine restarts the camera service.
+        const dirty = this._tabDirty();
+        let last = null, failed = false;
+        for (const tab of ['capture', 'oem', 'quality']) {
+            if (!dirty[tab]) continue;
+            const result = await this._saveTab(tab, true);
+            if (result) last = result;
+            else failed = true;
+        }
+        // One message for the whole page; a group that failed has shown its own.
+        if (last && !(failed && last.severity === 'success') && BYD.utils && BYD.utils.toast) {
+            BYD.utils.toast(last.msg, last.severity);
+        }
+    },
+
+    /** Resolves to its result message, or to nothing when the save failed; quiet leaves showing it to the caller. */
+    async _saveTab(activeTab, quiet) {
+        if (!this._tabLoaded(activeTab)) {
             this._toastNotLoaded();
             return;
         }
@@ -1038,13 +1165,13 @@ BYD.recording = {
             btn.innerHTML = '<span class="r-btn-spinner" aria-hidden="true"></span>' + (BYD.i18n.t('common.saving') || 'Saving…');
         }
         try {
-            const activeTab = this._activeTabId();
             // Per-tab dispatch — each branch only writes endpoints whose data
             // could have been edited on the visible tab. Saves on Quality
             // tab no longer overwrite Storage/Proximity-Guard prefs the user
             // may have changed on another device while this tab was open.
             let qualityRejectedFields = [];
             let engineRestarting = false;
+            const pickedMode = this.config.recordingMode;
             const prevFps = this.savedConfig ? this.savedConfig.cameraFps : 15;
 
             if (activeTab === 'quality') {
@@ -1123,26 +1250,11 @@ BYD.recording = {
                     engineRestarting = eData.restarting === true;
                 }
             } else if (activeTab === 'capture') {
-                const mResp = await fetch('/api/recording/mode', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ mode: this.config.recordingMode })
-                });
-                const mData = await mResp.json();
-                if (!mResp.ok || !mData || mData.status !== 'ok') {
-                    throw new Error((mData && mData.message) || ('mode ' + mResp.status));
-                }
-                const modeResp = await fetch('/api/settings/unified', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        section: 'recording',
-                        data: { mode: this.config.recordingMode }
-                    })
-                });
-                const modeData = await modeResp.json();
-                if (!modeResp.ok || !modeData || modeData.success !== true) {
-                    throw new Error((modeData && modeData.error) || ('mode mirror ' + modeResp.status));
+                // On one page each tap saves the mode already: sending it again could undo a change made elsewhere.
+                const savedMode = this.savedConfig && this.savedConfig.recordingMode;
+                if (!this._onePage() || pickedMode !== savedMode) {
+                    this._rememberMode(savedMode);
+                    await this._postMode(pickedMode);
                 }
                 const proxResp = await fetch('/api/settings/unified', {
                     method: 'POST',
@@ -1218,6 +1330,8 @@ BYD.recording = {
                     });
                 });
             }
+            // A mode tapped during this save is not saved yet.
+            if (activeTab === 'capture') this.savedConfig.recordingMode = pickedMode;
             if (activeTab === 'quality' && savedBefore) {
                 qualityRejectedFields.forEach(field => {
                     if (Object.prototype.hasOwnProperty.call(savedBefore, field)) {
@@ -1273,7 +1387,8 @@ BYD.recording = {
                 }
             }
 
-            if (BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, severity);
+            if (!quiet && BYD.utils && BYD.utils.toast) BYD.utils.toast(msg, severity);
+            return { msg, severity };
         } catch (e) {
             console.error('recording.saveSettings error:', e);
             if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.save_settings_failed'), 'error');
@@ -1455,39 +1570,45 @@ BYD.recording = {
             if (data.success
                     && this._audioWritesPending === 0
                     && writeVersion === this._audioWriteVersion) {
-                const toggle = document.getElementById('audioRecordingEnabled');
-                if (toggle) toggle.checked = data.enabled || false;
+                this._setAudioToggles({ checked: data.enabled || false });
             }
         } catch (e) {
             console.warn('Failed to load audio-recording state:', e);
         }
     },
 
-    async toggleAudioRecording() {
-        const toggle = document.getElementById('audioRecordingEnabled');
+    /** Classic's switch and the new interface's show the same setting. */
+    _setAudioToggles(props) {
+        ['audioRecordingEnabled', 'recSound'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) Object.assign(el, props);
+        });
+    },
+
+    async toggleAudioRecording(toggle) {
         if (!toggle || !this._hydrated || toggle.disabled) return;
         const enabled = toggle.checked;
         this._audioWriteVersion++;
         this._audioWritesPending++;
-        toggle.disabled = true;
+        this._setAudioToggles({ disabled: true });
         try {
             const data = await this._postJson('/api/settings/audio-recording', { enabled });
             if (data) {
-                toggle.checked = data.enabled;
+                this._setAudioToggles({ checked: data.enabled });
                 if (BYD.utils && BYD.utils.toast) {
                     const key = data.enabled ? 'recording.audio_enabled_toast' : 'recording.audio_disabled_toast';
                     BYD.utils.toast(BYD.i18n.t(key), 'success');
                 }
             } else {
-                toggle.checked = !enabled;
+                this._setAudioToggles({ checked: !enabled });
                 if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.audio_update_failed'), 'error');
             }
         } catch (e) {
-            toggle.checked = !enabled;
+            this._setAudioToggles({ checked: !enabled });
             if (BYD.utils && BYD.utils.toast) BYD.utils.toast(BYD.i18n.t('recording.audio_update_failed'), 'error');
         } finally {
             this._audioWritesPending--;
-            toggle.disabled = false;
+            this._setAudioToggles({ disabled: false });
         }
     },
 
@@ -2236,6 +2357,9 @@ BYD.recording = {
             // Configured continuous/drive mode but standby (parked / ACC off).
             cls = 'inactive'; badgeKey = 'recording.status_idle'; stateKey = 'common.idle';
         }
+
+        this._live = { mode: mode, cls: cls };
+        this.renderSimple();
 
         // Summary tile: shared off look when no mode is set or on a fault (the fault also turns its chip red).
         var hero = document.getElementById('recHero');
