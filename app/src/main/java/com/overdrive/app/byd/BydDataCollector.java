@@ -875,6 +875,25 @@ public class BydDataCollector {
     }
 
     /**
+     * #2288: the producer's DiLink 5 statistic ranges are in the car's display unit, and car_service names that
+     * unit (MILEAGE_UNIT, 2 = miles). Converts them to km once, at the ingress, and clears the mark. A range
+     * from elsewhere (the cloud) carries no mark, and an unknown unit leaves the reading as it was (km).
+     */
+    static BydVehicleData withDiLink5CarDistanceUnit(BydVehicleData d, Boolean miles) {
+        if (d == null || !d.rangeInCarUnit) return d;
+        BydVehicleData.Builder b = d.toBuilder().rangeInCarUnit(false);
+        if (Boolean.TRUE.equals(miles)) {
+            if (d.elecRangeKm != BydVehicleData.UNAVAILABLE && d.elecRangeKm >= 0) {
+                b.elecRangeKm((int) Math.round(d.elecRangeKm * MILES_TO_KM));
+            }
+            if (d.fuelRangeKm != BydVehicleData.UNAVAILABLE && d.fuelRangeKm >= 0) {
+                b.fuelRangeKm((int) Math.round(d.fuelRangeKm * MILES_TO_KM));
+            }
+        }
+        return b.build();
+    }
+
+    /**
      * The SINGLE daemon ingress for one producer telemetry message. {@code lockReadings} (bridge key
      * {@code lockReadings}, decoded by the server) carries per-rail lock readings; when it is present
      * and non-empty the legacy {@code doorLockState}/{@code doorLockObservedAtElapsedMs} pair is
@@ -906,9 +925,10 @@ public class BydDataCollector {
                         && isDiLink5DynamicObservationFresh(
                                 nowElapsed, dynamicsObservedAtElapsedMs)
                         ? dynamicsObservedAtElapsedMs : 0L;
-        BydVehicleData acceptedIncoming = withDiLink5CloudCabinFallback(
+        BydVehicleData acceptedIncoming = withDiLink5CarDistanceUnit(withDiLink5CloudCabinFallback(
                 acceptedDynamicsObservedAt > 0L
-                        ? incoming : clearStaleDiLink5DrivingFields(incoming));
+                        ? incoming : clearStaleDiLink5DrivingFields(incoming)),
+                incoming.rangeInCarUnit ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null);
         int[] normalizedDoorStates = normalizeDiLink5DoorStates(doorStates);
         DiLink5DoorSafetySnapshot doorSafety = DiLink5DoorSafetySnapshot.fromBridge(
                 doorStates, doorStatesObservedAtElapsedMs, sampleElapsed, nowElapsed);
@@ -8166,10 +8186,13 @@ public class BydDataCollector {
             // independent of the cluster display unit. Legacy generations retain
             // their hardware unit conversion so persisted range history is unchanged.
             Object elecRange = BydDeviceHelper.callGetter(statisticDevice, "getElecDrivingRangeValue");
+            // #2288: on DiLink 5 these readings are in the car's display unit; the daemon converts them.
+            boolean statisticRange = false;
             if (elecRange instanceof Number) {
                 int raw = ((Number) elecRange).intValue();
                 if (isPlausibleElectricRange(raw)) {
                     b.elecRangeKm((int) Math.round(raw * distanceFactor));
+                    statisticRange = true;
                 }
             }
             if (b.elecRangeKm == BydVehicleData.UNAVAILABLE) {
@@ -8181,6 +8204,7 @@ public class BydDataCollector {
                             && raw != BydFeatureIds.INVALID_VALUE_2
                             && isPlausibleElectricRange(raw)) {
                             b.elecRangeKm((int) Math.round(raw * distanceFactor));
+                            statisticRange = true;
                         }
                     }
                 } catch (Exception e) {
@@ -8205,6 +8229,7 @@ public class BydDataCollector {
                     // 0..4095 domain), then converted like elecRangeKm.
                     if (isPlausibleFuelRangeKm(raw)) {
                         b.fuelRangeKm((int) Math.round(raw * distanceFactor));
+                        statisticRange = true;
                     }
                 }
                 if (b.fuelRangeKm == BydVehicleData.UNAVAILABLE) {
@@ -8215,6 +8240,7 @@ public class BydDataCollector {
                             if (raw != BydFeatureIds.BMS_UNAVAILABLE && raw != BydFeatureIds.INVALID_VALUE
                                 && raw != BydFeatureIds.INVALID_VALUE_2 && isPlausibleFuelRangeKm(raw)) {
                                 b.fuelRangeKm((int) Math.round(raw * distanceFactor));
+                                statisticRange = true;
                             }
                         }
                     } catch (Exception e) {
@@ -8222,6 +8248,9 @@ public class BydDataCollector {
                     }
                 }
             }
+
+            // Range read from the statistic device this poll, in the car's unit on DiLink 5 (#2288).
+            if (diLink5 && statisticRange) b.rangeInCarUnit(true);
 
             // ==================== FUEL PERCENTAGE (PHEV only) ====================
             // SDK range is 0..100 inclusive — 0 is a LEGITIMATE reading (empty
@@ -14743,11 +14772,17 @@ public class BydDataCollector {
             // SOC — only if SDK didn't provide it
             if (Double.isNaN(b.socPercent) && cs.hasSoc()) b.socPercent(cs.socPercent);
 
-            // EV range — only if SDK returned UNAVAILABLE
-            if (b.elecRangeKm == BydVehicleData.UNAVAILABLE && cs.hasElecRange()) b.elecRangeKm(cs.elecRangeKm);
+            // EV range — only if SDK returned UNAVAILABLE. The cloud's range is not the car's display unit (#2288).
+            if (b.elecRangeKm == BydVehicleData.UNAVAILABLE && cs.hasElecRange()) {
+                b.elecRangeKm(cs.elecRangeKm);
+                b.rangeInCarUnit(false);
+            }
 
             // Fuel range / percent (PHEV) — only if SDK has nothing
-            if (b.fuelRangeKm == BydVehicleData.UNAVAILABLE && cs.hasFuelRange()) b.fuelRangeKm(cs.fuelRangeKm);
+            if (b.fuelRangeKm == BydVehicleData.UNAVAILABLE && cs.hasFuelRange()) {
+                b.fuelRangeKm(cs.fuelRangeKm);
+                b.rangeInCarUnit(false);
+            }
             if (Double.isNaN(b.fuelPercent) && cs.hasFuelPercent()) b.fuelPercent(cs.fuelPercent);
 
             // Charging state — only if SDK returned UNAVAILABLE
@@ -15847,7 +15882,8 @@ public class BydDataCollector {
                         double factor = statisticDistanceFactor(
                                 isDiLink5Vehicle(), distanceToKmFactor);
                         publishNonChargingSnapshot(current.toBuilder()
-                                .elecRangeKm((int) Math.round(raw * factor)).build());
+                                .elecRangeKm((int) Math.round(raw * factor))
+                                .rangeInCarUnit(isDiLink5Vehicle() || current.rangeInCarUnit).build());
                     }
                 }
             } catch (Exception ignored) {}
