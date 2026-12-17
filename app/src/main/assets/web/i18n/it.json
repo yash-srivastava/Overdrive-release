@@ -2144,7 +2144,22 @@
     "delete_front_only_title": "Eliminare solo il video del parabrezza?",
     "delete_front_only_body": "Il video a 360° resta. L'operazione non può essere annullata.",
     "delete_front_only_body_overlap": "Il video a 360° resta. L'evento successivo perde i primi secondi del suo video del parabrezza. L'operazione non può essere annullata.",
-    "delete_video_confirm": "Elimina video"
+    "delete_video_confirm": "Elimina video",
+    "dv_err_range_grid": "Puoi salvare fino a 60 minuti alla volta.",
+    "dv_err_size_grid": "Supererebbe i 3,9 GB, più di quanto un singolo file video possa contenere. Scegli un intervallo più breve o meno registrazioni.",
+    "dv_grid_hint": "Unisce la registrazione così com'è stata registrata, tutte le telecamere, senza ricodifica. Viene eseguito sull'auto da parcheggiata; fino a 60 minuti.",
+    "dv_grid_running": "Salvataggio video… tocca per annullare",
+    "dv_grid_ready": "Video salvato. Si trova in cima a Replay.",
+    "dv_pending": "Salvataggio video… {pct}%",
+    "dv_pending_where": "Comparirà in Replay al termine.",
+    "dv_kept_title": "Video non ancora salvato",
+    "dv_try_now": "Riprova ora",
+    "dv_discard": "Scarta",
+    "dv_grid_download": "Scarica il video",
+    "dv_layout_grid": "Tutte le telecamere (griglia 2×2)",
+    "dv_layout_dashcam": "Vista Dashcam",
+    "dv_audio": "Includi audio (se registrato)",
+    "dv_join_selected": "Salva come un unico video"
   },
   "surveillance": {
     "tab_general": "Generale",
@@ -2746,7 +2761,10 @@
     "screen_deterrent_max_session_desc": "Termina l'avviso dopo questo tempo anche se il movimento continua. Non ricompare finché il movimento non si è fermato per la durata della coda. Off lascia solo il limite integrato di 60 s, dopo il quale l'avviso può ricomparire subito a meno che non sia impostata una pausa.",
     "screen_deterrent_cooldown": "Pausa tra gli avvisi",
     "screen_deterrent_cooldown_desc": "Dopo la fine di un avviso, attendi questo tempo prima di mostrarne un altro. Off ne consente uno subito.",
-    "screen_deterrent_limit_off": "Off"
+    "screen_deterrent_limit_off": "Off",
+    "assist_off_lda_parked_desc": "A ogni avvio in P a 0 km/h, OverDrive chiede all'auto di disattivare l'assistenza al mantenimento di corsia se è attiva una modalità. Questo può disattivare sia gli avvisi di corsia sia l'assistenza allo sterzo. Controlla il risultato sulla tua auto.",
+    "assist_off_cpd_parked_desc": "A ogni avvio in P a 0 km/h, OverDrive chiede all'auto di disattivare il rilevamento della presenza di bambini se è attivo. Questo può silenziare gli avvisi per un bambino lasciato in auto. La modalità ritardata resta invariata. Controlla il risultato sulla tua auto.",
+    "assist_off_slw_parked_desc": "A ogni avvio, OverDrive chiede all'auto di disattivare l'avviso del limite di velocità solo se l'avviso è attivo, l'auto è in P e la velocità è 0 km/h. Poi verifica il risultato. Alcune auto potrebbero ignorare la richiesta. Controlla l'impostazione sulla tua auto."
   },
   "mqtt": {
     "tab_connections": "Connessioni",
@@ -6730,7 +6748,17 @@
     "line_front": "Video del parabrezza",
     "is_locked": "Bloccato",
     "not_locked": "Non bloccato",
-    "lock_360_only": "Blocca solo il 360°"
+    "lock_360_only": "Blocca solo il 360°",
+    "edit_connection": "Modifica connessione al server",
+    "invalid_port": "Inserisci una porta valida (1–65535)",
+    "edit_connection_x": "Modifica connessione: {name}",
+    "edit_connection_save_first": "Salva o annulla le modifiche in corso prima di cambiare la connessione al server.",
+    "edit_connection_notice": "Inserisci di nuovo le credenziali. La nuova connessione viene verificata prima del salvataggio. Gli upload in sospeso e le regole di backup vengono mantenuti; la cronologia degli upload completati viene azzerata. I file già caricati restano sul vecchio server.",
+    "queue_selected": "Aggiungi alla coda SafeKeep",
+    "queue_confirm": "Richiedere il caricamento di {n} video? Le richieste manuali ignorano le regole di caricamento automatico, ma non autorizzano i dati mobili. I limiti di sicurezza di SafeKeep restano validi.",
+    "queue_accepted": "Caricamento richiesto: {n}",
+    "queue_partial": "Caricamento richiesto per {accepted} video; {failed} non riusciti",
+    "queue_unavailable": "SafeKeep non è disponibile"
   },
   "remote_access": {
     "page_title": "Prossimità",
