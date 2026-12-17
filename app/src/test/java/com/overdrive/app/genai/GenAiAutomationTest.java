@@ -213,7 +213,9 @@ public class GenAiAutomationTest {
                             ? "" : option.optString("id", "")
                                     .toLowerCase();
                     if (!id.contains("shell")
-                            && !"actiongroup".equals(id)) {
+                            && !"actiongroup".equals(id)
+                            && !"appcommand".equals(id)
+                            && !"openappwindow".equals(id)) {
                         expectedActions++;
                     }
                 }

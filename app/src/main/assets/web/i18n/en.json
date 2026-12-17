@@ -2530,6 +2530,8 @@
     "safety_display_power_desc": "Block screen power changes and turning the HUD off. Turning the HUD on remains available.",
     "safety_screen_media": "Full-screen media",
     "safety_screen_media_desc": "Block full-screen playback. Speaker-only audio remains available.",
+    "safety_cluster_app_window": "App window on the cluster",
+    "safety_cluster_app_window_desc": "Block automations from opening an app window on the driver cluster. The head-unit screen remains available.",
     "safety_always_on": "Vehicle power on/off and head unit restart always require the car to be parked. These guards cannot be turned off.",
     "shell_warning": "Runs on its own in OverDrive's background service whenever this automation fires. A bad command can disrupt the head unit. Requires the “Allow shell actions” setting.",
     "confirm_delete_body": "This automation will be permanently deleted. This can’t be undone.",
