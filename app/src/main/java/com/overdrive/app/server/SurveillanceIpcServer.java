@@ -969,8 +969,8 @@ public class SurveillanceIpcServer implements Runnable {
                     String s = request.optString("section", "");
                     JSONObject data = request.optJSONObject("data");
                     boolean ok = false;
-                    // Service Mode state is owned by the daemon's dedicated manager.
-                    if ("serviceMode".equals(s)) {
+                    // Service Mode state (and its preset) is owned by the daemon's dedicated manager.
+                    if (ServiceModeManager.ownsSection(s)) {
                         response.put("success", false);
                         response.put("error", "Service Mode state uses its dedicated API");
                         break;
@@ -1004,7 +1004,7 @@ public class SurveillanceIpcServer implements Runnable {
                     String s = request.optString("section", "");
                     JSONObject values = request.optJSONObject("values");
                     boolean ok = false;
-                    if ("serviceMode".equals(s)) {
+                    if (ServiceModeManager.ownsSection(s)) {
                         response.put("success", false);
                         response.put("error", "Service Mode state uses its dedicated API");
                         break;
@@ -2576,6 +2576,13 @@ public class SurveillanceIpcServer implements Runnable {
         if (CameraDaemon.isPublicMode()) {
             response.put("success", false);
             response.put("error", Messages.get("errors.update_disabled_in_public_mode"));
+            return;
+        }
+
+        // A hidden Service Mode visit holds every update (Telegram's and the app's alike).
+        if (com.overdrive.app.updater.UpdateHold.isHeld()) {
+            response.put("success", false);
+            response.put("error", Messages.get("service_mode.update_held"));
             return;
         }
 

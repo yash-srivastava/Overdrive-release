@@ -288,6 +288,43 @@ public class BarTopTest {
     }
 
     @Test
+    public void held_bandOffUntilLifted() {
+        // A hidden Service Mode visit (BarHost.setTopHold): BYD's status bar alone, whatever the toggle says.
+        Unit u = up();
+        u.top.setHeld(true);
+        assertFalse(u.shown);
+        assertEquals(1, u.removes);
+        assertFalse(u.sensor);
+        BarState s = state(u.top);
+        assertEquals(BarContract.TOP_ASIDE_OFF, s.topAside);
+        assertEquals(BarContract.PHASE_OFF, s.topPhase);
+        assertTrue("the launcher keeps running for the band's return", u.top.wantsLauncher());
+        u.top.setSpec(false);
+        u.top.setSpec(true);
+        u.top.onForeground(VIDEO, false, false);
+        u.advance(5_000L);
+        assertFalse("nothing brings it back while held", u.shown);
+        // Lifted: a fresh window, shown once the launcher draws into it.
+        u.top.setHeld(false);
+        assertTrue(u.shown);
+        assertEquals(2, u.adds);
+        u.top.onTrusted(true);
+        u.top.onFirstFrame();
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        assertTrue(u.touchable);
+    }
+
+    @Test
+    public void notHeld_nothingChanges() {
+        Unit u = up();
+        u.top.setHeld(false);
+        assertTrue(u.shown);
+        assertEquals(1, u.adds);
+        assertEquals(0, u.removes);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+    }
+
+    @Test
     public void rendererGone_removesWindow() {
         Unit u = up();
         u.top.onRendererGone();

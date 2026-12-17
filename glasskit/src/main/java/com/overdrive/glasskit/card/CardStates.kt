@@ -39,9 +39,47 @@ object CardKeys {
     val TYRES = GlassCardKey<CardTyres>(14, GlassDataSource.CONTROLS, "tyres")
     /** lv2-weather: the forecast where the car is. */
     val WEATHER = GlassCardKey<CardWeather>(15, GlassDataSource.WEATHER, "weather")
+    /** Car values: the readings the Home's Car value and Car control tiles show, by catalog key. */
+    val VALUES = GlassCardKey<CardValues>(16, GlassDataSource.VALUES, "values")
+    /** Car controls: what this car's core can do. */
+    val CONTROLS = GlassCardKey<CardControls>(17, GlassDataSource.VALUES, "controls")
 
-    const val COUNT = 16
+    const val COUNT = 18
 }
+
+/**
+ * Car values: the readings of the catalog keys (com.overdrive.glasskit.car.CarSignals) the Home's tiles show, each a
+ * Double in the catalog's unit, a Boolean, an option's word or text; a key with no reading maps to null or is absent.
+ * [currency] is a cost's symbol. Immutable: the host makes a new one when a shown reading changed (equal by content).
+ */
+class CardValues(private val values: Map<String, Any?>, val currency: String = "") {
+    operator fun get(key: String): Any? = values[key]
+
+    /** Whether [key] has a reading now. */
+    fun has(key: String): Boolean = values[key] != null
+
+    val size: Int get() = values.size
+
+    override fun equals(other: Any?): Boolean = other is CardValues && other.values == values && other.currency == currency
+    override fun hashCode(): Int = values.hashCode() * 31 + currency.hashCode()
+    override fun toString(): String = "CardValues(${values.size})"
+
+    companion object {
+        @JvmField val EMPTY = CardValues(emptyMap())
+    }
+}
+
+/**
+ * Car controls: what the car's core can do: [available] false while it can't run any (an older core, core away;
+ * [older] says it is the first); [unsupported] the controls it can't do on this car (com.overdrive.glasskit.car.CarControls
+ * ids); [locked] the ones a Launcher Mode locks now. Immutable, equal by content.
+ */
+data class CardControls(
+    val available: Boolean = false,
+    val unsupported: Set<String> = emptySet(),
+    val locked: Set<String> = emptySet(),
+    val older: Boolean = false,
+)
 
 /**
  * lv2-weather: the weather where the car is, as core last fetched it (Open-Meteo, through the widgets extension).

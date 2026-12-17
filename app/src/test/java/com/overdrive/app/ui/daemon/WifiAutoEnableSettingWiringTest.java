@@ -27,11 +27,12 @@ public class WifiAutoEnableSettingWiringTest {
         assertTrue(fragment.contains("Executors.newSingleThreadExecutor"));
         assertTrue(fragment.contains("wifiSettingsWorker.execute"));
         assertTrue(fragment.contains("UnifiedConfigManager.isWifiAutoEnableEnabled()"));
+        // The daemon's Wi-Fi route, as the web page uses: not the key-mapping route, which a
+        // Service Mode pause of Key Mapping refuses.
         assertTrue(fragment.contains(
-                "DaemonHttpClient.open(\"/api/keymap/fire\", \"POST\""));
-        assertTrue(fragment.contains(".put(\"kind\", \"radio\")"));
-        assertTrue(fragment.contains(".put(\"radio\", \"wifi\")"));
-        assertTrue(fragment.contains(".put(\"enable\", enabled)"));
+                "DaemonHttpClient.open(\"/api/network/wifi\", \"POST\""));
+        assertTrue(fragment.contains("JSONObject().put(\"enabled\", enabled)"));
+        assertFalse(fragment.contains("/api/keymap/fire"));
     }
 
     @Test

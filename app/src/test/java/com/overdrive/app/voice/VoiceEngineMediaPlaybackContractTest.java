@@ -191,7 +191,9 @@ public class VoiceEngineMediaPlaybackContractTest {
         String src = readProjectFile(ENGINE);
         assertTrue(src.contains("private static final long MEDIA_POLL_MS = 1000;"));
         String tick = block(src, "    private void tick(long now) {");
-        assertTrue(tick.contains("if (phase == ARMED && !ducked && now >= mutedUntil && now - mediaPolledAt >= MEDIA_POLL_MS"));
+        // (not while the always-on listening is paused for BYD's camera view or the ACC-on start-up: nothing to gate)
+        assertTrue(tick.contains(
+                "if (phase == ARMED && !paused && !ducked && now >= mutedUntil && now - mediaPolledAt >= MEDIA_POLL_MS"));
         assertTrue(tick.contains("&& !mediaPollBusy) {"));
         assertTrue(tick.contains("pollMediaState(false);"));
         // The poll no longer reads isMusicActive() on the engine thread (only as the io fallback).

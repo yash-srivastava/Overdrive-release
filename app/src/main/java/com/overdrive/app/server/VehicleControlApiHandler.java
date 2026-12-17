@@ -10,6 +10,8 @@ import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand;
+import com.overdrive.app.config.ServiceModeFeatureGate;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.genai.GenAiRoutineLearner;
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection;
@@ -237,8 +239,42 @@ public class VehicleControlApiHandler {
         context.start();
     }
 
+    /** POST routes that stay open to every caller during a hidden Service Mode visit: the app's own feeds and stops. */
+    private static final java.util.Set<String> OPEN_DURING_SERVICE_VISIT = new java.util.HashSet<>(
+            java.util.Arrays.asList(
+                    "/api/vehicle/drive-mode-window/resumed",
+                    "/api/vehicle/di5-diag",
+                    "/api/vehicle/stop-audio",
+                    "/api/vehicle/cluster-stop",
+                    "/api/vehicle/cluster-mirror-publish"));
+
+    /**
+     * Whether a hidden Service Mode visit refuses this request. OverDrive does nothing to the car or the head unit by
+     * itself during one, so a POST that acts must come from the owner's phone (any caller off the car screen). It is
+     * refused from an automation or a timer (in-process, no caller), and from a mapped key, the voice assistant, the
+     * Glass widgets, the launcher or the car screen (OverDrive's own apps over loopback). Reads, the app's own feeds
+     * and the stops stay open. Outside a hidden visit nothing is refused.
+     */
+    static boolean refusedDuringServiceVisit(String method, String cleanPath, HttpServer.CallerFacts caller) {
+        if (!ServiceVisit.isHidden() || !"POST".equals(method)) return false;
+        if (!cleanPath.startsWith("/api/vehicle/") && !"/api/system/ivi-reboot".equals(cleanPath)) return false;
+        if (OPEN_DURING_SERVICE_VISIT.contains(cleanPath)) return false;
+        return caller == null || StepUpGate.fromCarScreen(caller);
+    }
+
     public static boolean handle(String method, String path, String body, OutputStream out) throws Exception {
         String cleanPath = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
+
+        // A hidden Service Mode visit: nothing OverDrive asks of the car by itself goes through; the owner's phone
+        // commands still do.
+        if (refusedDuringServiceVisit(method, cleanPath, HttpServer.callerFacts())) {
+            logger.info("Refused during a hidden Service Mode visit: " + method + " " + cleanPath);
+            JSONObject refused = new JSONObject();
+            refused.put("success", false);
+            refused.put("error", Messages.get("service_mode.paused_hidden"));
+            HttpResponse.sendJson(out, 423, refused.toString());
+            return true;
+        }
 
         if (cleanPath.equals("/api/system/ivi-reboot")
                 && method.equals("POST")) {
@@ -1883,9 +1919,11 @@ public class VehicleControlApiHandler {
         JSONObject remoteAccess = com.overdrive.app.remoteaccess.RemoteAccessSettings.read();
 
         CommandResult sdk = router.executeSdkOnly(cmd);
-        // #1860: D50F ignores the local unlock while the head unit is on Wi-Fi; log the state per command.
-        logger.info((lock ? "Lock" : "Unlock") + ": head unit "
-                + com.overdrive.app.monitor.WifiStateProbe.describe() + " sdk=" + sdk.outcome);
+        // #1860: D50F ignores the local unlock while the head unit is on Wi-Fi; log the state per command,
+        // off this thread so its shell read never delays the confirmation or the reply.
+        String wifiLine = (lock ? "Lock" : "Unlock") + ": head unit ";
+        String sdkOutcome = " sdk=" + sdk.outcome;
+        com.overdrive.app.monitor.WifiStateProbe.describeAsync(state -> logger.info(wifiLine + state + sdkOutcome));
         if (sdk.outcome == VehicleCommandRouter.Outcome.BLOCKED_DRIVING) {
             logger.info(logPrefix + sdk.outcome + " path=" + sdk.path
                     + " confirmation=none outcome=blocked_driving");
@@ -2841,6 +2879,20 @@ public class VehicleControlApiHandler {
                 case "defrost_front_off": cmd = new VehicleCommandRouter.FrontDefrostCommand(false); break;
                 case "defrost_rear_on":  cmd = new VehicleCommandRouter.RearDefrostCommand(true);  break;
                 case "defrost_rear_off": cmd = new VehicleCommandRouter.RearDefrostCommand(false); break;
+                // Rear cabin (separate from the front-zone climate entities above).
+                // Offered only where the rear readback answers; the router refuses
+                // otherwise (isRearAcSupported gate in the commands).
+                case "rear_power_on":  cmd = new VehicleCommandRouter.RearAcPowerCommand(true);  break;
+                case "rear_power_off": cmd = new VehicleCommandRouter.RearAcPowerCommand(false); break;
+                case "set_rear_fan": {
+                    Integer rearFanValue = jsonInteger(req, "fan");
+                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > 4) {
+                        sendClimateInputError(out, response, "fan must be an integer from 1 to 4");
+                        return;
+                    }
+                    cmd = new VehicleCommandRouter.RearAcFanCommand(rearFanValue.intValue());
+                    break;
+                }
                 // Front vent mode per side: { side: driver|passenger, mode: free|focus|avoid|swing|off }.
                 case "vent_mode": {
                     int side = climateSide(req);
@@ -3146,6 +3198,15 @@ public class VehicleControlApiHandler {
                 response.put("success", false);
                 response.put("error", "seat action must be heating, ventilation, position, or save");
                 HttpResponse.sendJson(out, response.toString());
+                return;
+            }
+            // Service Mode's Seat Positions pause covers the car's own seat memory too: a recall moves the seat and a
+            // save rewrites its slot. The router refuses them on every other route.
+            if (("position".equals(action) || "save".equals(action))
+                    && ServiceModeFeatureGate.isPaused("seat_positions")) {
+                response.put("success", false);
+                response.put("error", Messages.get("errors.seatpos_paused_by_service_mode"));
+                HttpResponse.sendJson(out, 423, response.toString());
                 return;
             }
             Integer positionValue = jsonInteger(req, "position");
@@ -3730,6 +3791,8 @@ public class VehicleControlApiHandler {
             // Remote speech in the cabin makes voice refuse gated intents for a while.
             boolean ok = com.overdrive.app.byd.AudioPlaybackController.speak(text, channel, queue);
             response.put("success", ok);
+            String refused = ok ? null : com.overdrive.app.byd.AudioPlaybackController.refusal();
+            if (refused != null) response.put("error", refused);
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("speak failed: " + e.getMessage());
@@ -4216,7 +4279,10 @@ public class VehicleControlApiHandler {
             response.put("success", ok);
             response.put("path", resolved);
             response.put("channel", channel);
-            if (!ok) response.put("error", Messages.get("errors.vehicle_play_audio_failed"));
+            if (!ok) {
+                String refused = com.overdrive.app.byd.AudioPlaybackController.refusal();
+                response.put("error", refused != null ? refused : Messages.get("errors.vehicle_play_audio_failed"));
+            }
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
             logger.warn("play-audio failed: " + e.getMessage());
@@ -4264,6 +4330,14 @@ public class VehicleControlApiHandler {
      * no context / AudioManager is available.
      */
     private static boolean setChannelVolumeIndex(String channel, int index) {
+        // DiLink 5 fixes the Android streams; the car's volume groups are the real levels.
+        int[] group = MediaDuckControl.channelLevel(channel);
+        if (group != null) {
+            int applied = MediaDuckControl.setChannelLevel(channel, index);
+            logger.info("setChannelVolumeIndex: channel=" + channel + " index=" + applied
+                    + "/" + group[2]);
+            return applied >= 0;
+        }
         try {
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
             if (ctx == null) {
@@ -4327,6 +4401,10 @@ public class VehicleControlApiHandler {
      * adjustStreamVolume so the same authoritative path as the absolute action is used.
      */
     private static boolean stepChannelVolume(String channel, int dir) {
+        int[] level = MediaDuckControl.channelLevel(channel);
+        if (level != null) {
+            return setChannelVolumeIndex(channel, level[0] + (dir >= 0 ? 1 : -1));
+        }
         try {
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
             if (ctx == null) return false;

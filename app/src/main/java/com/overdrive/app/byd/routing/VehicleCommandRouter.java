@@ -93,6 +93,10 @@ public final class VehicleCommandRouter {
     // Serializes CabinClimateCommand: an AC-off sent during an AC-on wake must not run against
     // the still-off car and then be overridden by the wake's write.
     private final Object climateCommandLock = new Object();
+    // Serializes rear-cabin writes with each other only (not with front-zone
+    // climate): rear writes return on accept while telemetry confirms, so this
+    // lock is only ever held briefly.
+    private final Object rearClimateCommandLock = new Object();
     private long remoteClimateActiveUntilMs;
     // Guarded by cloudLock. Updated only after a terminally-confirmed cloud or SDK seat result.
     private int[] seatCompositeState;
@@ -1124,6 +1128,46 @@ public final class VehicleCommandRouter {
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setAcFanLevel(level); }
     }
+
+    /**
+     * Rear cabin power (M6/eMax 7, DiLink 3.0; verified live with readback).
+     * SDK_ONLY: no cloud command expresses rear power. Serialized with other
+     * rear writes via {@link RearClimateCommand} on the caller's thread (off
+     * the main thread) — deliberately NOT the front-zone climate lock.
+     * Refused on cars without the rear capability via the missing-equipment path.
+     */
+    public static final class RearAcPowerCommand extends VehicleCommand
+            implements RearClimateCommand {
+        public final boolean on;
+        public RearAcPowerCommand(boolean on) { this.on = on; }
+        public String name() { return "rear-ac-power"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) {
+            if (!c.isRearAcSupported()) return false;
+            return c.setRearAcPower(on);
+        }
+    }
+
+    /**
+     * Rear fan 1..4 (rear is 4-level on the tested unit, not 7 like the front).
+     * Same SDK_ONLY / serialization notes as {@link RearAcPowerCommand}.
+     */
+    public static final class RearAcFanCommand extends VehicleCommand
+            implements RearClimateCommand {
+        public final int level;
+        public RearAcFanCommand(int l) { this.level = l; }
+        public String name() { return "rear-ac-fan"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) {
+            if (!c.isRearAcSupported()) return false;
+            return c.setRearAcWindLevel(level);
+        }
+    }
+
+    /** Rear-cabin writes. Serialized with each other, never with front climate. */
+    private interface RearClimateCommand {}
 
     /**
      * RELATIVE fan step (±N levels) — reads the level, adds the delta, clamps to 1..7, writes.
@@ -2467,6 +2511,8 @@ public final class VehicleCommandRouter {
                 android.content.Context ctx = collector.getRuntimeContext();
                 missing = ctx != null
                         && com.overdrive.app.byd.BodyworkSeatProbe.seatPositionUnsupported(ctx);
+            } else if (cmd instanceof RearAcPowerCommand || cmd instanceof RearAcFanCommand) {
+                missing = !collector.isRearAcSupported();
             } else {
                 return null;
             }
@@ -2476,6 +2522,21 @@ public final class VehicleCommandRouter {
         if (!missing) return null;
         logger.info("Refused " + cmd.name() + ": this car does not have it");
         return CommandResult.notSupported(msg("not_equipped"));
+    }
+
+    /**
+     * Service Mode's Seat Positions pause holds the car's own seat memory too, for every surface (the
+     * API, keys and quick controls, automations, HA): a recall moves the seat and a save rewrites its
+     * slot.
+     */
+    private static CommandResult servicePauseRefusal(VehicleCommand cmd) {
+        if (!(cmd instanceof SeatMemoryCommand)
+                || !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("seat_positions")) {
+            return null;
+        }
+        logger.info("Refused " + cmd.name() + ": Seat Positions are paused by Service Mode");
+        return CommandResult.notSupported(
+                com.overdrive.app.server.Messages.get("errors.seatpos_paused_by_service_mode"));
     }
 
     /**
@@ -2511,6 +2572,8 @@ public final class VehicleCommandRouter {
         // a still-earlier message-ingress snapshot, so an already-queued open cannot overtake
         // a STOP while its per-connection worker is busy.
         long tailgateOpenStopGeneration = tailgateOpenStopGeneration(cmd);
+        CommandResult paused = servicePauseRefusal(cmd);
+        if (paused != null) return paused;
         CommandResult missing = missingEquipmentRefusal(cmd);
         if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
@@ -2523,6 +2586,11 @@ public final class VehicleCommandRouter {
         }
         if (cmd instanceof CabinClimateCommand) {
             synchronized (climateCommandLock) {
+                return executeUnserialized(cmd, tailgateOpenStopGeneration);
+            }
+        }
+        if (cmd instanceof RearClimateCommand) {
+            synchronized (rearClimateCommandLock) {
                 return executeUnserialized(cmd, tailgateOpenStopGeneration);
             }
         }
@@ -2956,6 +3024,8 @@ public final class VehicleCommandRouter {
         // See execute(): this must happen before checkDrivingSafety() in the
         // unserialized helper so STOP invalidates an already-entered request.
         long tailgateOpenStopGeneration = tailgateOpenStopGeneration(cmd);
+        CommandResult paused = servicePauseRefusal(cmd);
+        if (paused != null) return paused;
         CommandResult missing = missingEquipmentRefusal(cmd);
         if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
@@ -3096,6 +3166,8 @@ public final class VehicleCommandRouter {
         if (cmd instanceof NativeVehicleCommand) {
             return CommandResult.notSupported("Manual native vehicle commands require owner action");
         }
+        CommandResult paused = servicePauseRefusal(cmd);
+        if (paused != null) return paused;
         CommandResult missing = missingEquipmentRefusal(cmd);
         if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);

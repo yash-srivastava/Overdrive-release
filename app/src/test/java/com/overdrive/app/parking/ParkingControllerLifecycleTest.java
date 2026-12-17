@@ -153,6 +153,14 @@ public class ParkingControllerLifecycleTest {
 
     @Before
     public void setUp() throws Exception {
+        // The assertions below expect the English notification copy. The daemon
+        // resolves its locale from the OS when nothing is persisted, so on a host
+        // whose language is not English (and without catalogs in the JVM) the
+        // *_one/_counts key guards read false and the fallback plural template
+        // leaks into the body ("1 vehicles came or went"). Pin the default locale
+        // so the test asserts the same strings on every machine.
+        defaultLocale = java.util.Locale.getDefault();
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH);
         tmp = Files.createTempDirectory("parking-test").toFile();
         source = new FakeSource();
         env = new FakeEnv(tmp);
@@ -164,12 +172,15 @@ public class ParkingControllerLifecycleTest {
         controller.accOnSettleMs = 20L;
     }
 
+    private java.util.Locale defaultLocale;
+
     @After
     public void tearDown() {
         controller.detach();
         ParkingHooks.setListener(null);
         DetectionBaseline.setGlobalListener(null);
         ParkingController.deleteAssets(tmp);
+        if (defaultLocale != null) java.util.Locale.setDefault(defaultLocale);
     }
 
     private static boolean hasThread(String name) {
@@ -286,7 +297,7 @@ public class ParkingControllerLifecycleTest {
         assertEquals("parking:" + s.sessionId, started.tag);
         assertEquals("/parking.html#/session/" + s.sessionId, started.clickUrl);
         assertTrue(started.body.contains("Mid Valley"));
-        assertTrue(started.body.contains("GPS fresh"));
+        assertTrue(started.body.contains("Location was current when parked"));
         assertFalse("armed sentry adds no warning", started.body.contains("Sentry not armed"));
         // Push banner + Telegram photo + maps button ride the data blob.
         assertTrue(started.data.getString("snapshot").startsWith("/parking/asset/" + s.sessionId + "/arrived_front.jpg?t="));
@@ -688,8 +699,8 @@ public class ParkingControllerLifecycleTest {
         env.now += 90_000;
         controller.arrivedAttempt(s.sessionId, 1);
         String body = env.published.get(0).body;
-        assertFalse(body, body.contains("GPS fresh"));
-        assertTrue(body, body.contains("GPS stale"));
+        assertFalse(body, body.contains("Location was current when parked"));
+        assertTrue(body, body.contains("Location may be old"));
         assertTrue("map button still offered on the honest label",
                 env.published.get(0).data.getJSONArray("telegramButtons").length() > 0);
     }
@@ -706,7 +717,7 @@ public class ParkingControllerLifecycleTest {
         env.now += 90_000;
         controller.arrivedAttempt(s.sessionId, 1);
         String body = env.published.get(0).body;
-        assertTrue(body, body.contains("GPS fresh (±150 m)"));
+        assertTrue(body, body.contains("Location was current when parked (±150 m)"));
     }
 
     // ==================== ADDRESS LOOKUP ====================
@@ -1269,8 +1280,11 @@ public class ParkingControllerLifecycleTest {
         env.now += 3_600_000L;
         env.accOn = true;
         controller.handleAccOn(2);                     // sitting in the car, watch armed…
-        restartDaemon();                               // …and the daemon restarts meanwhile
-        await(() -> controller.currentSession() != null, 5000);
+        env.logs.clear();
+        restartDaemon();
+        // Recovery publishes the session before it arms the new watch. Wait for both before
+        // injecting the next gear reading directly from the test thread.
+        await(() -> env.logs.contains("Parking: drive-away watch armed for " + sid), 5000);
         ParkingSession adopted = controller.currentSession();
         assertEquals("the open row is this park, not a leftover", sid, adopted.sessionId);
         assertTrue(controller.store().getSession(sid).isOpen());
@@ -1406,7 +1420,7 @@ public class ParkingControllerLifecycleTest {
         assertTrue("no SoC step → no capacity estimate", Double.isNaN(closed.energyEstKwh));
         String body = env.published.get(env.published.size() - 1).body;
         assertTrue(body, body.contains("1.24 kWh used"));
-        assertFalse("a flat SoC is not reported", body.contains("SoC"));
+        assertFalse("a flat battery level is not reported", body.contains("% battery"));
     }
 
     @Test

@@ -1062,7 +1062,7 @@ BYD.performance = {
             } else {
                 this.updateMetric('cpuFreq', data.cpu.freqMhz, ' MHz');
             }
-            this.updateMetric('cpuTemp', data.cpu.tempC, '°C');
+            this.updateMetric('cpuTemp', data.cpu.tempC > 0 ? data.cpu.tempC : '--', '°C');
             this.setCardStatus('cpuCard', systemWholeDevice);
 
             // Secondary top-style line — matches `top`, with explicit context.
@@ -1090,6 +1090,7 @@ BYD.performance = {
             this.updateElement('memUsedTotal', usedTotalText && usedTotalText !== 'performance.card_used_total_mb'
                 ? usedTotalText : usedTotal.used + ' / ' + usedTotal.total + ' MB');
             this.updateBar('memBar', data.memory.usagePercent);
+            this.updateMetric('memTemp', data.memory.tempC > 0 ? data.memory.tempC : '--', '°C');
             
             // App memory breakdown, in MB with the catalog unit ("312,4 Mo" in French)
             const appTotal = data.memory.appTotalMb;

@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
 import com.overdrive.app.R;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.ui.ClusterTextInputActivity;
 import com.overdrive.app.util.DaemonHttpClient;
 
@@ -132,6 +133,8 @@ public final class ClusterTextInputService extends AccessibilityService {
         int eventWindowId = event.getWindowId();
         if (!schedule(() -> {
             try {
+                // A hidden Service Mode visit opens nothing on the head unit: no daemon call, no window scan.
+                if (ServiceVisit.isHiddenInConfig()) return;
                 Session session = readSession();
                 if (session == null || !session.pkg.equals(eventPackage)) return;
                 AccessibilityNodeInfo focused = focusedNode(session);
@@ -151,7 +154,8 @@ public final class ClusterTextInputService extends AccessibilityService {
                 replaceTarget(session, focused);
                 long id = target.id;
                 main.post(() -> {
-                    if (instance == this && isAutoPromptEnabled(this))
+                    // nor for a visit this process learned of during the daemon call (no config read on main)
+                    if (instance == this && isAutoPromptEnabled(this) && !ServiceVisit.isHidden())
                         ClusterTextInputActivity.openAutomatic(this, id);
                 });
             } catch (Exception ignored) {

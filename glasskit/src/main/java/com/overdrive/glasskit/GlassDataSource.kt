@@ -101,7 +101,9 @@ interface GlassDataSource {
         const val APPS = 1 shl 17
         /** lv2-weather: the weather card's forecast. */
         const val WEATHER = 1 shl 18
-        const val ALL = (1 shl 19) - 1
+        /** Car values: the Car value and Car control tiles' readings and what the car can do. */
+        const val VALUES = 1 shl 19
+        const val ALL = (1 shl 20) - 1
     }
 }
 

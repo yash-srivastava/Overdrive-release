@@ -76,6 +76,17 @@ public class MediaSessionClientTest {
     }
 
     @Test
+    public void duckRepliesCarryWhetherTheDaemonLowersTheMediaVolume() throws Exception {
+        assertTrue(MediaSessionClient.parseDuck(new JSONObject()
+                .put("success", true).put("supported", false).put("ducked", false)
+                .put("lowersVolume", true)).lowersVolume);
+        assertFalse(MediaSessionClient.parseDuck(new JSONObject()
+                .put("success", true).put("supported", true)).lowersVolume);
+        assertFalse(MediaSessionClient.parseDuck(new JSONObject()
+                .put("success", false).put("lowersVolume", true)).lowersVolume);
+    }
+
+    @Test
     public void packageTokensAreShortAndKeepTheDistinctiveTail() {
         assertEquals("com.byd.music", MediaSessionClient.shortPackage("com.byd.music"));
         String yt = MediaSessionClient.shortPackage("com.google.android.apps.youtube.music");
@@ -87,5 +98,22 @@ public class MediaSessionClientTest {
         assertNull(MediaSessionClient.shortPackage("..."));
         String longest = MediaSessionClient.shortPackage("x".repeat(80));
         assertEquals(MediaSessionClient.MAX_PACKAGE_TOKEN, longest.length());
+    }
+
+    @Test
+    public void theHoldIdIsSentOnlyByTheVolumeLoweringPath() throws Exception {
+        assertFalse(MediaSessionClient.duckRequest("duck", 15000).has("hold"));
+        assertFalse(MediaSessionClient.duckRequest("duck", 15000, 0).has("hold"));
+        assertFalse(MediaSessionClient.duckRequest("release", 0).has("hold"));
+        assertFalse(MediaSessionClient.duckRequest("release", 0, 0).has("hold"));
+        JSONObject duck = MediaSessionClient.duckRequest("duck", 15000, 123456);
+        assertEquals(123456, duck.getLong("hold"));
+        assertEquals("media_duck", duck.getString("target"));
+        assertEquals("duck", duck.getString("action"));
+        assertEquals(15000, duck.getLong("leaseMs"));
+        JSONObject release = MediaSessionClient.duckRequest("release", 0, 123456);
+        assertEquals(123456, release.getLong("hold"));
+        assertEquals("release", release.getString("action"));
+        assertFalse(release.has("leaseMs"));
     }
 }

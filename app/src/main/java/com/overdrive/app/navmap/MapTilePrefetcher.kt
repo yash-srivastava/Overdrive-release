@@ -48,6 +48,10 @@ import kotlin.math.max
  * that is the user's data, so we skip the download entirely when {@link ConnectivityManager#isActiveNetworkMetered}
  * reports metered (controlled by {@link #allowMetered}, default false).
  *
+ * ## Held while OverDrive steps back
+ * While BYD's camera view is up, and through the ACC-on start-up ([com.overdrive.app.priority.PriorityClient.held]),
+ * no download starts and one under way pauses; the latest Locate request and the place queue go on once that is over.
+ *
  * ## LRU region cap
  * Offline regions accumulate in the DB forever otherwise. {@link #pruneRegions} keeps at most
  * {@code maxRegions} (default 8), deleting the oldest by their metadata timestamp before we add a new
@@ -119,6 +123,12 @@ object MapTilePrefetcher {
     @Volatile
     private var ambientConfigured: Boolean = false
 
+    /** OverDrive steps back: the latest Locate request waits ([PrefetchHold]). Main thread. */
+    private val hold = PrefetchHold<Runnable>()
+    /** The region downloading now (paused while held), null when none. Main thread. */
+    private var activeRegion: OfflineRegion? = null
+    private var priorityFollowed = false
+
     /** Last successfully-scheduled prefetch center, for the ~200m dedup. */
     private var lastCenterLat: Double = Double.NaN
     private var lastCenterLng: Double = Double.NaN
@@ -144,6 +154,7 @@ object MapTilePrefetcher {
     fun prefetchPlaces(context: Context, styleUrl: String, places: List<Pair<Double, Double>>, pixelRatio: Float, unmetered: Boolean) {
         try {
             val appCtx = context.applicationContext
+            followPriority(appCtx)
             refreshCoverage(appCtx)
             if (!unmetered || places.isEmpty() || isMetered(appCtx)) return
             OfflineManager.getInstance(appCtx).listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
@@ -192,7 +203,7 @@ object MapTilePrefetcher {
     // The next queued place, unless a download is running (its completion comes back here) or the network turned metered.
     private fun nextPlace(context: Context) {
         try {
-            if (inFlight || placeQueue.isEmpty()) return
+            if (hold.held || inFlight || placeQueue.isEmpty()) return
             if (isMetered(context)) { placeQueue.clear(); return }
             val (lat, lng) = placeQueue.removeFirst()
             startRegion(context, placeStyleUrl, lat, lng, PLACE_HALF_DEG, placePixelRatio, buildMetadata(System.currentTimeMillis(), TYPE_PLACE, lat, lng))
@@ -279,7 +290,7 @@ object MapTilePrefetcher {
             }
             pendingPrefetch = task
             mainHandler.postDelayed(task, DEBOUNCE_MS)
-            Log.d(TAG, "schedulePrefetch: queued for ($lat,$lng) in ${DEBOUNCE_MS}ms")
+            Log.d(TAG, "schedulePrefetch: queued in ${DEBOUNCE_MS}ms")
         } catch (t: Throwable) {
             Log.e(TAG, "schedulePrefetch failed", t)
         }
@@ -319,6 +330,11 @@ object MapTilePrefetcher {
         pixelRatio: Float
     ) {
         try {
+            followPriority(context)
+            if (!hold.request(Runnable { prefetchAround(context, styleUrl, centerLat, centerLng, pixelRatio) })) {
+                Log.d(TAG, "prefetchAround: held while OverDrive steps back; runs once that is over")
+                return
+            }
             if (inFlight) {
                 Log.d(TAG, "prefetchAround: a download is already in flight; skipping")
                 return
@@ -363,7 +379,10 @@ object MapTilePrefetcher {
                 override fun onCreate(offlineRegion: OfflineRegion) {
                     try {
                         offlineRegion.setObserver(makeObserver(context.applicationContext, offlineRegion))
-                        offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
+                        activeRegion = offlineRegion
+                        // (held meanwhile: it waits paused, and goes on when the hold ends)
+                        offlineRegion.setDownloadState(
+                            if (hold.held) OfflineRegion.STATE_INACTIVE else OfflineRegion.STATE_ACTIVE)
                         onStarted?.invoke()
                         Log.i(TAG, "prefetch started around ($centerLat,$centerLng) z$MIN_ZOOM..$MAX_ZOOM")
                     } catch (t: Throwable) {
@@ -425,6 +444,29 @@ object MapTilePrefetcher {
 
     // --- internals ---
 
+    /** From the first prefetch on, follows the daemon's word on whether OverDrive steps back (main looper). */
+    private fun followPriority(context: Context) {
+        if (priorityFollowed) return
+        priorityFollowed = true
+        val appCtx = context.applicationContext
+        com.overdrive.app.priority.PriorityClient.addListener { held, _ -> mainHandler.post { setHeld(appCtx, held) } }
+        setHeld(appCtx, com.overdrive.app.priority.PriorityClient.held())
+    }
+
+    private fun setHeld(context: Context, on: Boolean) {
+        if (on == hold.held) return
+        val waiting = hold.set(on)
+        try {
+            activeRegion?.setDownloadState(if (on) OfflineRegion.STATE_INACTIVE else OfflineRegion.STATE_ACTIVE)
+        } catch (t: Throwable) {
+            Log.w(TAG, "prefetch ${if (on) "pause" else "resume"} failed: ${t.message}")
+        }
+        Log.i(TAG, if (on) "prefetch held: OverDrive steps back" else "prefetch goes on")
+        if (on) return
+        waiting?.run()
+        nextPlace(context)
+    }
+
     private fun makeObserver(context: Context, region: OfflineRegion): OfflineRegion.OfflineRegionObserver =
         object : OfflineRegion.OfflineRegionObserver {
             override fun onStatusChanged(status: OfflineRegionStatus) {
@@ -433,6 +475,7 @@ object MapTilePrefetcher {
                         // Stop the download and release the in-flight gate.
                         region.setDownloadState(OfflineRegion.STATE_INACTIVE)
                         inFlight = false
+                        if (activeRegion === region) activeRegion = null
                         Log.i(
                             TAG,
                             "prefetch complete: ${status.completedResourceCount}/${status.requiredResourceCount} resources"
@@ -454,6 +497,7 @@ object MapTilePrefetcher {
                     Log.e(TAG, "onError: stop failed", t)
                 } finally {
                     inFlight = false
+                    if (activeRegion === region) activeRegion = null
                     // (a failed place waits for the next map session)
                     placeQueue.clear()
                     Log.w(TAG, "prefetch error: reason=${error.reason} message=${error.message}")
@@ -467,6 +511,7 @@ object MapTilePrefetcher {
                     Log.e(TAG, "tileCountLimit: stop failed", t)
                 } finally {
                     inFlight = false
+                    if (activeRegion === region) activeRegion = null
                     placeQueue.clear()
                     Log.w(TAG, "prefetch stopped: tile count limit ($limit) exceeded")
                 }

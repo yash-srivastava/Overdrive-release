@@ -15,13 +15,9 @@ object CustomSignals {
         val min: Double, val max: Double, val step: Double, val def: Any?, val live: Boolean, val options: List<Pair<Int, String>>?,
     )
 
-    private fun num(key: String, group: String, label: String, unit: String, min: Double, max: Double, step: Double, def: Double?, live: Boolean = false) =
-        Sig(key, group, label, unit, "number", min, max, step, def, live, null)
-
-    private fun bool(key: String, group: String, label: String, def: Boolean?) = Sig(key, group, label, "", "bool", 0.0, 1.0, 1.0, def, false, null)
-
-    private fun choice(key: String, group: String, label: String, def: Int, vararg options: Pair<Int, String>) =
-        Sig(key, group, label, "", "enum", options.minOf { it.first }.toDouble(), options.maxOf { it.first }.toDouble(), 1.0, def.toDouble(), false, options.toList())
+    /** The builder's own words for a catalog reading: its group, its English label, its preview value, whether it is live. */
+    private class Builder(val group: String, val label: String, val def: Any?, val live: Boolean = false,
+                          val options: List<Pair<Int, String>>? = null)
 
     private const val BATTERY = "Battery"
     private const val CHARGING = "Charging"
@@ -30,51 +26,59 @@ object CustomSignals {
     private const val TYRES = "Tyres"
     private const val ROAD = "RoadSense"
     private const val BODY = "Body"
-    /** A cost's unit: the `currency` builtin, which the reading carries, not a fixed symbol. */
-    private const val COST = "currency"
 
-    private val SIGNALS = listOf(
-        num("soc", BATTERY, "Battery level", "%", 0.0, 100.0, 1.0, 72.0),
-        num("ev_range_km", BATTERY, "Range (car's figure)", "km", 0.0, 1000.0, 1.0, 318.0),
-        num("calibrated_range_km", BATTERY, "Calibrated range", "km", 0.0, 1500.0, 1.0, 305.0),
-        num("fuel_pct", BATTERY, "Fuel level (plug-in hybrid)", "%", 0.0, 100.0, 1.0, null),
-        bool("is_phev", BATTERY, "Plug-in hybrid", false),
-        bool("is_charging", CHARGING, "Charging", false),
-        num("charge_power", CHARGING, "Charging power", "kW", 0.0, 350.0, 0.1, null),
-        num("charge_limit", CHARGING, "Charge limit", "%", 0.0, 100.0, 1.0, 80.0),
-        num("charging_eta_minutes", CHARGING, "Charging time left", "min", 0.0, 1440.0, 1.0, null),
-        bool("is_dcfc", CHARGING, "DC fast charging", null),
-        num("charge_added_kwh", CHARGING, "Energy added this session", "kWh", 0.0, 200.0, 0.1, null),
-        num("charge_cost", CHARGING, "Cost of this charging session", COST, 0.0, 1000.0, 0.01, null),
-        bool("driving", DRIVING, "Driving", false),
-        bool("reversing", DRIVING, "Reversing", false),
-        num("speed", DRIVING, "Speed", "km/h", 0.0, 250.0, 1.0, 0.0, live = true),
-        num("power", DRIVING, "Power (negative is regen)", "kW", -150.0, 300.0, 0.1, 0.0, live = true),
-        num("accel_pct", DRIVING, "Accelerator pedal", "%", 0.0, 100.0, 1.0, 0.0, live = true),
-        num("brake_pct", DRIVING, "Brake pedal", "%", 0.0, 100.0, 1.0, 0.0, live = true),
-        num("motor_front_rpm", DRIVING, "Front motor speed", "rpm", -16000.0, 16000.0, 10.0, 0.0, live = true),
-        num("motor_rear_rpm", DRIVING, "Rear motor speed", "rpm", -16000.0, 16000.0, 10.0, 0.0, live = true),
-        num("trip_km", TRIP, "Trip distance", "km", 0.0, 1000.0, 0.1, 23.4),
-        num("trip_minutes", TRIP, "Trip time", "min", 0.0, 1440.0, 1.0, 31.0),
-        num("trip_wh_per_km", TRIP, "Trip consumption", "Wh/km", 0.0, 400.0, 1.0, 152.0),
-        num("trip_kwh", TRIP, "Trip energy", "kWh", 0.0, 150.0, 0.1, 3.6),
-        num("trip_top_kmh", TRIP, "Trip top speed", "km/h", 0.0, 250.0, 1.0, 96.0),
-        num("trip_cost", TRIP, "Trip cost", COST, 0.0, 1000.0, 0.01, 1.85),
-        num("tyre_fl", TYRES, "Front-left tyre", "bar", 0.0, 4.0, 0.05, 2.48),
-        num("tyre_fr", TYRES, "Front-right tyre", "bar", 0.0, 4.0, 0.05, 2.5),
-        num("tyre_rl", TYRES, "Rear-left tyre", "bar", 0.0, 4.0, 0.05, 2.46),
-        num("tyre_rr", TYRES, "Rear-right tyre", "bar", 0.0, 4.0, 0.05, 2.5),
-        num("tyre_low_bar", TYRES, "Low tyre warning", "bar", 0.0, 4.0, 0.05, 2.34),
-        num("tyre_high_bar", TYRES, "High tyre warning", "bar", 0.0, 4.0, 0.05, 3.1),
-        bool("hazard_ahead", ROAD, "Hazard ahead", false),
-        choice("hazard_type", ROAD, "Hazard type", 0, 0 to "Speed breaker", 1 to "Pothole", 2 to "Road hazard", 3 to "Rough road"),
-        num("hazard_m", ROAD, "Distance to hazard", "m", 0.0, 1000.0, 5.0, 320.0),
-        num("hazard_sev", ROAD, "Hazard severity", "", 1.0, 3.0, 1.0, 2.0),
-        num("hazard_count", ROAD, "Hazards in a row", "", 1.0, 4.0, 1.0, 1.0),
-        num("altitude_m", ROAD, "Altitude", "m", -500.0, 6000.0, 1.0, 214.0),
-        num("grade_pct", ROAD, "Road grade", "%", -30.0, 30.0, 0.5, 0.0),
-        bool("locked", BODY, "Locked", true),
+    // What only the builder needs to know of each of its readings; the key, unit, type and range are the catalog's
+    // (com.overdrive.glasskit.car.CarSignals), so the two never drift apart.
+    private val BUILDER: Map<String, Builder> = mapOf(
+        "soc" to Builder(BATTERY, "Battery level", 72.0),
+        "ev_range_km" to Builder(BATTERY, "Range (car's figure)", 318.0),
+        "calibrated_range_km" to Builder(BATTERY, "Calibrated range", 305.0),
+        "fuel_pct" to Builder(BATTERY, "Fuel level (plug-in hybrid)", null),
+        "is_phev" to Builder(BATTERY, "Plug-in hybrid", false),
+        "is_charging" to Builder(CHARGING, "Charging", false),
+        "charge_power" to Builder(CHARGING, "Charging power", null),
+        "charge_limit" to Builder(CHARGING, "Charge limit", 80.0),
+        "charging_eta_minutes" to Builder(CHARGING, "Charging time left", null),
+        "is_dcfc" to Builder(CHARGING, "DC fast charging", null),
+        "charge_added_kwh" to Builder(CHARGING, "Energy added this session", null),
+        "charge_cost" to Builder(CHARGING, "Cost of this charging session", null),
+        "driving" to Builder(DRIVING, "Driving", false),
+        "reversing" to Builder(DRIVING, "Reversing", false),
+        "speed" to Builder(DRIVING, "Speed", 0.0, live = true),
+        "power" to Builder(DRIVING, "Power (negative is regen)", 0.0, live = true),
+        "accel_pct" to Builder(DRIVING, "Accelerator pedal", 0.0, live = true),
+        "brake_pct" to Builder(DRIVING, "Brake pedal", 0.0, live = true),
+        "motor_front_rpm" to Builder(DRIVING, "Front motor speed", 0.0, live = true),
+        "motor_rear_rpm" to Builder(DRIVING, "Rear motor speed", 0.0, live = true),
+        "trip_km" to Builder(TRIP, "Trip distance", 23.4),
+        "trip_minutes" to Builder(TRIP, "Trip time", 31.0),
+        "trip_wh_per_km" to Builder(TRIP, "Trip consumption", 152.0),
+        "trip_kwh" to Builder(TRIP, "Trip energy", 3.6),
+        "trip_top_kmh" to Builder(TRIP, "Trip top speed", 96.0),
+        "trip_cost" to Builder(TRIP, "Trip cost", 1.85),
+        "tyre_fl" to Builder(TYRES, "Front-left tyre", 2.48),
+        "tyre_fr" to Builder(TYRES, "Front-right tyre", 2.5),
+        "tyre_rl" to Builder(TYRES, "Rear-left tyre", 2.46),
+        "tyre_rr" to Builder(TYRES, "Rear-right tyre", 2.5),
+        "tyre_low_bar" to Builder(TYRES, "Low tyre warning", 2.34),
+        "tyre_high_bar" to Builder(TYRES, "High tyre warning", 3.1),
+        "hazard_ahead" to Builder(ROAD, "Hazard ahead", false),
+        "hazard_type" to Builder(ROAD, "Hazard type", 0.0,
+            options = listOf(0 to "Speed breaker", 1 to "Pothole", 2 to "Road hazard", 3 to "Rough road")),
+        "hazard_m" to Builder(ROAD, "Distance to hazard", 320.0),
+        "hazard_sev" to Builder(ROAD, "Hazard severity", 2.0),
+        "hazard_count" to Builder(ROAD, "Hazards in a row", 1.0),
+        "altitude_m" to Builder(ROAD, "Altitude", 214.0),
+        "grade_pct" to Builder(ROAD, "Road grade", 0.0),
+        "locked" to Builder(BODY, "Locked", true),
     )
+
+    private val SIGNALS: List<Sig> = com.overdrive.glasskit.car.CarSignals.BUILDER_KEYS.map { key ->
+        val s = com.overdrive.glasskit.car.CarSignals.of(key) ?: error("builder key $key is not in the catalog")
+        val b = BUILDER[key] ?: error("builder key $key has no builder words")
+        Sig(key, b.group, b.label, s.unit.wire, s.type.name.lowercase(java.util.Locale.ROOT), s.min, s.max, s.step,
+            b.def, b.live, b.options)
+    }
 
     /** Signals only the live poll carries: a widget reading one needs that poll running while it shows. */
     val LIVE_KEYS: Set<String> = SIGNALS.filter { it.live }.mapTo(LinkedHashSet()) { it.key }

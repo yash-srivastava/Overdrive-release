@@ -334,6 +334,10 @@ public final class RemoteCommunicationApiHandler {
      *  English so it stays Android-free; an unknown code falls back to that English. */
     static String availabilityReason(RemoteCommunicationAvailability.Result availability) {
         if (availability.reason.isEmpty()) return availability.reason;
+        // Reads like every other refusal during a hidden Service Mode visit.
+        if (RemoteCommunicationAvailability.PAUSED_HIDDEN.equals(availability.code)) {
+            return Messages.get("service_mode.paused_hidden");
+        }
         String key = "communicate.availability." + availability.code + "_reason";
         String text = Messages.get(key);
         return key.equals(text) ? availability.reason : text;

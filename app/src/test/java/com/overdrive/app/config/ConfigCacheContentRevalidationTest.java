@@ -100,6 +100,26 @@ public class ConfigCacheContentRevalidationTest {
         assertFalse(revalidate(cached));
     }
 
+    @Test
+    public void theAppProcessRevalidatesByContentToo() throws Exception {
+        String src = null;
+        String rel = "src/main/java/com/overdrive/app/config/UnifiedConfigManager.kt";
+        for (java.nio.file.Path dir = java.nio.file.Paths.get(System.getProperty("user.dir")).toAbsolutePath();
+                dir != null && src == null; dir = dir.getParent()) {
+            for (java.nio.file.Path p : new java.nio.file.Path[] {dir.resolve(rel), dir.resolve("app").resolve(rel)}) {
+                if (src == null && Files.isRegularFile(p)) src = new String(Files.readAllBytes(p), StandardCharsets.UTF_8);
+            }
+        }
+        assertTrue("source not found", src != null);
+        int start = src.indexOf("fun loadConfig(): JSONObject {");
+        int end = src.indexOf("val loaded = try {", start);
+        assertTrue("loadConfig not found", start >= 0 && end > start);
+        String hit = src.substring(start, end);
+        assertTrue(hit.contains(
+                "if (pendingRootPromotion == null && revalidateCacheByContent(configFile, cached)) {"));
+        assertFalse(hit.contains("SHELL_DAEMON_UID"));
+    }
+
     private void write(String text) throws Exception {
         Files.write(file.toPath(), text.getBytes(StandardCharsets.UTF_8));
         // An mtime in an earlier wall-clock second, as after the same-second guard.

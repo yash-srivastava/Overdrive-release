@@ -691,7 +691,9 @@
       "storage_write_error": "Errore scheda SD / unità USB",
       "surveillance_recording_finalized": "Registrazione pronta",
       "vehicle_security_login_success": "Nuovo accesso",
-      "vehicle_security_login_failed": "Accesso non riuscito"
+      "vehicle_security_login_failed": "Accesso non riuscito",
+      "driving_alerts": "Avviso di guida",
+      "driving_alerts_critical": "Avviso di guida (urgente)"
     },
     "category_notes": {
       "surveillance_motion": "Categoria legacy a flusso singolo, mantenuta per retrocompatibilità. Preferisci i tre livelli Avviso / Allarme / Critico qui sotto.",
@@ -718,7 +720,9 @@
       "network_hotspot_limit": "Scatta quando l'hotspot supera il limite totale di dati configurato; l'hotspot viene spento nello stesso momento. Aumenta o azzera il limite per riutilizzarlo.",
       "storage_write_error": "La scheda SD o l'unità USB continua a rifiutare il salvataggio dei file (guasta o corrotta). Registrazioni, clip sentry e viaggi destinati a essa vengono salvati nella memoria interna finché non torna a funzionare. Al massimo una volta all'ora.",
       "vehicle_security_login_success": "Mostra il browser e l'indirizzo da cui proviene.",
-      "vehicle_security_login_failed": "L'indirizzo può essere falsificato tramite alcuni tunnel, quindi viene mostrato anche l'indirizzo di connessione."
+      "vehicle_security_login_failed": "L'indirizzo può essere falsificato tramite alcuni tunnel, quindi viene mostrato anche l'indirizzo di connessione.",
+      "driving_alerts": "Inviato da una funzione che controlla come viene guidata l'auto, come l'eccesso di velocità o le frenate brusche. Segue le tue ore di silenzio.",
+      "driving_alerts_critical": "Gli avvisi di guida urgenti, come l'abitacolo troppo caldo o lo spegnimento dell'auto. Consegnati anche durante le ore di silenzio."
     },
     "category_descriptions": {
       "surveillance_motion": "Scatta quando il motore di sorveglianza rileva movimento vicino all'auto parcheggiata. La gravità aumenta con l'affidabilità del rilevamento.",
@@ -741,7 +745,8 @@
       "parking": "Parcheggio",
       "network": "Rete",
       "storage": "Archiviazione",
-      "other": "Altro"
+      "other": "Altro",
+      "driving": "Guida"
     },
     "severity_names": {
       "info": "info",
@@ -977,7 +982,10 @@
     "legacy_power_hidden": "Potenza ed energia di ricarica contraddittorie sono nascoste perché questa sessione contiene dati di potenza legacy non validi.",
     "temp_avg_tip": "{temp}° in media",
     "tariff_loc_gps": "Posizione attuale",
-    "tariff_loc_pick_desc": "Oppure scegli un luogo dalla cronologia di ricarica"
+    "tariff_loc_pick_desc": "Oppure scegli un luogo dalla cronologia di ricarica",
+    "hero_health": "Salute {value}",
+    "detail_since_last_charge": "Dall'ultima ricarica",
+    "since_last_charge": "{distance} dall'ultima ricarica"
   },
   "trip": {
     "tab_trips": "Viaggi",
@@ -1898,7 +1906,19 @@
     "codec_capability_unknown": "supporto sconosciuto",
     "fps_clamp_note": "~{actual} fps (richiesti {requested})",
     "unit_fps": "{n} fps",
-    "layout_dashcam_hint": "Per un'opzione più leggera, registra la griglia 2x2 con la dashcam di OverDrive attiva. La riproduzione mostra la stessa vista dashcam e l'auto usa molta meno CPU e non perde fotogrammi."
+    "layout_dashcam_hint": "Per un'opzione più leggera, registra la griglia 2x2 con la dashcam di OverDrive attiva. La riproduzione mostra la stessa vista dashcam e l'auto usa molta meno CPU e non perde fotogrammi.",
+    "driving_resolution": "Risoluzione in guida",
+    "driving_resolution_native": "Nativa",
+    "recording_engine": "Motore di registrazione",
+    "recording_engine_desc": "Ciò che crea la registrazione mentre l'auto è accesa. Con l'auto spenta, Sentinella registra sempre sulla GPU. L'applicazione di una modifica riavvia il servizio telecamere: circa un minuto senza registrazione.",
+    "recording_engine_in_use": "In uso ora: {engine}",
+    "recording_engine_restarting": "riavvio del servizio telecamere in corso (circa un minuto)",
+    "driving_resolution_desc": "Dimensione del mosaico registrato con l'auto accesa. Più piccolo significa meno lavoro per l'unità principale e video più fluido; Sentry registra sempre a dimensione nativa. Si applica dalla prossima guida.",
+    "audio_hold_label": "Metti in pausa l'audio dell'abitacolo da ferma in P",
+    "audio_hold_desc": "Risparmia energia quando l'auto è ferma in P e nulla è in registrazione. La prima clip dopo una sosta in P potrebbe iniziare senza il pre-roll audio dell'abitacolo.",
+    "list_card_title": "Elenco registrazioni",
+    "list_advanced": "Mostra opzioni avanzate",
+    "list_advanced_desc": "Mostra i nomi dei file e permette di condividere, bloccare o eliminare ogni video di un evento singolarmente."
   },
   "events": {
     "select_date": "Seleziona data",
@@ -2070,7 +2090,61 @@
     "playlist_unwatched_only": "Salta le clip guardate",
     "playlist_no_unwatched": "Nessuna clip non guardata corrispondente",
     "playlist_end": "Fine della playlist",
-    "playlist_failed": "Impossibile continuare la playlist. Riprova."
+    "playlist_failed": "Impossibile continuare la playlist. Riprova.",
+    "badge_oem_dashcam": "Parabrezza",
+    "toast_front_deleted": "Video del parabrezza eliminato",
+    "mark_all_watched": "Segna tutto come visto",
+    "mark_all_watched_confirm_title": "Segnare ogni registrazione come vista?",
+    "mark_all_watched_confirm_body": "Rimuove il segno di non visto da ogni registrazione, in ogni pagina. L'operazione non può essere annullata.",
+    "marking_all_watched": "Contrassegno in corso…",
+    "mark_all_watched_progress": "Contrassegno {done}/{total}…",
+    "mark_all_watched_none": "Nessuna registrazione non vista trovata.",
+    "mark_all_watched_done": {
+      "one": "{count} registrazione segnata come vista",
+      "other": "{count} registrazioni segnate come viste"
+    },
+    "mark_all_watched_partial": "{done} di {total} registrazioni segnate come viste. Non è stato possibile aggiornarne alcune.",
+    "mark_all_watched_failed": "Impossibile caricare tutte le registrazioni. Riprova.",
+    "view_videos": "Video",
+    "view_events": "Eventi",
+    "view_events_desc": "Mostra ogni momento una sola volta, con il relativo video del parabrezza",
+    "view_group_aria": "Vista registrazioni",
+    "view_events_first": "I video del parabrezza ora sono all'interno dei rispettivi eventi",
+    "view_save_failed": "Impossibile salvare questa scelta. Riprova.",
+    "event_count": {
+      "one": "{count} evento",
+      "other": "{count} eventi"
+    },
+    "event_badge": "+ Parabrezza",
+    "event_badge_aria": "Include il video del parabrezza",
+    "event_pending": "Video del parabrezza · si unirà a breve al suo evento",
+    "download_event": "Scarica entrambi i video",
+    "delete_event_title": "Eliminare questo evento?",
+    "delete_event_body": "Elimina il video a 360° e il relativo video del parabrezza. L'operazione non può essere annullata.",
+    "delete_event_body_overlap": "Elimina il video a 360° e il relativo video del parabrezza. Anche l'evento successivo perde i primi secondi del suo video del parabrezza. L'operazione non può essere annullata.",
+    "delete_event_confirm": "Elimina evento",
+    "delete_events_title": {
+      "one": "Eliminare {count} evento?",
+      "other": "Eliminare {count} eventi?"
+    },
+    "delete_events_body": "Vengono eliminati anche i relativi video del parabrezza. Quando uno si sovrappone all'evento successivo, quell'evento perde i primi secondi del suo video del parabrezza. L'operazione non può essere annullata.",
+    "delete_events_body_plain": "Vengono eliminati anche i relativi video del parabrezza. L'operazione non può essere annullata.",
+    "event_deleted": "Evento eliminato",
+    "events_deleted": {
+      "one": "{count} evento eliminato",
+      "other": "{count} eventi eliminati"
+    },
+    "event_delete_failed": "Impossibile eliminare questo evento. Riprova.",
+    "event_front_left": "Impossibile eliminare il video del parabrezza. Ora viene mostrato da solo.",
+    "select_limit": "Puoi selezionare al massimo {max} eventi alla volta.",
+    "front_starts_later": "Il video del parabrezza inizia {seconds} s dopo",
+    "delete_this_video_only": "Elimina solo questo video",
+    "delete_360_only_title": "Eliminare solo il video a 360°?",
+    "delete_360_only_body": "Il video del parabrezza resta e viene mostrato da solo. L'operazione non può essere annullata.",
+    "delete_front_only_title": "Eliminare solo il video del parabrezza?",
+    "delete_front_only_body": "Il video a 360° resta. L'operazione non può essere annullata.",
+    "delete_front_only_body_overlap": "Il video a 360° resta. L'evento successivo perde i primi secondi del suo video del parabrezza. L'operazione non può essere annullata.",
+    "delete_video_confirm": "Elimina video"
   },
   "surveillance": {
     "tab_general": "Generale",
@@ -2537,6 +2611,15 @@
     "byd100f_parked_sentry_saved_on": "Sorveglianza da parcheggiata attivata (vale dal prossimo spegnimento)",
     "byd100f_parked_sentry_saved_off": "Sorveglianza da parcheggiata disattivata (vale dal prossimo spegnimento)",
     "byd100f_parked_sentry_save_failed": "Impossibile salvare l'impostazione della sorveglianza da parcheggiata",
+    "byd100f_parked_no_limit": "Test: nessun limite di 4 minuti da parcheggiata (BYD100F)",
+    "byd100f_parked_no_limit_desc": "Solo per test, disattivato per impostazione predefinita. Tiene aperta la telecamera da parcheggiata oltre i primi 4 minuti dallo spegnimento dell'auto, per verificare se l'auto spegne ancora le telecamere dopo circa 5-6 minuti. Sentry chiude comunque la telecamera appena l'auto inizia a spegnere le telecamere. Attenzione: togliere il limite può bloccare le telecamere dell'auto (360 e retromarcia) fino al riavvio dell'unità principale.",
+    "byd100f_parked_no_limit_confirm_title": "Togliere il limite di 4 minuti?",
+    "byd100f_parked_no_limit_confirm_body": "Solo per test. Togliere il limite può bloccare le telecamere dell'auto (360 e retromarcia) fino al riavvio dell'unità principale. Attivalo solo se stai facendo un test e accetti questo rischio.",
+    "byd100f_parked_no_limit_confirm_ok": "Togli il limite",
+    "byd100f_parked_no_limit_confirm_unavailable": "Conferma non disponibile — il limite di 4 minuti non è stato tolto",
+    "byd100f_parked_no_limit_saved_on": "Test: limite di 4 minuti da parcheggiata tolto",
+    "byd100f_parked_no_limit_saved_off": "Test: limite di 4 minuti da parcheggiata ripristinato",
+    "byd100f_parked_no_limit_save_failed": "Impossibile salvare l'impostazione di test del limite di 4 minuti",
     "state_byd100f_parked_unavailable": "Non disponibile da parcheggiata (BYD100F)",
     "assist_off_section": "DiLink 5 (Sealion 7): disattiva le funzioni di assistenza alla guida a ogni accensione",
     "assist_off_cpd": "Rilevamento presenza bambini disattivato a ogni accensione",
@@ -2642,7 +2725,28 @@
     "di5_qnx_keepalive_desc": "Quando l'auto è spenta, chiede ogni 30 secondi al sistema QNX dell'unità principale di mantenere attiva la rete del veicolo (la stessa richiesta usata dal firmware durante gli aggiornamenti via etere). Non servono cloud né Internet. Consuma più batteria da 12 V: si ferma dopo il limite di tempo indicato sotto, o quando la lettura dei 12 V scende sotto 12 V.",
     "di5_qnx_keepalive_minutes": "Mantieni attivo al massimo per (minuti)",
     "di5_qnx_keepalive_saved": "Keep-alive QNX di DI5 salvato (si applica al prossimo ciclo da parcheggiata)",
-    "di5_qnx_keepalive_save_failed": "Impossibile salvare il keep-alive QNX di DI5"
+    "di5_qnx_keepalive_save_failed": "Impossibile salvare il keep-alive QNX di DI5",
+    "assist_off_while_driving": "Applica anche durante la guida",
+    "assist_off_while_driving_desc": "Disattiva le funzioni selezionate sopra non appena l'auto è pronta dopo ogni accensione, anche se sei già partito, così non devi farlo nelle impostazioni dell'auto mentre guidi. Se disattivato, un'accensione in cui l'auto si muove prima di essere pronta viene saltata.",
+    "assist_off_while_driving_confirm_title": "Applicare il profilo di disattivazione assistenze durante la guida?",
+    "assist_off_while_driving_confirm_body": "Le funzioni selezionate vengono disattivate non appena il servizio assistenze dell'auto è pronto, anche se sei già partito, invece di saltare quell'accensione. Questo modifica le impostazioni di assistenza alla guida mentre l'auto è in movimento, come consentono le impostazioni dell'auto stessa.",
+    "assist_off_section_parked": "Scegli quali funzioni disattivare all'avvio",
+    "startup_assist_save_failed": "Impossibile salvare l'impostazione di avvio. Ricarica la pagina e controlla il veicolo selezionato.",
+    "startup_assist_confirm_model": "Se guidi una Sealion 7, confermalo in Impostazioni per vedere tutte le opzioni di avvio disponibili.",
+    "startup_assist_unavailable": "Nessun interruttore di avvio compatibile rilevato su questa auto.",
+    "critical_dwell": "Permanenza critica",
+    "critical_dwell_desc": "Per quanto tempo una persona deve restare molto vicina all'auto prima che l'evento diventi Critico",
+    "critical_dwell_hint": "Aumentalo quando l'auto è parcheggiata lungo un marciapiede trafficato: chi passa resta in Allerta, chi si ferma accanto all'auto diventa comunque Critico.",
+    "critical_dwell_instant": "Istantaneo",
+    "screen_deterrent_trigger": "Mostra su",
+    "screen_deterrent_trigger_desc": "Trattieni l'avviso finché il rilevamento non conferma cosa si è mosso. \"Qualsiasi movimento\" mantiene il comportamento precedente.",
+    "screen_deterrent_zone": "Zona di avviso",
+    "screen_deterrent_zone_desc": "Mostra l'avviso solo quando il movimento è così vicino. La registrazione usa comunque la zona di rilevamento.",
+    "screen_deterrent_max_session": "Avviso più lungo",
+    "screen_deterrent_max_session_desc": "Termina l'avviso dopo questo tempo anche se il movimento continua. Non ricompare finché il movimento non si è fermato per la durata della coda. Off lascia solo il limite integrato di 60 s, dopo il quale l'avviso può ricomparire subito a meno che non sia impostata una pausa.",
+    "screen_deterrent_cooldown": "Pausa tra gli avvisi",
+    "screen_deterrent_cooldown_desc": "Dopo la fine di un avviso, attendi questo tempo prima di mostrarne un altro. Off ne consente uno subito.",
+    "screen_deterrent_limit_off": "Off"
   },
   "mqtt": {
     "tab_connections": "Connessioni",
@@ -3205,7 +3309,12 @@
         "component": "Servizio proxy sing-box: processo proxy locale e instradamento in uscita configurato.",
         "sendWhen": "il proxy non si avvia, l'instradamento del proxy è errato o le app non riescono a raggiungere la rete tramite il proxy."
       }
-    }
+    },
+    "download": "Scarica",
+    "download_all": "Scarica tutto",
+    "downloading": "Download in corso…",
+    "download_started": "Download avviato",
+    "download_failed": "Download non riuscito"
   },
   "vehicle": {
     "model_name_seagull": "BYD Seagull",
@@ -3453,7 +3562,14 @@
     "interior_grey": "Grigio",
     "interior_tan": "Cuoio",
     "interior_blue_grey": "Grigio-blu",
-    "interior_beige": "Beige"
+    "interior_beige": "Beige",
+    "level_max": "Max",
+    "seat_memory_recall_failed": "Impossibile richiamare la posizione sedile {pos}",
+    "seat_memory_save_failed": "Impossibile salvare la posizione del sedile nello slot {pos}",
+    "seat_memory_held_moving": "Non inviato: il sedile è ancora in movimento",
+    "seat_memory_held_just_sent": "Non inviato: un richiamo del sedile è partito un momento fa",
+    "seat_memory_held_unreadable": "Non inviato: il sedile potrebbe essere ancora in movimento dopo l'ultimo richiamo. Riprova a breve",
+    "seat_memory_held_busy": "Non inviato: un'altra richiesta di memoria sedile è ancora in corso"
   },
   "roi": {
     "zones_not_loaded": "Impossibile leggere le zone salvate — ricarica la pagina prima di modificarle.",
@@ -3580,7 +3696,8 @@
     "zoom_out": "Riduci",
     "gps_cached": "{ago} (in cache)",
     "gps_stale": "{ago} (obsoleto)",
-    "no_gps": "Nessun GPS"
+    "no_gps": "Nessun GPS",
+    "osm_contributors": "Collaboratori di OpenStreetMap"
   },
   "pip": {
     "select_camera": "Seleziona telecamera",
@@ -4090,7 +4207,24 @@
     "autostart_reapply_failed": "Avvio automatico: riapplicazione automatica non riuscita. Apri la guida di configurazione nell'app",
     "unlock_car_confirm": "Sbloccare l'auto?",
     "prefer_personalized_range": "Dai priorità all'autonomia personalizzata",
-    "range_preference_failed": "Impossibile salvare la preferenza di visualizzazione dell'autonomia."
+    "range_preference_failed": "Impossibile salvare la preferenza di visualizzazione dell'autonomia.",
+    "wifi_saved": "Collegati a una rete Wi-Fi salvata",
+    "wifi_networks": "Reti salvate",
+    "wifi_connect": "Connetti",
+    "wifi_cancel": "Chiudi",
+    "wifi_loading": "Caricamento delle reti salvate…",
+    "wifi_open_legacy": "Sicurezza aperta o legacy",
+    "wifi_secured": "Protetta",
+    "wifi_ambiguous": "Stesso nome di una rete salvata protetta — usa il dashboard dell'auto",
+    "wifi_not_in_range": "Non presente nei recenti risultati di scansione Wi-Fi",
+    "wifi_choose": "Scegli una rete salvata. Aggiungi nuove reti dal dashboard dell'auto.",
+    "wifi_empty": "Nessuna rete salvata trovata.",
+    "wifi_list_failed": "Impossibile caricare le reti Wi-Fi salvate. Riprova.",
+    "wifi_connect_confirm": "Questa rete resta salvata e può collegarsi automaticamente. Il cambio può disconnettere questa pagina. Su alcuni firmware il collegamento al cloud BYD si interrompe mentre il Wi-Fi è connesso. Continuare?",
+    "wifi_connecting": "Richiesta di connessione…",
+    "wifi_requested": "Connessione richiesta. Controlla il nome della rete qui sopra per confermare.",
+    "wifi_connect_failed": "Impossibile confermare la richiesta. Controlla la rete attuale dell'auto prima di riprovare.",
+    "metric_12v_battery": "Batteria a 12 V"
   },
   "oem_dashcam": {
     "title": "Dashcam OEM",
@@ -4764,7 +4898,11 @@
     "patience_normal": "Normale",
     "patience_relaxed": "Rilassata",
     "patience_hint": "Quanto deve durare una pausa per concludere la tua richiesta. Scegli Rilassata se OverDrive risponde prima che tu abbia finito.",
-    "enroll_voice_rematch": "addestra di nuovo per aggiungere il riconoscimento vocale"
+    "enroll_voice_rematch": "addestra di nuovo per aggiungere il riconoscimento vocale",
+    "state_push_to_talk_wake_off": "Solo push-to-talk (parola di attivazione disattivata)",
+    "state_push_to_talk_plain": "Solo push-to-talk",
+    "wake_word_title": "Ascolta la parola di attivazione",
+    "wake_word_desc": "Attiva l'assistente quando dici “OverDrive”. Disattiva per avviarlo solo con un pulsante associato, come il pulsante vocale sul volante; i microfoni dell'abitacolo restano attivi solo mentre parli."
   },
   "trip_briefing": {
     "tab": "Briefing di viaggio",
@@ -5309,7 +5447,8 @@
     "signage_basement": "B{n}",
     "signage_zone": "Zona {zone}",
     "signage_bay": "Stallo {bay}",
-    "trigger_disabled": "Parking Intelligence disattivato"
+    "trigger_disabled": "Parking Intelligence disattivato",
+    "energy_battery_delta": "{delta}% batteria"
   },
   "communicate": {
     "listener_waiting": "In attesa dell'auto",
@@ -5992,7 +6131,10 @@
     "history_event_proximity": "Evento di prossimità",
     "history_event_replay": "Ripresa istantanea",
     "history_event_normal": "Registrazione normale",
-    "history_event_oem_dashcam": "Registrazione dashcam OEM"
+    "history_event_oem_dashcam": "Registrazione dashcam OEM",
+    "custom_headers": "Intestazioni aggiuntive",
+    "custom_headers_hint": "Facoltativo. Una per riga come Nome: valore, per endpoint compatibili che richiedono intestazioni extra di instradamento o sessione. I valori sono archiviati cifrati; un nome senza valore mantiene quello salvato. Authorization e Content-Type sono impostati automaticamente.",
+    "custom_headers_invalid": "Usa una intestazione per riga come Nome: valore, oppure Nome: per mantenere il valore salvato."
   },
   "storage": {
     "no_limit": "Nessun limite",
@@ -6560,7 +6702,35 @@
     "err_link_expired": "Questo accesso è scaduto. Ricomincia.",
     "err_code_required": "Incolla prima il codice da Dropbox.",
     "kit_saved": "Salvato in {path}",
-    "kit_save_failed": "Impossibile salvare il file"
+    "kit_save_failed": "Impossibile salvare il file",
+    "speed_mbps": "{n} Mbps",
+    "speed_kbps": "{n} kbps",
+    "p_smb": "Condivisione SMB / Windows",
+    "pd_smb": "Condivisioni Windows, Samba e NAS tramite una rete attendibile o VPN.",
+    "lane_evidence_selected_desc": "Eventi Sentry, avvisi di prossimità e clip che salvi. Prima vengono inviati snapshot e timeline abilitati, poi il video.",
+    "smb_share": "Nome condivisione (es. backups)",
+    "smb_root": "Cartella nella condivisione (facoltativo)",
+    "smb_domain": "Dominio o gruppo di lavoro (facoltativo)",
+    "smb_password": "Password",
+    "smb_required": "Inserisci host, porta valida, condivisione e nome utente",
+    "inc_sentry_thumbnails": "Miniature degli eventi Sentry",
+    "inc_sentry_thumbnails_desc": "Esegui il backup delle foto degli eventi. Disattivandolo, video e timeline restano nel backup e i file esistenti non vengono eliminati.",
+    "snapshots_mobile_selected_desc": "I piccoli file dell'evento (timeline e miniature abilitate) partono subito; il video attende il Wi-Fi.",
+    "lock_event": "Blocca evento",
+    "unlock_event": "Sblocca evento",
+    "lock_front_too": "Blocca anche il video del parabrezza",
+    "lock_360_too": "Blocca anche il video a 360°",
+    "event_no_room_title": "Impossibile bloccare questo evento",
+    "event_no_room_body": "Il blocco di un evento conserva {needed} video, ma SafeKeep ha spazio solo per {fits}. Sblocca una registrazione o aumenta il limite in SafeKeep.",
+    "event_locked_toast": "Evento bloccato — entrambi i video conservati sull'auto e caricati per primi",
+    "partly_360": "Parzialmente bloccato · solo il video a 360° è conservato",
+    "partly_front": "Parzialmente bloccato · solo il video del parabrezza è conservato",
+    "badge_partly": "Parzialmente bloccato",
+    "line_360": "Video a 360°",
+    "line_front": "Video del parabrezza",
+    "is_locked": "Bloccato",
+    "not_locked": "Non bloccato",
+    "lock_360_only": "Blocca solo il 360°"
   },
   "remote_access": {
     "page_title": "Prossimità",
@@ -7263,7 +7433,13 @@
     "safe_zones_bluetooth_restore_detail": "La sostituzione della zona sicura è terminata; il ripristino del Bluetooth è in sospeso.",
     "safe_zones_bluetooth_unknown_detail": "La posizione è incerta, quindi OverDrive mantiene disponibile il Bluetooth.",
     "safe_zones_bluetooth_waiting_detail": "L'allontanamento è confermato, ma OverDrive attende che lo stato attuale del veicolo e della radio consenta la sostituzione della zona sicura.",
-    "safe_zones_bluetooth_waiting_lock_detail": "Il Bluetooth resta disponibile finché OverDrive non conferma l'allontanamento del telefono."
+    "safe_zones_bluetooth_waiting_lock_detail": "Il Bluetooth resta disponibile finché OverDrive non conferma l'allontanamento del telefono.",
+    "sealion7_walk_away": "Richiedi il segnale Lontano prima di bloccare alla disconnessione",
+    "bluetooth_walk_away_desc": "Calibra Vicino e Lontano in modalità Avanzata. Una disconnessione conta per il blocco solo dopo ripetute letture deboli. Sia il tempo trascorso Lontano sia la conferma della disconnessione contano per la conferma del blocco.",
+    "sealion7_walk_away_lock_detail": "Ogni telefono attivo deve essere Lontano da poco. Una disconnessione può confermare l'allontanamento solo dopo un segnale Lontano.",
+    "phone_disconnection_without_away": "Telefono disconnesso senza ripetute letture Lontano. Il blocco all'allontanamento è in pausa.",
+    "keyfob_paused": "Monitoraggio del telecomando in pausa",
+    "keyfob_reason_vehicle_on_only": "Il monitoraggio da parcheggiata è in pausa. Controlla la modalità operativa e la soglia di spegnimento della batteria nelle impostazioni Sentry."
   },
   "widgetBuilder": {
     "title": "Widget Builder",
@@ -8502,7 +8678,16 @@
     "aiNotConfigured": "Configura prima l'assistente IA: aggiungi la tua chiave IA nelle impostazioni dell'assistente.",
     "aiBusy": "L'IA sta già progettando una dashboard. Riprova tra un momento.",
     "aiInvalid": "L'IA non è riuscita a produrre una dashboard valida. Prova a descriverla in modo diverso.",
-    "aiProvider": "Il tuo provider IA non ha risposto: {error}"
+    "aiProvider": "Il tuo provider IA non ha risposto: {error}",
+    "designExtras": "Extra di design",
+    "designExtrasHint": "La barra di stato, le letture laterali e la grafica della mappa incluse nel design iniziale.",
+    "speedBackupNote": "Nessuno strumento di velocità: l'auto mostra la tua velocità in una piccola lettura propria.",
+    "emptyPanel": "Ancora niente nel pannello. Scegli + Aggiungi per inserire uno strumento.",
+    "noRatings": "Ancora nessuna valutazione",
+    "ratingAria": "Valutato {avg} su 5 da {count} persone",
+    "startWith": "Inizia con",
+    "startDesign": "Gli strumenti del design",
+    "startEmpty": "Un pannello vuoto"
   },
   "service_mode": {
     "page_title": "Modalità servizio",
@@ -8586,5 +8771,18 @@
     "revoke_failed": "Impossibile revocare il token.",
     "create_failed": "Impossibile creare il token.",
     "copied": "Copiato"
+  },
+  "ui_mode": {
+    "new_interface": "Nuova interfaccia (sperimentale)",
+    "back_to_classic": "Torna alla classica",
+    "show_advanced": "Mostra opzioni avanzate",
+    "custom_title": "Impostazioni personalizzate attive",
+    "custom_count": {
+      "one": "{count} impostazione avanzata diversa dal valore predefinito",
+      "other": "{count} impostazioni avanzate diverse dal valore predefinito"
+    },
+    "custom_show": "Mostra",
+    "custom_hide": "Nascondi",
+    "custom_tag": "Modificato rispetto al predefinito"
   }
 }

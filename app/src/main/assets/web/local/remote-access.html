@@ -198,7 +198,7 @@
                         </div>
                         <label class="ra-rule ra-sealion7-walk-away-rule" id="raSealion7WalkAwayRule" hidden>
                             <span class="ra-rule-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 19h2m2-4h2m2-4h2m2-4h2M4 5l15 15"/></svg></span>
-                            <span class="ra-rule-copy"><strong id="raSealion7WalkAwayTitle" data-i18n="remote_access.sealion7_walk_away">Require Away signal before locking on disconnect</strong><span id="raSealion7WalkAwayDetail" data-i18n="remote_access.sealion7_walk_away_desc">Experimental on Sealion 7. Calibrate Near and Away in Advanced mode. Time at Away and time confirming the disconnect both count toward Lock confirmation. A strong-signal disconnect cannot trigger locking.</span></span>
+                            <span class="ra-rule-copy"><strong id="raSealion7WalkAwayTitle" data-i18n="remote_access.sealion7_walk_away">Require Away signal before locking on disconnect</strong><span id="raSealion7WalkAwayDetail" data-i18n="remote_access.bluetooth_walk_away_desc">Calibrate Near and Away in Advanced mode. A disconnection only counts toward locking after repeated weak readings. Time spent Away and confirming the disconnect both count toward lock confirmation.</span></span>
                             <span class="ra-switch"><input type="checkbox" id="raSealion7RequireAwayBeforeDisconnect" aria-labelledby="raSealion7WalkAwayTitle" aria-describedby="raSealion7WalkAwayDetail" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></span>
                         </label>
                         <div class="ra-unlock-trigger ra-advanced">
@@ -363,7 +363,7 @@
                 <section class="card ra-history-card" aria-labelledby="raHistoryTitle">
                     <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_activity">ACTIVITY</div><h2 id="raHistoryTitle" data-i18n="remote_access.history_title">Every transition, explained</h2></div><span id="raEventCount" class="ra-badge" data-i18n="remote_access.event_count_zero">0 events</span></div>
                     <div id="raEventList" class="ra-event-list"><div class="ra-history-empty" data-i18n="remote_access.history_empty">Detected transitions and action results will appear here.</div></div>
-                    <p class="ra-history-note" data-i18n="remote_access.history_note">Latest 40 events, newest first; no fixed time limit. Activity clears when the daemon restarts. Sent commands and confirmed lock changes are shown separately.</p>
+                    <p class="ra-history-note" data-i18n="remote_access.history_note">Latest 40 events, newest first; no fixed time limit. Activity clears when the camera service restarts. Sent commands and confirmed lock changes are shown separately.</p>
                 </section>
             </div>
         </main>
@@ -373,7 +373,7 @@
     <script src="../shared/auth.js?v=19"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/remote-access.js?v=46"></script>
+    <script src="../shared/remote-access.js?v=49"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');

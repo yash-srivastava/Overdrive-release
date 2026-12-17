@@ -237,7 +237,7 @@ public final class SocCutoffMonitor {
         long socPercent = Math.round(finalSoc);
         int cutoff = cutoffPercent();
         boolean noticeQueued = PowerNotice.send(PowerNotice.KIND_SOC_CUTOFF,
-                "SoC " + socPercent + "% (cutoff " + cutoff + "%)", socPercent, cutoff);
+                "battery at " + socPercent + "% (cutoff " + cutoff + "%)", socPercent, cutoff);
         if (noticeQueued) {
             // Push/Telegram deliver asynchronously and the force-stop below kills that daemon.
             try { Thread.sleep(NOTICE_DRAIN_MS); } catch (InterruptedException ignored) {}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="projection_cluster_back">Назад</string>
+    <string name="projection_cluster_home">Главный экран</string>
+    <string name="projection_cluster_volume_down">Громкость −</string>
+    <string name="projection_cluster_volume_up">Громкость +</string>
+    <string name="projection_cluster_control_unavailable">Управление приборной панелью недоступно. Проверьте активную проекцию и перезапустите службу после обновления.</string>
+</resources>

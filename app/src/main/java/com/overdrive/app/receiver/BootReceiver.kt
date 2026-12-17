@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.wifi.WifiManager
 import android.util.Log
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.rails.bar.BarBootGuard
 import com.overdrive.app.services.DaemonKeepaliveService
 import com.overdrive.app.ui.daemon.DaemonStartupManager
@@ -35,8 +36,84 @@ class BootReceiver : BroadcastReceiver() {
         // edge on DiLink 5, where the ACC judge needs two power-mode confirmations
         // (≥3 s apart, 5 s poll) before the reaper plants the marker (~7-12 s).
         private const val ACC_MODE_CHANGED_SETTLE_MS = 20_000L
+
+        /**
+         * What a boot broadcast opens once the daemons are asked for. Nothing on a DiLink 3 quickboot wake (its
+         * daemons survived); otherwise MainActivity minimized, except during a hidden Service Mode visit, which turns
+         * MainActivity off and lets no OverDrive screen appear: its boot work then runs without it. [hidden] is
+         * ServiceVisit.isHiddenInConfig(), [quickboot] the broadcast's from_quickboot extra, [di5]
+         * DiLink5Platform.isSelected().
+         */
+        @JvmStatic
+        fun bootAction(hidden: Boolean, quickboot: Boolean, di5: Boolean): BootAction = when {
+            quickboot && !di5 -> BootAction.SKIP
+            hidden -> BootAction.HEADLESS
+            else -> BootAction.LAUNCH_MAIN
+        }
+
+        /** The broadcasts the boot branch handles ([bootAction]). */
+        private val BOOT_ACTIONS = setOf(Intent.ACTION_BOOT_COMPLETED, "android.intent.action.LOCKED_BOOT_COMPLETED",
+            "android.intent.action.QUICKBOOT_POWERON", "com.htc.intent.action.QUICKBOOT_POWERON")
+
+        /**
+         * Whether a boot broadcast that came inside the restart debounce (an earlier trigger, a Wi-Fi broadcast say,
+         * started the daemons a moment before) still runs its headless boot work: during a hidden Service Mode visit,
+         * as the boot branch would ([bootAction] HEADLESS), or with MainActivity turned off by one ([mainOff], as
+         * [launchFailureFallsBack]). Never otherwise: the daemon start and today's launch stay debounced.
+         */
+        @JvmStatic
+        fun debouncedBootRunsHeadless(hidden: Boolean, quickboot: Boolean, di5: Boolean, mainOff: Boolean): Boolean =
+            when (bootAction(hidden, quickboot, di5)) {
+                BootAction.HEADLESS -> true
+                BootAction.LAUNCH_MAIN -> mainOff
+                BootAction.SKIP -> false
+            }
+
+        /**
+         * Whether a launch that found no MainActivity runs its work without it: only when MainActivity reads
+         * DISABLED, which only a hidden Service Mode visit's hide sets (ServiceVisitEntry). MainActivity also can't
+         * be opened before the user is unlocked (it is not direct-boot aware), and that stays as before: only logged.
+         * [entryState] is MainActivity's component enabled state, -1 when unreadable.
+         */
+        @JvmStatic
+        fun launchFailureFallsBack(entryState: Int): Boolean =
+            entryState == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED
     }
-    
+
+    /** What a boot broadcast opens ([bootAction]): MainActivity minimized, its boot work without it, or nothing. */
+    enum class BootAction { LAUNCH_MAIN, HEADLESS, SKIP }
+
+    /**
+     * A boot broadcast inside the debounce ([debouncedBootRunsHeadless]): its headless boot work, nothing else. Read
+     * only when it can change the outcome, as at the boot branch.
+     */
+    private fun runDebouncedBootWork(context: Context, intent: Intent) {
+        try {
+            val quickboot = intent.getBooleanExtra("from_quickboot", false)
+            val di5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+            val asked = !quickboot || di5
+            val hidden = asked && ServiceVisit.isHiddenInConfig()
+            val mainOff = asked && !hidden && mainActivityTurnedOff(context)
+            if (!debouncedBootRunsHeadless(hidden, quickboot, di5, mainOff)) return
+            Log.i(TAG, "Boot broadcast inside the restart debounce during a hidden Service Mode visit — " +
+                "boot work without MainActivity")
+            HeadlessAppInit.run(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Debounced boot work failed: ${e.message}")
+        }
+    }
+
+    /** MainActivity couldn't be opened: whether a hidden visit turned it off ([launchFailureFallsBack]). */
+    private fun mainActivityTurnedOff(context: Context): Boolean {
+        val state = try {
+            context.packageManager.getComponentEnabledSetting(
+                android.content.ComponentName(context, com.overdrive.app.ui.MainActivity::class.java))
+        } catch (_: Throwable) {
+            -1
+        }
+        return launchFailureFallsBack(state)
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
 
@@ -138,6 +215,9 @@ class BootReceiver : BroadcastReceiver() {
         val now = System.currentTimeMillis()
         if (now - lastStartTime < MIN_RESTART_INTERVAL) {
             Log.d(TAG, "Debouncing restart (too soon)")
+            // The daemon start stays debounced; a hidden Service Mode visit's boot work does not, since nothing else
+            // does it with MainActivity off (an earlier trigger may have just taken the debounce slot).
+            if (action in BOOT_ACTIONS) runDebouncedBootWork(context, intent)
             return
         }
         
@@ -166,10 +246,22 @@ class BootReceiver : BroadcastReceiver() {
                 // DiLink 3 wakes from quickboot on every ACC-on and re-sends BOOT_COMPLETED
                 // (from_quickboot=true); the daemons survive, so skip the activity launch.
                 // DiLink 5 keeps it: MainActivity re-applies the daemon background grants.
-                if (intent.getBooleanExtra("from_quickboot", false)
-                    && !com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
-                    Log.d(TAG, "BOOT_COMPLETED from quickboot (ACC-on wake) — daemons checked, no activity launch")
-                    return
+                val quickboot = intent.getBooleanExtra("from_quickboot", false)
+                val di5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                // A hidden Service Mode visit has turned MainActivity off. Read only when it can change the outcome:
+                // a DiLink 3 quickboot wake opens nothing either way.
+                val hidden = (!quickboot || di5) && ServiceVisit.isHiddenInConfig()
+                when (bootAction(hidden, quickboot, di5)) {
+                    BootAction.SKIP -> {
+                        Log.d(TAG, "BOOT_COMPLETED from quickboot (ACC-on wake) — daemons checked, no activity launch")
+                        return
+                    }
+                    BootAction.HEADLESS -> {
+                        Log.i(TAG, "Hidden Service Mode visit — boot work without MainActivity")
+                        HeadlessAppInit.run(context)
+                        return
+                    }
+                    BootAction.LAUNCH_MAIN -> Unit
                 }
                 try {
                     val launchIntent = Intent(context, com.overdrive.app.ui.MainActivity::class.java)
@@ -177,6 +269,17 @@ class BootReceiver : BroadcastReceiver() {
                     launchIntent.putExtra("minimize_on_start", true)
                     context.startActivity(launchIntent)
                     Log.d(TAG, "App launched minimized on boot")
+                } catch (e: android.content.ActivityNotFoundException) {
+                    if (mainActivityTurnedOff(context)) {
+                        // MainActivity is off though no hidden visit reads as on: a visit that expired while the
+                        // head unit was off and is not ended yet, or a first config read that failed. Its boot work
+                        // runs without it.
+                        Log.w(TAG, "MainActivity can't be opened (${e.message}) — boot work without it")
+                        HeadlessAppInit.run(context)
+                    } else {
+                        // Not turned off (before unlock, say): as any other launch failure.
+                        Log.w(TAG, "Failed to launch app: ${e.message}")
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to launch app: ${e.message}")
                 }
@@ -197,6 +300,13 @@ class BootReceiver : BroadcastReceiver() {
                     Log.d(TAG, "MY_PACKAGE_REPLACED — debug build, skipping auto-relaunch (let IDE drive launch)")
                     return
                 }
+                // A hidden Service Mode visit has turned MainActivity off, and no OverDrive screen may appear:
+                // its post-update work (hard reset first, then the daemons) runs without it.
+                if (ServiceVisit.isHiddenInConfig()) {
+                    Log.i(TAG, "MY_PACKAGE_REPLACED during a hidden Service Mode visit — post-update work without MainActivity")
+                    HeadlessAppInit.afterUpdate(context)
+                    return
+                }
                 try {
                     val launchIntent = Intent(context, com.overdrive.app.ui.MainActivity::class.java)
                     launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -214,6 +324,15 @@ class BootReceiver : BroadcastReceiver() {
                     launchIntent.putExtra("minimize_on_start", true)
                     context.startActivity(launchIntent)
                     Log.d(TAG, "MY_PACKAGE_REPLACED — relaunching MainActivity (post_update=true, minimized)")
+                } catch (e: android.content.ActivityNotFoundException) {
+                    if (mainActivityTurnedOff(context)) {
+                        // MainActivity is off though no hidden visit reads as on (as at boot): without its
+                        // post-update work the daemons would stay down, so it runs without it.
+                        Log.w(TAG, "MainActivity can't be opened after the update (${e.message}) — post-update work without it")
+                        HeadlessAppInit.afterUpdate(context)
+                    } else {
+                        Log.w(TAG, "Failed to relaunch app: ${e.message}")
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to relaunch app: ${e.message}")
                 }
@@ -380,6 +499,9 @@ class BootReceiver : BroadcastReceiver() {
      */
     private fun launchStack(appCtx: Context, trigger: String) {
         com.overdrive.app.server.ServiceModeAppRecovery.tryRestore(appCtx)
+        // MainActivity left off with no hidden visit on is turned back on (also at every app start). In the
+        // background; nothing is read or changed while it is on.
+        com.overdrive.app.server.ServiceVisitEntry.selfHeal(appCtx)
 
         // Only reached on an actual launch path — bump the debounce timer here (not at the
         // top) so suppressed passive returns never shadow a subsequent recovery.

@@ -2,6 +2,8 @@ package com.overdrive.app.safekeep;
 
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.safekeep.dest.Destination;
+import com.overdrive.app.safekeep.dest.DestinationFactory;
 
 import org.json.JSONObject;
 
@@ -72,6 +74,53 @@ public final class SafeKeep {
 
     public static boolean isActive() {
         return engine != null;
+    }
+
+    /** Explicit connection edits may open the ledger even when background uploads are off. */
+    static boolean replaceConnection(SafeKeepConfig.Destination old, String newId,
+                                     JSONObject params, String proxyMode) throws Exception {
+        synchronized (lifecycle) {
+            Engine e = engine;
+            if (e == null) {
+                Ledger ledger = new Ledger();
+                if (!ledger.open()) throw new IllegalStateException("save_failed");
+                try {
+                    return migrateConnection(ledger, old, newId, params, proxyMode);
+                } finally {
+                    ledger.close();
+                }
+            }
+            try {
+                return e.ctl.submit(() -> {
+                    e.drainConnection(old.id);
+                    boolean ok = migrateConnection(e.ledger, old, newId, params, proxyMode);
+                    if (ok) e.applyConfig(SafeKeepConfig.load());
+                    return ok;
+                }).get();
+            } catch (java.util.concurrent.ExecutionException ex) {
+                Throwable cause = ex.getCause();
+                if (cause instanceof Exception) throw (Exception) cause;
+                throw ex;
+            }
+        }
+    }
+
+    private static boolean migrateConnection(Ledger ledger, SafeKeepConfig.Destination old, String newId,
+                                             JSONObject params, String proxyMode) throws Exception {
+        List<Ledger.Item> sessions = ledger.connectionSessions(old.id);
+        Destination driver = null;
+        if (!sessions.isEmpty()) {
+            try {
+                // Snapshot the old endpoint and credentials before its identity is removed.
+                driver = DestinationFactory.forConnectionCleanup(old, ledger);
+            } catch (Exception ex) {
+                logger.warn("Could not prepare old storage session cleanup");
+            }
+        }
+        boolean saved = ledger.replaceConnection(old.id, newId, old.params.optString("prefix"), params.optString("prefix"),
+                () -> SafeKeepAdmin.replaceDestinationConnection(old.id, newId, old.type, params, proxyMode));
+        if (saved && driver != null) ConnectionCleanup.submit(driver, sessions);
+        return saved;
     }
 
     static Engine engine() {

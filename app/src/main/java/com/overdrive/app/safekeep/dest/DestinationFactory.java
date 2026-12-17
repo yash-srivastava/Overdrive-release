@@ -30,11 +30,35 @@ public final class DestinationFactory {
             case "webdav":
             case "nextcloud":
                 return new WebDavDestination(d.id, d.params, HttpFactory.client(mode, pin), ledger);
+            case "smb":
+                return new SmbDestination(d.id, d.params);
             case "sftp":
                 return new SftpDestination(d.id, d.params, mode);
             default:
                 return null;
         }
+    }
+
+    /** An edited identity may disappear before its best-effort session cleanup runs. */
+    public static Destination forConnectionCleanup(SafeKeepConfig.Destination d, Ledger ledger) throws Exception {
+        switch (d.type) {
+            case "smb":
+                return new SmbDestination(d.id, d.params, SafeKeepSecrets.get(d.id));
+            case "sftp":
+                return new SftpDestination(d.id, d.params, HttpFactory.ProxyMode.parse(d.proxyMode),
+                        SafeKeepSecrets.get(d.id));
+            case "s3":
+                return new S3Destination(d.id, d.params, cleanupHttp(d));
+            case "webdav":
+                return new WebDavDestination(d.id, d.params, cleanupHttp(d), ledger);
+            default:
+                return null;
+        }
+    }
+
+    private static okhttp3.OkHttpClient cleanupHttp(SafeKeepConfig.Destination d) {
+        return HttpFactory.client(HttpFactory.ProxyMode.parse(d.proxyMode), d.params.optString("certSha256", ""))
+                .newBuilder().callTimeout(3, java.util.concurrent.TimeUnit.SECONDS).build();
     }
 
     /** Changes when anything a driver captures at construction changes (not token refreshes). */

@@ -1,11 +1,19 @@
 package com.overdrive.app.logging;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 
 public class LogUploaderRedactionTest {
+    @Rule public TemporaryFolder tmp = new TemporaryFolder();
 
     @Test
     public void preservesCamelCaseIdentifiersWhileMaskingSecretsAndStandaloneDeviceIds() {
@@ -14,6 +22,7 @@ public class LogUploaderRedactionTest {
                 + "[2026-11-03 08:02:25.000] AccMonitor: isAccStateAuthoritative: true\n"
                 + "Device: abcd1234efgh5678\n"
                 + "device_id=dev_secret_987654 token=my_secret_token_123\n"
+                + "bot123456789:exampleexampleexampleexampleexample\n"
                 + "https://api.telegram.org/bot123456789:AAHabcdefghijklmnopqrstuvwxyz123456/sendMessage\n";
 
         String redacted = LogUploader.redact(raw);
@@ -25,5 +34,79 @@ public class LogUploaderRedactionTest {
         assertFalse(redacted.contains("dev_secret_987654"));
         assertFalse(redacted.contains("my_secret_token_123"));
         assertTrue(redacted.contains("[REDACTED_TOKEN]"));
+        assertTrue(redacted.contains("[REDACTED_URL]"));
+        assertFalse(redacted.contains("api.telegram.org"));
+    }
+
+    @Test
+    public void masksNetworkLocationsWithoutRemovingDiagnosticContext() {
+        String raw = "[2026-12-14 21:22:01.406] wgproxy up, socks5 on 127.0.0.1:1080\n"
+                + "routes [192.0.2.0/24 2001:db8::/64]\n"
+                + "endpoint [2001:db8:0:0:0:0:0:1]:51820 moved to [fe80::1%wlan0]:51820\n"
+                + "mapped ::ffff:192.0.2.4, unspecified :: and loopback ::1\n"
+                + "endpoint peer.example.invalid:51820\n"
+                + "lookup peer.example.invalid on 198.51.100.2:53: no such host\n"
+                + "Unable to resolve host \"cloud.example.invalid\": no address\n"
+                + "share https://sample.example.invalid/path?session=example#fragment\n"
+                + "share demo.share.zrok.io\n"
+                + "proxy socks5://[2001:db8::2]:1080\n"
+                + "HTTP: GET /api/status HTTP/1.1\n"
+                + "at com.example.Work.run(Work.java:123)\n"
+                + "battery=12.8V version=63.4.1\n";
+        String expected = "[2026-12-14 21:22:01.406] wgproxy up, socks5 on [REDACTED_IP]:1080\n"
+                + "routes [[REDACTED_IP]/24 [REDACTED_IP]/64]\n"
+                + "endpoint [REDACTED_IP]:51820 moved to [REDACTED_IP]:51820\n"
+                + "mapped [REDACTED_IP], unspecified [REDACTED_IP] and loopback [REDACTED_IP]\n"
+                + "endpoint [REDACTED_HOST]:51820\n"
+                + "lookup [REDACTED_HOST] on [REDACTED_IP]:53: no such host\n"
+                + "Unable to resolve host \"[REDACTED_HOST]\": no address\n"
+                + "share [REDACTED_URL]\n"
+                + "share [REDACTED_HOST]\n"
+                + "proxy [REDACTED_URL]\n"
+                + "HTTP: GET /api/status HTTP/1.1\n"
+                + "at com.example.Work.run(Work.java:123)\n"
+                + "battery=12.8V version=63.4.1\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
+    }
+
+    @Test
+    public void masksGpsPairsAndNamedCoordinateFields() {
+        String raw = "GpsMonitor: GPS: -12.345678, 45.6789 (speed=0.0m/s, fixAge=unknown)\n"
+                + "GPS: Sending location - lat=+12.34 lng=-4.56e-2\n"
+                + "{\"latitude\":\"12.5\",\"longitude\":-0.25,\"latency\":12.5}\n"
+                + "GPS: Auto-starting GPS tracking\n";
+        assertEquals("GpsMonitor: GPS: [REDACTED_COORDINATE] (speed=0.0m/s, fixAge=unknown)\n"
+                + "GPS: Sending location - lat=[REDACTED_COORDINATE] lng=[REDACTED_COORDINATE]\n"
+                + "{\"latitude\":\"[REDACTED_COORDINATE]\",\"longitude\":[REDACTED_COORDINATE],\"latency\":12.5}\n"
+                + "GPS: Auto-starting GPS tracking\n", LogUploader.redact(raw));
+    }
+
+    @Test
+    public void supportExportRedactsCurrentAndPreviousGenerationWithoutChangingFiles() throws Exception {
+        File log = tmp.newFile("wireguard.log");
+        File previous = new File(log.getPath() + ".1");
+        String currentText = "endpoint [2001:db8::1]:51820\n";
+        String previousText = "share https://sample.example.invalid/private\n";
+        Files.write(log.toPath(), currentText.getBytes(StandardCharsets.UTF_8));
+        Files.write(previous.toPath(), previousText.getBytes(StandardCharsets.UTF_8));
+        String exported = LogUploader.readRedactedForSupport(log.getPath());
+        assertTrue(exported.contains("share [REDACTED_URL]"));
+        assertTrue(exported.contains("previous log above"));
+        assertTrue(exported.contains("endpoint [REDACTED_IP]:51820"));
+        assertEquals(currentText, new String(Files.readAllBytes(log.toPath()), StandardCharsets.UTF_8));
+        assertEquals(previousText, new String(Files.readAllBytes(previous.toPath()), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void truncatedTailDoesNotExportUnrecognizableUrlFragments() throws Exception {
+        File log = tmp.newFile("camera.log");
+        String raw = "share https://sample.example.invalid/private/path";
+        Files.write(log.toPath(), raw.getBytes(StandardCharsets.UTF_8));
+        assertEquals("", LogUploader.readRedactedTail(log.getPath(), 8));
+        Files.write(log.toPath(), (raw + "\n").getBytes(StandardCharsets.UTF_8));
+        assertEquals("", LogUploader.readRedactedTail(log.getPath(), 8));
+        Files.write(log.toPath(), (raw + "\nready\n").getBytes(StandardCharsets.UTF_8));
+        assertEquals("ready\n", LogUploader.readRedactedTail(log.getPath(), 12));
     }
 }

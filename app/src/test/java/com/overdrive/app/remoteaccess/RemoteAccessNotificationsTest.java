@@ -70,7 +70,7 @@ public class RemoteAccessNotificationsTest {
         assertTrue(failed.title.endsWith("failed"));
         assertFalse(failed.body.startsWith("Vehicle unlocked"));
         NotificationEvent confirmed = event(settings(), "unlock", "confirmed");
-        assertTrue(confirmed.body.startsWith("Driver-door lock state is unlocked."));
+        assertTrue(confirmed.body.startsWith("The driver's door is unlocked."));
     }
 
     @Test public void invalidAndNonterminalEventsAreRejected() throws Exception {

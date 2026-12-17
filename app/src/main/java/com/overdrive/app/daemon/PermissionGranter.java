@@ -1,8 +1,16 @@
 package com.overdrive.app.daemon;
 
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.PermissionInfo;
+
+import androidx.annotation.Nullable;
+
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -19,16 +27,39 @@ import java.util.Set;
  * our context wrapper (e.g., deep in the system_server or HAL layer).
  * 
  * pm grant works from UID 2000 (shell) which is what our daemons run as.
- * Install-time / signature permissions will be silently skipped.
+ * Only runtime (dangerous) and development permissions are changeable that way; which ones those are is read in
+ * process from each permission's protection level, so the signature-level majority costs no process at all, and the
+ * few real grants left go to one shell together.
  */
 public final class PermissionGranter {
 
     private static final String TAG = "PermissionGranter";
     private static boolean hasRun = false;
     private static Thread grantThread;
-    
-    /** Delay between individual pm grant calls to avoid flooding PackageManagerService. */
-    private static final long GRANT_THROTTLE_MS = 50;
+    /** The shell issuing this start's real grants, while it runs (cancel() ends it). */
+    private static volatile Process grantShell;
+
+    /** One permission's fate this start ({@link #decide}). */
+    static final int HELD = 0;
+    static final int GRANT = 1;
+    /** The system defines no such permission ("Unknown permission"). */
+    static final int SKIP_UNKNOWN = 2;
+    /** Our package doesn't request it ("has not requested permission"). */
+    static final int SKIP_NOT_REQUESTED = 3;
+    /** Install-time only: normal, signature, privileged ("not a changeable permission type"). */
+    static final int SKIP_NOT_CHANGEABLE = 4;
+
+    /** {@link Lookup#protectionLevel} for a permission the system doesn't define. */
+    static final int NOT_DEFINED = Integer.MIN_VALUE;
+
+    /** Marks each grant's exit code in the batch shell's output. */
+    static final String RESULT_MARK = "@@od-grant ";
+
+    /** A permission's protection level as the package manager reports it. */
+    interface Lookup {
+        /** The permission's {@link PermissionInfo#protectionLevel}, or {@link #NOT_DEFINED}; throws when unreadable. */
+        int protectionLevel(String permission) throws Exception;
+    }
 
     /**
      * All permissions declared in our AndroidManifest that we attempt to grant.
@@ -209,115 +240,163 @@ public final class PermissionGranter {
 
     private PermissionGranter() {}
 
+    /** {@link #grantAllPermissions(String, PackageManager)} without a package manager: all not held go to the shell. */
+    public static void grantAllPermissions(String packageName) {
+        grantAllPermissions(packageName, null);
+    }
+
     /**
      * Grant all manifest permissions via shell.
      * Runs on a background thread to avoid blocking daemon startup.
      * Safe to call multiple times — only runs once.
-     * 
-     * SOTA: Throttled to avoid flooding PackageManagerService with concurrent
-     * binder calls. Each `pm grant` spawns a shell process that calls into PMS.
-     * Without throttling, 141 concurrent shell processes overwhelm the system
-     * server, causing binder timeouts that break createPackageContext() and
-     * other PMS-dependent operations running in parallel.
      *
-     * pm grant requires UID 0 (root) or UID 2000 (shell). Our daemons run
-     * as UID 2000 so this works. Permissions that are install-time only
-     * (signature/privileged) will fail silently and get skipped.
+     * <p>Each start reads the live state (one {@code dumpsys package}, no "done" marker: see issue #178), skips what
+     * is already held, and reads the rest's protection levels from the package manager in this process: only a
+     * dangerous, development or app-op permission can be changed by {@code pm grant}, so the signature-level majority
+     * (114 of 147 on a DiLink 3, each a {@code sh} fork, a {@code cmd} fork, a PMS binder call and a 50 ms sleep, 35 s
+     * on top of the camera HAL's start in the car log of 2026-12-16) is skipped in process, counted as before. What is
+     * left goes to ONE shell, one {@code pm grant} after another, with the same reading of each result as before.
+     * Without a package manager (or when it can't say) a permission is tried, as before.
+     *
+     * <p>pm grant requires UID 0 (root) or UID 2000 (shell). Our daemons run as UID 2000 so this works.
      *
      * @param packageName the app package name
+     * @param pm the daemon's package manager, for the protection levels; null tries every permission not held
      */
-    public static void grantAllPermissions(String packageName) {
+    public static void grantAllPermissions(String packageName, @Nullable PackageManager pm) {
         if (hasRun) return;
         hasRun = true;
         final String[] permissions = permissionsForCurrentMode();
 
-        grantThread = new Thread(() -> {
-            log("Granting permissions for " + packageName 
-                + " (UID " + android.os.Process.myUid() + ", " + permissions.length + " total)");
-            long start = System.currentTimeMillis();
-            int granted = 0;
-            int failed = 0;
-            int skipped = 0;
-            int alreadyHeld = 0;
-            List<String> failures = new ArrayList<>();
-
-            // One dumpsys read instead of speculative grants for permissions
-            // the app already holds. Every grant we can skip is a `sh` fork, a
-            // `cmd package` fork, a PMS binder call and a GRANT_THROTTLE_MS
-            // sleep that no longer lands on top of the camera HAL's
-            // first-frame window during daemon start.
-            //
-            // Scope honestly stated: on the measured settled device this skips
-            // the ~33 grantable permissions dumpsys reports as held (19.1s ->
-            // 15.1s). The ~112 signature-level entries are never reported
-            // granted, so they still pay fork + binder + throttle every start;
-            // eliminating those would need a device-fingerprint-keyed cache
-            // whose stale-skip failure mode is worse than the waste (see
-            // issue #178). Reading live state (rather than persisting a
-            // "done" marker) keeps this self-correcting if a permission is
-            // ever revoked.
-            Set<String> alreadyGranted = readGrantedPermissions(packageName);
-            // Intersect with our grant list before logging so the count here
-            // matches the "already held" counter in the Done line — dumpsys
-            // also reports grants we never attempt (auto-granted install-time
-            // and vendor permissions outside ALL_PERMISSIONS).
-            alreadyGranted.retainAll(java.util.Arrays.asList(permissions));
-            if (!alreadyGranted.isEmpty()) {
-                log("dumpsys: " + alreadyGranted.size() + " of " + permissions.length
-                    + " grant-list permissions already held — skipping those");
-            }
-
-            for (String permission : permissions) {
-                // Check if daemon is shutting down — stop spawning new processes
-                if (Thread.currentThread().isInterrupted()) {
-                    log("Interrupted — aborting remaining grants");
-                    break;
-                }
-
-                if (alreadyGranted.contains(permission)) {
-                    alreadyHeld++;
-                    continue;   // no fork, no binder call, no throttle sleep
-                }
-
-                try {
-                    int result = execGrant(packageName, permission);
-                    if (result == 0) {
-                        granted++;
-                    } else if (result == -2) {
-                        skipped++;
-                    } else {
-                        failed++;
-                        failures.add(shortName(permission));
-                    }
-                } catch (Exception e) {
-                    failed++;
-                    failures.add(shortName(permission));
-                }
-                
-                // Throttle: yield between grants to avoid flooding PMS.
-                // 50ms per grant ISSUED — already-held permissions skip the
-                // loop body above. Measured on a settled device: ~112
-                // signature-level entries still reach here (dumpsys never
-                // reports them granted), so this sleeps ~5.6s per start, down
-                // from ~7.25s. Unthrottled, this was observed at 199s when PMS
-                // was overloaded by rapid restarts.
-                try { Thread.sleep(GRANT_THROTTLE_MS); } catch (InterruptedException e) {
-                    log("Interrupted during throttle — aborting remaining grants");
-                    break;
-                }
-            }
-
-            long elapsed = System.currentTimeMillis() - start;
-            log("Done in " + elapsed + "ms: " + alreadyHeld + " already held, "
-                + granted + " granted, " + skipped + " skipped, " + failed + " failed");
-            if (!failures.isEmpty() && failures.size() <= 15) {
-                log("Failed: " + String.join(", ", failures));
-            } else if (!failures.isEmpty()) {
-                log("Failed: " + failures.size() + " permissions");
-            }
-        }, "PermissionGranter");
+        grantThread = new Thread(() -> grantNow(packageName, permissions, pm), "PermissionGranter");
         grantThread.setDaemon(true);
         grantThread.start();
+    }
+
+    private static void grantNow(String packageName, String[] permissions, @Nullable PackageManager pm) {
+        log("Granting permissions for " + packageName
+            + " (UID " + android.os.Process.myUid() + ", " + permissions.length + " total)");
+        long start = System.currentTimeMillis();
+
+        // One dumpsys read instead of speculative grants for permissions the app already holds. Reading live
+        // state (rather than persisting a "done" marker) keeps this self-correcting if a permission is ever
+        // revoked (issue #178).
+        Set<String> alreadyGranted = readGrantedPermissions(packageName);
+        // Intersect with our grant list before logging so the count here matches the "already held" counter in
+        // the Done line — dumpsys also reports grants we never attempt (auto-granted install-time and vendor
+        // permissions outside ALL_PERMISSIONS).
+        alreadyGranted.retainAll(Arrays.asList(permissions));
+        if (!alreadyGranted.isEmpty()) {
+            log("dumpsys: " + alreadyGranted.size() + " of " + permissions.length
+                + " grant-list permissions already held — skipping those");
+        }
+
+        Lookup lookup = pm == null ? null : devicePermissions(pm);
+        Set<String> requested = pm == null ? null : requestedPermissions(pm, packageName);
+        int[] counts = new int[SKIP_NOT_CHANGEABLE + 1];
+        List<String> toGrant = new ArrayList<>();
+        for (String permission : permissions) {
+            // Check if daemon is shutting down — spawn nothing more
+            if (Thread.currentThread().isInterrupted()) {
+                log("Interrupted — aborting remaining grants");
+                toGrant.clear();
+                break;
+            }
+            int fate = decide(permission, alreadyGranted, requested, lookup);
+            counts[fate]++;
+            if (fate == GRANT) toGrant.add(permission);
+        }
+
+        int granted = 0;
+        int failed = 0;
+        int skipped = counts[SKIP_UNKNOWN] + counts[SKIP_NOT_REQUESTED] + counts[SKIP_NOT_CHANGEABLE];
+        List<String> failures = new ArrayList<>();
+        if (!toGrant.isEmpty()) {
+            int[] results = execGrants(packageName, toGrant);
+            for (int i = 0; i < results.length; i++) {
+                if (results[i] == 0) {
+                    granted++;
+                } else if (results[i] == -2) {
+                    skipped++;
+                } else {
+                    failed++;
+                    failures.add(shortName(toGrant.get(i)));
+                }
+            }
+        }
+
+        long elapsed = System.currentTimeMillis() - start;
+        log("Done in " + elapsed + "ms: " + counts[HELD] + " already held, "
+            + granted + " granted, " + skipped + " skipped, " + failed + " failed ("
+            + (pm == null ? "no package manager: " : "")
+            + toGrant.size() + " tried in one shell; without a shell " + counts[SKIP_NOT_CHANGEABLE]
+            + " not changeable, " + counts[SKIP_UNKNOWN] + " unknown, " + counts[SKIP_NOT_REQUESTED]
+            + " not requested)");
+        if (!failures.isEmpty() && failures.size() <= 15) {
+            log("Failed: " + String.join(", ", failures));
+        } else if (!failures.isEmpty()) {
+            log("Failed: " + failures.size() + " permissions");
+        }
+    }
+
+    /**
+     * What this start does with {@code permission}: held already (dumpsys), skipped where {@code pm grant} could only
+     * refuse it (the same three refusals {@link #resultOf} reads from its output), else granted. A permission whose
+     * level or request can't be read is tried, as before: {@code lookup} or {@code requested} null means unknown.
+     */
+    static int decide(String permission, Set<String> held, @Nullable Set<String> requested,
+                      @Nullable Lookup lookup) {
+        if (held.contains(permission)) return HELD;
+        int level;
+        try {
+            if (lookup == null) return GRANT;
+            level = lookup.protectionLevel(permission);
+        } catch (Exception unreadable) {
+            return GRANT;
+        }
+        if (level == NOT_DEFINED) return SKIP_UNKNOWN;
+        if (requested != null && !requested.contains(permission)) return SKIP_NOT_REQUESTED;
+        return changeable(level) ? GRANT : SKIP_NOT_CHANGEABLE;
+    }
+
+    /**
+     * Whether {@code pm grant} can change a permission of this protection level: a runtime (dangerous) one, or one
+     * with the development flag (WRITE_SECURE_SETTINGS, READ_LOGS). App-op ones are tried too, as before (a refusal
+     * costs one line of the shared shell, a missed grant would cost the feature).
+     */
+    static boolean changeable(int protectionLevel) {
+        int base = protectionLevel & PermissionInfo.PROTECTION_MASK_BASE;
+        int flags = protectionLevel & PermissionInfo.PROTECTION_MASK_FLAGS;
+        return base == PermissionInfo.PROTECTION_DANGEROUS
+            || (flags & (PermissionInfo.PROTECTION_FLAG_DEVELOPMENT | PermissionInfo.PROTECTION_FLAG_APPOP)) != 0;
+    }
+
+    /** The package manager's protection levels (binder calls in this process, no fork). */
+    private static Lookup devicePermissions(PackageManager pm) {
+        return permission -> {
+            try {
+                PermissionInfo info = pm.getPermissionInfo(permission, 0);
+                if (info == null) throw new IllegalStateException("no info");
+                return info.protectionLevel;
+            } catch (PackageManager.NameNotFoundException unknown) {
+                return NOT_DEFINED;
+            }
+        };
+    }
+
+    /** The permissions our manifest requests, or null when the package manager can't say (then none is skipped). */
+    @Nullable
+    private static Set<String> requestedPermissions(PackageManager pm, String packageName) {
+        try {
+            PackageInfo info = pm.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS);
+            String[] names = info != null ? info.requestedPermissions : null;
+            if (names == null || names.length == 0) return null;
+            Set<String> out = new HashSet<>();
+            Collections.addAll(out, names);
+            return out;
+        } catch (Throwable unreadable) {
+            return null;
+        }
     }
 
     private static String[] permissionsForCurrentMode() {
@@ -343,46 +422,127 @@ public final class PermissionGranter {
     public static void cancel() {
         if (grantThread != null && grantThread.isAlive()) {
             grantThread.interrupt();
+            Process shell = grantShell;
+            if (shell != null) shell.destroy();
             log("Cancelled — no more pm grant processes will be spawned");
         }
     }
 
     /**
-     * Execute a single pm grant command.
+     * Grants {@code permissions} from ONE shell, in order (each {@code pm grant} waits for the last, so PMS sees one
+     * call at a time, as with the old per-grant throttle). Returns each one's result as {@link #resultOf} reads it;
+     * a permission the shell never reached (it died, or was cancelled) counts as failed.
+     */
+    private static int[] execGrants(String packageName, List<String> permissions) {
+        int[] results = new int[permissions.size()];
+        Arrays.fill(results, -1);
+        if (Thread.currentThread().isInterrupted()) return results;
+        Process process = null;
+        try {
+            String script = grantScript(packageName, com.overdrive.app.util.ShellUser.flag(), permissions);
+            process = Runtime.getRuntime().exec(
+                new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap(script)});
+            grantShell = process;
+            StringBuilder output = new StringBuilder(256 * permissions.size());
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    output.append(line).append('\n');
+                }
+            }
+            process.waitFor();
+            return parseGrantResults(output.toString(), permissions.size());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return results;
+        } catch (Exception e) {
+            log("Grant shell failed (" + e.getMessage() + ")");
+            return results;
+        } finally {
+            grantShell = null;
+            if (process != null) process.destroy();
+        }
+    }
+
+    /**
+     * The batch shell's script: for each permission {@code pm grant [--user N] <pkg> <perm>}, then its exit code on
+     * a line of its own after {@link #RESULT_MARK}. A name that isn't a plain permission name is left out, so it can
+     * never reach the shell as anything else; its result then reads as failed.
+     */
+    static String grantScript(String packageName, String userFlag, List<String> permissions) {
+        StringBuilder sb = new StringBuilder(96 * permissions.size());
+        String user = userFlag == null || userFlag.isEmpty() ? "" : userFlag + " ";
+        for (int i = 0; i < permissions.size(); i++) {
+            String permission = permissions.get(i);
+            if (plainName(packageName) && plainName(permission)) {
+                sb.append("pm grant ").append(user).append(packageName).append(' ').append(permission)
+                    .append(" 2>&1; r=$?; ");
+            } else {
+                sb.append("r=1; ");
+            }
+            sb.append("echo; echo \"").append(RESULT_MARK).append(i).append(" $r\"; ");
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Each grant's result from the batch shell's output ({@link #grantScript}): 0 granted, -2 not grantable (the
+     * same refusals the per-grant path read), -1 failed or never reached.
+     */
+    static int[] parseGrantResults(@Nullable String output, int count) {
+        int[] results = new int[count];
+        Arrays.fill(results, -1);
+        if (output == null) return results;
+        StringBuilder text = new StringBuilder();
+        for (String line : output.split("\n", -1)) {
+            int mark = line.indexOf(RESULT_MARK);
+            if (mark < 0) {
+                text.append(line).append('\n');
+                continue;
+            }
+            text.append(line, 0, mark);
+            String[] parts = line.substring(mark + RESULT_MARK.length()).trim().split(" ");
+            try {
+                int index = Integer.parseInt(parts[0]);
+                int exitCode = parts.length > 1 ? Integer.parseInt(parts[1]) : 1;
+                if (index >= 0 && index < count) results[index] = resultOf(exitCode, text.toString().trim());
+            } catch (NumberFormatException garbled) {
+                // That grant reads as failed.
+            }
+            text.setLength(0);
+        }
+        return results;
+    }
+
+    /**
+     * One {@code pm grant}'s result from its exit code and output.
      * @return 0 = success, -1 = failed, -2 = not grantable (skip)
      */
-    private static int execGrant(String packageName, String permission) {
-        try {
-            Process process = Runtime.getRuntime().exec(
-                new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("pm grant " + com.overdrive.app.util.ShellUser.flag() + " " + packageName + " " + permission + " 2>&1")});
-            
-            BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-            StringBuilder output = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) {
-                output.append(line);
-            }
-            reader.close();
-            
-            int exitCode = process.waitFor();
-            String out = output.toString().trim();
-            
-            if (exitCode == 0) {
-                return 0;
-            }
-            
-            // These are expected — permission is install-time only, doesn't exist, etc.
-            if (out.contains("not a changeable permission")
-                || out.contains("Unknown permission")
-                || out.contains("has not requested permission")
-                || out.contains("is not a")) {
-                return -2;
-            }
-            
-            return -1;
-        } catch (Exception e) {
-            return -1;
+    static int resultOf(int exitCode, String out) {
+        if (exitCode == 0) {
+            return 0;
         }
+
+        // These are expected — permission is install-time only, doesn't exist, etc.
+        if (out.contains("not a changeable permission")
+            || out.contains("Unknown permission")
+            || out.contains("has not requested permission")
+            || out.contains("is not a")) {
+            return -2;
+        }
+
+        return -1;
+    }
+
+    private static boolean plainName(String s) {
+        if (s == null || s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_')) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

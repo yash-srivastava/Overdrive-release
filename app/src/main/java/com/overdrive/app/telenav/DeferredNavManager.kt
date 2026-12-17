@@ -2,6 +2,7 @@ package com.overdrive.app.telenav
 
 import android.os.SystemClock
 import android.util.Log
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.monitor.GearMonitor
 import org.json.JSONObject
@@ -97,7 +98,7 @@ object DeferredNavManager {
             val stored = UnifiedConfigManager.setPendingNav(
                 name ?: "", lat, lng, System.currentTimeMillis(),
             )
-            if (stored) Log.i(TAG, "queued pending navigate: '$name' ($lat,$lng)")
+            if (stored) Log.i(TAG, "queued pending navigate")
             else Log.w(TAG, "failed to persist pending navigate")
             stored
         } catch (t: Throwable) {
@@ -118,6 +119,8 @@ object DeferredNavManager {
     }
 
     private fun onAccOn() {
+        // A hidden Service Mode visit offers nothing: the target stays pending for an ACC-on after it.
+        if (ServiceVisit.isHidden()) return
         if (!promptInFlight.compareAndSet(false, true)) return
         // Off the ACC transition thread; this waits and does IPC.
         Thread({
@@ -159,6 +162,11 @@ object DeferredNavManager {
                     return@Thread
                 }
 
+                // A hidden visit can start during the waits above; the target stays pending then too.
+                if (ServiceVisit.isHidden()) {
+                    Log.i(TAG, "ACC-on: OverDrive is hidden by Service Mode; keeping pending")
+                    return@Thread
+                }
                 val shown = sendShowPrompt(name, lat, lng)
                 if (shown) {
                     UnifiedConfigManager.clearPendingNav()

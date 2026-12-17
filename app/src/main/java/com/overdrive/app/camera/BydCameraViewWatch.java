@@ -136,6 +136,11 @@ public final class BydCameraViewWatch {
         look.topPkg = topPackage();
         look.panoStart = property(PROP_PANO_START);
         BydCameraViewActions.snapshot(look.counts);
+        // OverDrive steps back while the view is up: each look is one more word on it (BYD's property stands in where
+        // the task list can't be read).
+        int view = BydCameraViewTimeline.viewOf(look);
+        com.overdrive.app.priority.ReversePriority.onViewLook(view == BydCameraViewTimeline.UNKNOWN ? null
+                : view == BydCameraViewTimeline.UP);
     }
 
     /** The package on top of display 0 (one task query), or null when unreadable. */

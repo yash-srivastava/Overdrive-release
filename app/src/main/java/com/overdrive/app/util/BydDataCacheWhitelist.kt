@@ -21,12 +21,18 @@ object BydDataCacheWhitelist {
     private const val PKG = "com.overdrive.app"
     private const val DILINK5_READY_ATTEMPTS = 20
     private const val DILINK5_RETRY_DELAY_MS = 3_000L
+    private const val DILINK5_APP_BOOT_TIMEOUT_MS = 5_000L
 
     @Volatile private var lastApplyFailure: String? = null
     // DI5's app-boot (auto-start) entry is reachable only from this app process; the daemon is told.
     @Volatile private var appStartupVerified = false
     // The daemon answered with per-grant results; retrying seconds later cannot change them.
     @Volatile private var lastAnswerDefinitive = false
+    // Why the DI5 app-boot entry is off, as last read in this process (null: on, or not tried).
+    @Volatile private var lastStartupAppDetail: String? = null
+    // The last app-boot outcome, and the last one the daemon logged (this process's log is not uploadable).
+    @Volatile private var lastStartupAppResult: String? = null
+    @Volatile private var reportedStartupAppResult: String? = null
     
     /**
      * Apply all BYD whitelist mechanisms.
@@ -100,8 +106,12 @@ object BydDataCacheWhitelist {
             lastApplyFailure = if (success) null else response
                     ?.optString("error")
                     ?.takeIf { it.isNotBlank() }
+                    ?: lastStartupAppDetail
+                            ?.takeIf { response?.optBoolean("startupApp", true) == false }
+                            ?.let { "app-boot entry $it" }
                     ?: "background access HTTP $code"
             Log.i(TAG, "Daemon background access result: HTTP $code success=$success")
+            reportStartupAppResult()
             success
         } catch (e: Exception) {
             lastApplyFailure =
@@ -116,7 +126,7 @@ object BydDataCacheWhitelist {
         }
     }
 
-    /** DI5 auto-start: Thundersoft's app-boot entry, whose settings adapter binds only from an app. */
+    /** DI5 auto-start: the vendor settings service's app-boot entry, which binds only from an app. */
     private fun applyStartupAppInAppProcess(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P
                 || android.app.Application.getProcessName() != PKG) {
@@ -126,12 +136,35 @@ object BydDataCacheWhitelist {
             Class.forName("android.app.ActivityThread")
                     .getMethod("currentApplication").invoke(null) as? Context
         }.getOrNull() ?: return false
-        val device = com.overdrive.app.byd.BydDeviceHelper.getDevice(
-                "android.hardware.bydauto.startup.BYDAutoStartupAppDevice", app)
-        val enabled = com.overdrive.app.byd.BydDeviceHelper.verifyStartupAppAccess(
-                device, PKG, 30, 100L)
-        Log.i(TAG, "DI5 app-boot entry enabled from the app process: $enabled")
-        return enabled
+        val result = com.overdrive.app.byd.dilink5.DiLink5AppBootClient.enable(
+                app, PKG, DILINK5_APP_BOOT_TIMEOUT_MS)
+        Log.i(TAG, "DI5 app-boot entry: $result")
+        lastStartupAppDetail = if (result.enabled) null else result.detail
+        lastStartupAppResult = result.toString()
+        return result.enabled
+    }
+
+    /** Each new app-boot outcome goes to the daemon log once, and only counts once the daemon took it. */
+    private fun reportStartupAppResult() {
+        val result = lastStartupAppResult ?: return
+        if (result == reportedStartupAppResult) return
+        var connection: java.net.HttpURLConnection? = null
+        try {
+            val conn = DaemonHttpClient.open("/api/vehicle/di5-diag", "POST", 2000, 3000)
+            connection = conn
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            val body = JSONObject().put("tag", "app-boot").put("detail", result).toString()
+            conn.outputStream.use { it.write(body.toByteArray()) }
+            if (conn.responseCode in 200..299) reportedStartupAppResult = result
+        } catch (_: Exception) {
+            // Diagnostics only; the next attempt sends it again.
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun isDaemonReady(): Boolean {

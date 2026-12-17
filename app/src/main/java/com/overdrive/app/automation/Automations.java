@@ -832,6 +832,18 @@ public class Automations {
                 && !Thread.currentThread().isInterrupted();
     }
 
+    /** Run a group the user started by hand; its variable writes are kept even while no
+     *  automation is enabled. */
+    public static boolean runActionListExplicitly(java.util.List<AutomationAction> actionList) {
+        boolean previous = EXPLICIT_RUN.get();
+        EXPLICIT_RUN.set(true);
+        try {
+            return runActionList(actionList);
+        } finally {
+            EXPLICIT_RUN.set(previous);
+        }
+    }
+
     /**
      * Check whether the delay is an allowed value
      *
@@ -929,7 +941,11 @@ public class Automations {
      * @return true if at least one enabled automation references it (trigger or condition)
      */
     public static boolean isEventReferenced(EventData key) {
-        if (key == null || enabledCount == 0) return false;
+        if (key == null) return false;
+        // A Car value tile on the OverDrive Launcher's Home reads the key too (HomeSignals; Invariant 2b). Skipped while
+        // a poller asks what the rules alone want (rulesOnly), to choose its pace.
+        if (HomeSignals.any() && !RULES_ONLY.get() && HomeSignals.shown(key)) return true;
+        if (enabledCount == 0) return false;
         // Read the generation FIRST, then the entry: an entry stamped with this generation was
         // necessarily computed against the current config. Entries from an older generation are
         // ignored (and overwritten below), which is what makes a stale reinsertion by a slow
@@ -1833,6 +1849,38 @@ public class Automations {
     }
 
     /**
+     * Whether a publisher should publish at all now: an automation is enabled, the editor asks for live values, or the
+     * OverDrive Launcher's Home shows a reading ({@link HomeSignals}). The entry gate of the pollers' publish functions;
+     * each key's own gate ({@link #isEventReferenced}) still decides which getters run.
+     */
+    public static boolean publishWanted() {
+        return !isDisabled() || editorSeedActive() || HomeSignals.any();
+    }
+
+    // While true on a thread, isEventReferenced answers for the enabled rules alone (not the Home's tiles).
+    private static final ThreadLocal<Boolean> RULES_ONLY = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    /**
+     * Whether {@code wanted} (a poller's reference predicate) holds for the enabled rules alone, the Home's tiles left
+     * out: a poller the Home alone wants may run at a slower pace (ConditionalPoller).
+     */
+    public static boolean rulesOnly(java.util.function.BooleanSupplier wanted) {
+        if (!HomeSignals.any()) return wanted.getAsBoolean();
+        Boolean was = RULES_ONLY.get();
+        RULES_ONLY.set(Boolean.TRUE);
+        try {
+            return wanted.getAsBoolean();
+        } finally {
+            RULES_ONLY.set(was);
+        }
+    }
+
+    /** {@link HomeSignals#set}: the self-gated pollers start, stop or change pace for the keys that came and went. */
+    static void homeSignalsChanged() {
+        refreshConditionalPollers();
+    }
+
+    /**
      * A READ-ONLY snapshot of the live signal state, for the editor's "what does this read right
      * now?" hints. Keyed by the same {@code ${signal:…}} address the UI already emits — bare
      * {@code type} when the event has no variables, {@code type:k=v,…} when it does — so the
@@ -2039,8 +2087,10 @@ public class Automations {
         // This is a STORE permission only, never a firing one: `disabled` still forces
         // `fire = false` below, so seeding can never run an action. Guarded by
         // AutomationSeedInvariantTest.
+        // A key a Car value tile on the Home shows stores too (HomeSignals): a store permission only, like the editor's.
+        boolean home = HomeSignals.shown(key);
         if (disabled && !forceStore && !forceLatestStateReplay
-                && !editorSeedActive() && !EXPLICIT_RUN.get() && !silentSeed) return;
+                && !editorSeedActive() && !EXPLICIT_RUN.get() && !silentSeed && !home) return;
 
         // Atomic commit: store the value AND decide delivery under one lock, so exactly one
         // publisher can claim delivery of any given value (see stateDelivered). Only the
@@ -2158,6 +2208,7 @@ public class Automations {
             }
             oldForEdge = previous[0] != null ? previous[0] : value;
         }
+        if (home) HomeSignals.published(key);
         if (fire && !serviceModeDisabled) {
             deliver(key, oldForEdge);
         }

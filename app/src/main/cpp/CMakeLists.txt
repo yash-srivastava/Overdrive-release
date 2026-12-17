@@ -187,6 +187,20 @@ set_target_properties(dilink5_camera PROPERTIES
     LINK_FLAGS "-Wl,--gc-sections,--strip-all,--exclude-libs,ALL"
 )
 
+# ==================== Thread placement ====================
+# sched_setaffinity / sched_getaffinity for our own threads (DaemonThreads' core placement); nothing else.
+add_library(odthreads SHARED
+    threads/od_threads.c
+)
+target_compile_options(odthreads PRIVATE
+    -fvisibility=hidden
+    -ffunction-sections
+    -fdata-sections
+)
+set_target_properties(odthreads PROPERTIES
+    LINK_FLAGS "-Wl,--gc-sections,--strip-all,--exclude-libs,ALL"
+)
+
 # ==================== Camera2 360 Library ====================
 # NDK Camera2 bridge for the camera2 mode only; no other mode loads it.
 add_library(camera2_avm SHARED

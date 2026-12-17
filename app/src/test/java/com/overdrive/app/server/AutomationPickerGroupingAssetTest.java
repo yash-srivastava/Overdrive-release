@@ -55,8 +55,8 @@ public class AutomationPickerGroupingAssetTest {
                 "'automation.operating_mode_help_on_only'"));
         assertTrue(automations.contains(
                 "'automation.operating_mode_help_on_and_off'"));
-        assertTrue(english.contains("entire OverDrive daemon stack"));
-        assertTrue(english.contains("all OverDrive daemons shut down"));
+        assertTrue(english.contains("everything OverDrive runs in the background"));
+        assertTrue(english.contains("OverDrive shuts down completely"));
         assertTrue(english.contains("uses more parked battery"));
     }
 

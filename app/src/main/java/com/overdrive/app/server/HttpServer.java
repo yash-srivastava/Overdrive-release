@@ -337,11 +337,25 @@ public class HttpServer {
         // Initialize auth system
         AuthManager.initialize();
         CameraDaemon.log("Auth system initialized");
+        // Listening before the persisted gates below are applied, a hidden Service Mode visit also stops a sound an
+        // earlier daemon run left playing.
+        try {
+            com.overdrive.app.byd.AudioPlaybackController.installServiceVisitStop();
+        } catch (Throwable error) {
+            CameraDaemon.log("Service Mode sound stop not installed: " + error.getMessage());
+        }
         // Apply persisted pause gates before the first HTTP request can dispatch actions.
         try {
             ServiceModeManager.start();
         } catch (Throwable error) {
             CameraDaemon.log("Service Mode startup failed: " + error.getMessage());
+        }
+        // The owner's phone during a visit, once its gates are in: the visit's car alerts and Telegram /service.
+        try {
+            ServiceVisitAlerts.install();
+            ServiceModeTelegram.register();
+        } catch (Throwable error) {
+            CameraDaemon.log("Service Mode phone controls failed: " + error.getMessage());
         }
         HeadUnitClock.setting(); // start the 12/24-hour read before the first page asks
 
@@ -783,6 +797,7 @@ public class HttpServer {
     private void handleClient(Socket client) {
         OutputStream out = null;
         MarkerHeaderOutputStream marked = null;
+        GrowingBufferedOutputStream responseBuffer = null;
         LargeBodyAdmission largeBody = null;
         int routinePoll = RoutinePollLog.NONE;
         String routineLine = null;
@@ -799,8 +814,8 @@ public class HttpServer {
             BufferedInputStream input = new BufferedInputStream(
                     client.getInputStream(), REQUEST_INPUT_BUFFER_BYTES);
             HttpRequestHead head = new HttpRequestHead(input);
-            out = marked = new MarkerHeaderOutputStream(
-                    new GrowingBufferedOutputStream(client.getOutputStream()));
+            responseBuffer = new GrowingBufferedOutputStream(client.getOutputStream());
+            out = marked = new MarkerHeaderOutputStream(responseBuffer);
 
             String requestLine = head.readRequestLine();
             if (requestLine == null) {
@@ -1148,6 +1163,14 @@ public class HttpServer {
                     && !GenAiRequestSecurity.isAllowedOrigin(
                             originHeader, hostHeader, forwardedHostHeader)) {
                 CameraDaemon.log("SD format: rejected foreign Origin");
+                HttpResponse.sendJsonNoCors(out, 403,
+                        "{\"success\":false,\"error\":\"Forbidden origin\"}");
+                client.close();
+                return;
+            }
+            boolean manualWifiRequest = WifiClientApiHandler.isManualPath(pathOnly);
+            if (manualWifiRequest && (method.equals("OPTIONS")
+                    || !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader))) {
                 HttpResponse.sendJsonNoCors(out, 403,
                         "{\"success\":false,\"error\":\"Forbidden origin\"}");
                 client.close();
@@ -1549,6 +1572,12 @@ public class HttpServer {
                 catch (Exception ignored) { /* peer may have disconnected */ }
             }
         } catch (Exception e) {
+            if (responseBuffer != null && responseBuffer.isPeerDisconnect(e)) {
+                com.overdrive.app.logging.DaemonLogger.log("CameraDaemon",
+                        "HTTP: peer disconnected during response: " + e.getMessage(),
+                        com.overdrive.app.logging.DaemonLogger.Level.DEBUG);
+                return;
+            }
             CameraDaemon.log("HTTP error: " + e.getMessage());
             if (routed && marked != null && marked.status() < 0) {
                 try {
@@ -2361,7 +2390,8 @@ public class HttpServer {
         }
 
         // The car's Wi-Fi client radio for the web dashboard (separate from the hotspot).
-        if (path.equals("/api/network/wifi") || path.equals("/api/network/wifi/auto-enable")) {
+        if (path.equals("/api/network/wifi") || path.equals("/api/network/wifi/auto-enable")
+                || WifiClientApiHandler.isManualPath(path)) {
             return WifiClientApiHandler.handle(method, path, body, out);
         }
 
@@ -2846,6 +2876,10 @@ public class HttpServer {
         } catch (Exception e) {
             // Recording status not available
         }
+        // Whether OverDrive steps back now (BYD's camera view, the ACC-on start-up), for an app process that missed
+        // the daemon's broadcast (PriorityClient).
+        JSONObject priority = com.overdrive.app.priority.ReversePriority.status();
+        if (priority != null) status.put(com.overdrive.app.priority.PriorityWord.STATUS_KEY, priority);
 
         // Instant-replay lifecycle (for the status overlay's clip segment).
         // Poll catch-up channel for the daemon's REPLAY_STATE broadcast:
