@@ -711,6 +711,10 @@ public final class BarHost {
         rendererBinder = null;
         rendererDeath = null;
         inputTarget = null;
+        // fewer-layers: the next renderer takes every band layer for translucent
+        if (ui != null) ui.post(() -> {
+            if (windows != null) windows.resetLayers();
+        });
         state.removeCallbacks(ping);
         state.removeCallbacks(topHang);
         topHung = false;
@@ -2989,6 +2993,17 @@ public final class BarHost {
         public void held(int id) {
             state.post(() -> onTapHeld(id)); // lv2-reverseshown
         }
+
+        @Override
+        public void layer(int id, int generation, int epoch, int mode) {
+            IBarCallback r = inputTarget;
+            if (r == null) return;
+            try {
+                r.onLayer(id, generation, epoch, mode, 0); // fewer-layers: unasked
+            } catch (RemoteException | RuntimeException ignored) {
+                // Gone.
+            }
+        }
     };
 
     // ── The top band's Android ───────────────────────────────────────────────────────────────────────────────────
@@ -3347,6 +3362,26 @@ public final class BarHost {
             IBinder b = callback.asBinder();
             state.post(() -> {
                 if (rendererBinder == b) onRenewSurface(surface, generation);
+            });
+        }
+
+        @Override
+        public void setLayer(IBarCallback callback, int surface, int generation, int epoch, int mode, long frame,
+                int seq) {
+            if (!RailsExtensions.callerAllowed("bar.setLayer") || callback == null) return;
+            IBinder b = callback.asBinder();
+            // fewer-layers: on the window thread, which owns the SurfaceViews; answered from there, so an answer never
+            // passes the surface's own news (onSurface, onSurfaceGone)
+            ui.post(() -> {
+                IBarCallback t = inputTarget;
+                if (t == null || t.asBinder() != b || windows == null) return;
+                int[] answer = windows.setLayer(surface, generation, epoch, mode, frame);
+                if (answer == null) return;
+                try {
+                    t.onLayer(surface, generation, answer[0], answer[1], seq);
+                } catch (RemoteException | RuntimeException ignored) {
+                    // Its death notice follows.
+                }
             });
         }
 

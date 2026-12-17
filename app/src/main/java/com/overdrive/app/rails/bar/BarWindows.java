@@ -5,10 +5,12 @@ import android.content.Context;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Build;
+import android.os.IBinder;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
+import android.view.SurfaceControl;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -16,6 +18,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.overdrive.rails.bar.BarContract;
 
@@ -41,6 +44,9 @@ import com.overdrive.rails.bar.BarContract;
  * <p>lv2-reverse: the bar's window can also paint a plain cover under the launcher's surface ({@link #setCover}), over
  * BYD's own bar parked below it while BYD's camera view holds ours away; it may swallow the touches then, so none
  * reaches BYD's bar under it.
+ *
+ * <p>fewer-layers: the band's and the top band's SurfaceView layer turns opaque while the launcher says every pixel it
+ * draws is ({@link #setLayer}, {@link BarLayer}), so SurfaceFlinger leaves out BYD's bars under them.
  */
 final class BarWindows implements BarClose.Windows {
     interface Sink {
@@ -65,6 +71,12 @@ final class BarWindows implements BarClose.Windows {
          * {@link #setCover}): none of it goes to the launcher.
          */
         void held(int id);
+
+        /**
+         * fewer-layers, window thread: window id's layer is at a new epoch, unasked (a resize landed, after the launcher
+         * heard the new size): the launcher may ask for an opaque layer again.
+         */
+        void layer(int id, int generation, int epoch, int mode);
     }
 
     /** lv2-reverse: the cover's paint, black like the panel's edge below the overscan and most camera pictures. */
@@ -85,6 +97,14 @@ final class BarWindows implements BarClose.Windows {
     /** SurfaceControl.Transaction.setTrustedOverlay(SurfaceControl, boolean), hidden; looked up once. */
     private static java.lang.reflect.Method setTrustedOverlay;
     private static boolean trustLooked;
+    /**
+     * fewer-layers: SurfaceControl.Transaction.setOpaque and deferTransactionUntil(SurfaceControl, IBinder, long), and
+     * SurfaceControl.getHandle (all hidden), looked up once; null where layers can't change.
+     */
+    private static java.lang.reflect.Method setOpaque;
+    private static java.lang.reflect.Method deferUntil;
+    private static java.lang.reflect.Method handleOf;
+    private static boolean layerLooked;
 
     BarWindows(Context context, Sink sink) {
         this.context = context;
@@ -117,6 +137,9 @@ final class BarWindows implements BarClose.Windows {
             s.added = true;
         } else {
             if (s.root.getVisibility() != View.VISIBLE) s.root.setVisibility(View.VISIBLE);
+            // fewer-layers: frames the launcher draws for the surface's size may land in buffers of the new one, with
+            // see-through rows: translucent until it has heard the new size; a size taken back ends that at once
+            if (s.layer != null) relayer(s, s.layer.showing(frame.width(), frame.height()));
             wm.updateViewLayout(s.root, lp);
             if (listenerFieldMissing) s.listenAgain();
         }
@@ -180,6 +203,101 @@ final class BarWindows implements BarClose.Windows {
             ok = false;
         }
         sink.trusted(id, ok);
+    }
+
+    /**
+     * fewer-layers: the launcher's ask for window id's layer ({@link BarLayer#ask}) for surface generation; the bar's
+     * and the top band's only. Returns the answer, {epoch, mode}: the layer's now (opaque together with frame; still
+     * translucent while a resize is under way), or {LAYER_EPOCH_NONE, LAYER_TRANSLUCENT} where layers can't change here;
+     * null for a generation that is no longer the current one (its surface is going, and the launcher hears so).
+     */
+    @Nullable
+    int[] setLayer(int id, int generation, int epoch, int mode, long frame) {
+        if (id != BarContract.SURFACE_BAR && id != BarContract.SURFACE_TOP) return noLayers();
+        Slot s = slots[id];
+        BarLayer l = s.layer;
+        if (l == null || s.view == null || s.generation != generation) return null;
+        if (!layersSupported()) return noLayers();
+        int was = l.mode();
+        int apply = l.ask(epoch, mode, frame);
+        if (apply != BarLayer.KEEP && !applyLayer(s, apply == BarContract.LAYER_OPAQUE, frame)) {
+            l.failed(was); // (after a failed clear a new surface follows)
+            return noLayers();
+        }
+        return new int[] {l.epoch(), l.mode()};
+    }
+
+    private static int[] noLayers() {
+        return new int[] {BarContract.LAYER_EPOCH_NONE, BarContract.LAYER_TRANSLUCENT};
+    }
+
+    /** fewer-layers: Android 10, where the band's SurfaceView owns a buffer-queue layer these calls drive. */
+    private static boolean layersSupported() {
+        if (Build.VERSION.SDK_INT != 29) return false;
+        if (!layerLooked) {
+            layerLooked = true;
+            try {
+                BarSystem.bypassHiddenApi();
+                Class<?> t = SurfaceControl.Transaction.class;
+                deferUntil = t.getMethod("deferTransactionUntil", SurfaceControl.class, IBinder.class, long.class);
+                handleOf = SurfaceControl.class.getMethod("getHandle");
+                setOpaque = t.getMethod("setOpaque", SurfaceControl.class, boolean.class);
+            } catch (Throwable t) {
+                setOpaque = null;
+            }
+        }
+        return setOpaque != null;
+    }
+
+    /**
+     * fewer-layers: window id's SurfaceView layer opaque or not, opaque deferred to frame (a frame already queued):
+     * SurfaceFlinger latches that frame and the flag together, never an older frame with it. False when it failed: no
+     * more layer changes then, and a layer that may still be opaque gets a new surface (born translucent) on the next
+     * turn of the window thread (this may run inside the SurfaceView's own callback).
+     */
+    private boolean applyLayer(Slot s, boolean opaque, long frame) {
+        SurfaceControl sc = s.view != null ? s.view.getSurfaceControl() : null;
+        if (sc == null || !sc.isValid()) return false;
+        SurfaceControl.Transaction t = new SurfaceControl.Transaction();
+        try {
+            if (opaque) deferUntil.invoke(t, sc, handleOf.invoke(sc), frame);
+            setOpaque.invoke(t, sc, opaque);
+            t.apply();
+            return true;
+        } catch (Throwable e) {
+            setOpaque = null;
+            int id = s.id;
+            int generation = s.generation;
+            if (!opaque && s.root != null) s.root.post(() -> renew(id, generation));
+            return false;
+        } finally {
+            t.close();
+        }
+    }
+
+    /**
+     * fewer-layers: what {@link BarLayer#showing} or {@link BarLayer#resized} decided for window s: its layer
+     * translucent now ({@link BarLayer#CLEAR}), and the launcher told the layer's new epoch ({@link BarLayer#NOTIFY}),
+     * on the window thread after the surface's own news.
+     */
+    private void relayer(Slot s, int todo) {
+        BarLayer l = s.layer;
+        if (todo == 0 || l == null || !layersSupported()) return;
+        // (a clear that fails brings a new surface, born translucent, which the launcher hears of)
+        if ((todo & BarLayer.CLEAR) != 0 && !applyLayer(s, false, 0L)) return;
+        if ((todo & BarLayer.NOTIFY) != 0) sink.layer(s.id, s.generation, l.epoch(), l.mode());
+    }
+
+    /**
+     * fewer-layers: the renderer changed (or went): both bands' layers translucent at epoch 0 ({@link BarLayer#renderer}),
+     * so the next renderer, which takes every surface for born translucent, is right even where a surface outlives the
+     * change. The old renderer's asks never get here (BarHost checks who asks).
+     */
+    void resetLayers() {
+        for (int id : new int[] {BarContract.SURFACE_BAR, BarContract.SURFACE_TOP}) {
+            Slot s = slots[id];
+            if (s.layer != null && s.layer.renderer() && layersSupported()) applyLayer(s, false, 0L);
+        }
     }
 
     /** lv2-reverse and the top band's debug cover: the cover's colour for window id. */
@@ -280,6 +398,8 @@ final class BarWindows implements BarClose.Windows {
         int coverColor = COVER_COLOR;
         boolean added;
         int generation;
+        /** fewer-layers: the current surface's layer, the bar's and the top band's (null without a surface). */
+        BarLayer layer;
         final Rect frame = new Rect();
         /** Takes touches (false: FLAG_NOT_TOUCHABLE, every touch goes to the window under it). */
         boolean touchable = true;
@@ -307,20 +427,25 @@ final class BarWindows implements BarClose.Windows {
                 @Override
                 public void surfaceCreated(SurfaceHolder h) {
                     generation++;
+                    Rect r = h.getSurfaceFrame();
+                    // fewer-layers: every new surface's layer is born translucent
+                    layer = id == BarContract.SURFACE_SHEET ? null : new BarLayer(r.width(), r.height());
                     // The top band's layer is trusted before the launcher hears of the surface: no touch beside it
                     // reads obscured, not even the first.
                     if (id == BarContract.SURFACE_TOP) setTrusted(id);
-                    Rect r = h.getSurfaceFrame();
                     sink.surface(id, generation, h.getSurface(), r.width(), r.height());
                 }
 
                 @Override
                 public void surfaceChanged(SurfaceHolder h, int format, int width, int height) {
                     sink.surface(id, generation, h.getSurface(), width, height);
+                    // fewer-layers: after the launcher heard the size, so the layer's next epoch reaches it after it
+                    if (layer != null) relayer(Slot.this, layer.resized(width, height));
                 }
 
                 @Override
                 public void surfaceDestroyed(SurfaceHolder h) {
+                    layer = null;
                     sink.surfaceGone(id, generation);
                 }
             });
