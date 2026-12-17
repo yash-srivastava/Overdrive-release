@@ -288,6 +288,18 @@ final class BarWindows implements BarClose.Windows {
         if ((todo & BarLayer.NOTIFY) != 0) sink.layer(s.id, s.generation, l.epoch(), l.mode());
     }
 
+    /**
+     * fewer-layers: the renderer changed (or went): both bands' layers translucent at epoch 0 ({@link BarLayer#renderer}),
+     * so the next renderer, which takes every surface for born translucent, is right even where a surface outlives the
+     * change. The old renderer's asks never get here (BarHost checks who asks).
+     */
+    void resetLayers() {
+        for (int id : new int[] {BarContract.SURFACE_BAR, BarContract.SURFACE_TOP}) {
+            Slot s = slots[id];
+            if (s.layer != null && s.layer.renderer() && layersSupported()) applyLayer(s, false, 0L);
+        }
+    }
+
     /** lv2-reverse and the top band's debug cover: the cover's colour for window id. */
     void setCoverColor(int id, int argb) {
         Slot s = slots[id];

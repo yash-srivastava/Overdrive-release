@@ -711,6 +711,10 @@ public final class BarHost {
         rendererBinder = null;
         rendererDeath = null;
         inputTarget = null;
+        // fewer-layers: the next renderer takes every band layer for translucent
+        if (ui != null) ui.post(() -> {
+            if (windows != null) windows.resetLayers();
+        });
         state.removeCallbacks(ping);
         state.removeCallbacks(topHang);
         topHung = false;

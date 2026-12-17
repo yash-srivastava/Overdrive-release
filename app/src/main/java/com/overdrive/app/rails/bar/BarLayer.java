@@ -95,6 +95,17 @@ final class BarLayer {
         return todo | unblock();
     }
 
+    /**
+     * The renderer changed (or went): translucent at epoch 0, as a new surface is, which is what the next renderer takes
+     * every surface for; a resize under way stays so. True when the layer must go translucent now.
+     */
+    boolean renderer() {
+        epoch = 0;
+        if (mode == BarContract.LAYER_TRANSLUCENT) return false;
+        mode = BarContract.LAYER_TRANSLUCENT;
+        return true;
+    }
+
     private int block() {
         blocked = true;
         if (mode == BarContract.LAYER_TRANSLUCENT) return 0;

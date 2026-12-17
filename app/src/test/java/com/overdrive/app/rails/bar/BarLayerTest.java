@@ -126,6 +126,30 @@ public class BarLayerTest {
     }
 
     @Test
+    public void aNewRenderer_findsTheLayerTranslucentAtEpochZero() {
+        BarLayer l = layer();
+        l.showing(1920, 160);
+        l.resized(1920, 160);
+        assertEquals(O, l.ask(1, O, 5L));
+        assertTrue("an opaque layer clears", l.renderer());
+        assertEquals(T, l.mode());
+        assertEquals(0, l.epoch());
+        assertFalse("a translucent one has nothing to clear", l.renderer());
+        assertEquals("the new renderer's first ask", O, l.ask(0, O, 6L));
+    }
+
+    @Test
+    public void aNewRenderer_duringAResize_keepsItBlocked() {
+        BarLayer l = layer();
+        l.showing(1920, 160);
+        l.renderer();
+        assertTrue(l.blocked());
+        assertEquals(BarLayer.KEEP, l.ask(0, O, 5L));
+        assertEquals(BarLayer.NOTIFY, l.resized(1920, 160));
+        assertEquals(1, l.epoch());
+    }
+
+    @Test
     public void aSizeChangeCoreDidNotStart_clearsAndMovesTheEpoch() {
         BarLayer l = layer();
         l.ask(0, O, 3L);
