@@ -413,6 +413,11 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
             // keys without asking, so the capture box has to see them here.
             if (com.overdrive.app.keygrab.KeyGrabBridge.isForwardedEvent(event)
                     && !com.overdrive.app.ui.fragment.WebViewFragment.getCaptureArmed()) {
+                // The hidden Service Mode exit combo must see every wheel key once: the ones the
+                // bridge did not run through the dispatcher (unbound, or the app away or late).
+                if (!com.overdrive.app.keygrab.KeyGrabBridge.seenByBridge(event)) {
+                    ServiceVisitExit.INSTANCE.watch(event.getKeyCode(), down, event.getRepeatCount());
+                }
                 return false;
             }
             return KeyMapDispatcher.INSTANCE.onKey(

@@ -25,4 +25,19 @@ public class KeyGrabBridgeHelloTest {
         assertFalse(KeyGrabBridge.helloMatches("H " + TOKEN, null));
         assertFalse(KeyGrabBridge.helloMatches("H ", ""));
     }
+
+    @Test
+    public void readsLinesUpToTheCap() throws Exception {
+        java.io.InputStream in = new java.io.ByteArrayInputStream("H abc\r\nK 87 1 0\n".getBytes("US-ASCII"));
+        org.junit.Assert.assertEquals("H abc", KeyGrabBridge.readLine(in, 128));
+        org.junit.Assert.assertEquals("K 87 1 0", KeyGrabBridge.readLine(in, 64));
+        org.junit.Assert.assertNull(KeyGrabBridge.readLine(in, 64));
+    }
+
+    @Test(expected = java.io.IOException.class)
+    public void aLineOverTheCapEndsTheConnection() throws Exception {
+        byte[] big = new byte[10_000];
+        java.util.Arrays.fill(big, (byte) 'x');
+        KeyGrabBridge.readLine(new java.io.ByteArrayInputStream(big), KeyGrabBridge.MAX_HELLO_BYTES);
+    }
 }

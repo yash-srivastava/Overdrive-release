@@ -9,8 +9,6 @@ import android.view.KeyEvent;
 
 import com.overdrive.app.services.KeyMapDispatcher;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -88,6 +86,20 @@ public final class KeyGrabBridge {
         Log.i(TAG, on ? "connecting (exclusive capture on)" : "stopped (exclusive capture off)");
     }
 
+    /** Forwarded events the dispatcher already saw through the bridge. */
+    static final KeySeen SEEN = new KeySeen();
+
+    /**
+     * For the a11y filter, with a forwarded event from the clone: true when the dispatcher already
+     * ran this event through the bridge, so it must not see the copy again. Otherwise (an unbound
+     * key the daemon passed alone, or a key forwarded while the app was away or late) the caller
+     * hands it to the hidden Service Mode exit watch, which every wheel key must reach once.
+     */
+    public static boolean seenByBridge(KeyEvent event) {
+        return SEEN.take(event.getKeyCode(), event.getAction() == KeyEvent.ACTION_DOWN,
+                event.getRepeatCount(), android.os.SystemClock.uptimeMillis());
+    }
+
     /** True while the daemon holds the grab and routes keys through here. */
     public static boolean isActive() { return active; }
 
@@ -130,13 +142,13 @@ public final class KeyGrabBridge {
     private static void handle(Socket s) throws Exception {
         s.setTcpNoDelay(true);
         s.setSoTimeout(HELLO_TIMEOUT_MS);
-        BufferedReader in = new BufferedReader(
-                new InputStreamReader(s.getInputStream(), StandardCharsets.US_ASCII));
+        // Lines are read with a length cap, so a listener can't make the app buffer without end.
+        java.io.InputStream in = new java.io.BufferedInputStream(s.getInputStream());
         OutputStream out = s.getOutputStream();
         // The first line must be the daemon's hello with this grab session's token, fetched over
         // the daemon's HTTP API (only OverDrive's own app may read it). Anything else listening on
         // the port can't show it, so the connection is closed before a single line is acted on.
-        String first = in.readLine();
+        String first = readLine(in, MAX_HELLO_BYTES);
         if (first == null) return;
         String expected = fetchToken();
         if (!helloMatches(first, expected)) {
@@ -151,7 +163,7 @@ public final class KeyGrabBridge {
         out.write("OK\n".getBytes(StandardCharsets.US_ASCII));
         out.flush();
         String line;
-        while ((line = in.readLine()) != null) {
+        while ((line = readLine(in, MAX_LINE_BYTES)) != null) {
             String reply;
             if (line.startsWith("K ") && active) {
                 reply = decide(line) ? "C" : "P";
@@ -165,6 +177,25 @@ public final class KeyGrabBridge {
             out.write((reply + "\n").getBytes(StandardCharsets.US_ASCII));
             out.flush();
         }
+    }
+
+    /** Longest hello ("H " and the 32-character token) and key line the bridge reads, with room. */
+    static final int MAX_HELLO_BYTES = 128, MAX_LINE_BYTES = 64;
+
+    /**
+     * One line of ASCII without its end, or null at end of stream. Throws when it runs over
+     * [max] bytes, which ends the connection.
+     */
+    static String readLine(java.io.InputStream in, int max) throws java.io.IOException {
+        StringBuilder sb = new StringBuilder();
+        int c;
+        while ((c = in.read()) != -1) {
+            if (c == '\n') return sb.toString();
+            if (c == '\r') continue;
+            if (sb.length() >= max) throw new java.io.IOException("line over " + max + " bytes");
+            sb.append((char) c);
+        }
+        return sb.length() == 0 ? null : sb.toString();
     }
 
     /** True when [hello] is the daemon's hello with [token]; false for anything else or no token. */
@@ -218,11 +249,25 @@ public final class KeyGrabBridge {
             // An UP never waits and is never given up: the dispatcher must see it, even late, or
             // its gesture state keeps the key held. Its answer doesn't matter: an UP whose DOWN
             // was forwarded is forwarded and one whose DOWN was consumed stays consumed (KeyFlow).
-            h.post(() -> KeyMapDispatcher.INSTANCE.onKey(code, false, repeat));
+            // The forwarded copy then reaches the a11y filter after this task (both on the main
+            // thread, posted in that order), so the filter knows the dispatcher already saw it.
+            boolean forwarded = SEEN.downPassed(code);
+            h.post(() -> {
+                if (forwarded) SEEN.mark(code, false, repeat, android.os.SystemClock.uptimeMillis());
+                KeyMapDispatcher.INSTANCE.onKey(code, false, repeat);
+            });
+            SEEN.downEnded(code);
             return false;
         }
-        Boolean consumed = runWithin(h::post,
-                () -> KeyMapDispatcher.INSTANCE.onKey(code, down, repeat), DECIDE_WAIT_MS, RUNNING_GRACE_MS);
+        Boolean consumed = runWithin(h::post, () -> {
+            boolean c = KeyMapDispatcher.INSTANCE.onKey(code, down, repeat);
+            // A passed DOWN, or a repeat of a key whose DOWN passed, is forwarded: note that the
+            // dispatcher (and its Service Mode exit watch) already saw it.
+            if (repeat == 0 ? !c : SEEN.downPassed(code))
+                SEEN.mark(code, true, repeat, android.os.SystemClock.uptimeMillis());
+            return c;
+        }, DECIDE_WAIT_MS, RUNNING_GRACE_MS);
+        if (repeat == 0) SEEN.downDecided(code, consumed == null || !consumed);
         if (consumed == null) {
             // Main thread busy: pass, the stock behaviour. The queued decision never runs, so
             // the dispatcher can't mark the key as owned or fire its action late.
