@@ -5098,6 +5098,30 @@ public class BydDataCollector {
         return BydVehicleData.UNAVAILABLE;
     }
 
+    /**
+     * The car's own hints after a power-on it ignored, raw: {@code powerOnForbid} (1 = forbidden)
+     * and {@code powerOnError} (the cluster's refusal reason; -1 = unreadable). Read-only.
+     */
+    public org.json.JSONObject readPowerOnRefusal() {
+        org.json.JSONObject info = new org.json.JSONObject();
+        try {
+            Object forbid = BydDeviceHelper.callGetter(otaDevice, "getPowerOnForbidState");
+            if (forbid instanceof Number) {
+                info.put("powerOnForbid", ((Number) forbid).intValue());
+            } else if (otaDevice != null) {
+                info.put("powerOnForbid",
+                        BydDeviceHelper.callGetSingle(otaDevice, BydFeatureIds.OTA_POWERON_FORBID));
+            }
+            if (instrumentDevice != null) {
+                info.put("powerOnError", BydDeviceHelper.callGetSingle(
+                        instrumentDevice, BydFeatureIds.INSTRUMENT_POWER_ON_ERROR_INFO));
+            }
+        } catch (Throwable t) {
+            logger.debug("readPowerOnRefusal error: " + t.getMessage());
+        }
+        return info;
+    }
+
     /** Live AC power state: 0=off, 1=on, or UNAVAILABLE for every other SDK value. */
     public int readAcPowerNow() {
         if (isDiLink5BridgeConsumer()) {
