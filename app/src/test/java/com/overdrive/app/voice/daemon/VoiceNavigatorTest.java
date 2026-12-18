@@ -278,16 +278,40 @@ public class VoiceNavigatorTest {
 
     @Test
     public void navigateTreatsTheCarBuiltinMapAsAnUnknownMap() {
-        VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "car map", "s", null);
+        VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "car map", "", "s", null);
         assertEquals(VoiceIntentExecutor.FAILED, r.code);
         assertTrue(r.message, r.message.contains("not on the car or cannot be used by voice"));
     }
 
     @Test
     public void navigateRefusesANamedMapThatIsNotOnTheCar() {
-        VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "Waze", "s", null);
+        VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "Waze", "", "s", null);
         assertEquals(VoiceIntentExecutor.FAILED, r.code);
         assertTrue(r.message, r.message.contains("Waze is not on the car."));
+    }
+
+    // ---- second name ----
+
+    @Test
+    public void triesSecondNameOnlyAfterANotFoundWithAName() {
+        assertTrue(VoiceNavigator.triesSecondName("not_found", "บิ๊กซี"));
+        assertFalse(VoiceNavigator.triesSecondName("search_failed", "บิ๊กซี"));
+        assertFalse(VoiceNavigator.triesSecondName("too_far", "บิ๊กซี"));
+        assertFalse(VoiceNavigator.triesSecondName("found", "บิ๊กซี"));
+        assertFalse(VoiceNavigator.triesSecondName("saved", "บิ๊กซี"));
+        assertFalse(VoiceNavigator.triesSecondName("not_found", ""));
+        assertFalse(VoiceNavigator.triesSecondName("not_found", null));
+    }
+
+    @Test
+    public void secondNameIsCleanedAndDroppedWhenItIsTheQuery() {
+        // A different name is kept, cleaned like the query.
+        assertEquals("Big C Chiang Mai", VoiceNavigator.secondName("Big C", "  Big C   Chiang Mai "));
+        // Equal to the query (ignoring case and spaces) is dropped.
+        assertEquals("", VoiceNavigator.secondName("Big C", "  big c  "));
+        assertEquals("", VoiceNavigator.secondName("Big C", "Big C"));
+        assertEquals("", VoiceNavigator.secondName("Big C", ""));
+        assertEquals("", VoiceNavigator.secondName("Big C", null));
     }
 
     // ---- distance and limit ----
@@ -376,7 +400,7 @@ public class VoiceNavigatorTest {
         assertFalse(VoiceNavigator.overDriveMapStarted(null));
     }
 
-    // ---- far place confirmation ----
+    // ---- place confirmation ----
 
     // A too-far target as resolveForMap leaves it: the failure is set and the place and km are kept.
     private static VoiceNavigator.MapTarget farTarget(String label, double km) {
@@ -387,9 +411,15 @@ public class VoiceNavigatorTest {
                 place, km, "too_far");
     }
 
+    // A place found only under its other name: no failure, code "alt".
+    private static VoiceNavigator.MapTarget altTarget(String label, double km) {
+        VoiceNavigator.Place place = new VoiceNavigator.Place(label, 13.7563, 100.5018);
+        return new VoiceNavigator.MapTarget(null, place, km, "alt");
+    }
+
     @Test
-    public void confirmFarAsksToConfirmWithATokenTheNameAndTheDistance() {
-        VoiceNavigator.Result r = VoiceNavigator.confirmFar("s", farTarget("Big C", 580.0));
+    public void confirmPlaceAsksToConfirmWithATokenTheNameAndTheDistance() {
+        VoiceNavigator.Result r = VoiceNavigator.confirmPlace("s", "overdrive", farTarget("Big C", 580.0));
         assertEquals(VoiceIntentExecutor.NEEDS_CONFIRMATION, r.code);
         assertNotNull(r.confirmToken);
         assertTrue(r.message, r.message.contains("Big C"));
@@ -399,21 +429,42 @@ public class VoiceNavigatorTest {
     }
 
     @Test
-    public void takeConfirmedGivesBackThePlaceOnceThenNull() {
-        VoiceNavigator.Result r = VoiceNavigator.confirmFar("s", farTarget("Big C", 580.0));
-        VoiceNavigator.MapTarget p = VoiceNavigator.takeConfirmed("s", r.confirmToken);
+    public void confirmPlaceLeavesTheDistanceOutWhenItIsUnknown() {
+        VoiceNavigator.Result r = VoiceNavigator.confirmPlace("s", "overdrive",
+                altTarget("Big C", Double.NaN));
+        assertEquals(VoiceIntentExecutor.NEEDS_CONFIRMATION, r.code);
+        assertTrue(r.message, r.message.contains("The closest match is Big C."));
+        assertFalse(r.message, r.message.contains("km away"));
+        assertTrue(r.message, r.message.contains("Is this the right place?"));
+    }
+
+    @Test
+    public void takeConfirmedGivesBackThePlaceAndMapOnceThenNull() {
+        VoiceNavigator.Result r = VoiceNavigator.confirmPlace("s", "overdrive", farTarget("Big C", 580.0));
+        VoiceNavigator.Confirmed p = VoiceNavigator.takeConfirmed("s", r.confirmToken);
         assertNotNull(p);
-        assertEquals("Big C", p.target.label);
-        assertEquals(18.7883, p.target.lat, 0.0001);
-        assertEquals(98.9853, p.target.lng, 0.0001);
+        assertEquals("overdrive", p.map);
+        assertEquals("Big C", p.place.label);
+        assertEquals(18.7883, p.place.lat, 0.0001);
+        assertEquals(98.9853, p.place.lng, 0.0001);
         assertEquals(580.0, p.km, 0.0001);
         // The token is one-time: the same token does not give the place a second time.
         assertNull(VoiceNavigator.takeConfirmed("s", r.confirmToken));
     }
 
     @Test
+    public void takeConfirmedGivesBackTheTelenavMapThatAsked() {
+        VoiceNavigator.Result r = VoiceNavigator.confirmPlace("s", "telenav",
+                altTarget("Big C", Double.NaN));
+        VoiceNavigator.Confirmed p = VoiceNavigator.takeConfirmed("s", r.confirmToken);
+        assertNotNull(p);
+        assertEquals("telenav", p.map);
+        assertEquals("Big C", p.place.label);
+    }
+
+    @Test
     public void takeConfirmedIsNullForAnotherSessionAWrongAnEmptyOrNullToken() {
-        VoiceNavigator.Result r = VoiceNavigator.confirmFar("s", farTarget("Big C", 580.0));
+        VoiceNavigator.Result r = VoiceNavigator.confirmPlace("s", "overdrive", farTarget("Big C", 580.0));
         assertNull(VoiceNavigator.takeConfirmed("other", r.confirmToken));
         assertNull(VoiceNavigator.takeConfirmed("s", "WRONGTOKEN"));
         assertNull(VoiceNavigator.takeConfirmed("s", ""));
@@ -422,13 +473,13 @@ public class VoiceNavigatorTest {
 
     @Test
     public void aNewerQuestionReplacesTheOlderOne() {
-        VoiceNavigator.Result first = VoiceNavigator.confirmFar("s", farTarget("Big C", 580.0));
-        VoiceNavigator.Result second = VoiceNavigator.confirmFar("s",
+        VoiceNavigator.Result first = VoiceNavigator.confirmPlace("s", "overdrive", farTarget("Big C", 580.0));
+        VoiceNavigator.Result second = VoiceNavigator.confirmPlace("s", "overdrive",
                 farTarget("Big C Chiang Mai", 580.0));
         // The newer question's token opens the newer place.
-        VoiceNavigator.MapTarget p = VoiceNavigator.takeConfirmed("s", second.confirmToken);
+        VoiceNavigator.Confirmed p = VoiceNavigator.takeConfirmed("s", second.confirmToken);
         assertNotNull(p);
-        assertEquals("Big C Chiang Mai", p.target.label);
+        assertEquals("Big C Chiang Mai", p.place.label);
         // The older token no longer opens anything: it was replaced.
         assertNull(VoiceNavigator.takeConfirmed("s", first.confirmToken));
     }

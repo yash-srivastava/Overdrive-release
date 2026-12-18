@@ -212,7 +212,8 @@ public final class VoiceIntentExecutor {
                 // nav.go is handled here, not in runExtended, because a far place needs the
                 // session and confirm token to be confirmed by the driver.
                 result(plan, VoiceNavigator.navigate(slots.optString("query", ""),
-                        slots.optString("app", ""), session, confirmToken));
+                        slots.optString("app", ""), slots.optString("query_alt", ""),
+                        session, confirmToken));
                 break;
             case "climate.power": climatePower(plan, slots); break;
             case "climate.set_temp": setTemp(plan, slots); break;

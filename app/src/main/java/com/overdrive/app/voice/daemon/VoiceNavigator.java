@@ -22,9 +22,11 @@ import java.util.regex.Pattern;
  * Voice navigation in the daemon: a saved OverDrive place by name (Home, Work, …) or a free-text
  * destination. When the driver names no map, the default navigation app is tried first and the
  * others in turn (Google Maps, Waze, Telenav, then the plain geo: link) when it cannot be used;
- * a far place is confirmed when no other app can take it. A named map never falls back to
- * another by itself. Text-search apps take the text as is; Telenav and OverDrive's own map need
- * coordinates, so the destination is geocoded first.
+ * a far place is confirmed when no other app can take it. A place not found under the driver's
+ * words is searched once more under its other name, and a hit that way is always confirmed
+ * before it is opened. A named map never falls back to another by itself. Text-search apps take
+ * the text as is; Telenav and OverDrive's own map need coordinates, so the destination is
+ * geocoded first.
  */
 final class VoiceNavigator {
 
@@ -54,7 +56,7 @@ final class VoiceNavigator {
     static final class Result {
         final String code;
         final String message;
-        /** A one-time confirm token for a far place; null for every other result. */
+        /** A one-time confirm token for a place that must be confirmed; null otherwise. */
         final String confirmToken;
 
         Result(String code, String message) {
@@ -316,6 +318,18 @@ final class VoiceNavigator {
         return !Double.isNaN(km) && km > OWN_MAP_MAX_KM;
     }
 
+    // The other name of the place, cleaned like the query and dropped when it is the same name.
+    static String secondName(String query, String alt) {
+        String a = clean(alt);
+        return a.isEmpty() || a.equalsIgnoreCase(clean(query)) ? "" : a;
+    }
+
+    // The second name is searched only after a plain not-found with a different name: a dead
+    // network (search_failed), a far place (too_far) or a found or saved place is not retried.
+    static boolean triesSecondName(String firstCode, String alt) {
+        return "not_found".equals(firstCode) && alt != null && !alt.isEmpty();
+    }
+
     // The am command for OverDrive's own map; the receiver runs in the app process.
     static String overDriveMapCommand(Place target) {
         return "am broadcast -f 0x10000020 -n com.overdrive.app/.voice.VoiceMapReceiver -a "
@@ -342,6 +356,14 @@ final class VoiceNavigator {
         return "The closest match is " + target.label + ", about " + Math.round(km) + " km away.";
     }
 
+    // The question a place that must be confirmed is asked with; the distance is left out when
+    // it is unknown (no fix).
+    static String placeQuestion(Place place, double km) {
+        return "The closest match is " + place.label
+                + (Double.isNaN(km) ? "" : ", about " + Math.round(km) + " km away")
+                + ". Is this the right place? If not, ask for the town or a more exact name.";
+    }
+
     // The place an app is given: a saved place with its coordinates when there is one, else
     // the query text without coordinates.
     static Place placeOrText(Place saved, String q) {
@@ -350,20 +372,21 @@ final class VoiceNavigator {
 
     // ---- Daemon side ----
 
-    static Result navigate(String query, String app, String session, String confirmToken) {
-        // A confirmed far place opens in OverDrive's map without a new search; an unknown, used
-        // or expired token is ignored and the call runs as a normal request.
-        MapTarget confirmed = takeConfirmed(session, confirmToken);
-        if (confirmed != null) return viaOverDriveMap(confirmed);
+    static Result navigate(String query, String app, String alt, String session, String confirmToken) {
+        // A confirmed place opens in the map that asked for it, without a new search; an
+        // unknown, used or expired token is ignored and the call runs as a normal request.
+        Confirmed confirmed = takeConfirmed(session, confirmToken);
+        if (confirmed != null) return openConfirmed(confirmed);
         String q = clean(query);
+        String a = secondName(q, alt);
         String namedChoice = mapChoice(app);
         boolean named = !namedChoice.isEmpty();
         Result r = q.isEmpty()
                 ? new Result(VoiceIntentExecutor.UNSUPPORTED, "Where would you like to go?")
-                : !named ? unnamed(q, session)
+                : !named ? unnamed(q, a, session)
                 : "other".equals(namedChoice)
-                        ? namedOther(app, q, "That map app is not on the car or cannot be used by voice.")
-                        : namedKnown(namedChoice, app, q, session);
+                        ? namedOther(app, q, a, session, "That map app is not on the car or cannot be used by voice.")
+                        : namedKnown(namedChoice, app, q, a, session);
         logger.info("Voice navigation map=" + namedChoice + " named=" + named
                 + " result=" + outcome(r));
         return r;
@@ -378,41 +401,67 @@ final class VoiceNavigator {
         return "failed";
     }
 
-    // The one far place awaiting a spoken yes: its confirm token and the place that was asked
-    // about. A newer question replaces the older one; the place and coordinates are never logged.
-    private static final Object FAR_LOCK = new Object();
-    private static String farToken;
-    private static Place farPlace;
-    private static double farKm;
+    // The one place awaiting a spoken yes: its confirm token, the map that asked for it and the
+    // place that was asked about. A newer question replaces the older one; the place and
+    // coordinates are never logged.
+    private static final Object PENDING_LOCK = new Object();
+    private static String pendingToken;
+    private static String pendingMap;
+    private static Place pendingPlace;
+    private static double pendingKm;
 
-    /** A far place becomes a question: a one-time token is issued and the place is remembered. */
-    static Result confirmFar(String session, MapTarget far) {
+    /** A place that must be confirmed (far, or found only under its other name) becomes a
+     * question: a one-time token is issued and the place and the asking map are remembered. */
+    static Result confirmPlace(String session, String map, MapTarget place) {
         String token = VoiceConfirmations.issue(session, "nav.go", null);
-        synchronized (FAR_LOCK) {
-            farToken = token;
-            farPlace = far.target;
-            farKm = far.km;
+        synchronized (PENDING_LOCK) {
+            pendingToken = token;
+            pendingMap = map;
+            pendingPlace = place.target;
+            pendingKm = place.km;
         }
         return new Result(VoiceIntentExecutor.NEEDS_CONFIRMATION,
-                tooFarReason(far.target, far.km)
-                        + " Is this the right place? If not, ask for the town or a more exact name.",
-                token);
+                placeQuestion(place.target, place.km), token);
     }
 
-    /** The remembered far place once its token is consumed; else null. The slots are not part of
-     * the key: the model may word the query differently, and what opens is the remembered place. */
-    static MapTarget takeConfirmed(String session, String confirmToken) {
+    /** The remembered place and the map that asked for it once its token is consumed; else
+     * null. The slots are not part of the key: the model may word the query differently, and
+     * what opens is the remembered place. */
+    static Confirmed takeConfirmed(String session, String confirmToken) {
         if (!VoiceConfirmations.consume(confirmToken, session, "nav.go", null)) return null;
-        synchronized (FAR_LOCK) {
-            if (farToken == null || !farToken.equalsIgnoreCase(confirmToken.trim())) return null;
-            Place place = farPlace;
-            double km = farKm;
-            farToken = null;
-            farPlace = null;
-            farKm = Double.NaN;
-            logger.info("Voice navigation confirmed far place"); // never the place
-            return new MapTarget(null, place, km, "confirmed");
+        synchronized (PENDING_LOCK) {
+            if (pendingToken == null || !pendingToken.equalsIgnoreCase(confirmToken.trim())) return null;
+            Place place = pendingPlace;
+            String map = pendingMap;
+            double km = pendingKm;
+            pendingToken = null;
+            pendingMap = null;
+            pendingPlace = null;
+            pendingKm = Double.NaN;
+            logger.info("Voice navigation confirmed place"); // never the place
+            return new Confirmed(place, map, km);
         }
+    }
+
+    /** The confirmed place and the map that asked for it. */
+    static final class Confirmed {
+        final Place place;
+        final String map;
+        final double km;
+
+        Confirmed(Place place, String map, double km) {
+            this.place = place;
+            this.map = map;
+            this.km = km;
+        }
+    }
+
+    // The confirmed place opens in the map that asked for it, without a new search.
+    private static Result openConfirmed(Confirmed c) {
+        if ("overdrive".equals(c.map)) {
+            return viaOverDriveMap(new MapTarget(null, c.place, c.km, "confirmed"));
+        }
+        return viaTelenav(c.place);
     }
 
     // Opens the app for the query; null when that app is not on the car.
@@ -445,11 +494,14 @@ final class VoiceNavigator {
         return new Result(VoiceIntentExecutor.FAILED, message);
     }
 
-    // No map named: the default navigation app is tried first, then the others in order.
-    private static Result unnamed(String q, String session) {
+    // No map named: the default navigation app is tried first, then the others in order. The
+    // other name is searched only at the last step, when no text-search app can take the
+    // request and a far or not-found place is otherwise lost.
+    private static Result unnamed(String q, String alt, String session) {
         String preferred = TripBriefingSettings.load().getDefaultApp();
         logger.info("Voice navigation default app: " + preferred); // never the place
-        MapTarget[] found = new MapTarget[1]; // the place is searched at most once per request
+        // The driver's words and the other name are each searched at most once per request.
+        MapTarget[] found = new MapTarget[1];
         List<String> order = appOrder(preferred);
         // Without a routing key OverDrive's map is not set up: skip it quietly, as before.
         if (!overDriveRoutingReady()) order.remove("overdrive");
@@ -459,38 +511,46 @@ final class VoiceNavigator {
                     return new Result(VoiceIntentExecutor.FAILED,
                             "OverDrive's own map needs a routing key in its settings.");
                 }
-                MapTarget r = found[0] != null ? found[0] : (found[0] = resolveForMap(q, true));
+                MapTarget r = found[0] != null ? found[0] : (found[0] = resolveForMap(q, alt, true));
                 if (r.failure != null) return r.failure;
                 return viaOverDriveMap(r);
             }
             if ("google".equals(app)) {
                 if (!installed(GOOGLE_MAPS)) return null;
-                return launchWithText(GOOGLE_MAPS, "Google Maps", placeFor(q));
+                return launchWithText(GOOGLE_MAPS, "Google Maps", placeFor(q, alt));
             }
             if ("waze".equals(app)) {
                 if (!installed(WAZE)) return null;
-                return launchWithText(WAZE, "Waze", placeFor(q));
+                return launchWithText(WAZE, "Waze", placeFor(q, alt));
             }
             if ("telenav".equals(app)) {
                 if (!installed(TELENAV)) return null;
                 // Telenav has no distance limit: a too_far target still has its place and km.
-                MapTarget r = found[0] != null ? found[0] : (found[0] = resolveForMap(q, false));
+                MapTarget r = found[0] != null ? found[0] : (found[0] = resolveForMap(q, alt, false));
                 if (r.failure != null && !"too_far".equals(r.code)) return r.failure;
                 return viaTelenav(r.target);
             }
-            // geo: the plain geo: link, or the far place confirmed when OverDrive's map was
-            // tried and found it too far and no text-search app can take the query.
+            // geo: the plain geo: link, or a place that no text-search app can take, confirmed
+            // when OverDrive's map was too far or the other name was found at the last step.
             if (found[0] != null && "too_far".equals(found[0].code) && textSearchApps().isEmpty()) {
-                return confirmFar(session, found[0]);
+                return confirmPlace(session, "overdrive", found[0]);
             }
-            return launchWithText(null, "the map app", placeFor(q));
+            if (found[0] != null && triesSecondName(found[0].code, alt) && textSearchApps().isEmpty()) {
+                MapTarget r = searchAlt(q, alt);
+                // Only a hit is confirmed; a miss falls through to the plain geo: link, which
+                // may still work when the app query itself failed.
+                if (r.failure == null) {
+                    return confirmPlace(session, overDriveRoutingReady() ? "overdrive" : "telenav", r);
+                }
+            }
+            return launchWithText(null, "the map app", placeFor(q, alt));
         });
     }
 
     // A named map that is not one of the known ones, or a known one that is not installed:
     // it is looked up among the map apps on the car, and a hit is used; no hit is a failure with
     // the ask message for the given reason.
-    private static Result namedOther(String app, String q, String missReason) {
+    private static Result namedOther(String app, String q, String alt, String session, String missReason) {
         List<NavApp> apps = navApps();
         String label = null;
         String pkg = null;
@@ -506,16 +566,25 @@ final class VoiceNavigator {
             pkg = null;
         }
         if (pkg != null) {
-            if (TELENAV.equals(pkg)) return viaTelenavResolved(q);
-            return launchWithText(pkg, label, placeFor(q));
+            if (TELENAV.equals(pkg)) return viaTelenavResolved(q, alt, session);
+            return launchWithText(pkg, label, placeFor(q, alt));
         }
         return new Result(VoiceIntentExecutor.FAILED, askMessage(missReason, labels(apps)));
     }
 
     // Telenav has no distance limit; the resolved place is sent to it, or the failure is named.
-    private static Result viaTelenavResolved(String q) {
-        MapTarget r = resolveForMap(q, false);
+    private static Result viaTelenavResolved(String q, String alt, String session) {
+        MapTarget r = resolveForMap(q, alt, false);
         if (r.failure != null) {
+            // The driver's name was not found: the other name is searched once, and a hit is
+            // confirmed before it is opened.
+            if (triesSecondName(r.code, alt)) {
+                MapTarget a = searchAlt(q, alt);
+                if (a.failure != null) {
+                    return new Result(VoiceIntentExecutor.FAILED, namedFailure(a.failure.message));
+                }
+                return confirmPlace(session, "telenav", a);
+            }
             return new Result(VoiceIntentExecutor.FAILED, namedFailure(r.failure.message));
         }
         return viaTelenav(r.target);
@@ -524,32 +593,40 @@ final class VoiceNavigator {
     // A named known map (google, waze, telenav or overdrive); it never falls back to another
     // app by itself. When the named app is not installed, the driver's words are looked up among
     // the map apps on the car (a listed label can read as a known choice).
-    private static Result namedKnown(String choice, String app, String q, String session) {
+    private static Result namedKnown(String choice, String app, String q, String alt, String session) {
         if ("google".equals(choice)) {
             if (installed(GOOGLE_MAPS)) {
-                return launchWithText(GOOGLE_MAPS, "Google Maps", placeFor(q));
+                return launchWithText(GOOGLE_MAPS, "Google Maps", placeFor(q, alt));
             }
-            return namedOther(app, q, "Google Maps is not on the car.");
+            return namedOther(app, q, alt, session, "Google Maps is not on the car.");
         }
         if ("waze".equals(choice)) {
             if (installed(WAZE)) {
-                return launchWithText(WAZE, "Waze", placeFor(q));
+                return launchWithText(WAZE, "Waze", placeFor(q, alt));
             }
-            return namedOther(app, q, "Waze is not on the car.");
+            return namedOther(app, q, alt, session, "Waze is not on the car.");
         }
         if ("telenav".equals(choice)) {
-            if (installed(TELENAV)) return viaTelenavResolved(q);
-            return namedOther(app, q, "Telenav is not on the car.");
+            if (installed(TELENAV)) return viaTelenavResolved(q, alt, session);
+            return namedOther(app, q, alt, session, "Telenav is not on the car.");
         }
         // overdrive
         if (!overDriveRoutingReady()) {
             return new Result(VoiceIntentExecutor.FAILED,
                     "OverDrive's own map needs a routing key in its settings.");
         }
-        MapTarget r = resolveForMap(q, true);
+        MapTarget r = resolveForMap(q, alt, true);
         if (r.failure != null) {
             // The driver named OverDrive's map, so a far place is confirmed, not refused.
-            if ("too_far".equals(r.code)) return confirmFar(session, r);
+            if ("too_far".equals(r.code)) return confirmPlace(session, "overdrive", r);
+            // The driver's name was not found: the other name is searched once, and a hit is
+            // confirmed before it is opened.
+            if (triesSecondName(r.code, alt)) {
+                MapTarget a = searchAlt(q, alt);
+                if (a.failure != null) return new Result(VoiceIntentExecutor.FAILED,
+                        namedFailure(a.failure.message));
+                return confirmPlace(session, "overdrive", a);
+            }
             return new Result(VoiceIntentExecutor.FAILED, namedFailure(r.failure.message));
         }
         Result opened = viaOverDriveMap(r);
@@ -591,16 +668,24 @@ final class VoiceNavigator {
         return new Result(VoiceIntentExecutor.DONE, sentMessage(label, place));
     }
 
-    /** A saved place by name ("home", "Work", …), else null. */
-    private static Place savedPlace(String query) {
+    /** A saved place by name ("home", "Work", …) under either the query or its other name, else null. */
+    private static Place savedPlace(String query, String alt) {
         try {
-            for (com.overdrive.app.surveillance.SafeLocation zone
-                    : com.overdrive.app.surveillance.SafeLocationManager.getInstance().getZones()) {
+            List<com.overdrive.app.surveillance.SafeLocation> zones =
+                    com.overdrive.app.surveillance.SafeLocationManager.getInstance().getZones();
+            Place byAlt = null;
+            for (com.overdrive.app.surveillance.SafeLocation zone : zones) {
                 String name = zone.getName();
-                if (name != null && name.trim().equalsIgnoreCase(query)) {
-                    return new Place(name.trim(), zone.getLatitude(), zone.getLongitude());
+                if (name == null) continue;
+                String trimmed = name.trim();
+                if (trimmed.equalsIgnoreCase(query)) {
+                    return new Place(trimmed, zone.getLatitude(), zone.getLongitude());
+                }
+                if (byAlt == null && !alt.isEmpty() && trimmed.equalsIgnoreCase(alt)) {
+                    byAlt = new Place(trimmed, zone.getLatitude(), zone.getLongitude());
                 }
             }
+            return byAlt;
         } catch (Throwable ignored) {
         }
         return null;
@@ -608,8 +693,8 @@ final class VoiceNavigator {
 
     // The place an app is given: the saved place with its coordinates when there is one, else
     // the query text without coordinates.
-    private static Place placeFor(String q) {
-        return placeOrText(savedPlace(q), q);
+    private static Place placeFor(String q, String alt) {
+        return placeOrText(savedPlace(q, alt), q);
     }
 
     /** Telenav routes only to coordinates, so the resolved place is sent as is. */
@@ -641,7 +726,7 @@ final class VoiceNavigator {
 
     // Resolves coordinates (geocoding when needed) and refuses a far, non-saved match;
     // failure is set when navigation cannot continue, else target and km are filled in. code
-    // says which way the place was found (saved or found) or which failure happened
+    // says which way the place was found (saved, found or alt) or which failure happened
     // (not_found, too_far or search_failed).
     static final class MapTarget {
         final Result failure;
@@ -665,8 +750,8 @@ final class VoiceNavigator {
     // The place for a query: a saved place by name wins with no distance limit, else the
     // geocoded place. The distance limit applies only when limit is true (OverDrive's own map);
     // Telenav has no distance limit.
-    private static MapTarget resolveForMap(String q, boolean limit) {
-        Place saved = savedPlace(q);
+    private static MapTarget resolveForMap(String q, String alt, boolean limit) {
+        Place saved = savedPlace(q, alt);
         MapTarget r;
         if (saved != null) {
             double[] fix = currentFix(); // NaN when there is no fix, so km is NaN too
@@ -700,6 +785,27 @@ final class VoiceNavigator {
         }
         logger.info("Voice navigation place: " + r.code); // never the place
         return r;
+    }
+
+    // The other name searched once: a hit is code "alt" (it is confirmed, never opened at once),
+    // a miss is the same not-found failure as the driver's name.
+    private static MapTarget searchAlt(String q, String alt) {
+        Place target = geocode(alt);
+        if (target == null || !target.hasCoordinates()) {
+            com.overdrive.app.navmap.nav.ForwardGeocoder.SearchError err =
+                    com.overdrive.app.navmap.nav.ForwardGeocoder.INSTANCE.getLastError();
+            if (err == com.overdrive.app.navmap.nav.ForwardGeocoder.SearchError.TIMEOUT
+                    || err == com.overdrive.app.navmap.nav.ForwardGeocoder.SearchError.NETWORK) {
+                return new MapTarget(new Result(VoiceIntentExecutor.FAILED,
+                        "The map search could not be reached."), null, Double.NaN, "search_failed");
+            }
+            return new MapTarget(new Result(VoiceIntentExecutor.FAILED,
+                    notFoundReason(q)), null, Double.NaN, "not_found");
+        }
+        double[] fix = currentFix(); // NaN when there is no fix, so km is NaN too
+        double km = distanceKm(fix[0], fix[1], target.lat, target.lng);
+        logger.info("Voice navigation place: alt"); // never the place
+        return new MapTarget(null, target, km, "alt");
     }
 
     // Routing is set up when Google routing is active or a Valhalla key is configured.
