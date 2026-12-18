@@ -114,11 +114,12 @@ public final class VoiceAssistantApiHandler {
         if (!VoiceAssistantConfig.MODE_LOCAL.equals(effectiveMode)
                 && (mode != null || effectiveEnabled)) {
             GenAiConfig genAi = GenAiConfig.fromUnifiedConfig();
-            if (!genAi.isRealtimeConfigured()) {
+            if (!voiceReady(genAi)) {
                 if (mode != null) {
                     Reply refused = error(400, "genai_not_ready",
-                            "Hybrid and GenAI modes need GenAI realtime voice. Turn on GenAI with "
-                                    + "OpenAI or Gemini and choose a realtime voice model first.");
+                            "Hybrid and GenAI modes need AI voice. Turn on GenAI with OpenAI or "
+                                    + "Gemini and a live voice model, or with an OpenAI-compatible "
+                                    + "provider and its voice fields filled in.");
                     refused.json.put("reason", genAiReason(genAi));
                     return refused;
                 }
@@ -358,7 +359,7 @@ public final class VoiceAssistantApiHandler {
         JSONObject genAi = new JSONObject();
         try {
             GenAiConfig config = GenAiConfig.fromUnifiedConfig();
-            genAi.put("ready", config.isRealtimeConfigured());
+            genAi.put("ready", voiceReady(config));
             genAi.put("reason", genAiReason(config));
             genAi.put("provider", config.provider);
             genAi.put("realtimeModel", config.realtimeModel);
@@ -379,10 +380,18 @@ public final class VoiceAssistantApiHandler {
         return genAi;
     }
 
+    /** In-car AI voice can run: a live voice model, or cloud voice on an OpenAI-compatible provider. */
+    static boolean voiceReady(GenAiConfig config) {
+        return config.isRealtimeConfigured() || config.isCloudVoiceConfigured();
+    }
+
     /** Stable code for the settings page; ordered by what the user has to fix first. */
     static String genAiReason(GenAiConfig config) {
-        if (config.isRealtimeConfigured()) return "ready";
+        if (voiceReady(config)) return "ready";
         if (!config.enabled) return "genai_off";
+        if (GenAiConfig.PROVIDER_OPENAI_COMPATIBLE.equals(config.provider)) {
+            return config.isConfigured() ? "no_cloud_voice" : "genai_incomplete";
+        }
         if (!config.supportsNativeRealtimeAudio()) return "provider_unsupported";
         if (!config.isConfigured()) return "genai_incomplete";
         return "no_realtime_model";

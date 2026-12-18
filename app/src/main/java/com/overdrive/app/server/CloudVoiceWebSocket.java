@@ -62,6 +62,11 @@ final class CloudVoiceWebSocket {
                 && (brief == null || brief.trim().isEmpty());
     }
 
+    /** Whether a cloud voice session runs now; the realtime bridge must not start beside it. */
+    static boolean isActive() {
+        return ACTIVE.get() != null;
+    }
+
     public static void stopActive(String reason) {
         Session session = ACTIVE.get();
         if (session != null) session.requestStop(reason);

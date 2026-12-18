@@ -22,6 +22,8 @@ public class VoiceSessionClientContractTest {
             "src/main/java/com/overdrive/app/server/GenAiApiHandler.java";
     private static final String SOCKET =
             "src/main/java/com/overdrive/app/server/GenAiVoiceWebSocket.java";
+    private static final String CLOUD_SOCKET =
+            "src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java";
 
     @Test
     public void gateIsCheckedBeforeThePost() throws Exception {
@@ -91,6 +93,25 @@ public class VoiceSessionClientContractTest {
         // Both provider branches hand the proposal through the token helper.
         assertTrue(socket.contains("call.optString(\"call_id\", \"\")));"));
         assertTrue(socket.contains("call.optString(\"id\", \"\")));"));
+    }
+
+    @Test
+    public void realtimeAndCloudVoiceSessionsNeverRunTogether() throws Exception {
+        String realtime = readProjectFile(SOCKET);
+        int setActive = realtime.indexOf("ACTIVE.compareAndSet(null, session)");
+        assertTrue(setActive >= 0);
+        int cloudCheck = realtime.indexOf("CloudVoiceWebSocket.isActive()");
+        assertTrue(cloudCheck > setActive);
+        int run = realtime.indexOf("session.run();", cloudCheck);
+        assertTrue(run > cloudCheck);
+        assertTrue(realtime.substring(cloudCheck, run).contains("return;"));
+
+        String cloud = readProjectFile(CLOUD_SOCKET);
+        int cloudSet = cloud.indexOf("ACTIVE.compareAndSet(null, session)");
+        assertTrue(cloudSet >= 0);
+        int realtimeCheck = cloud.indexOf("GenAiVoiceWebSocket.activeSessionId() != null");
+        assertTrue(realtimeCheck > cloudSet);
+        assertTrue(cloud.indexOf("session.run();", realtimeCheck) > realtimeCheck);
     }
 
     @Test

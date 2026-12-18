@@ -626,7 +626,7 @@
                                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
                                     </button>
                                 </form>
-                                <div class="ai-voice-note" id="genAiVoiceNote" data-i18n="genai.voice_note">Voice appears only for providers that offer live voice; OverDrive does not convert speech to text as a fallback.</div>
+                                <div class="ai-voice-note" id="genAiVoiceNote" data-i18n="genai.voice_note">The microphone on this page works only with providers that offer live voice. With an OpenAI-compatible provider, voice works hands-free in the car once its voice fields are filled in.</div>
                             </div>
                         </div>
                     </div>
@@ -1068,7 +1068,7 @@
                                                 <label class="md-label" for="genAiTtsVoice" data-i18n="genai.voice_name">Voice</label>
                                             </div>
                                         </div>
-                                        <span class="md-supporting" data-i18n="genai.voice_hint">Fill in all three to talk with the assistant through this provider. Your recorded speech is sent to it.</span>
+                                        <span class="md-supporting" data-i18n="genai.voice_hint">Fill in all three to talk with the assistant hands-free in the car through this provider. Your recorded speech is sent to it.</span>
                                     </div>
                                     <details class="ai-voice-advanced">
                                         <summary data-i18n="genai.voice_other_provider">Use another provider for speech</summary>
@@ -1172,7 +1172,7 @@
                                         </span>
                                         <span class="mode-body">
                                             <span class="mode-name" data-i18n="voice_assistant.mode_hybrid_name">Hybrid (recommended)</span>
-                                            <span class="mode-desc" data-i18n="voice_assistant.mode_hybrid_desc">Common commands run instantly on the car. Anything else goes to your AI provider. Needs internet and an OpenAI or Gemini voice model.</span>
+                                            <span class="mode-desc" data-i18n="voice_assistant.mode_hybrid_desc">Common commands run instantly on the car. Anything else goes to your AI provider. Needs internet and a voice model from your AI provider.</span>
                                         </span>
                                         <span class="mode-radio" aria-hidden="true"></span>
                                     </div>
@@ -1427,7 +1427,7 @@
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/genai.js?v=25"></script>
-    <script src="../shared/voice-assistant.js?v=15"></script>
+    <script src="../shared/voice-assistant.js?v=16"></script>
     <script src="../shared/trip-briefing.js?v=3"></script>
     <script>
         function toggleSidebar() {
