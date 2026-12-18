@@ -369,10 +369,12 @@ window.KM = (function () {
         { id: 'volume_step', i18n: 'keymap.act_volume_step', kind: 'api',
           method: 'POST', path: '/api/vehicle/media', body: '{"target":"volume_step","channel":"media","value":${v}}',
           payloads: [ { v: '1', i18n: 'keymap.volume_up' }, { v: '-1', i18n: 'keymap.volume_down' } ] },
-        // Media transport — controls whatever holds the media session (radio/BT/app).
+        // Media transport — controls whatever holds the media session (radio/BT/app); source_next
+        // moves to the next audio source that can play (audiosrc).
         { id: 'media_control', i18n: 'keymap.act_media_control', kind: 'api',
           method: 'POST', path: '/api/vehicle/media', body: '{"target":"media_key","key":"${v}"}',
-          payloads: [ { v: 'play_pause', i18n: 'keymap.media_play_pause' }, { v: 'next', i18n: 'keymap.media_next' }, { v: 'previous', i18n: 'keymap.media_previous' } ] },
+          payloads: [ { v: 'play_pause', i18n: 'keymap.media_play_pause' }, { v: 'next', i18n: 'keymap.media_next' }, { v: 'previous', i18n: 'keymap.media_previous' },
+                      { v: 'source_next', i18n: 'keymap.media_source_next' } ] },
         // Play audio: the payload dropdown is populated LIVE from the audio library
         // (dynamicPayloads:'audio' → GET /api/audio/library), so a button binds one of
         // the sounds the user uploaded on the Automations page. ${v} = the sound's

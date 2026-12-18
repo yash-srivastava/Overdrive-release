@@ -4495,6 +4495,8 @@ public class VehicleControlApiHandler {
     static boolean dispatchMediaKey(String key) {
         int code;
         switch (key == null ? "" : key.trim().toLowerCase()) {
+            // audiosrc: the next audio source that can play (core's one audio-source model, as the Music card's picker)
+            case "source_next": return nextAudioSource();
             case "play_pause":
             case "toggle":     code = android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; break; // 85
             case "play":       code = android.view.KeyEvent.KEYCODE_MEDIA_PLAY; break;        // 126
@@ -4509,6 +4511,28 @@ public class VehicleControlApiHandler {
         boolean ok = runDetachedShell("input keyevent " + code);
         logger.info("dispatchMediaKey: " + key + " (code=" + code + ") injected ok=" + ok);
         return ok;
+    }
+
+    /**
+     * audiosrc: plays the next audio source after the current one that can play now and that core starts by itself
+     * (BYD's own sources, a player with a session), as the Music card's picker would. Waits only for the switch to go
+     * out, never for it to read back (the hub confirms it on its own).
+     */
+    static boolean nextAudioSource() {
+        java.util.concurrent.CountDownLatch first = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean(false);
+        com.overdrive.app.audio.source.AudioSourceHub.get().next((phase, reason) -> {
+            if (first.getCount() == 0) return;
+            started.set(phase != com.overdrive.rails.CommandResult.PHASE_REVERTED);
+            first.countDown();
+        });
+        try {
+            first.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        logger.info("dispatchMediaKey: source_next " + (started.get() ? "switching" : "nothing else to play"));
+        return started.get();
     }
 
     /**

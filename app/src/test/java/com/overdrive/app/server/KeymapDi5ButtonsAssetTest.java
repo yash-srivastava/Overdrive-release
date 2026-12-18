@@ -63,7 +63,7 @@ public class KeymapDi5ButtonsAssetTest {
     @Test
     public void htmlReferencesTheBumpedKeyMappingScript() throws Exception {
         String html = read("app/src/main/assets/web/local/key-mapping.html");
-        assertTrue("key-mapping.js?v=51 not referenced", html.contains("key-mapping.js?v=51"));
+        assertTrue("key-mapping.js?v=52 not referenced", html.contains("key-mapping.js?v=52"));
     }
 
     @Test
