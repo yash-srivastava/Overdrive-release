@@ -3,6 +3,7 @@ package com.overdrive.app.rails.bar;
 import androidx.annotation.Nullable;
 
 import com.overdrive.app.monitor.GearMonitor;
+import com.overdrive.rails.CameraApps;
 import com.overdrive.rails.bar.BarContract;
 
 /**
@@ -48,25 +49,16 @@ final class BarNativeScreens {
      */
     static final long SETTLE_MS = 1_500L;
 
-    /**
-     * The packages whose screens, in front on display 0, hold the bar away. Add one here when a car shows another BYD
-     * screen that draws to the bottom edge while it is in use.
-     */
-    private static final String[] PACKAGES = {
-            // The camera view: reverse, the 360 view, the turn-signal side view, the radar view (DiLink 3, 4, 100).
-            "com.byd.avc",
-            // DiLink 5's camera app (TsAvmCoordinator binds its AvmAndroidService). Core's bar does not run on
-            // Android 11+ yet; listed so the list is right when it does.
-            "com.ts.avm",
-    };
-
     private BarNativeScreens() {}
 
-    /** Whether {@code pkg}'s screens hold the bar away (an exact package name; null is never listed). */
+    /**
+     * Whether {@code pkg}'s screens, in front on display 0, hold the bar away (an exact package name; null is never
+     * listed): BYD's camera apps ({@link CameraApps}: the camera view on DiLink 3, 4 and 100, DiLink 5's view and its
+     * service; core's bar does not run on Android 11+ yet, so DiLink 5's are listed for when it does). Another BYD
+     * screen that draws to the bottom edge while it is in use joins them here.
+     */
     static boolean listed(@Nullable String pkg) {
-        if (pkg == null) return false;
-        for (String p : PACKAGES) if (p.equals(pkg)) return true;
-        return false;
+        return CameraApps.isCameraApp(pkg);
     }
 
     /** The reasons that hold now: the gear, the app in front on display 0, and the owner of its top window. */

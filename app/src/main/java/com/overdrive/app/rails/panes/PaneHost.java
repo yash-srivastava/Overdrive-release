@@ -282,6 +282,11 @@ public final class PaneHost {
             if (!RailsExtensions.callerAllowed("panes.focusHome")) return;
             post(() -> {
                 if (task > 0) launcherTask = task;
+                // panecam: focusing the home's task brings it in front: never over BYD's camera view
+                if (cameraInFront(PaneTasks.roots())) {
+                    logger.info("Panes: the home's focus asked for with BYD's camera view in front; it stays in front");
+                    return;
+                }
                 PaneTasks.focusTask(task > 0 ? task : launcherTask);
                 watchSoon();
             });
@@ -774,9 +779,9 @@ public final class PaneHost {
     };
 
     /**
-     * panehealth: BYD's camera view (R, the 360 view; com.byd.avc, DiLink 5's com.ts.avm) in front on the head unit, as
-     * the task list the watchdog reads anyway shows it, or R as reverse priority hears it (a view that is no task):
-     * when it closes, every pane that shows looks at what it draws and asks a held start at once, a pane apart
+     * panehealth: BYD's camera view (R, the 360 view; CameraApps: com.byd.avc, DiLink 5's com.byd.avm) in front on the
+     * head unit, as the task list the watchdog reads anyway shows it, or R as reverse priority hears it (a view that is
+     * no task): when it closes, every pane that shows looks at what it draws and asks a held start at once, a pane apart
      * ({@link #VIEW_CLOSED_GAP_MS}). The hidden ones look when they show. Nothing runs for it between the watchdog's
      * looks. Host thread.
      */
@@ -813,6 +818,12 @@ public final class PaneHost {
         logger.info("Panes: BYD's camera view closed after " + ms / 1000 + " s; " + n + " shown pane(s) look at what"
                 + " they draw");
         watchSoon();
+    }
+
+    /** panecam: BYD's camera view ({@link com.overdrive.rails.CameraApps}) is the head unit's front task. */
+    private static boolean cameraInFront(@Nullable List<PaneTasks.Root> roots) {
+        PaneTasks.Root f = PaneTasks.rawFront(roots, android.view.Display.DEFAULT_DISPLAY);
+        return f != null && f.top != null && com.overdrive.rails.CameraApps.isCameraApp(f.top.getPackageName());
     }
 
     /** panehealth: shown panes look one after another this far apart as BYD's camera view closes. */
