@@ -49,7 +49,7 @@ public final class DiLink5AssistOffPlan {
     public static final long VERIFY_POLL_MS = 500L;
 
     /**
-     * Readiness (adapter connected AND CPD getter 1/2, AND positive stationary evidence) must
+     * Readiness (adapter connected AND CPD getter 1/2/3, AND positive stationary evidence) must
      * appear within this after ACC ON.
      */
     public static final long READINESS_DEADLINE_MS = 90_000L;

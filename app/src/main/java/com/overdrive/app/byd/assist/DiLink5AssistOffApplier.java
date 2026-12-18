@@ -44,7 +44,7 @@ import org.json.JSONObject;
  *       change mid-run), so a rapid OFF→ON ends the old run and starts a fresh one that waits for
  *       readiness again.</li>
  *   <li>Readiness before any write: the TS assist adapter manager is connected AND the DiPilot CPD
- *       getter reports a real state (1 or 2) AND there is positive stationary evidence (not needed
+ *       getter reports a real state (1, 2 or 3) AND there is positive stationary evidence (not needed
  *       with the while-driving opt-in, see below). Polled every
  *       {@link #READINESS_POLL_MS} for up to {@link #READINESS_DEADLINE_MS}; never ready, or no
  *       stationary evidence by then → the cycle is skipped and logged.</li>
@@ -314,7 +314,7 @@ public final class DiLink5AssistOffApplier {
             Object dp = collector.diLink5DiPilotDeviceForAssistOff();
             lastCpd = dp != null ? readInt(dp, DiLink5AssistOffControls.CPD.getter) : UNAVAILABLE;
             boolean adapterReady = dp != null
-                    && DiLink5AssistOffControls.isReadinessRead(lastCpd)
+                    && DiLink5AssistOffControls.isSealion7ReadinessRead(lastCpd)
                     && BydDeviceHelper.isDiLink5AdapterReady(context, dp, ASSIST_ADAPTER_GETTER);
             if (adapterReady && !status.isReadinessObserved()) {
                 status.readinessObserved(System.currentTimeMillis());
@@ -376,7 +376,7 @@ public final class DiLink5AssistOffApplier {
         DiLink5AssistOffControls.Spec spec = DiLink5AssistOffControls.spec(control);
         DiLink5AssistOffPlan plan = new DiLink5AssistOffPlan(control);
         int writeValue = spec.offWriteValue;
-        int lastRead = readControlState(dp, spec);
+        int lastRead = readProfileState(dp, spec);
         int before = lastRead;          // readback immediately before the latest write
         int unloggedAttempt = 0;        // attempt whose outcome line has not been logged yet
         while (true) {
@@ -440,6 +440,7 @@ public final class DiLink5AssistOffApplier {
                     String detail = action == Action.ALREADY_OFF
                             ? "already off; no write" : "readback confirmed off";
                     if (control == Control.CPD) {
+                        if (before == 3) detail += "; was on (Delay)";
                         int carSvc = collector.readDiLink5DiPilotCpdStatusForAssistOff();
                         if (carSvc != UNAVAILABLE) detail += "; car_service=" + carSvc;
                     }
@@ -474,7 +475,7 @@ public final class DiLink5AssistOffApplier {
                     return true;
                 }
             }
-            lastRead = readControlState(dp, spec);
+            lastRead = readProfileState(dp, spec);
         }
     }
 
@@ -707,6 +708,20 @@ public final class DiLink5AssistOffApplier {
                     readInt(dp, spec.getter), readInt(dp, spec.fallbackGetter));
         }
         return readInt(dp, spec.getter);
+    }
+
+    /** Sealion 7 profile read: ELKA on its two buses, SLW with 2B4's 2 = off. Parked keeps the above. */
+    private static int readProfileState(Object dp, DiLink5AssistOffControls.Spec spec) {
+        if (spec == DiLink5AssistOffControls.ELKA) {
+            return DiLink5AssistOffControls.combineElkaRead(readInt(dp, spec.getter),
+                    readInt(dp, spec.fallbackGetter),
+                    BydDataCollector.getInstance().hasDiLink5CanMessage(143));
+        }
+        if (spec == DiLink5AssistOffControls.SLW) {
+            return DiLink5AssistOffControls.combineSealion7SlwRead(
+                    readInt(dp, spec.getter), readInt(dp, spec.fallbackGetter));
+        }
+        return readControlState(dp, spec);
     }
 
     private static int readInt(Object device, String getter) {
