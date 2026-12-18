@@ -7222,6 +7222,8 @@
     "keyfob_d50f_experiment_desc": "Tries the DiLink 100 keyfob path on this D50F head unit so you can test it and send us a Camera log. Turn this on and save, then turn on Keyfob detection above. Detection only for locking: in this experiment a missing key never locks the car, even with keyfob locking on (which only runs the key search for the log). Automatic unlock follows your unlock setting; keep Monitor preview on for the first test.",
     "keyfob_d50f_lock": "Experimental: let key departure lock the car (D50F)",
     "keyfob_d50f_lock_desc": "Lets a confirmed missing key lock this D50F car, overriding the detection-only rule above. Needs Keyfob detection, Use keyfob departure for locking and Automatic lock. Monitor preview, power, door and key-inside checks still apply. Try it with Monitor preview on first.",
+    "keyfob_di5_probe": "Experimental: keyfob detection test (DiLink 5)",
+    "keyfob_di5_probe_desc": "Detection only, for a test that sends us a Camera log. While this is on, OverDrive listens for your keyfob's signal and writes what arrives to the Camera log. It never locks or unlocks the car and changes no proximity rule, and it runs even with Proximity access off. Turn it on and save, walk away from the locked car and back with your key, then send a Camera log and turn this off.",
     "keyfob_approach_desc": "Detect your fob while parked for automatic unlock and optional departure locking.",
     "keyfob_lock": "Use keyfob departure for locking",
     "keyfob_lock_desc": "With Automatic lock on, search for the key every 10 seconds and confirm absence after detecting it present. Every enabled phone must also be Away.",

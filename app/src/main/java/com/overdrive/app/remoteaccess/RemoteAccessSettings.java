@@ -129,6 +129,11 @@ public final class RemoteAccessSettings {
      * key inside, phone priority). Not in {@link #defaults()} (implicitly false).
      */
     public static final String KEY_FOB_D50F_LOCK_KEY = "keyFobD50fLock";
+    /**
+     * #2370 opt-in: the detection-only CAN 384 test in the DiLink 5 app process ({@link KeyFobDi5Probe}).
+     * Default off and read only in DiLink 5 mode. Not in {@link #defaults()} (implicitly false).
+     */
+    public static final String KEY_FOB_DI5_PROBE_KEY = "keyFobDi5Probe";
     public static final String SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT = "sealion7RequireAwayBeforeDisconnect";
     private static final String[] BOOLEAN_KEYS = {
             "enabled", "unlockEnabled", "lockEnabled", "dryRun", "keepBluetoothOn", "notifyPush", "notifyTelegram",
@@ -137,7 +142,8 @@ public final class RemoteAccessSettings {
             DI5_LOCK_SETTINGS_EXPLICIT_KEY, CONFIRM_WITH_VEHICLE_KEY, TIMING_EXPLICIT_KEY,
             UNLOCK_TRIGGER_EXPLICIT_KEY, LOCK_WAITS_FOR_KEY_ABSENCE_KEY, KEY_FOB_LOCK_EXPLICIT_KEY,
             PHONE_PRIORITY_KEY, LOCK_WITH_KEY_INSIDE_KEY, PARKED_PHONE_AUDIO_OFF_KEY,
-            KEY_FOB_D50F_EXPERIMENT_KEY, KEY_FOB_D50F_LOCK_KEY, SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT
+            KEY_FOB_D50F_EXPERIMENT_KEY, KEY_FOB_D50F_LOCK_KEY, KEY_FOB_DI5_PROBE_KEY,
+            SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT
     };
     private static final String[] NUMBER_KEYS = {
             "nearThreshold", "awayThreshold", "windowMs", "dwellMs", "nearWindowMs", "nearDwellMs",
@@ -268,6 +274,11 @@ public final class RemoteAccessSettings {
     /** #1860 D50F keyfob experiment opt-in as saved; false for a null object or anything but true. */
     public static boolean keyFobD50fExperiment(JSONObject settings) {
         return settings != null && Boolean.TRUE.equals(settings.opt(KEY_FOB_D50F_EXPERIMENT_KEY));
+    }
+
+    /** #2370 DiLink 5 keyfob detection test opt-in as saved; false for a null object or anything but true. */
+    public static boolean keyFobDi5Probe(JSONObject settings) {
+        return settings != null && Boolean.TRUE.equals(settings.opt(KEY_FOB_DI5_PROBE_KEY));
     }
 
     /** #1860 D50F departure lock opt-in; only together with the experiment opt-in. */

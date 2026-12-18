@@ -2762,6 +2762,9 @@ public final class RemoteAccessApiHandler {
             if (D50F_CAPABILITY_LOG.changed(line))
                 com.overdrive.app.daemon.CameraDaemon.log(com.overdrive.app.remoteaccess.KeyFobD50fExperiment.LOG_PREFIX + line);
         }
+        // #2370: the DiLink 5 keyfob detection test switch is offered in DiLink 5 mode only.
+        if (com.overdrive.app.remoteaccess.KeyFobDi5Probe.offered())
+            result.getJSONObject("capabilities").put("keyFobDi5Probe", true);
         return result;
     }
 
