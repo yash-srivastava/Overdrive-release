@@ -14,7 +14,7 @@ import java.util.Set;
  * Matches a spoken app name ("Open YouTube Music") to one of the installed launchable apps
  * reported by {@code AppLauncher.listLaunchableApps()}. Pure Java + org.json so it is JVM-testable.
  */
-final class VoiceAppOpener {
+public final class VoiceAppOpener {
 
     /** The one app word stripped from a query's end; never from its start, so "apple" stays intact. */
     private static final String TRAILING = "app";
@@ -85,7 +85,7 @@ final class VoiceAppOpener {
      * Dot-bounded fragment match: the fragment must appear as whole dot-delimited segments, so
      * "android.youtube" never matches "com.example.android.apps.youtube.music".
      */
-    private static boolean pkgMatchesFragment(String pkg, String fragment) {
+    static boolean pkgMatchesFragment(String pkg, String fragment) {
         return !pkg.isEmpty() && ("." + pkg + ".").contains("." + fragment + ".");
     }
 
@@ -97,7 +97,7 @@ final class VoiceAppOpener {
      * then exact stripped labels, prefixes, substrings and package-name matches, and within the
      * winning tier the shortest label wins (ties keep list order).
      */
-    static JSONObject match(String query, JSONArray apps) {
+    public static JSONObject match(String query, JSONArray apps) {
         String q = cleanQuery(query);
         if (q.isEmpty() || apps == null) return null;
 

@@ -64,6 +64,7 @@ public final class GenAiVoiceCommand {
     private static final int DELTA_MAX = 10;
     private static final int QUERY_MAX = 200;
     private static final int ARTIST_MAX = 100;
+    private static final int MEDIA_APP_MAX = 40;
     private static final int NUMBER_MAX = 24;
     private static final int TOKEN_MAX = 12;
 
@@ -138,6 +139,10 @@ public final class GenAiVoiceCommand {
             if (!kind.isEmpty()) slots.put("kind", kind);
             String artist = text(args, "artist", ARTIST_MAX);
             if (!artist.isEmpty()) slots.put("artist", artist);
+            String app = text(args, "media_app", MEDIA_APP_MAX);
+            if (!app.isEmpty() && ("media.search".equals(intent) || "media.play".equals(intent))) {
+                slots.put("app", app);
+            }
             String number = text(args, "number", NUMBER_MAX);
             if (!number.isEmpty()) slots.put("number", number);
             JSONObject request = new JSONObject()
@@ -214,6 +219,7 @@ public final class GenAiVoiceCommand {
             {"query", "Destination for nav.go (a place, an address, or a saved place such as Home), the contact name for phone.call, or for media.search only the name of what to play, as the driver said it, without words such as play, songs, music or on Spotify, or for app.open the app's name as on its icon, in English when it has one (YouTube Music), or the exact name from a failed app.open's installed list; empty when unused."},
             {"media_kind", "What media.search plays: song (query is its title), artist, album, playlist (also a genre, mood or chart, such as lofi, Punjabi or Top 50 India), or liked (the driver's liked songs, query empty); none when unused."},
             {"artist", "For media.search, the artist when the driver names one with a song or album (Tum Hi Ho by Arijit Singh: query Tum Hi Ho, artist Arijit Singh); empty when unused."},
+            {"media_app", "For media.search and media.play, the app the driver named, in English as on its icon (Spotify, YouTube Music, YouTube), whatever language the driver speaks; empty when the driver named none, never pick one yourself."},
             {"number", "Phone number for phone.call when the driver says digits; empty when unused."},
             {"confirm_token", "Only when repeating a call after needs_confirmation and a clear yes: the token it returned; empty otherwise."},
     };
@@ -291,6 +297,9 @@ public final class GenAiVoiceCommand {
                 .put("artist", new JSONObject()
                         .put("type", "string")
                         .put("maxLength", ARTIST_MAX))
+                .put("media_app", new JSONObject()
+                        .put("type", "string")
+                        .put("maxLength", MEDIA_APP_MAX))
                 .put("number", new JSONObject()
                         .put("type", "string")
                         .put("maxLength", NUMBER_MAX))
@@ -323,6 +332,7 @@ public final class GenAiVoiceCommand {
                         .put("query")
                         .put("media_kind")
                         .put("artist")
+                        .put("media_app")
                         .put("number")
                         .put("confirm_token"))
                 .put("properties", properties);
@@ -350,7 +360,7 @@ public final class GenAiVoiceCommand {
                 + "heating or ventilation, steering wheel heat, sunshade, windows, ambient "
                 + "lights, or saving a dashcam clip; also music (pause, play, next, previous, "
                 + "volume, or media.search to play a named song, artist, album, playlist or mood, "
-                + "or the driver's liked songs, in the car's music app), navigation to a place, "
+                + "or the driver's liked songs, in the app the driver names, else the car's music app), navigation to a place, "
                 + "calling a contact or number, opening an installed app on the screen by its "
                 + "name (app.open; it only opens the app, never starts music, and media.play "
                 + "never opens an app), locking or "
@@ -361,9 +371,11 @@ public final class GenAiVoiceCommand {
                 + "and battery hold, drive settings, and turning driver assistance on (never off). "
                 + "Fill every field; send none, -1, 0 or an empty string for fields the command "
                 + "does not use. Call it only for an explicit request with every detail known, "
-                + "never for questions. media.play resumes whatever the car was playing: call it "
-                + "at once for play, resume, continue or start the music, without asking what to "
-                + "play. media.search plays the closest match at once: never ask which version, "
+                + "never for questions. media.play resumes whatever the car was playing, or the "
+                + "app in media_app when the driver names one: call it at once for play, resume, "
+                + "continue or start the music when no song, artist or playlist is named, without "
+                + "asking what to play. media.search plays the closest match at once: never ask "
+                + "which version, "
                 + "artist, album or language, and never answer a music request from your own "
                 + "playback, which cannot reach the car's speakers. "
                 + "A needs_confirmation status means: ask the driver its "

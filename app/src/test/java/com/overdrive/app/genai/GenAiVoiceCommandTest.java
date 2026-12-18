@@ -204,6 +204,59 @@ public class GenAiVoiceCommandTest {
         assertEquals("YouTube Music", request.getJSONObject("slots").getString("query"));
     }
 
+    @Test
+    public void mediaAppGoesToTheAppSlotForMediaSearchAndMediaPlay() throws Exception {
+        // The app the driver named, in English, whatever language the query is in.
+        JSONObject slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "media.search").put("query", "เพลงรัก")
+                .put("media_app", "Spotify"), "u", "th")
+                .getJSONObject("slots");
+        assertEquals("Spotify", slots.getString("app"));
+        slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "media.search").put("query", "तुम ही हो")
+                .put("media_app", "YouTube Music"), "u", "hi")
+                .getJSONObject("slots");
+        assertEquals("YouTube Music", slots.getString("app"));
+        // media.play keeps the named app too (resume it in that app).
+        slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "media.play").put("media_app", "Spotify"), "u", "en")
+                .getJSONObject("slots");
+        assertEquals("Spotify", slots.getString("app"));
+        // Empty and "none" give no "app" slot.
+        for (String none : new String[] {"", "none"}) {
+            slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                    .put("intent", "media.search").put("query", "Big C")
+                    .put("media_app", none), "u", "en")
+                    .getJSONObject("slots");
+            assertFalse(slots.has("app"));
+            slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                    .put("intent", "media.play").put("media_app", none), "u", "en")
+                    .getJSONObject("slots");
+            assertFalse(slots.has("app"));
+        }
+        // The other media intents and nav.go drop the value.
+        for (String intent : new String[] {"media.pause", "media.next", "media.previous", "nav.go"}) {
+            slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                    .put("intent", intent)
+                    .put("query", intent.equals("nav.go") ? "Big C" : "none")
+                    .put("media_app", "Spotify"), "u", "en")
+                    .getJSONObject("slots");
+            assertFalse(intent, slots.has("app"));
+        }
+    }
+
+    @Test
+    public void theToolDescriptionNamesTheMediaAppForPlayAndSearch() throws Exception {
+        String description = GenAiVoiceCommand.openAiTool().getString("description");
+        assertTrue(description.contains("media.play resumes whatever the car was playing, or the "
+                + "app in media_app when the driver names one"));
+        assertTrue(description.contains("when no song, artist or playlist is named, without "
+                + "asking what to play"));
+        // The media_app field guide covers both intents.
+        String guide = GenAiVoiceCommand.fieldGuide();
+        assertTrue(guide.contains("For media.search and media.play, the app the driver named"));
+    }
+
     private static JSONObject sentinels() throws Exception {
         return new JSONObject()
                 .put("on", "none")
@@ -212,6 +265,7 @@ public class GenAiVoiceCommandTest {
                 .put("level", -1)
                 .put("celsius", -1)
                 .put("delta", 0)
-                .put("goal", "none");
+                .put("goal", "none")
+                .put("media_app", "");
     }
 }

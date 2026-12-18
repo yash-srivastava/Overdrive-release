@@ -102,6 +102,55 @@ public class VoiceIntentExecutorContractTest {
         assertEquals(1, VoiceIntentExecutor.tierOf("app.open"));
     }
 
+    @Test
+    public void mediaSearchCarriesTheNamedAppAndItsReasons() throws Exception {
+        String body = block(readProjectFile(EXECUTOR),
+                "    private static void mediaSearch(Plan plan, JSONObject slots) {");
+        assertTrue(body.contains(".with(\"app\","));
+        assertTrue(body.contains("\"rejected\""));
+        assertTrue(body.contains("\"app_not_found\""));
+    }
+
+    @Test
+    public void mediaPlayPassesTheNamedAppOnAndTheOthersDoNot() throws Exception {
+        String body = block(readProjectFile(EXECUTOR),
+                "    private static boolean runExtended(Plan plan, String intent, JSONObject slots) {");
+        assertTrue(body.contains("case \"media.play\": media(plan, \"play\", slots.optString(\"app\", \"\"));"));
+        assertTrue(body.contains("case \"media.pause\": media(plan, \"pause\", \"\");"));
+        assertTrue(body.contains("case \"media.next\": media(plan, \"next\", \"\");"));
+        assertTrue(body.contains("case \"media.previous\": media(plan, \"previous\", \"\");"));
+    }
+
+    @Test
+    public void theNamedPlaySuccessMessageNamesThePlayingApp() throws Exception {
+        assertEquals("Playing.", VoiceIntentExecutor.playSuccessMessage(
+                new JSONObject().put("app", "")));
+        assertEquals("Playing.", VoiceIntentExecutor.playSuccessMessage(null));
+        assertEquals("Playing in Spotify.", VoiceIntentExecutor.playSuccessMessage(
+                new JSONObject().put("app", "Spotify")));
+    }
+
+    @Test
+    public void theNamedPlayFailureMessagesNameTheAppAndTheReason() {
+        assertEquals("That music app is not on the car or did not open.",
+                VoiceIntentExecutor.appNotFoundMessage());
+        assertEquals("Spotify is open, but it did not start playing. Ask what to play.",
+                VoiceIntentExecutor.namedPlayDidNotStartMessage("Spotify"));
+        assertEquals("YouTube Music is open, but it did not start playing. Ask what to play.",
+                VoiceIntentExecutor.namedPlayDidNotStartMessage("YouTube Music"));
+    }
+
+    @Test
+    public void theSearchSuccessMessageUsesOnlyTheKnownParts() {
+        assertEquals("Playing.", VoiceIntentExecutor.searchSuccessMessage("", "", ""));
+        assertEquals("Playing in Spotify.", VoiceIntentExecutor.searchSuccessMessage("", "", "Spotify"));
+        assertEquals("Playing Tum Hi Ho.", VoiceIntentExecutor.searchSuccessMessage("Tum Hi Ho", "", ""));
+        assertEquals("Playing Tum Hi Ho by Arijit Singh.",
+                VoiceIntentExecutor.searchSuccessMessage("Tum Hi Ho", "Arijit Singh", ""));
+        assertEquals("Playing Tum Hi Ho by Arijit Singh in Spotify.",
+                VoiceIntentExecutor.searchSuccessMessage("Tum Hi Ho", "Arijit Singh", "Spotify"));
+    }
+
     /** Returns the text between a method's opening line and its closing brace at the same indent. */
     private static String block(String src, String openingLine) {
         int start = src.indexOf(openingLine);
