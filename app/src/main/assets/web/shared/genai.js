@@ -350,7 +350,7 @@
             this.setValue('genAiHeaders', this.headersToText(s.customHeaders));
             this.setValue('genAiModel', s.model || '');
             this.setValue('genAiRealtimeModel', s.realtimeModel || '');
-            this.setValue('genAiMaxTokens', s.maxOutputTokens || 1200);
+            this.setValue('genAiMaxTokens', s.maxOutputTokens || 4096);
             this.setValue('genAiInsightSchedule', s.insightSchedule || 'off');
             this.setValue('genAiInsightMode', s.insightMode || 'overview');
             this.setValue(
@@ -668,7 +668,7 @@
                 model: this.value('genAiModel'),
                 realtimeModel: this.value('genAiRealtimeModel'),
                 realtimeVoice: this.value('genAiRealtimeVoice'),
-                maxOutputTokens: parseInt(this.value('genAiMaxTokens'), 10) || 1200,
+                maxOutputTokens: parseInt(this.value('genAiMaxTokens'), 10) || 4096,
                 customHeaders: headers
             };
             var key = this.value('genAiApiKey').trim();
