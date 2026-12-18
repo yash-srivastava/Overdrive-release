@@ -2606,6 +2606,9 @@ BYD.surveillance = {
         } else if (control === 'cpd') {
             body += ' ' + t('surveillance.assist_off_cpd_desc',
                 'For cars with no cabin-camera child presence detection switch, such as the Sealion 7 model.');
+        } else if (scope === 'sealion7' && ['dms', 'slw'].indexOf(control) >= 0) {
+            body += ' ' + t('surveillance.assist_off_reapply_note',
+                'If the car turns it back on within the first 5 minutes, OverDrive switches it off again (up to 3 times).');
         }
         const proceed = BYD.utils.confirmDialog({
             title: drive
@@ -2700,7 +2703,8 @@ BYD.surveillance = {
                 row.style.display = partial && !on ? 'none' : '';
                 if (control !== 'whileDriving') {
                     const suffix = parked.includes(control) ? '_parked_desc'
-                        : d50f && control === 'dms' ? '_desc_d50f' : '_desc';
+                        : d50f && control === 'dms' ? '_desc_d50f'
+                        : control === 'dms' ? '_readback_desc' : '_desc';
                     this._setAssistOffText(row.querySelector('.setting-desc'),
                         'surveillance.assist_off_' + control + suffix);
                 }

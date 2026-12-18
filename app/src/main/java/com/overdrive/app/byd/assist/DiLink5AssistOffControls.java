@@ -25,7 +25,7 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
  *       (on the Sealion 7 profile 2B4 also 2), 1 when on. Both frames are read and combined
  *       fail-closed so an unpopulated 0 on one frame never masks a 1 on the other.</li>
  *   <li>DMS: no DiPilot getter/setter tracks the real switch; it goes through the raw-Parcel
- *       settings client and is only ever "request sent".</li>
+ *       settings client, read back through its callback ({@link DiLink5DmsSettingsClient}).</li>
  * </ul>
  * The lane and SLW getters are ambiguous right after power-on: 0 means both "off" and "car service
  * not connected". A 0 is therefore trusted only once readiness (CPD getter 1 or 2, on the Sealion 7
@@ -36,7 +36,7 @@ public final class DiLink5AssistOffControls {
     /** Same sentinel as {@code BydVehicleData.UNAVAILABLE}; kept local so this class stays pure. */
     public static final int READ_UNAVAILABLE = Integer.MIN_VALUE;
 
-    /** Readback-driven route of one control. DMS has none (Binder client, no readback). */
+    /** Readback-driven route of one control. DMS has none (settings Binder client). */
     public static final class Spec {
         public final Control control;
         public final String setter;
@@ -88,6 +88,11 @@ public final class DiLink5AssistOffControls {
             case SLW: return SLW;
             default: return null;
         }
+    }
+
+    /** A clean ON read of SLW (combined), never a failed or unknown one. */
+    public static boolean isOn(Control control, int read) {
+        return control == Control.SLW && read == 1;
     }
 
     /**
