@@ -48,6 +48,30 @@ public class BarLayerTest {
     }
 
     @Test
+    public void eachAsk_saysWhatItDid_forTheDebugLog() {
+        BarLayer l = layer();
+        l.ask(0, O, 0L);
+        assertEquals(BarLayer.ASK_NO_FRAME, l.why());
+        l.ask(1, O, 5L);
+        assertEquals(BarLayer.ASK_OLD_EPOCH, l.why());
+        l.ask(0, 7, 5L);
+        assertEquals(BarLayer.ASK_UNKNOWN, l.why());
+        l.ask(0, T, 0L);
+        assertEquals(BarLayer.ASK_ALREADY, l.why());
+        assertEquals(O, l.ask(0, O, 5L));
+        assertEquals(BarLayer.ASK_DONE, l.why());
+        l.ask(0, O, 6L);
+        assertEquals(BarLayer.ASK_ALREADY, l.why());
+        l.showing(1920, 160);
+        l.ask(0, O, 7L);
+        assertEquals("a resize first, whatever the epoch", BarLayer.ASK_RESIZING, l.why());
+        assertEquals("1920x104", l.size());
+        assertEquals("refused: a resize is under way", BarLayer.describe(BarLayer.ASK_RESIZING));
+        l.ask(0, T, 0L);
+        assertEquals(BarLayer.ASK_ALREADY, l.why());
+    }
+
+    @Test
     public void translucentOnAsk_atAnyEpoch() {
         BarLayer l = layer();
         assertEquals("already translucent", BarLayer.KEEP, l.ask(0, T, 0L));

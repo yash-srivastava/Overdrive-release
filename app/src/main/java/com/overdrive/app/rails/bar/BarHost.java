@@ -3374,8 +3374,14 @@ public final class BarHost {
             // passes the surface's own news (onSurface, onSurfaceGone)
             ui.post(() -> {
                 IBarCallback t = inputTarget;
-                if (t == null || t.asBinder() != b || windows == null) return;
-                int[] answer = windows.setLayer(surface, generation, epoch, mode, frame);
+                if (t == null || t.asBinder() != b || windows == null) {
+                    if (com.overdrive.app.BuildConfig.DEBUG) {
+                        log.info("Bar layer: ask #" + seq + " for surface " + surface + " dropped: "
+                                + (windows == null ? "no windows" : "not from the attached renderer"));
+                    }
+                    return;
+                }
+                int[] answer = windows.setLayer(surface, generation, epoch, mode, frame, seq);
                 if (answer == null) return;
                 try {
                     t.onLayer(surface, generation, answer[0], answer[1], seq);
