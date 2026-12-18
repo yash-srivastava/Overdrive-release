@@ -241,9 +241,18 @@ final class MediaSessionControl {
 
     /** The first active session, in priority order, whose state is playing; null when none plays. */
     static Session playing(List<Session> sessions) {
+        return playing(sessions, "");
+    }
+
+    /**
+     * The first active session of {@code pkg} whose state is playing (any app when {@code pkg} is
+     * empty); null when none plays. Another app playing never counts for a named {@code pkg}.
+     */
+    static Session playing(List<Session> sessions, String pkg) {
         if (sessions == null) return null;
         for (Session s : sessions) {
-            if (s.active && isPlayingState(s.state)) return s;
+            if (!s.active || !isPlayingState(s.state)) continue;
+            if (pkg == null || pkg.isEmpty() || s.pkg.equals(pkg)) return s;
         }
         return null;
     }
@@ -425,7 +434,7 @@ final class MediaSessionControl {
                 case ACTION_PAUSE:
                     return req.optBoolean("verify", false) ? stop() : pause();
                 case ACTION_PLAY:
-                    return play();
+                    return play(req.optString("app", ""));
                 case ACTION_NEXT:
                 case ACTION_PREVIOUS:
                     return transportCommand(action);
@@ -807,42 +816,79 @@ final class MediaSessionControl {
      * PLAY key, then the input-layer key, each kept only until something is seen playing. PLAY is
      * idempotent, so a slow player that starts late is not toggled back off. {@code playing} is
      * meaningful only when {@code verified}; without any visible session it stays a blind key.
+     * With a named app the play goes only to that app's own controller and is confirmed only when
+     * that app plays; neither the AudioManager key nor the input-layer key is used for it (both go
+     * to whichever app Android picks), and nothing else is played instead.
      */
-    static JSONObject play() throws Exception {
+    static JSONObject play(String rawApp) throws Exception {
         long started = android.os.SystemClock.elapsedRealtime();
+        String app = rawApp == null ? "" : rawApp.trim();
+        boolean named = !app.isEmpty();
         Read read = read();
-        Session already = playing(read.sessions);
+        Session target = null;
+        String reason = null;
+        Session confirmed = null;
+        if (named) {
+            // Find the named app's session, opening it if needed (never another app's).
+            NamedResolve resolved = resolveNamedApp(read, app, started, true);
+            read = resolved.read;
+            target = resolved.target;
+            // Not on the car, or launched but no session appeared.
+            if (target == null) {
+                reason = resolved.launched ? "no_session" : "app_not_found";
+            } else {
+                // "Already playing" counts only when the named app is the one playing.
+                confirmed = playing(read.sessions, target.pkg);
+            }
+        } else {
+            confirmed = playing(read.sessions);
+        }
         // A session can stay "playing" over a stopped player (the in-car Spotify after a pause).
-        if (already != null && Boolean.FALSE.equals(playerStarted(already.pkg))) already = null;
+        if (confirmed != null && Boolean.FALSE.equals(playerStarted(confirmed.pkg))) confirmed = null;
+        if (!named) {
+            // The playing session when there is one, else where media keys are delivered.
+            target = confirmed != null ? confirmed : playTarget(read.sessions, lastPlayingPkg);
+        }
         boolean visible = !SOURCE_UNKNOWN.equals(read.source);
-        Session target = already != null ? already : playTarget(read.sessions, lastPlayingPkg);
         StringBuilder tried = new StringBuilder();
-        boolean sent = already != null;
-        boolean nowPlaying = already != null;
-        if (!nowPlaying && visible && transport(read.controllerFor(target), false)) {
-            sent = true;
-            tried.append(METHOD_SESSION);
-            nowPlaying = playingWithin(PLAY_SESSION_VERIFY_MS);
+        boolean sent = confirmed != null;
+        // The package to wait for: the named app's, or any app when none was named.
+        String want = named && target != null ? target.pkg : "";
+        if (reason == null && confirmed == null) {
+            if (visible && transport(read.controllerFor(target), false)) {
+                sent = true;
+                tried.append(METHOD_SESSION);
+                confirmed = playingWithin(PLAY_SESSION_VERIFY_MS, want);
+            }
+            // A named app takes the key only on its own controller; the AudioManager key goes to
+            // whichever app Android picks.
+            boolean dispatch = named ? dispatchToController(read.controllerFor(target),
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
+                    : dispatchKey(read.controllerFor(target), android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
+            if (confirmed == null && visible && dispatch) {
+                sent = true;
+                tried.append(tried.length() > 0 ? "," : "").append(METHOD_DISPATCH);
+                confirmed = playingWithin(PLAY_KEY_VERIFY_MS, want);
+            }
+            // The input-layer key goes to whichever app Android picks: never for a named app.
+            if (confirmed == null && !named && VehicleControlApiHandler.dispatchMediaKey(ACTION_PLAY)) {
+                sent = true;
+                tried.append(tried.length() > 0 ? "," : "").append(METHOD_KEY);
+                if (visible) confirmed = playingWithin(PLAY_KEY_VERIFY_MS, want);
+            }
         }
-        if (!nowPlaying && visible
-                && dispatchKey(read.controllerFor(target), android.view.KeyEvent.KEYCODE_MEDIA_PLAY)) {
-            sent = true;
-            tried.append(tried.length() > 0 ? "," : "").append(METHOD_DISPATCH);
-            nowPlaying = playingWithin(PLAY_KEY_VERIFY_MS);
-        }
-        if (!nowPlaying && VehicleControlApiHandler.dispatchMediaKey(ACTION_PLAY)) {
-            sent = true;
-            tried.append(tried.length() > 0 ? "," : "").append(METHOD_KEY);
-            if (visible) nowPlaying = playingWithin(PLAY_KEY_VERIFY_MS);
-        }
+        if (named && confirmed == null && reason == null) reason = "not_played";
+        boolean nowPlaying = confirmed != null;
         long ms = android.os.SystemClock.elapsedRealtime() - started;
         String pkg = target == null ? "" : target.pkg;
-        String method = already != null ? METHOD_NONE : tried.length() == 0 ? METHOD_NONE : tried.toString();
+        String method = tried.length() == 0 ? METHOD_NONE : tried.toString();
         logger.info("Media session play: playing=" + (visible ? String.valueOf(nowPlaying) : "unknown")
-                + (already != null ? " (already)" : "") + " package=" + (pkg.isEmpty() ? "-" : pkg)
+                + (nowPlaying && tried.length() == 0 ? " (already)" : "")
+                + " package=" + (pkg.isEmpty() ? "-" : pkg)
                 + " state=" + (target == null ? STATE_UNKNOWN : target.state) + " method=" + method
+                + " app=" + named + (reason != null ? " reason=" + reason : "")
                 + " source=" + read.source + " " + ms + " ms");
-        return new JSONObject()
+        JSONObject out = new JSONObject()
                 .put("success", true)
                 .put("target", "media_session")
                 .put("action", ACTION_PLAY)
@@ -850,27 +896,32 @@ final class MediaSessionControl {
                 .put("verified", visible)
                 .put("playing", nowPlaying)
                 .put("package", pkg)
+                .put("app", confirmed == null ? "" : labelOf(confirmed.pkg))
                 .put("previousState", target == null ? STATE_UNKNOWN : target.state)
                 .put("method", method)
                 .put("source", read.source)
                 .put("ms", ms);
+        if (reason != null) out.put("reason", reason);
+        return out;
     }
 
     /**
-     * Re-reads the sessions until one plays (and, when the player list is readable, its player
-     * has started), for at most {@code budgetMs}.
+     * Re-reads the sessions until one of {@code pkg} plays (and, when the player list is readable,
+     * its player has started), for at most {@code budgetMs}; {@code pkg} empty means any app.
+     * Returns the playing session, or null.
      */
-    private static boolean playingWithin(long budgetMs) {
+    private static Session playingWithin(long budgetMs, String pkg) {
         long deadline = android.os.SystemClock.elapsedRealtime() + budgetMs;
         while (true) {
-            Session now = playing(read().sessions);
-            if (now != null && !Boolean.FALSE.equals(playerStarted(now.pkg))) return true;
-            if (android.os.SystemClock.elapsedRealtime() + VERIFY_POLL_MS > deadline) return false;
+            Session now = pkg.isEmpty() ? playing(read().sessions)
+                    : playing(read().sessions, pkg);
+            if (now != null && !Boolean.FALSE.equals(playerStarted(now.pkg))) return now;
+            if (android.os.SystemClock.elapsedRealtime() + VERIFY_POLL_MS > deadline) return null;
             try {
                 Thread.sleep(VERIFY_POLL_MS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return false;
+                return null;
             }
         }
     }
@@ -894,19 +945,11 @@ final class MediaSessionControl {
         boolean launched = false;
         boolean appNotFound = false;
         if (!app.isEmpty()) {
-            target = namedTarget(read, app);
-            if (target == null && (!query.isEmpty() || KIND_LIKED.equals(kind))) {
-                // The named app's session is not visible yet: open it, then wait for it.
-                JSONObject launchable = com.overdrive.app.voice.daemon.VoiceAppOpener.match(
-                        app, com.overdrive.app.launcher.AppLauncher.listLaunchableApps());
-                if (launchable != null && com.overdrive.app.launcher.AppLauncher.launch(
-                        launchable.optString("package"), false)) {
-                    launched = true;
-                    read = waitForTarget(read, started + LAUNCH_WAIT_MS,
-                            r -> namedTarget(r, app));
-                    target = namedTarget(read, app);
-                }
-            }
+            NamedResolve resolved = resolveNamedApp(read, app, started,
+                    !query.isEmpty() || KIND_LIKED.equals(kind));
+            read = resolved.read;
+            target = resolved.target;
+            launched = resolved.launched;
             // Never fall back to another app when the driver named one.
             if (target == null) appNotFound = true;
         } else {
@@ -1003,6 +1046,7 @@ final class MediaSessionControl {
                 .put("sent", sent)
                 .put("playing", nowPlaying)
                 .put("package", pkg)
+                .put("app", nowPlaying ? labelOf(pkg) : "")
                 .put("title", title)
                 .put("artist", by)
                 .put("ms", ms);
@@ -1049,6 +1093,41 @@ final class MediaSessionControl {
             read = read();
         }
         return read;
+    }
+
+    /** The result of resolving a named app to a session: the session, or null when none. */
+    private static final class NamedResolve {
+        final Read read;
+        final Session target;
+        /** True when the app was launched (whether or not a session then appeared). */
+        final boolean launched;
+
+        NamedResolve(Read read, Session target, boolean launched) {
+            this.read = read;
+            this.target = target;
+            this.launched = launched;
+        }
+    }
+
+    /**
+     * Finds the named app's session, opening the app and waiting for its session when it is not
+     * visible yet (as a search does); never falls back to another app.
+     */
+    private static NamedResolve resolveNamedApp(Read read, String app, long started, boolean launch) {
+        Session target = namedTarget(read, app);
+        if (target == null && launch) {
+            // The named app's session is not visible yet: open it, then wait for it.
+            JSONObject launchable = com.overdrive.app.voice.daemon.VoiceAppOpener.match(
+                    app, com.overdrive.app.launcher.AppLauncher.listLaunchableApps());
+            boolean didLaunch = launchable != null && com.overdrive.app.launcher.AppLauncher.launch(
+                    launchable.optString("package"), false);
+            if (didLaunch) {
+                read = waitForTarget(read, started + LAUNCH_WAIT_MS, r -> namedTarget(r, app));
+                target = namedTarget(read, app);
+            }
+            return new NamedResolve(read, target, didLaunch);
+        }
+        return new NamedResolve(read, target, false);
     }
 
     /** The session of the app the driver named (by its label or package), preferring one that takes searches; null when none matches. */
@@ -1214,23 +1293,32 @@ final class MediaSessionControl {
     }
 
     /**
+     * A complete DOWN+UP media key to that session's own controller (instant, no shell); true only
+     * when both were taken, false for a null controller or a controller that did not take them.
+     */
+    private static boolean dispatchToController(android.media.session.MediaController controller,
+                                                int keyCode) {
+        if (controller == null) return false;
+        long at = android.os.SystemClock.uptimeMillis();
+        try {
+            boolean down = controller.dispatchMediaButtonEvent(new android.view.KeyEvent(at, at,
+                    android.view.KeyEvent.ACTION_DOWN, keyCode, 0));
+            boolean up = controller.dispatchMediaButtonEvent(new android.view.KeyEvent(at, at,
+                    android.view.KeyEvent.ACTION_UP, keyCode, 0));
+            if (down && up) return true;
+        } catch (Throwable t) {
+            logger.warn("Media button " + keyCode + " via controller failed: " + t.getMessage());
+        }
+        return false;
+    }
+
+    /**
      * A complete DOWN+UP media key in this process (instant, no shell): to that session's own
-     * controller when there is one, else through AudioManager, which needs an app context the
+     * controller when it takes it, else through AudioManager, which needs an app context the
      * daemon does not have (it threw a NullPointerException on every call in the 2026-10-13 log).
      */
     private static boolean dispatchKey(android.media.session.MediaController controller, int keyCode) {
-        long at = android.os.SystemClock.uptimeMillis();
-        if (controller != null) {
-            try {
-                boolean down = controller.dispatchMediaButtonEvent(new android.view.KeyEvent(at, at,
-                        android.view.KeyEvent.ACTION_DOWN, keyCode, 0));
-                boolean up = controller.dispatchMediaButtonEvent(new android.view.KeyEvent(at, at,
-                        android.view.KeyEvent.ACTION_UP, keyCode, 0));
-                if (down && up) return true;
-            } catch (Throwable t) {
-                logger.warn("Media button " + keyCode + " via controller failed: " + t.getMessage());
-            }
-        }
+        if (dispatchToController(controller, keyCode)) return true;
         try {
             android.content.Context ctx = CameraDaemon.getAppContext();
             android.media.AudioManager am = ctx == null ? null

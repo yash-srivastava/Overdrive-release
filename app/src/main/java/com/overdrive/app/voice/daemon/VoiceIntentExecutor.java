@@ -902,11 +902,11 @@ public final class VoiceIntentExecutor {
     /** False when the intent is not one of these; the caller then refuses it. */
     private static boolean runExtended(Plan plan, String intent, JSONObject slots) {
         switch (intent) {
-            case "media.pause": media(plan, "pause"); return true;
-            case "media.play": media(plan, "play"); return true;
-            case "media.next": media(plan, "next"); return true;
+            case "media.pause": media(plan, "pause", ""); return true;
+            case "media.play": media(plan, "play", slots.optString("app", "")); return true;
+            case "media.next": media(plan, "next", ""); return true;
             case "media.search": mediaSearch(plan, slots); return true;
-            case "media.previous": media(plan, "previous"); return true;
+            case "media.previous": media(plan, "previous", ""); return true;
             case "volume.step": volumeStep(plan, slots); return true;
             case "volume.set": volumeSet(plan, slots); return true;
             case "nav.go": result(plan, VoiceNavigator.navigate(slots.optString("query", ""))); return true;
@@ -1068,22 +1068,39 @@ public final class VoiceIntentExecutor {
     }
 
     /** Media through the daemon's own /api/vehicle/media route (session controls, then keys). */
-    private static void media(Plan plan, String action) {
+    private static void media(Plan plan, String action, String app) {
         // A spoken pause is confirmed by the player itself (verify), not only by its session.
-        JSONObject reply = vehicleMedia(new JSONObjectBuilder()
+        JSONObjectBuilder body = new JSONObjectBuilder()
                 .with("target", "media_session").with("action", action)
-                .with("verify", "pause".equals(action)).json);
-        // A play the daemon could watch counts only once something is seen playing.
+                .with("verify", "pause".equals(action));
+        if (!app.isEmpty()) body.with("app", app);
+        JSONObject reply = vehicleMedia(body.json);
+        // A play the daemon could watch counts only once something is seen playing; a named play
+        // counts only on "playing" (the daemon says so), since it never falls back to another app.
         String confirmedBy = "pause".equals(action) ? "paused"
-                : "play".equals(action) && reply != null && reply.optBoolean("verified", false) ? "playing"
+                : "play".equals(action) && (!app.isEmpty()
+                        || (reply != null && reply.optBoolean("verified", false))) ? "playing"
                 : "sent";
         boolean ok = reply != null && reply.optBoolean("success", false)
                 && reply.optBoolean(confirmedBy, false);
         plan.note("media-" + action, ok ? "done" : "failed");
         if (ok) {
             plan.code = DONE;
-            plan.message = "pause".equals(action) ? "Paused." : "play".equals(action) ? "Playing."
+            plan.message = "pause".equals(action) ? "Paused."
+                    : "play".equals(action) ? playSuccessMessage(reply)
                     : "next".equals(action) ? "Next track." : "Previous track.";
+        } else if ("play".equals(action) && !app.isEmpty() && reply != null) {
+            String reason = reply.optString("reason", "");
+            if ("app_not_found".equals(reason)) {
+                plan.code = FAILED;
+                plan.message = appNotFoundMessage();
+            } else if ("no_session".equals(reason) || "not_played".equals(reason)) {
+                plan.code = FAILED;
+                plan.message = namedPlayDidNotStartMessage(app);
+            } else {
+                plan.code = FAILED;
+                plan.message = "The music did not start.";
+            }
         } else if ("pause".equals(action) && reply != null
                 && !"none".equals(reply.optString("method", "none"))) {
             plan.code = FAILED;
@@ -1095,17 +1112,38 @@ public final class VoiceIntentExecutor {
         }
     }
 
+    /** "Playing." or "Playing in <app>." when the reply names the app that is playing. */
+    static String playSuccessMessage(JSONObject reply) {
+        String app = reply == null ? "" : reply.optString("app", "");
+        return app.isEmpty() ? "Playing." : "Playing in " + app + ".";
+    }
+
+    /** The named play could not start in the app the driver named. */
+    static String namedPlayDidNotStartMessage(String app) {
+        return app + " is open, but it did not start playing. Ask what to play.";
+    }
+
+    /** A named app the car does not have or could not open (shared with media.search). */
+    static String appNotFoundMessage() {
+        return "That music app is not on the car or did not open.";
+    }
+
     /** "Play <song / artist / playlist>": the player's own search, confirmed by a new track playing. */
     private static void mediaSearch(Plan plan, JSONObject slots) {
         String query = slots.optString("query", "").trim();
         String kind = slots.optString("kind", "");
+        String named = slots.optString("app", "").trim();
         if (query.isEmpty() && !"liked".equals(kind)) {
+            // A named app with nothing to search: play it like a spoken play.
+            if (!named.isEmpty()) {
+                media(plan, "play", named);
+                return;
+            }
             unsupported(plan, "Say what to play.");
             return;
         }
         // A named app that has a search results page (YouTube, YouTube Music)
         JSONObject namedApp = null;
-        String named = slots.optString("app", "").trim();
         if (!named.isEmpty()) {
             try {
                 namedApp = VoiceAppOpener.match(named,
@@ -1117,7 +1155,7 @@ public final class VoiceIntentExecutor {
         String artist = slots.optString("artist", "").trim();
         String text = query + (artist.isEmpty() ? "" : " " + artist);
         boolean page = AppSearchPage.uriFor(pagePkg, text) != null;
-        if (page && AppSearchPage.isVideoApp(pagePkg)) { // the video app has no media session
+        if (page && AppSearchPage.isVideoApp(pagePkg)) { // the video app: the driver picks on the screen
             if (showSearchPage(plan, namedApp, text)) return;
             plan.code = FAILED;
             plan.message = namedApp.optString("label") + " did not open.";
@@ -1130,11 +1168,9 @@ public final class VoiceIntentExecutor {
         boolean ok = reply != null && reply.optBoolean("success", false) && reply.optBoolean("playing", false);
         plan.note("media-search", ok ? "done" : "failed");
         if (ok) {
-            String title = reply.optString("title", "");
-            String by = reply.optString("artist", "");
             plan.code = DONE;
-            plan.message = title.isEmpty() ? "Playing."
-                    : "Playing " + title + (by.isEmpty() ? "" : " by " + by) + ".";
+            plan.message = searchSuccessMessage(reply.optString("title", ""),
+                    reply.optString("artist", ""), reply.optString("app", ""));
         } else if (page && showSearchPage(plan, namedApp, text)) { // it did not play; show the results
             return;
         } else if (reply != null && "unsupported".equals(reply.optString("reason", ""))) {
@@ -1148,11 +1184,20 @@ public final class VoiceIntentExecutor {
             plan.message = "The music app could not find it.";
         } else if (reply != null && "app_not_found".equals(reply.optString("reason", ""))) {
             plan.code = FAILED;
-            plan.message = "That music app is not on the car or did not open.";
+            plan.message = appNotFoundMessage();
         } else {
             plan.code = FAILED;
             plan.message = "The music app did not play it.";
         }
+    }
+
+    /** "Playing <title> by <artist> in <app>." with the parts that are known; "Playing." when none. */
+    static String searchSuccessMessage(String title, String artist, String app) {
+        if (title.isEmpty()) return app.isEmpty() ? "Playing." : "Playing in " + app + ".";
+        StringBuilder out = new StringBuilder("Playing ").append(title);
+        if (!artist.isEmpty()) out.append(" by ").append(artist);
+        if (!app.isEmpty()) out.append(" in ").append(app);
+        return out.append('.').toString();
     }
 
     /** Shows the app's search results page instead of playing; true when it opened. */
