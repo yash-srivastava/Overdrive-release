@@ -35,6 +35,17 @@ public class LogFloodGateTest {
         assertTrue(manager.contains("DaemonLogger.CONSOLE_ALL_LEVELS || level.ordinal >= LogLevel.WARN.ordinal"));
     }
 
+    @Test
+    public void normalParkedPanelChecksAreDebugButBacklightChangesRemainVisible() throws Exception {
+        String src = source("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
+        assertTrue(src.contains("logger.debug(\"Setting backlight: \""));
+        assertTrue(src.contains("logger.debug(\"Screen OFF - skipping userActivity\")"));
+        assertFalse(src.contains("log(\"Setting backlight: \""));
+        assertFalse(src.contains("log(\"Screen OFF - skipping userActivity\")"));
+        assertTrue(src.contains("log(\"Backlight: PowerManager."));
+        assertTrue(src.contains("log(\"Backlight shell fallback failed:"));
+    }
+
     private static String source(String relativePath) throws java.io.IOException {
         java.nio.file.Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
         while (current != null) {
