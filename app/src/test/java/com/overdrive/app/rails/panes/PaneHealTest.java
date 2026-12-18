@@ -308,7 +308,8 @@ public class PaneHealTest {
 
     @Test
     public void aSecureWindowIsStillReadAsBefore() {
-        String secure = window(1, true, true, "HAS_DRAWN").replace("HARDWARE_ACCELERATED", "HARDWARE_ACCELERATED SECURE");
+        String secure = window(1, true, true, "HAS_DRAWN")
+                .replace("HARDWARE_ACCELERATED", "HARDWARE_ACCELERATED SECURE");
         assertEquals("com.example.app/com.example.app.Main", PaneWindows.secureOn(HEAD + secure, 1));
         assertEquals(null, PaneWindows.secureOn(HEAD + window(1, true, true, "HAS_DRAWN"), 1));
     }

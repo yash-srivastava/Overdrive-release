@@ -720,7 +720,8 @@ final class Pane implements PaneLayers.ProbeListener {
         covered(true);
         publish();
         logger.info("Pane " + key + ": Android held the start back (app switches stopped: HOME or the reverse camera); "
-                + "asking again in " + delay + " ms (" + heldTries + "/" + PaneHeal.HELD_TRIES + "), covered meanwhile");
+                + "asking again in " + delay + " ms (" + heldTries + "/" + PaneHeal.HELD_TRIES
+                + "), covered meanwhile");
         if (heldRetry != null) handler.removeCallbacks(heldRetry);
         Runnable retry = () -> retryHeldStart(intent, seq);
         heldRetry = retry;
@@ -1472,7 +1473,8 @@ final class Pane implements PaneLayers.ProbeListener {
      * that, unlike a start; a woken app draws anew.
      */
     private void rewake(String still) {
-        logger.info("Pane " + key + ": " + still + "; its display turns off and on again, so Android stops and starts it");
+        logger.info("Pane " + key + ": " + still
+                + "; its display turns off and on again, so Android stops and starts it");
         if (probe != null) stopProbe(false);
         if (next != null && next != output) {
             retired.add(next);
@@ -1499,8 +1501,8 @@ final class Pane implements PaneLayers.ProbeListener {
 
     /**
      * panehealth: the app's start again on this display: its task to the front and resumed (an app that waits for an
-     * intent gets one), or with {@code relaunch} its task cleared and its entry started anew. A start Android holds back
-     * is not asked again here: the next step comes anyway.
+     * intent gets one), or with {@code relaunch} its task cleared and its entry started anew. A start Android holds
+     * back is not asked again here: the next step comes anyway.
      */
     private void startAgain(String still, boolean relaunch) {
         Intent i = startIntent();
@@ -1559,8 +1561,8 @@ final class Pane implements PaneLayers.ProbeListener {
         long ran = heal.drew(now);
         handler.removeCallbacks(healStep);
         if (ran >= 0L) {
-            logger.info("Pane " + key + ": " + state.packageName + " draws again " + ran + " ms after it showed nothing ("
-                    + (step == PaneHeal.NONE ? "by itself" : "after its " + PaneHeal.name(step)) + ")");
+            logger.info("Pane " + key + ": " + state.packageName + " draws again " + ran + " ms after it showed"
+                    + " nothing (" + (step == PaneHeal.NONE ? "by itself" : "after its " + PaneHeal.name(step)) + ")");
         }
     }
 
@@ -1666,9 +1668,9 @@ final class Pane implements PaneLayers.ProbeListener {
         }
         // Showing a promoted pane brings its app home from full screen.
         if (state.phase == PanesContract.PHASE_PROMOTED && promotedTask > 0) demote(-2, null);
-        // panehealth: back after a while away (BYD's camera view, another app): a look at what it draws, unless a wake's
-        // probe looks already. A woken app that draws nothing is brought back from there, as is one whose probe still
-        // waits from while the pane was hidden.
+        // panehealth: back after a while away (BYD's camera view, another app): a look at what it draws, unless a
+        // wake's probe looks already. A woken app that draws nothing is brought back from there, as is one whose probe
+        // still waits from while the pane was hidden.
         PaneLayers.Probe p = probe;
         if (p != null && p.awaiting() && !away && state.phase == PanesContract.PHASE_RUNNING) {
             beginHeal(p);

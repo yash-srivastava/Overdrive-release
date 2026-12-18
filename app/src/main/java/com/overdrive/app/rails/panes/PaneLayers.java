@@ -249,7 +249,7 @@ final class PaneLayers {
         private final int backdropArgb;
         private final long startedAt = SystemClock.uptimeMillis();
         private final long deadline;
-        /** panehealth: until when (uptime ms) it waits for drawing past its deadline; MAX_VALUE: until the app draws. */
+        /** panehealth: until when (uptime ms) it waits for drawing past its deadline; MAX_VALUE: until it draws. */
         private long awaitEnd;
         private long lastFrameAt;
         private long contentAt;

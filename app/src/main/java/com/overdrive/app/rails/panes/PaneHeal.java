@@ -23,7 +23,7 @@ package com.overdrive.app.rails.panes;
 final class PaneHeal {
     /** What the pane does now. */
     static final int NONE = 0;
-    /** Its display off ({@link #REWAKE_OFF_MS}) and on again: Android stops the app and starts it, and it draws anew. */
+    /** Its display off ({@link #REWAKE_OFF_MS}) and on: Android stops the app and starts it, and it draws anew. */
     static final int REWAKE = 1;
     /** Its start again: the task to the front and resumed; an app that waits for an intent gets one. */
     static final int RESTART = 2;
@@ -53,7 +53,7 @@ final class PaneHeal {
     /** panenav: a held start is asked again after this first, then ever further apart, up to {@link #HELD_MAX_MS}. */
     static final long HELD_MS = 5_500L;
     static final long HELD_MAX_MS = 15_000L;
-    /** ... at most this many times while the pane shows (about 2.5 minutes: a long camera view, HOME and R shuffles). */
+    /** ... at most this many times while the pane shows (about 2.7 minutes: a long camera view, HOME, R shuffles). */
     static final int HELD_TRIES = 12;
 
     private int step = NONE;
