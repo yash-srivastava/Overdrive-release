@@ -394,6 +394,7 @@ public final class GenAiVoiceCommand {
                 + "playback, which cannot reach the car's speakers. "
                 + "A needs_confirmation status means: ask the driver its "
                 + "detail as a yes or no question, and only after a clear yes call it again with "
-                + "the same fields and its confirm_token.";
+                + "the same fields and its confirm_token. If the driver names another map app "
+                + "in the yes, set media_app and map_words to that app.";
     }
 }

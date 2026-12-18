@@ -40,6 +40,8 @@ final class VoiceNavigator {
     static final String CAR_MAP = "com.neusoft.na.navigation";
     static final String CAR_MAP_ACTIVITY = "com.neusoft.na.mots.MainActivity";
     static final int OWN_MAP_MAX_KM = 50;
+    // A hit farther than this in a straight line is nobody's destination: it counts as not found.
+    static final int MAX_MATCH_KM = 2000;
     static final int MAX_QUERY_CHARS = 200;
 
     /** The VIEW intent query that lists the map apps on the car. */
@@ -181,13 +183,14 @@ final class VoiceNavigator {
         return out;
     }
 
-    // The label a fallback app is given in a message; "geo" is the plain geo: link. "car" is
-    // never in a fallback order, so it has no label here.
+    // The label a fallback app is given in a message; "geo" is the plain geo: link. A named map
+    // uses the same ids, so the car's map is labelled here too.
     static String labelOf(String app) {
         if ("overdrive".equals(app)) return "OverDrive's map";
         if ("google".equals(app)) return "Google Maps";
         if ("waze".equals(app)) return "Waze";
         if ("telenav".equals(app)) return "Telenav";
+        if ("car".equals(app)) return "the car's map";
         return "the map app";
     }
 
@@ -331,6 +334,19 @@ final class VoiceNavigator {
         return !Double.isNaN(km) && km > OWN_MAP_MAX_KM;
     }
 
+    // A match this far from the car is nobody's destination, so it is not a match at all; a
+    // place exactly at the limit still is, and without a fix (NaN) the distance is unknown and
+    // the hit is kept.
+    static boolean beyondMatch(double km) {
+        return !Double.isNaN(km) && km > MAX_MATCH_KM;
+    }
+
+    // The map a confirmed place opens in: the map the driver names with the yes when there is
+    // one, else the map that asked for the confirmation.
+    static String confirmedMap(String askedMap, String namedChoice) {
+        return namedChoice == null || namedChoice.isEmpty() ? askedMap : namedChoice;
+    }
+
     // The other name of the place, cleaned like the query and dropped when it is the same name.
     static String secondName(String query, String alt) {
         String a = clean(alt);
@@ -386,10 +402,15 @@ final class VoiceNavigator {
     // ---- Daemon side ----
 
     static Result navigate(String query, String app, String alt, String session, String confirmToken) {
-        // A confirmed place opens in the map that asked for it, without a new search; an
-        // unknown, used or expired token is ignored and the call runs as a normal request.
+        // A confirmed place opens in the map that asked for it, or in the map the driver names
+        // with the yes, without a new search; an unknown, used or expired token is ignored and
+        // the call runs as a normal request.
         Confirmed confirmed = takeConfirmed(session, confirmToken);
-        if (confirmed != null) return openConfirmed(confirmed);
+        if (confirmed != null) {
+            Result r = openConfirmed(confirmed, app, session);
+            logger.info("Voice navigation confirmed result=" + outcome(r)); // never the place
+            return r;
+        }
         String q = clean(query);
         String a = secondName(q, alt);
         String namedChoice = mapChoice(app);
@@ -469,15 +490,89 @@ final class VoiceNavigator {
         }
     }
 
-    // The confirmed place opens in the map that asked for it, without a new search.
-    private static Result openConfirmed(Confirmed c) {
-        if ("overdrive".equals(c.map)) {
+    // The map the driver names with the yes, else the map that asked: the place opens in it.
+    // The maps that need their package or a routing key are checked before anything starts.
+    private static Result openConfirmed(Confirmed c, String app, String session) {
+        String map = confirmedMap(c.map, mapChoice(app));
+        if (map.equals(c.map)) return openConfirmedIn(c.map, null, c);
+        boolean own = ownMapPresent(map);
+        NavApp other = own ? null : findNavApp(app);
+        String unavailable = unavailableReason(map, own, other);
+        if (unavailable != null) {
+            // Nothing opened: the same place stays pending for the map that asked first, under
+            // a new token. The old one is used up.
+            return askAgain(c, unavailable, session);
+        }
+        logger.info("Voice navigation confirmed place opens in " + map
+                + " instead of " + c.map); // never the place
+        return openConfirmedIn(map, other, c);
+    }
+
+    // True when the named map's own package is on the car; OverDrive's own map is this app, so
+    // only its routing key is checked apart.
+    private static boolean ownMapPresent(String map) {
+        if ("other".equals(map)) return false;
+        if ("google".equals(map)) return installed(GOOGLE_MAPS);
+        if ("waze".equals(map)) return installed(WAZE);
+        if ("telenav".equals(map)) return installed(TELENAV);
+        if ("car".equals(map)) return installed(CAR_MAP);
+        return true;
+    }
+
+    // Why the named map cannot be used at all, or null when it can. {@code own} says whether the
+    // named map's own package is on the car; {@code other} is the app found among the car's map
+    // apps when it is not.
+    private static String unavailableReason(String map, boolean own, NavApp other) {
+        if ("overdrive".equals(map)) {
+            return overDriveRoutingReady() ? null : "OverDrive's map has no routing key";
+        }
+        if (own || other != null) return null;
+        if ("car".equals(map)) return "the car's map is not on the car";
+        if ("google".equals(map)) return "Google Maps is not on the car";
+        if ("waze".equals(map)) return "Waze is not on the car";
+        if ("telenav".equals(map)) return "Telenav is not on the car";
+        return "that map app is not on the car";
+    }
+
+    // The place is opened with the named map's own opener, or, when that package is missing, the
+    // matching app on the car as the "other" case; the map that asked ({@code other} null) uses
+    // its own opener with no availability check.
+    private static Result openConfirmedIn(String map, NavApp other, Confirmed c) {
+        if ("overdrive".equals(map)) {
             return viaOverDriveMap(new MapTarget(null, c.place, c.km, "confirmed"));
         }
-        if ("car".equals(c.map)) {
+        if (other != null) return openThrough(other.pkg, other.label, c);
+        if ("car".equals(map)) return openThrough(CAR_MAP, "the car's map", c);
+        if ("telenav".equals(map)) return openThrough(TELENAV, "Telenav", c);
+        if ("google".equals(map)) return openThrough(GOOGLE_MAPS, "Google Maps", c);
+        return openThrough(WAZE, "Waze", c);
+    }
+
+    // Starts the remembered place in the app: Telenav and the car's map take coordinates, the
+    // others the text they search themselves.
+    private static Result openThrough(String pkg, String label, Confirmed c) {
+        if (TELENAV.equals(pkg)) return viaTelenav(c.place);
+        if (CAR_MAP.equals(pkg)) {
             return viaCarMap(new MapTarget(null, c.place, c.km, "confirmed"));
         }
-        return viaTelenav(c.place);
+        return launchWithText(pkg, label, c.place);
+    }
+
+    // Why the named map cannot be used and what to ask. No place or name goes in it.
+    static String mapUnusableMessage(String unavailable, String askedLabel) {
+        return "The place was not opened: " + unavailable
+                + ", and no other map was used. Ask whether to open the place in "
+                + askedLabel + " instead; after a clear yes, call nav.go again with the same "
+                + "query, the new confirm_token, and media_app and map_words empty.";
+    }
+
+    // The named map could not be used: nothing opened, and the same place is asked again for
+    // the map that asked first, under a new token.
+    static Result askAgain(Confirmed c, String unavailable, String session) {
+        String token = confirmPlace(session, c.map,
+                new MapTarget(null, c.place, c.km, "confirmed")).confirmToken;
+        return new Result(VoiceIntentExecutor.NEEDS_CONFIRMATION,
+                mapUnusableMessage(unavailable, labelOf(c.map)), token);
     }
 
     // Opens the app for the query; null when that app is not on the car.
@@ -568,29 +663,38 @@ final class VoiceNavigator {
     // the ask message for the given reason.
     private static Result namedOther(String app, String q, String alt, String session, String missReason) {
         List<NavApp> apps = navApps();
-        String label = null;
-        String pkg = null;
-        try {
-            JSONArray list = new JSONArray();
-            for (NavApp a : apps) list.put(new JSONObject().put("package", a.pkg).put("label", a.label));
-            JSONObject hit = VoiceAppOpener.match(app, list);
-            if (hit != null) {
-                pkg = hit.optString("package");
-                label = hit.optString("label");
-            }
-        } catch (Throwable t) {
-            pkg = null;
-        }
-        if (pkg != null) {
+        NavApp hit = findNavApp(app, apps);
+        if (hit != null) {
+            String pkg = hit.pkg;
             if (TELENAV.equals(pkg)) return viaTelenavResolved(q, alt, session);
             if (CAR_MAP.equals(pkg)) {
                 return namedCoordinateMap("car", q, alt, session,
                         r -> viaCarMap(r),
                         "The car's map did not open.");
             }
-            return launchWithText(pkg, label, placeFor(q, alt));
+            return launchWithText(pkg, hit.label, placeFor(q, alt));
         }
         return new Result(VoiceIntentExecutor.FAILED, askMessage(missReason, labels(apps)));
+    }
+
+    // The map app on the car that the driver's words name, or null.
+    private static NavApp findNavApp(String app) {
+        return findNavApp(app, navApps());
+    }
+
+    private static NavApp findNavApp(String app, List<NavApp> apps) {
+        try {
+            JSONArray list = new JSONArray();
+            for (NavApp a : apps) list.put(new JSONObject().put("package", a.pkg).put("label", a.label));
+            JSONObject hit = VoiceAppOpener.match(app, list);
+            if (hit == null) return null;
+            String pkg = hit.optString("package");
+            for (NavApp a : apps) {
+                if (a.pkg.equals(pkg)) return a;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     // Telenav has no distance limit; the resolved place is sent to it, or the failure is named.
@@ -791,6 +895,13 @@ final class VoiceNavigator {
         return limit && tooFarForOwnMap(km);
     }
 
+    // How a geocoded hit is treated: a hit beyond the match limit is not a match at all, so it
+    // is not found; a far one is too far only for a map that enforces the limit.
+    static String hitCode(double km, boolean limit) {
+        if (beyondMatch(km)) return "not_found";
+        return refuseAsTooFar(limit, km) ? "too_far" : "found";
+    }
+
     // The place for a query: a saved place by name wins with no distance limit, else the
     // geocoded place. The distance limit applies only when limit is true (OverDrive's own map);
     // Telenav has no distance limit.
@@ -818,12 +929,18 @@ final class VoiceNavigator {
             } else {
                 double[] fix = currentFix(); // NaN when there is no fix, so km is NaN too
                 double km = distanceKm(fix[0], fix[1], target.lat, target.lng);
-                if (refuseAsTooFar(limit, km)) {
+                String code = hitCode(km, limit);
+                if ("not_found".equals(code)) {
+                    // A hit on another continent is not the place the driver named; the other
+                    // name is tried as for any not-found place.
+                    r = new MapTarget(new Result(VoiceIntentExecutor.FAILED,
+                            notFoundReason(q)), null, Double.NaN, code);
+                } else if ("too_far".equals(code)) {
                     // The place is remembered under a confirm token, so a clear yes opens it.
                     r = new MapTarget(new Result(VoiceIntentExecutor.FAILED,
-                            tooFarReason(target, km)), target, km, "too_far");
+                            tooFarReason(target, km)), target, km, code);
                 } else {
-                    r = new MapTarget(null, target, km, "found");
+                    r = new MapTarget(null, target, km, code);
                 }
             }
         }
@@ -848,6 +965,11 @@ final class VoiceNavigator {
         }
         double[] fix = currentFix(); // NaN when there is no fix, so km is NaN too
         double km = distanceKm(fix[0], fix[1], target.lat, target.lng);
+        if (beyondMatch(km)) {
+            logger.info("Voice navigation place: not_found"); // never the place
+            return new MapTarget(new Result(VoiceIntentExecutor.FAILED,
+                    notFoundReason(q)), null, Double.NaN, "not_found");
+        }
         logger.info("Voice navigation place: alt"); // never the place
         return new MapTarget(null, target, km, "alt");
     }

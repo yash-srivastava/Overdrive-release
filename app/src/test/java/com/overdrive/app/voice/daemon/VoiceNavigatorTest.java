@@ -376,6 +376,99 @@ public class VoiceNavigatorTest {
         assertFalse(VoiceNavigator.refuseAsTooFar(false, 180.0));
     }
 
+    // ---- match limit ----
+
+    @Test
+    public void aHitBeyondTheMatchLimitIsNotAMatchButTheLimitItselfIs() {
+        assertTrue(VoiceNavigator.beyondMatch(2001.0));
+        assertFalse(VoiceNavigator.beyondMatch(2000.0));
+        assertFalse(VoiceNavigator.beyondMatch(580.0));
+        assertFalse(VoiceNavigator.beyondMatch(Double.NaN));
+    }
+
+    @Test
+    public void hitCodeTreatsABeyondMatchHitAsNotFoundForEveryMap() {
+        assertEquals("not_found", VoiceNavigator.hitCode(2001.0, true));
+        assertEquals("not_found", VoiceNavigator.hitCode(2001.0, false));
+        // Between 50 and 2000 km nothing changes.
+        assertEquals("too_far", VoiceNavigator.hitCode(580.0, true));
+        assertEquals("found", VoiceNavigator.hitCode(580.0, false));
+        assertEquals("found", VoiceNavigator.hitCode(2000.0, false));
+        assertEquals("found", VoiceNavigator.hitCode(Double.NaN, true));
+    }
+
+    @Test
+    public void aFarHitCountsAsNotFoundSoTheSecondNameIsTried() {
+        // 2001 km is not a match, so the request fails as not found under the driver's name.
+        String code = VoiceNavigator.hitCode(2001.0, false);
+        assertEquals("not_found", code);
+        // And a not-found with another name is searched once more under that name.
+        assertTrue(VoiceNavigator.triesSecondName(code, "Big C Chiang Mai"));
+    }
+
+    // ---- ask again for the map that asked first ----
+
+    @Test
+    public void theAskAgainMessageSaysWhyAndNamesTheFirstMap() {
+        String m = VoiceNavigator.mapUnusableMessage("Waze is not on the car", "OverDrive's map");
+        assertTrue(m, m.contains("Waze is not on the car"));
+        assertTrue(m, m.contains("no other map was used"));
+        assertTrue(m, m.contains("OverDrive's map"));
+        assertTrue(m, m.contains("Ask whether to open the place in OverDrive's map instead"));
+    }
+
+    @Test
+    public void askAgainKeepsThePlaceForTheMapThatAskedFirst() {
+        VoiceNavigator.Result first = VoiceNavigator.confirmPlace("s", "car",
+                farTarget("Big C", 580.0));
+        VoiceNavigator.Confirmed asked = VoiceNavigator.takeConfirmed("s", first.confirmToken);
+        VoiceNavigator.Result again = VoiceNavigator.askAgain(asked, "Waze is not on the car", "s");
+        assertEquals(VoiceIntentExecutor.NEEDS_CONFIRMATION, again.code);
+        assertNotNull(again.confirmToken);
+        assertTrue(again.message, again.message.contains("Waze is not on the car"));
+        assertTrue(again.message, again.message.contains("the car's map"));
+        // The new token gives the same place back for the map that asked first.
+        VoiceNavigator.Confirmed p = VoiceNavigator.takeConfirmed("s", again.confirmToken);
+        assertNotNull(p);
+        assertEquals("car", p.map);
+        assertEquals("Big C", p.place.label);
+        // The token the driver answered to is used up.
+        assertNull(VoiceNavigator.takeConfirmed("s", first.confirmToken));
+    }
+
+    @Test
+    public void confirmedMapKeepsTheAskingMapWithNoNameAndWithTheSameName() {
+        assertEquals("overdrive", VoiceNavigator.confirmedMap("overdrive", ""));
+        assertEquals("car", VoiceNavigator.confirmedMap("car", ""));
+        assertEquals("telenav", VoiceNavigator.confirmedMap("telenav", ""));
+        assertEquals("overdrive", VoiceNavigator.confirmedMap("overdrive", "overdrive"));
+        assertEquals("car", VoiceNavigator.confirmedMap("car", "car"));
+        assertEquals("telenav", VoiceNavigator.confirmedMap("telenav", "telenav"));
+    }
+
+    @Test
+    public void confirmedMapTakesANewlyNamedMap() {
+        // Each map named with the yes opens the confirmed place instead of the one that asked,
+        // for the maps the confirmed place can be sent to.
+        assertEquals("car", VoiceNavigator.confirmedMap("overdrive", "car"));
+        assertEquals("overdrive", VoiceNavigator.confirmedMap("car", "overdrive"));
+        assertEquals("telenav", VoiceNavigator.confirmedMap("overdrive", "telenav"));
+        assertEquals("google", VoiceNavigator.confirmedMap("overdrive", "google"));
+        assertEquals("waze", VoiceNavigator.confirmedMap("car", "waze"));
+        assertEquals("other", VoiceNavigator.confirmedMap("telenav", "other"));
+    }
+
+    @Test
+    public void labelOfNamesTheCarMapToo() {
+        // The confirmed path names the map that asked, and that can be the car's map.
+        assertEquals("the car's map", VoiceNavigator.labelOf("car"));
+        assertEquals("OverDrive's map", VoiceNavigator.labelOf("overdrive"));
+        assertEquals("Google Maps", VoiceNavigator.labelOf("google"));
+        assertEquals("Waze", VoiceNavigator.labelOf("waze"));
+        assertEquals("Telenav", VoiceNavigator.labelOf("telenav"));
+        assertEquals("the map app", VoiceNavigator.labelOf("geo"));
+    }
+
     // ---- insteadMessage ----
 
     @Test

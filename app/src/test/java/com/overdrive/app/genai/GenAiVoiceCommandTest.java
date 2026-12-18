@@ -295,6 +295,14 @@ public class GenAiVoiceCommandTest {
                 + "car map (the car's own map) or OverDrive map (this app's own map)"));
     }
 
+    @Test
+    public void theToolTellsTheModelToCarryANewlyNamedMapIntoTheConfirmation() throws Exception {
+        String description = GenAiVoiceCommand.openAiTool().getString("description");
+        assertTrue(description.contains("the same fields and its confirm_token"));
+        assertTrue(description.contains("If the driver names another map app in the yes, "
+                + "set media_app and map_words to that app."));
+    }
+
     private static JSONObject sentinels() throws Exception {
         return new JSONObject()
                 .put("on", "none")
