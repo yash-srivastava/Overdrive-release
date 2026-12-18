@@ -272,6 +272,13 @@ final class VoiceEngine implements PcmSink {
     private long cabinDuckRenewedAt;
     /** Channel for OverDrive's own sound while the cabin duck holds media, else null (the configured one). */
     private String turnChannel;
+    // Media that starts playing during a cloud conversation is held (the daemon lowers its volume)
+    // so it does not stream into the open mic; the daemon's state is polled for it while CLOUD.
+    /** The car could not turn the media down: no further tries in this turn. */
+    private boolean newMediaRefused;
+    /** A new-media state call is on the io executor; at most one at a time. */
+    private boolean newMediaPollBusy;
+    private long newMediaPolledAt;
     // Stage-1 near misses while media plays (field diagnostics; never a wake decision).
     private static final int MAX_QUEUED_NEAR_MISSES = 4;
     private final WakeNearMiss nearMiss = new WakeNearMiss();
@@ -1523,6 +1530,18 @@ final class VoiceEngine implements PcmSink {
             mediaPolledAt = now;
             pollMediaState(false);
         }
+        // Media that starts while the conversation is open is held so it does not stream into the
+        // open mic; the daemon's state is polled for it once a second (its own poll, and never two
+        // state calls at once, so an ARMED poll still in flight is waited for). Only on cars the
+        // daemon can turn down (the cabin duck or the media volume); elsewhere nothing changes.
+        if (phase == CLOUD && session != null && dry == null && !newMediaRefused
+                && (volumeLowerAvailable || Boolean.TRUE.equals(cabinDuckAvailable))
+                && !cabinDucked && !volumeLowered
+                && !mediaPausePending && mediaHoldPhase == MEDIA_HOLD_NONE
+                && now - newMediaPolledAt >= MEDIA_POLL_MS && !newMediaPollBusy && !mediaPollBusy) {
+            newMediaPolledAt = now;
+            pollNewMediaState();
+        }
         tickMediaHold(now);
         if ((cabinDuckAvailable == null || volumeLowerProbeWanted())
                 && !cabinDuckProbeBusy && now >= cabinDuckProbeAt) {
@@ -2151,6 +2170,7 @@ final class VoiceEngine implements PcmSink {
         wakeTailPossible = false;
         preWarmFailed = null;
         turnMedia = false;
+        newMediaRefused = false;
         pauseMs = MediaTurnPolicy.PAUSE_NONE;
         mediaHoldPhase = MEDIA_HOLD_NONE;
         mediaHoldUntilSample = -1;
@@ -4984,6 +5004,76 @@ final class VoiceEngine implements PcmSink {
         echoPolledAt = 0;
         pollEcho(mediaStateAt);
         applyWakeCutoff();
+    }
+
+    /**
+     * Media that starts playing while the conversation is open: one fresh daemon state call on the
+     * io executor, the answer judged on the engine thread (pollMediaState/onMediaState stay for ARMED).
+     */
+    private void pollNewMediaState() {
+        final VoiceSessionClient asked = session;
+        newMediaPollBusy = true;
+        submitMedia(() -> {
+            MediaSessionClient.State state = MediaSessionClient.state(true);
+            post(() -> onNewMediaState(state, asked));
+        });
+    }
+
+    private void onNewMediaState(MediaSessionClient.State state, VoiceSessionClient asked) {
+        newMediaPollBusy = false;
+        // The answer counts only for the session it was asked of, and only while the conversation is open.
+        if (session != asked || phase != CLOUD) return;
+        if (!MediaTurnPolicy.holdsNewMedia(state.source, state.playing, cabinDucked || volumeLowered)) return;
+        // Take the hold with the existing fields, so the existing renewal and unduck() release it.
+        volumeLowered = true;
+        volumeLowerTurn = true;
+        volumeHoldId = SystemClock.elapsedRealtime();
+        cabinDuckRenewedAt = volumeHoldId;
+        mediaHeld = true;
+        turnMedia = true;
+        turnHoldWhy = MediaTurnPolicy.NEW_MEDIA_HOLD_REASON;
+        // The channel that stays audible (the same rule as decideMediaHold); the reply moves off the
+        // held media stream so it is not turned down with the music.
+        turnChannel = Boolean.TRUE.equals(cabinDuckAvailable)
+                ? duckedChannel()
+                : MediaTurnPolicy.duckedChannel(config.audioChannel, true, true);
+        final VoiceSessionClient held = session;
+        held.setAudioChannel(turnChannel);
+        // A pause the engine asked for is still owed a resume unless another package replaced it;
+        // the same package playing again (a late pause confirmation) keeps the debt.
+        if (MediaTurnPolicy.replacesPausedMedia(mediaPkg, state.pkg)) {
+            mediaPaused = false;
+            mediaPkg = null;
+            mediaPauseMethod = null;
+        }
+        final String pkg = state.pkg;
+        final String token = MediaSessionClient.shortPackage(pkg);
+        Log.i(TAG, "media started in the conversation; holding it"
+                + (token == null ? "" : " " + token));
+        final long hold = volumeHoldId;
+        submitMedia(() -> {
+            MediaSessionClient.Duck reply = MediaSessionClient.duck(CABIN_DUCK_LEASE_MS, hold);
+            post(() -> onNewMediaDuck(reply, hold, held, token));
+        });
+    }
+
+    /** The car could not turn the media down: undo the hold and stop trying in this turn. */
+    private void onNewMediaDuck(MediaSessionClient.Duck reply, long hold, VoiceSessionClient held, String token) {
+        // A reply that is not down (or no answer at all) undoes the hold while it is still current.
+        boolean refused = reply.supported == null || !reply.ducked;
+        if (!refused || volumeHoldId != hold) return;
+        volumeLowered = false;
+        volumeHoldId = 0;
+        volumeLowerTurn = false;
+        turnChannel = null;
+        if (session == held) held.setAudioChannel(config.audioChannel);
+        newMediaRefused = true;
+        Log.i(TAG, "the car could not turn the media down"
+                + (token == null ? "" : " " + token) + "; no more tries this turn");
+        if (reply.supported == null) {
+            // No answer from the daemon: release in case the request did arrive.
+            submitMedia(() -> MediaSessionClient.releaseDuck(hold));
+        }
     }
 
     /** Media playing right now, for the turn: the daemon's fresh state, else isMusicActive() as before. */

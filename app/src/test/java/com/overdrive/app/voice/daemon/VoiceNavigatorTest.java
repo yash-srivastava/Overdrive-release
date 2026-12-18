@@ -3,6 +3,7 @@ package com.overdrive.app.voice.daemon;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -60,6 +61,15 @@ public class VoiceNavigatorTest {
     @Test
     public void geoPackagesRejectsLinesThatAreNotJustAComponent() {
         assertTrue(VoiceNavigator.geoPackages("a.b/c.D; rm -rf x").isEmpty());
+    }
+
+    // ---- needsCoordinates ----
+
+    @Test
+    public void needsCoordinatesOnlyForTelenav() {
+        assertTrue(VoiceNavigator.needsCoordinates(VoiceNavigator.TELENAV));
+        assertFalse(VoiceNavigator.needsCoordinates(VoiceNavigator.GOOGLE_MAPS));
+        assertFalse(VoiceNavigator.needsCoordinates(VoiceNavigator.WAZE));
     }
 
     // ---- askMessage ----
@@ -133,7 +143,7 @@ public class VoiceNavigatorTest {
         assertEquals("google", VoiceNavigator.mapChoice("Google Maps"));
         assertEquals("waze", VoiceNavigator.mapChoice("Waze"));
         assertEquals("telenav", VoiceNavigator.mapChoice("Telenav"));
-        assertEquals("other", VoiceNavigator.mapChoice("OverDrive map"));
+        assertEquals("overdrive", VoiceNavigator.mapChoice("OverDrive map"));
         assertEquals("", VoiceNavigator.mapChoice("maps"));
         assertEquals("", VoiceNavigator.mapChoice("map"));
         assertEquals("other", VoiceNavigator.mapChoice("HERE"));
@@ -147,6 +157,111 @@ public class VoiceNavigatorTest {
         assertEquals("other", VoiceNavigator.mapChoice("แผนที่รถ"));
         assertEquals("other", VoiceNavigator.mapChoice("谷歌地图"));
         assertEquals("other", VoiceNavigator.mapChoice("خرائط جوجل"));
+    }
+
+    // ---- appOrder ----
+
+    @Test
+    public void appOrderPutsThePreferredAppFirstThenTheRestAndGeo() {
+        assertEquals(list("overdrive", "google", "waze", "telenav", "geo"),
+                VoiceNavigator.appOrder("overdrive"));
+        assertEquals(list("waze", "google", "telenav", "geo"),
+                VoiceNavigator.appOrder("waze"));
+        // "gmaps" and "car" are the setting's words for Google Maps and Telenav.
+        assertEquals(list("google", "waze", "telenav", "geo"),
+                VoiceNavigator.appOrder("gmaps"));
+        assertEquals(list("telenav", "google", "waze", "geo"),
+                VoiceNavigator.appOrder("car"));
+        // null or an unknown value is like "overdrive".
+        assertEquals(list("overdrive", "google", "waze", "telenav", "geo"),
+                VoiceNavigator.appOrder(null));
+        assertEquals(list("overdrive", "google", "waze", "telenav", "geo"),
+                VoiceNavigator.appOrder("something else"));
+    }
+
+    // ---- openFirst ----
+
+    // A fake opener: returns a canned result per app, or null when that app is not on the car.
+    private static final class FakeOpener implements VoiceNavigator.Opener {
+        final java.util.Map<String, VoiceNavigator.Result> results = new java.util.HashMap<String, VoiceNavigator.Result>();
+        final java.util.List<String> tried = new java.util.ArrayList<String>();
+
+        void on(String app, VoiceNavigator.Result r) {
+            results.put(app, r);
+        }
+
+        @Override
+        public VoiceNavigator.Result open(String app) {
+            tried.add(app);
+            return results.get(app); // null when the app is not on the car
+        }
+    }
+
+    @Test
+    public void openFirstReturnsTheFirstAppUnchangedAndTriesNoOther() {
+        FakeOpener opener = new FakeOpener();
+        opener.on("overdrive", new VoiceNavigator.Result(VoiceIntentExecutor.DONE, "Opened."));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.DONE, r.code);
+        assertEquals("Opened.", r.message);
+        assertEquals(list("overdrive"), opener.tried);
+    }
+
+    @Test
+    public void openFirstWrapsALaterAppWithTheReasonAndLabel() {
+        FakeOpener opener = new FakeOpener();
+        opener.on("overdrive", new VoiceNavigator.Result(VoiceIntentExecutor.FAILED,
+                "OverDrive's map did not open."));
+        opener.on("waze", new VoiceNavigator.Result(VoiceIntentExecutor.DONE, "Sent to Waze."));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.DONE, r.code);
+        assertTrue(r.message, r.message.contains("OverDrive's map did not open."));
+        assertTrue(r.message, r.message.contains("Waze is used instead."));
+        assertTrue(r.message, r.message.contains("Sent to Waze."));
+        // It does not ask the driver which app to use.
+        assertFalse(r.message, r.message.contains("Ask the driver"));
+        assertEquals(list("overdrive", "google", "waze"), opener.tried);
+    }
+
+    @Test
+    public void openFirstSkipsAnAppThatIsNotOnTheCar() {
+        FakeOpener opener = new FakeOpener();
+        // overdrive is not on the car (null); waze takes it.
+        opener.on("waze", new VoiceNavigator.Result(VoiceIntentExecutor.DONE, "Sent to Waze."));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.DONE, r.code);
+        assertTrue(r.message, r.message.contains("OverDrive's map is not on the car."));
+        assertEquals(list("overdrive", "google", "waze"), opener.tried);
+    }
+
+    @Test
+    public void openFirstReturnsANeedsConfirmationUnchangedWithItsToken() {
+        FakeOpener opener = new FakeOpener();
+        opener.on("geo", new VoiceNavigator.Result(VoiceIntentExecutor.NEEDS_CONFIRMATION,
+                "Is this the right place?", "TOKEN123"));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.NEEDS_CONFIRMATION, r.code);
+        assertEquals("Is this the right place?", r.message);
+        assertEquals("TOKEN123", r.confirmToken);
+        // It stops at the confirmation; the geo link is not launched.
+        assertEquals(list("overdrive", "google", "waze", "telenav", "geo"), opener.tried);
+    }
+
+    @Test
+    public void openFirstFailsWithTheReasonWhenNothingTakesIt() {
+        FakeOpener opener = new FakeOpener();
+        opener.on("overdrive", new VoiceNavigator.Result(VoiceIntentExecutor.FAILED,
+                "OverDrive's map did not open."));
+        opener.on("google", new VoiceNavigator.Result(VoiceIntentExecutor.FAILED,
+                "Google Maps did not start."));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.FAILED, r.code);
+        assertTrue(r.message, r.message.contains("OverDrive's map did not open."));
     }
 
     // ---- sentMessage ----
@@ -163,23 +278,159 @@ public class VoiceNavigatorTest {
 
     @Test
     public void navigateTreatsTheCarBuiltinMapAsAnUnknownMap() {
-        VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "car map");
+        VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "car map", "s", null);
         assertEquals(VoiceIntentExecutor.FAILED, r.code);
         assertTrue(r.message, r.message.contains("not on the car or cannot be used by voice"));
     }
 
     @Test
     public void navigateRefusesANamedMapThatIsNotOnTheCar() {
-        VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "Waze");
+        VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "Waze", "s", null);
         assertEquals(VoiceIntentExecutor.FAILED, r.code);
         assertTrue(r.message, r.message.contains("Waze is not on the car."));
     }
 
-    // ---- notFoundReason ----
+    // ---- distance and limit ----
+
+    @Test
+    public void distanceKmIsZeroForTheSamePoint() {
+        assertEquals(0.0, VoiceNavigator.distanceKm(13.7563, 100.5018, 13.7563, 100.5018), 0.001);
+    }
+
+    @Test
+    public void distanceKmBangkokToChiangMai() {
+        double km = VoiceNavigator.distanceKm(13.7563, 100.5018, 18.7883, 98.9853);
+        assertTrue("km=" + km, km > 560 && km < 600);
+    }
+
+    @Test
+    public void tooFarForOwnMapAtTheLimit() {
+        assertFalse(VoiceNavigator.tooFarForOwnMap(50.0));
+        assertTrue(VoiceNavigator.tooFarForOwnMap(50.1));
+        assertFalse(VoiceNavigator.tooFarForOwnMap(Double.NaN));
+    }
+
+    @Test
+    public void farReasonSaysHowFarTheClosestMatchIs() {
+        VoiceNavigator.Place target = new VoiceNavigator.Place("Big C", 13.7563, 100.5018);
+        String far = VoiceNavigator.tooFarReason(target, 180.0);
+        assertTrue(far, far.contains("The closest match is Big C, about 180 km away."));
+    }
 
     @Test
     public void notFoundReasonSaysThePlaceWasNotFound() {
         assertEquals("The map search did not find Big C.", VoiceNavigator.notFoundReason("Big C"));
+    }
+
+    // ---- refuseAsTooFar ----
+
+    @Test
+    public void refuseAsTooFarAppliesTheLimitOnlyWhenItIsOn() {
+        assertTrue(VoiceNavigator.refuseAsTooFar(true, 180.0));
+        assertFalse(VoiceNavigator.refuseAsTooFar(true, 10.0));
+        assertFalse(VoiceNavigator.refuseAsTooFar(true, Double.NaN));
+        assertFalse(VoiceNavigator.refuseAsTooFar(false, 180.0));
+    }
+
+    // ---- insteadMessage ----
+
+    @Test
+    public void insteadMessageCarriesTheReasonTheLabelAndTheOriginalMessage() {
+        String m = VoiceNavigator.insteadMessage("OverDrive's map did not open.", "Waze",
+                "The destination Big C was sent to Waze, which works out the route and starts "
+                        + "by itself. Say it is being set up, not that guidance has started.");
+        assertTrue(m, m.contains("OverDrive's map did not open."));
+        // The preferred app can be any of them, so the message names only the app used.
+        assertTrue(m, m.contains("Waze is used instead."));
+        assertFalse(m, m.contains("instead of OverDrive's map"));
+        assertTrue(m, m.contains("The destination Big C was sent to Waze"));
+        assertTrue(m, m.contains("Tell the driver that in a few words."));
+    }
+
+    // ---- overDrive map command and result ----
+
+    @Test
+    public void overDriveMapCommandEncodesTheLabelAndFormatsThePoint() {
+        VoiceNavigator.Place target =
+                new VoiceNavigator.Place("Big C 'x' (Chiang Mai)", 18.7883, 98.9853);
+        String cmd = VoiceNavigator.overDriveMapCommand(target);
+        assertTrue(cmd, cmd.contains("-n com.overdrive.app/.voice.VoiceMapReceiver"));
+        assertTrue(cmd, cmd.contains("-a com.overdrive.app.VOICE_NAVIGATE"));
+        assertTrue(cmd, cmd.contains("--es name '"));
+        assertTrue(cmd, cmd.contains("18.788300"));
+        assertTrue(cmd, cmd.contains("98.985300"));
+        // The encoded label has no raw space and no extra quote inside its single-quoted value.
+        int nameStart = cmd.indexOf("--es name '") + "--es name '".length();
+        int nameEnd = cmd.indexOf("'", nameStart);
+        String label = cmd.substring(nameStart, nameEnd);
+        assertFalse(label, label.contains(" "));
+        assertFalse(label, label.contains("'"));
+        assertTrue(label, label.contains("%27")); // the single quote is encoded
+    }
+
+    @Test
+    public void overDriveMapStartedReadsTheResultCode() {
+        assertTrue(VoiceNavigator.overDriveMapStarted("Broadcast completed: result=1"));
+        assertFalse(VoiceNavigator.overDriveMapStarted("Broadcast completed: result=0"));
+        assertFalse(VoiceNavigator.overDriveMapStarted("Broadcast completed: result=10"));
+        assertFalse(VoiceNavigator.overDriveMapStarted(null));
+    }
+
+    // ---- far place confirmation ----
+
+    // A too-far target as resolveForMap leaves it: the failure is set and the place and km are kept.
+    private static VoiceNavigator.MapTarget farTarget(String label, double km) {
+        VoiceNavigator.Place place = new VoiceNavigator.Place(label, 18.7883, 98.9853);
+        return new VoiceNavigator.MapTarget(
+                new VoiceNavigator.Result(VoiceIntentExecutor.FAILED,
+                        VoiceNavigator.tooFarReason(place, km)),
+                place, km, "too_far");
+    }
+
+    @Test
+    public void confirmFarAsksToConfirmWithATokenTheNameAndTheDistance() {
+        VoiceNavigator.Result r = VoiceNavigator.confirmFar("s", farTarget("Big C", 580.0));
+        assertEquals(VoiceIntentExecutor.NEEDS_CONFIRMATION, r.code);
+        assertNotNull(r.confirmToken);
+        assertTrue(r.message, r.message.contains("Big C"));
+        assertTrue(r.message, r.message.contains("580 km away"));
+        assertTrue(r.message, r.message.contains("Is this the right place?"));
+        assertTrue(r.message, r.message.contains("more exact name"));
+    }
+
+    @Test
+    public void takeConfirmedGivesBackThePlaceOnceThenNull() {
+        VoiceNavigator.Result r = VoiceNavigator.confirmFar("s", farTarget("Big C", 580.0));
+        VoiceNavigator.MapTarget p = VoiceNavigator.takeConfirmed("s", r.confirmToken);
+        assertNotNull(p);
+        assertEquals("Big C", p.target.label);
+        assertEquals(18.7883, p.target.lat, 0.0001);
+        assertEquals(98.9853, p.target.lng, 0.0001);
+        assertEquals(580.0, p.km, 0.0001);
+        // The token is one-time: the same token does not give the place a second time.
+        assertNull(VoiceNavigator.takeConfirmed("s", r.confirmToken));
+    }
+
+    @Test
+    public void takeConfirmedIsNullForAnotherSessionAWrongAnEmptyOrNullToken() {
+        VoiceNavigator.Result r = VoiceNavigator.confirmFar("s", farTarget("Big C", 580.0));
+        assertNull(VoiceNavigator.takeConfirmed("other", r.confirmToken));
+        assertNull(VoiceNavigator.takeConfirmed("s", "WRONGTOKEN"));
+        assertNull(VoiceNavigator.takeConfirmed("s", ""));
+        assertNull(VoiceNavigator.takeConfirmed("s", null));
+    }
+
+    @Test
+    public void aNewerQuestionReplacesTheOlderOne() {
+        VoiceNavigator.Result first = VoiceNavigator.confirmFar("s", farTarget("Big C", 580.0));
+        VoiceNavigator.Result second = VoiceNavigator.confirmFar("s",
+                farTarget("Big C Chiang Mai", 580.0));
+        // The newer question's token opens the newer place.
+        VoiceNavigator.MapTarget p = VoiceNavigator.takeConfirmed("s", second.confirmToken);
+        assertNotNull(p);
+        assertEquals("Big C Chiang Mai", p.target.label);
+        // The older token no longer opens anything: it was replaced.
+        assertNull(VoiceNavigator.takeConfirmed("s", first.confirmToken));
     }
 
     private static java.util.List<String> list(String... values) {

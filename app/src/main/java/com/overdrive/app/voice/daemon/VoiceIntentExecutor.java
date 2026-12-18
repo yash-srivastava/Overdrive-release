@@ -95,6 +95,8 @@ public final class VoiceIntentExecutor {
         String message = "";
         /** The slot a refused call left out, so the hands-free model fills it instead of giving up. */
         String missing;
+        /** A one-time confirm token for a far place the driver must confirm, else null. */
+        String confirmToken;
 
         /** Runs one router command; returns true on SUCCESS. */
         boolean run(VehicleCommand cmd) {
@@ -206,6 +208,12 @@ public final class VoiceIntentExecutor {
         }
         Plan plan = new Plan();
         switch (intent) {
+            case "nav.go":
+                // nav.go is handled here, not in runExtended, because a far place needs the
+                // session and confirm token to be confirmed by the driver.
+                result(plan, VoiceNavigator.navigate(slots.optString("query", ""),
+                        slots.optString("app", ""), session, confirmToken));
+                break;
             case "climate.power": climatePower(plan, slots); break;
             case "climate.set_temp": setTemp(plan, slots); break;
             case "climate.step_temp": stepTemp(plan, slots); break;
@@ -256,6 +264,12 @@ public final class VoiceIntentExecutor {
         if (plan.missing != null) {
             try {
                 out.put("missing", plan.missing);
+            } catch (Exception ignored) {
+            }
+        }
+        if (plan.confirmToken != null) {
+            try {
+                out.put("confirmToken", plan.confirmToken);
             } catch (Exception ignored) {
             }
         }
@@ -909,10 +923,6 @@ public final class VoiceIntentExecutor {
             case "media.previous": media(plan, "previous", ""); return true;
             case "volume.step": volumeStep(plan, slots); return true;
             case "volume.set": volumeSet(plan, slots); return true;
-            case "nav.go":
-                result(plan, VoiceNavigator.navigate(slots.optString("query", ""),
-                        slots.optString("app", "")));
-                return true;
             case "phone.call":
                 result(plan, VoicePhone.call(slots.optString("query", ""), slots.optString("number", "")));
                 return true;
@@ -1045,6 +1055,7 @@ public final class VoiceIntentExecutor {
     private static void result(Plan plan, VoiceNavigator.Result r) {
         plan.code = r.code;
         plan.message = r.message;
+        plan.confirmToken = r.confirmToken;
         plan.note("voice-helper", r.code);
     }
 
