@@ -2697,6 +2697,11 @@ public class VehicleControlApiHandler {
                 case "power_off":
                     cmd = new VehicleCommandRouter.ClimateOffCommand();
                     break;
+                // climate-parity: the climate on with the car's last settings, as BYD's own power key (the launcher's bar
+                // and climate panel): no setpoint is written, where power_on writes one (22 C when none is given)
+                case "resume":
+                    cmd = new VehicleCommandRouter.ClimateResumeCommand();
+                    break;
                 // Arm/cancel the "run for N minutes then switch off" timer WITHOUT touching
                 // the AC's current power state, so it can be set independently of the on
                 // command (from the UI, HA, or a second automation step). Zero cancels; positive

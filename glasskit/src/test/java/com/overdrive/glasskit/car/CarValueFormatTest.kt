@@ -29,6 +29,29 @@ class CarValueFormatTest {
     }
 
     @Test
+    fun theSetTemperatureIsTheCarsOwnDial() {
+        // climate-parity: whole degrees, LO and HI at the ends (no unit after them), whatever decimals the tile asks for
+        val s = sig("ac_setpoint")
+        fun shown(c: Double, u: CarValueFormat.Units = metric, decimals: Int = -1) = CarValueFormat.format(s, c, u, words, decimals)
+        assertEquals("22", shown(22.0).text)
+        assertEquals("°C", shown(22.0).unit)
+        assertEquals("22", shown(22.0, decimals = 2).text)
+        assertEquals("LO", shown(17.0).text)
+        assertEquals("", shown(17.0).unit)
+        assertEquals("HI", shown(33.0).text)
+        assertEquals("", shown(33.0).unit)
+        assertEquals(0f, shown(17.0).fraction, 0f)
+        assertEquals(1f, shown(33.0).fraction, 0f)
+        // a Fahrenheit car's own figures (core carries them as °C to the nearest half)
+        assertEquals("72", shown(22.0, imperial).text)
+        assertEquals("°F", shown(22.0, imperial).unit)
+        assertEquals("LO", shown(18.0, imperial).text)
+        assertEquals("HI", shown(33.0, imperial).text)
+        // unknown: the dash, as every reading
+        assertEquals(CarValueFormat.DASH, CarValueFormat.format(s, null, metric, words).text)
+    }
+
+    @Test
     fun numbersFollowTheCarsUnits() {
         assertEquals("100", CarValueFormat.format(sig("speed"), 100.0, metric, words).text)
         assertEquals("km/h", CarValueFormat.format(sig("speed"), 100.0, metric, words).unit)

@@ -708,6 +708,20 @@ public final class VehicleCommandRouter {
         }
     }
 
+    /**
+     * climate-parity: the cabin climate on with the car's last settings (its setpoint, fan and modes as it left them), as
+     * BYD's own power key does: nothing but the power is written. Local only: the cloud's OPENAIR always sends a
+     * temperature, so it can't keep the car's own.
+     */
+    public static final class ClimateResumeCommand extends VehicleCommand
+            implements CabinClimateCommand {
+        public String name() { return "climate-resume"; }
+        public Capability cloudCapability() { return Capability.NONE; }
+        public Capability sdkCapability() { return Capability.AVAILABLE; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setAcPower(true); }
+    }
+
     public static final class ClimateOffCommand extends VehicleCommand
             implements CabinClimateCommand {
         public String name() { return "climate-off"; }

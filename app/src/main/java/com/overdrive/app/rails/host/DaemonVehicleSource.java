@@ -527,7 +527,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             out.fanLevel = UNKNOWN; out.recirc = UNKNOWN; out.airDirection = UNKNOWN;
             fill(out.seatHeat); fill(out.seatVent); out.steeringHeat = UNKNOWN;
             out.cabinTempC = Float.NaN; out.outsideTempC = Float.NaN; out.pm25In = UNKNOWN; out.pm25Out = UNKNOWN;
-            out.acCompressor = UNKNOWN; out.ventOnly = UNKNOWN;
+            out.acCompressor = UNKNOWN; out.ventOnly = UNKNOWN; out.maxCool = UNKNOWN;
             return;
         }
         // Legacy snapshots hold stale AC values while the car is off; DiLink 5 refreshes them directly.
@@ -554,6 +554,13 @@ final class DaemonVehicleSource implements RailsHost.Source {
         // No verified read-back for the compressor or fan-only mode on these cars.
         out.acCompressor = UNKNOWN;
         out.ventOnly = UNKNOWN;
+        out.maxCool = maxCool(vd.acMaxCooling, current); // climate-parity
+    }
+
+    /** climate-parity: BYD's MAX for the rails: 1 on, 0 off while the reading is current, else unknown. */
+    static int maxCool(int raw, boolean current) {
+        if (!current || (raw != 0 && raw != 1)) return UNKNOWN;
+        return raw == 1 ? YES : NO;
     }
 
     private static float setpointC(int raw) {

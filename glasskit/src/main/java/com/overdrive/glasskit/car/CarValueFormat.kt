@@ -85,6 +85,7 @@ object CarValueFormat {
 
     private fun number(s: Signal, value: Any?, units: Units, decimals: Int, separator: Char, range: Bounds): Shown {
         val raw = (value as? Number)?.toDouble()?.takeIf { !it.isNaN() && !it.isInfinite() }
+        if (s.key == SETPOINT && raw != null) return setpoint(s, raw, units, range)
         val (unit, conv) = display(s.unit, units)
         // a tile's own range, when it makes one (its low under its high)
         val own = !range.min.isNaN() && !range.max.isNaN() && range.max > range.min
@@ -100,6 +101,26 @@ object CarValueFormat {
         val fraction = if (hi > lo) ((v - lo) / (hi - lo)).coerceIn(0.0, 1.0).toFloat() else Float.NaN
         return Shown(text, unit, true, fraction, lo, hi, null, first, range.warns(raw))
     }
+
+    /**
+     * climate-parity: the climate's set temperature ([SETPOINT]) as the car's own dial shows it ([ClimateDial]): its
+     * whole figure in the car's unit, or LO or HI at its ends, with no unit after LO and HI; a gauge's fill runs LO..HI.
+     * The owner's decimals don't apply: the dial has none.
+     */
+    private fun setpoint(s: Signal, c: Double, units: Units, range: Bounds): Shown {
+        val f = units.fahrenheit
+        val shown = c.toFloat()
+        val n = ClimateDial.notch(shown, f)
+        val unit = if (f) "°F" else "°C"
+        val text = ClimateDial.label(shown, f)
+        val lo = ClimateDial.lo(f).toDouble()
+        val hi = ClimateDial.hi(f).toDouble()
+        return Shown(text, if (ClimateDial.numeric(shown, f)) unit else "", true,
+            ((n - lo) / (hi - lo)).coerceIn(0.0, 1.0).toFloat(), lo, hi, null, false, range.warns(c))
+    }
+
+    /** climate-parity: the climate's set temperature's key ([CarSignals]). */
+    const val SETPOINT = "ac_setpoint"
 
     /**
      * The units a tile of [s] may show instead of the car's ([Units] it follows by default), as their config words; the
