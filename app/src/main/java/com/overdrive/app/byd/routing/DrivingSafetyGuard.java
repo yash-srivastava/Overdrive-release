@@ -49,6 +49,8 @@ public final class DrivingSafetyGuard {
     public static final String GUARD_VEHICLE_POWER = "vehiclePower";
     /** Sealion 7 DiLink 5 lane-system commands use a guard that cannot be disabled. */
     public static final String GUARD_DILINK5_LANE_ASSIST = "diLink5LaneAssist";
+    /** DiLink 5 steering and brake feel: never while moving; the guard cannot be disabled. */
+    public static final String GUARD_DILINK5_DRIVING_FEEL = "diLink5DrivingFeel";
     /**
      * Horn and locate-flash. The local rail actuates these directly, where BYD's cloud used to
      * refuse them in motion, so the guard stays on unless the user turns it off.

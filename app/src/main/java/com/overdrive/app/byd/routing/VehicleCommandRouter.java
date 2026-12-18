@@ -2249,7 +2249,11 @@ public final class VehicleCommandRouter {
         public final int level;
         public EnergyFeedbackCommand(int level) { this.level = level; }
         public String name() { return "energy-feedback"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
+        // DiLink 5 has standard (0) and high (1) only.
+        public Capability sdkCapability() {
+            return DiLink5Platform.isSelected() && level != 0 && level != 1
+                    ? Capability.NONE : Capability.REQUIRED;
+        }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setEnergyFeedback(level); }
     }
@@ -2259,9 +2263,19 @@ public final class VehicleCommandRouter {
         public final int mode;
         public SteerAssistCommand(int mode) { this.mode = mode; }
         public String name() { return "steer-assist"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
+        // DiLink 5 has comfort (1) and sport (2) only.
+        public Capability sdkCapability() {
+            return DiLink5Platform.isSelected() && mode != 1 && mode != 2
+                    ? Capability.NONE : Capability.REQUIRED;
+        }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setSteerAssist(mode); }
+        // DiLink 5: never while moving.
+        public MotionSafety motionSafety() {
+            return DiLink5Platform.isSelected()
+                    ? MotionSafety.BLOCK_WHILE_MOVING : MotionSafety.UNRESTRICTED;
+        }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_DILINK5_DRIVING_FEEL; }
     }
 
     /**
@@ -2276,6 +2290,12 @@ public final class VehicleCommandRouter {
         public Capability sdkCapability() { return Capability.REQUIRED; }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setBrakeFootSense(level); }
+        // DiLink 5: never while moving (the collector also requires Park and standing still).
+        public MotionSafety motionSafety() {
+            return DiLink5Platform.isSelected()
+                    ? MotionSafety.BLOCK_WHILE_MOVING : MotionSafety.UNRESTRICTED;
+        }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_DILINK5_DRIVING_FEEL; }
     }
 
     // ── Routing ─────────────────────────────────────────────────────────

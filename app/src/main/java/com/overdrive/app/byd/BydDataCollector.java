@@ -27252,12 +27252,29 @@ public class BydDataCollector {
                 lastModeDiagnosticState = diagnosticState;
                 lastEnergyDriveModeLogMs = now;
                 logger.info("[mode-diag] snapshot " + diagnosticState);
+                if (isDiLink5ProducerProcess()) logDiLink5OperationModes(op);
             }
             return normalized;
         } catch (Exception e) {
             logger.debug("energy-axis drive-mode read failed: " + e.getMessage());
         }
         return -1;
+    }
+
+    private volatile String lastDiLink5OperationModes;
+
+    /**
+     * DiLink 5: the raw getOperationMode beside the energy device's getOperationModeNormal, once
+     * per change, also sent to the daemon log (this process's log is not uploadable).
+     */
+    private void logDiLink5OperationModes(int operation) {
+        Object normal = BydDeviceHelper.callGetter(energyDevice, "getOperationModeNormal");
+        String modes = "operation=" + operation + " operationNormal="
+                + (normal instanceof Number ? normal : "n/a");
+        if (modes.equals(lastDiLink5OperationModes)) return;
+        lastDiLink5OperationModes = modes;
+        logger.info("[mode-diag] " + modes);
+        com.overdrive.app.byd.dilink5.Dilink5PanelPower.report("mode-diag", modes);
     }
 
     /** Named SDK getter first, then the same Energy property through the generic feature bus. */
@@ -29091,6 +29108,7 @@ public class BydDataCollector {
      * "standard did nothing" and "high set standard" — exactly the observed bug.
      */
     public boolean setEnergyFeedback(int level) {
+        if (isDiLink5Vehicle()) return setDiLink5EnergyFeedback(level);
         if (settingDevice == null) {
             logger.warn("setEnergyFeedback: settingDevice unavailable");
             return false;
@@ -29125,6 +29143,7 @@ public class BydDataCollector {
 
     /** Steering-assist weighting: comfort vs sport (BYDAutoSettingDevice). */
     public boolean setSteerAssist(int mode) {
+        if (isDiLink5Vehicle()) return setDiLink5SteerAssist(mode);
         if (settingDevice == null) return false;
         // Method name must match the SDK exactly — the earlier target string
         // "setSteerAssist" (with the trailing 't') resolved to nothing, so every
@@ -29185,6 +29204,7 @@ public class BydDataCollector {
      */
     public boolean setBrakeFootSense(int appLevel) {
         if (appLevel != 0 && appLevel != 1) return false;
+        if (isDiLink5Vehicle()) return setDiLink5BrakePedalMode(appLevel);
         if (refuseDiLink5AdasNoOp("setBrakeFootSenseState")) return false;
         Object device = ensureAdasDevice();
         if (device == null) {
@@ -29232,6 +29252,11 @@ public class BydDataCollector {
      * → sport(1)} (matching setBrakeFootSense's inverse comfort→2/sport→0).
      */
     public int getBrakeFootSense() {
+        if (isDiLink5Vehicle()) {
+            // DI5 setting device; its getter reads 2 = comfort, 1 = sport (the write values).
+            int raw = readDiLink5Setting("getBrakePedalMode");
+            return raw == 2 ? 0 : raw == 1 ? 1 : -1;
+        }
         Object device = ensureAdasDevice();
         if (device == null) return -1;
         try {
@@ -29292,6 +29317,11 @@ public class BydDataCollector {
      * OEM firmware's own mapping: HAL {@code 1 → comfort(0)}, HAL {@code 2 → sport(1)}.
      */
     public int getSteerAssist() {
+        if (isDiLink5Vehicle()) {
+            // DI5, car-tested: 2 = comfort, 3 = sport.
+            int raw = readDiLink5Setting("getSteerAssis");
+            return raw == 2 ? 0 : raw == 3 ? 1 : -1;
+        }
         if (settingDevice == null) return -1;
         try {
             Method m;
@@ -29312,6 +29342,86 @@ public class BydDataCollector {
             logger.debug("getSteerAssist failed: " + e.getMessage());
             return -1;
         }
+    }
+
+    // ── DiLink 5 driving feel: setting-device writes in the app process ──
+    // Car-tested on a Sealion 7: steering 2 = comfort / 3 = sport; brake writes 2 = comfort /
+    // 1 = sport and reads back about 1.5 s later; regen 2 = standard / 3 = high, no max.
+    private static final long DILINK5_STEER_ASSIST_SETTLE_MS = 1_000L;
+    private static final long DILINK5_BRAKE_PEDAL_SETTLE_MS = 1_500L;
+    private static final long DILINK5_ENERGY_FEEDBACK_SETTLE_MS = 1_000L;
+
+    /** App level 1 = comfort, 2 = sport (the SDK's COMFORT = 1 is not one of the car's choices). */
+    private boolean setDiLink5SteerAssist(int mode) {
+        int want = mode == 1 ? 2 : mode == 2 ? 3 : -1;
+        if (want < 0) {
+            logger.warn("setSteerAssis: mode " + mode + " is not available on DiLink 5");
+            return false;
+        }
+        return writeDiLink5Setting("setSteerAssis", "getSteerAssis", want,
+                DILINK5_STEER_ASSIST_SETTLE_MS, "getSteerAssisSupported");
+    }
+
+    /** Park and standing still only; the ADAS-device setter is a no-op on DiLink 5. */
+    private boolean setDiLink5BrakePedalMode(int appLevel) {
+        if (!DrivingSafetyGuard.isDiLink5AccOnAndParked()) {
+            logger.warn("setBrakePedalMode: not confirmed in Park and standing still");
+            return false;
+        }
+        // This firmware's getter already maps the raw reading (0 comfort, 1 sport) to 2 / 1.
+        return writeDiLink5Setting("setBrakePedalMode", "getBrakePedalMode",
+                appLevel == 0 ? 2 : 1, DILINK5_BRAKE_PEDAL_SETTLE_MS, null);
+    }
+
+    /** The car refuses a regen change in some drive modes, which only the readback shows. */
+    private boolean setDiLink5EnergyFeedback(int level) {
+        if (level != 0 && level != 1) {
+            logger.warn("setEnergyFeedback: level " + level + " is not available on DiLink 5");
+            return false;
+        }
+        return writeDiLink5Setting("setEnergyFeedback", "getEnergyFeedback", level + 2,
+                DILINK5_ENERGY_FEEDBACK_SETTLE_MS, null);
+    }
+
+    /**
+     * One DI5 setting write, judged by its getter {@code settleMs} after the write: the TS setters
+     * answer 0 even with no adapter. {@code logGetter} is only logged (its value has no defined meaning).
+     */
+    private boolean writeDiLink5Setting(
+            String setter, String getter, int want, long settleMs, String logGetter) {
+        if (!isDiLink5ProducerProcess()
+                || !awaitDiLink5Adapter(settingDevice, "getSettingAdapterManager", setter)) {
+            return false;
+        }
+        int before = readDiLink5Setting(getter);
+        if (before == want) {
+            logger.info(setter + "(" + want + "): car already reads " + want);
+            return true;
+        }
+        String info = logGetter == null ? ""
+                : " " + logGetter + "=" + BydDeviceHelper.callGetter(settingDevice, logGetter);
+        if (!VehicleActuatorBridge.confirmDiLink5WriteSafety()) return false;
+        Object rc = BydDeviceHelper.callMethod(settingDevice, setter, want);
+        if (!(rc instanceof Number) || ((Number) rc).intValue() != 0) {
+            logger.warn(setter + "(" + want + ") refused: rc=" + rc + info);
+            return false;
+        }
+        // A read right after the write still shows the old value.
+        SystemClock.sleep(settleMs);
+        int after = readDiLink5Setting(getter);
+        for (int attempt = 0; attempt < 4 && after != want; attempt++) {
+            SystemClock.sleep(250L);
+            after = readDiLink5Setting(getter);
+        }
+        boolean confirmed = after == want;
+        logger.info(setter + "(" + want + ") rc=" + rc + " readback " + before + "->" + after
+                + info + (confirmed ? " CONFIRMED" : " NOT APPLIED"));
+        return confirmed;
+    }
+
+    private int readDiLink5Setting(String getter) {
+        Object value = BydDeviceHelper.callGetter(settingDevice, getter);
+        return value instanceof Number ? ((Number) value).intValue() : BydVehicleData.UNAVAILABLE;
     }
 
     public boolean setNavigationETA(int minutes) {
