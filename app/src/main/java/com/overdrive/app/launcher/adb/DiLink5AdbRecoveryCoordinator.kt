@@ -474,6 +474,27 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         if (enabled && (networkId == null || networkId.startsWith(EPHEMERAL_NETWORK_PREFIX))) {
             return false
         }
+        // DiLink 5: list the dialog helper now, without ADB. The app drops it while nothing uses it,
+        // and the next boot's dialog opens before ADB (and the startup listing) works. Its own thread:
+        // the settings page's executor is shut down with the page, and an interrupt undoes the listing.
+        if (enabled && DiLink5Platform.isSelected()) {
+            val saved = try { store.setDialogAutoConfirm(true, networkId) } catch (_: Exception) { false }
+            if (saved) {
+                try {
+                    // Without the permission the write fails and would only spend the one attempt.
+                    if (gateway.hasWriteSecureSettings()) {
+                        Thread({
+                            try {
+                                gateway.enableAccessibilityHelper { isDialogAutoConfirmEnabledForCurrentNetwork() }
+                            } catch (_: Exception) {
+                            }
+                        }, "AdbDialogHelperListing").apply { isDaemon = true }.start()
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            return saved
+        }
         return try { store.setDialogAutoConfirm(enabled, networkId) } catch (_: Exception) { false }
     }
 

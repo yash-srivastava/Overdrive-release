@@ -1951,6 +1951,33 @@ public class SurveillanceEngineGpu {
     private final Object segmentMetadataDrainLock = new Object();
     
     /**
+     * DiLink 5: YOLO runs only in a smart-mode arm, which reloads a detector closed for the drive
+     * (preloadYoloForArm / ensureYoloForArm). Without a smart sentry, start in that closed state
+     * instead of loading the model at every daemon start and closing it 5 minutes later.
+     */
+    private boolean deferYoloToArmOnDiLink5(android.content.Context context,
+                                            android.content.res.AssetManager assetManager) {
+        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                || (context == null && assetManager == null)) {
+            return false;
+        }
+        try {
+            org.json.JSONObject surv = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+            if (surv.optBoolean("surveillanceEnabled", false)
+                    && !"continuous".equals(surv.optString("accOffMode", "smart"))) {
+                return false;
+            }
+        } catch (Throwable t) {
+            return false;
+        }
+        synchronized (yoloLifecycleLock) {
+            if (yoloReleased || yoloDetector != null) return false;
+            yoloClosedForDrive = true;
+        }
+        return true;
+    }
+
+    /**
      * Initializes the surveillance engine.
      *
      * @param eventDir Directory for saving event recordings
@@ -1978,6 +2005,9 @@ public class SurveillanceEngineGpu {
         currentFrame.order(ByteOrder.nativeOrder());
         
         // Detect available features
+        if (deferYoloToArmOnDiLink5(context, assetManager)) {
+            logger.info("YOLO load deferred to the first smart-mode arm (DiLink 5, no smart sentry)");
+        } else
         try {
             // Initialize Java TFLite YOLO detector
             // Note: We don't have a full Context in daemon mode, but we can create one from AssetManager
@@ -8224,6 +8254,10 @@ public class SurveillanceEngineGpu {
             // pre-existing TTL/heartbeat lifecycle.
         }
 
+        // DiLink 5: a detector closed until the next arm stays closed while disarmed; that arm reloads it.
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() && !active && yoloNeedsArmReload()) {
+            return;
+        }
         // Lazily reload YOLO if it was previously closed and we now need it again
         if (aiEnabled && yoloDetector == null) {
             reloadYoloDetectorIfPossible();

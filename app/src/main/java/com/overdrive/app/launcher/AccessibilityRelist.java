@@ -21,8 +21,50 @@ final class AccessibilityRelist {
     static final String BINDING = "relist: binding";
     static final String BOUND = "relist: bound";
     static final String NOT_LISTED = "relist: not listed";
+    static final String REMOVED = "remove: done";
+    static final String ABSENT = "remove: not listed";
 
     private AccessibilityRelist() {
+    }
+
+    /**
+     * A shell script that drops only this app's entry (either spelling) and keeps every other one, with
+     * the same parse as {@link #script()}. The master switch is left alone. Prints {@link #REMOVED} or
+     * {@link #ABSENT}.
+     */
+    static String removeScript() {
+        return String.join("\n",
+                "c='" + COMPONENT + "'",
+                "s='" + SHORT_COMPONENT + "'",
+                "cur=$(settings get secure enabled_accessibility_services 2>/dev/null)",
+                "listed=0",
+                "others=''",
+                "IFS=':'",
+                "for e in $cur; do",
+                "  case \"$e\" in",
+                "    \"$c\"|\"$s\") listed=1 ;;",
+                "    ''|null) ;;",
+                "    *) others=\"${others:+$others:}$e\" ;;",
+                "  esac",
+                "done",
+                "unset IFS",
+                "if [ \"$listed\" != 1 ]; then echo '" + ABSENT + "'; exit 0; fi",
+                "if [ -n \"$others\" ]; then",
+                "  settings put secure enabled_accessibility_services \"$others\"",
+                "else",
+                "  settings delete secure enabled_accessibility_services",
+                "fi",
+                "echo '" + REMOVED + "'");
+    }
+
+    /** The outcome line {@link #removeScript()} printed, or null when there is none. */
+    static String removeOutcome(String output) {
+        if (output == null) return null;
+        for (String line : output.split("\n")) {
+            String trimmed = line.trim();
+            if (REMOVED.equals(trimmed) || ABSENT.equals(trimmed)) return trimmed;
+        }
+        return null;
     }
 
     /** A shell script (mksh/toybox); prints exactly one of the outcome lines. */
