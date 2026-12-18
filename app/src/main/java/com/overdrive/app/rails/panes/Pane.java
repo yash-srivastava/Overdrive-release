@@ -188,6 +188,8 @@ final class Pane implements PaneLayers.ProbeListener {
     /** panehealth: when the last look began (uptime ms; -1: none), and why, for its settled line. */
     private long checkedAt = -1L;
     @Nullable private String checkWhy;
+    /** panehealth: a look asked while another probe looked: taken when that one settles without the app's picture. */
+    @Nullable private String lookAfter;
     /** panehealth: BYD's camera view was up while this pane was hidden (for the log; the host sets it too). */
     boolean viewWhileHidden;
     /** panenav: roots moved (or tried) off the display from under the pane's app, by root id, with the time. */
@@ -713,8 +715,12 @@ final class Pane implements PaneLayers.ProbeListener {
         long delay = PaneHeal.heldDelayMs(heldTries);
         heldUntil = SystemClock.uptimeMillis() + delay;
         launchAt = heldUntil; // its start time counts from when Android lets starts through
+        // panehealth: covered while held: the frames here are the replaced app's, then the backdrop alone (the launch's
+        // probe settled on the old app's last frame, and the pane showed its bare backdrop for the whole hold)
+        covered(true);
+        publish();
         logger.info("Pane " + key + ": Android held the start back (app switches stopped: HOME or the reverse camera); "
-                + "asking again in " + delay + " ms (" + heldTries + "/" + PaneHeal.HELD_TRIES + ")");
+                + "asking again in " + delay + " ms (" + heldTries + "/" + PaneHeal.HELD_TRIES + "), covered meanwhile");
         if (heldRetry != null) handler.removeCallbacks(heldRetry);
         Runnable retry = () -> retryHeldStart(intent, seq);
         heldRetry = retry;
@@ -1339,20 +1345,31 @@ final class Pane implements PaneLayers.ProbeListener {
         handler.postDelayed(() -> {
             if (output == null || output.generation != gen) return;
             state.frameGeneration = gen;
-            if (blank || shows) covered(blank); // panehealth: in the state naming the frame, never shown uncovered
+            // panehealth: in the state naming the frame, so it never shows uncovered; a start still held stays covered
+            if (blank || shows) covered(blank || startHeld());
             publish();
             host.sendFrame(this, gen);
             retireBefore(gen);
             updateMirror("the display settled"); // panesecuremirror
-            // panehealth: covered with nothing looking: the shown pane's running app is looked at, and brought back
-            if (blank && shown && !away && state.phase == PanesContract.PHASE_RUNNING) check("its picture was empty");
+            // panehealth: covered with nothing looking (or a look waited for this probe, which saw nothing of the
+            // app): the shown pane's running app is looked at, and brought back
+            String after = lookAfter;
+            lookAfter = null;
+            if ((blank || (after != null && !shows)) && shown && !away && state.phase == PanesContract.PHASE_RUNNING) {
+                check(blank ? "its picture was empty" : after);
+            }
         }, 32L);
         String waited = !p.waited ? "" : p.bare ? ", still its backdrop alone after the longest wait" : ", once it drew";
         String why = p.kind == PaneLayers.PROBE_CHECK && checkWhy != null ? " (" + checkWhy + ")" : "";
         logger.info("Pane " + key + ": settled " + kindName(p.kind) + why + " in " + p.ageMs() + " ms after " + p.frames
                 + " frame(s)" + (content ? "" : " (no content yet)") + waited + ", output gen " + gen
                 + (blank ? "; covered until " + state.packageName + " draws" : ""));
-        if (shows) healed(); // panehealth
+        if (shows && !startHeld()) healed(); // panehealth
+    }
+
+    /** panehealth: the pane's start waits for Android to let it through (its picture is no frame of its app yet). */
+    private boolean startHeld() {
+        return state.phase == PanesContract.PHASE_LAUNCHING && heldUntil > SystemClock.uptimeMillis();
     }
 
     /**
@@ -1520,7 +1537,9 @@ final class Pane implements PaneLayers.ProbeListener {
      * a look began.
      */
     private boolean check(String why) {
-        if (vd == null || !shown || parked || away || probe != null || state.phase != PanesContract.PHASE_RUNNING) {
+        if (vd == null || !shown || parked || away || state.phase != PanesContract.PHASE_RUNNING) return false;
+        if (probe != null) {
+            lookAfter = why; // the probe in flight answers first (a resize's, a launch's)
             return false;
         }
         if (mirror.on() || secureSeen) return false;
@@ -1547,6 +1566,7 @@ final class Pane implements PaneLayers.ProbeListener {
 
     /** panehealth: the pane's app changed or left it: no episode, no cover of ours (the launcher's says why). */
     private void healGone() {
+        lookAfter = null;
         heal.end();
         handler.removeCallbacks(healStep);
         handler.removeCallbacks(rewakeOn);
