@@ -582,6 +582,20 @@ public class BydDataCollector {
     private volatile long lastDiLink5ProducerLockDiagLogAtElapsedMs;
     private volatile long lastDiLink5ListenerEventElapsedMs;
     private volatile long lastDiLink5ListenerRecoveryElapsedMs;
+    // DI5 producer (#1604): the current turn state {packed, confirmedAtElapsedMs}, set by a light-listener
+    // event (a state change, not a flash) or a valid getter read; it holds until the next of either.
+    private volatile long[] diLink5TurnState;
+    // DI5 producer: the last turn read the fast poll relayed for the blind-spot trigger (reset by stop()).
+    private volatile int lastDiLink5RelayedTurn = Integer.MIN_VALUE;
+    // DI5 daemon: the producer's blind-spot turn relay {packed, sentElapsedMs}, and its own numbering
+    // (guarded by diLink5IngressLock).
+    private volatile long[] diLink5BsTurnRelay;
+    private long diLink5TurnSourceEpoch;
+    private long diLink5TurnSequence;
+    /** A listener-only indicator-on, with no valid getter read since, counts as unknown after this long. */
+    static final long DILINK5_TURN_LISTENED_ON_MAX_MS = 30_000L;
+    /** The blind-spot card trusts a relayed indicator-on at most this old. */
+    static final long DILINK5_BS_TURN_MAX_AGE_MS = 1_000L;
     private final java.util.concurrent.atomic.AtomicBoolean diLink5WakeRecoveryRequested =
             new java.util.concurrent.atomic.AtomicBoolean();
     private static final long DILINK5_LISTENER_SILENCE_MS = 8_000L;
@@ -1795,6 +1809,23 @@ public class BydDataCollector {
                 return false;
         }
                 });
+    }
+
+    /** DI5 daemon (#1604): one producer turn relay for the blind-spot trigger, on its own numbering. */
+    public boolean acceptDiLink5Turn(int packed, long sourceEpoch, long sequence, long sentElapsedMs) {
+        if (!isDiLink5Vehicle() || isMainAppProcess() || packed < -1 || packed > 3) return false;
+        long nowElapsed = SystemClock.elapsedRealtime();
+        if (!isDiLink5IngressFresh(nowElapsed, sentElapsedMs)) return false;
+        synchronized (diLink5IngressLock) {
+            if (!isNewerDiLink5Message(
+                    diLink5TurnSourceEpoch, diLink5TurnSequence, sourceEpoch, sequence)) {
+                return false;
+            }
+            diLink5TurnSourceEpoch = sourceEpoch;
+            diLink5TurnSequence = sequence;
+            diLink5BsTurnRelay = new long[]{packed, Math.min(nowElapsed, sentElapsedMs)};
+        }
+        return true;
     }
 
     private BydVehicleData diLink5AutomationFallback() {
@@ -3076,6 +3107,9 @@ public class BydDataCollector {
         boolean bridgeConsumer = isDiLink5Vehicle() && !isMainAppProcess();
         diLink5BridgeConsumer = bridgeConsumer;
         diLink5ProducerActive = isDiLink5ProducerProcess();
+        // A turn state left by a tick or callback that outran stop() must not reach this session.
+        diLink5TurnState = null;
+        lastDiLink5RelayedTurn = Integer.MIN_VALUE;
         this.context = context;
         if (diLink5ProducerActive && sealion7PowerPoller == null) {
             sealion7PowerPoller = new Sealion7EnginePowerPoller(context,
@@ -3965,6 +3999,7 @@ public class BydDataCollector {
                     }
 
                     int turn = readTurnNow();
+                    relayDiLink5Turn(turn);
                     int lightKnownMask = base.lightKnownMask()
                             & ~BydVehicleData.LIGHT_KNOWN_TURN_HAZARD;
                     if (turn >= 0) {
@@ -4171,6 +4206,7 @@ public class BydDataCollector {
                             lightDevice, "getDoubleFlashLightState");
                     if (doubleFlash instanceof Number
                             && ((Number) doubleFlash).intValue() == 1) {
+                        noteDiLink5TurnState(0x3);
                         return 0x3;
                     }
                 }
@@ -4178,17 +4214,26 @@ public class BydDataCollector {
                 Object fs = BydDeviceHelper.callGetter(lightDevice, "getTurnLightFlashState");
                 if (fs instanceof Number) {
                     int flashState = ((Number) fs).intValue();
+                    // DiLink 5: 0 is the getter's "adapter not connected" answer (none is 1): unknown.
+                    if (isDiLink5Vehicle() && flashState == 0) flashState = -1;
                     int packed = decodeTurnFlash(flashState);
                     if (packed >= 0) {
                         if (sharesLegacyDynamics()) {
                             signalHub.offer(VehicleSignalHub.TURN_FLASH, flashState, 1.0, at);
                         }
+                        // DiLink 5: a valid getter read wins over, and replaces, the listener's state.
+                        if (isDiLink5Vehicle()) noteDiLink5TurnState(packed);
                         return packed;
                     }
                 }
             } catch (Throwable t) {
                 logger.debug("readTurnNow error: " + t.getMessage());
             }
+        }
+        // DiLink 5 (#1604): with no valid getter read, the listener's last state holds (an "on" for 30 s).
+        if (isDiLink5Vehicle()) {
+            int held = diLink5HeldTurn();
+            if (held >= 0) return held;
         }
         BydVehicleData bridge = diLink5AutomationFallback();
         if (bridge == null || !bridge.isLightKnown(
@@ -4225,6 +4270,48 @@ public class BydDataCollector {
             right = true;
         }
         return (left ? 0x1 : 0) | (right ? 0x2 : 0);
+    }
+
+    /** DI5 onTurnLightStateChanged value as bit0 left, bit1 right (1 off, 2|3, 4|5, 6|7); 0 and the rest -1. */
+    static int decodeDiLink5TurnLight(int value) {
+        return value >= 1 && value <= 7 ? decodeTurnFlash(value) : -1;
+    }
+
+    /** DI5 producer: a listener event or valid getter read sets the current turn state (packed, -1 unknown). */
+    private void noteDiLink5TurnState(int packed) {
+        diLink5TurnState = new long[]{packed, SystemClock.elapsedRealtime()};
+    }
+
+    /** DI5 producer: the held turn state, or -1 when none, unknown, or an "on" unconfirmed for 30 s. */
+    private int diLink5HeldTurn() {
+        long[] state = diLink5TurnState;
+        if (state == null) return -1;
+        int packed = (int) state[0];
+        if (packed <= 0) return packed;
+        long age = SystemClock.elapsedRealtime() - state[1];
+        return age >= 0L && age <= DILINK5_TURN_LISTENED_ON_MAX_MS ? packed : -1;
+    }
+
+    /** DI5 producer: relays a fast-poll turn read for the blind-spot trigger, on change and each tick one side is lit. */
+    private void relayDiLink5Turn(int turn) {
+        if (turn == lastDiLink5RelayedTurn && turn != 0x1 && turn != 0x2) return;
+        lastDiLink5RelayedTurn = turn;
+        com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.publishTurn(turn);
+    }
+
+    /**
+     * Blind-spot trigger only (#1604). On the DiLink 5 daemon the bridged {@code packed} may be 15 s old,
+     * so the producer's per-tick turn relay replaces it: an indicator-on relayed more than
+     * {@link #DILINK5_BS_TURN_MAX_AGE_MS} ago, or no relay yet, is unknown (-1). Elsewhere {@code packed}.
+     */
+    public int freshTurnForBlindSpot(int packed) {
+        if (!isDiLink5BridgeConsumer()) return packed;
+        long[] relay = diLink5BsTurnRelay;
+        if (relay == null) return -1;
+        int turn = (int) relay[0];
+        if (turn <= 0) return turn;
+        long age = SystemClock.elapsedRealtime() - relay[1];
+        return age >= 0L && age <= DILINK5_BS_TURN_MAX_AGE_MS ? turn : -1;
     }
 
     // ── Blind-spot / lane-change / cross-traffic warning reads ───────────────
@@ -5978,6 +6065,9 @@ public class BydDataCollector {
         diLink5WakeRecoveryRequested.set(false);
         lastDiLink5ListenerEventElapsedMs = 0L;
         lastDiLink5ListenerRecoveryElapsedMs = 0L;
+        // A held listener "on" must not outlive this session: its "off" may arrive while stopped.
+        diLink5TurnState = null;
+        lastDiLink5RelayedTurn = Integer.MIN_VALUE;
         pollSchedulerGeneration.incrementAndGet();
         if (pollScheduler != null) {
             pollScheduler.shutdownNow();
@@ -6347,6 +6437,7 @@ public class BydDataCollector {
                 statisticDevice,
                 tyreDevice,
                 radarDevice,
+                lightDevice,
                 settingDevice,
                 energyDevice)) {
             recoverDiLink5Listeners("incomplete listener refresh", false);
@@ -6376,6 +6467,7 @@ public class BydDataCollector {
                 statisticDevice,
                 tyreDevice,
                 radarDevice,
+                lightDevice,
                 settingDevice,
                 energyDevice);
         if (refreshed > 0) {
@@ -15049,6 +15141,13 @@ public class BydDataCollector {
             logger.info("  Statistic listener registered (generic fallback)");
             count++;
         }
+        // DiLink 5 (#1604): the turn-light callback is a concrete method on the typed listener.
+        if (isDiLink5ProducerActive()
+                && noteRegisterOk(lightDevice, BydDeviceHelper.registerLightListener(
+                        lightDevice, this::onDiLink5LightCallback))) {
+            logger.info("  Light listener registered (DiLink 5 typed — turn signal)");
+            count++;
+        }
         if (noteRegisterOk(lightDevice, BydDeviceHelper.registerListener(lightDevice, this::onLightsCallback))) {
             logger.info("  Light listener registered");
             count++;
@@ -15751,6 +15850,16 @@ public class BydDataCollector {
         com.overdrive.app.byd.dilink5.Dilink5RadarBridge.publishProbeState(
                 radarGeneration,
                 ((Number) args[0]).intValue(), ((Number) args[1]).intValue());
+    }
+
+    /** DiLink 5 producer (#1604): a turn-light state change from the listener becomes the current turn state. */
+    private void onDiLink5LightCallback(String method, Object[] args) {
+        if (!isDiLink5ProducerActive() || !"onTurnLightStateChanged".equals(method)
+                || args == null || args.length < 1 || !(args[0] instanceof Number)) {
+            return;
+        }
+        noteDiLink5ListenerEvent();
+        noteDiLink5TurnState(decodeDiLink5TurnLight(((Number) args[0]).intValue()));
     }
 
     private void onCollectDataCallback(String method, Object[] args) {
