@@ -779,6 +779,9 @@ object DiLink5ClusterCast {
         val panel = live.customLayoutsPanel()
         return com.overdrive.app.customlayouts.daemon.projection.ClusterActivityLauncher.extras(
             panel.mode, panel.w, panel.h, launchGeneration,
+        ) + listOf(
+            // The stage draws on a thread of its own: the app's main-thread stalls never freeze the cluster.
+            "--ez", com.overdrive.app.customlayouts.daemon.projection.ClusterActivityLauncher.EXTRA_HUD_THREAD, "true",
         )
     }
 
