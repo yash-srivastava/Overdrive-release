@@ -560,28 +560,11 @@
                         <div class="setting-row" id="survByd100fParkedSentryRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.byd100f_parked_sentry">Experimental: Sentry while parked on BYD100F</div>
-                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Sentry use the cameras while the car is parked, but only during the first ~4 minutes after you switch the car off: this car powers its cameras down after that, so Sentry stops recording until you switch the car on again. Warning: on BYD100F head units OverDrive's parked camera stream can freeze the car's own cameras (360 and reverse view) until the head unit is rebooted. Applies from the next time you switch the car off.</div>
+                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Sentry use the cameras while the car is parked. OverDrive only keeps the car's control unit awake, without the car's own sentry mode. If the car still powers its cameras down, Sentry closes the camera until you switch the car on again. Warning: on BYD100F head units a parked camera stream has frozen the car's own cameras (360 and reverse view) until a reboot. Applies from the next time you switch the car off.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="survByd100fParkedSentry" disabled onchange="SurvSettings.toggleByd100fParkedSentry()">
-                                    <span class="toggle-slider"></span>
-                                </label>
-                            </div>
-                        </div>
-
-                        <!-- BYD100F only (#1911): test switch that lifts the parked window's
-                             4-min camera limit. Shown only while the opt-in above is on
-                             (SurvSettings.applyByd100fParkedSentryUI). Turning ON asks for
-                             confirmation. -->
-                        <div class="setting-row" id="survByd100fParkedNoTimeLimitRow" style="display:none;">
-                            <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.byd100f_parked_no_limit">Test: no 4-minute limit while parked (BYD100F)</div>
-                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_no_limit_desc">For testing only, off by default. Keeps the parked camera open past the first 4 minutes after you switch the car off, to test whether the car still powers its cameras down at about 5-6 minutes. Sentry still closes the camera as soon as the car starts powering the cameras down. Warning: lifting the limit can lock the car's cameras (360 and reverse view) until the head unit is rebooted.</div>
-                            </div>
-                            <div class="setting-control">
-                                <label class="toggle-switch">
-                                    <input type="checkbox" id="survByd100fParkedNoTimeLimit" disabled onchange="SurvSettings.toggleByd100fParkedNoTimeLimit()">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>

@@ -859,9 +859,6 @@ public class SurveillanceApiHandler {
                 com.overdrive.app.camera.DiLink100Platform.isByd100f());
         config.put("byd100fParkedSentry", survConfig.optBoolean(
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false));
-        // Test switch (#1911): lifts the parked window's 4-min cap. Shown only with the opt-in on.
-        config.put("byd100fParkedNoTimeLimit", survConfig.optBoolean(
-                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false));
         // Shared rows use separate preferences for parked-only startup requests.
         org.json.JSONObject vehicleConfig =
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
@@ -1999,36 +1996,6 @@ public class SurveillanceApiHandler {
                 }
                 CameraDaemon.log("BYD100F parked surveillance opt-in (Experimental, #1911) set to: "
                         + optIn + " (applies from the next switch-off)");
-            }
-
-            // BYD100F parked test switch (#1911): lifts the 4-min parked window cap. Pure
-            // persist, read fresh on every window check. Only a real boolean is accepted.
-            if (configJson.has(com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT)) {
-                Object raw = configJson.opt(
-                        com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT);
-                if (!(raw instanceof Boolean)) {
-                    HttpResponse.sendJsonError(out,
-                            "BYD100F parked time-limit test setting must be a boolean");
-                    return;
-                }
-                boolean noLimit = (Boolean) raw;
-                boolean persisted =
-                        com.overdrive.app.config.UnifiedConfigManager.updateValues(
-                                "surveillance",
-                                java.util.Collections.singletonMap(
-                                        com.overdrive.app.camera.Byd100fParkedSentryGate
-                                                .KEY_NO_TIME_LIMIT,
-                                        noLimit));
-                if (!persisted) {
-                    CameraDaemon.log("Failed to persist "
-                            + com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT
-                            + "=" + noLimit);
-                    HttpResponse.sendJsonError(out,
-                            "Failed to save BYD100F parked time-limit test setting");
-                    return;
-                }
-                CameraDaemon.log("BYD100F parked test: 4-minute limit lifted set to: " + noLimit
-                        + " (#1911)");
             }
 
             // DiLink 5 parked keep-alive (Experimental). Pure persist: the lease
