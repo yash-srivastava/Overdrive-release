@@ -143,6 +143,13 @@ public final class PanesContract {
      * launcher offers full screen.
      */
     public static final int STATE_PROTECTED = 64;
+    /**
+     * panehealth: the pane's display draws nothing of its app (its backdrop alone), and core brings the app's picture
+     * back (BYD's camera view came and went, a parked pane woke, a start Android held back went through late): the
+     * launcher covers the pane ("bringing it back") until a frame of the app clears this. A launcher that doesn't know
+     * it shows the pane as before.
+     */
+    public static final int STATE_HEALING = 128;
 
     // ── Spec flags ({@link PaneSpec#flags}) ──────────────────────────────────────────────────────────────────────
     /** The floating pane; only naming and the parking order differ. */
