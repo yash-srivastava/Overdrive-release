@@ -279,7 +279,8 @@ public final class LogUploader {
     private static final Pattern URL_REDACTOR = Pattern.compile(
             "(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'<>]+");
     private static final Pattern IPV4_REDACTOR = Pattern.compile(
-            "(?<![\\w.])(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?!\\w|\\.[0-9])");
+            // Go JSON logs escape '>' in socket arrows; its final hex digit is a word character.
+            "(?:(?<![\\w.])|(?<=\\\\u003[eE]))(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?!\\w|\\.[0-9])");
     private static final Pattern IPV6_CANDIDATE = Pattern.compile(
             "(?i)(?<![\\w:])(?:[0-9a-f]{0,4}:){2,8}"
                     + "(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[0-9a-f]{0,4})"
