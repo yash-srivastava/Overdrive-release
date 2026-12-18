@@ -72,7 +72,7 @@ import com.overdrive.app.byd.TrafficMonitorPolicy
  * `invoke*Action` thin wrappers that the new SettingsFragment / Diagnostics
  * fragment call.
  */
-open class MainActivity : AppCompatActivity() {
+open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGuideDialog.Host {
 
     private lateinit var navController: NavController
     private lateinit var appBarConfiguration: AppBarConfiguration
@@ -530,6 +530,9 @@ open class MainActivity : AppCompatActivity() {
             maybeStartOnboarding(if (guideShown) 1500L else 0L)
         }, 2000)
     }
+
+    /** A setup guide that waited on the automatic re-apply doesn't open over the running tour. */
+    override fun isGuideHeldOff(): Boolean = onboardingHost?.isRunning == true
 
     private fun maybeStartOnboarding(delayMs: Long) {
         val runner = Runnable {

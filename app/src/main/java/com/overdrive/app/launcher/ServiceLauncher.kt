@@ -125,6 +125,26 @@ class ServiceLauncher(
     }
 
     /**
+     * Re-list the keep-alive AccessibilityService so the system binds it into this running process.
+     * A listed service is otherwise never bound again (see [AccessibilityRelist]). [onDone] gets the
+     * script's outcome line (null when it didn't run or said nothing) and whether it re-listed.
+     */
+    fun relistAccessibilityKeepAlive(onDone: (outcome: String?, relisted: Boolean) -> Unit) {
+        adbShellExecutor.executeScript(AccessibilityRelist.script(), object : AdbShellExecutor.ShellCallback {
+            override fun onSuccess(output: String) {
+                val outcome: String? = AccessibilityRelist.outcome(output)
+                logManager.info(TAG, "AccessibilityService ${outcome ?: "relist: no outcome"}")
+                onDone(outcome, outcome == AccessibilityRelist.DONE)
+            }
+
+            override fun onError(error: String) {
+                logManager.warn(TAG, "AccessibilityService re-list failed: $error")
+                onDone(null, false)
+            }
+        })
+    }
+
+    /**
      * Apply power settings to keep WiFi and system active.
      */
     fun applyPowerSettings(callback: LaunchCallback) {

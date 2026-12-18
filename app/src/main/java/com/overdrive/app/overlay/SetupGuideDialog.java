@@ -1,17 +1,21 @@
 package com.overdrive.app.overlay;
 
 import androidx.appcompat.app.AlertDialog;
+import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.widget.CompoundButton;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -49,10 +53,35 @@ public class SetupGuideDialog {
     /** lv2-optin: the guide on screen, if any, so nothing else stacks on it. Main thread. */
     private static java.lang.ref.WeakReference<AlertDialog> showing;
 
+    private static final long SERVICE_POLL_MS = 2000L;
+    private static final long HELD_OFF_POLL_MS = 5000L;
+    // Main thread: the activity the dialog in showing belongs to.
+    private static java.lang.ref.WeakReference<Context> showingHost;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Runnable RECHECK = SetupGuideDialog::recheck;
+    // Main thread: the host whose guide waits on the automatic re-apply (see recheck()).
+    private static java.lang.ref.WeakReference<Context> waitingHost;
+    // Main thread: when this install's wait for the accessibility service began (elapsed; 0: none).
+    private static long serviceWaitInstall;
+    private static long serviceWaitStart;
+    // Main thread: the window-focus listener a deferred show waits on, and its view.
+    private static ViewTreeObserver.OnWindowFocusChangeListener focusWait;
+    private static java.lang.ref.WeakReference<View> focusWaitView;
+
+    /** An activity that can hold a later guide off while something of its own is on screen. */
+    public interface Host {
+        /** The guide's later show waits while this is true (polled). */
+        boolean isGuideHeldOff();
+    }
+
     /** lv2-optin: whether the guide is on screen now. Main thread. */
     public static boolean isShowing() {
         AlertDialog d = showing != null ? showing.get() : null;
-        return d != null && d.isShowing();
+        if (d == null || !d.isShowing()) return false;
+        // A recreated activity (a language pick) leaves its dialog claiming to show.
+        Context host = showingHost != null ? showingHost.get() : null;
+        return !(host instanceof Activity)
+                || !(((Activity) host).isFinishing() || ((Activity) host).isDestroyed());
     }
 
     /**
@@ -68,33 +97,143 @@ public class SetupGuideDialog {
 
     /**
      * Show the setup guide if the app's last install/update time has advanced
-     * past the stored marker. Returns true if the dialog was shown.
+     * past the stored marker. Returns true if the dialog was shown now.
+     *
+     * <p>After an update the opt-in automatic re-apply may do the auto-start step instead. The
+     * guide then waits on it (see {@link SetupGuidePolicy}) without marking the install seen, and
+     * {@link #recheck()} shows it once the re-apply can't do the step after all.
      */
     public static boolean showIfNeeded(Context context) {
+        return decide(context, false);
+    }
+
+    /**
+     * Decides again for a guide that waits on the automatic re-apply: its service connected or
+     * went, it finished or it gave up. Main thread; a no-op when nothing waits.
+     */
+    public static void recheck() {
+        MAIN.removeCallbacks(RECHECK);
+        Context host = waitingHost != null ? waitingHost.get() : null;
+        if (host == null || isShowing()) return;
+        if (host instanceof Activity
+                && (((Activity) host).isFinishing() || ((Activity) host).isDestroyed())) {
+            stopWaiting();
+            return;
+        }
+        decide(host, true);
+    }
+
+    /** @param later a recheck rather than the launch's own look: it shows only over its own window */
+    private static boolean decide(Context context, boolean later) {
         long currentInstallTime = getCurrentInstallTime(context);
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         long lastSeen = prefs.getLong(KEY_LAST_SEEN_INSTALL_TIME, 0L);
 
         if (currentInstallTime > 0 && currentInstallTime <= lastSeen) {
+            stopWaiting();
             return false;
         }
 
         boolean isUpdate = lastSeen > 0L;
-        if (isUpdate && !isAutoStartStepNeeded(context)
-                && OverlayPermissionChecker.isGranted(context)) {
-            Log.i(TAG, "update guide skipped: no auto-start restriction on this firmware");
-            markCurrentInstallSeen(context);
-            return false;
+        boolean stepNeeded = isAutoStartStepNeeded(context);
+        SetupGuidePolicy.Reapply reapply = SetupGuidePolicy.reapplyState(
+                AutoStartReapply.isEnabled(context) && AutoStartReapply.isAvailable(context),
+                AutoStartReapply.isDoneForCurrentInstall(context),
+                AutoStartReapply.hasAttemptsLeft(context),
+                KeepAliveAccessibilityService.isRunning());
+        // The service's wait starts when it is first seen unconnected and lasts the process (a guide
+        // recreated for a language pick doesn't wait again); a later disconnect gets its own.
+        long now = SystemClock.elapsedRealtime();
+        if (reapply != SetupGuidePolicy.Reapply.CONNECTING) {
+            serviceWaitStart = 0L;
+        } else if (serviceWaitStart == 0L || serviceWaitInstall != currentInstallTime) {
+            serviceWaitInstall = currentInstallTime;
+            serviceWaitStart = now;
         }
-        // Opted in: AutoStartReapply redoes BYD's switch and resets this marker if it gives up.
-        if (isUpdate && AutoStartReapply.willHandleCurrentInstall(context)
-                && OverlayPermissionChecker.isGranted(context)) {
-            Log.i(TAG, "update guide skipped: auto-start is re-applied automatically");
-            markCurrentInstallSeen(context);
-            return false;
+        long waited = serviceWaitStart == 0L ? 0L : now - serviceWaitStart;
+
+        switch (SetupGuidePolicy.decide(isUpdate, stepNeeded,
+                OverlayPermissionChecker.isGranted(context), reapply, waited)) {
+            case MARK_SEEN:
+                Log.i(TAG, stepNeeded
+                        ? "update guide skipped: auto-start was re-applied automatically"
+                        : "update guide skipped: no auto-start restriction on this firmware");
+                markCurrentInstallSeen(context);
+                stopWaiting();
+                return false;
+            case LEAVE_TO_REAPPLY:
+                Log.i(TAG, "update guide waits: the automatic re-apply is connected and on it");
+                waitOn(context, 0L);
+                AutoStartReapply.ensureScheduled();
+                return false;
+            case WAIT_FOR_SERVICE:
+                if (!later) Log.i(TAG, "update guide waits for the accessibility service to connect");
+                waitOn(context, SERVICE_POLL_MS);
+                return false;
+            default:
+                if (later && !hasWindowFocus(context)) {
+                    // Not over the PIN lock or another dialog: once this window is back in front.
+                    waitForFocus(context);
+                    return false;
+                }
+                if (later && context instanceof Host && ((Host) context).isGuideHeldOff()) {
+                    waitOn(context, HELD_OFF_POLL_MS);
+                    return false;
+                }
+                if (later) Log.i(TAG, "update guide shown: the automatic re-apply can't do it (" + reapply + ")");
+                stopWaiting();
+                show(context, isUpdate);
+                return true;
         }
-        show(context, isUpdate);
-        return true;
+    }
+
+    /** @param pollMs when to look again by itself (0: only on {@link #recheck()}) */
+    private static void waitOn(Context context, long pollMs) {
+        Context current = waitingHost != null ? waitingHost.get() : null;
+        if (current != context) {
+            clearFocusWait();
+            waitingHost = new java.lang.ref.WeakReference<>(context);
+        }
+        MAIN.removeCallbacks(RECHECK);
+        if (pollMs > 0L) MAIN.postDelayed(RECHECK, pollMs);
+    }
+
+    private static void stopWaiting() {
+        waitingHost = null;
+        MAIN.removeCallbacks(RECHECK);
+        clearFocusWait();
+    }
+
+    private static boolean hasWindowFocus(Context context) {
+        return !(context instanceof Activity) || ((Activity) context).hasWindowFocus();
+    }
+
+    private static void waitForFocus(Context context) {
+        waitOn(context, 0L);
+        if (focusWait != null || !(context instanceof Activity)) return;
+        android.view.Window window = ((Activity) context).getWindow();
+        if (window == null) return;
+        View decor = window.getDecorView();
+        ViewTreeObserver.OnWindowFocusChangeListener listener = hasFocus -> {
+            // Off the dispatch: the listener removes itself.
+            if (hasFocus) MAIN.post(() -> {
+                clearFocusWait();
+                recheck();
+            });
+        };
+        decor.getViewTreeObserver().addOnWindowFocusChangeListener(listener);
+        focusWait = listener;
+        focusWaitView = new java.lang.ref.WeakReference<>(decor);
+    }
+
+    private static void clearFocusWait() {
+        View view = focusWaitView != null ? focusWaitView.get() : null;
+        if (view != null && focusWait != null) {
+            ViewTreeObserver observer = view.getViewTreeObserver();
+            if (observer.isAlive()) observer.removeOnWindowFocusChangeListener(focusWait);
+        }
+        focusWait = null;
+        focusWaitView = null;
     }
 
     /** False on firmware that has no auto-start restriction to lift (see {@link AutoStartStepPolicy}). */
@@ -273,6 +412,7 @@ public class SetupGuideDialog {
         view.findViewById(R.id.btnSkip).setOnClickListener(v -> dialog.dismiss());
 
         showing = new java.lang.ref.WeakReference<>(dialog);
+        showingHost = new java.lang.ref.WeakReference<>(context);
         dialog.show();
     }
 
