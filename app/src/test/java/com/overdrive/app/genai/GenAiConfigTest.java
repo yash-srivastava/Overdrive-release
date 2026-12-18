@@ -17,6 +17,18 @@ import org.junit.Test;
 public class GenAiConfigTest {
 
     @Test
+    public void theOldDefaultTokenLimitReadsAsTheNewOne() {
+        // #2373: 1200 cut reasoning models short. The field steps by 64 from 64, so a saved 1200 is the old
+        // default, not an owner's choice.
+        assertEquals(4096, GenAiConfig.DEFAULT_MAX_OUTPUT_TOKENS);
+        assertEquals(4096, GenAiConfig.outputTokens(1200));
+        assertEquals(1216, GenAiConfig.outputTokens(1216));
+        assertEquals(1152, GenAiConfig.outputTokens(1152));
+        assertEquals(8192, GenAiConfig.outputTokens(8192));
+        assertEquals(64, GenAiConfig.outputTokens(64));
+    }
+
+    @Test
     public void publicConfigNeverContainsCredential() {
         GenAiConfig config = new GenAiConfig(
                 true,

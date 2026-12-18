@@ -41,7 +41,13 @@ public final class GenAiConfig {
     public static final int DEFAULT_INSIGHT_MINUTE = 0;
     public static final int DEFAULT_INSIGHT_DAY = 7;
 
-    public static final int DEFAULT_MAX_OUTPUT_TOKENS = 1200;
+    /** #2373: reasoning models (GLM, others) spend output tokens on thinking; 1200 cut their replies short. */
+    public static final int DEFAULT_MAX_OUTPUT_TOKENS = 4096;
+    /**
+     * The old default. The settings field steps by 64 from 64, so 1200 can only have come from that default,
+     * never from an owner's choice: a saved 1200 reads as the current default.
+     */
+    static final int LEGACY_DEFAULT_MAX_OUTPUT_TOKENS = 1200;
     public static final String DEFAULT_OPENAI_VOICE = "marin";
     public static final String DEFAULT_GEMINI_VOICE = "Kore";
     static final List<String> OPENAI_VOICES = Collections.unmodifiableList(Arrays.asList(
@@ -205,7 +211,7 @@ public final class GenAiConfig {
                 section.optString("model", ""),
                 section.optString("realtimeModel", ""),
                 apiKey,
-                section.optInt("maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS),
+                outputTokens(section.optInt("maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS)),
                 section.optString(
                         "insightSchedule", INSIGHT_SCHEDULE_OFF),
                 section.optInt("insightHour", DEFAULT_INSIGHT_HOUR),
@@ -276,10 +282,10 @@ public final class GenAiConfig {
                     ? input.optString("realtimeVoice", "")
                     : existing.optString("realtimeVoice", "");
             int maxOutputTokens = input.has("maxOutputTokens")
-                    ? clampTokens(input.optInt(
-                            "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS))
-                    : clampTokens(existing.optInt(
-                            "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS));
+                    ? clampTokens(outputTokens(input.optInt(
+                            "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS)))
+                    : clampTokens(outputTokens(existing.optInt(
+                            "maxOutputTokens", DEFAULT_MAX_OUTPUT_TOKENS)));
             String insightSchedule = input.has("insightSchedule")
                     ? normalizeInsightSchedule(input.optString(
                             "insightSchedule", INSIGHT_SCHEDULE_OFF))
@@ -851,6 +857,11 @@ public final class GenAiConfig {
         if (!realtimeVoice.isEmpty()) return realtimeVoice;
         return PROVIDER_GEMINI.equals(provider)
                 ? DEFAULT_GEMINI_VOICE : DEFAULT_OPENAI_VOICE;
+    }
+
+    /** A saved {@link #LEGACY_DEFAULT_MAX_OUTPUT_TOKENS} is the old default, not a choice (#2373). */
+    static int outputTokens(int saved) {
+        return saved == LEGACY_DEFAULT_MAX_OUTPUT_TOKENS ? DEFAULT_MAX_OUTPUT_TOKENS : saved;
     }
 
     private static int clampTokens(int value) {
