@@ -861,11 +861,10 @@ final class MediaSessionControl {
                 confirmed = playingWithin(PLAY_SESSION_VERIFY_MS, want);
             }
             // A named app takes the key only on its own controller; the AudioManager key goes to
-            // whichever app Android picks.
-            boolean dispatch = named ? dispatchToController(read.controllerFor(target),
+            // whichever app Android picks. Sent only while nothing plays yet.
+            if (confirmed == null && visible && (named ? dispatchToController(read.controllerFor(target),
                     android.view.KeyEvent.KEYCODE_MEDIA_PLAY)
-                    : dispatchKey(read.controllerFor(target), android.view.KeyEvent.KEYCODE_MEDIA_PLAY);
-            if (confirmed == null && visible && dispatch) {
+                    : dispatchKey(read.controllerFor(target), android.view.KeyEvent.KEYCODE_MEDIA_PLAY))) {
                 sent = true;
                 tried.append(tried.length() > 0 ? "," : "").append(METHOD_DISPATCH);
                 confirmed = playingWithin(PLAY_KEY_VERIFY_MS, want);

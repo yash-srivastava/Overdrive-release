@@ -1155,6 +1155,13 @@ public final class VoiceIntentExecutor {
         String artist = slots.optString("artist", "").trim();
         String text = query + (artist.isEmpty() ? "" : " " + artist);
         boolean page = AppSearchPage.uriFor(pagePkg, text) != null;
+        // The video app's results page is full-screen media, so the driving guard applies.
+        if (page && AppSearchPage.isVideoApp(pagePkg)
+                && DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_SCREEN_MEDIA)) {
+            plan.code = BLOCKED_MOVING;
+            plan.message = "Not available while driving.";
+            return;
+        }
         if (page && AppSearchPage.isVideoApp(pagePkg)) { // the video app: the driver picks on the screen
             if (showSearchPage(plan, namedApp, text)) return;
             plan.code = FAILED;
