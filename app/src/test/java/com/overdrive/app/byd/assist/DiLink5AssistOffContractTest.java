@@ -200,7 +200,7 @@ public class DiLink5AssistOffContractTest {
         assertTrue(client.contains("data.writeString(ADAPTER_DMS);"));
         assertTrue(client.contains("\"dms\""));
         assertTrue(client.contains("reply.readStrongBinder()"));
-        // The three IDmsSettingsService off-writes: switch (2), fatigue (4), attention (5), value 0,
+        // The three IDmsSettingsService writes: switch (2), fatigue (4), attention (5), 0 off / 1 on,
         // each its own transaction whose outcome is recorded per setting (partial delivery).
         assertTrue(client.contains("DMS_TX_SWITCH = 2;"));
         assertTrue(client.contains("DMS_TX_FATIGUE = 4;"));
@@ -209,8 +209,9 @@ public class DiLink5AssistOffContractTest {
         assertTrue(client.contains("MONITORING(\"monitoring\", DMS_TX_SWITCH)"));
         assertTrue(client.contains("FATIGUE(\"fatigue\", DMS_TX_FATIGUE)"));
         assertTrue(client.contains("ATTENTION(\"attention\", DMS_TX_ATTENTION)"));
-        assertTrue(client.contains("for (Setting setting : OFF_ORDER) {"));
-        assertTrue(client.contains("send(session.dms, setting.transactionCode, DMS_OFF);"));
+        assertTrue(client.contains("for (Setting setting : mode.writeOrder()) {"));
+        assertTrue(client.contains(
+                "send(session.dms, setting.transactionCode, mode.target(setting));"));
         // Read back through the subscribed callback: queries 6/7/8, subscribe 11, unsubscribe 12.
         assertTrue(client.contains("DMS_TX_QUERY_SWITCH = 6;"));
         assertTrue(client.contains("DMS_TX_SUBSCRIBE = 11;"));

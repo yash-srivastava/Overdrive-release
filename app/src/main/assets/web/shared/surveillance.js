@@ -971,7 +971,9 @@ BYD.surveillance = {
         ["assistOff.lda", false, "survAssistOffLdaRow", "assistLda"],
         ["assistOff.elka", false, "survAssistOffElkaRow", "assistElka"],
         ["assistOff.dms", false, "survAssistOffDmsRow", "assistDms"],
+        ["assistOff.dmsMode", "all", "survAssistOffDmsModeRow", "assistDmsMode"],
         ["assistOff.slw", false, "survAssistOffSlwRow", "assistSlw"],
+        ["assistOff.chime", false, "survAssistOffChimeRow", "assistChime"],
         ["assistOff.whileDriving", false, "survAssistOffWhileDrivingRow", "assistDriving"],
         ["lowPowerWhileParked", false, "survLowPowerMode", "parked"],
         ["keepUsbPowerOnAccOff", true, "survKeepUsbPower", null],
@@ -1130,8 +1132,10 @@ BYD.surveillance = {
             assistLda: assist || this._parkedAssist('lda'),
             assistElka: assist || this._parkedAssist('elka'),
             assistDms: assist || live.assistOffDmsAvailable === true,
+            assistDmsMode: assist && (cfg.assistOff || {}).dms === true,
             assistSlw: assist || live.assistOffDmsAvailable === true || this._parkedAssist('slw'),
-            assistDriving: assist && ['cpd', 'lda', 'elka', 'dms', 'slw'].some(c => (cfg.assistOff || {})[c] === true),
+            assistChime: assist,
+            assistDriving: assist && ['cpd', 'lda', 'elka', 'dms', 'slw', 'chime'].some(c => (cfg.assistOff || {})[c] === true),
             smart: smart,
             night: smart && cfg.discardEmptyBrightMotionEvents === true,
             screen: screen,
@@ -2515,8 +2519,8 @@ BYD.surveillance = {
     },
 
     /**
-     * Startup assistance settings. Five independent per-control toggles
-     * (cpd / lda / elka / dms / slw), each default OFF and each turning ONE
+     * Startup assistance settings. Independent per-control toggles
+     * (cpd / lda / elka / dms / slw / chime), each default OFF and each turning ONE
      * driver-assistance feature off at every ignition. Same immediate-save,
      * optimistic/revert contract as the parked keep-alive toggle above: turning
      * ON asks for confirmation (a driver-assistance feature is disabled on every
@@ -2526,7 +2530,7 @@ BYD.surveillance = {
      * next ACC-ON transition. 'whileDriving' is not a
      * control: it lets the selected ones apply even when the car is already moving.
      */
-    _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw', 'whileDriving'],
+    _assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw', 'chime', 'whileDriving'],
 
     _parkedAssist(control) {
         return !this.config.assistOffAvailable && ((this.config.assistOffParked || {})[control] === true
@@ -2606,7 +2610,7 @@ BYD.surveillance = {
         } else if (control === 'cpd') {
             body += ' ' + t('surveillance.assist_off_cpd_desc',
                 'For cars with no cabin-camera child presence detection switch, such as the Sealion 7 model.');
-        } else if (scope === 'sealion7' && ['dms', 'slw'].indexOf(control) >= 0) {
+        } else if (scope === 'sealion7' && ['dms', 'slw', 'chime'].indexOf(control) >= 0) {
             body += ' ' + t('surveillance.assist_off_reapply_note',
                 'If the car turns it back on within the first 5 minutes, OverDrive switches it off again (up to 3 times).');
         }
@@ -2710,6 +2714,13 @@ BYD.surveillance = {
                 }
             }
         });
+        const dmsMode = document.getElementById('survAssistOffDmsMode');
+        if (dmsMode) {
+            dmsMode.value = (this.config.assistOff || {}).dmsMode === 'distraction' ? 'distraction' : 'all';
+            dmsMode.disabled = !available;
+        }
+        const dmsModeRow = document.getElementById('survAssistOffDmsModeRow');
+        if (dmsModeRow) dmsModeRow.style.display = available ? '' : 'none';
         const section = document.getElementById('survAssistOffSection');
         if (section) section.style.display = !d50f && parked.length === 1 ? 'none' : '';
         this._setAssistOffText(section, parked.length ? 'surveillance.assist_off_section_parked'
@@ -2721,6 +2732,44 @@ BYD.surveillance = {
                 : 'surveillance.startup_assist_unavailable');
             hint.style.display = confirm || !(available || partial) ? 'block' : 'none';
         }
+    },
+
+    // Sealion 7 DMS choice, saved at once: all three switches off (default) or distraction alerts only.
+    setAssistOffDmsMode(mode) {
+        const el = document.getElementById('survAssistOffDmsMode');
+        const saved = () => (this.savedConfig && this.savedConfig.assistOff
+            && this.savedConfig.assistOff.dmsMode === 'distraction') ? 'distraction' : 'all';
+        if (!el || el.disabled || this._assistOffScope() !== 'sealion7'
+                || (mode !== 'all' && mode !== 'distraction')) {
+            this.applyAssistOffUI();
+            return;
+        }
+        if (!this.config.assistOff || typeof this.config.assistOff !== 'object') this.config.assistOff = {};
+        this.config.assistOff.dmsMode = mode;
+        const writeKey = 'assistOff.sealion7.dmsMode';
+        const writeVersion = this._nextImmediateWrite(writeKey);
+        this._writeJson('/api/surveillance/config', { assistOff: { dmsMode: mode }, assistOffScope: 'sealion7' })
+            .then(() => {
+                if (this.savedConfig) {
+                    if (!this.savedConfig.assistOff || typeof this.savedConfig.assistOff !== 'object') {
+                        this.savedConfig.assistOff = {};
+                    }
+                    this.savedConfig.assistOff.dmsMode = mode;
+                }
+                if (!this._isLatestImmediateWrite(writeKey, writeVersion)) return;
+                if (BYD.utils && BYD.utils.toast) {
+                    BYD.utils.toast(this._survT('surveillance.assist_off_saved_on',
+                        'Saved — applies the next time the car turns on'), 'success');
+                }
+            }).catch(error => {
+                if (!this._isLatestImmediateWrite(writeKey, writeVersion)) return;
+                this.config.assistOff.dmsMode = saved();
+                this.applyAssistOffUI();
+                if (BYD.utils && BYD.utils.toast) {
+                    BYD.utils.toast(this._survT('surveillance.startup_assist_save_failed',
+                        error && error.message ? error.message : 'Could not save the startup assistance setting'), 'error');
+                }
+            });
     },
 
     _setAssistOffText(target, key) {
