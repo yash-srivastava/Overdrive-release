@@ -66,6 +66,12 @@ class AudioSourceHubTest {
             return startResult
         }
 
+        val transports = ArrayList<Pair<String, Int>>()
+        override fun transport(s: AudioSourceRules.Source, key: Int, car: AudioSourceRules.Car): Boolean {
+            transports += s.id to key
+            return s.pkg == AudioSourceRules.MEDIA_CENTRE || car.sessions.any { it.pkg == s.pkg }
+        }
+
         override fun canStart(s: AudioSourceRules.Source, car: AudioSourceRules.Car) =
             AudioSourceRules.MEDIA_CENTRE == s.pkg || car.sessions.any { it.pkg == s.pkg }
 
@@ -245,6 +251,32 @@ class AudioSourceHubTest {
         // from Bluetooth, still on its way: USB
         assertEquals(listOf("bluetooth", "usb"), car.started)
         assertEquals(CommandResult.PHASE_REVERTED to CommandResult.REASON_BUSY, first.last)
+    }
+
+    @Test
+    fun theCurrentSourcesTransportGoesToItsOwnPlayerAndPlayOnAnotherSwitches() {
+        val car = FakeCar()
+        val hub = AudioSourceHub(car)
+        hub.acquire("card")
+        car.bydType = AudioSourceRules.TYPE_FM
+        car.bydPlay = AudioSourceRules.BYD_PLAYING
+        car.advance()
+        val next = Phases()
+        hub.transport("radio", com.overdrive.rails.widgets.WidgetsContract.AUDIO_NEXT, next)
+        car.advance()
+        assertEquals(listOf("radio" to com.overdrive.rails.widgets.WidgetsContract.AUDIO_NEXT), car.transports)
+        assertEquals(CommandResult.PHASE_CONFIRMED to CommandResult.REASON_OK, next.last)
+        // an app with no session has no transport here
+        val none = Phases()
+        hub.transport("app:com.example.tunes", com.overdrive.rails.widgets.WidgetsContract.AUDIO_PAUSE, none)
+        car.advance()
+        assertEquals(CommandResult.PHASE_REVERTED to CommandResult.REASON_UNSUPPORTED, none.last)
+        // play on a source that isn't current is a switch
+        val play = Phases()
+        hub.transport("usb", com.overdrive.rails.widgets.WidgetsContract.AUDIO_PLAY, play)
+        car.advance()
+        assertEquals(listOf("usb"), car.started)
+        assertEquals(CommandResult.PHASE_REQUESTED, play.last!!.first)
     }
 
     @Test

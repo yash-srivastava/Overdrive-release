@@ -55,6 +55,13 @@ public final class AudioSourceHub {
         /** Hub thread: starts [s] as [car] was read: STARTED, NEEDS_SCREEN or FAILED. */
         int start(@NonNull AudioSourceRules.Source s, @NonNull AudioSourceRules.Car car);
 
+        /**
+         * Hub thread: [s]'s own transport, [key] one of WidgetsContract AUDIO_PAUSE, AUDIO_NEXT, AUDIO_PREVIOUS or
+         * AUDIO_PLAY (resume): BYD's media centre's for its sources, the player's session for the rest. False when nothing
+         * carried it.
+         */
+        boolean transport(@NonNull AudioSourceRules.Source s, int key, @NonNull AudioSourceRules.Car car);
+
         /** Whether [start] can start [s] by itself, without its app's screen (for the "next source" key). */
         boolean canStart(@NonNull AudioSourceRules.Source s, @NonNull AudioSourceRules.Car car);
 
@@ -189,6 +196,31 @@ public final class AudioSourceHub {
     }
 
     /**
+     * The current source's own transport ([key] WidgetsContract AUDIO_PAUSE, AUDIO_NEXT, AUDIO_PREVIOUS, AUDIO_PLAY):
+     * the radio's next station, a track, play and pause. Play on a source that isn't the current one switches to it
+     * ({@link #select}). CONFIRMED once it went out (nothing reads a skip back). Any thread.
+     */
+    public void transport(@NonNull String id, int key, @NonNull Done done) {
+        platform.post(() -> {
+            if (lastCar == null || !following) evaluate(lastCar == null);
+            AudioSourceRules.Source s = state.source(id);
+            AudioSourceRules.Car car = lastCar;
+            if (s == null || car == null) {
+                done.done(CommandResult.PHASE_REVERTED, CommandResult.REASON_INVALID);
+                return;
+            }
+            if (key == com.overdrive.rails.widgets.WidgetsContract.AUDIO_PLAY && !id.equals(state.current)) {
+                selectNow(id, done);
+                return;
+            }
+            boolean ok = platform.transport(s, key, car);
+            done.done(ok ? CommandResult.PHASE_CONFIRMED : CommandResult.PHASE_REVERTED,
+                    ok ? CommandResult.REASON_OK : CommandResult.REASON_UNSUPPORTED);
+            if (ok) changed(); // its state and its station read again once the car settles
+        }, 0L);
+    }
+
+    /**
      * Plays the next source that can play now and that core can start by itself, after the current one (or the one a
      * switch is on its way to), cycling. REVERTED as unsupported when there is none. Any thread.
      */
@@ -234,8 +266,9 @@ public final class AudioSourceHub {
         if (following) return;
         following = true;
         radioFollowed = false;
-        platform.follow(playerChanged, changedByd, false);
+        // read first: what the head unit has (BYD's media centre or not) decides what there is to follow
         evaluate(true);
+        platform.follow(playerChanged, changedByd, radioFollowed);
     }
 
     private void end() {

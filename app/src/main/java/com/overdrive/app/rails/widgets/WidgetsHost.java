@@ -590,7 +590,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             case WidgetsContract.ACTION_RADIO: // lv2-conn
                 return RadioControls.valid(action, arg, text);
             case WidgetsContract.ACTION_AUDIO_SOURCE: // audiosrc
-                return AudioSection.valid(action, text);
+                return AudioSection.valid(action, arg, text);
             default:
                 return false;
         }
@@ -620,7 +620,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 why = o.why;
             } else if (AudioSection.handles(action)) {
                 // audiosrc: the head unit's audio source, through core's one model: for real with the debug car too
-                RecordingControls.Outcome o = audio.run(text);
+                RecordingControls.Outcome o = audio.run(text, arg);
                 phase = o.phase;
                 reason = o.reason;
                 why = o.why;

@@ -203,12 +203,17 @@ public final class WidgetsContract {
      */
     public static final int ACTION_RADIO = 10;
     /**
-     * audiosrc: plays audio source {@code text} (an AudioSources id). CONFIRMED once core reads that source playing (the
-     * car's own sources as BYD's media mode, a player by its session); REVERTED with CommandResult.REASON_UNSUPPORTED when
-     * core can't start it without its screen (an app with no session yet: the launcher opens it), REASON_BLOCKED when it
-     * can't play now (WidgetsState.audioReady), REASON_TIMEOUT when it never read as playing. Version 9.
+     * audiosrc: plays audio source {@code text} (an AudioSources id) with {@code arg} {@link #AUDIO_PLAY}. CONFIRMED once
+     * core reads that source playing (the car's own sources as BYD's media mode, a player by its session); REVERTED with
+     * CommandResult.REASON_UNSUPPORTED when core can't start it without its screen (an app with no session yet: the
+     * launcher opens it), REASON_BLOCKED when it can't play now (WidgetsState.audioReady), REASON_TIMEOUT when it never
+     * read as playing. With {@link #AUDIO_PAUSE}, {@link #AUDIO_NEXT} or {@link #AUDIO_PREVIOUS} it is the current
+     * source's own transport (BYD's media centre's for its sources: the radio's next station), CONFIRMED once sent.
+     * Version 9.
      */
     public static final int ACTION_AUDIO_SOURCE = 11;
+    /** audiosrc: {@link #ACTION_AUDIO_SOURCE}'s arg: play it (switch to it), pause, next, previous. */
+    public static final int AUDIO_PLAY = 0, AUDIO_PAUSE = 1, AUDIO_NEXT = 2, AUDIO_PREVIOUS = 3;
 
     // ── The head unit's radios (version 7) ───────────────────────────────────────────────────────────────────────
     /** {@link #ACTION_RADIO}'s radios, by the names core's radio actions use. */

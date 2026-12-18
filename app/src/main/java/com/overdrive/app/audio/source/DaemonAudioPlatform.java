@@ -354,6 +354,25 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
     }
 
     @Override
+    public boolean transport(@NonNull AudioSourceRules.Source s, int key, @NonNull AudioSourceRules.Car car) {
+        if (ownByd(s)) return byd.control(s.kind, key, caller());
+        MediaController c = controllerOf(s.pkg);
+        if (c == null) return false;
+        try {
+            MediaController.TransportControls t = c.getTransportControls();
+            switch (key) {
+                case com.overdrive.rails.widgets.WidgetsContract.AUDIO_PAUSE: t.pause(); break;
+                case com.overdrive.rails.widgets.WidgetsContract.AUDIO_NEXT: t.skipToNext(); break;
+                case com.overdrive.rails.widgets.WidgetsContract.AUDIO_PREVIOUS: t.skipToPrevious(); break;
+                default: t.play(); break;
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @Override
     public boolean canStart(@NonNull AudioSourceRules.Source s, @NonNull AudioSourceRules.Car car) {
         if (ownByd(s)) return AudioSources.DAB.equals(s.kind) ? byd.canSwitchDab() : byd.canSwitch();
         for (AudioSourceRules.Session x : car.sessions) if (x.pkg.equals(s.pkg)) return true;

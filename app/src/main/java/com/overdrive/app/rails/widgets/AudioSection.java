@@ -69,20 +69,23 @@ final class AudioSection {
         return action == WidgetsContract.ACTION_AUDIO_SOURCE;
     }
 
-    static boolean valid(int action, @Nullable String text) {
-        return action == WidgetsContract.ACTION_AUDIO_SOURCE && AudioSources.validId(text);
+    static boolean valid(int action, int arg, @Nullable String text) {
+        return action == WidgetsContract.ACTION_AUDIO_SOURCE && AudioSources.validId(text)
+                && arg >= WidgetsContract.AUDIO_PLAY && arg <= WidgetsContract.AUDIO_PREVIOUS;
     }
 
-    /** Action thread: plays source [id] and waits for it to read back, or not. */
+    /** Action thread: plays source [id] ([key] AUDIO_PLAY) and waits for it to read back, or sends its transport [key]. */
     @NonNull
-    RecordingControls.Outcome run(@NonNull String id) {
+    RecordingControls.Outcome run(@NonNull String id, int key) {
         CountDownLatch over = new CountDownLatch(1);
         AtomicReference<int[]> end = new AtomicReference<>();
-        hub.select(id, (phase, reason) -> {
+        AudioSourceHub.Done d = (phase, reason) -> {
             if (phase == CommandResult.PHASE_REQUESTED) return;
             end.set(new int[]{phase, reason});
             over.countDown();
-        });
+        };
+        if (key == WidgetsContract.AUDIO_PLAY) hub.select(id, d);
+        else hub.transport(id, key, d);
         try {
             if (!over.await(WAIT_MS, TimeUnit.MILLISECONDS)) {
                 return new RecordingControls.Outcome(CommandResult.PHASE_REVERTED, CommandResult.REASON_TIMEOUT, "no answer");

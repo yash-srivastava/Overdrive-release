@@ -88,15 +88,34 @@ final class BydMediaCentre {
 
     /** Asks the media centre to play [kind] (AudioSources RADIO, DAB, BLUETOOTH, USB, LOCAL) without its screen. */
     boolean play(@NonNull String kind, @NonNull String caller) {
+        return send(kind, "ACTION_PLAY", 1, caller);
+    }
+
+    /**
+     * The media centre's own transport for [kind] (WidgetsContract AUDIO_PAUSE, AUDIO_NEXT, AUDIO_PREVIOUS, else play):
+     * MediaControl's ACTION_PAUSE, ACTION_PLAY_NEXT and ACTION_PLAY_PRE, which its controlMedia takes for the radio and
+     * the music sources alike (the radio's next and previous station).
+     */
+    boolean control(@NonNull String kind, int key, @NonNull String caller) {
+        switch (key) {
+            case com.overdrive.rails.widgets.WidgetsContract.AUDIO_PAUSE: return send(kind, "ACTION_PAUSE", 2, caller);
+            case com.overdrive.rails.widgets.WidgetsContract.AUDIO_NEXT: return send(kind, "ACTION_PLAY_NEXT", 4, caller);
+            case com.overdrive.rails.widgets.WidgetsContract.AUDIO_PREVIOUS: return send(kind, "ACTION_PLAY_PRE", 3, caller);
+            default: return play(kind, caller);
+        }
+    }
+
+    /** [kind]'s mode with MediaControl's (else the multimedia device's) action [action] ([fallback] its usual number). */
+    private boolean send(String kind, String action, int fallback, String caller) {
         if (!AudioSources.DAB.equals(kind)) {
             Class<?> mc = mediaControl();
-            if (mc != null) return startMedia(mc, kind, caller);
+            if (mc != null) return startMedia(mc, kind, intField(mc, action, fallback), caller);
         }
-        return controlMedia(kind);
+        return controlMedia(kind, action, fallback);
     }
 
     /** MediaControl's intent, as its controlMedia builds it, started as the shell. */
-    private boolean startMedia(Class<?> mc, String kind, String caller) {
+    private boolean startMedia(Class<?> mc, String kind, int action, String caller) {
         int mode;
         int source = -1;
         switch (kind) {
@@ -116,14 +135,14 @@ final class BydMediaCentre {
         Intent i = new Intent(stringField(mc, "ACTION_START_MEDIA", "byd.intent.action.START_MEDIA"));
         i.setPackage(AudioSourceRules.MEDIA_CENTRE);
         i.putExtra(stringField(mc, "MEDIA_MODE", "MediaMode"), mode);
-        i.putExtra(stringField(mc, "MEDIA_ACTION", "MediaAction"), intField(mc, "ACTION_PLAY", 1));
+        i.putExtra(stringField(mc, "MEDIA_ACTION", "MediaAction"), action);
         i.putExtra(stringField(mc, "MEDIA_PARAM", "MediaParam"), param);
         ComponentName started = com.overdrive.app.byd.VehicleActuatorBridge.startDiLink5BackgroundServiceAsShell(ctx, i);
         return started != null;
     }
 
-    /** BYDAutoMultimediaDevice.controlMedia(mode, ACTION_PLAY, param), its own numbers. */
-    private boolean controlMedia(String kind) {
+    /** BYDAutoMultimediaDevice.controlMedia(mode, [action], param), its own numbers. */
+    private boolean controlMedia(String kind, String action, int fallback) {
         Object dev = multimedia();
         Method m = controlMethod(dev);
         if (dev == null || m == null) return false;
@@ -147,7 +166,7 @@ final class BydMediaCentre {
             Method set = pc.getMethod("setParam", String.class, String.class);
             set.invoke(param, stringField(c, "PARAM_WITH_UI", "with_ui"), "false");
             if (source >= 0) set.invoke(param, stringField(c, "PARAM_SOURCE", "source"), String.valueOf(source));
-            Object r = m.invoke(dev, mode, intField(c, "ACTION_PLAY", 1), param);
+            Object r = m.invoke(dev, mode, intField(c, action, fallback), param);
             return r instanceof Integer && (Integer) r == COMMAND_SUCCESS;
         } catch (Throwable t) {
             return false;

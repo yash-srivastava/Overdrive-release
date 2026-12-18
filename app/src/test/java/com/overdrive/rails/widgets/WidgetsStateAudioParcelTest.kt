@@ -120,6 +120,7 @@ class WidgetsStateAudioParcelTest {
             override fun unfollow() {}
             override fun start(s: AudioSourceRules.Source, car: AudioSourceRules.Car) = AudioSourceHub.FAILED
             override fun canStart(s: AudioSourceRules.Source, car: AudioSourceRules.Car) = false
+            override fun transport(s: AudioSourceRules.Source, key: Int, car: AudioSourceRules.Car) = false
             override fun switchesByd() = true
             override fun nowMs() = 0L
             override fun post(r: Runnable, delayMs: Long) { queue += r }
