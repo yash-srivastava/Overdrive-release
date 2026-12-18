@@ -341,9 +341,10 @@ final class PaneSecureMirror {
 
     /**
      * SurfaceControl's hidden display calls (Android 10/11), by reflection: the Transaction's own setters where present,
-     * else the static ones over the global transaction (what the 2026-12-15 test used).
+     * else the static ones over the global transaction (what the 2026-12-15 test used). panehealth: also the ordinary
+     * display a showing pane is watched through ({@link PaneWatch}).
      */
-    private static final class Displays {
+    static final class Displays {
         private static boolean resolved;
         @Nullable private static String missing;
         private static Method create;

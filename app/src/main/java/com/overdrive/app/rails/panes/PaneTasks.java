@@ -464,6 +464,20 @@ final class PaneTasks {
     }
 
     /**
+     * panehealth: debug builds only, for the emulator: while the scratch file {@code lv2_pane_hold} exists, a pane's
+     * start reads as held back, as BYD's head units answer while their camera view is up. The emulator's shell holds
+     * STOP_APP_SWITCHES, so Android never holds its starts there. Read only when a start is made.
+     */
+    private static boolean debugHeld() {
+        if (!com.overdrive.app.BuildConfig.DEBUG) return false;
+        try {
+            return new java.io.File(com.overdrive.app.util.ScratchRoot.path("lv2_pane_hold")).isFile();
+        } catch (Throwable unreadable) {
+            return false;
+        }
+    }
+
+    /**
      * panenav: of a display's roots, top first, the ones under the first that holds the pane's app ({@code isApp}) and
      * are not the app's: an app it replaced, or one a held-back start brought in under it. Left there, it showed in
      * the tile as the pane's app as soon as the app went full screen or ended. None while the app isn't there.
@@ -580,6 +594,7 @@ final class PaneTasks {
      * {@link #START_SWITCHES_CANCELED} held back, negative refused, {@link Integer#MIN_VALUE} when neither path ran.
      */
     static int start(Intent intent, int displayId, int userId) {
+        if (debugHeld()) return START_SWITCHES_CANCELED; // panehealth: the emulator stands in for a BYD hold
         resolve();
         ActivityOptions o = ActivityOptions.makeBasic();
         o.setLaunchDisplayId(displayId);

@@ -188,7 +188,8 @@ public final class ReversePriority {
         }
     }
 
-    static boolean isCameraApp(@Nullable String pkg) {
+    /** Whether {@code pkg} is BYD's camera app (its view: R, the 360 view); also the panes' (panehealth). */
+    public static boolean isCameraApp(@Nullable String pkg) {
         if (pkg == null) return false;
         for (String p : CAMERA_APPS) if (p.equals(pkg)) return true;
         return false;
