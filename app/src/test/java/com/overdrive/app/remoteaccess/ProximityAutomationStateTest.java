@@ -76,6 +76,89 @@ public class ProximityAutomationStateTest {
         assertEquals("away", state.observe(false, true));
     }
 
+    @Test public void weakReadingInsideAwayKeepsAwayAndItsEpisode() {
+        ProximityAutomationState state = new ProximityAutomationState();
+        assertEquals("near", state.observe(true, false, 0, NEVER));
+        assertEquals("away", state.observe(false, true, 1_000, NEVER));
+        assertNull(state.observe(false, false, 2_000, LEAVING)); // one sample above the away threshold
+        assertNull(state.observe(false, true, 3_000, NEVER)); // the episode carries on, no second edge
+        assertNull(state.observe(false, false, 3_000 + ProximityAutomationState.AWAY_HOLD_MS, LEAVING));
+        assertEquals("near", state.observe(true, false, 20_000, NEVER));
+    }
+
+    @Test public void heldAwayEndsOnceTheHoldRunsOut() {
+        ProximityAutomationState state = new ProximityAutomationState();
+        assertEquals("near", state.observe(true, false, 0, NEVER));
+        assertEquals("away", state.observe(false, true, 1_000, NEVER));
+        assertNull(state.observe(false, false, 1_000 + ProximityAutomationState.AWAY_HOLD_MS, LEAVING));
+        assertEquals("unknown",
+                state.observe(false, false, 1_001 + ProximityAutomationState.AWAY_HOLD_MS, LEAVING));
+        assertNull(state.observe(false, true, 30_000, NEVER)); // a new Away needs a new Near
+    }
+
+    @Test public void returningPhoneOrDetectedKeyEndsAwayAtOnce() {
+        ProximityAutomationState state = new ProximityAutomationState();
+        assertEquals("near", state.observe(true, false, 0, NEVER));
+        assertEquals("away", state.observe(false, true, 1_000, NEVER));
+        assertEquals("unknown", state.observe(false, false, 1_500, NEVER));
+        assertNull(state.observe(false, true, 2_000, NEVER));
+    }
+
+    @Test public void forgottenVisitEndsTheHold() {
+        ProximityAutomationState state = new ProximityAutomationState();
+        assertEquals("near", state.observe(true, false, 0, NEVER));
+        assertEquals("away", state.observe(false, true, 1_000, NEVER));
+        state.forgetVisit(); // stale lease, disabled, unsafe gate or roster change
+        assertEquals("unknown", state.observe(false, false, 1_500, LEAVING));
+    }
+
+    @Test public void holdNeedsAnAwayAndIsAskedOnlyThen() {
+        int[] asked = {0};
+        java.util.function.BooleanSupplier counted = () -> { asked[0]++; return true; };
+        ProximityAutomationState state = new ProximityAutomationState();
+        assertEquals("near", state.observe(true, false, 0, counted));
+        assertEquals("unknown", state.observe(false, false, 500, counted)); // no Away to hold yet
+        assertEquals(0, asked[0]);
+        assertEquals("away", state.observe(false, true, 1_000, counted));
+        assertEquals(0, asked[0]);
+        assertNull(state.observe(false, false, 2_000, counted));
+        assertEquals(1, asked[0]);
+        assertEquals("unknown", state.observe(false, false, 2_000 + ProximityAutomationState.AWAY_HOLD_MS, counted));
+        assertEquals(1, asked[0]); // past the hold it isn't asked
+    }
+
+    @Test public void confirmedAwayRestartsTheHold() {
+        ProximityAutomationState state = new ProximityAutomationState();
+        assertEquals("near", state.observe(true, false, 0, NEVER));
+        assertEquals("away", state.observe(false, true, 1_000, NEVER));
+        assertNull(state.observe(false, false, 5_000, LEAVING));
+        assertNull(state.observe(false, true, 9_000, NEVER));
+        assertNull(state.observe(false, false, 9_000 + ProximityAutomationState.AWAY_HOLD_MS, LEAVING));
+        assertEquals("unknown",
+                state.observe(false, false, 9_001 + ProximityAutomationState.AWAY_HOLD_MS, LEAVING));
+    }
+
+    @Test public void twoArgumentObserveNeverHolds() {
+        ProximityAutomationState state = new ProximityAutomationState();
+        assertEquals("near", state.observe(true, false));
+        assertEquals("away", state.observe(false, true));
+        assertEquals("unknown", state.observe(false, false));
+    }
+
+    @Test public void onlyALeavingReadingCountsAsDeparting() {
+        assertEquals(true, ProximityAutomationState.departing("AWAY", "within_hysteresis", "UNKNOWN"));
+        assertEquals(true, ProximityAutomationState.departing("AWAY", "missing_signal", "UNKNOWN"));
+        assertEquals(true, ProximityAutomationState.departing("UNKNOWN", "confirming_disconnection", "UNKNOWN"));
+        assertEquals(false, ProximityAutomationState.departing("AWAY", "stabilizing_near", "NEAR"));
+        assertEquals(false, ProximityAutomationState.departing("NEAR", "stable_near", "UNKNOWN"));
+        assertEquals(false, ProximityAutomationState.departing("UNKNOWN", "stale", "UNKNOWN"));
+        assertEquals(false, ProximityAutomationState.departing("UNKNOWN", "connection_proof_unavailable", "UNKNOWN"));
+        assertEquals(false, ProximityAutomationState.departing(null, null, null));
+    }
+
+    private static final java.util.function.BooleanSupplier LEAVING = () -> true;
+    private static final java.util.function.BooleanSupplier NEVER = () -> false;
+
     @Test public void resetCannotManufactureDeparture() {
         ProximityAutomationState state = new ProximityAutomationState();
         assertEquals("near", state.observe(true, false));
