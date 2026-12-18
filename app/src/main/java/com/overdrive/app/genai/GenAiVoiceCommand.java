@@ -135,6 +135,8 @@ public final class GenAiVoiceCommand {
             if (percent >= 0) slots.put("percent", percent);
             String query = text(args, "query", QUERY_MAX);
             if (!query.isEmpty()) slots.put("query", query);
+            String queryAlt = text(args, "query_alt", QUERY_MAX);
+            if (!queryAlt.isEmpty() && "nav.go".equals(intent)) slots.put("query_alt", queryAlt);
             String kind = enumValue(args, "media_kind");
             if (!kind.isEmpty()) slots.put("kind", kind);
             String artist = text(args, "artist", ARTIST_MAX);
@@ -218,7 +220,8 @@ public final class GenAiVoiceCommand {
             {"mode", "Mode for sunroof, lights.headlights, drive.mode, drive.power, drive.regen, drive.steering, drive.brake, or max for charging.current; none when unused."},
             {"feature", "Driver assistance feature for adas.on; none when unused."},
             {"colour", "Ambient light colour for ambient.colour; none when unused."},
-            {"query", "Destination for nav.go (a place, an address, or a saved place such as Home), the contact name for phone.call, or for media.search only the name of what to play, as the driver said it, without words such as play, songs, music or on Spotify, or for app.open the app's name as on its icon, in English when it has one (YouTube Music), or the exact name from a failed app.open's installed list; empty when unused."},
+            {"query", "Destination for nav.go (a place with its town or province when said, an address, or a saved place such as Home), the contact name for phone.call, or for media.search only the name of what to play, as the driver said it, without words such as play, songs, music or on Spotify, or for app.open the app's name as on its icon, in English when it has one (YouTube Music), or the exact name from a failed app.open's installed list; empty when unused."},
+            {"query_alt", "For nav.go, the same place under its other name, because maps often know only one: the local name in the local script when query is in English, or the English name when query is in the local script, with the town or province; empty for a saved place, when there is no other name, or for any other command."},
             {"media_kind", "What media.search plays: song (query is its title), artist, album, playlist (also a genre, mood or chart, such as lofi, Punjabi or Top 50 India), or liked (the driver's liked songs, query empty); none when unused."},
             {"artist", "For media.search, the artist when the driver names one with a song or album (Tum Hi Ho by Arijit Singh: query Tum Hi Ho, artist Arijit Singh); empty when unused."},
             {"media_app", "For media.search and media.play, the app the driver named, in English as on its icon (Spotify, YouTube Music, YouTube), whatever language the driver speaks; for nav.go, exactly one of Google Maps, Waze, Telenav or OverDrive map (this app's own map), or a name exactly as listed in a nav.go reply, and only when the driver named or chose it. Empty when the driver named none, never pick one yourself."},
@@ -294,6 +297,9 @@ public final class GenAiVoiceCommand {
                 .put("query", new JSONObject()
                         .put("type", "string")
                         .put("maxLength", QUERY_MAX))
+                .put("query_alt", new JSONObject()
+                        .put("type", "string")
+                        .put("maxLength", QUERY_MAX))
                 .put("media_kind", new JSONObject()
                         .put("type", "string")
                         .put("enum", enumOf("song", "artist", "album", "playlist", "liked")))
@@ -336,6 +342,7 @@ public final class GenAiVoiceCommand {
                         .put("feature")
                         .put("colour")
                         .put("query")
+                        .put("query_alt")
                         .put("media_kind")
                         .put("artist")
                         .put("media_app")

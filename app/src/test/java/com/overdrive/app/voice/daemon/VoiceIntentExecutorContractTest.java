@@ -119,6 +119,8 @@ public class VoiceIntentExecutorContractTest {
                 "    private static JSONObject run(String intent, JSONObject slots, String session, String confirmToken) {");
         assertTrue(run.contains("case \"nav.go\":"));
         assertTrue(run.contains("VoiceNavigator.navigate(slots.optString(\"query\", \"\"),"));
+        // The other name of the place is passed for the second search.
+        assertTrue(run.contains("slots.optString(\"query_alt\", \"\")"));
         assertTrue(run.contains("session, confirmToken"));
         // The response carries the token the way missing is carried.
         assertTrue(run.contains("out.put(\"confirmToken\", plan.confirmToken);"));

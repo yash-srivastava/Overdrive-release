@@ -246,9 +246,27 @@ public class GenAiVoiceCommandTest {
     }
 
     @Test
-    public void navGoPassesTheNamedMapAppOnlyWhenTheDriverNamedIt() throws Exception {
-        // A named map app goes to the app slot only when the driver's own words are present.
+    public void navGoPassesQueryAltAndTheNamedMapAppOnlyWhenTheDriverNamedIt() throws Exception {
+        // query_alt is passed for nav.go when present.
         JSONObject slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "nav.go").put("query", "Big C Chiang Mai")
+                .put("query_alt", "บิ๊กซี เชียงใหม่"), "u", "th")
+                .getJSONObject("slots");
+        assertEquals("Big C Chiang Mai", slots.getString("query"));
+        assertEquals("บิ๊กซี เชียงใหม่", slots.getString("query_alt"));
+        // An empty query_alt is dropped.
+        slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "nav.go").put("query", "Big C").put("query_alt", ""), "u", "en")
+                .getJSONObject("slots");
+        assertFalse(slots.has("query_alt"));
+        // query_alt never goes into the slots for another command.
+        slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "phone.call").put("query", "Mom")
+                .put("query_alt", "แม่"), "u", "th")
+                .getJSONObject("slots");
+        assertFalse(slots.has("query_alt"));
+        // A named map app goes to the app slot only when the driver's own words are present.
+        slots = GenAiVoiceCommand.toIntentRequest(sentinels()
                 .put("intent", "nav.go").put("query", "Big C")
                 .put("media_app", "Waze").put("map_words", "ว้ายซ์"), "u", "th")
                 .getJSONObject("slots");
@@ -284,6 +302,7 @@ public class GenAiVoiceCommandTest {
                 .put("delta", 0)
                 .put("goal", "none")
                 .put("media_app", "")
+                .put("query_alt", "")
                 .put("map_words", "");
     }
 
