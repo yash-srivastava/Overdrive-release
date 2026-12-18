@@ -24,6 +24,14 @@ final class BarLayer {
     /** {@link #showing} and {@link #resized}: the launcher must hear the layer's new epoch, unasked. */
     static final int NOTIFY = 2;
 
+    /** {@link #why}: what the last {@link #ask} did. */
+    static final int ASK_DONE = 0;
+    static final int ASK_ALREADY = 1;
+    static final int ASK_RESIZING = 2;
+    static final int ASK_OLD_EPOCH = 3;
+    static final int ASK_NO_FRAME = 4;
+    static final int ASK_UNKNOWN = 5;
+
     private int mode = BarContract.LAYER_TRANSLUCENT;
     private int epoch;
     /** A resize is under way: no opaque layer until it has landed. */
@@ -31,6 +39,8 @@ final class BarLayer {
     /** The surface's size as the launcher was last told it. */
     private int width;
     private int height;
+    /** What the last {@link #ask} did (ASK_*), for the debug log. */
+    private int why = ASK_DONE;
 
     BarLayer(int width, int height) {
         this.width = width;
@@ -57,14 +67,38 @@ final class BarLayer {
      */
     int ask(int askEpoch, int ask, long frame) {
         if (ask == BarContract.LAYER_TRANSLUCENT) {
+            why = mode == BarContract.LAYER_TRANSLUCENT ? ASK_ALREADY : ASK_DONE;
             if (mode == BarContract.LAYER_TRANSLUCENT) return KEEP;
             mode = BarContract.LAYER_TRANSLUCENT;
             return mode;
         }
-        if (ask != BarContract.LAYER_OPAQUE || blocked || askEpoch != epoch || frame <= 0L) return KEEP;
-        if (mode == BarContract.LAYER_OPAQUE) return KEEP;
+        why = ask != BarContract.LAYER_OPAQUE ? ASK_UNKNOWN : blocked ? ASK_RESIZING : askEpoch != epoch
+                ? ASK_OLD_EPOCH : frame <= 0L ? ASK_NO_FRAME : mode == BarContract.LAYER_OPAQUE ? ASK_ALREADY : ASK_DONE;
+        if (why != ASK_DONE) return KEEP;
         mode = BarContract.LAYER_OPAQUE;
         return mode;
+    }
+
+    /** What the last {@link #ask} did: ASK_DONE, or why it changed nothing (ASK_*). */
+    int why() {
+        return why;
+    }
+
+    /** For the debug log: the surface's size as the launcher was last told it. */
+    String size() {
+        return width + "x" + height;
+    }
+
+    /** For the debug log: what an ASK_* code means. */
+    static String describe(int why) {
+        switch (why) {
+            case ASK_DONE: return "done";
+            case ASK_ALREADY: return "already so";
+            case ASK_RESIZING: return "refused: a resize is under way";
+            case ASK_OLD_EPOCH: return "refused: asked at an old epoch";
+            case ASK_NO_FRAME: return "refused: no frame named";
+            default: return "refused: unknown mode";
+        }
     }
 
     /** The mode {@link #ask} put in force could not be applied: the layer is still as it was before. */

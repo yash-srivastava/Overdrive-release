@@ -5,7 +5,6 @@ import android.content.Context;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.os.Build;
-import android.os.IBinder;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -20,6 +19,7 @@ import android.widget.FrameLayout;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.rails.bar.BarContract;
 
 /**
@@ -98,13 +98,13 @@ final class BarWindows implements BarClose.Windows {
     private static java.lang.reflect.Method setTrustedOverlay;
     private static boolean trustLooked;
     /**
-     * fewer-layers: SurfaceControl.Transaction.setOpaque and deferTransactionUntil(SurfaceControl, IBinder, long), and
-     * SurfaceControl.getHandle (all hidden), looked up once; null where layers can't change.
+     * fewer-layers: this head unit's hidden SurfaceControl.Transaction calls for the bands' layers ({@link BarLayerCalls}:
+     * BYD's Android 10 framework has other ones than AOSP's), looked up once; null where layers can't change.
      */
-    private static java.lang.reflect.Method setOpaque;
-    private static java.lang.reflect.Method deferUntil;
-    private static java.lang.reflect.Method handleOf;
+    @Nullable private static BarLayerCalls layerCalls;
     private static boolean layerLooked;
+    /** fewer-layers, debug builds: the band layers' decisions, in the daemon's log. */
+    private static final DaemonLogger log = DaemonLogger.getInstance(BarHost.TAG);
 
     BarWindows(Context context, Sink sink) {
         this.context = context;
@@ -212,17 +212,30 @@ final class BarWindows implements BarClose.Windows {
      * null for a generation that is no longer the current one (its surface is going, and the launcher hears so).
      */
     @Nullable
-    int[] setLayer(int id, int generation, int epoch, int mode, long frame) {
+    int[] setLayer(int id, int generation, int epoch, int mode, long frame, int seq) {
         if (id != BarContract.SURFACE_BAR && id != BarContract.SURFACE_TOP) return noLayers();
         Slot s = slots[id];
         BarLayer l = s.layer;
-        if (l == null || s.view == null || s.generation != generation) return null;
+        if (l == null || s.view == null || s.generation != generation) {
+            if (com.overdrive.app.BuildConfig.DEBUG) {
+                log.info("Bar layer: " + title(id) + " ask #" + seq + " for gen " + generation + " dropped: "
+                        + (l == null || s.view == null ? "no surface now" : "the surface is gen " + s.generation));
+            }
+            return null;
+        }
         if (!layersSupported()) return noLayers();
         int was = l.mode();
         int apply = l.ask(epoch, mode, frame);
         if (apply != BarLayer.KEEP && !applyLayer(s, apply == BarContract.LAYER_OPAQUE, frame)) {
             l.failed(was); // (after a failed clear a new surface follows)
             return noLayers();
+        }
+        if (com.overdrive.app.BuildConfig.DEBUG) {
+            log.info("Bar layer: " + title(id) + " gen " + generation + " ask #" + seq + " "
+                    + (mode == BarContract.LAYER_OPAQUE ? "opaque from frame " + frame : "translucent") + " at e" + epoch
+                    + ": " + BarLayer.describe(l.why()) + (apply == BarContract.LAYER_OPAQUE ? " (deferred to that frame)"
+                    : "") + "; layer " + modeName(l.mode()) + " e" + l.epoch() + (l.blocked() ? ", resizing from "
+                    + l.size() : ""));
         }
         return new int[] {l.epoch(), l.mode()};
     }
@@ -231,41 +244,68 @@ final class BarWindows implements BarClose.Windows {
         return new int[] {BarContract.LAYER_EPOCH_NONE, BarContract.LAYER_TRANSLUCENT};
     }
 
-    /** fewer-layers: Android 10, where the band's SurfaceView owns a buffer-queue layer these calls drive. */
+    private static String modeName(int mode) {
+        return mode == BarContract.LAYER_OPAQUE ? "opaque" : "translucent";
+    }
+
+    /**
+     * fewer-layers: Android 10, where the band's SurfaceView owns a buffer-queue layer these calls drive, and this head
+     * unit's framework has them ({@link BarLayerCalls}).
+     */
     private static boolean layersSupported() {
-        if (Build.VERSION.SDK_INT != 29) return false;
         if (!layerLooked) {
             layerLooked = true;
-            try {
-                BarSystem.bypassHiddenApi();
-                Class<?> t = SurfaceControl.Transaction.class;
-                deferUntil = t.getMethod("deferTransactionUntil", SurfaceControl.class, IBinder.class, long.class);
-                handleOf = SurfaceControl.class.getMethod("getHandle");
-                setOpaque = t.getMethod("setOpaque", SurfaceControl.class, boolean.class);
-            } catch (Throwable t) {
-                setOpaque = null;
+            String said;
+            if (Build.VERSION.SDK_INT != 29) {
+                said = "band layers stay translucent on SDK " + Build.VERSION.SDK_INT;
+            } else {
+                try {
+                    BarSystem.bypassHiddenApi();
+                    layerCalls = BarLayerCalls.find(SurfaceControl.Transaction.class, SurfaceControl.class,
+                            Surface.class);
+                    said = "band layers turn opaque with " + layerCalls.describe();
+                } catch (Throwable t) {
+                    layerCalls = null;
+                    said = "band layers can't change here (" + BarSystem.describe(t) + ")";
+                }
             }
+            if (com.overdrive.app.BuildConfig.DEBUG) log.info("Bar layer: " + said);
         }
-        return setOpaque != null;
+        return layerCalls != null;
     }
 
     /**
      * fewer-layers: window id's SurfaceView layer opaque or not, opaque deferred to frame (a frame already queued):
      * SurfaceFlinger latches that frame and the flag together, never an older frame with it. False when it failed: no
      * more layer changes then, and a layer that may still be opaque gets a new surface (born translucent) on the next
-     * turn of the window thread (this may run inside the SurfaceView's own callback).
+     * turn of the window thread (this may run inside the SurfaceView's own callback). A surface going away just fails.
      */
     private boolean applyLayer(Slot s, boolean opaque, long frame) {
+        BarLayerCalls calls = layerCalls;
+        if (calls == null) return false; // (callers ask layersSupported first)
         SurfaceControl sc = s.view != null ? s.view.getSurfaceControl() : null;
-        if (sc == null || !sc.isValid()) return false;
+        // the frame to defer to is one of the band's own buffers, so its surface is the barrier where calls want one
+        Surface barrier = opaque && s.view != null ? s.view.getHolder().getSurface() : null;
+        if (sc == null || !sc.isValid() || (opaque && calls.kind == BarLayerCalls.SURFACE
+                && (barrier == null || !barrier.isValid()))) {
+            if (com.overdrive.app.BuildConfig.DEBUG) {
+                log.info("Bar layer: " + title(s.id) + " " + modeName(opaque ? BarContract.LAYER_OPAQUE
+                        : BarContract.LAYER_TRANSLUCENT) + " not applied: its surface is going");
+            }
+            return false;
+        }
         SurfaceControl.Transaction t = new SurfaceControl.Transaction();
         try {
-            if (opaque) deferUntil.invoke(t, sc, handleOf.invoke(sc), frame);
-            setOpaque.invoke(t, sc, opaque);
+            calls.apply(t, sc, barrier, opaque, frame);
             t.apply();
             return true;
         } catch (Throwable e) {
-            setOpaque = null;
+            layerCalls = null;
+            if (com.overdrive.app.BuildConfig.DEBUG) {
+                log.info("Bar layer: " + title(s.id) + " " + modeName(opaque ? BarContract.LAYER_OPAQUE
+                        : BarContract.LAYER_TRANSLUCENT) + " failed, band layers stay translucent now ("
+                        + BarSystem.describe(e) + ")");
+            }
             int id = s.id;
             int generation = s.generation;
             if (!opaque && s.root != null) s.root.post(() -> renew(id, generation));
@@ -286,6 +326,11 @@ final class BarWindows implements BarClose.Windows {
         // (a clear that fails brings a new surface, born translucent, which the launcher hears of)
         if ((todo & BarLayer.CLEAR) != 0 && !applyLayer(s, false, 0L)) return;
         if ((todo & BarLayer.NOTIFY) != 0) sink.layer(s.id, s.generation, l.epoch(), l.mode());
+        if (com.overdrive.app.BuildConfig.DEBUG) {
+            log.info("Bar layer: " + title(s.id) + " gen " + s.generation + ((todo & BarLayer.NOTIFY) != 0
+                    ? " resized to " + l.size() + ": e" + l.epoch() + ", told the launcher"
+                    : " resizing from " + l.size() + ": translucent until it lands"));
+        }
     }
 
     /**
@@ -296,7 +341,12 @@ final class BarWindows implements BarClose.Windows {
     void resetLayers() {
         for (int id : new int[] {BarContract.SURFACE_BAR, BarContract.SURFACE_TOP}) {
             Slot s = slots[id];
-            if (s.layer != null && s.layer.renderer() && layersSupported()) applyLayer(s, false, 0L);
+            if (s.layer != null && s.layer.renderer() && layersSupported()) {
+                boolean ok = applyLayer(s, false, 0L);
+                if (com.overdrive.app.BuildConfig.DEBUG) {
+                    log.info("Bar layer: renderer changed: " + title(id) + (ok ? " translucent again" : " not cleared"));
+                }
+            }
         }
     }
 
