@@ -426,11 +426,6 @@ public final class BarHost {
 
     // ── lv2-reverseseam: our band meets BYD's camera view, nothing of BYD's bar between ──────────────────────────
     /**
-     * How tall our bar is drawn along the band's bottom while shown over BYD's screen ({@link BarState#fitPx},
-     * {@link BarNativeScreens#fitPx}): BYD's bar's own height, our bar's ground above it; 0 for its whole band.
-     */
-    private int fitPx;
-    /**
      * In this hold, where the window manager last had the top of BYD's bar's frame and the bottom of the camera view's
      * visible frame (display px; -1 unread), and how many of the hold's reads ({@link #EDGE_AGAIN_MS}) were made.
      */
@@ -1330,17 +1325,15 @@ public final class BarHost {
         boolean over = !edge && !covering && byd != null && (nativeMode == BarNativeScreens.MODE_SHOWN
                 || nativeMode == BarNativeScreens.MODE_COVER);
         int before = windowBand;
-        int fit = 0;
         if (edge) {
             windowBand = 0;
         } else if (covering) {
             windowBand = byd.bandInForce;
         } else if (over && fitsBleeding()) {
-            // lv2-reverseseam: up to BYD's view, BYD's bar under it whole, the window manager's frames taken where
-            // read; and shown, our bar at BYD's bar's height along its bottom, its own ground above
+            // lv2-reverseband: from where BYD's view ends to the band's bottom, BYD's bar under it whole, the window
+            // manager's frames taken where read; our bar laid out to fill it, no strip of bare ground above it
             int shown = BarNativeScreens.shownBand(windowBand, byd.bandInForce, bandFor(apps.foreground));
-            windowBand = BarNativeScreens.meetBand(shown, bandBottom(), edgeBydTop, edgeViewBottom, bydNavPx());
-            fit = BarNativeScreens.fitPx(nativeMode, windowBand, bydNavPx(), spec.compactBand);
+            windowBand = BarNativeScreens.viewBand(shown, bandBottom(), edgeBydTop, edgeViewBottom, bydNavPx());
         } else if (over) {
             // lv2-reversefit (a launcher older than VERSION_BAR_FIT): shown, BYD's bar's own height
             windowBand = BarNativeScreens.overBand(nativeMode, windowBand, byd.bandInForce, bandFor(apps.foreground),
@@ -1352,12 +1345,6 @@ public final class BarHost {
             log.info("Bar: over BYD's screen our band is BYD's bar's own " + windowBand + " px (was " + before
                     + "), so ours covers none of the picture");
         }
-        if (fit > 0 && fit != fitPx) {
-            log.info("Bar: over BYD's screen our band is " + windowBand + " px, up to BYD's view with all of BYD's bar"
-                    + " under it; our bar " + fit + " px along its bottom, its own ground above");
-        }
-        boolean fitChanged = fit != fitPx;
-        fitPx = fit;
         Rect frame = edge ? edgeFrame() : barFrame(windowBand);
         Point origin = windowOrigin();
         int parentLeft = origin.x;
@@ -1379,13 +1366,12 @@ public final class BarHost {
         // portrait: an open sheet goes with it (a turn, or a BYD bar write that moved the origin), after the band, so
         // the launcher has the band's keys where they are now when its panel lays out
         layoutSheet(origin);
-        if (fitChanged) publishAndSend(); // lv2-reverseseam: the launcher draws its bar at fitPx, or in its band again
     }
 
     /**
-     * lv2-reverseseam: the launcher draws its bar at {@link BarState#fitPx} along the band's bottom, its ground above
-     * ({@link BarContract#VERSION_BAR_FIT}), so over BYD's screen the band reaches up to BYD's view; an older launcher
-     * keeps lv2-reversefit's band, and so does a debug build told so (the scratch file lv2_bar_fit says "old").
+     * lv2-reverseseam: the launcher fits its bar into any band ({@link BarContract#VERSION_BAR_FIT}), so over BYD's
+     * screen the band runs from where BYD's view ends ({@link BarNativeScreens#viewBand}); an older launcher keeps
+     * lv2-reversefit's band, and so does a debug build told so (the scratch file lv2_bar_fit says "old").
      */
     private boolean fitsBleeding() {
         return spec.version >= BarContract.VERSION_BAR_FIT && !debugFitOld();
@@ -1846,8 +1832,6 @@ public final class BarHost {
         if (mode == nativeMode) return mode;
         int was = nativeMode;
         nativeMode = mode;
-        // lv2-reverseseam: our bar at BYD's bar's height only while shown (layoutBar below says how tall)
-        if (mode != BarNativeScreens.MODE_SHOWN) fitPx = 0;
         if (mode != BarNativeScreens.MODE_NONE) {
             nativeModesSeen |= 1 << mode;
             log.info("Bar: BYD's screen: " + BarNativeScreens.modeName(mode) + " (" + modeWhy(mode) + ")");
@@ -2784,7 +2768,6 @@ public final class BarHost {
         coverOnly = false; // (its window went with the window manager)
         coverOnlyWhy = null;
         nativeMode = BarNativeScreens.MODE_NONE;
-        fitPx = 0;
         reason = "Android restarted";
         setPhase(BarContract.PHASE_FAILED, "Android restarted");
         publish();
@@ -2875,7 +2858,7 @@ public final class BarHost {
             s.seatMemory = seatMemory;
             s.heldTaps = heldTaps; // lv2-reverseshown
             s.nativeMode = nativeMode;
-            s.fitPx = fitPx; // lv2-reverseseam
+            s.fitPx = 0; // lv2-reverseband: our bar fills its band over BYD's screen too (viewBand)
             if (barTop != null) barTop.fill(s);
         }
     }
