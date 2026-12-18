@@ -159,6 +159,12 @@ public final class BydFeatureIds {
     /** Live road-surface selector: 1=common, 2=snow on the connected DiCar profile. */
     public static final int ENERGY_ROAD_SURFACE_MODE =
             resolveOrFallback("Energy.ENERGY_ROAD_SURFACE_MODE", 0x24000033);
+    /** The cluster's reason for a refused power-on, raw; read for diagnostics only. */
+    public static final int INSTRUMENT_POWER_ON_ERROR_INFO = resolveAnyOrFallback(0x4340001C,
+            "Instrument.INSTRUMENT_POWER_ON_ERROR_INFO", "INSTRUMENT_POWER_ON_ERROR_INFO");
+    /** OTA power-on forbid flag, raw: 1 = forbidden, 2 = allowed. */
+    public static final int OTA_POWERON_FORBID = resolveAnyOrFallback(0x12D0001F,
+            "Ota.OTA_POWERON_FORBID", "OTA_POWERON_FORBID");
     // Unverified Normal/Eco discriminators, read only by the [mode-diag] dump. The cluster lamps
     // resolve to 0 when this framework doesn't define them; the dump then reads both protocol ids.
     public static final int INSTRUMENT_ECO_MODE_LAMP =

@@ -1045,6 +1045,7 @@
     "ivi_reboot_requested": "Head unit restart requested",
     "power_confirmed_by_car": "confirmed by the car",
     "power_not_confirmed_by_car": "vehicle power change not confirmed by the car",
+    "climate_wake_after_off": "The car was switched off moments ago. Try again in {0} s.",
     "door_lock_confirmed": "confirmed by the car",
     "door_lock_unconfirmed": "not confirmed by the car",
     "door_lock_cloud_acknowledged": "cloud acknowledged; not confirmed by the car",

@@ -2784,9 +2784,28 @@ public final class VehicleCommandRouter {
 
     /** A climate write just after a switch-off is a power-off rule or an occupant, not a wake. */
     private static boolean isRecentPowerOff() {
+        return recentPowerOffRemainingMs() > 0L;
+    }
+
+    private static long recentPowerOffRemainingMs() {
         long offAt = com.overdrive.app.monitor.AccMonitor.lastAccOffEdgeElapsedMs();
-        return offAt > 0L
-                && android.os.SystemClock.elapsedRealtime() - offAt < CLIMATE_WAKE_AFTER_OFF_MS;
+        if (offAt <= 0L) return 0L;
+        long left = CLIMATE_WAKE_AFTER_OFF_MS - (android.os.SystemClock.elapsedRealtime() - offAt);
+        return left > 0L ? left : 0L;
+    }
+
+    /**
+     * How long until {@link #runWithVehicleWake} may wake this off car for {@code cmd}, when only
+     * the recent switch-off stops it; 0 otherwise. Read-only.
+     */
+    public long climateWakeHoldOffMs(VehicleCommand cmd) {
+        long left = recentPowerOffRemainingMs();
+        if (left <= 0L || !cmd.wakeVehicleIfOff()
+                || com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                || !DrivingSafetyGuard.isAccConfirmedOff() || isRemoteClimateActive()) {
+            return 0L;
+        }
+        return BydDataCollector.getInstance().readPowerLevelNow() == POWER_LEVEL_OFF ? left : 0L;
     }
 
     private Wake powerOnAndAwaitOn(VehicleCommand cmd, BydDataCollector collector) {
@@ -2808,7 +2827,9 @@ public final class VehicleCommandRouter {
             while (collector.readPowerLevelNow() < POWER_LEVEL_ON) {
                 if (android.os.SystemClock.elapsedRealtime() >= deadline) {
                     logger.warn("'" + cmd.name() + "': vehicle not on within "
-                            + CLIMATE_WAKE_TIMEOUT_MS + " ms of power-on");
+                            + CLIMATE_WAKE_TIMEOUT_MS + " ms of power-on; car reports "
+                            + collector.readPowerOnRefusal() + ", frame "
+                            + com.overdrive.app.byd.RemoteKeyControl.frameFormat());
                     return Wake.NOT_ON;
                 }
                 Thread.sleep(CLIMATE_WAKE_POLL_MS);

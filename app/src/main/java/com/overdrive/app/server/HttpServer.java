@@ -860,7 +860,8 @@ public class HttpServer {
             // state as /api/vehicle/media?poll=… (1 Hz while armed); its pause/resume calls use
             // the plain path and still log. The proximity signal relay and the automations list
             // are 0.5-1 Hz background polls; a refused non-local relay call logs below. The Trip Briefing card
-            // reads /api/briefing/gear at 4 Hz while it is up. The Custom Layouts cluster's heartbeat and
+            // reads /api/briefing/gear at 4 Hz while it is up, and companion apps poll /api/vehicle/steering
+            // for guide lines. The Custom Layouts cluster's heartbeat and
             // config polls log the first of a run, a count a minute and every non-200 (RoutinePollLog).
             // All other requests still log.
             routinePoll = RoutinePollLog.kind(requestLine);
@@ -879,6 +880,7 @@ public class HttpServer {
                     || requestLine.startsWith("GET /api/widgets/mqtt?")
                     || requestLine.startsWith("POST /api/vehicle/media?poll=")
                     || requestLine.startsWith("GET /api/briefing/gear")
+                    || requestLine.startsWith("GET /api/vehicle/steering")
                     || requestLine.contains("/api/remote-access/relay")
                     || requestLine.contains("/api/automations/list"))) {
                 CameraDaemon.log("HTTP: " + redactQueryToken(requestLine));
