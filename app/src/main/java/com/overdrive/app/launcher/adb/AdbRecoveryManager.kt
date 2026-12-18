@@ -7,12 +7,20 @@ import android.database.ContentObserver
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.os.UserManager
 import android.provider.Settings
 import android.util.Log
+import com.overdrive.app.camera.DiLink100Platform
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.launcher.AdbShellExecutor
 import com.overdrive.app.launcher.dilink5.enable.BydManualAdbModeAuthority
+import com.overdrive.app.util.DaemonHttpClient
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.EnumSet
+import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -67,6 +75,8 @@ class AdbRecoveryManager internal constructor(
         val settingWriteAttempted: Boolean = false,
         val authenticated: Boolean = false,
         val wirelessResult: DiLink5AdbRecoveryCoordinator.Result? = null,
+        /** The local adb_enabled step for the log, e.g. "write ok (0 -> 1)". */
+        val localDetail: String? = null,
     )
 
     private class ManualRequest(
@@ -187,12 +197,13 @@ class AdbRecoveryManager internal constructor(
     }
 
     private fun runAutomatic(reasons: Set<Trigger>) {
-        val enabled = try { gateway.automaticRestoreEnabled() } catch (_: Exception) {
+        val enabled = try { gateway.automaticRestoreEnabled() } catch (e: Exception) {
             automaticEpoch.incrementAndGet()
             deferredRetry.set(null)
             lastAutomaticEnabled = null
             closeObserver()
             wireless.cancelAutomatic()
+            report(Result(Outcome.SETTING_FAILED, localDetail = "preference unreadable: ${e.javaClass.simpleName}"))
             return
         }
         val authority = try { gateway.modeAuthority() } catch (_: Exception) { null }
@@ -275,7 +286,9 @@ class AdbRecoveryManager internal constructor(
         if (result.authenticated && safeCurrent(current)) {
             try { gateway.startHelpers() } catch (_: Exception) {}
         }
-        if (gateway.tlsRecoveryAvailable()) wireless.triggerAutomatic()
+        if (!AdbRecoveryAuthority.isLocalOnly(authority) && gateway.tlsRecoveryAvailable()) {
+            wireless.triggerAutomatic()
+        }
     }
 
     private fun runManual(request: ManualRequest) {
@@ -299,7 +312,8 @@ class AdbRecoveryManager internal constructor(
             completeManual(request, result.copy(outcome = Outcome.CANCELLED, authenticated = false))
             return
         }
-        val tlsAvailable = gateway.tlsRecoveryAvailable()
+        val tlsAvailable = !AdbRecoveryAuthority.isLocalOnly(admittedAuthority) &&
+            gateway.tlsRecoveryAvailable()
         // An earlier NEEDS_DIALOG result can retain wireless ownership even after
         // classic ADB becomes usable. Let T finish that exact owner on this retry.
         if (result.authenticated && !(tlsAvailable && wireless.hasManualRecoveryOwner())) {
@@ -393,6 +407,7 @@ class AdbRecoveryManager internal constructor(
         },
         settingEnabled = local.settingEnabled,
         settingWriteAttempted = local.writeAttempted,
+        localDetail = local.describe(),
     )
 
     private fun completeManual(request: ManualRequest, proposed: Result) {
@@ -431,7 +446,17 @@ class AdbRecoveryManager internal constructor(
     private class AndroidGateway(private val context: Context) : Gateway {
         private val store = DiLink5AdbRecoveryStateStore()
         private val shell = AdbShellExecutor(context, automaticRecoveryRequestsAllowed = false)
-        override fun modeAuthority(): String? = BydManualAdbModeAuthority.currentScope()?.authority()
+        private val byd100fLog = AdbRestoreDiagnostics(
+            send = ::sendToDaemonLog,
+            schedule = { delay, task -> diagnosticsExecutor.schedule(task, delay, TimeUnit.MILLISECONDS) },
+            nowMs = { SystemClock.elapsedRealtime() },
+            stamp = {
+                SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) +
+                    " up ${SystemClock.elapsedRealtime() / 1_000}s"
+            },
+        )
+        @Volatile private var lastAuthority: String? = null
+        override fun modeAuthority(): String? = AdbRecoveryAuthority.current().also { lastAuthority = it }
         override fun automaticRestoreEnabled() = store.load().automaticRestore
         override fun automaticRecoveryAllowed(): Boolean =
             Application.getProcessName() == context.packageName && DiLink5AdbAutomaticRecoveryGate.allowed()
@@ -466,9 +491,45 @@ class AdbRecoveryManager internal constructor(
             BydManualAdbModeAuthority.committedDiLink5RecoveryAvailable()
         override fun startHelpers() = com.overdrive.app.ui.daemon.DaemonStartupManager.startOnBoot(context)
         override fun report(result: Result) {
-            Log.i(TAG, "local=${result.outcome}, flag=${result.settingEnabled}, " +
+            val line = "local=${result.outcome}, flag=${result.settingEnabled}, " +
                 "write=${result.settingWriteAttempted}, authenticated=${result.authenticated}, " +
-                "wireless=${result.wirelessResult?.outcome}")
+                "wireless=${result.wirelessResult?.outcome}, adb_enabled=${result.localDetail ?: "-"}, " +
+                "user=${android.os.Process.myUid() / 100_000}" +
+                (if (AdbRecoveryAuthority.isLocalOnly(lastAuthority)) ", scope=BYD100F local only" else "") +
+                (if (result.settingWriteAttempted && !result.settingEnabled) {
+                    ", debugging restricted=${debuggingRestricted()}"
+                } else "")
+            Log.i(TAG, line)
+            if (!DiLink100Platform.isByd100f()) return
+            // An attempt, or why none could run; a flag that was already on only resumes delivery.
+            if (result.settingWriteAttempted || result.outcome == Outcome.MISSING_PERMISSION ||
+                result.outcome == Outcome.SETTING_FAILED
+            ) byd100fLog.add(line) else byd100fLog.kick()
+        }
+
+        /** AOSP drops, without an error, an adb_enabled=1 write from a user with this restriction. */
+        private fun debuggingRestricted(): String = try {
+            context.getSystemService(UserManager::class.java)
+                ?.hasUserRestriction(UserManager.DISALLOW_DEBUGGING_FEATURES)?.toString() ?: "unknown"
+        } catch (e: Exception) {
+            e.javaClass.simpleName
+        }
+
+        private fun sendToDaemonLog(line: String): Boolean {
+            var connection: java.net.HttpURLConnection? = null
+            return try {
+                val conn = DaemonHttpClient.open(DAEMON_DIAGNOSTICS_PATH, "POST", 2_000, 3_000)
+                connection = conn
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                val body = JSONObject().put("tag", "adb-restore").put("detail", line).toString()
+                conn.outputStream.use { it.write(body.toByteArray()) }
+                conn.responseCode in 200..299
+            } catch (_: Exception) {
+                false
+            } finally {
+                try { connection?.disconnect() } catch (_: Exception) {}
+            }
         }
     }
 
@@ -488,10 +549,16 @@ class AdbRecoveryManager internal constructor(
     companion object {
         private const val TAG = "AdbRecovery"
         private const val AUTOMATIC_WRITE_INTERVAL_MS = 2_000L
+        // The daemon logs app-process diagnostics posted here under its DiLink 5 name.
+        private const val DAEMON_DIAGNOSTICS_PATH = "/api/vehicle/di5-diag"
         @Volatile private var instance: AdbRecoveryManager? = null
         @Volatile private var lifecycleInstalled = false
         private val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "AdbLocalRecovery").apply { isDaemon = true }
+        }
+        // Daemon-log delivery waits on HTTP; it must never hold up a restore.
+        private val diagnosticsExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "AdbRestoreLog").apply { isDaemon = true }
         }
 
         @JvmStatic
