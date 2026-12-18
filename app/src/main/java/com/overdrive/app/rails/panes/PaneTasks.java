@@ -631,6 +631,16 @@ final class PaneTasks {
         }
     }
 
+    /**
+     * paneime: the line for a pane's keyboard on the head unit coming up ({@code now} px high) or going, from the
+     * height the watchdog last published ({@code was}); null while it stays as it was.
+     */
+    @Nullable
+    static String imeChange(int was, int now) {
+        if ((was > 0) == (now > 0)) return null;
+        return now > 0 ? "keyboard up on the head unit (" + now + " px)" : "keyboard down";
+    }
+
     /** Lets the IME show on a trusted pane display (Android 11+); false where Android refuses. */
     static boolean imeOnDisplay(int displayId, boolean on) {
         try {

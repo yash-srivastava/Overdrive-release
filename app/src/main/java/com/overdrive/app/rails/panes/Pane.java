@@ -274,7 +274,8 @@ final class Pane implements PaneLayers.ProbeListener {
             }
         };
         String name = "OverDrive pane " + key;
-        int[] candidates = Build.VERSION.SDK_INT >= 30 ? new int[] {FLAGS | FLAG_TRUSTED, FLAGS} : new int[] {FLAGS};
+        int[] candidates = Build.VERSION.SDK_INT >= 30 && !untrustedOnly() ? new int[] {FLAGS | FLAG_TRUSTED, FLAGS}
+                : new int[] {FLAGS};
         for (int flags : candidates) {
             try {
                 vd = displays.createVirtualDisplay(name, width, height, density, output.surface, flags, cb, handler);
@@ -314,6 +315,20 @@ final class Pane implements PaneLayers.ProbeListener {
 
     private String layerName() {
         return "OverDrive pane " + key;
+    }
+
+    /**
+     * paneime: {@code setprop debug.od.panes.untrusted 1} makes new panes untrusted, as on head units whose shell can't
+     * make trusted displays (DiLink 5), where a pane app's IME shows on the head unit; for emulators, whose shell can.
+     */
+    private static boolean untrustedOnly() {
+        try {
+            Object v = Class.forName("android.os.SystemProperties").getMethod("get", String.class, String.class)
+                    .invoke(null, "debug.od.panes.untrusted", "");
+            return "1".equals(v);
+        } catch (Throwable unavailable) {
+            return false;
+        }
     }
 
     PaneSurface surface() {
@@ -1973,7 +1988,10 @@ final class Pane implements PaneLayers.ProbeListener {
         int flags = state.flags & ~(PanesContract.STATE_FOCUSED);
         boolean focused = focusedDisplay == displayId;
         if (focused) flags |= PanesContract.STATE_FOCUSED;
+        int imeWas = state.imeHeight;
         state.imeHeight = focused && !trusted && imeHeight > 0 ? imeHeight : 0;
+        String ime = PaneTasks.imeChange(imeWas, state.imeHeight); // paneime: the car check's line
+        if (ime != null) logger.info("Pane " + key + ": " + ime);
         if (focused && imeHeight > 0) imeAt = now; // paneedit: the driver types into this pane's app
         state.flags = flags;
         if (roots == null) {
