@@ -2890,6 +2890,17 @@ public class VehicleControlApiHandler {
                 case "purify_off": cmd = new VehicleCommandRouter.AirPurifyCommand(false); break;
                 case "steering_heat_on":  cmd = new VehicleCommandRouter.SteeringWheelHeatCommand(true);  break;
                 case "steering_heat_off": cmd = new VehicleCommandRouter.SteeringWheelHeatCommand(false); break;
+                // DiLink 5: the heated wheel on at strength 1 low, 2 medium or 3 high.
+                case "steering_heat_level": {
+                    Integer level = jsonInteger(req, "level");
+                    if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                            || level == null || level < 1 || level > 3) {
+                        sendClimateInputError(out, response, "level must be 1, 2 or 3 (DiLink 5 only)");
+                        return;
+                    }
+                    cmd = new VehicleCommandRouter.SteeringWheelHeatLevelCommand(level.intValue());
+                    break;
+                }
                 // Airflow mode: OEM AC_WINDMODE 1..7, or its name (face, face_foot, foot,
                 // foot_defrost, defrost, face_foot_defrost, face_defrost). Cars that offer
                 // only 5 modes (AC_WIND_MODE_NUM) refuse 6 and 7.
@@ -3670,6 +3681,32 @@ public class VehicleControlApiHandler {
         return null;
     }
 
+    /** {@code {"target":"hud_height","value":1-21}} on DiLink 5; refused unless confirmed parked. */
+    private static void handleHudHeight(OutputStream out, JSONObject req) throws Exception {
+        JSONObject response = new JSONObject();
+        Integer value = jsonInteger(req, "value");
+        if (value == null || value < 1 || value > 21) {
+            response.put("success", false);
+            response.put("error", "value must be 1-21");
+            HttpResponse.sendJson(out, response.toString());
+            return;
+        }
+        if (DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_HUD_HEIGHT)) {
+            response.put("success", false);
+            response.put("outcome", "blocked_driving");
+            response.put("error", Messages.get("vehicle_control.blocked_driving"));
+            HttpResponse.sendJson(out, 409, response.toString());
+            return;
+        }
+        CommandResult routed = VehicleCommandRouter.getInstance().execute(
+                new VehicleCommandRouter.HudHeightCommand(value));
+        logger.info("Media: target=hud_height value=" + value + " " + routed.outcome);
+        JSONObject resp = routedResponse(routed, "hud-height");
+        resp.put("target", "hud_height");
+        resp.put("value", value.intValue());
+        HttpResponse.sendJson(out, resp.toString());
+    }
+
     private static void handleMedia(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
         try {
@@ -3684,6 +3721,12 @@ public class VehicleControlApiHandler {
             // The voice assistant's hold of the head unit's own assistant duck (state / duck / release).
             if ("media_duck".equals(target)) {
                 HttpResponse.sendJson(out, MediaDuckControl.handle(req).toString());
+                return;
+            }
+            // DiLink 5 HUD height: BYD's raw 1-21 (its screen shows raw - 11), parked only.
+            if ("hud_height".equals(target)
+                    && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                handleHudHeight(out, req);
                 return;
             }
             // Volume is an ABSOLUTE step index (0..stream max, ~40 for media on this head

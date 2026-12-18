@@ -18572,6 +18572,26 @@ public class BydDataCollector {
         }
     }
 
+    /** DiLink 5 heated wheel on at gear 1 low / 2 medium / 3 high, as BYD's own screen sends it. */
+    public boolean setSteeringWheelHeatingLevel(int level) {
+        if (!isDiLink5Vehicle() || level < 1 || level > 3) return false;
+        int before = getSteeringWheelHeatingState();
+        if (!writeDiLink5SettingConfirmed(context, settingDevice,
+                "setSteeringWheelHeatingState", "getSteeringWheelHeatingState", 2)) {
+            return false;
+        }
+        if (writeDiLink5SettingConfirmed(context, settingDevice,
+                "setSteeringWheelHeatingGear", "getSteeringWheelHeatingGear", level)) {
+            return true;
+        }
+        // The gear did not take: a wheel this call switched on goes back off.
+        if (before == 1) {
+            writeDiLink5SettingConfirmed(context, settingDevice,
+                    "setSteeringWheelHeatingState", "getSteeringWheelHeatingState", 1);
+        }
+        return false;
+    }
+
     /**
      * Smart welcome-light on/off. Named-method on settingDevice —
      * setSmartWelcomeLightState(int), value on=1 / off=2. Success = Integer result >= 0.
@@ -25831,6 +25851,14 @@ public class BydDataCollector {
             logger.debug("setHudBrightness app-process dispatch failed: " + t.getMessage());
         }
         return named || sysCtx;
+    }
+
+    /** DiLink 5 HUD height at BYD's raw 1-21 (its screen shows raw - 11), confirmed; parked only. */
+    public boolean setHudHeight(int raw) {
+        if (!isDiLink5Vehicle() || raw < 1 || raw > 21) return false;
+        if (drivingSafetyBlocked(DrivingSafetyGuard.GUARD_HUD_HEIGHT)) return false;
+        return writeDiLink5SettingConfirmed(
+                context, settingDevice, "setHudHeight", "getHudHeight", raw);
     }
 
     /**
