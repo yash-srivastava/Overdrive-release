@@ -170,7 +170,7 @@ public class CloudVoiceConversationTest {
         CloudVoiceConversation conversation = newConversation(recording, steps);
         try {
             conversation.endOfSpeech();
-            assertSequence(recording, "notHeard");
+            assertSequence(recording, "notHeard", "listening");
             assertEquals("no turn runs", 0, steps.transcribeCalls);
         } finally {
             conversation.close();

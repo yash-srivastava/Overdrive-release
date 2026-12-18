@@ -32,6 +32,7 @@ public final class CloudVoiceConversation {
 
         void heard(String text);
 
+        /** Nothing usable was heard; listening() always follows unless the conversation ended. */
         void notHeard();
 
         void replied(String text, boolean jobDone);
@@ -240,6 +241,7 @@ public final class CloudVoiceConversation {
             submitTurn(number, turn);
         } else {
             emit(() -> listener.notHeard());
+            emit(() -> listener.listening());
         }
     }
 
