@@ -229,6 +229,11 @@ public final class VehicleSnapshot implements Parcelable {
     public final int[] seatHeatFitted = new int[2];
     /** seatcaps (appended on the wire): the same for each front seat's ventilation. */
     public final int[] seatVentFitted = new int[2];
+    /**
+     * climate-parity (appended on the wire): BYD's MAX (max cooling), YES or NO as the car reports it, UNKNOWN where it
+     * doesn't (or an older core).
+     */
+    public int maxCool;
 
     // ── ADAS ─────────────────────────────────────────────────────────────────────────────────────────────────────
     /** Adaptive cruise engaged. */
@@ -351,6 +356,7 @@ public final class VehicleSnapshot implements Parcelable {
             defrostFront = UNKNOWN; defrostRear = UNKNOWN; cabinTempC = Float.NaN; outsideTempC = Float.NaN;
             pm25In = UNKNOWN; pm25Out = UNKNOWN; climateZones = UNKNOWN;
             fill(seatHeatFitted, UNKNOWN); fill(seatVentFitted, UNKNOWN); // seatcaps
+            maxCool = UNKNOWN; // climate-parity
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = UNKNOWN; accSetKmh = UNKNOWN; laneAssist = UNKNOWN; laneWarn = UNKNOWN;
@@ -414,6 +420,7 @@ public final class VehicleSnapshot implements Parcelable {
             climateZones = o.climateZones;
             System.arraycopy(o.seatHeatFitted, 0, seatHeatFitted, 0, 2); // seatcaps
             System.arraycopy(o.seatVentFitted, 0, seatVentFitted, 0, 2);
+            maxCool = o.maxCool; // climate-parity
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = o.accActive; accSetKmh = o.accSetKmh; laneAssist = o.laneAssist; laneWarn = o.laneWarn;
@@ -487,7 +494,8 @@ public final class VehicleSnapshot implements Parcelable {
                 || steeringHeat != o.steeringHeat || defrostFront != o.defrostFront || defrostRear != o.defrostRear
                 || !same(cabinTempC, o.cabinTempC) || !same(outsideTempC, o.outsideTempC) || pm25In != o.pm25In
                 || pm25Out != o.pm25Out || climateZones != o.climateZones
-                || !same(seatHeatFitted, o.seatHeatFitted) || !same(seatVentFitted, o.seatVentFitted)) { // seatcaps
+                || !same(seatHeatFitted, o.seatHeatFitted) || !same(seatVentFitted, o.seatVentFitted) // seatcaps
+                || maxCool != o.maxCool) { // climate-parity
             mask |= GROUP_CLIMATE;
         }
         if (accActive != o.accActive || accSetKmh != o.accSetKmh || laneAssist != o.laneAssist
@@ -591,6 +599,7 @@ public final class VehicleSnapshot implements Parcelable {
                 p.writeFloat(cabinTempC); p.writeFloat(outsideTempC); p.writeInt(pm25In); p.writeInt(pm25Out);
                 p.writeInt(climateZones); // appended
                 ParcelGroups.writeInts(p, seatHeatFitted); ParcelGroups.writeInts(p, seatVentFitted); // seatcaps: appended
+                p.writeInt(maxCool); // climate-parity: appended
                 break;
             case GROUP_ADAS:
                 p.writeInt(accActive); p.writeInt(accSetKmh); p.writeInt(laneAssist); p.writeInt(laneWarn);
@@ -669,6 +678,7 @@ public final class VehicleSnapshot implements Parcelable {
                 climateZones = ParcelGroups.readInt(p, end, u);
                 // seatcaps: appended; an older writer leaves them unknown
                 ParcelGroups.readInts(p, end, seatHeatFitted, u); ParcelGroups.readInts(p, end, seatVentFitted, u);
+                maxCool = ParcelGroups.readInt(p, end, u); // climate-parity: appended; an older writer leaves it unknown
                 break;
             case GROUP_ADAS:
                 accActive = ParcelGroups.readInt(p, end, u); accSetKmh = ParcelGroups.readInt(p, end, u);
