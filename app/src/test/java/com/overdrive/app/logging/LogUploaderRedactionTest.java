@@ -71,6 +71,18 @@ public class LogUploaderRedactionTest {
     }
 
     @Test
+    public void masksBothEndpointsOfJsonEscapedSocketArrows() {
+        String raw = "{\"error\":\"read tcp 192.0.2.10:12345-\\u003e198.51.100.20:443: EOF\"}\n"
+                + "{\"error\":\"read tcp 192.0.2.10:12345-\\u003E203.0.113.5:443: EOF\"}\n"
+                + "identifier=build192.0.2.10 version=63.4.1\n";
+        String expected = "{\"error\":\"read tcp [REDACTED_IP]:12345-\\u003e[REDACTED_IP]:443: EOF\"}\n"
+                + "{\"error\":\"read tcp [REDACTED_IP]:12345-\\u003E[REDACTED_IP]:443: EOF\"}\n"
+                + "identifier=build192.0.2.10 version=63.4.1\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
+    }
+
+    @Test
     public void masksGpsPairsAndNamedCoordinateFields() {
         String raw = "GpsMonitor: GPS: -12.345678, 45.6789 (speed=0.0m/s, fixAge=unknown)\n"
                 + "GPS: Sending location - lat=+12.34 lng=-4.56e-2\n"
