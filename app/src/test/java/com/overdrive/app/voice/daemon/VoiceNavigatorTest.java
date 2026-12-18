@@ -159,6 +159,111 @@ public class VoiceNavigatorTest {
         assertEquals("other", VoiceNavigator.mapChoice("خرائط جوجل"));
     }
 
+    // ---- appOrder ----
+
+    @Test
+    public void appOrderPutsThePreferredAppFirstThenTheRestAndGeo() {
+        assertEquals(list("overdrive", "google", "waze", "telenav", "geo"),
+                VoiceNavigator.appOrder("overdrive"));
+        assertEquals(list("waze", "google", "telenav", "geo"),
+                VoiceNavigator.appOrder("waze"));
+        // "gmaps" and "car" are the setting's words for Google Maps and Telenav.
+        assertEquals(list("google", "waze", "telenav", "geo"),
+                VoiceNavigator.appOrder("gmaps"));
+        assertEquals(list("telenav", "google", "waze", "geo"),
+                VoiceNavigator.appOrder("car"));
+        // null or an unknown value is like "overdrive".
+        assertEquals(list("overdrive", "google", "waze", "telenav", "geo"),
+                VoiceNavigator.appOrder(null));
+        assertEquals(list("overdrive", "google", "waze", "telenav", "geo"),
+                VoiceNavigator.appOrder("something else"));
+    }
+
+    // ---- openFirst ----
+
+    // A fake opener: returns a canned result per app, or null when that app is not on the car.
+    private static final class FakeOpener implements VoiceNavigator.Opener {
+        final java.util.Map<String, VoiceNavigator.Result> results = new java.util.HashMap<String, VoiceNavigator.Result>();
+        final java.util.List<String> tried = new java.util.ArrayList<String>();
+
+        void on(String app, VoiceNavigator.Result r) {
+            results.put(app, r);
+        }
+
+        @Override
+        public VoiceNavigator.Result open(String app) {
+            tried.add(app);
+            return results.get(app); // null when the app is not on the car
+        }
+    }
+
+    @Test
+    public void openFirstReturnsTheFirstAppUnchangedAndTriesNoOther() {
+        FakeOpener opener = new FakeOpener();
+        opener.on("overdrive", new VoiceNavigator.Result(VoiceIntentExecutor.DONE, "Opened."));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.DONE, r.code);
+        assertEquals("Opened.", r.message);
+        assertEquals(list("overdrive"), opener.tried);
+    }
+
+    @Test
+    public void openFirstWrapsALaterAppWithTheReasonAndLabel() {
+        FakeOpener opener = new FakeOpener();
+        opener.on("overdrive", new VoiceNavigator.Result(VoiceIntentExecutor.FAILED,
+                "OverDrive's map did not open."));
+        opener.on("waze", new VoiceNavigator.Result(VoiceIntentExecutor.DONE, "Sent to Waze."));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.DONE, r.code);
+        assertTrue(r.message, r.message.contains("OverDrive's map did not open."));
+        assertTrue(r.message, r.message.contains("Waze is used instead."));
+        assertTrue(r.message, r.message.contains("Sent to Waze."));
+        // It does not ask the driver which app to use.
+        assertFalse(r.message, r.message.contains("Ask the driver"));
+        assertEquals(list("overdrive", "google", "waze"), opener.tried);
+    }
+
+    @Test
+    public void openFirstSkipsAnAppThatIsNotOnTheCar() {
+        FakeOpener opener = new FakeOpener();
+        // overdrive is not on the car (null); waze takes it.
+        opener.on("waze", new VoiceNavigator.Result(VoiceIntentExecutor.DONE, "Sent to Waze."));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.DONE, r.code);
+        assertTrue(r.message, r.message.contains("OverDrive's map is not on the car."));
+        assertEquals(list("overdrive", "google", "waze"), opener.tried);
+    }
+
+    @Test
+    public void openFirstReturnsANeedsConfirmationUnchangedWithItsToken() {
+        FakeOpener opener = new FakeOpener();
+        opener.on("geo", new VoiceNavigator.Result(VoiceIntentExecutor.NEEDS_CONFIRMATION,
+                "Is this the right place?", "TOKEN123"));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.NEEDS_CONFIRMATION, r.code);
+        assertEquals("Is this the right place?", r.message);
+        assertEquals("TOKEN123", r.confirmToken);
+        // It stops at the confirmation; the geo link is not launched.
+        assertEquals(list("overdrive", "google", "waze", "telenav", "geo"), opener.tried);
+    }
+
+    @Test
+    public void openFirstFailsWithTheReasonWhenNothingTakesIt() {
+        FakeOpener opener = new FakeOpener();
+        opener.on("overdrive", new VoiceNavigator.Result(VoiceIntentExecutor.FAILED,
+                "OverDrive's map did not open."));
+        opener.on("google", new VoiceNavigator.Result(VoiceIntentExecutor.FAILED,
+                "Google Maps did not start."));
+        VoiceNavigator.Result r = VoiceNavigator.openFirst(
+                list("overdrive", "google", "waze", "telenav", "geo"), opener);
+        assertEquals(VoiceIntentExecutor.FAILED, r.code);
+        assertTrue(r.message, r.message.contains("OverDrive's map did not open."));
+    }
+
     // ---- sentMessage ----
 
     @Test
@@ -235,7 +340,9 @@ public class VoiceNavigatorTest {
                 "The destination Big C was sent to Waze, which works out the route and starts "
                         + "by itself. Say it is being set up, not that guidance has started.");
         assertTrue(m, m.contains("OverDrive's map did not open."));
-        assertTrue(m, m.contains("Waze is used instead of OverDrive's map"));
+        // The preferred app can be any of them, so the message names only the app used.
+        assertTrue(m, m.contains("Waze is used instead."));
+        assertFalse(m, m.contains("instead of OverDrive's map"));
         assertTrue(m, m.contains("The destination Big C was sent to Waze"));
         assertTrue(m, m.contains("Tell the driver that in a few words."));
     }

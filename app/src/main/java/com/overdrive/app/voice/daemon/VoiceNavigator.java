@@ -1,6 +1,8 @@
 package com.overdrive.app.voice.daemon;
 
+import com.overdrive.app.briefing.daemon.TripBriefingSettings;
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.voice.TripBriefingAsk;
 import com.overdrive.app.voice.VoiceMapReceiver;
 
 import org.json.JSONArray;
@@ -18,11 +20,11 @@ import java.util.regex.Pattern;
 
 /**
  * Voice navigation in the daemon: a saved OverDrive place by name (Home, Work, …) or a free-text
- * destination. When the driver names no map, OverDrive's own map is used (it needs a routing key
- * and refuses a place beyond the limit); when it cannot be used, the map apps on the car are
- * listed and the assistant is told to ask the driver which one to use. A named map never falls
- * back to another by itself. Text-search apps take the text as is; Telenav and OverDrive's own
- * map need coordinates, so the destination is geocoded first.
+ * destination. When the driver names no map, the default navigation app is tried first and the
+ * others in turn (Google Maps, Waze, Telenav, then the plain geo: link) when it cannot be used;
+ * a far place is confirmed when no other app can take it. A named map never falls back to
+ * another by itself. Text-search apps take the text as is; Telenav and OverDrive's own map need
+ * coordinates, so the destination is geocoded first.
  */
 final class VoiceNavigator {
 
@@ -152,6 +154,32 @@ final class VoiceNavigator {
         if (a.contains("overdrive")) return "overdrive";
         if (a.equals("map") || a.equals("maps")) return "";
         return "other";
+    }
+
+    // The app ids in the order they are tried when no app is named: the default navigation
+    // app first, then the rest (google, waze, telenav) and the plain geo: link. The ids are
+    // the ones mapChoice uses; the setting's words for them are the TripBriefingAsk.APP_* values.
+    static List<String> appOrder(String preferred) {
+        String p = TripBriefingAsk.APP_WAZE.equals(preferred) ? "waze"
+                : TripBriefingAsk.APP_GMAPS.equals(preferred) ? "google"
+                : TripBriefingAsk.APP_CAR.equals(preferred) ? "telenav"
+                : "overdrive";
+        List<String> out = new ArrayList<String>();
+        out.add(p);
+        for (String id : new String[] {"google", "waze", "telenav"}) {
+            if (!id.equals(p)) out.add(id);
+        }
+        out.add("geo");
+        return out;
+    }
+
+    // The label a fallback app is given in a message; "geo" is the plain geo: link.
+    static String labelOf(String app) {
+        if ("overdrive".equals(app)) return "OverDrive's map";
+        if ("google".equals(app)) return "Google Maps";
+        if ("waze".equals(app)) return "Waze";
+        if ("telenav".equals(app)) return "Telenav";
+        return "the map app";
     }
 
     // The package names the geo query resolves to, in order; "com.overdrive.app", "android" and
@@ -305,7 +333,7 @@ final class VoiceNavigator {
         return output != null && Pattern.compile("result=1\\b").matcher(output).find();
     }
 
-    // The reason OverDrive's own map could not be used, for the ask message.
+    // The reason a place was not found, for the failure message.
     static String notFoundReason(String label) {
         return "The map search did not find " + label + ".";
     }
@@ -387,27 +415,73 @@ final class VoiceNavigator {
         }
     }
 
-    // No map named. OverDrive's own map first; when it cannot be used, the map apps on the
-    // car are listed and the assistant is told to ask the driver which one to use.
-    private static Result unnamed(String q, String session) {
-        if (!overDriveRoutingReady()) {
-            logger.info("Voice navigation OverDrive map: no_key"); // never the place
-            return ask("OverDrive's own map needs a routing key in its settings.", q, false);
-        }
-        MapTarget r = resolveForMap(q, true);
-        if (r.failure != null) {
-            if ("too_far".equals(r.code)) {
-                // A text-search app can still take the query; only with none of them does the
-                // far place become a question the driver can confirm.
-                if (textSearchApps().isEmpty()) return confirmFar(session, r);
+    // Opens the app for the query; null when that app is not on the car.
+    interface Opener {
+        Result open(String app);
+    }
+
+    // Tries the apps in order until one takes the request. The reason is kept from the first
+    // app only: its failure message, or "<label> is not on the car." when it returned null. A
+    // DONE from a later app is wrapped in insteadMessage; a NEEDS_CONFIRMATION is returned
+    // unchanged; a failure or null goes on to the next app. Nothing took it: FAILED with the
+    // reason followed by the last app's failure message (not repeated when it is the same).
+    static Result openFirst(List<String> order, Opener opener) {
+        String reason = null;
+        String lastMessage = null;
+        for (int i = 0; i < order.size(); i++) {
+            String app = order.get(i);
+            Result r = opener.open(app);
+            if (i == 0) reason = r == null ? labelOf(app) + " is not on the car." : r.message;
+            if (r == null) continue;
+            if (VoiceIntentExecutor.NEEDS_CONFIRMATION.equals(r.code)) return r;
+            if (VoiceIntentExecutor.DONE.equals(r.code)) {
+                if (i == 0) return r;
+                return new Result(r.code, insteadMessage(reason, labelOf(app), r.message));
             }
-            // A not-found or too-far place would fail the same way in a coordinate-only app.
-            return ask(r.failure.message, q, true);
+            lastMessage = r.message;
         }
-        Result opened = viaOverDriveMap(r);
-        if (VoiceIntentExecutor.DONE.equals(opened.code)) return opened;
-        logger.info("Voice navigation OverDrive map: not_opened"); // never the place
-        return ask("OverDrive's map did not open.", q, false);
+        String message = reason == null ? "" : reason;
+        if (lastMessage != null && !lastMessage.equals(reason)) message += " " + lastMessage;
+        return new Result(VoiceIntentExecutor.FAILED, message);
+    }
+
+    // No map named: the default navigation app is tried first, then the others in order.
+    private static Result unnamed(String q, String session) {
+        String preferred = TripBriefingSettings.load().getDefaultApp();
+        logger.info("Voice navigation default app: " + preferred); // never the place
+        MapTarget[] found = new MapTarget[1]; // the place is searched at most once per request
+        return openFirst(appOrder(preferred), app -> {
+            if ("overdrive".equals(app)) {
+                if (!overDriveRoutingReady()) {
+                    return new Result(VoiceIntentExecutor.FAILED,
+                            "OverDrive's own map needs a routing key in its settings.");
+                }
+                MapTarget r = found[0] != null ? found[0] : (found[0] = resolveForMap(q, true));
+                if (r.failure != null) return r.failure;
+                return viaOverDriveMap(r);
+            }
+            if ("google".equals(app)) {
+                if (!installed(GOOGLE_MAPS)) return null;
+                return launchWithText(GOOGLE_MAPS, "Google Maps", placeFor(q));
+            }
+            if ("waze".equals(app)) {
+                if (!installed(WAZE)) return null;
+                return launchWithText(WAZE, "Waze", placeFor(q));
+            }
+            if ("telenav".equals(app)) {
+                if (!installed(TELENAV)) return null;
+                // Telenav has no distance limit: a too_far target still has its place and km.
+                MapTarget r = found[0] != null ? found[0] : (found[0] = resolveForMap(q, false));
+                if (r.failure != null && !"too_far".equals(r.code)) return r.failure;
+                return viaTelenav(r.target);
+            }
+            // geo: the plain geo: link, or the far place confirmed when OverDrive's map was
+            // tried and found it too far and no text-search app can take the query.
+            if (found[0] != null && "too_far".equals(found[0].code) && textSearchApps().isEmpty()) {
+                return confirmFar(session, found[0]);
+            }
+            return launchWithText(null, "the map app", placeFor(q));
+        });
     }
 
     // A named map that is not one of the known ones, or a known one that is not installed:
@@ -480,50 +554,11 @@ final class VoiceNavigator {
         return new Result(VoiceIntentExecutor.FAILED, "OverDrive's map did not open.");
     }
 
-    // The map apps on the car are listed and the assistant is told to ask the driver which
-    // one to use; apps that need coordinates are left out when the place was not found or was too
-    // far, because they would fail the same way. When exactly one app is left and it takes the
-    // request, the message says why another app is used instead of OverDrive's map.
-    private static Result ask(String reason, String q, boolean dropCoordinateApps) {
-        List<NavApp> apps = navApps();
-        if (dropCoordinateApps) {
-            List<NavApp> kept = new ArrayList<NavApp>();
-            for (NavApp a : apps) {
-                if (!needsCoordinates(a.pkg)) kept.add(a);
-            }
-            apps = kept;
-        }
-        if (apps.isEmpty()) {
-            String suffix = dropCoordinateApps
-                    ? " No other map app on the car can take it. Ask for the town or a more exact name."
-                    : " No other map app is installed.";
-            return new Result(VoiceIntentExecutor.FAILED, reason + suffix);
-        }
-        if (apps.size() == 1) {
-            NavApp a = apps.get(0);
-            Result r;
-            if (needsCoordinates(a.pkg)) {
-                MapTarget t = resolveForMap(q, false); // Telenav has no distance limit
-                if (t.failure != null) return t.failure;
-                r = viaTelenav(t.target);
-            } else {
-                r = launchWithText(a.pkg, a.label, placeFor(q));
-            }
-            // The app took the request, so the driver is told it is used instead of
-            // OverDrive's map; a result that did not open is returned unchanged.
-            if (VoiceIntentExecutor.DONE.equals(r.code)) {
-                return new Result(r.code, insteadMessage(reason, a.label, r.message));
-            }
-            return r;
-        }
-        return new Result(VoiceIntentExecutor.FAILED, askMessage(reason, labels(apps)));
-    }
-
-    // When another map app is used instead of OverDrive's map, the message carries the
+    // When another map app is used instead of the preferred one, the message carries the
     // reason and tells the assistant to say it in a few words.
     static String insteadMessage(String reason, String label, String message) {
-        return reason + " So " + label + " is used instead of OverDrive's map. Tell the driver "
-                + "that in a few words. " + message;
+        return reason + " So " + label + " is used instead. Tell the driver that in a few words. "
+                + message;
     }
 
     private static List<String> labels(List<NavApp> apps) {
@@ -532,20 +567,23 @@ final class VoiceNavigator {
         return out;
     }
 
-    // The one launch path for Google Maps, Waze and any other text-search map app: the
-    // original text is sent as is (the app has its own search).
+    // The one launch path for Google Maps, Waze, any other text-search map app and the plain
+    // geo: link (pkg null): the original text is sent as is (the app has its own search).
     private static Result launchWithText(String pkg, String label, Place place) {
-        if (pkg == null || !SAFE_PACKAGE.matcher(pkg).matches()) {
+        if (pkg != null && !SAFE_PACKAGE.matcher(pkg).matches()) {
             return new Result(VoiceIntentExecutor.FAILED, "That map app cannot be used for navigation by voice.");
         }
         String uri = uriFor(pkg, place);
-        String cmd = "am start -a android.intent.action.VIEW -f 0x10000000 -d '" + uri + "' -p " + pkg;
+        String cmd = "am start -a android.intent.action.VIEW -f 0x10000000 -d '" + uri + "'"
+                + (pkg == null ? "" : " -p " + pkg);
         String output = runShell(cmd);
         // am exits 0 even when nothing resolves the intent; its output says so.
         boolean ok = output != null && !output.contains("Error");
-        logger.info("Voice navigation via " + pkg + ": ok=" + ok);
+        logger.info("Voice navigation via " + (pkg == null ? "geo:" : pkg) + ": ok=" + ok);
         if (!ok) {
-            return new Result(VoiceIntentExecutor.FAILED, label + " did not start.");
+            return pkg == null
+                    ? new Result(VoiceIntentExecutor.FAILED, "No navigation app is installed.")
+                    : new Result(VoiceIntentExecutor.FAILED, label + " did not start.");
         }
         return new Result(VoiceIntentExecutor.DONE, sentMessage(label, place));
     }
