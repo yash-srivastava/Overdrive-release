@@ -28,7 +28,10 @@ public class BarNativeScreensTest {
     @Test
     public void theCameraViewIsListedByItsExactPackage() {
         assertTrue(BarNativeScreens.listed(CAMERA));
+        // DiLink 5: its camera view (the Sealion 7's 360 view) and its camera service
+        assertTrue(BarNativeScreens.listed("com.byd.avm"));
         assertTrue(BarNativeScreens.listed("com.ts.avm"));
+        assertFalse(BarNativeScreens.listed("com.byd.avmx"));
         assertFalse(BarNativeScreens.listed(null));
         assertFalse(BarNativeScreens.listed(""));
         assertFalse(BarNativeScreens.listed("com.byd.avcx"));

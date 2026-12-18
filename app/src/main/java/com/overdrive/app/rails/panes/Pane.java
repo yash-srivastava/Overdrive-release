@@ -15,6 +15,7 @@ import android.view.SurfaceControl;
 import androidx.annotation.Nullable;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.rails.CameraApps;
 import com.overdrive.rails.ProjectionApps;
 import com.overdrive.rails.panes.PaneApp;
 import com.overdrive.rails.panes.PaneFit;
@@ -349,6 +350,11 @@ final class Pane implements PaneLayers.ProbeListener {
     /** Starts {@code a} here, or moves its running task here. */
     void launch(PaneApp a) {
         if (vd == null) return;
+        // panecam: BYD's camera view is the head unit's: never started, moved or taken back here
+        if (CameraApps.isCameraApp(a.packageName)) {
+            refuseCamera(a);
+            return;
+        }
         // panefit: the owner's fit for this app, before its size is decided (standDown)
         if (PaneFit.choosable(a.fit) && a.packageName != null) {
             fitPkg = a.packageName;
@@ -454,6 +460,48 @@ final class Pane implements PaneLayers.ProbeListener {
         }
         // Android focuses the display an app starts on; the head unit keeps focus until the pane is touched.
         host.refocusHeadUnit();
+        host.watchSoon();
+    }
+
+    /**
+     * panecam: BYD's camera app ({@link CameraApps}) is never this pane's. Its view is the head unit's (BYD's own rules
+     * open it there: R, the 360 key, a turn signal, the radar), and on DiLink 5 it draws on a hardware plane a pane's
+     * display never shows: put in a pane on a Sealion 7 it drew nothing, ended by itself, and was started here again
+     * each time the pane showed. Nothing starts or moves here; the pane says why ({@link
+     * PanesContract#REASON_CAMERA_VIEW}) and whatever ran here leaves, as for any start refused here.
+     */
+    private void refuseCamera(PaneApp a) {
+        if (state.phase == PanesContract.PHASE_REFUSED && state.reason == PanesContract.REASON_CAMERA_VIEW
+                && a.packageName.equals(state.packageName)) {
+            publish(); // asked again (a take-back, a launcher's retry): said already
+            return;
+        }
+        List<PaneTasks.Root> before = rootsHere(PaneTasks.roots());
+        app = a;
+        newApp();
+        state.packageName = a.packageName;
+        state.className = a.className;
+        set(PanesContract.PHASE_REFUSED, PanesContract.REASON_CAMERA_VIEW);
+        logger.info("Pane " + key + ": " + a.packageName + " is BYD's camera view; never started in a pane");
+        moveOthersOut(before, null); // its own view too, should one be here: nothing of it stays in a pane
+    }
+
+    /** panecam: a root whose screen is BYD's camera view ({@link CameraApps}) stays where it is. */
+    private static boolean cameraOnTop(PaneTasks.Root r) {
+        return r.top != null && CameraApps.isCameraApp(r.top.getPackageName());
+    }
+
+    /**
+     * panecam: BYD's camera view opened on this display (the pane's app started it here) is never this pane's app: it
+     * goes to the head unit, in front, where the car shows it. Tried again {@link #OUT_RETRY_MS} apart.
+     */
+    private void evictCamera(PaneTasks.Root r, long now) {
+        Long tried = outTried.get(r.id);
+        if (tried != null && now - tried < OUT_RETRY_MS) return;
+        outTried.put(r.id, now);
+        boolean moved = PaneTasks.moveRoot(r.id, Display.DEFAULT_DISPLAY);
+        logger.info("Pane " + key + ": " + r.top.getPackageName() + " (BYD's camera view) opened here; "
+                + (moved ? "moved to the head unit" : "it did not move to the head unit"));
         host.watchSoon();
     }
 
@@ -638,7 +686,7 @@ final class Pane implements PaneLayers.ProbeListener {
         for (PaneTasks.Root r : roots) {
             int task = r.topTask();
             if (!PaneTasks.openedForStart(r.displayId, r.tasks.length, r.standard(), r.holdsPackage(pkg), task, taskId,
-                    headUnitBefore)) {
+                    headUnitBefore) || cameraOnTop(r)) { // panecam
                 continue;
             }
             openedTakes++;
@@ -680,12 +728,12 @@ final class Pane implements PaneLayers.ProbeListener {
     private boolean takeBack(@Nullable List<PaneTasks.Root> roots) {
         String pkg = state.packageName;
         if (roots == null || !shown || state.phase != PanesContract.PHASE_MOVED || projection || pkg == null
-                || ProjectionApps.isProjection(pkg)) {
+                || ProjectionApps.isProjection(pkg) || CameraApps.isCameraApp(pkg)) { // panecam
             backUntil = 0L;
             return false;
         }
         PaneTasks.Root r = where(roots);
-        if (r == null || r.displayId == displayId || !r.holdsPackage(pkg)) return false;
+        if (r == null || r.displayId == displayId || !r.holdsPackage(pkg) || cameraOnTop(r)) return false;
         boolean onPane = host.isPaneDisplay(r.displayId);
         String stay = PaneTasks.staysAway(r.displayId, r.visible, r.tasks.length, r.standard(), onPane,
                 onPane && host.paneShows(r.displayId));
@@ -852,6 +900,11 @@ final class Pane implements PaneLayers.ProbeListener {
         }
         // Only a root holding just that one task moves: another app is never dragged along.
         if (r == null || r.tasks.length != 1 || r.displayId == displayId) return;
+        if (cameraOnTop(r)) {
+            // panecam: BYD's camera view stays on the head unit; the pane keeps what it had
+            logger.info("Pane " + key + ": " + r.top.getPackageName() + " is BYD's camera view; not moved here");
+            return;
+        }
         boolean receiver = r.top != null && ProjectionApps.isProjection(r.top.getPackageName());
         if (receiver) {
             // carplay: a phone projection app stays where it is (see launch); the pane keeps what it had. projpane: but
@@ -936,8 +989,10 @@ final class Pane implements PaneLayers.ProbeListener {
         // paneedit: a screen the driver opened (editing, searching) has a cap of its own
         String cause = PaneTasks.refusedCause(touchedAt, imeAt, now, USER_ACTION_MS);
         boolean byUser = cause != null;
-        String stay = PaneTasks.refusedStays(projection, state.phase, pkg != null, own,
-                byUser ? refusedUserTakes : refusedTakes, byUser ? REFUSED_USER_TAKES : REFUSED_TAKES);
+        // panecam: BYD's camera view opened from the pane's app is where it belongs
+        String stay = top != null && CameraApps.isCameraApp(top.getPackageName()) ? "BYD's camera view"
+                : PaneTasks.refusedStays(projection, state.phase, pkg != null, own,
+                        byUser ? refusedUserTakes : refusedTakes, byUser ? REFUSED_USER_TAKES : REFUSED_TAKES);
         String why = " (not embeddable there" + (byUser ? ", " + cause : ", the app opened it by itself") + ")";
         refusedWaitUntil = 0L;
         if (stay != null) {
@@ -955,6 +1010,13 @@ final class Pane implements PaneLayers.ProbeListener {
             logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId + "; task " + task
                     + " stays on display " + r.displayId + (r.tasks.length != 1 ? " (" + r.tasks.length
                     + " tasks in its root)" : ""));
+            host.watchSoon();
+            return;
+        }
+        if (cameraOnTop(r)) {
+            // panecam: BYD's camera view is on top of it now: where it belongs
+            logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId + "; task " + task
+                    + " stays on the head unit (BYD's camera view)");
             host.watchSoon();
             return;
         }
@@ -1267,9 +1329,9 @@ final class Pane implements PaneLayers.ProbeListener {
     /**
      * panezoom: the roots of other apps that were on this display before {@code pkg} was started here (the app it
      * replaces) go to the head unit's background, as they do when the pane is released. Left under it, the old app
-     * showed in the tile again as soon as the new one went full screen.
+     * showed in the tile again as soon as the new one went full screen. panecam: null moves every root.
      */
-    private void moveOthersOut(List<PaneTasks.Root> before, String pkg) {
+    private void moveOthersOut(List<PaneTasks.Root> before, @Nullable String pkg) {
         for (PaneTasks.Root r : before) {
             if (r.holdsPackage(pkg)) continue;
             if (r.holdsPackage(ProjectionApps.CARPLAY)) host.handOverCarPlay("replaced in pane " + key); // projpane
@@ -1532,7 +1594,7 @@ final class Pane implements PaneLayers.ProbeListener {
     private Intent startIntent() {
         if (startIntent != null) return startIntent;
         String pkg = state.packageName;
-        if (pkg == null) return null;
+        if (pkg == null || CameraApps.isCameraApp(pkg)) return null; // panecam
         ComponentName c = PaneMap.named(pkg, null) ? PaneMap.component() : PaneTasks.launcherEntry(shell, pkg);
         if (c == null) return null;
         return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c)
@@ -1937,6 +1999,11 @@ final class Pane implements PaneLayers.ProbeListener {
         // projpane: held parked while upright, it wakes once the head unit is landscape again
         if (uprightHold && shown && !host.upright()) wake();
         PaneTasks.Root top = topRoot(roots);
+        if (top != null && cameraOnTop(top)) {
+            evictCamera(top, now);
+            publish();
+            return;
+        }
         if (top != null && away) {
             // panezoom: something runs on a display standing in for the head unit. The pane's own app back by itself
             // gets the pane's size again; anything else (a task the app opened here) goes to the head unit's
