@@ -7206,7 +7206,7 @@ public class GpuSurveillancePipeline {
             org.json.JSONObject bs = com.overdrive.app.config.UnifiedConfigManager.getBlindSpot();
             // Resolve the display target FIRST so panel + geometry-key pick the
             // right display. Default head_unit = byte-for-byte the shipping path.
-            bsTarget = (bs != null) ? bs.optString("target", "head_unit") : "head_unit";
+            bsTarget = bsTargetFromConfig(bs);
             // Resolve the on-screen card rotation. Only the single-view modes
             // (side/rear) may rotate; the merged panorama stays landscape. This makes
             // the effective rotation self-correcting when the user switches back to
@@ -7865,6 +7865,17 @@ public class GpuSurveillancePipeline {
         return "cluster".equals(bsTarget) && !clSlotOwnsCard();
     }
 
+    /** Blind-spot's own target from its config. The Sealion 7 HDMI transport cannot project the card, so a
+     *  "cluster" choice uses the head unit there. A Custom Layouts slot still owns the card first: every
+     *  placement checks clSlotOwnsCard() live, whatever this returns. */
+    private static String bsTargetFromConfig(org.json.JSONObject bs) {
+        String target = (bs != null) ? bs.optString("target", "head_unit") : "head_unit";
+        if ("cluster".equals(target) && com.overdrive.app.camera.dilink5.ClusterTransport.isAaosHdmi()) {
+            return "head_unit";
+        }
+        return target;
+    }
+
     /** Custom Layouts owns the cluster and puts the card in its slot; BS then never opens or closes the projection. */
     private static boolean clSlotOwnsCard() {
         return com.overdrive.app.customlayouts.daemon.bs.CustomLayoutsBlindSpot.ownsPlacement();
@@ -8296,7 +8307,7 @@ public class GpuSurveillancePipeline {
             if (camViewOwnsLane()) return;
             com.overdrive.app.config.UnifiedConfigManager.forceReload();
             org.json.JSONObject bs = com.overdrive.app.config.UnifiedConfigManager.getBlindSpot();
-            String newTarget = (bs != null) ? bs.optString("target", "head_unit") : "head_unit";
+            String newTarget = bsTargetFromConfig(bs);
             boolean wasCluster = isClusterTarget();
             bsTarget = newTarget;
             com.overdrive.app.surveillance.BsNativeLayer layer = bsLayer;
@@ -8655,6 +8666,10 @@ public class GpuSurveillancePipeline {
             org.json.JSONObject bs = com.overdrive.app.config.UnifiedConfigManager.getBlindSpot();
             // Turn-gated: daemon owns the light HAL. readTurnNow packs bit0=L,bit1=R.
             int packed = com.overdrive.app.byd.BydDataCollector.getInstance().readTurnNow();
+            // DiLink 5 (#1604): the bridged read may be 15 s old; only a fresh indicator-on shows the card.
+            if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                packed = com.overdrive.app.byd.BydDataCollector.getInstance().freshTurnForBlindSpot(packed);
+            }
             boolean leftOn = packed > 0 && (packed & 0x1) != 0;
             boolean rightOn = packed > 0 && (packed & 0x2) != 0;
             int side = (leftOn && !rightOn) ? 7 : (rightOn && !leftOn) ? 8 : 0;  // both/none → hide
@@ -8754,7 +8769,7 @@ public class GpuSurveillancePipeline {
                         // only a real indicator-off can lift (next signal → no card at all),
                         // and the inverse would poke a controller this BS never uses. Plain
                         // string read off the config already in hand — no panel query.
-                        if ("cluster".equals(bs.optString("target", "head_unit"))) {
+                        if ("cluster".equals(bsTargetFromConfig(bs))) {
                             try {
                                 com.overdrive.app.surveillance.ClusterProjectionController
                                     .getInstance().notifySignalCleared();
@@ -8823,7 +8838,7 @@ public class GpuSurveillancePipeline {
                 // never on this 250ms turn loop.
                 org.json.JSONObject bsCfg =
                     com.overdrive.app.config.UnifiedConfigManager.getBlindSpot();
-                bsTarget = bsCfg.optString("target", "head_unit");
+                bsTarget = bsTargetFromConfig(bsCfg);
                 // Now the rect + rotation. Geometry is recomputed only for the HEAD-UNIT
                 // target, whose displaySize() is a cheap DisplayManager read; the cluster
                 // is a fixed 1920×720 that never rotates, and its rect is re-resolved on

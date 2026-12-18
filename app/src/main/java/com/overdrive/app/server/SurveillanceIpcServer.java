@@ -470,6 +470,7 @@ public class SurveillanceIpcServer implements Runnable {
                         if (!"DILINK5_TELEMETRY".equals(signedCommand)
                                 && !"DILINK5_VEHICLE_EVENT".equals(signedCommand)
                                 && !"DILINK5_DYNAMICS".equals(signedCommand)
+                                && !"DILINK5_TURN".equals(signedCommand)
                                 && !"DILINK5_HELLO".equals(signedCommand)) {
                             throw new SecurityException("signed command is not a vehicle ingress");
                         }
@@ -725,6 +726,24 @@ public class SurveillanceIpcServer implements Runnable {
                             com.overdrive.app.byd.dilink5.DiLink5AdapterDynamics.decode(
                                     request, receivedAt),
                             receivedAt);
+                    return null;
+                }
+
+                case "DILINK5_TURN": {
+                    // #1604: the app producer's per-tick turn read for the blind-spot trigger; its own
+                    // numbering, so it never displaces or is displaced by a vehicle event.
+                    if (!diLink5Authenticated
+                            || !hasCurrentDiLink5IngressSession(request)) {
+                        return null;
+                    }
+                    if (request.optInt("protocol", -1) == 1) {
+                        com.overdrive.app.byd.BydDataCollector.getInstance()
+                                .acceptDiLink5Turn(
+                                        request.optInt("turn", -1),
+                                        request.optLong("sourceEpoch", 0L),
+                                        request.optLong("sequence", 0L),
+                                        request.optLong("sentElapsedMs", 0L));
+                    }
                     return null;
                 }
 

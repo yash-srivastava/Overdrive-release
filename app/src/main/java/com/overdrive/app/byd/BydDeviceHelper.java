@@ -1397,6 +1397,33 @@ public final class BydDeviceHelper {
         return false;
     }
 
+    /** DiLink 5 turn-light callback (#1604): a concrete method on the typed light listener. */
+    public static boolean registerLightListener(Object device, ListenerCallback callback) {
+        if (device == null) return false;
+        ensureRuntimeSdk();
+        try {
+            android.hardware.bydauto.light.AbsBYDAutoLightListener listener =
+                    new android.hardware.bydauto.light.AbsBYDAutoLightListener() {
+                        @Override
+                        public void onTurnLightStateChanged(int value) {
+                            invokeCallback(callback, "onTurnLightStateChanged",
+                                    new Object[]{value});
+                        }
+                    };
+            Method register = findRegisterMethod(
+                    device.getClass(),
+                    android.hardware.bydauto.light.AbsBYDAutoLightListener.class);
+            if (register != null) {
+                return registerRetainedListener(device, listener, register, null);
+            }
+        } catch (LinkageError e) {
+            logger.debug("registerLightListener: class not available on this firmware");
+        } catch (Exception e) {
+            logger.debug("registerLightListener failed: " + e.getMessage());
+        }
+        return false;
+    }
+
     /** DiLink 5 regenerative-braking strength callback. */
     public static boolean registerSettingListener(Object device, ListenerCallback callback) {
         if (device == null) return false;
