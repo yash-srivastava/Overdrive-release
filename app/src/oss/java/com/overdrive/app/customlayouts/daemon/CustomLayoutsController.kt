@@ -13,7 +13,7 @@ object CustomLayoutsController {
     @JvmStatic fun onOtherOwnerStarted(owner: String) {}
     @JvmStatic fun onLegacyProjectionForceClosed(closeReason: String?) {}
     @JvmStatic fun onDi5SessionStopping(generation: Long) {}
-    @JvmStatic fun onDi5SessionEnded(generation: Long, endReason: String) {}
+    @JvmStatic fun onDi5SessionEnded(generation: Long, endReason: String, trigger: String = "") {}
     @JvmStatic fun onClusterRecoverySettled() {}
     fun wantsDi5Generation(owner: Long, previous: Long): Boolean = false
     fun claimDi5Generation(owner: Long, previous: Long, generation: Long): Boolean = false

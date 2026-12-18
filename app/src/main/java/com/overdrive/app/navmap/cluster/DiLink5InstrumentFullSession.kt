@@ -318,9 +318,58 @@ internal object DiLink5InstrumentFullSession {
     }
 
     fun isSupportedSelection(startGeneration: Long? = null): Boolean {
+        // Outside the measured builds BYD's own request raises any size, Small included.
+        if (NaviSize.applies()) return readDaemonSavedMode(startGeneration) in OFF..FULL
         if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
         val mode = readDaemonSavedMode(startGeneration)
         return mode == OFF || mode == SIMPLE || mode == FULL
+    }
+
+    /** False only outside the measured builds, when the size still has to change and the car is not in Park. */
+    fun mayOpenNow(): Boolean = !NaviSize.applies() || inParkOrFull()
+
+    /** A new open changes nothing the driver sees (the dash already reads Full), or the car is in Park. */
+    fun inParkOrFull(): Boolean = readDaemonSavedMode() == FULL || parked()
+
+    /** A retried open: the measured builds re-send the direct open and map focus, so Park only. */
+    fun retryMayOpen(): Boolean = if (NaviSize.applies()) inParkOrFull() else parked()
+
+    /** [retryMayOpen] for the direct open itself (under the task lock); BYD's request already went out in Park. */
+    fun retryOpenAllowed(): Boolean = NaviSize.applies() || parked()
+
+    /** Outside the measured builds: Full through BYD's request, read back (at most [NaviSize.RAISE_WAIT_MS]); no lock held. */
+    fun raiseSize(context: Context, current: () -> Boolean): Boolean = !NaviSize.applies() || NaviSize.raise(context, current)
+
+    /** DiLink 5's ACC-on, Park and stationary gate; without the DiLink 5 mode, a fresh P from the gear poller. */
+    fun parked(): Boolean = try {
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            com.overdrive.app.byd.routing.DrivingSafetyGuard.isDiLink5AccOnAndParked()
+        } else {
+            com.overdrive.app.monitor.GearMonitor.getInstance().getFreshSample()?.gear == com.overdrive.app.monitor.GearMonitor.GEAR_P
+        }
+    } catch (_: Throwable) {
+        false
+    }
+
+    /** The panel watchdog's read: true current, false a definite other reading, null when unreadable (no evidence). */
+    fun selectionEvidence(context: Context, generation: Long, active: Boolean, observeMode: (Int?) -> Unit): Boolean? {
+        val byd = NaviSize.applies()
+        if (!byd && !active && !Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
+        var mode: Int? = null
+        val current = if (active && !byd) {
+            isSelectionCurrent(context, generation) { mode = it }
+        } else {
+            val read = readDaemonSavedMode().also { mode = it }
+            // Once the raise read Full back, any other size is the driver's.
+            if (byd) (if (NaviSize.raised) read == FULL else read in OFF..FULL) else read == OFF || read == SIMPLE || read == FULL
+        }
+        val observed = mode
+        observeMode(observed)
+        return when {
+            current -> true
+            observed == null || observed !in OFF..FULL -> null
+            else -> false
+        }
     }
 
     fun isSelectionCurrent(context: Context, generation: Long, observeMode: (Int?) -> Unit): Boolean {
@@ -333,6 +382,7 @@ internal object DiLink5InstrumentFullSession {
     }
 
     fun start(context: Context, generation: Long, bootId: String, current: () -> Boolean = { true }): Boolean {
+        if (NaviSize.applies()) return NaviSize.raised && current()
         if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
         return synchronized(lock) {
             attempt { Lifecycle(RuntimeIo(context)).start(generation, bootId, current) }
@@ -340,10 +390,17 @@ internal object DiLink5InstrumentFullSession {
     }
 
     fun release(context: Context, generation: Long, bootId: String, carPlayHoldsCluster: Boolean = false): Boolean =
-        restore(context, generation, bootId, carPlayHoldsCluster)
+        restore(context, generation, bootId, carPlayHoldsCluster).also { putBackSize(context) }
+
+    /** Outside the measured builds: the owner's size goes back (in Park, while the dash still reads Full). */
+    fun putBackSize(context: Context) {
+        if (NaviSize.applies()) NaviSize.close(context)
+    }
 
     /** CarPlay reclaim (#1687): re-send the live session's open; false without one. */
     fun reassert(context: Context, generation: Long): Boolean {
+        // BYD's own request has no map focus to re-send; the direct messages stay on the measured builds.
+        if (NaviSize.applies()) return false
         if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
         return synchronized(lock) { attempt { Lifecycle(RuntimeIo(context)).reassert(generation) } }
     }
@@ -539,5 +596,115 @@ internal object DiLink5InstrumentFullSession {
         listOfNotNull(if (owner.legacyMapFocus) ::abandonMapFocus else null)
     } else {
         listOf({ displayModeDirect(FULL) }, { presentation(6) }, { naviState(0) }, { mapFocusDirect(1) })
+    }
+
+    /**
+     * Builds outside the measured list: the size through BYD's own request, as the car's Instrument settings send it
+     * (sendCommand(16, msgType 3, subtype 3, DataType 30, mode 1 Off / 2 Simple / 3 Small / 4 Full), one way and read
+     * back from the setting. Park only; the owner's size goes back only while the dash still reads Full.
+     */
+    private object NaviSize {
+        private const val SMALL = 3
+        private const val SAVED_SETTING = "di5InstrumentNaviSaved"
+        private const val LOOK_MS = 1_500L
+        private const val GIVE_UP_MS = 30_000L
+        private const val SENDS = 3
+        /** A put-back in flight stops at its next look; the raise then has its own 30 s. */
+        const val RAISE_WAIT_MS = 45_000L
+        // One worker: a put-back and the next raise never overlap. A newer open or close stops the job in flight.
+        private val worker = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "InstrumentNaviSize").apply { isDaemon = true }
+        }
+        @Volatile private var wanted = false
+        /** The last raise read Full back. */
+        @Volatile var raised = false
+            private set
+
+        fun applies(): Boolean = Sealion7HdmiProjection.isExperimentHeadUnit()
+
+        fun raise(context: Context, current: () -> Boolean): Boolean {
+            val mode = readDaemonSavedMode()
+            if (mode != FULL && (mode !in OFF..SMALL || !parked())) return false
+            wanted = true
+            raised = false
+            // Behind any put-back still running, so the job's own read decides.
+            val job = worker.submit<Boolean> { raiseNow(context, current) }
+            raised = try {
+                job.get(RAISE_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                job.cancel(true)
+                false
+            } catch (_: Exception) {
+                job.cancel(true)
+                false
+            }
+            return raised
+        }
+
+        fun close(context: Context) {
+            wanted = false
+            raised = false
+            // ACC-off does no shell work; the next ACC-on puts the size back while idle.
+            if (accOn()) worker.execute { putBack(context) }
+        }
+
+        private fun accOn(): Boolean = AccMonitor.isAccStateAuthoritative() && AccMonitor.isAccOn()
+
+        private fun raiseNow(context: Context, current: () -> Boolean): Boolean {
+            if (!wanted) return false
+            val mode = readDaemonSavedMode()
+            if (mode == FULL) return true
+            // The size the dash shows now is the owner's, kept before anything is sent.
+            if (mode !in OFF..SMALL || !UnifiedConfigManager.updateValues("projection", mapOf(SAVED_SETTING to "$mode"))) return false
+            return settle(context, mode, FULL) { wanted && current() } == FULL
+        }
+
+        private fun putBack(context: Context) {
+            if (wanted) return
+            val saved = saved() ?: return
+            val mode = readDaemonSavedMode()
+            if (mode !in OFF..FULL) return
+            // A size other than Full is the driver's, or already back.
+            if (mode != FULL || settle(context, FULL, saved) { !wanted } != null) {
+                UnifiedConfigManager.updateValues("projection", mapOf(SAVED_SETTING to ""))
+            }
+        }
+
+        /**
+         * Asks for [target] in Park, at most [SENDS] times, reading back every [LOOK_MS]; the reading once it shows
+         * [target] or a size the driver picked (neither [from] nor [target]), null after [GIVE_UP_MS] or once stopped.
+         */
+        private fun settle(context: Context, from: Int, target: Int, active: () -> Boolean): Int? {
+            val giveUpAt = android.os.SystemClock.elapsedRealtime() + GIVE_UP_MS
+            var sends = 0
+            var mode = readDaemonSavedMode()
+            while (mode != target && (mode !in OFF..FULL || mode == from)) {
+                if (!active() || !accOn()) return null
+                if (android.os.SystemClock.elapsedRealtime() >= giveUpAt) {
+                    logger.warn("Instrument navigation size: asked for $target $sends time(s) in 30 s, it reads $mode")
+                    return null
+                }
+                if (sends < SENDS && parked() && ClusterCommDispatcher.dispatch(
+                        context, listOf(ClusterCommContract.displayMode(target)), REQUEST_MS, null,
+                    ).ok()
+                ) sends++
+                try {
+                    Thread.sleep(LOOK_MS)
+                } catch (_: InterruptedException) {
+                    return null
+                }
+                mode = readDaemonSavedMode()
+            }
+            logger.info("Instrument navigation size reads $mode after $sends request(s) for $target")
+            return mode
+        }
+
+        private fun saved(): Int? = try {
+            UnifiedConfigManager.readDurableConfigStrict().optJSONObject("projection")
+                ?.optString(SAVED_SETTING)?.toIntOrNull()?.takeIf { it in OFF..SMALL }
+        } catch (_: Exception) {
+            null
+        }
     }
 }
