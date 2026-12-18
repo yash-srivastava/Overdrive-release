@@ -909,7 +909,10 @@ public final class VoiceIntentExecutor {
             case "media.previous": media(plan, "previous", ""); return true;
             case "volume.step": volumeStep(plan, slots); return true;
             case "volume.set": volumeSet(plan, slots); return true;
-            case "nav.go": result(plan, VoiceNavigator.navigate(slots.optString("query", ""))); return true;
+            case "nav.go":
+                result(plan, VoiceNavigator.navigate(slots.optString("query", ""),
+                        slots.optString("app", "")));
+                return true;
             case "phone.call":
                 result(plan, VoicePhone.call(slots.optString("query", ""), slots.optString("number", "")));
                 return true;
