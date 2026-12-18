@@ -450,7 +450,10 @@ final class VoiceNavigator {
         String preferred = TripBriefingSettings.load().getDefaultApp();
         logger.info("Voice navigation default app: " + preferred); // never the place
         MapTarget[] found = new MapTarget[1]; // the place is searched at most once per request
-        return openFirst(appOrder(preferred), app -> {
+        List<String> order = appOrder(preferred);
+        // Without a routing key OverDrive's map is not set up: skip it quietly, as before.
+        if (!overDriveRoutingReady()) order.remove("overdrive");
+        return openFirst(order, app -> {
             if ("overdrive".equals(app)) {
                 if (!overDriveRoutingReady()) {
                     return new Result(VoiceIntentExecutor.FAILED,
