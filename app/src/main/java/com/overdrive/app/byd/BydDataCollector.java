@@ -24900,7 +24900,7 @@ public class BydDataCollector {
             return false;
         }
         int want = on ? 1 : 0;
-        int before = readDiLink5DiPilotSwitch(dp, getter);
+        int before = readDiLink5DiPilotOnOff(dp, getter);
         if (before == want) return true;
         if (before != 0 && before != 1) {
             logger.warn(setter + ": unexpected state " + before + "; not writing");
@@ -24916,7 +24916,7 @@ public class BydDataCollector {
         for (int attempt = 0; attempt < 10 && after != want
                 && !VehicleActuatorBridge.isDiLink5RequestExpired(); attempt++) {
             SystemClock.sleep(200L);
-            after = readDiLink5DiPilotSwitch(dp, getter);
+            after = readDiLink5DiPilotOnOff(dp, getter);
         }
         boolean confirmed = after == want;
         logger.info(setter + "(" + (on ? 2 : 1) + ") rc=" + rc + " before=" + before
@@ -24928,6 +24928,12 @@ public class BydDataCollector {
         Object value = BydDeviceHelper.callGetter(dp, getter);
         return value instanceof Number
                 ? ((Number) value).intValue() : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** 0/1 read for {@link #setDiLink5DiPilotSwitch}. Car-tested: AEB reads 1 on, 0 or 2 off. */
+    private static int readDiLink5DiPilotOnOff(Object dp, String getter) {
+        int read = readDiLink5DiPilotSwitch(dp, getter);
+        return read == 2 && "getAiEmergencyBrakeState".equals(getter) ? 0 : read;
     }
 
     private boolean isDiLink5LaneAssistModelConfirmed() {
@@ -24977,13 +24983,18 @@ public class BydDataCollector {
         // A disconnected DiPilot adapter also returns zero, so require a live CPD state.
         String cpdGetter = DiLink5AssistOffControls.CPD.getter;
         if (!BydDeviceHelper.isDiLink5AdapterReady(context, dp, "getCarAssistAdapterManager")
-                || !DiLink5AssistOffControls.isReadinessRead(
+                || !DiLink5AssistOffControls.isSealion7ReadinessRead(
                         readDiLink5DiPilotSwitch(dp, cpdGetter))) {
             return BydVehicleData.UNAVAILABLE;
         }
         int read = readDiLink5DiPilotSwitch(dp, spec.getter);
+        if (spec == DiLink5AssistOffControls.ELKA) {
+            // On when EITHER bus reads 1 or 2; off only from the bus the car reads (index 143).
+            read = DiLink5AssistOffControls.combineElkaRead(read,
+                    readDiLink5DiPilotSwitch(dp, spec.fallbackGetter), hasDiLink5CanMessage(143));
+        }
         if (read < 0 || read == 0xffff
-                || (read == spec.offReadback && !DiLink5AssistOffControls.isReadinessRead(
+                || (read == spec.offReadback && !DiLink5AssistOffControls.isSealion7ReadinessRead(
                         readDiLink5DiPilotSwitch(dp, cpdGetter)))) {
             return BydVehicleData.UNAVAILABLE;
         }
@@ -24996,6 +25007,12 @@ public class BydDataCollector {
      * always writes: a getter stuck at 0 would otherwise turn an "off" into a success with no write.
      */
     private boolean setDiLink5SpeedLimitSwitch(String setter, boolean on, String... getters) {
+        return setDiLink5SpeedLimitSwitch(setter, on, dp -> readDiLink5SpeedLimitState(dp, getters));
+    }
+
+    /** Same, confirmed through {@code reader} (0 off, 1 on, else UNAVAILABLE). */
+    private boolean setDiLink5SpeedLimitSwitch(String setter, boolean on,
+            java.util.function.ToIntFunction<Object> reader) {
         Object dp = ensureDiLink5DiPilotDevice();
         if (dp == null || !BydDeviceHelper.isDiLink5AdapterReady(
                 context, dp, "getCarAssistAdapterManager")) {
@@ -25003,18 +25020,18 @@ public class BydDataCollector {
             return false;
         }
         int want = on ? 1 : 0;
-        int before = readDiLink5SpeedLimitState(dp, getters);
+        int before = reader.applyAsInt(dp);
         if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
         Object rc = BydDeviceHelper.callMethod(dp, setter, on ? 2 : 1);
         if (!(rc instanceof Number) || ((Number) rc).intValue() < 0) {
             logger.warn(setter + "(" + (on ? 2 : 1) + ") refused: rc=" + rc);
             return false;
         }
-        int after = readDiLink5SpeedLimitState(dp, getters);
+        int after = reader.applyAsInt(dp);
         for (int attempt = 0; attempt < 10 && after != want
                 && !VehicleActuatorBridge.isDiLink5RequestExpired(); attempt++) {
             SystemClock.sleep(200L);
-            after = readDiLink5SpeedLimitState(dp, getters);
+            after = reader.applyAsInt(dp);
         }
         boolean confirmed = after == want;
         logger.info(setter + "(" + (on ? 2 : 1) + ") rc=" + rc + " before=" + before
@@ -25055,6 +25072,21 @@ public class BydDataCollector {
             if (v == 0 || v == 1) return v;
         }
         return BydVehicleData.UNAVAILABLE;
+    }
+
+    /** DI5 ISLC on the 32F bus as 0 off / 1 on. Car-tested: 32F reads 1 on, 2 off. */
+    private static int readDiLink5Islc32f(Object dp) {
+        int v = readDiLink5DiPilotSwitch(dp, "getIntelligentSpeedLimitControl32FState");
+        return v == 1 ? 1 : v == 2 ? 0 : BydVehicleData.UNAVAILABLE;
+    }
+
+    /**
+     * Whether the car has the CAN message with this message index, e.g. 141 (CAN 0x2D5) or 143
+     * (CAN 0x2F0): {@code BYDAutoBodyworkDevice.hasMessage(index) == 1}.
+     */
+    public boolean hasDiLink5CanMessage(int index) {
+        return bodyworkDevice != null && Integer.valueOf(1).equals(
+                BydDeviceHelper.callGetter(bodyworkDevice, "hasMessage", index));
     }
 
     /** [adas, body, seat] raw getter values as key=value tokens. */
@@ -25230,6 +25262,11 @@ public class BydDataCollector {
 
     /** Speed Limit Control (ISLC) on/off (on=2/off=1, per OEM convention). */
     public boolean setSpeedLimitControl(boolean enabled) {
+        if (isDiLink5Vehicle() && !hasDiLink5CanMessage(141)) {
+            // No message index 141 (CAN 0x2D5), e.g. Sealion 7: ISLC is read on 32F.
+            return setDiLink5SpeedLimitSwitch("setIntelligentSpeedLimitControlState", enabled,
+                    BydDataCollector::readDiLink5Islc32f);
+        }
         if (isDiLink5Vehicle()) {
             return setDiLink5SpeedLimitSwitch("setIntelligentSpeedLimitControlState", enabled,
                     "getIntelligentSpeedLimitControl2D5State", "getIntelligentSpeedLimitControl32FState");
