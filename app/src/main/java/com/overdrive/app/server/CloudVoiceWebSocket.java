@@ -43,6 +43,7 @@ final class CloudVoiceWebSocket {
             "THIS SESSION: the driver's words reach you as a speech transcript that can contain "
             + "mistakes, and your reply is read out loud. Write plain sentences without lists, "
             + "symbols or markup. When a command is unclear, ask instead of guessing. "
+            + "End every question with a question mark, in any language. "
             + GenAiVoiceCommand.TOOL_NAME
             + " is your only tool here: there is no web search, no vehicle data tool and no "
             + "saved-automation tool, so say briefly that you cannot do those here.";

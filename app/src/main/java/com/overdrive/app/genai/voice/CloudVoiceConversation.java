@@ -430,7 +430,7 @@ public final class CloudVoiceConversation {
             }
 
             String answer = result == null ? "" : result.text;
-            boolean jobDone = result != null && result.jobDone;
+            boolean jobDone = result != null && result.jobDone && !asksQuestion(result.text);
             boolean ran = result != null && result.commandRan;
             if (answer.isEmpty()) {
                 logger.info("turn " + number + " empty reply command=" + ran);
@@ -574,6 +574,28 @@ public final class CloudVoiceConversation {
                 logger.warn("Listener failed: " + error.getClass().getSimpleName());
             }
         }
+    }
+
+    /** The instructions make the model end every question with a question mark, whatever its language. */
+    static boolean asksQuestion(String text) {
+        if (text == null) return false;
+        int i = text.length() - 1;
+        while (i >= 0) {
+            char c = text.charAt(i);
+            if (Character.isWhitespace(c) || c == (char) 0x00A0) {
+                i--;
+                continue;
+            }
+            if (c == '"' || c == '\'' || c == ')' || c == ']' || c == (char) 0x00BB
+                    || c == (char) 0x201D || c == (char) 0x2019 || c == (char) 0x300D
+                    || c == (char) 0x300F || c == (char) 0xFF09) {
+                i--;
+                continue;
+            }
+            return c == '?' || c == (char) 0xFF1F || c == (char) 0x061F
+                    || c == (char) 0x037E || c == (char) 0x055E;
+        }
+        return false;
     }
 
     /** True when the text has at least one letter or digit, counted over code points. */
