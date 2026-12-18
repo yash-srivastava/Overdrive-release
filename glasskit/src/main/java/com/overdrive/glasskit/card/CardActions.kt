@@ -64,6 +64,8 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
         const val MEDIA_PREV = 62
         /** Opens the player ([text] its package, or null for the default one). */
         const val MEDIA_OPEN = 63
+        /** audiosrc: opens the host's audio source picker (the Music card's source chip). */
+        const val MEDIA_SOURCE = 64
 
         // phone, places, apps
         /** Calls [text]. */
@@ -112,7 +114,7 @@ class CardAction(val type: Int, val arg: Int = 0, val arg2: Int = 0, val value: 
             CLIMATE_POWER -> "climate-power"; FAN_STEP -> "fan-step"; FAN_SET -> "fan-set"; TEMP_STEP -> "temp-step"; SEAT_HEAT -> "seat-heat"; SEAT_VENT -> "seat-vent"
             STEERING_HEAT -> "steering-heat"; DEFROST -> "defrost"; RECIRC -> "recirc"; AUTO -> "auto"
             CHARGE_TARGET -> "charge-target"; BATTERY_WARM -> "battery-warm"; SENTRY -> "sentry"
-            MEDIA_PLAY_PAUSE -> "play-pause"; MEDIA_NEXT -> "next"; MEDIA_PREV -> "prev"; MEDIA_OPEN -> "open-player"
+            MEDIA_PLAY_PAUSE -> "play-pause"; MEDIA_NEXT -> "next"; MEDIA_PREV -> "prev"; MEDIA_OPEN -> "open-player"; MEDIA_SOURCE -> "audio-source"
             DIAL -> "dial"; OPEN_PHONE -> "open-phone"; NAVIGATE -> "navigate"; OPEN_NAV -> "open-nav"; LAUNCH -> "launch"
             OPEN_CORE -> "open-core"; GRANT -> "grant"; RUN_SHORTCUT -> "shortcut"; APPLY_SEAT -> "seat-position"; EDIT_SHORTCUT -> "edit-shortcut"; TYRE_UNIT -> "tyre-unit"
             CONTROL -> "control"

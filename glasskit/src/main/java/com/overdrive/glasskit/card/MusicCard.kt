@@ -50,7 +50,9 @@ object CardArtwork {
 /**
  * Now playing (`musicW`): artwork, title, artist and album, the source chip, progress with times, and previous,
  * play/pause and next. Progress moves on its own between updates: a redraw once a second while playing, none while
- * paused or out of sight.
+ * paused or out of sight. audiosrc: the chip shows the source's glyph, and where the host has a source picker
+ * ([CardMedia.sources]) a chevron, and a tap on it opens the picker ([CardAction.MEDIA_SOURCE]); a source with no
+ * track title (the radio) shows what it tunes instead.
  */
 class MusicFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.MEDIA
@@ -59,6 +61,8 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
 
     private var s: CardMedia? = null
     private val chip = CardTxt(14)
+    private var chipIcon: CardIcon? = null // audiosrc
+    private var chipOpens = false
     private var title: CharSequence = ""
     private var artist: CharSequence = ""
     private var rawTitle = ""
@@ -215,15 +219,31 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         val m = s ?: CardMedia()
         chip.clear()
         val src = m.source
+        val header = shape != GlassShape.PILL && shape != GlassShape.STRIP
         if (!src.isNullOrEmpty()) {
             chip.set(if (m.bluetooth) str(if (shape == GlassShape.SQUARE) R.string.glass_card_bt else R.string.glass_card_bluetooth) else src).also {
                 val up = it.toString().uppercase(); it.set(up)
             }
+        } else if (m.sources) {
+            // audiosrc: no source known yet: the chip still opens the picker
+            chip.set(str(R.string.glass_card_source).uppercase())
         }
-        rawTitle = m.title?.takeIf { it.isNotBlank() } ?: str(R.string.glass_card_nothing_playing)
+        chipIcon = if (m.bluetooth) CardIcons.bt else kindIcon(m.sourceKind)
+        chipOpens = m.sources && header && !chip.isEmpty
+        if (chipOpens) {
+            val cw = chipWidth(chip, chipIcon, trail = CardIcons.down)
+            moveRegion(CHIP, w - pad - cw, padY, w - pad, padY + 30f * u)
+        } else {
+            moveRegion(CHIP, 0f, 0f, 0f, 0f)
+        }
+        // audiosrc: a source with no track title (the radio) shows what it tunes, over its name where no chip names it
+        val detail = m.detail?.takeIf { it.isNotBlank() }
+        rawTitle = m.title?.takeIf { it.isNotBlank() } ?: detail ?: str(R.string.glass_card_nothing_playing)
         rawArtist = when {
+            m.title.isNullOrBlank() && detail != null -> if (header) "" else src.orEmpty()
             // nothing plays: the music app a tap opens, by name, when the source names one
             m.title.isNullOrBlank() -> if (!src.isNullOrEmpty() && !m.bluetooth) str(R.string.glass_card_open_app, src) else str(R.string.glass_card_open_music)
+            m.artist.isNullOrBlank() && detail != null -> detail
             shape == GlassShape.SQUARE || m.album.isNullOrBlank() -> m.artist.orEmpty()
             m.artist.isNullOrBlank() -> m.album.orEmpty()
             else -> m.artist + " · " + m.album
@@ -302,7 +322,12 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
 
     override fun onTap(id: Int) {
         val m = s
-        if (m == null || m.title.isNullOrBlank() && id == 1) {
+        // audiosrc: the source chip opens the host's source picker
+        if (id == CHIP) {
+            open(CardAction(CardAction.MEDIA_SOURCE, text = m?.pkg))
+            return
+        }
+        if (m == null || m.title.isNullOrBlank() && m.detail.isNullOrBlank() && id == 1) {
             open(CardAction(CardAction.MEDIA_OPEN, text = m?.pkg))
             return
         }
@@ -321,7 +346,7 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         val nowMs = SystemClock.uptimeMillis()
         if (shape != GlassShape.PILL && shape != GlassShape.STRIP) {
             drawLabel(c, true)
-            drawHeaderChip(c, chip, if (m?.bluetooth == true) CardIcons.bt else null)
+            if (!chip.isEmpty) drawChip(c, w - pad, padY, chip, chipIcon, Tone.ACCENT, trail = if (chipOpens) CardIcons.down else null)
             if (!t.flat) artShadow.draw(c)
         }
         val ar = if (shape == GlassShape.PILL) max(0f, cardRadius - 6f * u) else artRect.width() * .17f
@@ -343,6 +368,18 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         for (i in 0..2) if (!ctl[i].isEmpty) drawControl(c, i, playing, nowMs)
     }
 
+    /** audiosrc: the glyph of a source kind (AudioSources' wire words); null where the chip shows none. */
+    private fun kindIcon(kind: String?): CardIcon? = when (kind) {
+        "radio" -> CardIcons.radio
+        "dab" -> CardIcons.dab
+        "bluetooth" -> CardIcons.bt
+        "usb" -> CardIcons.usb
+        "local" -> CardIcons.local
+        "carplay", "androidauto" -> CardIcons.projection
+        "app", "media" -> CardIcons.note
+        else -> null
+    }
+
     private fun drawControl(c: Canvas, i: Int, playing: Boolean, nowMs: Long) {
         val r = ctl[i]
         if (i == 1) {
@@ -362,5 +399,10 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         drawFeedback(c, r, rad, i, nowMs)
         icon.color = if (enabled) t.ink else t.ink3
         (if (i == 0) CardIcons.prev else CardIcons.next).drawCentered(c, r.centerX(), r.centerY(), r.height() * .43f, icon)
+    }
+
+    private companion object {
+        /** audiosrc: the source chip's tap target (the transport keys are 0..2). */
+        const val CHIP = 3
     }
 }

@@ -327,6 +327,15 @@ data class CardMedia(
     val canNext: Boolean = true,
     /** The player's package, for opening it. */
     val pkg: String? = null,
+    /**
+     * audiosrc: what kind of source plays (AudioSources' wire words: "radio", "dab", "bluetooth", "usb", "local",
+     * "carplay", "androidauto", "app", "media"), for the source chip's glyph; null when the host doesn't say.
+     */
+    val sourceKind: String? = null,
+    /** audiosrc: what the source tunes ("FM 101.3", a DAB station), shown when there is no track title (the radio). */
+    val detail: String? = null,
+    /** audiosrc: the host has an audio source picker: the source chip opens it ([CardAction.MEDIA_SOURCE]). */
+    val sources: Boolean = false,
 )
 
 /** Sentry and its latest event. */
