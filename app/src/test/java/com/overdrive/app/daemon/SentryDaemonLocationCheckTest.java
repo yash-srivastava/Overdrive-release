@@ -33,14 +33,33 @@ public class SentryDaemonLocationCheckTest {
         assertFalse(helper.contains("return true"));
         assertTrue(helper.contains("catch (Throwable unavailable) {\n            return false;"));
 
-        int binder = src.indexOf("boolean isRunning = isLocationServiceListedRunning();");
-        int guard = src.indexOf("if (!isRunning) {", binder);
-        int dumpsys = src.indexOf("execShell(\"dumpsys activity services \" + LOCATION_SERVICE_NAME", binder);
-        int verdict = src.indexOf("isRunning = result.contains(\"ServiceRecord\")", binder);
-        int restart = src.indexOf("restartLocationService();", binder);
-        assertTrue("binder check first", binder > 0);
-        assertTrue("dumpsys only on a negative", guard > binder && dumpsys > guard);
-        assertTrue("dumpsys decides", verdict > dumpsys && restart > verdict);
+        int state = src.indexOf("LocationServiceState state = getLocationServiceState();");
+        int guard = src.indexOf("if (state == LocationServiceState.MISSING)", state);
+        int restart = src.indexOf("restartLocationService();", guard);
+        assertTrue("only confirmed absence starts recovery", state > 0 && guard > state && restart > guard);
+        int check = src.indexOf("private static LocationServiceState getLocationServiceState()");
+        int binder = src.indexOf("if (isLocationServiceListedRunning()) return LocationServiceState.RUNNING;", check);
+        int dumpsys = src.indexOf("execShell(\"dumpsys activity services \" + LOCATION_SERVICE_NAME", check);
+        assertTrue("binder check first, dumpsys only on a negative", binder > check && dumpsys > binder);
+    }
+
+    @Test public void distinguishesMissingFromUnavailableAndRequiresLiveProcess() {
+        String record = "* ServiceRecord{123 u0 " + SIDECAR + "}\n";
+        assertTrue(SentryDaemon.locationServiceStateFromDumpsys(record + "  app=ProcessRecord{123 456:app/u0a1}")
+                == SentryDaemon.LocationServiceState.RUNNING);
+        assertTrue(SentryDaemon.locationServiceStateFromDumpsys(record + "  app=null")
+                == SentryDaemon.LocationServiceState.MISSING);
+        assertTrue(SentryDaemon.locationServiceStateFromDumpsys("ACTIVITY MANAGER SERVICES\n  (nothing)")
+                == SentryDaemon.LocationServiceState.MISSING);
+        for (String output : new String[] {"", record, "Permission Denial", "Can't find service: activity",
+                "ERROR: command timed out after 15000ms",
+                "cmd: Failure calling service activity: Broken pipe (32)"}) {
+            assertTrue(output, SentryDaemon.locationServiceStateFromDumpsys(output)
+                    == SentryDaemon.LocationServiceState.UNKNOWN);
+        }
+        assertTrue(SentryDaemon.isActivityManagerUnavailable("cmd: Can't find service: activity"));
+        assertTrue(SentryDaemon.isActivityManagerUnavailable("cmd: Failure calling service activity: Broken pipe (32)"));
+        assertFalse(SentryDaemon.isActivityManagerUnavailable("Error: Activity not started"));
     }
 
     @Test public void controlSocketIsClaimedBeforePidAndDeviceSideEffects() throws Exception {
