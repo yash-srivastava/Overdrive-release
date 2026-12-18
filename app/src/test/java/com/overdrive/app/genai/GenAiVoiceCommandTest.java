@@ -204,6 +204,35 @@ public class GenAiVoiceCommandTest {
         assertEquals("YouTube Music", request.getJSONObject("slots").getString("query"));
     }
 
+    @Test
+    public void mediaAppGoesToTheAppSlotOnlyForMediaSearch() throws Exception {
+        // The app the driver named, in English, whatever language the query is in.
+        JSONObject slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "media.search").put("query", "เพลงรัก")
+                .put("media_app", "Spotify"), "u", "th")
+                .getJSONObject("slots");
+        assertEquals("Spotify", slots.getString("app"));
+        slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "media.search").put("query", "तुम ही हो")
+                .put("media_app", "YouTube Music"), "u", "hi")
+                .getJSONObject("slots");
+        assertEquals("YouTube Music", slots.getString("app"));
+        // Empty and "none" give no "app" slot.
+        for (String none : new String[] {"", "none"}) {
+            slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                    .put("intent", "media.search").put("query", "Big C")
+                    .put("media_app", none), "u", "en")
+                    .getJSONObject("slots");
+            assertFalse(slots.has("app"));
+        }
+        // For nav.go the value is dropped.
+        slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "nav.go").put("query", "Big C")
+                .put("media_app", "Spotify"), "u", "en")
+                .getJSONObject("slots");
+        assertFalse(slots.has("app"));
+    }
+
     private static JSONObject sentinels() throws Exception {
         return new JSONObject()
                 .put("on", "none")
@@ -212,6 +241,7 @@ public class GenAiVoiceCommandTest {
                 .put("level", -1)
                 .put("celsius", -1)
                 .put("delta", 0)
-                .put("goal", "none");
+                .put("goal", "none")
+                .put("media_app", "");
     }
 }

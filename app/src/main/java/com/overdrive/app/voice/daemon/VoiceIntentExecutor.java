@@ -1103,9 +1103,30 @@ public final class VoiceIntentExecutor {
             unsupported(plan, "Say what to play.");
             return;
         }
+        // A named app that has a search results page (YouTube, YouTube Music)
+        JSONObject namedApp = null;
+        String named = slots.optString("app", "").trim();
+        if (!named.isEmpty()) {
+            try {
+                namedApp = VoiceAppOpener.match(named,
+                        com.overdrive.app.launcher.AppLauncher.listLaunchableApps());
+            } catch (Throwable ignored) {
+            }
+        }
+        String pagePkg = namedApp == null ? "" : namedApp.optString("package");
+        String artist = slots.optString("artist", "").trim();
+        String text = query + (artist.isEmpty() ? "" : " " + artist);
+        boolean page = AppSearchPage.uriFor(pagePkg, text) != null;
+        if (page && AppSearchPage.isVideoApp(pagePkg)) { // the video app has no media session
+            if (showSearchPage(plan, namedApp, text)) return;
+            plan.code = FAILED;
+            plan.message = namedApp.optString("label") + " did not open.";
+            return;
+        }
         JSONObject reply = vehicleMedia(new JSONObjectBuilder().with("target", "media_session")
                 .with("action", "search").with("query", query).with("kind", kind)
-                .with("artist", slots.optString("artist", "").trim()).json);
+                .with("artist", artist)
+                .with("app", named).json);
         boolean ok = reply != null && reply.optBoolean("success", false) && reply.optBoolean("playing", false);
         plan.note("media-search", ok ? "done" : "failed");
         if (ok) {
@@ -1114,16 +1135,36 @@ public final class VoiceIntentExecutor {
             plan.code = DONE;
             plan.message = title.isEmpty() ? "Playing."
                     : "Playing " + title + (by.isEmpty() ? "" : " by " + by) + ".";
+        } else if (page && showSearchPage(plan, namedApp, text)) { // it did not play; show the results
+            return;
         } else if (reply != null && "unsupported".equals(reply.optString("reason", ""))) {
             plan.code = UNSUPPORTED;
             plan.message = "The music app does not take search requests.";
         } else if (reply != null && "no_player".equals(reply.optString("reason", ""))) {
             plan.code = FAILED;
             plan.message = "Open the music app first.";
+        } else if (reply != null && "rejected".equals(reply.optString("reason", ""))) {
+            plan.code = FAILED;
+            plan.message = "The music app could not find it.";
+        } else if (reply != null && "app_not_found".equals(reply.optString("reason", ""))) {
+            plan.code = FAILED;
+            plan.message = "That music app is not on the car or did not open.";
         } else {
             plan.code = FAILED;
             plan.message = "The music app did not play it.";
         }
+    }
+
+    /** Shows the app's search results page instead of playing; true when it opened. */
+    private static boolean showSearchPage(Plan plan, JSONObject app, String text) {
+        String pkg = app == null ? "" : app.optString("package");
+        if (!AppSearchPage.open(pkg, text)) return false;
+        plan.note("media-search", "page");
+        plan.code = DONE;
+        plan.message = "The search results for " + text + " are on the screen in "
+                + (app == null ? "the app" : app.optString("label"))
+                + ". Nothing is playing yet; the driver picks one on the screen.";
+        return true;
     }
 
     /** "Open YouTube Music": opens an installed app by its name, full screen. */

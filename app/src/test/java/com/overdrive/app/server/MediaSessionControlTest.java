@@ -292,6 +292,16 @@ public class MediaSessionControlTest {
         assertNull(MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, -1));
     }
 
+    @Test
+    public void rejectedSearchCountsOnlyANewError() {
+        // A new ERROR on the searched session: the app rejected the search.
+        assertTrue(MediaSessionControl.rejectedSearch(false, MediaSessionControl.STATE_ERROR));
+        // An error from before the search says nothing about the search just sent.
+        assertFalse(MediaSessionControl.rejectedSearch(true, MediaSessionControl.STATE_ERROR));
+        assertFalse(MediaSessionControl.rejectedSearch(false, MediaSessionControl.STATE_PLAYING));
+        assertFalse(MediaSessionControl.rejectedSearch(true, MediaSessionControl.STATE_PLAYING));
+    }
+
     private static String readProjectFile(String relativePath) throws Exception {
         Path current = Paths.get("").toAbsolutePath();
         Path direct = current.resolve(relativePath);

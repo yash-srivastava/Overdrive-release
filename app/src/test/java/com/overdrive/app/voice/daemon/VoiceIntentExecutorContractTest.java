@@ -102,6 +102,15 @@ public class VoiceIntentExecutorContractTest {
         assertEquals(1, VoiceIntentExecutor.tierOf("app.open"));
     }
 
+    @Test
+    public void mediaSearchCarriesTheNamedAppAndItsReasons() throws Exception {
+        String body = block(readProjectFile(EXECUTOR),
+                "    private static void mediaSearch(Plan plan, JSONObject slots) {");
+        assertTrue(body.contains(".with(\"app\","));
+        assertTrue(body.contains("\"rejected\""));
+        assertTrue(body.contains("\"app_not_found\""));
+    }
+
     /** Returns the text between a method's opening line and its closing brace at the same indent. */
     private static String block(String src, String openingLine) {
         int start = src.indexOf(openingLine);

@@ -431,7 +431,7 @@ final class MediaSessionControl {
                     return transportCommand(action);
                 case ACTION_SEARCH:
                     return playFromSearch(req.optString("query", ""), req.optString("kind", ""),
-                            req.optString("artist", ""));
+                            req.optString("artist", ""), req.optString("app", ""));
                 case ACTION_RESUME: {
                     Object rawPackage = req.opt("package");
                     String pkg = rawPackage instanceof String ? ((String) rawPackage).trim() : "";
@@ -880,37 +880,55 @@ final class MediaSessionControl {
      * on the playing session or the one a spoken play would resume. Confirmed when that app plays
      * a different track (or plays at all when it was silent); the query is never logged.
      */
-    static JSONObject playFromSearch(String rawQuery, String rawKind, String rawArtist) throws Exception {
+    static JSONObject playFromSearch(String rawQuery, String rawKind, String rawArtist, String rawApp)
+            throws Exception {
         long started = android.os.SystemClock.elapsedRealtime();
         String kind = searchKind(rawKind);
         String name = clip(cleanSearchText(rawQuery, kind), MAX_QUERY_CHARS);
         String artist = clip(cleanSearchText(rawArtist, KIND_ARTIST), MAX_ARTIST_CHARS);
         String query = searchQuery(kind, name, artist);
+        // The music app the driver named, when one was named.
+        String app = rawApp == null ? "" : rawApp.trim();
         Read read = read();
-        // BYD's media centre is often the only (and paused) session and takes no searches.
-        Session target = searchTarget(read, lastPlayingPkg);
+        Session target;
         boolean launched = false;
-        if (target == null && (!query.isEmpty() || KIND_LIKED.equals(kind)) && launchSearchApp()) {
-            launched = true;
-            long until = started + LAUNCH_WAIT_MS;
-            while (target == null && android.os.SystemClock.elapsedRealtime() < until) {
-                try {
-                    Thread.sleep(250);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
+        boolean appNotFound = false;
+        if (!app.isEmpty()) {
+            target = namedTarget(read, app);
+            if (target == null && (!query.isEmpty() || KIND_LIKED.equals(kind))) {
+                // The named app's session is not visible yet: open it, then wait for it.
+                JSONObject launchable = com.overdrive.app.voice.daemon.VoiceAppOpener.match(
+                        app, com.overdrive.app.launcher.AppLauncher.listLaunchableApps());
+                if (launchable != null && com.overdrive.app.launcher.AppLauncher.launch(
+                        launchable.optString("package"), false)) {
+                    launched = true;
+                    read = waitForTarget(read, started + LAUNCH_WAIT_MS,
+                            r -> namedTarget(r, app));
+                    target = namedTarget(read, app);
                 }
-                read = read();
+            }
+            // Never fall back to another app when the driver named one.
+            if (target == null) appNotFound = true;
+        } else {
+            // BYD's media centre is often the only (and paused) session and takes no searches.
+            target = searchTarget(read, lastPlayingPkg);
+            if (target == null && (!query.isEmpty() || KIND_LIKED.equals(kind)) && launchSearchApp()) {
+                launched = true;
+                read = waitForTarget(read, started + LAUNCH_WAIT_MS,
+                        r -> searchTarget(r, lastPlayingPkg));
                 target = searchTarget(read, lastPlayingPkg);
             }
-        }
-        if (target == null) {
-            // Nothing takes searches: today's choice, reported as unsupported below.
-            target = playing(read.sessions);
-            if (target == null) target = playTarget(read.sessions, lastPlayingPkg);
+            if (target == null) {
+                // Nothing takes searches: today's choice, reported as unsupported below.
+                target = playing(read.sessions);
+                if (target == null) target = playTarget(read.sessions, lastPlayingPkg);
+            }
         }
         boolean wasPlaying = target != null && isPlayingState(target.state)
                 && !Boolean.FALSE.equals(playerStarted(target.pkg));
+        // A session may still be in ERROR from an earlier failed search; that says nothing
+        // about the search just sent, so only a new error counts as a rejection.
+        boolean errorBefore = target != null && target.state == STATE_ERROR;
         android.media.session.MediaController controller = read.controllerFor(target);
         String pkg = target == null ? "" : target.pkg;
         String reason = null;
@@ -919,8 +937,11 @@ final class MediaSessionControl {
         String title = "";
         String by = "";
         boolean nowPlaying = false;
+        boolean rejected = false;
         if (query.isEmpty() && !KIND_LIKED.equals(kind)) {
             reason = "no_query";
+        } else if (appNotFound) {
+            reason = "app_not_found"; // straight to the reply; nothing is sent.
         } else if (controller == null) {
             reason = "no_player";
         } else {
@@ -959,12 +980,19 @@ final class MediaSessionControl {
                     }
                 }
                 if (nowPlaying) break;
+                // The app itself rejected the search (it answers every search with ERROR):
+                // stop waiting and say so at once, unless it was already in error.
+                if (rejectedSearch(errorBefore, stateOf(again.sessions, pkg))) {
+                    rejected = true;
+                    break;
+                }
             }
-            if (!nowPlaying) reason = advertised ? "not_played" : "unsupported";
+            if (!nowPlaying) reason = rejected ? "rejected" : advertised ? "not_played" : "unsupported";
         }
         long ms = android.os.SystemClock.elapsedRealtime() - started;
         logger.info("Media session search: playing=" + nowPlaying + " package=" + (pkg.isEmpty() ? "-" : pkg)
                 + " advertised=" + advertised + (launched ? " launched=true" : "")
+                + " app=" + !app.isEmpty() // named or not, never the app or query text.
                 + " kind=" + (kind.isEmpty() ? "any" : kind)
                 + " chars=" + query.length() + " artist=" + !artist.isEmpty()
                 + (reason != null ? " reason=" + reason : "") + " " + ms + " ms");
@@ -1002,6 +1030,78 @@ final class MediaSessionControl {
             if (any == null) any = s;
         }
         return any;
+    }
+
+    /**
+     * Re-reads the sessions until {@code find} gives a non-null session, the time is over or the
+     * thread is interrupted; returns the last Read.
+     */
+    private static Read waitForTarget(Read first, long until,
+            java.util.function.Function<Read, Session> find) {
+        Read read = first;
+        while (find.apply(read) == null && android.os.SystemClock.elapsedRealtime() < until) {
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            read = read();
+        }
+        return read;
+    }
+
+    /** The session of the app the driver named (by its label or package), preferring one that takes searches; null when none matches. */
+    private static Session namedTarget(Read read, String app) {
+        org.json.JSONArray candidates = new org.json.JSONArray();
+        for (Session s : read.sessions) {
+            try {
+                candidates.put(new JSONObject().put("package", s.pkg).put("label", labelOf(s.pkg)));
+            } catch (Exception ignored) {
+            }
+        }
+        JSONObject hit = com.overdrive.app.voice.daemon.VoiceAppOpener.match(app, candidates);
+        if (hit == null) return null;
+        String pkg = hit.optString("package");
+        Session fallback = null;
+        for (Session s : read.sessions) {
+            if (!s.pkg.equals(pkg)) continue;
+            if (advertisesSearch(read.controllerFor(s))) return s;
+            if (fallback == null) fallback = s;
+        }
+        return fallback;
+    }
+
+    /** The app's label from PackageManager, or the package when it cannot be read. */
+    private static String labelOf(String pkg) {
+        try {
+            android.content.Context ctx = CameraDaemon.getAppContext();
+            if (ctx == null) return pkg;
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+            return label == null || label.length() == 0 ? pkg : label.toString();
+        } catch (Throwable t) {
+            return pkg;
+        }
+    }
+
+    /** A new ERROR on the searched session: the app rejected the search. */
+    static boolean rejectedSearch(boolean errorBefore, int state) {
+        return !errorBefore && state == STATE_ERROR;
+    }
+
+    /**
+     * {@code pkg}'s state in the read: {@code STATE_ERROR} when any of its sessions is in error
+     * (an app may own several), else the first one's, else {@code STATE_UNKNOWN}.
+     */
+    private static int stateOf(List<Session> sessions, String pkg) {
+        int first = STATE_UNKNOWN;
+        for (Session s : sessions) {
+            if (!s.pkg.equals(pkg)) continue;
+            if (first == STATE_UNKNOWN) first = s.state;
+            if (s.state == STATE_ERROR) return STATE_ERROR;
+        }
+        return first;
     }
 
     /** Opens the first installed {@link #SEARCH_APPS} entry, as the car's own assistant does; true when one started. */
