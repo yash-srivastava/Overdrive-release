@@ -234,15 +234,32 @@ public class GenAiVoiceCommandTest {
                     .getJSONObject("slots");
             assertFalse(slots.has("app"));
         }
-        // The other media intents and nav.go drop the value.
-        for (String intent : new String[] {"media.pause", "media.next", "media.previous", "nav.go"}) {
+        // The other media intents drop the value.
+        for (String intent : new String[] {"media.pause", "media.next", "media.previous"}) {
             slots = GenAiVoiceCommand.toIntentRequest(sentinels()
                     .put("intent", intent)
-                    .put("query", intent.equals("nav.go") ? "Big C" : "none")
+                    .put("query", "none")
                     .put("media_app", "Spotify"), "u", "en")
                     .getJSONObject("slots");
             assertFalse(intent, slots.has("app"));
         }
+    }
+
+    @Test
+    public void navGoPassesTheNamedMapAppOnlyWhenTheDriverNamedIt() throws Exception {
+        // A named map app goes to the app slot only when the driver's own words are present.
+        JSONObject slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "nav.go").put("query", "Big C")
+                .put("media_app", "Waze").put("map_words", "ว้ายซ์"), "u", "th")
+                .getJSONObject("slots");
+        assertEquals("Waze", slots.getString("app"));
+        assertFalse(slots.has("map_words"));
+        // Without the driver's words the named app must not be used.
+        slots = GenAiVoiceCommand.toIntentRequest(sentinels()
+                .put("intent", "nav.go").put("query", "Big C")
+                .put("media_app", "Waze"), "u", "en")
+                .getJSONObject("slots");
+        assertFalse(slots.has("app"));
     }
 
     @Test
@@ -266,6 +283,7 @@ public class GenAiVoiceCommandTest {
                 .put("celsius", -1)
                 .put("delta", 0)
                 .put("goal", "none")
-                .put("media_app", "");
+                .put("media_app", "")
+                .put("map_words", "");
     }
 }

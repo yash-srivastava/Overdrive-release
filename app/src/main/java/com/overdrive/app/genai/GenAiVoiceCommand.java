@@ -140,9 +140,11 @@ public final class GenAiVoiceCommand {
             String artist = text(args, "artist", ARTIST_MAX);
             if (!artist.isEmpty()) slots.put("artist", artist);
             String app = text(args, "media_app", MEDIA_APP_MAX);
-            if (!app.isEmpty() && ("media.search".equals(intent) || "media.play".equals(intent))) {
-                slots.put("app", app);
-            }
+            String mapWords = text(args, "map_words", MEDIA_APP_MAX);
+            // For nav.go the app is only used when the driver named it (map_words present).
+            boolean appUsed = "media.search".equals(intent) || "media.play".equals(intent)
+                    || ("nav.go".equals(intent) && !mapWords.isEmpty());
+            if (!app.isEmpty() && appUsed) slots.put("app", app);
             String number = text(args, "number", NUMBER_MAX);
             if (!number.isEmpty()) slots.put("number", number);
             JSONObject request = new JSONObject()
@@ -219,7 +221,8 @@ public final class GenAiVoiceCommand {
             {"query", "Destination for nav.go (a place, an address, or a saved place such as Home), the contact name for phone.call, or for media.search only the name of what to play, as the driver said it, without words such as play, songs, music or on Spotify, or for app.open the app's name as on its icon, in English when it has one (YouTube Music), or the exact name from a failed app.open's installed list; empty when unused."},
             {"media_kind", "What media.search plays: song (query is its title), artist, album, playlist (also a genre, mood or chart, such as lofi, Punjabi or Top 50 India), or liked (the driver's liked songs, query empty); none when unused."},
             {"artist", "For media.search, the artist when the driver names one with a song or album (Tum Hi Ho by Arijit Singh: query Tum Hi Ho, artist Arijit Singh); empty when unused."},
-            {"media_app", "For media.search and media.play, the app the driver named, in English as on its icon (Spotify, YouTube Music, YouTube), whatever language the driver speaks; empty when the driver named none, never pick one yourself."},
+            {"media_app", "For media.search and media.play, the app the driver named, in English as on its icon (Spotify, YouTube Music, YouTube), whatever language the driver speaks; for nav.go, exactly one of Google Maps, Waze or Telenav, or a name exactly as listed in a nav.go reply, and only when the driver named or chose it. Empty when the driver named none, never pick one yourself."},
+            {"map_words", "For nav.go with media_app set: the driver's own words that name the map app, copied exactly from what they said, in their language; empty when they named no map app."},
             {"number", "Phone number for phone.call when the driver says digits; empty when unused."},
             {"confirm_token", "Only when repeating a call after needs_confirmation and a clear yes: the token it returned; empty otherwise."},
     };
@@ -300,6 +303,9 @@ public final class GenAiVoiceCommand {
                 .put("media_app", new JSONObject()
                         .put("type", "string")
                         .put("maxLength", MEDIA_APP_MAX))
+                .put("map_words", new JSONObject()
+                        .put("type", "string")
+                        .put("maxLength", MEDIA_APP_MAX))
                 .put("number", new JSONObject()
                         .put("type", "string")
                         .put("maxLength", NUMBER_MAX))
@@ -333,6 +339,7 @@ public final class GenAiVoiceCommand {
                         .put("media_kind")
                         .put("artist")
                         .put("media_app")
+                        .put("map_words")
                         .put("number")
                         .put("confirm_token"))
                 .put("properties", properties);
