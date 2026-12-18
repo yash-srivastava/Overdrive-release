@@ -20,7 +20,7 @@ import org.json.JSONObject;
  * <p>Shape: {@code {cycleGeneration, accGeneration, trigger, modelId, startedAt,
  * readinessObservedAt, finishedAt, updatedAt, skipReason, watch, controls: {cpd: {state,
  * attempts, lastAttemptAt, before, after, detail}, lda: {...}, elka: {...}, dms: {state, attempts,
- * lastAttemptAt, detail}, slw: {...}}}}. States: {@code disabled / pending / applied /
+ * lastAttemptAt, detail}, slw: {...}, chime: {...}}}}. States: {@code disabled / pending / applied /
  * verified / failed / request_sent / skipped}. DMS is read back through its settings callback (the
  * readings are in its detail) and is never {@code applied}; {@link #update} rejects that.
  *

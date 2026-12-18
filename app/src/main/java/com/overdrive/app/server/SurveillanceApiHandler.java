@@ -60,6 +60,10 @@ public class SurveillanceApiHandler {
         if (dedicated && driving instanceof Boolean) {
             values.put(DiLink5AssistOffProfile.KEY_WHILE_DRIVING, driving);
         }
+        Object dmsMode = request.opt(DiLink5AssistOffProfile.JSON_DMS_MODE);
+        if (dedicated && DiLink5AssistOffProfile.isDmsMode(dmsMode)) {
+            values.put(DiLink5AssistOffProfile.KEY_DMS_MODE, dmsMode);
+        }
         return values.size() == request.length() ? values : null;
     }
 
@@ -867,6 +871,8 @@ public class SurveillanceApiHandler {
         assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                         .whileDrivingFromVehicle(vehicleConfig));
+        assistOffJson.put(DiLink5AssistOffProfile.JSON_DMS_MODE,
+                DiLink5AssistOffProfile.dmsModeFromVehicle(vehicleConfig));
         boolean di5 = DiLink5Platform.isSelected();
         String model = vehicleConfig.optString("modelId");
         String source = vehicleConfig.optString("modelSource");
@@ -2051,7 +2057,8 @@ public class SurveillanceApiHandler {
                 JSONObject assistOff = configJson.optJSONObject("assistOff");
                 if (assistOff == null || assistOff.length() == 0) {
                     HttpResponse.sendJsonError(out,
-                            "assistOff must name at least one of cpd, lda, elka, dms, slw, whileDriving");
+                            "assistOff must name at least one of cpd, lda, elka, dms, slw, chime, "
+                                    + "dmsMode, whileDriving");
                     return;
                 }
                 String scope = configJson.optString("assistOffScope");

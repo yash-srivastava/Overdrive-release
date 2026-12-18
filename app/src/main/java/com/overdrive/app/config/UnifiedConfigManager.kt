@@ -1291,6 +1291,9 @@ object UnifiedConfigManager {
         if (!vehicle.has("assistOffElka")) vehicle.put("assistOffElka", false)
         if (!vehicle.has("assistOffDms")) vehicle.put("assistOffDms", false)
         if (!vehicle.has("assistOffSlw")) vehicle.put("assistOffSlw", false)
+        if (!vehicle.has("assistOffChime")) vehicle.put("assistOffChime", false)
+        // DiLink 5 DMS choice: "all" off (default) or "distraction" alerts only.
+        if (!vehicle.has("assistOffDmsMode")) vehicle.put("assistOffDmsMode", "all")
         // Owner opt-in, default OFF: apply the selected switch-offs even when already driving.
         if (!vehicle.has("assistOffWhileDriving")) vehicle.put("assistOffWhileDriving", false)
         // Optional native vehicle writes remain unavailable until the owner explicitly selects

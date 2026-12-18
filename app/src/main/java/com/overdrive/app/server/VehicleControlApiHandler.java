@@ -165,6 +165,8 @@ public class VehicleControlApiHandler {
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile.fromVehicle(vehicle).toJson());
         response.put("whileDriving",
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile.whileDrivingFromVehicle(vehicle));
+        response.put("dmsMode",
+                com.overdrive.app.byd.assist.DiLink5AssistOffProfile.dmsModeFromVehicle(vehicle));
         response.put("modelId", modelId);
         response.put("modelSource", modelSource);
         response.put("modelConfirmed",

@@ -24,6 +24,7 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
  *   <li>SLW (ISLA): write 1 = off; per-frame getters ({@code 2B4}/{@code 2D5}) read 0 when off
  *       (on the Sealion 7 profile 2B4 also 2), 1 when on. Both frames are read and combined
  *       fail-closed so an unpopulated 0 on one frame never masks a 1 on the other.</li>
+ *   <li>Speed-limit change chime: car-tested write 1 = off (2 = on); getter reads 0 on, 1 off.</li>
  *   <li>DMS: no DiPilot getter/setter tracks the real switch; it goes through the raw-Parcel
  *       settings client, read back through its callback ({@link DiLink5DmsSettingsClient}).</li>
  * </ul>
@@ -75,6 +76,8 @@ public final class DiLink5AssistOffControls {
             "getIntelligentSpeedLimitAlert2B4State",
             "getIntelligentSpeedLimitAlert2D5State",
             1, 0);
+    public static final Spec CHIME = new Spec(Control.CHIME,
+            "setTSRLitSpdChgSwitchState", "getTSRLitSpdChgSwitchState", 1, 1);
 
     private DiLink5AssistOffControls() {}
 
@@ -86,13 +89,14 @@ public final class DiLink5AssistOffControls {
             case LDA: return LDA;
             case ELKA: return ELKA;
             case SLW: return SLW;
+            case CHIME: return CHIME;
             default: return null;
         }
     }
 
-    /** A clean ON read of SLW (combined), never a failed or unknown one. */
+    /** A clean ON read of SLW (combined) or the chime, never a failed or unknown one. */
     public static boolean isOn(Control control, int read) {
-        return control == Control.SLW && read == 1;
+        return control == Control.SLW ? read == 1 : control == Control.CHIME && read == 0;
     }
 
     /**

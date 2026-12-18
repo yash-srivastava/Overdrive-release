@@ -84,9 +84,36 @@ public final class DiLink5DmsSettingsClient {
         }
     }
 
-    /** All three off: the sub-switches first, then the master. */
-    private static final Setting[] OFF_ORDER =
-            {Setting.FATIGUE, Setting.ATTENTION, Setting.MONITORING};
+    /** What the DMS control turns off. */
+    public enum Mode {
+        ALL("off", DMS_OFF, DMS_OFF, DMS_OFF),
+        /** Car-tested: monitoring and fatigue stay on, attention (distraction) alerts off. */
+        DISTRACTION_ONLY("distraction alerts only", DMS_ON, DMS_ON, DMS_OFF);
+
+        public final String label;
+        private final int[] target;
+
+        Mode(String label, int... target) {
+            this.label = label;
+            this.target = target;
+        }
+
+        public int target(Setting setting) {
+            return target[setting.ordinal()];
+        }
+
+        /** Whether {@code value} is on for a switch this mode keeps off. */
+        public boolean unwanted(Setting setting, int value) {
+            return value == DMS_ON && target(setting) == DMS_OFF;
+        }
+
+        /** Sub-switches before the master when it goes off, after it when it stays on. */
+        Setting[] writeOrder() {
+            return target(Setting.MONITORING) == DMS_ON
+                    ? new Setting[] {Setting.MONITORING, Setting.FATIGUE, Setting.ATTENTION}
+                    : new Setting[] {Setting.FATIGUE, Setting.ATTENTION, Setting.MONITORING};
+        }
+    }
 
     /**
      * Pure per-cycle delivery record: the best outcome of every {@link Setting} across attempts.
@@ -207,14 +234,15 @@ public final class DiLink5DmsSettingsClient {
     }
 
     /**
-     * One attempt: reads the three switches back afresh and, unless all are off, writes all three
-     * off (sub-switches first), then reads back until they are off or {@code readbackMs} passes.
+     * One attempt: reads the three switches back afresh, writes those not at {@code mode}'s target
+     * (an unanswered one unless already acknowledged; all three, sub-switches first, when the
+     * master goes off), then reads back until they match or {@code readbackMs} passes.
      * {@code writeGate} runs just before the first write; false ends the attempt unwritten
      * ({@link Outcome#BLOCKED}). Binds and subscribes {@code session} first when needed.
      */
-    public static Result apply(Session session, Delivery delivery, long bindTimeoutMs,
+    public static Result apply(Session session, Mode mode, Delivery delivery, long bindTimeoutMs,
             long readbackMs, BooleanSupplier writeGate) throws InterruptedException {
-        if (session == null || delivery == null || writeGate == null) {
+        if (session == null || mode == null || delivery == null || writeGate == null) {
             return new Result(Outcome.FAILED, "no session");
         }
         Result unusable = session.connect(bindTimeoutMs);
@@ -222,15 +250,27 @@ public final class DiLink5DmsSettingsClient {
         try {
             session.forget();   // a reused session holds older answers
             session.query();
-            session.await(false, ANSWER_MS);
-            if (session.matches(true)) return new Result(Outcome.MATCHED, session.summary());
-            if (!writeGate.getAsBoolean()) return new Result(Outcome.BLOCKED, session.summary());
+            session.await(null, ANSWER_MS);
+            if (session.matches(mode)) return new Result(Outcome.MATCHED, session.summary());
+            boolean masterOff = mode.target(Setting.MONITORING) == DMS_OFF;
+            boolean gated = false;
             // Each setting is its own transaction: one failure must not stop the others.
             String firstError = null;
             boolean wrote = false;
-            for (Setting setting : OFF_ORDER) {
+            for (Setting setting : mode.writeOrder()) {
+                int known = session.state(setting);
+                if (!masterOff && (known == UNKNOWN ? delivery.isAcknowledged(setting)
+                        : known == mode.target(setting))) {
+                    continue;
+                }
+                if (!gated) {
+                    gated = true;
+                    if (!writeGate.getAsBoolean()) {
+                        return new Result(Outcome.BLOCKED, session.summary());
+                    }
+                }
                 try {
-                    send(session.dms, setting.transactionCode, DMS_OFF);
+                    send(session.dms, setting.transactionCode, mode.target(setting));
                     delivery.record(setting, true);
                     wrote = true;
                 } catch (RemoteException | RuntimeException failure) {
@@ -247,10 +287,10 @@ public final class DiLink5DmsSettingsClient {
             }
             session.forget();
             session.query();
-            if (session.await(true, readbackMs)) {
+            if (session.await(mode, readbackMs)) {
                 return new Result(Outcome.MATCHED, session.summary(), wrote);
             }
-            if (session.contradicts()) {
+            if (session.contradicts(mode)) {
                 return new Result(Outcome.MISMATCH, session.summary(), wrote);
             }
             return delivery.allAcknowledged()
@@ -405,30 +445,36 @@ public final class DiLink5DmsSettingsClient {
             notifyAll();
         }
 
+        synchronized int state(Setting setting) {
+            return state[setting.ordinal()];
+        }
+
         synchronized void forget() {
             for (int i = 0; i < state.length; i++) state[i] = UNKNOWN;
         }
 
-        /** A switch answered with a value other than off. */
-        synchronized boolean contradicts() {
-            for (int v : state) {
-                if (v != UNKNOWN && v != DMS_OFF) return true;
+        /** A switch answered with a value other than {@code mode}'s target. */
+        synchronized boolean contradicts(Mode mode) {
+            for (Setting s : Setting.values()) {
+                int v = state[s.ordinal()];
+                if (v != UNKNOWN && v != mode.target(s)) return true;
             }
             return false;
         }
 
-        /** All three answered, and off when {@code off}. */
-        synchronized boolean matches(boolean off) {
-            for (int v : state) {
-                if (v == UNKNOWN || (off && v != DMS_OFF)) return false;
+        /** All three answered ({@code mode} null) or answered at {@code mode}'s target. */
+        synchronized boolean matches(Mode mode) {
+            for (Setting s : Setting.values()) {
+                int v = state[s.ordinal()];
+                if (v == UNKNOWN || (mode != null && v != mode.target(s))) return false;
             }
             return true;
         }
 
-        /** A switch is reported on. */
-        public synchronized boolean unwanted() {
-            for (int v : state) {
-                if (v == DMS_ON) return true;
+        /** A switch {@code mode} keeps off is reported on. */
+        public synchronized boolean unwanted(Mode mode) {
+            for (Setting s : Setting.values()) {
+                if (mode.unwanted(s, state[s.ordinal()])) return true;
             }
             return false;
         }
@@ -450,12 +496,12 @@ public final class DiLink5DmsSettingsClient {
         }
 
         /** Waits for {@link #matches}, re-querying every {@link #REQUERY_MS}. */
-        boolean await(boolean off, long timeoutMs) throws InterruptedException, RemoteException {
+        boolean await(Mode mode, long timeoutMs) throws InterruptedException, RemoteException {
             long deadline = SystemClock.elapsedRealtime() + timeoutMs;
             long requeryAt = SystemClock.elapsedRealtime() + REQUERY_MS;
             while (true) {
                 synchronized (this) {
-                    if (matches(off)) return true;
+                    if (matches(mode)) return true;
                     long now = SystemClock.elapsedRealtime();
                     if (now >= deadline) return false;
                     wait(Math.max(1L, Math.min(deadline, requeryAt) - now));

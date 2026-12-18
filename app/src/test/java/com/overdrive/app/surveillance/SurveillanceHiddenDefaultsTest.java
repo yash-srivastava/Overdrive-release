@@ -266,9 +266,10 @@ public class SurveillanceHiddenDefaultsTest {
         JSONObject assistOff = DiLink5AssistOffProfile.fromVehicle(vehicle).toJson();
         assistOff.put(DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
                 DiLink5AssistOffProfile.whileDrivingFromVehicle(vehicle));
-        for (String c : new String[] {"cpd", "lda", "elka", "dms", "slw", "whileDriving"}) {
+        for (String c : new String[] {"cpd", "lda", "elka", "dms", "slw", "chime", "whileDriving"}) {
             v.put("assistOff." + c, assistOff.get(c));
         }
+        v.put("assistOff.dmsMode", DiLink5AssistOffProfile.dmsModeFromVehicle(vehicle));
 
         // Pipeline settings: the saved section parsed into SurveillanceConfig, emitted under
         // JSON names that differ from the stored ones (e.g. loiteringTimeSeconds -> loiteringTime).

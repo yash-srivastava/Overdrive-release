@@ -72,9 +72,9 @@ import org.json.JSONObject;
  *   <li>Readback-verified per {@link DiLink5AssistOffPlan}: up to three attempts, two seconds
  *       apart, each polled for six seconds. DMS is read back through the settings callback
  *       ({@link DiLink5DmsSettingsClient#apply}): {@code verified} only when it reports the three
- *       switches off; when the service never answers, a sent request stays
+ *       switches at the owner's choice; when the service never answers, a sent request stays
  *       {@code request_sent} (partial delivery: {@code partial: ...}), never {@code applied}.</li>
- *   <li>After the pass, {@link #watch} keeps the verified DMS and SLW off for a few minutes
+ *   <li>After the pass, {@link #watch} keeps the verified DMS, SLW and chime off for a few minutes
  *       with the same rules, re-applying a capped number of times when the car turns one back on.</li>
  *   <li>Nothing here feeds the legacy lane-assist vocabulary, MQTT, the keymap or the quick panel;
  *       the status surface is additive ({@link DiLink5AssistOffStatus}).</li>
@@ -199,6 +199,24 @@ public final class DiLink5AssistOffApplier {
         }
 
         /**
+         * DMS choice in force now: all off only when chosen at the ACC edge AND still chosen, so
+         * a change to turn more off waits for the next ignition. Unreadable config: less off.
+         */
+        DiLink5DmsSettingsClient.Mode dmsMode() {
+            boolean distraction = profile.dmsDistractionOnly;
+            if (!distraction) {
+                try {
+                    distraction = DiLink5AssistOffProfile.fromVehicle(
+                            UnifiedConfigManager.getVehicle()).dmsDistractionOnly;
+                } catch (Throwable failure) {
+                    distraction = true;
+                }
+            }
+            return distraction ? DiLink5DmsSettingsClient.Mode.DISTRACTION_ONLY
+                    : DiLink5DmsSettingsClient.Mode.ALL;
+        }
+
+        /**
          * Live write check: re-reads {@code UnifiedConfigManager.getVehicle()} (model, provenance
          * and this control's opt-in) and the platform flag, and combines them with the ACC-edge
          * snapshot through {@link DiLink5AssistOffGate#writeDenial}. Null means the write may go
@@ -253,7 +271,8 @@ public final class DiLink5AssistOffApplier {
                 cycle, accGeneration, trigger, e.modelId, System.currentTimeMillis(), e.profile);
         File statusFile = resolveStatusFile(context);
         logger.info("DI5 assist-off: cycle " + cycle + " (" + trigger + ") model=" + e.modelId
-                + " profile " + e.profile + (e.whileDriving ? " whileDriving=true" : ""));
+                + " profile " + e.profile + (e.whileDriving ? " whileDriving=true" : "")
+                + (e.profile.dms ? " dms=" + e.dmsMode().label : ""));
         publish(statusFile, status);
         DiLink5DmsSettingsClient.Session dms =
                 e.profile.dms ? new DiLink5DmsSettingsClient.Session(context) : null;
@@ -488,9 +507,9 @@ public final class DiLink5AssistOffApplier {
 
     /**
      * DMS via the vendor settings Binder. Same contract as {@link #applySdkControl}: the settings
-     * callback reading the three switches back off is {@code verified} (already off: no write);
-     * read back otherwise after the attempts is {@code failed}. When the service never answers,
-     * the settings are tracked per transaction as before: all acknowledged →
+     * callback reading the three switches back at the owner's choice is {@code verified} (already
+     * there: no write); read back otherwise after the attempts is {@code failed}. When the service
+     * never answers, the settings are tracked per transaction as before: all acknowledged →
      * {@code request_sent}; some → {@code request_sent} with {@code partial: ...}; none →
      * {@code failed}. Never {@code applied}.
      */
@@ -543,11 +562,12 @@ public final class DiLink5AssistOffApplier {
                         dmsStopped(status, statusFile, plan, delivery, mismatch);
                         return false;
                     }
+                    DiLink5DmsSettingsClient.Mode mode = e.dmsMode();
                     String where = "dms write " + (plan.attempts() + 1);
                     // Binding and the first readback take seconds: motion is checked again
                     // right before the first setter.
                     DiLink5DmsSettingsClient.Result result = DiLink5DmsSettingsClient.apply(
-                            session, delivery, DMS_BIND_TIMEOUT_MS,
+                            session, mode, delivery, DMS_BIND_TIMEOUT_MS,
                             DiLink5AssistOffPlan.VERIFY_WINDOW_MS,
                             () -> motionAllowsWrite(collector, e, status, statusFile, where));
                     if (result.outcome == DiLink5DmsSettingsClient.Outcome.BLOCKED) {
@@ -558,8 +578,8 @@ public final class DiLink5AssistOffApplier {
                     if (result.outcome == DiLink5DmsSettingsClient.Outcome.MATCHED) {
                         boolean wrote = result.wrote || delivery.anyAcknowledged();
                         if (result.wrote) plan.noteWrite(now, true);
-                        String detail = (wrote ? "readback confirmed off"
-                                : "already off; no write") + ": " + result.detail;
+                        String detail = (wrote ? "readback confirmed " + mode.label
+                                : "already " + mode.label + "; no write") + ": " + result.detail;
                         status.update(Control.DMS, State.VERIFIED, plan.attempts(),
                                 System.currentTimeMillis(), UNAVAILABLE, UNAVAILABLE, detail);
                         logger.info("DI5 assist-off dms: " + detail);
@@ -650,13 +670,14 @@ public final class DiLink5AssistOffApplier {
     static final long REAPPLY_BACKOFF_MS = 15_000L;
     /** Safety controls (ELKA, lane keep, CPD) turned back on stay on: only these are re-applied. */
     private static final EnumSet<Control> WATCHED =
-            EnumSet.of(Control.DMS, Control.SLW);
+            EnumSet.of(Control.DMS, Control.SLW, Control.CHIME);
 
     /**
      * Keeps the {@link #WATCHED} controls the pass verified off for {@link #WATCH_MAX_MS}: a DMS
-     * callback reporting a switch on, or SLW reading on at the re-check, runs that control's pass
-     * again (live opt-in, motion gate and readback as above), at most {@link #MAX_REAPPLY} times
-     * with a backoff. A moving car ends the watch, unless the while-driving opt-in is in force.
+     * callback reporting a switch the owner keeps off as on, or SLW / chime reading on at the
+     * re-check, runs that control's pass again (live opt-in, motion gate and readback as above), at
+     * most {@link #MAX_REAPPLY} times with a backoff. A moving car ends the watch, unless the
+     * while-driving opt-in is in force.
      */
     private static void watch(Context context, BydDataCollector collector, Eligibility e,
             DiLink5DmsSettingsClient.Session dms, long cycle, DiLink5AssistOffStatus status,
@@ -702,7 +723,7 @@ public final class DiLink5AssistOffApplier {
                 }
                 for (Control control : watched) {
                     if (control != Control.DMS && !recheck) continue;
-                    boolean on = control == Control.DMS ? dms.unwanted()
+                    boolean on = control == Control.DMS ? dms.unwanted(e.dmsMode())
                             : readsOn(context, collector.diLink5DiPilotDeviceForAssistOff(), control);
                     if (on) backOn.add(control); else backOn.remove(control);
                 }

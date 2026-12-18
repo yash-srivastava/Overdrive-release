@@ -616,13 +616,25 @@
                         <div class="setting-row" data-advanced="1" id="survAssistOffDmsRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_dms">Driver monitoring (Cabin Perception) off every time the car turns on</div>
-                                <div class="setting-desc" data-i18n="surveillance.assist_off_dms_readback_desc">Turns the driver monitoring switches (monitoring, fatigue, attention) off each time the car turns on, then checks that they are off. If the car turns them back on within the first 5 minutes, OverDrive switches them off again (up to 3 times). Only while the car is stopped, unless &quot;Apply even when already driving&quot; is on.</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_dms_readback_desc">Turns the driver monitoring switches (monitoring, fatigue, attention, or only the distraction alerts, as chosen below) off each time the car turns on, then checks that they are off. If the car turns them back on within the first 5 minutes, OverDrive switches them off again (up to 3 times). Only while the car is stopped, unless &quot;Apply even when already driving&quot; is on.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="survAssistOffDms" disabled onchange="SurvSettings.toggleAssistOff('dms')">
                                     <span class="toggle-slider"></span>
                                 </label>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="survAssistOffDmsModeRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.assist_off_dms_mode">Driver monitoring: what to turn off</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_dms_mode_desc">&quot;Distraction alerts only&quot; keeps monitoring and the fatigue warning on and turns only the distraction (attention) alerts off.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="survAssistOffDmsMode" disabled onchange="SurvSettings.setAssistOffDmsMode(this.value)">
+                                    <option value="all" data-i18n="surveillance.assist_off_dms_mode_all">All three switches</option>
+                                    <option value="distraction" data-i18n="surveillance.assist_off_dms_mode_distraction">Distraction alerts only</option>
+                                </select>
                             </div>
                         </div>
                         <div class="setting-row" data-advanced="1" id="survAssistOffSlwRow">
@@ -633,6 +645,18 @@
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="survAssistOffSlw" disabled onchange="SurvSettings.toggleAssistOff('slw')">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="survAssistOffChimeRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.assist_off_chime">Speed-limit change chime off every time the car turns on</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_chime_desc">Turns off the chime the car plays when the speed limit changes, each time the car turns on, then checks that it is off. If the car turns it back on within the first 5 minutes, OverDrive switches it off again (up to 3 times). Only while the car is stopped, unless &quot;Apply even when already driving&quot; is on.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survAssistOffChime" disabled onchange="SurvSettings.toggleAssistOff('chime')">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
@@ -2128,7 +2152,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist1"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2"></script>
     <script src="../shared/safe-locations.js?v=8"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>
