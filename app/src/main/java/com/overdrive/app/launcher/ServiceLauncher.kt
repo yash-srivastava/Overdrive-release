@@ -145,6 +145,23 @@ class ServiceLauncher(
     }
 
     /**
+     * Drop only the keep-alive AccessibilityService from the enabled list; every other entry and the
+     * master switch stay. [onDone] gets the script's outcome line (null when it didn't run).
+     */
+    fun removeAccessibilityKeepAlive(onDone: (outcome: String?) -> Unit) {
+        adbShellExecutor.executeScript(AccessibilityRelist.removeScript(), object : AdbShellExecutor.ShellCallback {
+            override fun onSuccess(output: String) {
+                onDone(AccessibilityRelist.removeOutcome(output))
+            }
+
+            override fun onError(error: String) {
+                logManager.warn(TAG, "AccessibilityService removal failed: $error")
+                onDone(null)
+            }
+        })
+    }
+
+    /**
      * Apply power settings to keep WiFi and system active.
      */
     fun applyPowerSettings(callback: LaunchCallback) {

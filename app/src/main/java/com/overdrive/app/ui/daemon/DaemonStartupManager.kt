@@ -105,6 +105,8 @@ class DaemonStartupManager(
         // re-listed nothing (ADB not up, a bind under way) leaves the attempt to a later enable.
         private val a11yRelisted = java.util.concurrent.atomic.AtomicBoolean(false)
         private val a11yRelistRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+        // DiLink 5: whether this car has what the seat-position capture watches (null: not looked up yet).
+        @Volatile private var seatCaptureTargets: Boolean? = null
         // Last staged Tailscale launch: the lead and optional stages must not overlap it.
         private val tailscaleStageLaunchAtMs = java.util.concurrent.atomic.AtomicLong(0L)
         private const val HEALTH_CHECK_INTERVAL_MS = 30_000L  // 30 seconds
@@ -1493,6 +1495,12 @@ class DaemonStartupManager(
      * will not kill an active AccessibilityService even after 24+ hours.
      */
     private fun enableAccessibilityKeepAlive() {
+        // DiLink 5 force-stops the app at every switch-off and its wheel keys skip Android input, so the
+        // keep-alive buys nothing there: it stays listed only while something uses it, else only ours goes.
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() && !diLink5AccessibilityNeeded()) {
+            removeAccessibilityKeepAliveOnDiLink5()
+            return
+        }
         // Check if already running in-process first
         if (com.overdrive.app.services.KeepAliveAccessibilityService.isRunning()) {
             log.info(TAG, "AccessibilityService already running")
@@ -1515,6 +1523,59 @@ class DaemonStartupManager(
             }
             override fun onError(error: String) { log.warn(TAG, "AccessibilityService enable failed: $error (non-fatal)") }
         })
+    }
+
+    /**
+     * DiLink 5 users of the service: key mapping, home-screen-only glass widgets (they hide on its
+     * window events), ADB recovery (its wireless-debugging dialog auto-confirm) and seat-position
+     * long-press capture (its targets exist on this car, or a car slot was already captured). An
+     * unreadable config, store or resource lookup keeps it.
+     */
+    private fun diLink5AccessibilityNeeded(): Boolean = try {
+        val root = com.overdrive.app.config.UnifiedConfigManager.readDurableConfigStrict()
+        val widgets = root.optJSONObject("glassWidgets")
+        val adb = root.optJSONObject("adbRecovery")
+        root.optJSONObject("keymap")?.optBoolean("enabled", false) == true ||
+            (widgets != null && widgets.optBoolean("enabled", false) && widgets.optString("mode") != "global") ||
+            adb?.optBoolean("dialogAutoConfirm", false) == true ||
+            adb?.optBoolean("automaticRestore", false) == true ||
+            seatCaptureTargetsPresent() ||
+            hasCapturedSeatPosition()
+    } catch (_: Throwable) {
+        true
+    }
+
+    /**
+     * What KeepAliveAccessibilityService's long-press capture matches: the seat settings' location1..3
+     * buttons and the floating seat widget. Looked up once per process; a lookup that throws isn't kept.
+     */
+    private fun seatCaptureTargetsPresent(): Boolean = seatCaptureTargets
+        ?: (hasResource("com.byd.carsettings", "location1", "id") ||
+            hasResource("com.byd.diLinkAccount", "window_glb_driver_pos", "layout"))
+            .also { seatCaptureTargets = it }
+
+    /** A missing package counts as no; any other lookup error is thrown. */
+    private fun hasResource(pkg: String, name: String, type: String): Boolean = try {
+        context.packageManager.getResourcesForApplication(pkg).getIdentifier(name, type, pkg) != 0
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+        false
+    }
+
+    /** Read directly: the store's own error log is daemon-side. Absent store: none captured. */
+    private fun hasCapturedSeatPosition(): Boolean {
+        val store = com.overdrive.app.byd.PositionStore.STORE_FILE
+        val file = java.io.File(store).takeIf { it.isFile } ?: java.io.File("$store.bak").takeIf { it.isFile }
+            ?: return false
+        val positions = org.json.JSONObject(file.readText()).optJSONArray("positions") ?: return false
+        return (0 until positions.length()).any { positions.optJSONObject(it)?.optString("source") == "captured" }
+    }
+
+    /** Turning key mapping on lists the service again (KeymapApiHandler's enable edge and watchdog). */
+    private fun removeAccessibilityKeepAliveOnDiLink5() {
+        com.overdrive.app.launcher.ServiceLauncher(context, adbLauncher.adbShellExecutor, log)
+            .removeAccessibilityKeepAlive { outcome ->
+                log.info(TAG, "[A11y] DiLink 5, unused: ${outcome ?: "removal did not run"}")
+            }
     }
 
     /**
