@@ -290,6 +290,9 @@ public class GenAiVoiceCommandTest {
         // The media_app field guide covers both intents.
         String guide = GenAiVoiceCommand.fieldGuide();
         assertTrue(guide.contains("For media.search and media.play, the app the driver named"));
+        // nav.go allows the car's own map among the named maps.
+        assertTrue(guide.contains("for nav.go, exactly one of Google Maps, Waze, Telenav, "
+                + "car map (the car's own map) or OverDrive map (this app's own map)"));
     }
 
     private static JSONObject sentinels() throws Exception {

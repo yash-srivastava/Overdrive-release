@@ -24,17 +24,20 @@ public class VoiceNavigatorTest {
                 + "  Activity #1:\n"
                 + "    priority=0 preferredOrder=0 match=0x208000 specificIndex=-1 isDefault=true\n"
                 + "    com.example.apps.maps.automotive/com.google.android.maps.MapsActivity\n";
-        // The car's built-in map answers the query but is left out, so only the other app is kept.
-        assertEquals(1, VoiceNavigator.geoPackages(output).size());
-        assertEquals("com.example.apps.maps.automotive", VoiceNavigator.geoPackages(output).get(0));
+        // The car's built-in map answers the query and is offered as a map app, so both are kept.
+        assertEquals(2, VoiceNavigator.geoPackages(output).size());
+        assertEquals("com.neusoft.na.navigation", VoiceNavigator.geoPackages(output).get(0));
+        assertEquals("com.example.apps.maps.automotive", VoiceNavigator.geoPackages(output).get(1));
     }
 
     @Test
-    public void geoPackagesSkipsTheCarBuiltinMap() {
+    public void geoPackagesKeepsTheCarBuiltinMapOnce() {
         String output = "com.neusoft.na.navigation/com.neusoft.na.mots.MainActivity\n"
+                + "com.neusoft.na.navigation/com.neusoft.na.mots.MainActivity\n"
                 + "com.waze/.WazeActivity\n";
-        assertEquals(1, VoiceNavigator.geoPackages(output).size());
-        assertEquals("com.waze", VoiceNavigator.geoPackages(output).get(0));
+        assertEquals(2, VoiceNavigator.geoPackages(output).size());
+        assertEquals("com.neusoft.na.navigation", VoiceNavigator.geoPackages(output).get(0));
+        assertEquals("com.waze", VoiceNavigator.geoPackages(output).get(1));
     }
 
     @Test
@@ -66,8 +69,9 @@ public class VoiceNavigatorTest {
     // ---- needsCoordinates ----
 
     @Test
-    public void needsCoordinatesOnlyForTelenav() {
+    public void needsCoordinatesForTelenavAndTheCarMap() {
         assertTrue(VoiceNavigator.needsCoordinates(VoiceNavigator.TELENAV));
+        assertTrue(VoiceNavigator.needsCoordinates(VoiceNavigator.CAR_MAP));
         assertFalse(VoiceNavigator.needsCoordinates(VoiceNavigator.GOOGLE_MAPS));
         assertFalse(VoiceNavigator.needsCoordinates(VoiceNavigator.WAZE));
     }
@@ -144,12 +148,19 @@ public class VoiceNavigatorTest {
         assertEquals("waze", VoiceNavigator.mapChoice("Waze"));
         assertEquals("telenav", VoiceNavigator.mapChoice("Telenav"));
         assertEquals("overdrive", VoiceNavigator.mapChoice("OverDrive map"));
+        // The car's map names, checked after overdrive so it never reads as overdrive.
+        assertEquals("car", VoiceNavigator.mapChoice("car map"));
+        assertEquals("car", VoiceNavigator.mapChoice("BYD"));
+        assertEquals("car", VoiceNavigator.mapChoice("car navigation"));
+        assertEquals("car", VoiceNavigator.mapChoice("builtin map"));
+        assertEquals("car", VoiceNavigator.mapChoice("onboard"));
+        assertEquals("car", VoiceNavigator.mapChoice("car"));
+        // "overdrive" never reads as the car's map.
+        assertEquals("overdrive", VoiceNavigator.mapChoice("overdrive map"));
         assertEquals("", VoiceNavigator.mapChoice("maps"));
         assertEquals("", VoiceNavigator.mapChoice("map"));
         assertEquals("other", VoiceNavigator.mapChoice("HERE"));
         assertEquals("other", VoiceNavigator.mapChoice("Apple Maps"));
-        assertEquals("other", VoiceNavigator.mapChoice("car map"));
-        assertEquals("other", VoiceNavigator.mapChoice("BYD"));
     }
 
     @Test
@@ -177,6 +188,15 @@ public class VoiceNavigatorTest {
                 VoiceNavigator.appOrder(null));
         assertEquals(list("overdrive", "google", "waze", "telenav", "geo"),
                 VoiceNavigator.appOrder("something else"));
+    }
+
+    @Test
+    public void appOrderNeverContainsTheCarMap() {
+        for (String preferred : new String[] {null, "overdrive", "waze", "gmaps", "car",
+                "something else"}) {
+            assertFalse("preferred=" + preferred,
+                    VoiceNavigator.appOrder(preferred).contains("car"));
+        }
     }
 
     // ---- openFirst ----
@@ -277,10 +297,10 @@ public class VoiceNavigatorTest {
     // ---- navigate ----
 
     @Test
-    public void navigateTreatsTheCarBuiltinMapAsAnUnknownMap() {
+    public void navigateNamesTheCarMapNotOnTheCar() {
         VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "car map", "", "s", null);
         assertEquals(VoiceIntentExecutor.FAILED, r.code);
-        assertTrue(r.message, r.message.contains("not on the car or cannot be used by voice"));
+        assertTrue(r.message, r.message.contains("The car's own map is not on the car."));
     }
 
     @Test
@@ -393,6 +413,38 @@ public class VoiceNavigatorTest {
     }
 
     @Test
+    public void carMapCommandStartsTheBuiltinActivityWithTheGeoLink() {
+        VoiceNavigator.Place target =
+                new VoiceNavigator.Place("Big C 'x' (Chiang Mai)", 18.7883, 98.9853);
+        String cmd = VoiceNavigator.carMapCommand(target);
+        assertEquals("am start -a android.intent.action.VIEW -f 0x10000000 -n "
+                + "com.neusoft.na.navigation/com.neusoft.na.mots.MainActivity -d '"
+                + "geo:18.788300,98.985300?q=18.788300,98.985300"
+                + "(Big%20C%20%27x%27%20%28Chiang%20Mai%29)'", cmd);
+        // The encoded label has no raw space and no extra quote inside its single-quoted value.
+        int uriStart = cmd.indexOf("-d '") + 4; // after the opening quote
+        int uriEnd = cmd.indexOf("'", uriStart);
+        assertEquals(cmd.length() - 1, uriEnd); // the closing quote is the last character
+        String uri = cmd.substring(uriStart, uriEnd);
+        assertFalse(uri, uri.contains(" "));
+        assertFalse(uri, uri.contains("'"));
+        assertTrue(uri, uri.contains("%27")); // the single quote is encoded
+    }
+
+    @Test
+    public void carMapMessageNamesThePlaceAndTheDistance() {
+        VoiceNavigator.Place target = new VoiceNavigator.Place("Big C", 13.7563, 100.5018);
+        String withKm = VoiceNavigator.carMapMessage(target, 12.0);
+        assertTrue(withKm, withKm.contains("The car's map was opened with the route to Big C"));
+        assertTrue(withKm, withKm.contains(", about 12 km away"));
+        assertFalse(withKm, withKm.contains("Navigating"));
+        // The distance is left out when it is unknown (no fix).
+        String noKm = VoiceNavigator.carMapMessage(target, Double.NaN);
+        assertTrue(noKm, noKm.contains("The car's map was opened with the route to Big C."));
+        assertFalse(noKm, noKm.contains("km away"));
+    }
+
+    @Test
     public void overDriveMapStartedReadsTheResultCode() {
         assertTrue(VoiceNavigator.overDriveMapStarted("Broadcast completed: result=1"));
         assertFalse(VoiceNavigator.overDriveMapStarted("Broadcast completed: result=0"));
@@ -450,6 +502,26 @@ public class VoiceNavigatorTest {
         assertEquals(580.0, p.km, 0.0001);
         // The token is one-time: the same token does not give the place a second time.
         assertNull(VoiceNavigator.takeConfirmed("s", r.confirmToken));
+    }
+
+    @Test
+    public void confirmPlaceAsksToConfirmForTheCarMap() {
+        VoiceNavigator.Result r = VoiceNavigator.confirmPlace("s", "car", farTarget("Big C", 580.0));
+        assertEquals(VoiceIntentExecutor.NEEDS_CONFIRMATION, r.code);
+        assertNotNull(r.confirmToken);
+        assertTrue(r.message, r.message.contains("Big C"));
+        assertTrue(r.message, r.message.contains("580 km away"));
+        assertTrue(r.message, r.message.contains("Is this the right place?"));
+    }
+
+    @Test
+    public void takeConfirmedGivesBackTheCarMapThatAsked() {
+        VoiceNavigator.Result r = VoiceNavigator.confirmPlace("s", "car",
+                altTarget("Big C", Double.NaN));
+        VoiceNavigator.Confirmed p = VoiceNavigator.takeConfirmed("s", r.confirmToken);
+        assertNotNull(p);
+        assertEquals("car", p.map);
+        assertEquals("Big C", p.place.label);
     }
 
     @Test
