@@ -548,6 +548,47 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v72.1: Voice That Uses Your Apps, Climate Like the Car & More DiLink 5 Controls
+
+#### 🏠 OverDrive Launcher
+
+- **Climate like the car** — Whole degrees with LO and HI, MAX, hold an arrow to repeat, and bigger bar arrows.
+- **Music source** — Pick the audio source from the Music card; the cluster shows which one is playing.
+- **Follows OverDrive's language** — The launcher uses OverDrive's app language unless you picked one for the launcher.
+- **Panes** — No blank pane after BYD's camera view, the camera view is never pulled into a pane, and a pane app's keyboard shows on the head unit again on DiLink 5.
+- **Reverse camera view** — The bar over BYD's camera view stays solid and fills the whole band.
+- **Smoother home** — The drive home redraws only what changed.
+- **Languages** — Updated Italian.
+
+##### 🎛️ Custom Layouts
+
+- **Sealion 7** — A blind-spot slot on the HDMI cluster, and the cluster window hides and comes back instead of ending.
+- **DiLink 5** — The cluster HUD draws on its own thread, so it stays smooth.
+
+#### 🚗 OverDrive Core
+
+- **Voice uses your apps** — Open an app by name, play or search in the music app you name, and navigate in the map you name (Google Maps, Waze, Telenav, OverDrive's map or the car's map). With no map named, it follows the Default navigation app setting.
+- **Voice finds the right place** — A place not found under its name is looked up under its other name (local or English), and the assistant asks before it opens it.
+- **Voice choices and quieter music** — Choose the assistant's voice for OpenAI and Gemini, and music that starts during a conversation is turned down.
+- **Driving guard** — Opening a video app or YouTube search results by voice follows the Full-screen media guard while driving.
+- **Assistant chat** — Looks up the car data it needs by itself, and gives longer answers.
+- **Simpler pages** — In the new interface, Recording and Sentry settings fit on one simple page.
+- **DiLink 5** — More settings read back (seat, ambient light, HUD, wheel, sunshade, steering and brake feel, regen), HUD height and heated wheel level, remaining kWh and outside temperature, trips from the car's own counters, range in miles cars, and a lighter start.
+- **Assist off on Sealion 7** — Driver monitoring stays off (or keeps only distraction alerts), and the speed-limit change chime can be switched off.
+- **Sealion 7** — Blind-spot view follows the turn signal.
+- **Walk-away lock** — Away holds through a brief weak Bluetooth reading, as long as every reading still says you're leaving.
+- **BYD100F** — Parked Sentry without the 4-minute limit, and ADB comes back by itself.
+- **SD card** — A card Android marked unmountable is tried again.
+- **Key mapping** — DiLink 5 steering-wheel buttons can be picked by name.
+- **Auto-start** — The setup guide shows again when the accessibility service never connected.
+- **Privacy and logs** — Exported logs hide every IP address, and routine messages no longer flood the logs.
+- **Clearer English** — Plain words for Live View and live voice errors.
+- **Languages** — Updated Italian.
+
+#### 🙏 Thanks
+
+Thanks to [K02ncha1K0](https://github.com/K02ncha1K0) for the voice app, music and map commands, the voice picker and the DiLink 5 wheel buttons, [Kiroha](https://github.com/Kiroha) for the simple Recording and Sentry pages and the clearer English, [Obegg](https://github.com/Obegg) for the Sentry and log fixes, and [stecekk](https://github.com/stecekk) for Italian.
+
 ### v72.0: Community Home Designs, Car Tiles & Hide OverDrive in Service Mode
 
 #### 🏠 OverDrive Launcher
