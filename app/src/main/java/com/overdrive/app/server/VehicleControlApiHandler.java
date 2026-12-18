@@ -3384,6 +3384,18 @@ public class VehicleControlApiHandler {
                     return;
                 }
                 cmd = VehicleCommandRouter.AmbientColourCommand.rgb(rgb, zone);
+            } else if ("ambientColour".equals(target) && isDiLink5AutomationColour(req)) {
+                // A DiLink 5 automation restoring a captured colour above 31: the collector checks
+                // it against the car's own count. The pages keep 1-31.
+                String zone = req.has("zone") ? jsonString(req, "zone") : "both";
+                if (!"front".equals(zone) && !"rear".equals(zone) && !"both".equals(zone)) {
+                    response.put("success", false);
+                    response.put("error", "ambientColour zone must be front, rear, or both");
+                    HttpResponse.sendJson(out, response.toString());
+                    return;
+                }
+                cmd = new VehicleCommandRouter.AmbientColourCommand(
+                        jsonInteger(req, "value").intValue(), zone);
             } else if ("ambientColour".equals(target)) {
                 Integer value = jsonInteger(req, "value");
                 if (value == null || value.intValue() < 1 || value.intValue() > 31) {
@@ -3475,6 +3487,14 @@ public class VehicleControlApiHandler {
             response.put("error", e.getMessage());
             HttpResponse.sendJson(out, response.toString());
         }
+    }
+
+    /** A DiLink 5 automation's colour 32-127 (a captured one, say); only the collector knows the car's count. */
+    private static boolean isDiLink5AutomationColour(JSONObject req) {
+        Integer value = jsonInteger(req, "value");
+        return value != null && value.intValue() > 31 && value.intValue() <= 127
+                && HttpServer.isAutomationRequest()
+                && com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
     }
 
     /**
