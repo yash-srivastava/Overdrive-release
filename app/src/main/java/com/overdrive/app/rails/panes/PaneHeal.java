@@ -17,7 +17,9 @@ package com.overdrive.app.rails.panes;
  * again.
  *
  * <p>Also the policy for starts Android holds back (app switches stopped): asked again while the pane shows, ever
- * further apart, up to {@link #HELD_TRIES} times, and which showings are worth a look ({@link #checkOnShow}). Pure:
+ * further apart, up to {@link #HELD_TRIES} times; which showings are worth a look ({@link #checkOnShow}); and the
+ * answer of the watch that comes before any look ({@link #watchVerdict}): a healthy pane coming back is only watched,
+ * at no cost on screen, and looked at only when it showed the backdrop alone all through {@link #WATCH_MS}. Pure:
  * every input is passed in (uptime ms), so it runs in a plain JVM test. Host thread.
  */
 final class PaneHeal {
@@ -49,6 +51,17 @@ final class PaneHeal {
     static final long CHECK_HIDDEN_MS = 3_000L;
     /** A look this soon after the last one adds nothing (the pane showing and the view closing come together). */
     static final long CHECK_AGAIN_MS = 2_000L;
+
+    /**
+     * How long a pane that shows again is watched ({@link PaneWatch}) for a frame of its app before it is looked at:
+     * its first frame comes within a few milliseconds of the watch, its app's next ones as soon as it draws.
+     */
+    static final long WATCH_MS = 400L;
+    /** The watch's answers: still watching; a frame of the app (all is well); the backdrop alone; no frame at all. */
+    static final int WATCH_MORE = 0;
+    static final int WATCH_PICTURE = 1;
+    static final int WATCH_BARE = 2;
+    static final int WATCH_NO_FRAME = 3;
 
     /** panenav: a held start is asked again after this first, then ever further apart, up to {@link #HELD_MAX_MS}. */
     static final long HELD_MS = 5_500L;
@@ -169,6 +182,16 @@ final class PaneHeal {
     /** Whether a look at {@code now} adds anything after the last one at {@code lastAt} (-1: none). */
     static boolean checkAgain(long lastAt, long now) {
         return lastAt < 0L || now - lastAt >= CHECK_AGAIN_MS;
+    }
+
+    /**
+     * The watch's answer after {@code frames} frames, {@code picture} whether any was more than the backdrop alone,
+     * {@code ageMs} into it: a picture at once; the backdrop alone, or no frame at all, only at its end. Pure.
+     */
+    static int watchVerdict(int frames, boolean picture, long ageMs) {
+        if (picture) return WATCH_PICTURE;
+        if (ageMs < WATCH_MS) return WATCH_MORE;
+        return frames > 0 ? WATCH_BARE : WATCH_NO_FRAME;
     }
 
     /** How long after its {@code tries}-th hold (1, 2, ...) a held start is asked again. Pure. */

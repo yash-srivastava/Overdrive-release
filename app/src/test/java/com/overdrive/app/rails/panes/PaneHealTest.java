@@ -181,6 +181,21 @@ public class PaneHealTest {
     }
 
     @Test
+    public void aPaneComingBackIsOnlyWatchedAndLookedAtOnlyWhenItShowsTheBackdropAlone() {
+        // a frame of its app at any point of the watch: all is well, at once, and nothing on screen changes
+        assertEquals(PaneHeal.WATCH_PICTURE, PaneHeal.watchVerdict(1, true, 4L));
+        assertEquals(PaneHeal.WATCH_PICTURE, PaneHeal.watchVerdict(9, true, PaneHeal.WATCH_MS + 50L));
+        // the backdrop alone so far, or no frame yet: watched on through the moment
+        assertEquals(PaneHeal.WATCH_MORE, PaneHeal.watchVerdict(3, false, PaneHeal.WATCH_MS - 1));
+        assertEquals(PaneHeal.WATCH_MORE, PaneHeal.watchVerdict(0, false, 100L));
+        // then looked at (the look with its own probe, which brings the app back); no frame at all: its window decides
+        assertEquals(PaneHeal.WATCH_BARE, PaneHeal.watchVerdict(3, false, PaneHeal.WATCH_MS));
+        assertEquals(PaneHeal.WATCH_NO_FRAME, PaneHeal.watchVerdict(0, false, PaneHeal.WATCH_MS));
+        // a short grace: a healthy app's next frame is milliseconds away, a blank pane waits no longer than this
+        assertTrue(PaneHeal.WATCH_MS >= 300L && PaneHeal.WATCH_MS <= 500L);
+    }
+
+    @Test
     public void theViewClosingRightAfterTheShowingAddsNoSecondLook() {
         assertTrue(PaneHeal.checkAgain(-1L, T0));
         assertFalse(PaneHeal.checkAgain(T0, T0 + 900L));
