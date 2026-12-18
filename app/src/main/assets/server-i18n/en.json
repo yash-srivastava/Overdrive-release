@@ -1141,6 +1141,7 @@
     "media_pause": "Pause",
     "media_next": "Next Track",
     "media_previous": "Previous Track",
+    "media_source_next": "Next Audio Source",
     "volume_step": "Volume Up / Down",
     "volume_step_description": "Nudge a channel's volume up or down by one step.",
     "direction": "Direction",

@@ -5824,6 +5824,7 @@
     "media_play_pause": "Play / Pause",
     "media_next": "Next track",
     "media_previous": "Previous track",
+    "media_source_next": "Next audio source",
     "act_bsd": "Blind spot detection",
     "act_tsr": "Traffic sign recognition",
     "act_rcta": "Rear cross traffic alert",

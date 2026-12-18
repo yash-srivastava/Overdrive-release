@@ -1,0 +1,456 @@
+package com.overdrive.app.audio.source;
+
+import android.bluetooth.BluetoothAdapter;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.rails.ProjectionApps;
+import com.overdrive.rails.widgets.AudioSources;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * audiosrc: {@link AudioSourceHub}'s head unit in the camera daemon (shell UID). Everything it follows is a Binder
+ * callback, since this process can't register broadcast receivers: the platform's media sessions (shell holds
+ * MEDIA_CONTENT_CONTROL), each session's own callback, and BYD's media centre and radio listeners ({@link BydMediaCentre}).
+ * The rest is read when the hub reads: system properties ({@code persist.sys.byd.mediaMode}, {@code persist.sys.has.dab},
+ * {@code sys.carplay.connected}, {@code sys.androidauto.connect}), the phone link and core's own USB reading. The
+ * installed receivers and music apps are listed only on a full read.
+ *
+ * <p>Tracks, stations and app names are never logged.
+ */
+final class DaemonAudioPlatform implements AudioSourceHub.Platform {
+    private static final DaemonLogger logger = DaemonLogger.getInstance("AudioSources");
+    private static final String CARPLAY_PHONE = "sys.carplay.connected";
+    private static final String ANDROID_AUTO_PHONE = "sys.androidauto.connect";
+    private static final String MEDIA_MODE = "persist.sys.byd.mediaMode";
+    private static final String HAS_DAB = "persist.sys.has.dab";
+    private static final String MEDIA_BROWSER = "android.media.browse.MediaBrowserService";
+
+    private final BydMediaCentre byd = new BydMediaCentre(DaemonAudioPlatform::context);
+    private HandlerThread thread;
+    private Handler handler;
+
+    // hub thread: the package facts of the last full read
+    private boolean packagesRead;
+    private boolean mediaCentre;
+    @Nullable private String dabApp, carplay, androidAuto;
+    private List<AudioSourceRules.App> apps = Collections.emptyList();
+
+    // hub thread: what is followed
+    @Nullable private MediaSessionManager sessions;
+    @Nullable private MediaSessionManager.OnActiveSessionsChangedListener sessionsListener;
+    private final ArrayList<MediaController> watched = new ArrayList<>();
+    @Nullable private MediaController.Callback sessionCallback;
+    @Nullable private Runnable changed;
+    private boolean bydTapped;
+    private boolean radioTapped;
+
+    @Nullable
+    private static Context context() {
+        return com.overdrive.app.daemon.CameraDaemon.getAppContext();
+    }
+
+    private synchronized Handler handler() {
+        if (handler == null) {
+            thread = com.overdrive.app.daemon.DaemonThreads.handlerThread("AudioSources",
+                    com.overdrive.app.daemon.DaemonThreads.Work.FEED);
+            thread.start();
+            handler = new Handler(thread.getLooper());
+        }
+        return handler;
+    }
+
+    // ── reads ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public void read(@NonNull AudioSourceRules.Car car, boolean full) {
+        Context ctx = context();
+        if (full || !packagesRead) readPackages(ctx);
+        car.mediaCentre = mediaCentre;
+        car.dabApp = dabApp;
+        car.carplay = carplay;
+        car.androidAuto = androidAuto;
+        car.apps.addAll(apps);
+        car.dab = prop(HAS_DAB);
+        if (carplay != null) car.carplayPhone = phone(carplay, CARPLAY_PHONE);
+        if (androidAuto != null) car.androidAutoPhone = phone(androidAuto, ANDROID_AUTO_PHONE);
+        if (mediaCentre) {
+            car.bluetoothAudio = bluetoothAudio();
+            car.usb = usb();
+            car.bydMode = parseInt(prop(MEDIA_MODE));
+            car.bydType = byd.mediaType();
+            car.bydPlay = byd.playState();
+        }
+        readSessions(ctx, car);
+        if (mediaCentre && AudioSources.RADIO.equals(AudioSourceRules.bydSource(car.bydType, car.bydMode))) {
+            int[] r = byd.radio();
+            car.radioBand = r[0];
+            car.radioFreq = r[1];
+        }
+    }
+
+    private void readPackages(@Nullable Context ctx) {
+        packagesRead = true;
+        PackageManager pm = ctx == null ? null : ctx.getPackageManager();
+        if (pm == null) return;
+        mediaCentre = installed(pm, AudioSourceRules.MEDIA_CENTRE);
+        dabApp = installed(pm, AudioSourceRules.DAB_APP) ? AudioSourceRules.DAB_APP : null;
+        carplay = first(pm, ProjectionApps.CARPLAY, ProjectionApps.CARPLAY_DILINK5);
+        androidAuto = first(pm, ProjectionApps.ANDROID_AUTO, ProjectionApps.ANDROID_AUTO_SINK, ProjectionApps.ANDROID_AUTO_DILINK5);
+        apps = musicApps(pm);
+        logger.info("audio sources: media centre " + (mediaCentre ? "yes" : "no") + ", " + apps.size() + " music apps"
+                + (carplay != null ? ", CarPlay" : "") + (androidAuto != null ? ", Android Auto" : ""));
+    }
+
+    /**
+     * The installed music apps: those with a media browser service or Android's music category, and those with only a
+     * media button receiver while they hold a session (a player, not every app that hears the keys). Launchable ones.
+     */
+    private List<AudioSourceRules.App> musicApps(PackageManager pm) {
+        Set<String> strong = new HashSet<>();
+        Set<String> weak = new HashSet<>();
+        collect(services(pm, new Intent(MEDIA_BROWSER)), strong);
+        collect(activities(pm, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)), strong);
+        collect(receivers(pm, new Intent(Intent.ACTION_MEDIA_BUTTON)), weak);
+        Set<String> live = new HashSet<>();
+        Context ctx = context();
+        MediaSessionManager m = ctx == null ? null : ctx.getSystemService(MediaSessionManager.class);
+        try {
+            if (m != null) for (MediaController c : m.getActiveSessions(null)) live.add(c.getPackageName());
+        } catch (Throwable ignored) {
+            // sessions unreadable: the strong kinds only
+        }
+        List<AudioSourceRules.App> out = new ArrayList<>();
+        Set<String> all = new HashSet<>(strong);
+        for (String p : weak) if (live.contains(p)) all.add(p);
+        for (String p : all) {
+            if (AudioSourceRules.systemPlayer(p) || !AudioSources.validPackage(p)) continue;
+            try {
+                if (pm.getLaunchIntentForPackage(p) == null) continue;
+                CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(p, 0));
+                out.add(new AudioSourceRules.App(p, label == null ? null : label.toString()));
+            } catch (Throwable ignored) {
+                // gone meanwhile
+            }
+            if (out.size() >= AudioSources.MAX) break;
+        }
+        return out;
+    }
+
+    private static void collect(List<ResolveInfo> list, Set<String> into) {
+        for (ResolveInfo r : list) {
+            String p = r.serviceInfo != null ? r.serviceInfo.packageName : r.activityInfo != null ? r.activityInfo.packageName : null;
+            if (p != null) into.add(p);
+        }
+    }
+
+    private static List<ResolveInfo> services(PackageManager pm, Intent i) {
+        try { return pm.queryIntentServices(i, 0); } catch (Throwable t) { return Collections.emptyList(); }
+    }
+
+    private static List<ResolveInfo> activities(PackageManager pm, Intent i) {
+        try { return pm.queryIntentActivities(i, 0); } catch (Throwable t) { return Collections.emptyList(); }
+    }
+
+    private static List<ResolveInfo> receivers(PackageManager pm, Intent i) {
+        try { return pm.queryBroadcastReceivers(i, 0); } catch (Throwable t) { return Collections.emptyList(); }
+    }
+
+    private static boolean installed(PackageManager pm, String pkg) {
+        try {
+            return pm.getApplicationInfo(pkg, 0).enabled;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @Nullable
+    private static String first(PackageManager pm, String... pkgs) {
+        for (String p : pkgs) if (installed(pm, p)) return p;
+        return null;
+    }
+
+    /**
+     * A phone on a projection receiver: BYD's own receivers set [prop] to "1" while one is connected and leave it "0" or
+     * unset otherwise; another firmware's receiver may not set it at all, so there only "1" is known.
+     */
+    private static int phone(String pkg, String prop) {
+        String v = prop(prop);
+        if ("1".equals(v)) return AudioSourceRules.YES;
+        boolean byds = ProjectionApps.CARPLAY.equals(pkg) || ProjectionApps.ANDROID_AUTO.equals(pkg)
+                || ProjectionApps.ANDROID_AUTO_SINK.equals(pkg);
+        return byds && (v == null || v.isEmpty() || "0".equals(v)) ? AudioSourceRules.NO : AudioSourceRules.UNKNOWN;
+    }
+
+    /** A phone connected over Bluetooth, as the phone-link rules read it from the adapter (no proxies in this process). */
+    private static int bluetoothAudio() {
+        try {
+            com.overdrive.app.monitor.PhoneLink.Snapshot s = com.overdrive.app.monitor.PhoneLinkReader.read(
+                    BluetoothAdapter.getDefaultAdapter(), null, true);
+            if (!s.known) return AudioSourceRules.UNKNOWN;
+            return s.connected ? AudioSourceRules.YES : AudioSourceRules.NO;
+        } catch (Throwable t) {
+            return AudioSourceRules.UNKNOWN;
+        }
+    }
+
+    /** A USB drive as core's storage last found one; its absence isn't proof (it is looked for when recordings use it). */
+    private static int usb() {
+        try {
+            return com.overdrive.app.storage.StorageManager.getInstance().isUsbAvailable() ? AudioSourceRules.YES : AudioSourceRules.UNKNOWN;
+        } catch (Throwable t) {
+            return AudioSourceRules.UNKNOWN;
+        }
+    }
+
+    private void readSessions(@Nullable Context ctx, AudioSourceRules.Car car) {
+        MediaSessionManager m = sessions != null ? sessions : ctx == null ? null : ctx.getSystemService(MediaSessionManager.class);
+        if (m == null) return;
+        try {
+            for (MediaController c : m.getActiveSessions(null)) {
+                String pkg = c.getPackageName();
+                if (pkg == null) continue;
+                PlaybackState st = c.getPlaybackState();
+                boolean playing = st != null && (st.getState() == PlaybackState.STATE_PLAYING || st.getState() == PlaybackState.STATE_BUFFERING);
+                MediaMetadata md = c.getMetadata();
+                String title = md == null ? null : md.getString(MediaMetadata.METADATA_KEY_TITLE);
+                if (title == null && md != null && md.getDescription() != null && md.getDescription().getTitle() != null) {
+                    title = md.getDescription().getTitle().toString();
+                }
+                car.sessions.add(new AudioSourceRules.Session(pkg, playing, title));
+            }
+        } catch (SecurityException denied) {
+            // this process may not list sessions: the car's own sources still read
+        } catch (Throwable ignored) {
+            // a session went away while it was read
+        }
+    }
+
+    // ── following ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public void follow(@NonNull Runnable changed, @NonNull Runnable bydChanged, boolean radio) {
+        this.changed = changed;
+        Context ctx = context();
+        if (sessionsListener == null && ctx != null) {
+            try {
+                MediaSessionManager m = ctx.getSystemService(MediaSessionManager.class);
+                if (m != null) {
+                    MediaSessionManager.OnActiveSessionsChangedListener l = list -> {
+                        watch(list);
+                        Runnable r = this.changed;
+                        if (r != null) r.run();
+                    };
+                    m.addOnActiveSessionsChangedListener(l, null, handler());
+                    sessions = m;
+                    sessionsListener = l;
+                    watch(m.getActiveSessions(null));
+                }
+            } catch (Throwable t) {
+                logger.info("audio sources: media sessions can't be followed here (" + t.getClass().getSimpleName() + ")");
+            }
+        }
+        if (mediaCentre && !bydTapped) bydTapped = byd.listen(bydChanged);
+        if (radio && !radioTapped) {
+            radioTapped = byd.listenRadio(bydChanged);
+        } else if (!radio && radioTapped) {
+            byd.unlistenRadio();
+            radioTapped = false;
+        }
+    }
+
+    /** Hears each active session's state and track (sessions come and go with the list). */
+    private void watch(@Nullable List<MediaController> list) {
+        for (MediaController c : watched) {
+            try { c.unregisterCallback(callback()); } catch (Throwable ignored) { /* gone */ }
+        }
+        watched.clear();
+        if (list == null) return;
+        for (MediaController c : list) {
+            try {
+                c.registerCallback(callback(), handler());
+                watched.add(c);
+            } catch (Throwable ignored) {
+                // gone meanwhile
+            }
+        }
+    }
+
+    private MediaController.Callback callback() {
+        if (sessionCallback == null) {
+            sessionCallback = new MediaController.Callback() {
+                @Override
+                public void onPlaybackStateChanged(@Nullable PlaybackState state) {
+                    poke();
+                }
+
+                @Override
+                public void onMetadataChanged(@Nullable MediaMetadata metadata) {
+                    poke();
+                }
+
+                @Override
+                public void onSessionDestroyed() {
+                    poke();
+                }
+            };
+        }
+        return sessionCallback;
+    }
+
+    private void poke() {
+        Runnable r = changed;
+        if (r != null) r.run();
+    }
+
+    @Override
+    public void unfollow() {
+        changed = null;
+        MediaSessionManager m = sessions;
+        MediaSessionManager.OnActiveSessionsChangedListener l = sessionsListener;
+        sessions = null;
+        sessionsListener = null;
+        if (m != null && l != null) {
+            try { m.removeOnActiveSessionsChangedListener(l); } catch (Throwable ignored) { /* already gone */ }
+        }
+        watch(null);
+        if (bydTapped) byd.unlisten();
+        bydTapped = false;
+        if (radioTapped) byd.unlistenRadio();
+        radioTapped = false;
+    }
+
+    // ── switching ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public int start(@NonNull AudioSourceRules.Source s, @NonNull AudioSourceRules.Car car) {
+        if (ownByd(s)) return byd.play(s.kind, caller()) ? AudioSourceHub.STARTED : AudioSourceHub.FAILED;
+        MediaController c = controllerOf(s.pkg);
+        if (c == null) return AudioSourceHub.NEEDS_SCREEN;
+        try {
+            c.getTransportControls().play();
+            return AudioSourceHub.STARTED;
+        } catch (Throwable t) {
+            return AudioSourceHub.FAILED;
+        }
+    }
+
+    @Override
+    public boolean transport(@NonNull AudioSourceRules.Source s, int key, @NonNull AudioSourceRules.Car car) {
+        if (ownByd(s)) return byd.control(s.kind, key, caller());
+        MediaController c = controllerOf(s.pkg);
+        if (c == null) return false;
+        try {
+            MediaController.TransportControls t = c.getTransportControls();
+            switch (key) {
+                case com.overdrive.rails.widgets.WidgetsContract.AUDIO_PAUSE: t.pause(); break;
+                case com.overdrive.rails.widgets.WidgetsContract.AUDIO_NEXT: t.skipToNext(); break;
+                case com.overdrive.rails.widgets.WidgetsContract.AUDIO_PREVIOUS: t.skipToPrevious(); break;
+                default: t.play(); break;
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean canStart(@NonNull AudioSourceRules.Source s, @NonNull AudioSourceRules.Car car) {
+        if (ownByd(s)) return AudioSources.DAB.equals(s.kind) ? byd.canSwitchDab() : byd.canSwitch();
+        for (AudioSourceRules.Session x : car.sessions) if (x.pkg.equals(s.pkg)) return true;
+        return false;
+    }
+
+    @Override
+    public boolean switchesByd() {
+        return byd.canSwitch();
+    }
+
+    /** A source the media centre plays itself (DAB too, unless the firmware's separate DAB player has it). */
+    private static boolean ownByd(AudioSourceRules.Source s) {
+        return AudioSources.byd(s.kind) && !AudioSources.MEDIA.equals(s.kind) && AudioSourceRules.MEDIA_CENTRE.equals(s.pkg);
+    }
+
+    @Nullable
+    private MediaController controllerOf(@Nullable String pkg) {
+        if (pkg == null) return null;
+        Context ctx = context();
+        MediaSessionManager m = sessions != null ? sessions : ctx == null ? null : ctx.getSystemService(MediaSessionManager.class);
+        if (m == null) return null;
+        try {
+            for (MediaController c : m.getActiveSessions(null)) if (pkg.equals(c.getPackageName())) return c;
+        } catch (Throwable ignored) {
+            // unreadable
+        }
+        return null;
+    }
+
+    private static String caller() {
+        Context ctx = context();
+        String p = ctx == null ? null : ctx.getPackageName();
+        return p == null ? "com.overdrive.app" : p;
+    }
+
+    // ── the hub's thread and log ─────────────────────────────────────────────────────────────────────────────────
+
+    @Override
+    public long nowMs() {
+        return SystemClock.uptimeMillis();
+    }
+
+    @Override
+    public void post(@NonNull Runnable r, long delayMs) {
+        handler().postDelayed(r, Math.max(0L, delayMs));
+    }
+
+    @Override
+    public void cancel(@NonNull Runnable r) {
+        Handler h;
+        synchronized (this) {
+            h = handler;
+        }
+        if (h != null) h.removeCallbacks(r);
+    }
+
+    @Override
+    public void log(@NonNull String line) {
+        logger.info(line);
+    }
+
+    @Nullable
+    private static String prop(String key) {
+        try {
+            Object v = Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, key);
+            return v instanceof String ? ((String) v).trim() : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static int parseInt(@Nullable String v) {
+        if (v == null || v.isEmpty()) return -1;
+        try {
+            return Integer.parseInt(v);
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+}
