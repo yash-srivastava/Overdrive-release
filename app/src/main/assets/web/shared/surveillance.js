@@ -116,9 +116,6 @@ BYD.surveillance = {
         // server and is true only on a BYD100F head unit; the row is hidden elsewhere.
         byd100fParkedSentry: false,
         byd100fParkedSentrySupported: false,
-        // BYD100F test switch (#1911): lifts the parked window's 4-min cap. Shown
-        // only while the opt-in above is on.
-        byd100fParkedNoTimeLimit: false,
         // Startup switches save immediately. The server selects the available rows.
         assistOff: { cpd: false, lda: false, elka: false, dms: false, slw: false, whileDriving: false },
         assistOffAvailable: false,
@@ -1754,7 +1751,7 @@ BYD.surveillance = {
             if (h) { h.style.opacity = inert ? '0.45' : ''; }
         };
         // Post-OFF surveillance controls (all inert when onOnly).
-        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survByd100fParkedSentry', 'survByd100fParkedNoTimeLimit', 'survLowPowerMode', 'lowSocCutoffSlider']
+        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survByd100fParkedSentry', 'survLowPowerMode', 'lowSocCutoffSlider']
             .forEach(dimRow);
         dimHint('lowSocCutoffHint');
         // Arm-mode + ACC-off-mode are btn-groups (no single input id) — dim by their
@@ -1774,7 +1771,7 @@ BYD.surveillance = {
         dimHint('armModeHint');
         dimHint('accOffModeHint');
         // Disable the underlying inputs too (defensive — not touch-only).
-        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survByd100fParkedSentry', 'survByd100fParkedNoTimeLimit', 'survLowPowerMode', 'lowSocCutoffSlider']
+        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survByd100fParkedSentry', 'survLowPowerMode', 'lowSocCutoffSlider']
             .forEach(function (id) {
                 const el = document.getElementById(id);
                 if (el) el.disabled = inert
@@ -2489,109 +2486,6 @@ BYD.surveillance = {
     },
 
     /**
-     * BYD100F test switch (#1911): lifts the parked window's 4-min camera cap. Same
-     * immediate-save, optimistic/revert contract as the opt-in above; turning ON asks
-     * for confirmation (it can lock the car's cameras until a reboot), turning OFF
-     * persists directly. The daemon reads it fresh on every window check.
-     */
-    toggleByd100fParkedNoTimeLimit() {
-        const el = document.getElementById('survByd100fParkedNoTimeLimit');
-        if (!el) return;
-        if (el.disabled) {
-            el.checked = (this.config.byd100fParkedNoTimeLimit === true);
-            return;
-        }
-        const on = el.checked;
-        const previous = this.config.byd100fParkedNoTimeLimit === true;
-        const self = this;
-        const t = (k, fb) => (BYD.i18n && BYD.i18n.t
-            ? (BYD.i18n.t(k) || fb) : fb);
-        const revert = function () {
-            if (el) el.checked = previous;
-            self.config.byd100fParkedNoTimeLimit = previous;
-        };
-
-        if (!on) {
-            this._persistByd100fParkedNoTimeLimit(false, el, previous);
-            return;
-        }
-        // The dialog is the tester's consent. If it is unavailable, fail safe.
-        if (!BYD.utils || !BYD.utils.confirmDialog) {
-            revert();
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(t('surveillance.byd100f_parked_no_limit_confirm_unavailable',
-                    'Confirmation unavailable — the 4-minute limit was not lifted'), 'error');
-            }
-            return;
-        }
-        const proceed = BYD.utils.confirmDialog({
-            title: t('surveillance.byd100f_parked_no_limit_confirm_title',
-                'Lift the 4-minute limit?'),
-            body: t('surveillance.byd100f_parked_no_limit_confirm_body',
-                'For testing only. Lifting the limit can lock the car\'s cameras (360 and '
-                + 'reverse view) until the head unit is rebooted. Turn this on only if you '
-                + 'are testing and accept that risk.'),
-            confirmLabel: t('surveillance.byd100f_parked_no_limit_confirm_ok', 'Lift the limit'),
-            cancelLabel: t('common.cancel', 'Cancel'),
-            danger: true
-        });
-        Promise.resolve(proceed).then(function (ok) {
-            if (!ok) {
-                revert();
-                return;
-            }
-            self._persistByd100fParkedNoTimeLimit(true, el, previous);
-        }).catch(function () {
-            revert();
-            if (BYD.utils && BYD.utils.toast) {
-                BYD.utils.toast(t('surveillance.byd100f_parked_no_limit_save_failed',
-                    'Could not save the 4-minute limit test setting'), 'error');
-            }
-        });
-    },
-
-    _persistByd100fParkedNoTimeLimit(on, el, previous) {
-        const self = this;
-        const t = (k, fb) => (BYD.i18n && BYD.i18n.t
-            ? (BYD.i18n.t(k) || fb) : fb);
-        const writeVersion = this._nextImmediateWrite('byd100fParkedNoTimeLimit');
-        this.config.byd100fParkedNoTimeLimit = on;
-        this.applyByd100fParkedSentryUI();
-        this._writeJson('/api/surveillance/config', { byd100fParkedNoTimeLimit: on })
-          .then(function () {
-              if (self.savedConfig) self.savedConfig.byd100fParkedNoTimeLimit = on;
-              if (!self._isLatestImmediateWrite(
-                      'byd100fParkedNoTimeLimit', writeVersion)) return;
-              self.config.byd100fParkedNoTimeLimit = on;
-              self.applyByd100fParkedSentryUI();
-              if (BYD.utils && BYD.utils.toast) {
-                  const msg = on
-                      ? t('surveillance.byd100f_parked_no_limit_saved_on',
-                          'Test: 4-minute parked limit lifted')
-                      : t('surveillance.byd100f_parked_no_limit_saved_off',
-                          'Test: 4-minute parked limit restored');
-                  BYD.utils.toast(msg, 'success');
-              }
-          }).catch(function (error) {
-              if (!self._isLatestImmediateWrite(
-                      'byd100fParkedNoTimeLimit', writeVersion)) return;
-              const persisted = self.savedConfig
-                  && typeof self.savedConfig.byd100fParkedNoTimeLimit === 'boolean'
-                  ? self.savedConfig.byd100fParkedNoTimeLimit : previous;
-              self.config.byd100fParkedNoTimeLimit = persisted;
-              if (el) el.checked = persisted;
-              self.applyByd100fParkedSentryUI();
-              if (BYD.utils && BYD.utils.toast) {
-                  const fallback = error && error.message
-                      ? error.message : 'Could not save the 4-minute limit test setting';
-                  BYD.utils.toast(t(
-                      'surveillance.byd100f_parked_no_limit_save_failed',
-                      fallback), 'error');
-              }
-          });
-    },
-
-    /**
      * BYD100F capability reflection (#1911): the opt-in row and the hero note are
      * shown only when the server reports byd100fParkedSentrySupported. The note
      * stays up while the opt-in is off; the toggle is inert in onOnly mode.
@@ -2609,15 +2503,6 @@ BYD.surveillance = {
         }
         const note = document.getElementById('byd100fParkedSentryNotice');
         if (note) note.style.display = (supported && !enabled) ? '' : 'none';
-        // Test switch (#1911): only while the opt-in is on.
-        const noLimitRow = document.getElementById('survByd100fParkedNoTimeLimitRow');
-        if (noLimitRow) noLimitRow.style.display = (supported && enabled) ? '' : 'none';
-        const noLimit = document.getElementById('survByd100fParkedNoTimeLimit');
-        if (noLimit) {
-            noLimit.checked = this.config.byd100fParkedNoTimeLimit === true;
-            noLimit.disabled = !supported || !enabled
-                || (this.config.operatingMode || 'onAndOff') === 'onOnly';
-        }
         this.renderSimple();
     },
 

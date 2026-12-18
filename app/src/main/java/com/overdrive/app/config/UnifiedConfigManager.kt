@@ -2821,16 +2821,6 @@ object UnifiedConfigManager {
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false)) ?: false
         } catch (t: Throwable) { false }
 
-    /** BYD100F only (#1911): the owner's test switch that lifts the parked Sentry 4-minute
-     *  camera limit ([com.overdrive.app.camera.Byd100fParkedWindow]). Fail-CLOSED (false); has
-     *  no effect unless [isByd100fParkedSentryEnabled] is also on. */
-    @JvmStatic
-    fun isByd100fParkedNoTimeLimitEnabled(): Boolean =
-        try {
-            (loadConfig().optJSONObject("surveillance")?.optBoolean(
-                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false)) ?: false
-        } catch (t: Throwable) { false }
-
     /** The hotspot config section — the USER'S INTENT for the WiFi hotspot:
      *  {enabled, ssid, password, dataCapMb, dataUsedBytes, proxySystemWide,
      *   proxyForClients, autoStartBoot, keepAlive, suppressedByHotspot,
