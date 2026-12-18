@@ -48,7 +48,10 @@ public final class VehicleSnapshot implements Parcelable {
     public static final int GROUP_SENTRY = 1 << 7;
     /** Environment: night by the sun, the car's light sensor. */
     public static final int GROUP_ENV = 1 << 8;
-    /** The selected car model, its paint and name; the car's ambient light colours (lv2-ambientaccent). */
+    /**
+     * The selected car model, its paint and name; the car's ambient light colours (lv2-ambientaccent); OverDrive's app
+     * language (applang).
+     */
     public static final int GROUP_VEHICLE = 1 << 9;
     /** Core's load: camera recording and SoC thermal level, for the launcher's fidelity gate. */
     public static final int GROUP_FIDELITY = 1 << 10;
@@ -102,6 +105,9 @@ public final class VehicleSnapshot implements Parcelable {
 
     /** lv2-drive2: energyMode, a plug-in hybrid's EV/HEV choice as the car's cluster shows it. */
     public static final int ENERGY_MODE_EV = 1, ENERGY_MODE_HEV = 2;
+
+    /** applang: {@link #appLanguage} while OverDrive follows the system's language. */
+    public static final String LANGUAGE_AUTO = "auto";
 
     // ── Header ───────────────────────────────────────────────────────────────────────────────────────────────────
     /** Core's send sequence; grows by one per parcel. */
@@ -305,6 +311,12 @@ public final class VehicleSnapshot implements Parcelable {
      * known). Shared between snapshots: never change it, replace it.
      */
     @Nullable public int[] ambientPalette;
+    /**
+     * applang (appended on the wire): OverDrive's app language as its language pickers hold it (the app's and the web
+     * UI's): a language tag core ships ("de", "zh-TW"), or {@link #LANGUAGE_AUTO} while OverDrive follows the system;
+     * null from an older core. The launcher shows its own surfaces in it.
+     */
+    @Nullable public String appLanguage;
 
     // ── FIDELITY ─────────────────────────────────────────────────────────────────────────────────────────────────
     /** A camera recording is being written. */
@@ -378,6 +390,7 @@ public final class VehicleSnapshot implements Parcelable {
             modelId = null; modelName = null; paintArgb = 0; phev = UNKNOWN; rightHandDrive = UNKNOWN;
             interiorArgb = 0;
             ambientArgb = 0; ambientPalette = null; // lv2-ambientaccent
+            appLanguage = null; // applang
         }
         if ((groups & GROUP_FIDELITY) != 0) {
             recording = UNKNOWN; thermalLevel = UNKNOWN; socTempC = Float.NaN;
@@ -443,6 +456,7 @@ public final class VehicleSnapshot implements Parcelable {
             modelId = o.modelId; modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev;
             rightHandDrive = o.rightHandDrive; interiorArgb = o.interiorArgb;
             ambientArgb = o.ambientArgb; ambientPalette = o.ambientPalette; // lv2-ambientaccent
+            appLanguage = o.appLanguage; // applang
         }
         if ((groups & GROUP_FIDELITY) != 0) {
             recording = o.recording; thermalLevel = o.thermalLevel; socTempC = o.socTempC;
@@ -519,7 +533,8 @@ public final class VehicleSnapshot implements Parcelable {
         if (!Objects.equals(modelId, o.modelId) || !Objects.equals(modelName, o.modelName)
                 || paintArgb != o.paintArgb || phev != o.phev || rightHandDrive != o.rightHandDrive
                 || interiorArgb != o.interiorArgb
-                || ambientArgb != o.ambientArgb || !Arrays.equals(ambientPalette, o.ambientPalette)) { // lv2-ambientaccent
+                || ambientArgb != o.ambientArgb || !Arrays.equals(ambientPalette, o.ambientPalette) // lv2-ambientaccent
+                || !Objects.equals(appLanguage, o.appLanguage)) { // applang
             mask |= GROUP_VEHICLE;
         }
         if (recording != o.recording || thermalLevel != o.thermalLevel || !same(socTempC, o.socTempC)) {
@@ -621,6 +636,7 @@ public final class VehicleSnapshot implements Parcelable {
                 p.writeString(modelId); p.writeString(modelName); p.writeInt(paintArgb); p.writeInt(phev);
                 p.writeInt(rightHandDrive); p.writeInt(interiorArgb); // appended: older readers skip it
                 p.writeInt(ambientArgb); writePalette(p, ambientPalette); // lv2-ambientaccent: appended
+                p.writeString(appLanguage); // applang: appended
                 break;
             case GROUP_FIDELITY:
                 p.writeInt(recording); p.writeInt(thermalLevel); p.writeFloat(socTempC);
@@ -708,6 +724,7 @@ public final class VehicleSnapshot implements Parcelable {
                 interiorArgb = ParcelGroups.readInt(p, end, 0); // appended: an older writer leaves it 0
                 ambientArgb = ParcelGroups.readInt(p, end, 0); // lv2-ambientaccent: an older writer leaves it 0
                 ambientPalette = readPalette(p, end); // and this null
+                appLanguage = ParcelGroups.readString(p, end); // applang: an older writer leaves it null
                 break;
             case GROUP_FIDELITY:
                 recording = ParcelGroups.readInt(p, end, u); thermalLevel = ParcelGroups.readInt(p, end, u);
