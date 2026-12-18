@@ -133,6 +133,19 @@ public class VoiceAppOpenerTest {
         assertEquals("com.byd.localmusic", packageOf(apps, "music"));
     }
 
+    /** A map app that is not on the car must not match one that is, over the common word "maps". */
+    @Test
+    public void aMapNotOnTheCarDoesNotMatchTheCommonWordMaps() throws Exception {
+        JSONArray googleOnly = new JSONArray().put(app("com.google.android.apps.maps", "Google Maps"));
+        JSONArray vendorMaps = new JSONArray()
+                .put(app("app.morphe.android.apps.maps.automotive", "Maps"));
+        JSONArray telenav = new JSONArray().put(app("com.telenav.app", "Telenav"));
+        for (JSONArray apps : new JSONArray[] {googleOnly, vendorMaps, telenav}) {
+            assertNull(VoiceAppOpener.match("Apple Maps", apps));
+            assertNull(VoiceAppOpener.match("HERE", apps));
+        }
+    }
+
     @Test
     public void youtubeAliasDoesNotEatYoutubeMusic() throws Exception {
         JSONArray apps = new JSONArray()

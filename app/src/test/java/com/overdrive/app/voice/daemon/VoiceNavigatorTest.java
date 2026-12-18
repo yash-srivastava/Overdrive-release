@@ -76,26 +76,6 @@ public class VoiceNavigatorTest {
         assertFalse(VoiceNavigator.needsCoordinates(VoiceNavigator.WAZE));
     }
 
-    // ---- askMessage ----
-
-    @Test
-    public void askMessageListsEveryAppAndTellsTheAssistantToAsk() {
-        String m = VoiceNavigator.askMessage("The map search did not find Big C.",
-                list("Waze", "Google Maps"));
-        assertTrue(m, m.contains("The map search did not find Big C."));
-        assertTrue(m, m.contains("No route was started"));
-        assertTrue(m, m.contains("Waze"));
-        assertTrue(m, m.contains("Google Maps"));
-        assertTrue(m, m.contains("Ask the driver"));
-        assertTrue(m, m.contains("media_app"));
-    }
-
-    @Test
-    public void askMessageIsJustTheReasonWhenNoAppsAreListed() {
-        assertEquals("The map search did not find Big C.",
-                VoiceNavigator.askMessage("The map search did not find Big C.", list()));
-    }
-
     @Test
     public void namedFailureSaysNoRouteWasStarted() {
         String m = VoiceNavigator.namedFailure("The map search did not find Big C.");
@@ -297,17 +277,22 @@ public class VoiceNavigatorTest {
     // ---- navigate ----
 
     @Test
-    public void navigateNamesTheCarMapNotOnTheCar() {
+    public void navigateUsesTheDefaultMapWhenTheCarMapIsNotOnTheCar() {
         VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "car map", "", "s", null);
-        assertEquals(VoiceIntentExecutor.FAILED, r.code);
-        assertTrue(r.message, r.message.contains("The car's own map is not on the car."));
+        // In a unit test nothing is installed, so the default-map flow ends at the plain geo:
+        // link and its code depends on the machine; only the reason and the absence of a
+        // question are asserted.
+        assertTrue(r.message, r.message.startsWith("The car's own map is not on the car."));
+        assertNull(r.confirmToken);
+        assertFalse(r.message, r.message.contains("Ask the driver"));
     }
 
     @Test
-    public void navigateRefusesANamedMapThatIsNotOnTheCar() {
+    public void navigateUsesTheDefaultMapWhenANamedMapIsNotOnTheCar() {
         VoiceNavigator.Result r = VoiceNavigator.navigate("Big C", "Waze", "", "s", null);
-        assertEquals(VoiceIntentExecutor.FAILED, r.code);
-        assertTrue(r.message, r.message.contains("Waze is not on the car."));
+        assertTrue(r.message, r.message.startsWith("Waze is not on the car."));
+        assertNull(r.confirmToken);
+        assertFalse(r.message, r.message.contains("Ask the driver"));
     }
 
     // ---- second name ----
@@ -406,34 +391,45 @@ public class VoiceNavigatorTest {
         assertTrue(VoiceNavigator.triesSecondName(code, "Big C Chiang Mai"));
     }
 
-    // ---- ask again for the map that asked first ----
+    // ---- usedInstead: the named map is not on the car, so the default map is used ----
 
     @Test
-    public void theAskAgainMessageSaysWhyAndNamesTheFirstMap() {
-        String m = VoiceNavigator.mapUnusableMessage("Waze is not on the car", "OverDrive's map");
-        assertTrue(m, m.contains("Waze is not on the car"));
-        assertTrue(m, m.contains("no other map was used"));
-        assertTrue(m, m.contains("OverDrive's map"));
-        assertTrue(m, m.contains("Ask whether to open the place in OverDrive's map instead"));
+    public void usedInsteadForDoneSaysWhereItOpenedAndToTellTheDriver() {
+        VoiceNavigator.Result done = new VoiceNavigator.Result(VoiceIntentExecutor.DONE,
+                "The destination Big C was sent to Waze, which works out the route and starts "
+                        + "by itself. Say it is being set up, not that guidance has started.");
+        VoiceNavigator.Result r = VoiceNavigator.usedInstead("Waze is not on the car.", done);
+        assertEquals(VoiceIntentExecutor.DONE, r.code);
+        assertNull(r.confirmToken);
+        assertTrue(r.message, r.message.contains("Waze is not on the car."));
+        assertTrue(r.message, r.message.contains("Another map is used instead"));
+        assertTrue(r.message, r.message.contains("say where the route opened"));
+        assertTrue(r.message, r.message.contains("tell the driver that in a few words"));
+        assertTrue(r.message, r.message.contains("The destination Big C was sent to Waze"));
     }
 
     @Test
-    public void askAgainKeepsThePlaceForTheMapThatAskedFirst() {
-        VoiceNavigator.Result first = VoiceNavigator.confirmPlace("s", "car",
-                farTarget("Big C", 580.0));
-        VoiceNavigator.Confirmed asked = VoiceNavigator.takeConfirmed("s", first.confirmToken);
-        VoiceNavigator.Result again = VoiceNavigator.askAgain(asked, "Waze is not on the car", "s");
-        assertEquals(VoiceIntentExecutor.NEEDS_CONFIRMATION, again.code);
-        assertNotNull(again.confirmToken);
-        assertTrue(again.message, again.message.contains("Waze is not on the car"));
-        assertTrue(again.message, again.message.contains("the car's map"));
-        // The new token gives the same place back for the map that asked first.
-        VoiceNavigator.Confirmed p = VoiceNavigator.takeConfirmed("s", again.confirmToken);
-        assertNotNull(p);
-        assertEquals("car", p.map);
-        assertEquals("Big C", p.place.label);
-        // The token the driver answered to is used up.
-        assertNull(VoiceNavigator.takeConfirmed("s", first.confirmToken));
+    public void usedInsteadForNeedsConfirmationKeepsTheTokenAndCode() {
+        VoiceNavigator.Result confirm = new VoiceNavigator.Result(
+                VoiceIntentExecutor.NEEDS_CONFIRMATION, "Is this the right place?", "TOKEN123");
+        VoiceNavigator.Result r = VoiceNavigator.usedInstead("Waze is not on the car.", confirm);
+        assertEquals(VoiceIntentExecutor.NEEDS_CONFIRMATION, r.code);
+        assertEquals("TOKEN123", r.confirmToken);
+        assertTrue(r.message, r.message.contains("Waze is not on the car."));
+        assertTrue(r.message, r.message.contains("Is this the right place?"));
+        assertFalse(r.message, r.message.contains("Another map is used instead"));
+    }
+
+    @Test
+    public void usedInsteadForFailedKeepsTheCodeAndMessage() {
+        VoiceNavigator.Result failed = new VoiceNavigator.Result(VoiceIntentExecutor.FAILED,
+                "No navigation app is installed.");
+        VoiceNavigator.Result r = VoiceNavigator.usedInstead("Waze is not on the car.", failed);
+        assertEquals(VoiceIntentExecutor.FAILED, r.code);
+        assertNull(r.confirmToken);
+        assertTrue(r.message, r.message.contains("Waze is not on the car."));
+        assertTrue(r.message, r.message.contains("No navigation app is installed."));
+        assertFalse(r.message, r.message.contains("Another map is used instead"));
     }
 
     @Test
