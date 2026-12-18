@@ -66,6 +66,8 @@ object DiLink5HostedProjectionBridge {
 
     private const val TX_CREATE = IBinder.FIRST_CALL_TRANSACTION
     internal const val TX_RELEASE_FROM_APP = IBinder.FIRST_CALL_TRANSACTION + 1
+    /** Sealion 7: the app re-added its hidden window; its new Surface backs the same content display. */
+    internal const val TX_SWAP_SURFACE = IBinder.FIRST_CALL_TRANSACTION + 2
     internal const val WAIT_MS = 3_000L
     private const val APP_OPS_WAIT_MS = 3_000L
     internal const val SHELL_UID = 2000
@@ -119,9 +121,12 @@ object DiLink5HostedProjectionBridge {
         val session: HostedSession,
         val display: VirtualDisplay,
         val owner: IBinder,
-        val death: IBinder.DeathRecipient
+        val death: IBinder.DeathRecipient,
+        val sealion7Hdmi: Boolean = false,
     ) {
         @Volatile var surfaceLost = false
+        /** Sealion 7: why the daemon withdrew the window; the app's release of it then reports this, not its own. */
+        @Volatile var withdrawTrigger = ""
     }
 
     private val binder = object : Binder() {
@@ -131,6 +136,7 @@ object DiLink5HostedProjectionBridge {
             when (code) {
                 TX_CREATE -> handleCreate(data, reply)
                 TX_RELEASE_FROM_APP -> handleAppRelease(data, reply)
+                TX_SWAP_SURFACE -> handleSurfaceSwap(data, reply)
                 else -> super.onTransact(code, data, reply, flags)
             }
     }
@@ -189,12 +195,14 @@ object DiLink5HostedProjectionBridge {
             if (Binder.getCallingUid() != expectedUid || version != PROTOCOL_VERSION ||
                 generation <= 0 || data.dataAvail() != 0
             ) return rejected(reply)
+            var trigger = ""
             val expectedRelease = synchronized(lock) {
                 pending.remove(generation)?.let {
                     it.cancelled = true
                     it.complete.countDown()
                 }
                 sessions[generation]?.surfaceLost = true
+                sessions[generation]?.takeIf { it.sealion7Hdmi }?.let { trigger = it.withdrawTrigger.ifEmpty { "window_released" } }
                 pendingReleases[generation]
             }
             // An unexpected Surface loss must not destroy the display that a density lease
@@ -204,7 +212,7 @@ object DiLink5HostedProjectionBridge {
                 overlayReleased,
                 releaseDisplay = { releaseDisplayOnly(generation) },
                 onUnexpectedLoss = {
-                    com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation)
+                    com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation, trigger)
                 },
             )
             expectedRelease?.let {
@@ -216,6 +224,41 @@ object DiLink5HostedProjectionBridge {
             true
         } catch (_: Throwable) {
             rejected(reply)
+        }
+    }
+
+    /** Sealion 7: a re-added window's Surface replaces the one its hide left behind; no new session. */
+    private fun handleSurfaceSwap(data: Parcel, reply: Parcel?): Boolean {
+        var surface: Surface? = null
+        try {
+            data.enforceInterface(DESCRIPTOR)
+            val daemonContext = context ?: return rejected(reply)
+            val expectedUid = TrustedAppUidResolver(daemonContext).resolve()
+            val version = data.readInt()
+            val generation = data.readLong()
+            val owner = data.readStrongBinder()
+            val present = data.readInt()
+            if (Binder.getCallingUid() != expectedUid || version != PROTOCOL_VERSION || generation <= 0 ||
+                owner == null || present != 1
+            ) return rejected(reply)
+            val next = Surface.CREATOR.createFromParcel(data).also { surface = it }
+            if (data.dataAvail() != 0 || !next.isValid) return rejected(reply)
+            val record = synchronized(lock) {
+                sessions[generation]?.takeIf { it.sealion7Hdmi && !it.surfaceLost && it.owner == owner }
+            }
+            val swapped = record != null && try {
+                record.display.setSurface(next)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            reply?.writeNoException()
+            reply?.writeInt(if (swapped) 1 else 0)
+            return true
+        } catch (_: Throwable) {
+            return rejected(reply)
+        } finally {
+            try { surface?.release() } catch (_: Throwable) {}
         }
     }
 
@@ -498,11 +541,18 @@ object DiLink5HostedProjectionBridge {
         sessions[generation]?.surfaceLost == false
     }
 
+    /** Sealion 7: the trigger [withdrawMapArea] recorded for [generation], or "". */
+    internal fun withdrawTrigger(generation: Long): String = synchronized(lock) { sessions[generation]?.withdrawTrigger.orEmpty() }
+
     /** Withdraw the physical window immediately; Cast restores the task before releasing its VD. */
-    internal fun withdrawMapArea(generation: Long, sealion7Hdmi: Boolean) {
-        synchronized(lock) { sessions[generation]?.surfaceLost = true }
+    internal fun withdrawMapArea(generation: Long, sealion7Hdmi: Boolean, trigger: String = "") {
+        synchronized(lock) {
+            sessions[generation]?.surfaceLost = true
+            // Kept before the app is asked to release, so its release reports the same trigger.
+            if (sealion7Hdmi) sessions[generation]?.takeIf { it.withdrawTrigger.isEmpty() }?.withdrawTrigger = trigger
+        }
         requestAppRelease(generation, sealion7Hdmi)
-        com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation)
+        com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation, if (sealion7Hdmi) trigger else "")
     }
 
     /**
@@ -615,13 +665,16 @@ object DiLink5HostedProjectionBridge {
                     it.complete.countDown()
                 }
             }
-            com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation)
+            val trigger = if (ticket.sealion7Geometry == null) "" else synchronized(lock) {
+                sessions[generation]?.withdrawTrigger.orEmpty().ifEmpty { "app_process_died" }
+            }
+            com.overdrive.app.launcher.DiLink5ClusterCast.onHostedSurfaceLost(generation, trigger)
         }
         try { owner.linkToDeath(death, 0) } catch (_: Throwable) {
             releaseOrRetain(generation, display)
             return null
         }
-        val record = Record(session, display, owner, death)
+        val record = Record(session, display, owner, death, ticket.sealion7Geometry != null)
         val published = synchronized(lock) {
             if (!HostedProjectionBoundary.canPublish(
                     pending[generation] === ticket,

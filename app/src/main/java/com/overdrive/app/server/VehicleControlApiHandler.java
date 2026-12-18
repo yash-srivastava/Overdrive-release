@@ -1150,7 +1150,7 @@ public class VehicleControlApiHandler {
                     android.content.Context context = com.overdrive.app.daemon.CameraDaemon.getAppContext();
                     response.put("sealion7FullHdmiSupported",
                             context != null && Sealion7HdmiProjection.isSupported(context));
-                    response.put(Sealion7HdmiProjection.CONFIG_KEY, Sealion7HdmiProjection.isOptedIn(projectionConfig));
+                    response.put(Sealion7HdmiProjection.CONFIG_KEY, Sealion7HdmiProjection.isWindowSwitchOn(projectionConfig));
                     // #1827: opt-in test mode for untested HDMI-cluster head units (never a measured Sealion 7 build or D50F).
                     boolean experimentHeadUnit = Sealion7HdmiProjection.isExperimentHeadUnit();
                     boolean experimentOn = experimentHeadUnit && Sealion7HdmiProjection.isExperimentOn(projectionConfig);

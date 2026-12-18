@@ -24,13 +24,20 @@ object Sealion7HdmiProjection {
     /**
      * Builds with the HDMI cluster measured on-car: June 2026 (0603), and September 2026 "2609"
      * (0920, #1677: same DX_BYD_AUTO Android 11 product and the same local:3 1920x720 panel).
+     * They keep the direct QNX instrument messages and the ignition evidence; the window itself needs no build list.
      */
     private val SUPPORTED_FIRMWARE = setOf("eng.scm.20260603.212028", "eng.scm.20260920.214554")
+    /** [windowProblem]'s answer when the durable config could not be read: no evidence either way. */
+    internal const val UNREAD = "unread"
 
-    /** The measured Sealion 7 switch only; the #1827 test mode is offered separately. */
+    /** The Sealion 7 switch, for an owner-picked Sealion 7 with the panel (unmeasured builds: Android 11); the #1827 test mode is separate. */
     @JvmStatic
-    fun isSupported(context: Context): Boolean =
-        isTestedFirmware() && findDisplay(context, requireOptIn = false) != null
+    fun isSupported(context: Context): Boolean = findDisplay(context, requireOptIn = false) != null
+
+    /** The Sealion 7 row's state: its own switch, or on an unmeasured Android 11 build also the test mode. */
+    @JvmStatic
+    fun isWindowSwitchOn(projection: JSONObject?): Boolean = isOptedIn(projection) ||
+        isExperimentHeadUnit() && Build.VERSION.SDK_INT == Build.VERSION_CODES.R && isExperimentOn(projection)
 
     @JvmStatic
     fun isEnabled(context: Context): Boolean = findDisplay(context) != null
@@ -100,9 +107,15 @@ object Sealion7HdmiProjection {
         experimentHeadUnit: Boolean,
         config: JSONObject,
         requireOptIn: Boolean,
+        android11: Boolean = Build.VERSION.SDK_INT == Build.VERSION_CODES.R,
     ): String? = when {
         testedFirmware -> configRejection(config, requireOptIn)
         !experimentHeadUnit -> "unsupported firmware"
+        // Another Android 11 build of the family: a picked Sealion 7 with either switch on; the panel and placement decide.
+        android11 && config.optJSONObject("vehicle").let { isUserSelected(it?.opt("modelId"), it?.opt("modelSource")) } ->
+            config.optJSONObject("projection").let { projection ->
+                if (!requireOptIn || isOptedIn(projection) || isExperimentOn(projection)) null else "Full HDMI opt-in is disabled"
+            }
         !requireOptIn -> "untested firmware"
         isExperimentOn(config.optJSONObject("projection")) -> null
         else -> "untested firmware and the HDMI cluster test mode is off"
@@ -140,6 +153,20 @@ object Sealion7HdmiProjection {
     private fun findDisplay(context: Context, requireOptIn: Boolean): Display? =
         if (isVehicleConfigured(requireOptIn)) findPhysicalDisplay(context) else null
 
+    /** The panel watchdog's [findDisplay]: null while [displayId] stays eligible, else "opt_in" or "display"; [UNREAD]. */
+    internal fun windowProblem(context: Context, displayId: Int): String? {
+        val rejection = try {
+            admissionRejection(isTestedFirmware(), isExperimentHeadUnit(), UnifiedConfigManager.readDurableConfigStrict(), true)
+        } catch (_: Exception) {
+            return UNREAD
+        }
+        return when {
+            rejection != null -> "opt_in"
+            findPhysicalDisplay(context)?.displayId != displayId -> "display"
+            else -> null
+        }
+    }
+
     /** Hardware-only check; CREATE rechecks the physical HDMI target after the worker admits the config. */
     internal fun findPhysicalDisplay(context: Context): Display? = try {
         context.getSystemService(DisplayManager::class.java)?.displays
@@ -148,7 +175,7 @@ object Sealion7HdmiProjection {
         null
     }
 
-    // The opt-in full window and its ignition evidence stay pinned to the one Android 11 build measured
+    // The direct instrument messages and the ignition evidence stay pinned to the Android 11 builds measured
     // on-car, even though the HDMI cast transport now also covers Android 12-13 (#1677).
     internal fun matchesFirmware(product: String?, sdk: Int, incremental: String?): Boolean =
         sdk == Build.VERSION_CODES.R && ClusterTransport.isAaosHdmiFirmware(product, sdk) &&
