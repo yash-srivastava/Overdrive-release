@@ -127,6 +127,9 @@ public final class BydFeatureIds {
     public static final int SET_DRIVER_SEAT_VENTILATING_STATE = resolveOrFallback("Setting.SET_DRIVER_SEAT_VENTILATING_STATE", 1335885832);
     public static final int SET_PASSENGER_SEAT_HEATING_STATE = resolveOrFallback("Setting.SET_PASSENGER_SEAT_HEATING_STATE", 1335885843);
     public static final int SET_PASSENGER_SEAT_VENTILATING_STATE = resolveOrFallback("Setting.SET_PASSENGER_SEAT_VENTILATING_STATE", 1335885840);
+    /** DiLink 5 passenger seat on the "NotL1P" channel (1 off, 2 low, 3 high): the one that reports on the Sealion 7. */
+    public static final int SET_PASSENGER_SEAT_HEATING_STATE_2ND = resolveOrFallback("Setting.SET_PASSENGER_SEAT_HEATING_STATE_2nd", 482);
+    public static final int SET_PASSENGER_SEAT_VENTILATING_STATE_2ND = resolveOrFallback("Setting.SET_PASSENGER_SEAT_VENTILATING_STATE_2nd", 483);
     public static final int SETTING_CPD_CONFIG = resolveOrFallback("Setting.SETTING_CPD_CONFIG", UNRESOLVED_ID);
     public static final int SETTING_CPD_SWITCH_STATUS  = resolveOrFallback("Setting.SETTING_CPD_SWITCH_STATUS", 376438818);
     public static final int SETTING_CPD_SWITCH_STATUS_SET  = resolveOrFallback("Setting.SETTING_CPD_SWITCH_STATUS_SET", 1324617778);

@@ -5026,6 +5026,12 @@ public class BydDataCollector {
         return norm >= 0 && norm <= 2 ? norm : BydVehicleData.UNAVAILABLE;
     }
 
+    /** A copy of a DiLink 5 seat level pair; a seat never read stays UNAVAILABLE, not "off". */
+    private static int[] diLink5SeatLevels(int[] levels) {
+        return levels != null && levels.length >= 2 ? levels.clone()
+                : new int[] {BydVehicleData.UNAVAILABLE, BydVehicleData.UNAVAILABLE};
+    }
+
     public int readSeatClimateNow(boolean heat, int area) {
         if (isDiLink5BridgeConsumer()) {
             BydVehicleData bridge = diLink5AutomationFallback();
@@ -11202,6 +11208,24 @@ public class BydDataCollector {
                     }
                 }
             }
+            // DiLink 5 passenger: the plain getters answer 0; the level lives in the NotL1P getters.
+            if (diLink5 && seatHeat[1] == BydVehicleData.UNAVAILABLE) {
+                int v = seatClimateLevel(BydDeviceHelper.callGetter(
+                        settingDevice, "getSeatHeatingNotL1PState"));
+                if (v != BydVehicleData.UNAVAILABLE) {
+                    seatHeat[1] = v;
+                    seatClimateReadCount++;
+                }
+            }
+            if (diLink5 && seatCool[1] == BydVehicleData.UNAVAILABLE) {
+                int v = seatClimateLevel(BydDeviceHelper.callGetter(
+                        settingDevice, "getSeatVentilatingNotL1PState"));
+                if (v != BydVehicleData.UNAVAILABLE) {
+                    seatCool[1] = v;
+                    seatClimateReadCount++;
+                    if (v > 0) markDiLink5SeatVentilationSupported(2);
+                }
+            }
             b.seatHeat(seatHeat).seatCool(seatCool);
             boolean seatClimateFresh = diLink5
                     ? seatClimateReadCount > 0
@@ -17145,6 +17169,21 @@ public class BydDataCollector {
             // which would otherwise swallow the 0 (off) edge — the very state this reports.
             if (applyAmbientEnabledEvent(eventId, iVal)) return;
 
+            // DiLink 5 passenger: NotL1P changes arrive under their own ids (1 off / 2 low / 3 high).
+            if (isDiLink5Vehicle() && (eventId == BydFeatureIds.SET_PASSENGER_SEAT_HEATING_STATE_2ND
+                    || eventId == BydFeatureIds.SET_PASSENGER_SEAT_VENTILATING_STATE_2ND)) {
+                int level = seatClimateLevel(iVal);
+                BydVehicleData current = snapshot.get();
+                if (level == BydVehicleData.UNAVAILABLE || current == null) return;
+                int[] heat = diLink5SeatLevels(current.seatHeat);
+                int[] cool = diLink5SeatLevels(current.seatCool);
+                if (eventId == BydFeatureIds.SET_PASSENGER_SEAT_HEATING_STATE_2ND) heat[1] = level;
+                else cool[1] = level;
+                publishNonChargingSnapshot(current.toBuilder().seatHeat(heat).seatCool(cool)
+                        .seatClimateAtMs(System.currentTimeMillis()).build());
+                return;
+            }
+
             // SDK reports 1=off, 2=low, 3=high for seats; 4 is the max cooling level of some
             // seats. Anything else is unknown — ignore.
             boolean coolEvent = eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
@@ -18477,6 +18516,11 @@ public class BydDataCollector {
      * Treat a null or negative/sentinel (-2147482648) result as failure.
      */
     public boolean setSteeringWheelHeating(boolean on) {
+        // DiLink 5 answers 0 even with no adapter bound: only the getter's 2 on / 1 off counts.
+        if (isDiLink5Vehicle()) {
+            return writeDiLink5SettingConfirmed(context, settingDevice,
+                    "setSteeringWheelHeatingState", "getSteeringWheelHeatingState", on ? 2 : 1);
+        }
         try {
             Object r = BydDeviceHelper.callMethod(settingDevice, "setSteeringWheelHeatingState", on ? 2 : 1);
             if (r instanceof Integer) {
@@ -19023,6 +19067,10 @@ public class BydDataCollector {
 
     // Short: the bridge worker holds one request at a time and queues only one more.
     private static final long DILINK5_WINDOW_RESPONSE_TIMEOUT_MS = 700L;
+    // Wider for the sunshade, whose start-up time on DI5 has not been measured.
+    private static final long DILINK5_SUNSHADE_RESPONSE_TIMEOUT_MS = 1_500L;
+    /** Lowest part-open target the DI5 sunshade percent setter was car-tested with. */
+    private static final int DILINK5_SUNSHADE_MIN_PERCENT = 10;
     private static final int DILINK5_WINDOW_RESPONSE_MIN_TRAVEL = 2;
 
     /**
@@ -19064,6 +19112,31 @@ public class BydDataCollector {
             }
         }
         return pending == 0;
+    }
+
+    /**
+     * DiLink 5 sunshade: the percent write returns 0 unconditionally, so it counts only once a
+     * readable position reaches the target or moves toward it. An unreadable sample is "not yet",
+     * and an expired request is a failure.
+     */
+    private boolean awaitDiLink5SunshadeResponse(int start, int target, int tolerance) {
+        int last = start;
+        long deadline = SystemClock.elapsedRealtime() + DILINK5_SUNSHADE_RESPONSE_TIMEOUT_MS;
+        while (SystemClock.elapsedRealtime() < deadline
+                && !VehicleActuatorBridge.isDiLink5RequestExpired()) {
+            SystemClock.sleep(100L);
+            int now = readWindowPercent(6);
+            if (now < 0) continue;
+            last = now;
+            if (Math.abs(now - target) <= tolerance || (target > start ? now - start : start - now)
+                    >= DILINK5_WINDOW_RESPONSE_MIN_TRAVEL) {
+                return true;
+            }
+        }
+        logger.warn("Sunshade: setWindowOpenPercent(" + target + ") accepted but no readable move ("
+                + start + "% -> " + last + "%"
+                + (VehicleActuatorBridge.isDiLink5RequestExpired() ? ", request expired)" : ")"));
+        return false;
     }
 
     private boolean writeSideWindowCommandsWithRetry(
@@ -19794,6 +19867,14 @@ public class BydDataCollector {
                     area, target, "area-" + area + "-target-from-" + initial)
                     && awaitDiLink5WindowResponse(
                             new int[] {area}, new int[] {initial}, target, tolerance);
+        }
+        // DiLink 5 sunshade (setWindowOpenPercent area 6 = the panel shade): a part-open target of
+        // 10-99 goes to the body controller as a percent (car-tested part-open); fully open keeps
+        // the car-proven voice open command, and lower targets the pulsed path, below.
+        if (area == 6 && isDiLink5Vehicle() && initial >= 0
+                && target >= DILINK5_SUNSHADE_MIN_PERCENT && target < 100) {
+            return writeDiLink5WindowPercent(area, target, "sunshade-target-from-" + initial)
+                    && awaitDiLink5SunshadeResponse(initial, target, tolerance);
         }
 
         // No position readback on this slot (common for sunroof/sunshade): closed-loop positioning
@@ -22656,7 +22737,18 @@ public class BydDataCollector {
             new java.util.concurrent.ConcurrentHashMap<>();
     private static final String DILINK5_AMBIENT_LEVEL_PREFS = "overdrive_di5_ambient_levels";
 
+    /** DiLink 5 ambient brightness tops out at 6 on the Sealion 7 (BYD's slider, car-tested); SDK: 5. */
+    private static final int DILINK5_AMBIENT_LEVEL_MAX = 6;
+
     private void rememberAmbientZoneLevel(int area, int level) {
+        if (level == DILINK5_AMBIENT_LEVEL_MAX && isDiLink5Vehicle()) {
+            ambientZoneLevelMemory.put(area, level);
+            if (isDiLink5ProducerProcess() && context != null) {
+                context.getSharedPreferences(DILINK5_AMBIENT_LEVEL_PREFS, Context.MODE_PRIVATE)
+                        .edit().putInt("area" + area, level).apply();
+            }
+            return;
+        }
         if (level >= 1 && level <= 5) ambientZoneLevelMemory.put(area, level);
         if (level >= 1 && level <= 5 && isDiLink5ProducerProcess() && context != null) {
             context.getSharedPreferences(DILINK5_AMBIENT_LEVEL_PREFS, Context.MODE_PRIVATE)
@@ -22673,13 +22765,18 @@ public class BydDataCollector {
      */
     private int ambientZoneRestoreLevel(int area) {
         int live = readIalBrightness(area);
+        boolean diLink5 = isDiLink5Vehicle();
+        if (diLink5 && live == DILINK5_AMBIENT_LEVEL_MAX) return live;
         if (live >= 1 && live <= 5) return live;
         Integer remembered = ambientZoneLevelMemory.get(area);
+        if (diLink5 && remembered != null && remembered == DILINK5_AMBIENT_LEVEL_MAX) {
+            return remembered;
+        }
         if (remembered != null && remembered >= 1 && remembered <= 5) return remembered;
         if (isDiLink5ProducerProcess() && context != null) {
             int persisted = context.getSharedPreferences(
                     DILINK5_AMBIENT_LEVEL_PREFS, Context.MODE_PRIVATE).getInt("area" + area, 0);
-            if (persisted >= 1 && persisted <= 5) return persisted;
+            if (persisted >= 1 && persisted <= DILINK5_AMBIENT_LEVEL_MAX) return persisted;
         }
         return 5;
     }
@@ -22694,6 +22791,7 @@ public class BydDataCollector {
         Object v = BydDeviceHelper.callGetter(settingDevice, "getIALBrightness", area);
         if (!(v instanceof Number)) return BydVehicleData.UNAVAILABLE;
         int level = ((Number) v).intValue();
+        if (level == DILINK5_AMBIENT_LEVEL_MAX && isDiLink5Vehicle()) return level;
         return (level >= 0 && level <= 5) ? level : BydVehicleData.UNAVAILABLE;
     }
 
@@ -22718,8 +22816,12 @@ public class BydDataCollector {
     public boolean setAmbientBrightnessZoned(String zone, int percent) {
         if (percent < 0 || percent > 100) return false;
         if (isDiLink5Vehicle()) {
-            int level = percent == 0 ? 0 : Math.max(1, Math.round(percent / 100f * 5f));
-            return setDiLink5AmbientBrightness(zone, level);
+            int level = percent == 0 ? 0
+                    : Math.max(1, Math.round(percent / 100f * DILINK5_AMBIENT_LEVEL_MAX));
+            if (setDiLink5AmbientBrightness(zone, level)) return true;
+            // An awake car that kept a lower level refused 6 (its top is the SDK's 5): send 5.
+            return level == DILINK5_AMBIENT_LEVEL_MAX && diLink5AmbientBelowTop(zone)
+                    && setDiLink5AmbientBrightness(zone, 5);
         }
         int area = ambientZoneToArea(zone);
         int level = Math.round(percent / 100f * 5f); // percent → 0..5 SDK level
@@ -22897,8 +22999,11 @@ public class BydDataCollector {
      * reports success (result == 0).
      */
     public boolean setAmbientLightZoned(String zone, int colour) {
+        // DiLink 5 checks the colour against the car's own count (up to 127).
+        if (isDiLink5Vehicle()) {
+            return colour >= 1 && colour <= 127 && setDiLink5AmbientColour(zone, colour);
+        }
         if (colour < 1 || colour > 31) return false;
-        if (isDiLink5Vehicle()) return setDiLink5AmbientColour(zone, colour);
         return applyIalColor(ambientZoneToArea(zone), colour);
     }
 
@@ -22912,6 +23017,10 @@ public class BydDataCollector {
         // that R8 renames, and its fallback swaps the shared device's context.
         int count = diLink5 ? diLink5AmbientColourCount() : AmbientProbe.colourMaxFor(settingDevice);
         if (count == BydVehicleData.UNAVAILABLE) {
+            count = com.overdrive.app.byd.light.LightConstants.AMBIENT_COLOURS.length;
+        }
+        // No RGB table exists for DI5's 64/127 palettes: match within 31, as before the count was known.
+        if (diLink5 && count > 31) {
             count = com.overdrive.app.byd.light.LightConstants.AMBIENT_COLOURS.length;
         }
         String[] carPalette = diLink5 ? diLink5AmbientPalette(count) : null;
@@ -22962,6 +23071,9 @@ public class BydDataCollector {
         Object support = BydDeviceHelper.callGetter(settingDevice, "getAmbientLightColorSupport");
         if (!(support instanceof Number)) return BydVehicleData.UNAVAILABLE;
         switch (((Number) support).intValue()) {
+            // 5/6 as SET_IAL_COLOR_CONFIG maps them; the Sealion 7 reports 6, its picker writes 1-127.
+            case 6: return 127;
+            case 5: return 64;
             case 4: return 31; // IAL_COLOR_THIRTYONE
             case 3: return 7;  // IAL_COLOR_SEVEN
             case 2: return 1;  // IAL_COLOR_ONE
@@ -23062,9 +23174,19 @@ public class BydDataCollector {
         return areas.length > 1 ? any : all;
     }
 
+    /** Whether a zone reads a real level other than 6: 1-5, or 0 while the getters evidently report. */
+    private boolean diLink5AmbientBelowTop(String zone) {
+        for (int area : diLink5AmbientAreas(zone)) {
+            int level = readIalBrightness(area);
+            if (level >= 1 && level < DILINK5_AMBIENT_LEVEL_MAX) return true;
+            if (level == 0 && isDiLink5AmbientReporting()) return true;
+        }
+        return false;
+    }
+
     /** A saved position's zone level, written as captured: it never switches the cabin on. */
     public boolean restoreDiLink5AmbientLevel(String zone, int level) {
-        return isDiLink5Vehicle() && level >= 0 && level <= 5
+        return isDiLink5Vehicle() && level >= 0 && level <= DILINK5_AMBIENT_LEVEL_MAX
                 && setDiLink5AmbientBrightness(zone, level, false);
     }
 
@@ -23094,7 +23216,8 @@ public class BydDataCollector {
                 if (current > 0) rememberAmbientZoneLevel(area, current);
             }
             rememberAmbientZoneLevel(area, level);
-            boolean ok = writeDiLink5AmbientZone("setIALBrightness", "getIALBrightness", area, level, 5);
+            boolean ok = writeDiLink5AmbientZone(
+                    "setIALBrightness", "getIALBrightness", area, level, DILINK5_AMBIENT_LEVEL_MAX);
             any |= ok;
             all &= ok;
         }
@@ -23117,7 +23240,8 @@ public class BydDataCollector {
                 if (current > 0) rememberAmbientZoneLevel(area, current);
                 level = 0;
             }
-            boolean ok = writeDiLink5AmbientZone("setIALBrightness", "getIALBrightness", area, level, 5);
+            boolean ok = writeDiLink5AmbientZone(
+                    "setIALBrightness", "getIALBrightness", area, level, DILINK5_AMBIENT_LEVEL_MAX);
             any |= ok;
             all &= ok;
         }
@@ -23156,7 +23280,8 @@ public class BydDataCollector {
             int other = areas[0] == 1 ? 2 : 1;
             int level = readIalBrightness(other);
             if (level > 0) rememberAmbientZoneLevel(other, level);
-            if (!writeDiLink5AmbientZone("setIALBrightness", "getIALBrightness", other, 0, 5)) {
+            if (!writeDiLink5AmbientZone(
+                    "setIALBrightness", "getIALBrightness", other, 0, DILINK5_AMBIENT_LEVEL_MAX)) {
                 logger.warn("ambient main switch: zone " + other + " could not be kept dark");
                 return false;
             }
@@ -23166,8 +23291,8 @@ public class BydDataCollector {
 
     /** DI5 getters answer 0 while the car is asleep; a readable zone colour shows they are live. */
     private boolean isDiLink5AmbientReporting() {
-        return readDiLink5AmbientZone("getIALColor", 1, 1, 31) != BydVehicleData.UNAVAILABLE
-                || readDiLink5AmbientZone("getIALColor", 2, 1, 31) != BydVehicleData.UNAVAILABLE;
+        return readDiLink5AmbientZone("getIALColor", 1, 1, 127) != BydVehicleData.UNAVAILABLE
+                || readDiLink5AmbientZone("getIALColor", 2, 1, 127) != BydVehicleData.UNAVAILABLE;
     }
 
     /** Main switch: 1 on, 2 off, else UNAVAILABLE (0 is invalid, or off in a 1/0 domain). */
@@ -23358,6 +23483,12 @@ public class BydDataCollector {
             // that getter is available; a confirmed mismatch lets the router fall through
             // to BYD Cloud instead of reporting a false local success.
             int requestedLevel = normalizedLevel - 1;
+            if (dilink5) {
+                // Same readback window as heating; no readback is no success here.
+                if (!confirmSeatClimateWrite(false, position, requestedLevel)) return false;
+                markDiLink5SeatVentilationSupported(position);
+                return true;
+            }
             int actualLevel = BydVehicleData.UNAVAILABLE;
             // A New E2 can take over 150 ms to report a change, most often from off to max.
             for (int attempt = 0; attempt < 6; attempt++) {
@@ -23391,13 +23522,19 @@ public class BydDataCollector {
         }
     }
 
+    /** DiLink 5 seat readback can trail an accepted write by over a second (passenger NotL1P). */
+    private static final long DILINK5_SEAT_CONFIRM_MS = 1_600L;
+
     private boolean confirmSeatClimateWrite(
             boolean heat, int position, int requestedLevel) {
         int actualLevel = BydVehicleData.UNAVAILABLE;
-        for (int attempt = 0; attempt < 3; attempt++) {
+        long deadline = SystemClock.elapsedRealtime() + DILINK5_SEAT_CONFIRM_MS;
+        while (true) {
             actualLevel = readSeatClimateNow(heat, position);
             if (actualLevel == requestedLevel) return true;
-            if (attempt < 2) SystemClock.sleep(75L);
+            if (SystemClock.elapsedRealtime() >= deadline
+                    || VehicleActuatorBridge.isDiLink5RequestExpired()) break;
+            SystemClock.sleep(100L);
         }
         logger.warn("Seat " + (heat ? "heating" : "ventilation")
                 + " write did not take: position=" + position
@@ -25542,8 +25679,49 @@ public class BydDataCollector {
         return invoked;
     }
 
+    /** DI5 HUD brightness: the 0-100 slider as BYD's raw HUD_BRIGHT_LEVEL_1..11. */
+    public static int diLink5HudBrightnessRaw(int percent) {
+        return Math.max(1, Math.min(11, Math.round(1 + percent / 100f * 10f)));
+    }
+
+    /**
+     * One DiLink 5 setting-device write at its raw value, confirmed by its getter within 1.5 s: the
+     * TS setters answer 0 whatever happened. Car-tested: HUD brightness/height read back in 0.5 s.
+     */
+    public static boolean writeDiLink5SettingConfirmed(
+            Context ctx, Object device, String setter, String getter, int value) {
+        if (!BydDeviceHelper.isDiLink5AdapterReady(ctx, device, "getSettingAdapterManager")) {
+            logger.warn(setter + ": setting adapter is not ready");
+            return false;
+        }
+        Object before = BydDeviceHelper.callGetter(device, getter);
+        if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
+        Object rc = BydDeviceHelper.callMethod(device, setter, value);
+        boolean accepted = rc instanceof Number && ((Number) rc).intValue() == 0;
+        Object last = before;
+        for (int attempt = 0; accepted && !readsValue(last, value) && attempt < 15
+                && !VehicleActuatorBridge.isDiLink5RequestExpired(); attempt++) {
+            SystemClock.sleep(100L);
+            last = BydDeviceHelper.callGetter(device, getter);
+        }
+        boolean confirmed = accepted && readsValue(last, value);
+        logger.info(setter + "(" + value + ") rc=" + rc + " readback " + before + "->" + last
+                + (confirmed ? " CONFIRMED" : " REFUSED"));
+        return confirmed;
+    }
+
+    private static boolean readsValue(Object read, int value) {
+        return read instanceof Number && ((Number) read).intValue() == value;
+    }
+
     public boolean setHudBrightness(int level) {
         if (drivingSafetyBlocked(DrivingSafetyGuard.GUARD_DISPLAY_BRIGHTNESS)) return false;
+        // DiLink 5 (app process, via the vehicle bridge): BYD's raw 1-11, confirmed by readback.
+        if (isDiLink5Vehicle()) {
+            return level >= 0 && level <= 100 && writeDiLink5SettingConfirmed(context,
+                    settingDevice, "setHudBrightness", "getHudBrightness",
+                    diLink5HudBrightnessRaw(level));
+        }
         // HUD brightness (0..100) uses setHudBrightness(int) on newer firmware and retains
         // setHUDBrightness(int) as the legacy spelling.
         // This is separate from HUD power on/off (see setHudPower, which writes the dedicated
