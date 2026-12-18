@@ -51,6 +51,8 @@ public class UnifiedConfigRedactionTest {
         genAi.put("provider", "openai");
         genAi.put("model", "gpt-4o-mini");
         genAi.put("apiKey", "ENC:DDDD-fake-encrypted-blob");
+        genAi.put("sttApiKey", "ENC:DDDD-stt-fake-encrypted-blob");
+        genAi.put("ttsApiKey", "ENC:DDDD-tts-fake-encrypted-blob");
         c.put("genAi", genAi);
 
         JSONObject pinLock = new JSONObject();
@@ -231,6 +233,8 @@ public class UnifiedConfigRedactionTest {
         assertFalse(c.getJSONObject("telegram").has("botToken"));
         assertFalse(c.getJSONObject("navMap").has("routingApiKey"));
         assertFalse(c.getJSONObject("genAi").has("apiKey"));
+        assertFalse("genAi stt key leaked", c.getJSONObject("genAi").has("sttApiKey"));
+        assertFalse("genAi tts key leaked", c.getJSONObject("genAi").has("ttsApiKey"));
         assertFalse("pinLock verifier leaked", c.has("pinLock"));
         assertFalse("safekeep credentials leaked", c.has("safeKeepCredentials"));
 

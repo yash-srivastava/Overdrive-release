@@ -382,8 +382,35 @@
             if (hint) hint.textContent = s.apiKeyConfigured
                 ? t('genai.key_protected')
                 : t('genai.key_encrypted');
+            this.populateVoiceConfig(s);
             this.onProviderChanged(false);
             this.updateScheduleFields();
+        },
+
+        populateVoiceConfig: function (s) {
+            this.setValue('genAiSttModel', s.sttModel || '');
+            this.setValue('genAiTtsModel', s.ttsModel || '');
+            this.setValue('genAiTtsVoice', s.ttsVoice || '');
+            this.setValue('genAiSttBaseUrl', s.sttBaseUrl || '');
+            this.setValue('genAiTtsBaseUrl', s.ttsBaseUrl || '');
+            this.applyVoiceKey('genAiSttApiKey', 'genAiSttKeyHint',
+                !!s.sttApiKeyConfigured);
+            this.applyVoiceKey('genAiTtsApiKey', 'genAiTtsKeyHint',
+                !!s.ttsApiKeyConfigured);
+        },
+
+        // The keys are never shown; the hint says whether one is stored, the
+        // way the main key's hint does.
+        applyVoiceKey: function (keyId, hintId, configured) {
+            var key = document.getElementById(keyId);
+            if (key) {
+                key.value = '';
+                key.placeholder = configured ? t('genai.key_saved') : ' ';
+            }
+            var hint = document.getElementById(hintId);
+            if (hint) hint.textContent = configured
+                ? t('genai.key_protected')
+                : t('genai.key_encrypted');
         },
 
         renderStatus: function () {
@@ -529,6 +556,10 @@
                 realtime.style.display =
                     (provider === 'openai' || provider === 'gemini') ? '' : 'none';
             }
+            var voiceSection = document.getElementById('genAiVoiceSection');
+            if (voiceSection) {
+                voiceSection.hidden = provider !== 'openai_compatible';
+            }
             this.fillVoiceSelect(provider, allowDefault
                 ? '' : (this.status && this.status.realtimeVoice) || '');
             var modelHint = document.getElementById('genAiModelHint');
@@ -673,6 +704,21 @@
             };
             var key = this.value('genAiApiKey').trim();
             if (key) payload.apiKey = key;
+            // Voice settings are only offered for openai_compatible. Omit them
+            // when the section is hidden so a save from another provider keeps
+            // the stored values instead of clearing them.
+            var voiceSection = document.getElementById('genAiVoiceSection');
+            if (voiceSection && !voiceSection.hidden) {
+                payload.sttModel = this.value('genAiSttModel');
+                payload.sttBaseUrl = this.value('genAiSttBaseUrl');
+                payload.ttsModel = this.value('genAiTtsModel');
+                payload.ttsVoice = this.value('genAiTtsVoice');
+                payload.ttsBaseUrl = this.value('genAiTtsBaseUrl');
+                var sttKey = this.value('genAiSttApiKey').trim();
+                if (sttKey) payload.sttApiKey = sttKey;
+                var ttsKey = this.value('genAiTtsApiKey').trim();
+                if (ttsKey) payload.ttsApiKey = ttsKey;
+            }
             return payload;
         },
 

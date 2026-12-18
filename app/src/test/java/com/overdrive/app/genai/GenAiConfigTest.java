@@ -277,6 +277,88 @@ public class GenAiConfigTest {
                 GenAiConfig.PROVIDER_OPENAI_COMPATIBLE, "marin"));
     }
 
+    private static CloudVoiceSettings voice(String sttModel, String ttsModel,
+            String ttsVoice) {
+        return new CloudVoiceSettings(sttModel, "", "",
+                ttsModel, ttsVoice, "", "");
+    }
+
+    private static GenAiConfig config(boolean enabled, String provider,
+            String model, String realtimeModel, String apiKey,
+            CloudVoiceSettings cloudVoice) {
+        String baseUrl = GenAiConfig.defaultBaseUrl(provider);
+        if (GenAiConfig.PROVIDER_OPENAI_COMPATIBLE.equals(provider)) {
+            baseUrl = "http://192.168.1.20:11434";
+        }
+        return new GenAiConfig(enabled, provider, baseUrl, model,
+                realtimeModel, apiKey, 4096,
+                GenAiConfig.INSIGHT_SCHEDULE_OFF,
+                GenAiConfig.DEFAULT_INSIGHT_HOUR,
+                GenAiConfig.DEFAULT_INSIGHT_MINUTE,
+                GenAiConfig.DEFAULT_INSIGHT_DAY,
+                GenAiConfig.DEFAULT_INSIGHT_MODE,
+                false, false, false, "", null, "", cloudVoice);
+    }
+
+    @Test
+    public void cloudVoiceNeedsTheCompatibleProviderAndAllThreeValues() {
+        CloudVoiceSettings full = voice("stt-model", "tts-model", "Nova");
+        assertTrue(config(true, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
+                "text-model", "", "key", full).isCloudVoiceConfigured());
+        // Each missing value turns it off.
+        assertFalse(config(true, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
+                "text-model", "", "key", voice("", "tts-model", "Nova"))
+                .isCloudVoiceConfigured());
+        assertFalse(config(true, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
+                "text-model", "", "key", voice("stt-model", "", "Nova"))
+                .isCloudVoiceConfigured());
+        assertFalse(config(true, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
+                "text-model", "", "key", voice("stt-model", "tts-model", ""))
+                .isCloudVoiceConfigured());
+        // Disabled GenAI turns it off.
+        assertFalse(config(false, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
+                "text-model", "", "key", full).isCloudVoiceConfigured());
+    }
+
+    @Test
+    public void cloudVoiceIsOffForTheOtherProviders() {
+        CloudVoiceSettings full = voice("stt-model", "tts-model", "Nova");
+        assertFalse(config(true, GenAiConfig.PROVIDER_OPENAI,
+                "example-model", "", "secret-value", full)
+                .isCloudVoiceConfigured());
+        assertFalse(config(true, GenAiConfig.PROVIDER_GEMINI,
+                "example-model", "", "secret-value", full)
+                .isCloudVoiceConfigured());
+    }
+
+    @Test
+    public void realtimeConfiguredIsUnchangedByCloudVoice() {
+        CloudVoiceSettings full = voice("stt-model", "tts-model", "Nova");
+        assertTrue(config(true, GenAiConfig.PROVIDER_OPENAI,
+                "example-model", "example-realtime", "secret-value", full)
+                .isRealtimeConfigured());
+        assertFalse(config(true, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
+                "example-model", "", "key", full).isRealtimeConfigured());
+    }
+
+    @Test
+    public void publicJsonExposesCloudVoiceWithoutTheKeys() {
+        CloudVoiceSettings withKeys = new CloudVoiceSettings(
+                "stt-model", "", "stt-secret", "tts-model", "Nova", "", "tts-secret");
+        JSONObject json = config(true, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
+                "text-model", "", "key", withKeys).toPublicJson();
+        assertEquals("stt-model", json.optString("sttModel"));
+        assertEquals("tts-model", json.optString("ttsModel"));
+        assertEquals("Nova", json.optString("ttsVoice"));
+        assertFalse(json.has("sttApiKey"));
+        assertFalse(json.has("ttsApiKey"));
+        assertFalse(json.toString().contains("stt-secret"));
+        assertFalse(json.toString().contains("tts-secret"));
+        assertTrue(json.optBoolean("sttApiKeyConfigured"));
+        assertTrue(json.optBoolean("ttsApiKeyConfigured"));
+        assertTrue(json.optBoolean("cloudVoiceConfigured"));
+    }
+
     @Test
     public void pageOffersTheSameRealtimeVoices() throws Exception {
         String script = readProjectFile("src/main/assets/web/shared/genai.js");
