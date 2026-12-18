@@ -224,7 +224,7 @@ public final class GenAiVoiceCommand {
             {"query_alt", "For nav.go, the same place under its other name, because maps often know only one: the local name in the local script when query is in English, or the English name when query is in the local script, with the town or province; empty for a saved place, when there is no other name, or for any other command."},
             {"media_kind", "What media.search plays: song (query is its title), artist, album, playlist (also a genre, mood or chart, such as lofi, Punjabi or Top 50 India), or liked (the driver's liked songs, query empty); none when unused."},
             {"artist", "For media.search, the artist when the driver names one with a song or album (Tum Hi Ho by Arijit Singh: query Tum Hi Ho, artist Arijit Singh); empty when unused."},
-            {"media_app", "For media.search and media.play, the app the driver named, in English as on its icon (Spotify, YouTube Music, YouTube), whatever language the driver speaks; for nav.go, exactly one of Google Maps, Waze, Telenav, car map (the car's own map) or OverDrive map (this app's own map), or a name exactly as listed in a nav.go reply, and only when the driver named or chose it. Empty when the driver named none, never pick one yourself."},
+            {"media_app", "For media.search and media.play, the app the driver named, in English as on its icon (Spotify, YouTube Music, YouTube), whatever language the driver speaks; for nav.go, the map app the driver named: Google Maps, Waze, Telenav, car map (the car's own map), OverDrive map (this app's own map), or the name of any other map app they said, also when it may not be on the car: OverDrive then uses the default map and says so. Fill it only when the driver named or chose a map. Empty when the driver named none, never pick one yourself."},
             {"map_words", "For nav.go with media_app set: the driver's own words that name the map app, copied exactly from what they said, in their language; empty when they named no map app."},
             {"number", "Phone number for phone.call when the driver says digits; empty when unused."},
             {"confirm_token", "Only when repeating a call after needs_confirmation and a clear yes: the token it returned; empty otherwise."},
@@ -394,6 +394,7 @@ public final class GenAiVoiceCommand {
                 + "playback, which cannot reach the car's speakers. "
                 + "A needs_confirmation status means: ask the driver its "
                 + "detail as a yes or no question, and only after a clear yes call it again with "
-                + "the same fields and its confirm_token.";
+                + "the same fields and its confirm_token. If the driver names another map app "
+                + "in the yes, set media_app and map_words to that app.";
     }
 }

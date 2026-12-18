@@ -291,8 +291,20 @@ public class GenAiVoiceCommandTest {
         String guide = GenAiVoiceCommand.fieldGuide();
         assertTrue(guide.contains("For media.search and media.play, the app the driver named"));
         // nav.go allows the car's own map among the named maps.
-        assertTrue(guide.contains("for nav.go, exactly one of Google Maps, Waze, Telenav, "
-                + "car map (the car's own map) or OverDrive map (this app's own map)"));
+        assertTrue(guide.contains("for nav.go, the map app the driver named: Google Maps, Waze, "
+                + "Telenav, car map (the car's own map), OverDrive map (this app's own map)"));
+        // A map app the driver names that is not on the car is still filled in; OverDrive uses
+        // the default map and says so.
+        assertTrue(guide.contains("the name of any other map app they said, also when it may not "
+                + "be on the car: OverDrive then uses the default map and says so"));
+    }
+
+    @Test
+    public void theToolTellsTheModelToCarryANewlyNamedMapIntoTheConfirmation() throws Exception {
+        String description = GenAiVoiceCommand.openAiTool().getString("description");
+        assertTrue(description.contains("the same fields and its confirm_token"));
+        assertTrue(description.contains("If the driver names another map app in the yes, "
+                + "set media_app and map_words to that app."));
     }
 
     private static JSONObject sentinels() throws Exception {
