@@ -91,8 +91,18 @@ public class ApiAction extends DeclaredAction {
         String[] request = requestOf(automationAction);
         HttpServer server = CameraDaemon.getHttpServer();
         if (server != null && request != null) {
+            Long execution = com.overdrive.app.automation.Automations.currentExecutionToken();
+            long nowMs = android.os.SystemClock.elapsedRealtime();
+            long heldMs = AutomationPowerReversalGuard.heldForMs(request[0], execution, nowMs);
+            if (heldMs >= 0) {
+                logger.warn("Automation " + com.overdrive.app.automation.Automations.currentExecutionAutomationId()
+                        + ": not switching the car on, an automation switched it off " + (heldMs / 1000)
+                        + " s ago (allowed again after " + (AutomationPowerReversalGuard.WINDOW_MS / 1000) + " s)");
+                return false;
+            }
             String response = server.automationApiRequest(getMethod(), request[0], request[1]);
             boolean success = responseSucceeded(response);
+            AutomationPowerReversalGuard.ran(request[0], execution, success, nowMs);
             logFailure(request[0], response, success);
             return success;
         } else {

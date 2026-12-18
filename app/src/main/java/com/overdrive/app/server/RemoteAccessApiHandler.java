@@ -3091,9 +3091,11 @@ public final class RemoteAccessApiHandler {
             automationUnconfirmedSince = -1;
         }
         boolean near = false, away = false;
+        java.util.function.BooleanSupplier departing = () -> false;
         if (enabled && safe) {
             java.util.List<MultiPhoneProximityPolicy.Observation> phones = automationPhoneDepartureStates(now);
             long staleMs = effectiveConfig.optLong("staleMs");
+            departing = () -> automationPhonesStillDepartingLocked(phones, now, staleMs);
             // An expired collector/phone lease invalidates the earlier visit even if
             // a future source generation reports all phones Away after the restart.
             for (PhoneState phone : PHONES.values()) {
@@ -3134,8 +3136,37 @@ public final class RemoteAccessApiHandler {
         // Disabled or uncertain motion also invalidates the prior visit. A stale
         // collector must not leave a departure latched indefinitely.
         if (!enabled || !safe) PROXIMITY_AUTOMATION.forgetVisit();
-        String next = PROXIMITY_AUTOMATION.observe(near, away);
+        String next = PROXIMITY_AUTOMATION.observe(near, away, now, departing);
         if (next != null) PROXIMITY_AUTOMATION_EVENTS.addLast(next);
+    }
+
+    /**
+     * Caller holds STATE. Whether a started Away may ride out this reading: every enabled phone is
+     * still confirmed away or still reads as leaving, and no physical key vetoes it, exactly as the
+     * Away consensus would. {@code phones} is automationPhoneDepartureStates(), in PHONES order.
+     */
+    private static boolean automationPhonesStillDepartingLocked(
+            java.util.List<MultiPhoneProximityPolicy.Observation> phones, long now, long staleMs) {
+        try {
+            if (config.optBoolean("keyFobEnabled") && KeyFobAccessMonitor.platformSupported()
+                    && (hasFreshKeyFobApproach(now) || hasFreshKeyFobPresence(now))
+                    && !RemoteAccessSettings.lockWithKeyInside(effectiveConfig)) return false;
+            boolean any = false;
+            int index = 0;
+            for (PhoneState phone : PHONES.values()) {
+                MultiPhoneProximityPolicy.Observation observation = phones.get(index++);
+                if (!observation.enabled) continue;
+                any = true;
+                if (MultiPhoneProximityPolicy.awayForLock(observation, now, staleMs)) continue;
+                JSONObject signal = automationPhoneLocked(phone).signal;
+                if (!com.overdrive.app.remoteaccess.ProximityAutomationState.departing(
+                        signal.optString("state", "UNKNOWN"), signal.optString("reason", ""),
+                        signal.optString("candidate", "UNKNOWN"))) return false;
+            }
+            return any;
+        } catch (Exception unavailable) {
+            return false;
+        }
     }
 
     /** Drain in evidence order; never hold STATE while entering the automation engine. */
