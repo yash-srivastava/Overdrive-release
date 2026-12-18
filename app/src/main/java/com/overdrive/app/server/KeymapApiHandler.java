@@ -600,6 +600,13 @@ public final class KeymapApiHandler {
         } catch (Throwable ignored) {
             // Capability is optional; an unknown drivetrain keeps all choices visible.
         }
+        try {
+            // DiLink 5 wheels never reach Android input; the key-mapping page swaps its
+            // known-button list to the Dilink5KeySource synthetic codes when this is true.
+            resp.put("dilink5", com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected());
+        } catch (Throwable ignored) {
+            // Platform probe is optional; on failure the key is simply absent.
+        }
         HttpResponse.sendJson(out, resp.toString());
 
         // Load-time self-heal: the reported on-car state is an already-enabled
