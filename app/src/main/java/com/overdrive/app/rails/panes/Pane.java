@@ -1595,7 +1595,12 @@ final class Pane implements PaneLayers.ProbeListener {
         if (verdict == PaneHeal.WATCH_BARE) {
             logger.info("Pane " + key + ": " + state.packageName + " draws nothing (" + why + "): " + w.frames
                     + " frame(s) of the backdrop alone in " + ms + " ms; it is looked at");
-            check(why);
+            // the backdrop alone all through: covered at once, not only once the look's own deadline passes (and only
+            // with a probe looking, which uncovers it on the app's first frame)
+            if (check(why) || probe != null) {
+                covered(true);
+                publish();
+            }
             return;
         }
         byWindow(why + "; no frame watched in " + ms + " ms", true);
