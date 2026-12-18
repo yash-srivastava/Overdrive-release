@@ -663,6 +663,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- The shell daemon opens OverDrive's map for voice navigation; DUMP limits starts to shell. -->
+        <receiver
+            android:name="com.overdrive.app.voice.VoiceMapReceiver"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
 
         <!-- Location Sidecar Service - Writes GPS to shared file for daemon -->
         <service

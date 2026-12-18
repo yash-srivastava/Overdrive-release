@@ -112,6 +112,23 @@ public class VoiceIntentExecutorContractTest {
     }
 
     @Test
+    public void navGoIsHandledInRunWithTheSessionAndConfirmToken() throws Exception {
+        // nav.go needs the session and confirm token, which only run() has, so it is handled
+        // there and removed from runExtended.
+        String run = block(readProjectFile(EXECUTOR),
+                "    private static JSONObject run(String intent, JSONObject slots, String session, String confirmToken) {");
+        assertTrue(run.contains("case \"nav.go\":"));
+        assertTrue(run.contains("VoiceNavigator.navigate(slots.optString(\"query\", \"\"),"));
+        assertTrue(run.contains("session, confirmToken"));
+        // The response carries the token the way missing is carried.
+        assertTrue(run.contains("out.put(\"confirmToken\", plan.confirmToken);"));
+        // Nothing else still routes nav.go through runExtended.
+        String extended = block(readProjectFile(EXECUTOR),
+                "    private static boolean runExtended(Plan plan, String intent, JSONObject slots) {");
+        assertTrue(!extended.contains("case \"nav.go\":"));
+    }
+
+    @Test
     public void mediaPlayPassesTheNamedAppOnAndTheOthersDoNot() throws Exception {
         String body = block(readProjectFile(EXECUTOR),
                 "    private static boolean runExtended(Plan plan, String intent, JSONObject slots) {");
