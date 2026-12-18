@@ -1246,6 +1246,14 @@ public final class VoiceIntentExecutor {
         try {
             apps = com.overdrive.app.launcher.AppLauncher.listLaunchableApps();
             app = VoiceAppOpener.match(query, apps);
+            // A video app full screen is full-screen media, so the driving guard applies.
+            if (app != null && isVideoApp(app.optString("package"))
+                    && DrivingSafetyGuard.isActionBlocked(DrivingSafetyGuard.GUARD_SCREEN_MEDIA)) {
+                plan.note("app-open", BLOCKED_MOVING);
+                plan.code = BLOCKED_MOVING;
+                plan.message = "Not available while driving.";
+                return;
+            }
             ok = app != null && com.overdrive.app.launcher.AppLauncher.launch(app.optString("package"), false);
         } catch (Throwable t) {
             logger.warn("Voice app.open failed: " + t);
@@ -1259,6 +1267,19 @@ public final class VoiceIntentExecutor {
             plan.code = FAILED;
             plan.message = app == null ? VoiceAppOpener.notFoundMessage(query, apps)
                     : label + " did not open.";
+        }
+    }
+
+    /** YouTube, or an app that declares itself a video app. */
+    private static boolean isVideoApp(String pkg) {
+        if (AppSearchPage.isVideoApp(pkg)) return true;
+        try {
+            android.content.Context ctx = com.overdrive.app.util.ShellUser.context(
+                    com.overdrive.app.daemon.CameraDaemon.getAppContext());
+            return ctx != null && ctx.getPackageManager().getApplicationInfo(pkg, 0).category
+                    == android.content.pm.ApplicationInfo.CATEGORY_VIDEO;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
