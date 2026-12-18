@@ -152,6 +152,23 @@ public class GenAiRuntimeSpeechTest {
         }
     }
 
+    @Test
+    public void chatGoesToTheMainProviderEvenWithSeparateSpeechServers() throws Exception {
+        try (Recorder r = new Recorder(); GenAiRuntime runtime = runtime()) {
+            r.response = "{\"choices\":[{\"message\":{\"content\":\"hi\"}}]}"
+                    .getBytes(StandardCharsets.UTF_8);
+            GenAiConfig base = base(r.url(), "main-key", null,
+                    voice("http://127.0.0.1:1", "own-key",
+                            "http://127.0.0.1:1", "own-key"));
+            JSONObject reply = runtime.postChat(base,
+                    new JSONObject().put("model", "text-model"), null);
+            assertEquals("hi", reply.getJSONArray("choices").getJSONObject(0)
+                    .getJSONObject("message").getString("content"));
+            assertEquals("Bearer main-key", r.headers.get("authorization"));
+            assertEquals("/v1/chat/completions", r.path());
+        }
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────
 
     private static GenAiRuntime runtime() {

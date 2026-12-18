@@ -1,0 +1,418 @@
+package com.overdrive.app.genai.voice;
+
+import com.overdrive.app.genai.GenAiRuntime;
+import com.overdrive.app.genai.GenAiVoiceCommand;
+import com.overdrive.app.logging.DaemonLogger;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * One cloud voice turn after transcription: the heard text goes to the text model, which may
+ * call the car-command tool, and a short reply comes back to be spoken.
+ *
+ * <p>All HTTP goes through {@link Transport} so the JVM tests can script model replies; the
+ * production transport is {@link GenAiRuntime#postChat}. A command runs at most once per call
+ * and never twice: a request is sent again only when it failed, once per turn, and a failed
+ * request has no answer to run a command from. Nothing heard, said, sent or returned is
+ * logged.
+ */
+final class VoiceChat {
+
+    /** The provider call; a test stands in for the network. */
+    interface Transport {
+        JSONObject post(JSONObject body) throws GenAiRuntime.GenAiException;
+    }
+
+    /** Runs one car command and returns {@code {"status":..,"detail":..,"confirm_token"?:..}}. */
+    interface Commands {
+        JSONObject run(JSONObject arguments, String callId);
+    }
+
+    private static final DaemonLogger logger = DaemonLogger.getInstance("CloudVoice");
+
+    static final int MAX_HISTORY_MESSAGES = 12;
+    static final int MAX_TOOL_ROUNDS = 3;
+    static final int MAX_REPLY_CHARS = 600;
+    /** A failure that took longer than this is not sent again: the driver has waited long enough. */
+    private static final long RETRY_WITHIN_MS = 5_000;
+    /** The pause before the second try; the tests set 0. */
+    long retryPauseMs = 500;
+
+    private final Transport transport;
+    private final Commands commands;
+    private final String model;
+    private final int maxTokens;
+    private final String instructions;
+
+    private final List<JSONObject> history = new ArrayList<>();
+    /** The last tool round's command statuses, for {@link #jobDone()}. */
+    private final List<String> lastToolRoundStatuses = new ArrayList<>();
+    /** At least one car command ran in the current reply(). */
+    private boolean commandRanThisTurn;
+    /** A request was already sent a second time in the current reply(). */
+    private boolean retriedThisTurn;
+    /** The statuses of every command run in the current reply(), for the failure note. */
+    private final List<String> turnStatuses = new ArrayList<>();
+    /** Goes up on every reply(), so a command id is unique even when provider ids repeat. */
+    private int turnCounter;
+
+    VoiceChat(Transport transport, Commands commands, String model, int maxTokens,
+              String instructions) {
+        this.transport = transport;
+        this.commands = commands;
+        this.model = model == null ? "" : model;
+        this.maxTokens = maxTokens;
+        this.instructions = instructions == null ? "" : instructions;
+    }
+
+    /** Answers one user turn, running any car commands the model asks for. */
+    String reply(String heard, GenAiRuntime.Cancellation cancellation)
+            throws GenAiRuntime.GenAiException {
+        commandRanThisTurn = false;
+        retriedThisTurn = false;
+        lastToolRoundStatuses.clear();
+        turnStatuses.clear();
+        int turn = ++turnCounter;
+        String heardText = heard == null ? "" : heard.trim();
+        if (heardText.isEmpty()) return "";
+        history.add(textMessage("user", heardText));
+        trimHistory();
+        int requests = 0;
+        try {
+            String answer = "";
+            for (int round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+                boolean allowTools = round < MAX_TOOL_ROUNDS;
+                if (cancelled(cancellation)) throw cancelledFailure();
+                JSONObject response = post(requestBody(allowTools), cancellation);
+                requests++;
+                JSONObject message = firstMessage(response);
+                if (message == null) break;
+                JSONArray toolCalls = allowTools ? message.optJSONArray("tool_calls") : null;
+                if (toolCalls == null || toolCalls.length() == 0) {
+                    answer = contentOf(message);
+                    break;
+                }
+                List<String> historyIds = toolCallIds(toolCalls, turn, round);
+                history.add(assistantToolMessage(message, toolCalls, historyIds));
+                lastToolRoundStatuses.clear();
+                List<String> answeredIds = new ArrayList<>();
+                for (int i = 0; i < toolCalls.length(); i++) {
+                    JSONObject call = toolCalls.optJSONObject(i);
+                    if (call == null) continue;
+                    if (cancelled(cancellation)) throw cancelledFailure();
+                    JSONObject function = call.optJSONObject("function");
+                    String name = function == null ? "" : function.optString("name", "");
+                    String rawArgs = function == null ? "" : function.optString("arguments", "");
+                    String providerId = call.optString("id", "").trim();
+                    ToolOutcome outcome = runTool(name, generatedId(turn, round, i), rawArgs,
+                            providerId, answeredIds);
+                    String status = outcome.result.optString("status", "");
+                    lastToolRoundStatuses.add(status);
+                    if (outcome.ran) {
+                        commandRanThisTurn = true;
+                        turnStatuses.add(status);
+                    }
+                    history.add(toolMessage(historyIds.get(i), outcome.result));
+                }
+                trimHistory();
+            }
+            String text = spoken(answer);
+            if (text.isEmpty()) {
+                // Never store a blank assistant message; the turn ends up as after a failure.
+                rollback();
+                logger.info("Voice chat turn: requests=" + requests
+                        + " messages=" + history.size() + " empty=true");
+                return "";
+            }
+            history.add(textMessage("assistant", text));
+            trimHistory();
+            logger.info("Voice chat turn: requests=" + requests
+                    + " messages=" + history.size());
+            return text;
+        } catch (GenAiRuntime.GenAiException e) {
+            rollback();
+            throw e;
+        } catch (RuntimeException e) {
+            rollback();
+            throw e;
+        }
+    }
+
+    /** One request; a quick temporary failure of the provider is sent again, once per turn. */
+    private JSONObject post(JSONObject body, GenAiRuntime.Cancellation cancellation)
+            throws GenAiRuntime.GenAiException {
+        long startedAt = System.nanoTime();
+        try {
+            return transport.post(body);
+        } catch (GenAiRuntime.GenAiException e) {
+            long tookMs = (System.nanoTime() - startedAt) / 1_000_000L;
+            boolean temporary = e.status == 503 && "provider_error".equals(e.code);
+            if (!temporary || retriedThisTurn || tookMs > RETRY_WITHIN_MS) throw e;
+            retriedThisTurn = true;
+            logger.info("Voice chat request failed: status=" + e.status + " ms=" + tookMs + ", sending it again");
+        }
+        try {
+            Thread.sleep(retryPauseMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw cancelledFailure();
+        }
+        if (cancelled(cancellation)) throw cancelledFailure();
+        return transport.post(body);
+    }
+
+    /**
+     * True once the turn's car work is finished: at least one command ran and the last tool
+     * round ended with every command completed. A queued or unconfirmed command is not done.
+     */
+    boolean jobDone() {
+        if (!commandRanThisTurn || lastToolRoundStatuses.isEmpty()) return false;
+        for (String status : lastToolRoundStatuses) {
+            if (!GenAiVoiceCommand.STATUS_COMPLETED.equals(status)) return false;
+        }
+        return true;
+    }
+
+    private JSONObject requestBody(boolean allowTools) throws GenAiRuntime.GenAiException {
+        try {
+            JSONArray messages = new JSONArray();
+            messages.put(new JSONObject().put("role", "system").put("content", instructions));
+            for (JSONObject message : history) messages.put(message);
+            JSONObject body = new JSONObject()
+                    .put("model", model)
+                    .put("messages", messages)
+                    .put("max_tokens", maxTokens);
+            if (allowTools) {
+                body.put("tools", chatTools());
+                body.put("tool_choice", "auto");
+            }
+            return body;
+        } catch (JSONException e) {
+            throw new GenAiRuntime.GenAiException(400, "chat_body_failed",
+                    "Could not build the chat request.");
+        }
+    }
+
+    /**
+     * One call of the car-command tool. A blank provider id is replaced by this call's own id;
+     * a repeated non-blank id in the same answer is refused. Only a call handed to
+     * {@link Commands#run} counts as run.
+     */
+    private ToolOutcome runTool(String name, String generatedId, String rawArgs,
+            String providerId, List<String> answeredIds) {
+        if (!providerId.isEmpty() && answeredIds.contains(providerId)) {
+            return new ToolOutcome(refused("This call was already answered."), false);
+        }
+        if (!providerId.isEmpty()) answeredIds.add(providerId);
+        if (!GenAiVoiceCommand.TOOL_NAME.equals(name)) {
+            return new ToolOutcome(refused("Unknown tool."), false);
+        }
+        JSONObject arguments;
+        try {
+            arguments = rawArgs == null || rawArgs.trim().isEmpty()
+                    ? new JSONObject() : new JSONObject(rawArgs);
+        } catch (JSONException e) {
+            return new ToolOutcome(refused("Arguments were not valid JSON."), false);
+        }
+        JSONObject result;
+        try {
+            result = commands.run(arguments, generatedId);
+        } catch (RuntimeException e) {
+            logger.warn("Voice command runner failed: " + e.getClass().getSimpleName());
+            result = null;
+        }
+        if (result == null) result = failed("The command could not be completed.");
+        String intent = GenAiVoiceCommand.knownIntent(arguments);
+        logger.info("Voice chat tool call: intent=" + (intent == null ? "unknown" : intent)
+                + " status=" + result.optString("status", ""));
+        return new ToolOutcome(result, true);
+    }
+
+    /**
+     * Takes the unfinished turn out again, so the next turn never starts with a tool result
+     * without its call. When a command already ran, the user turn and a short note stay, so
+     * the model does not run it a second time.
+     */
+    private void rollback() {
+        int start = lastUserIndex();
+        if (start < 0) return;
+        while (history.size() > start + 1) history.remove(history.size() - 1);
+        if (commandRanThisTurn) {
+            // The command did its work; the model is told so it does not run it again.
+            history.add(textMessage("assistant", commandNote()));
+        } else {
+            history.remove(start);
+        }
+        trimHistory();
+    }
+
+    private String commandNote() {
+        if (turnStatuses.isEmpty()) {
+            return "The car command ran but its status is unknown.";
+        }
+        return "The car command already ran and reported: "
+                + String.join(", ", turnStatuses) + ".";
+    }
+
+    /** At most {@link #MAX_HISTORY_MESSAGES} messages, cut only at whole turns. */
+    private void trimHistory() {
+        while (history.size() > MAX_HISTORY_MESSAGES) {
+            int next = nextUserIndex(1);
+            if (next < 0) return;
+            while (next > 0) {
+                history.remove(0);
+                next--;
+            }
+        }
+    }
+
+    private int nextUserIndex(int from) {
+        for (int i = from; i < history.size(); i++) {
+            if ("user".equals(history.get(i).optString("role", ""))) return i;
+        }
+        return -1;
+    }
+
+    private int lastUserIndex() {
+        for (int i = history.size() - 1; i >= 0; i--) {
+            if ("user".equals(history.get(i).optString("role", ""))) return i;
+        }
+        return -1;
+    }
+
+    /** The reply text: line breaks to spaces, at most {@link #MAX_REPLY_CHARS} characters. */
+    static String spoken(String raw) {
+        String text = raw == null ? "" : raw.replace('\r', ' ').replace('\n', ' ').trim();
+        if (text.length() <= MAX_REPLY_CHARS) return text;
+        return CloudSpeech.cut(text, MAX_REPLY_CHARS).trim();
+    }
+
+    /** The realtime tool declaration in chat-completions shape, keeping name, text and schema. */
+    private static JSONArray chatTools() throws JSONException {
+        JSONObject tool = GenAiVoiceCommand.openAiTool();
+        JSONObject parameters = tool.optJSONObject("parameters");
+        return new JSONArray().put(new JSONObject()
+                .put("type", "function")
+                .put("function", new JSONObject()
+                        .put("name", tool.optString("name", ""))
+                        .put("description", tool.optString("description", ""))
+                        .put("parameters", parameters == null ? new JSONObject() : parameters)));
+    }
+
+    /** The message text, or "" when content is missing or JSON null. */
+    static String contentOf(JSONObject message) {
+        if (message == null || !message.has("content") || message.isNull("content")) return "";
+        return message.optString("content", "");
+    }
+
+    private static JSONObject firstMessage(JSONObject response) {
+        JSONArray choices = response == null ? null : response.optJSONArray("choices");
+        JSONObject first = choices == null || choices.length() == 0
+                ? null : choices.optJSONObject(0);
+        return first == null ? null : first.optJSONObject("message");
+    }
+
+    /** The id each call is known by in the turn's messages: the provider's, or this call's own. */
+    private static List<String> toolCallIds(JSONArray toolCalls, int turn, int round) {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < toolCalls.length(); i++) {
+            JSONObject call = toolCalls.optJSONObject(i);
+            String providerId = call == null ? "" : call.optString("id", "").trim();
+            ids.add(providerId.isEmpty() ? generatedId(turn, round, i) : providerId);
+        }
+        return ids;
+    }
+
+    /** Unique in this VoiceChat; the part before '#' is the session, so no '#' goes in here. */
+    private static String generatedId(int turn, int round, int index) {
+        return "t" + turn + "r" + round + "c" + index;
+    }
+
+    private static JSONObject assistantToolMessage(JSONObject message, JSONArray toolCalls,
+            List<String> callIds) {
+        JSONObject assistant = new JSONObject();
+        try {
+            assistant.put("role", "assistant");
+            assistant.put("content", contentOf(message));
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < toolCalls.length(); i++) {
+                JSONObject call = toolCalls.optJSONObject(i);
+                if (call == null) continue;
+                JSONObject function = call.optJSONObject("function");
+                kept.put(new JSONObject()
+                        .put("id", callIds.get(i))
+                        .put("type", "function")
+                        .put("function", new JSONObject()
+                                .put("name", function == null
+                                        ? "" : function.optString("name", ""))
+                                .put("arguments", function == null
+                                        ? "" : function.optString("arguments", ""))));
+            }
+            assistant.put("tool_calls", kept);
+        } catch (JSONException ignored) {
+            // Strings only; the object cannot fail to take them.
+        }
+        return assistant;
+    }
+
+    private static JSONObject textMessage(String role, String text) {
+        try {
+            return new JSONObject().put("role", role).put("content", text == null ? "" : text);
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    private static JSONObject toolMessage(String callId, JSONObject result) {
+        try {
+            return new JSONObject()
+                    .put("role", "tool")
+                    .put("tool_call_id", callId == null ? "" : callId)
+                    .put("content", result.toString());
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    private static JSONObject refused(String detail) {
+        return result(GenAiVoiceCommand.STATUS_REFUSED, detail);
+    }
+
+    private static JSONObject failed(String detail) {
+        return result(GenAiVoiceCommand.STATUS_FAILED, detail);
+    }
+
+    private static JSONObject result(String status, String detail) {
+        try {
+            return new JSONObject().put("status", status)
+                    .put("detail", detail == null ? "" : detail);
+        } catch (JSONException e) {
+            return new JSONObject();
+        }
+    }
+
+    private static boolean cancelled(GenAiRuntime.Cancellation cancellation) {
+        return cancellation != null && cancellation.isCancelled();
+    }
+
+    private static GenAiRuntime.GenAiException cancelledFailure() {
+        return new GenAiRuntime.GenAiException(
+                409, "request_cancelled", "The request was cancelled.");
+    }
+
+    /** One tool call's result, and whether it reached {@link Commands#run}. */
+    private static final class ToolOutcome {
+        final JSONObject result;
+        final boolean ran;
+
+        ToolOutcome(JSONObject result, boolean ran) {
+            this.result = result;
+            this.ran = ran;
+        }
+    }
+}

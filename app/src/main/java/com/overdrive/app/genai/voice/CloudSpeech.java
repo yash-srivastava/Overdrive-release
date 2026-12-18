@@ -195,12 +195,17 @@ final class CloudSpeech {
         return out.toString();
     }
 
+    /** {@link #cut(String, int)} with the speech limit. */
+    static String cut(String text) {
+        return cut(text, MAX_CHARS);
+    }
+
     /**
-     * At most {@link #MAX_CHARS} characters: cut at the last sentence end or space within
+     * At most {@code maxChars} characters: cut at the last sentence end or space within
      * {@link #CUT_WINDOW} of the limit, never inside a surrogate pair.
      */
-    static String cut(String text) {
-        int limit = Math.min(text.length(), MAX_CHARS);
+    static String cut(String text, int maxChars) {
+        int limit = Math.min(text.length(), maxChars);
         int from = Math.max(0, limit - CUT_WINDOW);
         int at = -1;
         for (int i = limit - 1; i >= from; i--) {
