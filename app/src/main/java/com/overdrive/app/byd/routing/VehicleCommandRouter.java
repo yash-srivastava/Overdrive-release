@@ -1664,6 +1664,16 @@ public final class VehicleCommandRouter {
         public int explicitSteeringWheelHeatWireState() { return on ? 1 : 3; }
     }
 
+    /** DiLink 5 heated wheel on at strength 1 low, 2 medium or 3 high; on/off stays the command above. */
+    public static final class SteeringWheelHeatLevelCommand extends VehicleCommand {
+        public final int level;
+        public SteeringWheelHeatLevelCommand(int level) { this.level = level; }
+        public String name() { return "steering-heat-level"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setSteeringWheelHeatingLevel(level); }
+    }
+
     /** Smart welcome-light on/off (setting HAL, on=1/off=2). SDK-only. */
     public static final class WelcomeLightCommand extends VehicleCommand {
         public final boolean on;
@@ -1750,6 +1760,18 @@ public final class VehicleCommandRouter {
         public boolean executeViaSdk(BydDataCollector c) {
             return c.setHudBrightness(percent);
         }
+    }
+
+    /** DiLink 5 head-up display height, BYD's raw 1-21 (its screen shows raw - 11); parked only. */
+    public static final class HudHeightCommand extends VehicleCommand {
+        public final int raw;
+        public HudHeightCommand(int raw) { this.raw = raw; }
+        public String name() { return "hud-height"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public MotionSafety motionSafety() { return MotionSafety.BLOCK_WHILE_MOVING; }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_HUD_HEIGHT; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setHudHeight(raw); }
     }
 
     /** Driver-cluster brightness; routed only on DiLink 5, whose daemon has no car adapter. */

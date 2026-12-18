@@ -42,6 +42,8 @@ public final class DrivingSafetyGuard {
     public static final String GUARD_DISPLAY_BRIGHTNESS = "displayBrightness";
     public static final String GUARD_DISPLAY_POWER = "displayPower";
     public static final String GUARD_SCREEN_MEDIA = "screenMedia";
+    /** DiLink 5 HUD height moves the driver's projected image: standing still only, not user-disableable. */
+    public static final String GUARD_HUD_HEIGHT = "hudHeight";
     /**
      * Vehicle power on/off. Deliberately absent from GUARD_KEYS: an unlisted key reads as
      * permanently enabled, and the settings API rejects writes to it.
