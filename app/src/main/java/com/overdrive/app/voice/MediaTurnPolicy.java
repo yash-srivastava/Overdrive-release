@@ -22,6 +22,9 @@ final class MediaTurnPolicy {
     /** The daemon's media-state source when it cannot see the media sessions. */
     static final String SOURCE_UNKNOWN = "unknown";
 
+    /** The turn log reason when media starts playing during a cloud conversation. */
+    static final String NEW_MEDIA_HOLD_REASON = "started_in_turn";
+
     /** A daemon media state older than this is not used for a turn's decision. */
     static final long STATE_MAX_AGE_MS = 2500;
     /** The daemon's pause reply is waited for this long before the window opens as before. */
@@ -57,6 +60,25 @@ final class MediaTurnPolicy {
      */
     static boolean mediaPlaying(String source, boolean sessionPlaying, boolean musicActive) {
         return source == null || SOURCE_UNKNOWN.equals(source) ? musicActive : sessionPlaying;
+    }
+
+    /**
+     * Media that started playing while the conversation is open: the daemon sees a session playing
+     * and nothing holds the volume yet. Unknown sources are never held, because with an unknown
+     * source the daemon cannot see the media sessions at all.
+     */
+    static boolean holdsNewMedia(String source, boolean sessionPlaying, boolean heldNow) {
+        return source != null && !SOURCE_UNKNOWN.equals(source) && sessionPlaying && !heldNow;
+    }
+
+    /**
+     * Whether a playing session replaces the one the engine paused and still owes a resume for:
+     * only when the playing package is known and different from the paused one. The same package
+     * (a pause the engine asked for, confirmed late) keeps the debt, because the daemon's resume
+     * only acts on a session that is still paused.
+     */
+    static boolean replacesPausedMedia(String pausedPkg, String playingPkg) {
+        return playingPkg != null && !playingPkg.isEmpty() && !playingPkg.equals(pausedPkg);
     }
 
     /**
