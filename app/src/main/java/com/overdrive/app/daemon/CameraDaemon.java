@@ -7860,7 +7860,7 @@ public class CameraDaemon {
                     // treat a slow mount as "slow storage", never "wedged HAL"
                     // (see ACC_STORAGE_PHASE_THREADS).
                     enterAccStoragePhase();
-                    if (storage.ensureSdCardMounted(true)) {
+                    if (storage.ensureSdCardMounted(true, true)) {
                         log("SD card force mounted (ACC OFF, async)");
                     } else {
                         log("WARNING: ACC-OFF SD force mount incomplete - using internal"
