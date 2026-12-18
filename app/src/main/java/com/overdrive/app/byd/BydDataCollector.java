@@ -880,6 +880,13 @@ public class BydDataCollector {
      * from elsewhere (the cloud) carries no mark, and an unknown unit leaves the reading as it was (km).
      */
     static BydVehicleData withDiLink5CarDistanceUnit(BydVehicleData d, Boolean miles) {
+        // The trip distance arrives converted with the counter's own unit. When car_service names
+        // the other unit for the car, that unit is in doubt and the distance is dropped.
+        if (d != null && d.tripDistanceUnit != 0 && miles != null
+                && miles != (d.tripDistanceUnit == 2)) {
+            d = d.toBuilder().currentTripMileageKm(Double.NaN).tripDistanceUnit(0)
+                    .buildPreservingTimestamp();
+        }
         if (d == null || !d.rangeInCarUnit) return d;
         BydVehicleData.Builder b = d.toBuilder().rangeInCarUnit(false);
         if (Boolean.TRUE.equals(miles)) {
@@ -928,7 +935,8 @@ public class BydDataCollector {
         BydVehicleData acceptedIncoming = withDiLink5CarDistanceUnit(withDiLink5CloudCabinFallback(
                 acceptedDynamicsObservedAt > 0L
                         ? incoming : clearStaleDiLink5DrivingFields(incoming)),
-                incoming.rangeInCarUnit ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null);
+                incoming.rangeInCarUnit || incoming.tripDistanceUnit != 0
+                        ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null);
         int[] normalizedDoorStates = normalizeDiLink5DoorStates(doorStates);
         DiLink5DoorSafetySnapshot doorSafety = DiLink5DoorSafetySnapshot.fromBridge(
                 doorStates, doorStatesObservedAtElapsedMs, sampleElapsed, nowElapsed);
@@ -8144,6 +8152,7 @@ public class BydDataCollector {
                     double kwh = ((Number) remaining).doubleValue();
                     if (kwh >= 0.5 && kwh <= 200.0) b.remainKwh(kwh);
                 }
+                logDiLink5PackEnergyOncePerCharge(b);
             }
 
             // ==================== WATER TEMP ====================
@@ -14383,6 +14392,14 @@ public class BydDataCollector {
             logger.debug("collectInstrumentExtended tyreTemp error: " + e.getMessage());
         }
 
+        // DI5: the car's own trip counters and last-50 km average. The instrument ids and the
+        // last-50 km getter below answer a constant 0 there.
+        if (isDiLink5Vehicle()) {
+            collectDiLink5TripCounters(b);
+            collectDiLink5Last50Km(b);
+            return;
+        }
+
         // Current trip mileage
         try {
             if (instrumentDevice != null) {
@@ -14425,12 +14442,6 @@ public class BydDataCollector {
             logger.debug("collectInstrumentExtended tripElecConsumption error: " + e.getMessage());
         }
 
-        // DI5: the instrument getter below is a constant 0 there; the energy device has the car's figure.
-        if (isDiLink5Vehicle()) {
-            collectDiLink5Last50Km(b);
-            return;
-        }
-
         // Last 50km power consumption
         try {
             if (instrumentDevice != null) {
@@ -14443,6 +14454,110 @@ public class BydDataCollector {
         } catch (Exception e) {
             logger.debug("collectInstrumentExtended last50km error: " + e.getMessage());
         }
+    }
+
+    // DI5 trip clock: hours past the car's 0-59 minute wrap, the last minute (and when the clock
+    // last moved to it), and the last distance seen in the car's unit.
+    private int diLink5TripHours;
+    private int diLink5TripLastMinute = -1;
+    private long diLink5TripMinuteMovedAtMs;
+    private double diLink5TripLastDistance = Double.NaN;
+    private int diLink5TripLoggedUnit = Integer.MIN_VALUE;
+
+    /**
+     * DI5 trip counters (since the car was switched on). The adapter answers 0 while it connects
+     * and -1 without its service, so a 0 counts only while the trip clock runs. The distance is
+     * converted with the counter's own unit (1 = km, 2 = miles, as the device's range unit) and
+     * left out when that unit is unknown. A new trip clears the last drive's figures.
+     */
+    private void collectDiLink5TripCounters(BydVehicleData.Builder b) {
+        if (statisticDevice == null) return;
+        Object rawDistance = BydDeviceHelper.callGetter(statisticDevice, "getCurrentTripMileage");
+        Object rawKwh = BydDeviceHelper.callGetter(statisticDevice, "getCurrentTripElec");
+        double minute = positiveDiLink5Reading(
+                BydDeviceHelper.callGetter(statisticDevice, "getCurrentTripTime"), 10_000);
+        Object rawUnit = BydDeviceHelper.callGetter(statisticDevice, "getCurrentTripMileageUnit");
+        int unit = rawUnit instanceof Number ? ((Number) rawUnit).intValue() : Integer.MIN_VALUE;
+        if (unit != diLink5TripLoggedUnit) {
+            diLink5TripLoggedUnit = unit;
+            logger.info("DI5 trip distance unit: " + unit);
+        }
+        boolean live = !Double.isNaN(minute);
+        double distance = diLink5TripReading(rawDistance, 2000, live);
+        double kwh = diLink5TripReading(rawKwh, 300, live);
+        long now = SystemClock.elapsedRealtime();
+        // The counters reset at the next car start.
+        boolean reset = distance + 0.05 < diLink5TripLastDistance;
+        if (live) {
+            int m = (int) minute;
+            if (diLink5TripLastMinute >= 0 && m < diLink5TripLastMinute) {
+                // A clock that was still counting at 55+ and now reads the start of the hour is
+                // the next hour; any other fall (e.g. the next start after a drive that ended at
+                // minute 55+, its clock standing since) is a reset.
+                boolean wrap = diLink5TripLastMinute >= 55 && m <= 5 && !reset
+                        && now - diLink5TripMinuteMovedAtMs <= 3 * 60_000L;
+                if (wrap) {
+                    diLink5TripHours++;
+                } else {
+                    reset = true;
+                }
+            }
+            if (m != diLink5TripLastMinute) diLink5TripMinuteMovedAtMs = now;
+            diLink5TripLastMinute = m;
+        }
+        if (reset) {
+            diLink5TripHours = 0;
+            b.currentTripMileageKm(Double.NaN).tripDistanceUnit(0)
+                    .currentTripConsumptionKwh(Double.NaN).currentTripTimeHours(Double.NaN);
+        }
+        if (!Double.isNaN(distance)) {
+            diLink5TripLastDistance = distance;
+            if (unit == 1 || unit == 2) {
+                b.currentTripMileageKm(unit == 2 ? distance * MILES_TO_KM : distance)
+                        .tripDistanceUnit(unit);
+            }
+        }
+        if (!Double.isNaN(kwh)) b.currentTripConsumptionKwh(kwh);
+        if (live) b.currentTripTimeHours(diLink5TripHours + (int) minute / 60.0);
+    }
+
+    /** Positive and under its "no data" ceiling, or 0 while the trip clock runs; else NaN. */
+    private static double diLink5TripReading(Object value, double noDataFrom, boolean live) {
+        if (!(value instanceof Number)) return Double.NaN;
+        double v = ((Number) value).doubleValue();
+        return (v > 0 || (live && v == 0)) && v < noDataFrom ? v : Double.NaN;
+    }
+
+    private boolean diLink5PackEnergyLogged;
+
+    /**
+     * DI5, once per charge: the general pack-energy figure (maybe the battery's own full-pack kWh)
+     * next to the EV figure and the other remaining figure, for comparison on the car.
+     */
+    private void logDiLink5PackEnergyOncePerCharge(BydVehicleData.Builder b) {
+        boolean charging;
+        try {
+            charging = com.overdrive.app.monitor.ChargingDetector.getInstance().isCharging();
+        } catch (Throwable t) {
+            return;
+        }
+        if (!charging) {
+            diLink5PackEnergyLogged = false;
+            return;
+        }
+        if (diLink5PackEnergyLogged || !(b.remainKwh > 0)) return;
+        diLink5PackEnergyLogged = true;
+        logger.info("DI5 battery figures: packEnergy="
+                + BydDeviceHelper.callGetter(statisticDevice, "getBatteryPackEnergy")
+                + " ev=" + b.remainKwh
+                + " remaining=" + BydDeviceHelper.callGetter(statisticDevice, "getRemainingBatteryPower")
+                + " soc=" + b.socPercent);
+    }
+
+    private static double positiveDiLink5Reading(Object value, double noDataFrom) {
+        if (!(value instanceof Number)) return Double.NaN;
+        double v = ((Number) value).doubleValue();
+        return v > 0 && v < noDataFrom ? v : Double.NaN;
     }
 
     /** DI5 last-50 km average (kWh/100 km) from the energy device; 0 means the adapter has no value. */

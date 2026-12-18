@@ -38,6 +38,9 @@ public class TripRecord {
     // remaining-kWh delta, then to the SoC estimate.
     public double elecConStart = -1;
     public double elecConEnd = -1;
+    // DI5 only, not stored: distanceKm (and the metered pair when set) came from the car's own trip
+    // counters, which cover the whole trip.
+    public boolean diLink5CarCounters;
     public double efficiencySocPerKm;  // SoC% / km (legacy)
     public double energyPerKm;         // kWh / km (from BMS kWh readings)
     public double electricityRate;     // Cost per kWh at time of trip

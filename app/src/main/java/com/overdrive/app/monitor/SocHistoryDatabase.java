@@ -1320,6 +1320,11 @@ public class SocHistoryDatabase {
                         }
                     } catch (Exception ignored) { /* leave NaN */ }
 
+                    // DI5: the battery's own kWh over a charge, for the full-charge SOH anchor.
+                    if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+                        observeDiLink5Charge(sessionCharging);
+                    }
+
                     // Drivetrain gate: the live `remainKwh / SOC` SOH formula and
                     // the peak-charge frame anchor BOTH consume the raw BYD getter,
                     // which on PHEV is unreliable (half-scale / stale-when-ICE-runs /
@@ -2535,6 +2540,11 @@ public class SocHistoryDatabase {
                 });
                 replayPendingChargingPostCommitMetadata();
                 recordEndOdometer(chargingStartTime);
+                // DI5 has no pack temperature, so the anchor above never stages there.
+                if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                        && !stageSohCalibration) {
+                    closeDiLink5ChargeSpan(isDc, soc);
+                }
 
                 logger.info("Charging session ended at " + soc + "% (+" +
                     String.format("%.1f", socDelta) + "%, ~" +
@@ -7045,6 +7055,152 @@ public class SocHistoryDatabase {
         } catch (Exception e) {
             logger.debug("end odometer not recorded: " + e.getMessage());
         }
+    }
+
+    // ── DI5 full-charge SOH anchor ──────────────────────────────────────────────────────────
+    // DI5 reports no pack temperature, so the calibration above never stages there. Instead an AC
+    // charge from <=10% to >=99% (an LFP calibration charge) anchors SOH from the rise of the
+    // battery's own kWh figure, which tracks the dash percent: full = rise / (top - low).
+
+    /** The battery's kWh at a charge's lowest and highest SoC, and when it first read >=99%. */
+    private static final class DiLink5ChargeSpan {
+        double lowSoc = Double.NaN, lowKwh, topSoc = Double.NaN, topKwh, fullKwh;
+        long lowAtMs, fullAtMs;
+        int lowOdo = -1;
+        long sessionStart, closedAtMs;
+    }
+
+    private DiLink5ChargeSpan diLink5ChargeSpan;
+    private static final long DILINK5_ANCHOR_WAIT_MS = 12L * 3_600_000L;
+    private static final double DILINK5_ANCHOR_AC_MAX_KW = 22.0;
+
+    /** One SoC tick. A charge that ended with the car off gets its top at the next look. */
+    private void observeDiLink5Charge(boolean charging) {
+        DiLink5ChargeSpan span = diLink5ChargeSpan;
+        boolean waiting = span != null && span.closedAtMs > 0;
+        if (!charging && chargingStartTime <= 0 && !waiting) {
+            diLink5ChargeSpan = null;
+            return;
+        }
+        com.overdrive.app.byd.BydVehicleData vd = null;
+        try {
+            com.overdrive.app.byd.BydDataCollector col =
+                    com.overdrive.app.byd.BydDataCollector.getInstance();
+            if (col != null && col.isInitialized()) vd = col.getData();
+        } catch (Exception ignored) {}
+        // remainKwh is cleared when the bridge goes stale, so a value here is a fresh reading.
+        if (vd == null || !(vd.remainKwh > 0) || !(vd.socPercent > 0)) return;
+        double soc = vd.socPercent;
+        double kwh = vd.remainKwh;
+        int odo = vd.totalMileageKm > 0 ? vd.totalMileageKm : -1;
+        long now = System.currentTimeMillis();
+        if (charging) {
+            if (span == null || waiting) {
+                span = new DiLink5ChargeSpan();
+                diLink5ChargeSpan = span;
+            }
+            if (Double.isNaN(span.lowSoc) || (soc <= span.lowSoc && kwh <= span.lowKwh + 0.01)) {
+                span.lowSoc = soc;
+                span.lowKwh = kwh;
+                span.lowAtMs = now;
+                span.lowOdo = odo;
+            }
+            if (Double.isNaN(span.topSoc) || soc >= span.topSoc) {
+                span.topSoc = soc;
+                span.topKwh = kwh;
+            }
+            if (span.fullAtMs == 0L
+                    && soc >= com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_END_MIN_SOC) {
+                span.fullAtMs = now;
+                span.fullKwh = kwh;
+            }
+            return;
+        }
+        if (!waiting) return;
+        // Unplugged and not driven since: the first look at the full battery is its top.
+        boolean unproven = odo < 0 || span.lowOdo < 0 || odo > span.lowOdo;
+        if (unproven || now - span.closedAtMs > DILINK5_ANCHOR_WAIT_MS
+                || soc < com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_END_MIN_SOC) {
+            diLink5ChargeSpan = null;
+            logger.info("DI5 SOH anchor: charge not used (no look at the full battery while "
+                    + "parked since the charge, at " + soc + "%, odometer " + odo + ")");
+            return;
+        }
+        span.topSoc = soc;
+        span.topKwh = kwh;
+        applyDiLink5ChargeAnchor(span);
+    }
+
+    /** The charge just closed: anchor now, wait for a look at the full battery, or drop it. */
+    private void closeDiLink5ChargeSpan(int isDc, double endSoc) {
+        DiLink5ChargeSpan span = diLink5ChargeSpan;
+        diLink5ChargeSpan = null;
+        if (span == null || span.closedAtMs > 0) return;
+        String chemistry = "unknown";
+        try {
+            com.overdrive.app.byd.BydDataCollector col =
+                    com.overdrive.app.byd.BydDataCollector.getInstance();
+            boolean phev = col != null && col.isInitialized() && col.isPhevPublic();
+            com.overdrive.app.byd.BydVehicleData vd = col != null ? col.getData() : null;
+            chemistry = com.overdrive.app.battery.ChargingSessionQuality.chemistry(phev,
+                    vd != null ? vd.highCellVoltage : Double.NaN,
+                    com.overdrive.app.server.ModelsApiHandler.batteryChemistryForSelectedModel());
+        } catch (Throwable ignored) {}
+        double startMax = com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_START_MAX_SOC;
+        double endMin = com.overdrive.app.battery.ChargingSessionQuality.CALIBRATION_END_MIN_SOC;
+        // AC only: an unknown charger type (-1) may have been DC.
+        String skip = isDc != 0 ? (isDc == 1 ? "DC" : "charger type unknown")
+                : !"lfp".equals(chemistry) ? "chemistry " + chemistry
+                : chargingStartSoc > startMax || endSoc < endMin
+                        ? "charge " + chargingStartSoc + "% to " + endSoc + "%"
+                : !(span.lowSoc <= startMax) ? "no battery kWh at <=10% (low " + span.lowSoc + "%)"
+                : null;
+        if (skip != null) {
+            logger.info("DI5 SOH anchor: charge not used (" + skip + ")");
+            return;
+        }
+        span.sessionStart = chargingStartTime;
+        span.closedAtMs = System.currentTimeMillis();
+        if (span.topSoc >= endMin) {
+            applyDiLink5ChargeAnchor(span);
+            return;
+        }
+        diLink5ChargeSpan = span;
+        logger.info("DI5 SOH anchor: waiting for a look at the full battery (last "
+                + span.topSoc + "%)");
+    }
+
+    private void applyDiLink5ChargeAnchor(DiLink5ChargeSpan span) {
+        diLink5ChargeSpan = null;
+        double from = diLink5SocFraction(span.lowSoc);
+        double to = diLink5SocFraction(span.topSoc);
+        double rise = span.topKwh - span.lowKwh;
+        // The average power runs to the first reading at >=99% (else to the close): a charge left
+        // plugged in after full must not average a DC session under the AC ceiling.
+        boolean fullSeen = span.fullAtMs > 0L;
+        double charged = fullSeen ? span.fullKwh - span.lowKwh : rise;
+        double hours = ((fullSeen ? span.fullAtMs : span.closedAtMs) - span.lowAtMs) / 3_600_000.0;
+        com.overdrive.app.abrp.SohEstimator estimator = getSohEstimator();
+        if (estimator == null || !(rise > 0) || !(to - from >= 0.25) || !(hours > 0)
+                || charged / hours > DILINK5_ANCHOR_AC_MAX_KW) {
+            logger.info(String.format(java.util.Locale.US,
+                    "DI5 SOH anchor: charge not used (+%.1f kWh over %.1f h)", charged, hours));
+            return;
+        }
+        // No pack temperature on DI5: 25 °C stands in, as for any temperature-less calibration.
+        com.overdrive.app.abrp.SohEstimator.CalibrationReplayOutcome outcome =
+                estimator.applyCalibrationReplayWithOutcome(rise, (to - from) * 100.0, 25.0, true,
+                        Double.NaN, span.sessionStart);
+        logger.info(String.format(java.util.Locale.US,
+                "DI5 SOH anchor: +%.1f kWh into the battery from %.0f%% to %.0f%% = %.1f kWh full"
+                        + " (nominal %.1f kWh): %s", rise, span.lowSoc, span.topSoc,
+                rise / (to - from), estimator.getNominalCapacityKwh(), outcome));
+    }
+
+    /** The dash percent is floored, so a whole x% is on average x.5% of the pack; 100% is full. */
+    private static double diLink5SocFraction(double soc) {
+        if (soc >= 100) return 1.0;
+        return (soc == Math.floor(soc) ? soc + 0.5 : soc) / 100.0;
     }
 
     /** Fallback EV efficiency when the car reports none: 15 kWh/100km ≈ 6.7 km/kWh. */
