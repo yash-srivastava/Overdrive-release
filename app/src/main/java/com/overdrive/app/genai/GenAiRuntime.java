@@ -27,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 import okhttp3.Call;
 import okhttp3.ConnectionPool;
@@ -56,6 +57,10 @@ public final class GenAiRuntime implements Closeable {
             MediaType.parse("application/json; charset=utf-8");
 
     private static final int MAX_PROVIDER_RESPONSE_BYTES = 2 * 1024 * 1024;
+    // A transcription reply is a short JSON object; anything larger is not one.
+    static final int MAX_STT_REPLY_BYTES = 256 * 1024;
+    // A spoken reply is bounded audio; a text error is not.
+    static final int MAX_SPEECH_REPLY_BYTES = 20 * 1024 * 1024;
     private static final int MAX_STREAM_BYTES = 8 * 1024 * 1024;
     private static final int MAX_STREAM_LINE_BYTES = 1024 * 1024;
     private static final int MAX_STREAM_TEXT_CHARS = 128_000;
@@ -121,6 +126,8 @@ public final class GenAiRuntime implements Closeable {
             ConcurrentHashMap.newKeySet();
     private final AtomicLong generation = new AtomicLong(1L);
     private final AtomicBoolean attached = new AtomicBoolean(false);
+    // Whether GenAI is still enabled; a test replaces the stored-settings read.
+    private final BooleanSupplier enabledCheck;
 
     private volatile OkHttpClient client;
     // Guarded by clientLock; shares dispatcher, pool and timeouts with client (see openRealtimeWebSocket).
@@ -149,6 +156,15 @@ public final class GenAiRuntime implements Closeable {
                 GenAiInsights.syncScheduleAsync(
                         GenAiConfig.fromUnifiedConfig());
             };
+
+    public GenAiRuntime() {
+        this(() -> GenAiConfig.fromUnifiedConfig().enabled);
+    }
+
+    /** For tests, which have no stored settings to read. */
+    GenAiRuntime(BooleanSupplier enabledCheck) {
+        this.enabledCheck = enabledCheck;
+    }
 
     /** Arm live configuration handling without allocating a network client. */
     public void attach() {
@@ -927,6 +943,149 @@ public final class GenAiRuntime implements Closeable {
             if (cancellation != null) cancellation.detach(call);
             activeCalls.remove(call);
         }
+    }
+
+    /**
+     * POST a multipart body to the transcription endpoint and return the reply bytes
+     * (a short JSON object). Refuses with the not-configured failure unless cloud voice
+     * is set up.
+     */
+    public byte[] postTranscription(RequestBody body, Cancellation cancellation)
+            throws GenAiException {
+        return postTranscription(requireCloudVoiceConfig(), body, cancellation);
+    }
+
+    /** The transcription call, testable without stored settings. */
+    byte[] postTranscription(GenAiConfig base, RequestBody body,
+            Cancellation cancellation) throws GenAiException {
+        GenAiConfig config = base.transcribeTarget();
+        Request.Builder request = new Request.Builder()
+                .url(endpoint(config.baseUrl, "/v1/audio/transcriptions"))
+                .header("Accept", "application/json")
+                .header("User-Agent", "OverDrive/GenAI")
+                .post(body);
+        return executeBinary(config, request, cancellation, 20_000L,
+                MAX_STT_REPLY_BYTES, true);
+    }
+
+    /**
+     * POST a JSON body to the speech endpoint and return the reply bytes. A JSON or text
+     * content type is an error payload, not audio, and is rejected; the reply must fit in
+     * the speech limit. Refuses with the not-configured failure unless cloud voice is set up.
+     */
+    public byte[] postSpeech(JSONObject body, Cancellation cancellation)
+            throws GenAiException {
+        return postSpeech(requireCloudVoiceConfig(), body, cancellation);
+    }
+
+    /** The speech call, testable without stored settings. */
+    byte[] postSpeech(GenAiConfig base, JSONObject body, Cancellation cancellation)
+            throws GenAiException {
+        GenAiConfig config = base.speakTarget();
+        Request.Builder request = new Request.Builder()
+                .url(endpoint(config.baseUrl, "/v1/audio/speech"))
+                .header("Accept", "audio/*, application/octet-stream")
+                .header("Content-Type", "application/json")
+                .header("User-Agent", "OverDrive/GenAI")
+                .post(RequestBody.create(
+                        (body == null ? new JSONObject() : body).toString(), JSON));
+        return executeBinary(config, request, cancellation, 60_000L,
+                MAX_SPEECH_REPLY_BYTES, false);
+    }
+
+    /** Cloud voice must be ready before a speech call; the same not-configured failure as text. */
+    private static GenAiConfig requireCloudVoiceConfig() throws GenAiException {
+        GenAiConfig config = GenAiConfig.fromUnifiedConfig();
+        if (!config.isCloudVoiceConfigured()) {
+            throw failure(409, "genai_not_configured", "err_not_configured",
+                    "GenAI provider settings are incomplete.");
+        }
+        return config;
+    }
+
+    /**
+     * The shared POST path for binary replies, mirroring {@link #execute}. Returns the body
+     * bytes. With {@code textReply} false a JSON or text content type is an error payload and
+     * is rejected; the body is never read past {@code maxBytes}.
+     */
+    private byte[] executeBinary(GenAiConfig config, Request.Builder request,
+            Cancellation cancellation, long callTimeoutMs, int maxBytes, boolean textReply)
+            throws GenAiException {
+        long requestGeneration = generation.get();
+        addAuthentication(config, request);
+        addCustomHeaders(config, request);
+
+        Call call;
+        synchronized (clientLock) {
+            ensureGenerationMatches(requestGeneration);
+            if (cancellation != null && cancellation.isCancelled()) {
+                throw cancelledException();
+            }
+            call = getOrCreateClientLocked().newCall(request.build());
+            if (callTimeoutMs > 0) {
+                call.timeout().timeout(callTimeoutMs, TimeUnit.MILLISECONDS);
+            }
+            activeCalls.add(call);
+            if (cancellation != null) cancellation.attach(call);
+        }
+        try (Response response = call.execute()) {
+            ensureGenerationCurrent(requestGeneration);
+            if (cancellation != null && cancellation.isCancelled()) {
+                throw cancelledException();
+            }
+            String contentType = response.header("Content-Type", "");
+            String lowered = contentType == null
+                    ? "" : contentType.toLowerCase(java.util.Locale.ROOT);
+            if (!response.isSuccessful()) {
+                String raw = readBoundedBody(response.body());
+                throw providerRefusal(mapProviderStatus(response.code()),
+                        parseObject(raw), response.code(), config.apiKey);
+            }
+            if (!textReply && (lowered.startsWith("application/json")
+                    || lowered.startsWith("text/"))) {
+                String raw = readBoundedBody(response.body());
+                throw providerRefusal(503, parseObject(raw), 503, config.apiKey);
+            }
+            byte[] bytes = readBoundedBytes(response.body(), maxBytes);
+            ensureGenerationCurrent(requestGeneration);
+            return bytes;
+        } catch (GenAiException e) {
+            throw e;
+        } catch (IOException e) {
+            ProxyHelper.invalidateCache();
+            ensureGenerationCurrent(requestGeneration);
+            if (cancellation != null && cancellation.isCancelled()) {
+                throw cancelledException();
+            }
+            throw unreachable(e);
+        } catch (Exception e) {
+            throw failure(500, "provider_request_failed", "err_provider_request",
+                    "The provider request failed.");
+        } finally {
+            if (cancellation != null) cancellation.detach(call);
+            activeCalls.remove(call);
+        }
+    }
+
+    /** Read at most {@code maxBytes}; a larger body is an error, never buffered in full. */
+    private static byte[] readBoundedBytes(ResponseBody body, int maxBytes)
+            throws GenAiException, IOException {
+        if (body == null) {
+            throw failure(503, "empty_provider_response", "err_empty_stream",
+                    "The provider returned no content.");
+        }
+        long length = body.contentLength();
+        if (length > maxBytes) {
+            throw failure(503, "provider_response_too_large",
+                    "err_response_too_large", "The provider response was too large.");
+        }
+        okio.BufferedSource source = body.source();
+        source.request(maxBytes + 1L);
+        if (source.buffer().size() > maxBytes) {
+            throw failure(503, "provider_response_too_large",
+                    "err_response_too_large", "The provider response was too large.");
+        }
+        return source.readByteArray();
     }
 
     private void executeStream(
@@ -1801,7 +1960,7 @@ public final class GenAiRuntime implements Closeable {
     private void ensureGenerationCurrent(long requestGeneration)
             throws GenAiException {
         if (requestGeneration != generation.get()
-                || !GenAiConfig.fromUnifiedConfig().enabled) {
+                || !enabledCheck.getAsBoolean()) {
             throw failure(409, "genai_disabled", "err_disabled_during_request",
                     "GenAI was disabled while the request was running.");
         }

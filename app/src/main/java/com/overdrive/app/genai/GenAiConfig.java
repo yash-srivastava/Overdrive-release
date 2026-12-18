@@ -495,6 +495,33 @@ public final class GenAiConfig {
                 && !cloudVoice.ttsVoice.isEmpty();
     }
 
+    /**
+     * The config a transcription request goes to. A blank speech-to-text base URL
+     * means "use the provider above", so this config itself (its URL, key and
+     * headers) is returned. A base URL of its own is a separate host: only its own
+     * key is used (a local server needs none) and the main key and headers never
+     * cross to it.
+     */
+    GenAiConfig transcribeTarget() {
+        if (cloudVoice.sttBaseUrl.isEmpty()) return this;
+        return speechTarget(cloudVoice.sttBaseUrl, cloudVoice.sttApiKey);
+    }
+
+    /** The config a speech request goes to; see {@link #transcribeTarget()}. */
+    GenAiConfig speakTarget() {
+        if (cloudVoice.ttsBaseUrl.isEmpty()) return this;
+        return speechTarget(cloudVoice.ttsBaseUrl, cloudVoice.ttsApiKey);
+    }
+
+    /** A separate speech host: openai_compatible, its own URL and key, no custom headers. */
+    private GenAiConfig speechTarget(String baseUrl, String apiKey) {
+        return new GenAiConfig(enabled, PROVIDER_OPENAI_COMPATIBLE, baseUrl, model,
+                realtimeModel, apiKey, maxOutputTokens, insightSchedule, insightHour,
+                insightMinute, insightDay, insightMode, insightDashboard,
+                insightNotifications, routineLearningEnabled, realtimeFallbackModel,
+                new JSONObject(), realtimeVoice, CloudVoiceSettings.EMPTY);
+    }
+
     /** Public shape; the decrypted key and encrypted blob never leave the daemon. */
     public JSONObject toPublicJson() {
         JSONObject json = new JSONObject();
