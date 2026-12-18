@@ -2177,6 +2177,9 @@ public final class BydDeviceHelper {
                     }
                     @Override
                     public void onRemainingBatteryPowerChanged(float kwh) {
+                        // DI5: the firmware routes property 0x21604420 (getRemainingBatteryPowerR)
+                        // here; remainKwh there takes only the EV figure above (0x21604421).
+                        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return;
                         invokeCallback(callback, "onRemainingBatteryPowerChanged",
                                 new Object[]{kwh});
                     }

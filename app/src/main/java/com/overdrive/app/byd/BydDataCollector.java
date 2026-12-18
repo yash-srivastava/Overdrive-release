@@ -7329,6 +7329,9 @@ public class BydDataCollector {
             // We track whether any priority wrote a fresh kWh this cycle so the
             // capacity fallback (older SDKs only) doesn't clobber it.
             boolean kwhWrittenThisCycle = false;
+            // DI5: remainKwh comes only from the statistic EV figure (collectStatistic and its
+            // callback). getRemainingBatteryPower there is a different property, so skip the tiers below.
+            if (isDiLink5Vehicle()) kwhWrittenThisCycle = true;
             boolean isPhevForKwh = isPhev(b);
             double bevNominalKwh = 0;
             if (!isPhevForKwh) {
@@ -10193,8 +10196,13 @@ public class BydDataCollector {
                 Object acOutside = acDevice != null
                         ? BydDeviceHelper.callGetter(acDevice, "getTemprature", 4)
                         : null;
+                // A 0 needs the climate data to be up: read the driver's set point only then.
+                Object acSetPoint = acOutside instanceof Number
+                        && ((Number) acOutside).intValue() == 0
+                        ? BydDeviceHelper.callGetter(acDevice, "getTemprature", AC_TEMP_AREA_DRIVER)
+                        : null;
                 double outside = selectDiLink5OutsideTemperatureC(
-                        acOutside, instrumentOutside);
+                        acOutside, instrumentOutside, acSetPoint);
                 if (!Double.isNaN(outside)) b.outsideTempC(outside);
             } else if (instrumentOutside instanceof Number) {
                 int t = ((Number) instrumentOutside).intValue();
@@ -10864,11 +10872,18 @@ public class BydDataCollector {
         return raw >= -50 && raw <= 60;
     }
 
+    /**
+     * The DI5 adapter answers 0 before it has a value (car-tested: a false 0 °C at power-on), so an
+     * A/C 0 counts only while the driver's set point reads a real 10-40.
+     */
     static double selectDiLink5OutsideTemperatureC(
-            Object acValue, Object instrumentValue) {
+            Object acValue, Object instrumentValue, Object acSetPointValue) {
         if (acValue instanceof Number) {
             int raw = ((Number) acValue).intValue();
-            if (isPlausibleOutsideTempC(raw)) return raw;
+            boolean climateUp = acSetPointValue instanceof Number
+                    && ((Number) acSetPointValue).intValue() >= 10
+                    && ((Number) acSetPointValue).intValue() <= 40;
+            if (isPlausibleOutsideTempC(raw) && (raw != 0 || climateUp)) return raw;
         }
         if (instrumentValue instanceof Number) {
             int raw = ((Number) instrumentValue).intValue();
@@ -14410,6 +14425,12 @@ public class BydDataCollector {
             logger.debug("collectInstrumentExtended tripElecConsumption error: " + e.getMessage());
         }
 
+        // DI5: the instrument getter below is a constant 0 there; the energy device has the car's figure.
+        if (isDiLink5Vehicle()) {
+            collectDiLink5Last50Km(b);
+            return;
+        }
+
         // Last 50km power consumption
         try {
             if (instrumentDevice != null) {
@@ -14421,6 +14442,23 @@ public class BydDataCollector {
             }
         } catch (Exception e) {
             logger.debug("collectInstrumentExtended last50km error: " + e.getMessage());
+        }
+    }
+
+    /** DI5 last-50 km average (kWh/100 km) from the energy device; 0 means the adapter has no value. */
+    private void collectDiLink5Last50Km(BydVehicleData.Builder b) {
+        // A car showing kWh/100 mi (UNIT_KW_100MILES) gets no figure rather than a guessed
+        // conversion; an unreadable unit keeps the km reading.
+        Object unit = BydDeviceHelper.callGetter(statisticDevice, "getElecConsUnit");
+        if (unit instanceof Number && ((Number) unit).intValue() == 2) {
+            b.last50KmConsumption(Double.NaN);
+            return;
+        }
+        Object last50km = BydDeviceHelper.callGetter(energyDevice, "getLast50KMElectricConAvg");
+        if (last50km instanceof Number) {
+            double val = ((Number) last50km).doubleValue();
+            // 102.3 (all bits set) and above is "no data", not a rate.
+            if (val > 0 && val < 100) b.last50KmConsumption(val);
         }
     }
 
