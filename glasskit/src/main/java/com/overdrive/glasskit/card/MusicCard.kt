@@ -45,6 +45,33 @@ object CardArtwork {
         cache.put(s, b)
         return b
     }
+
+    private val sleeves = LruCache<Long, Bitmap>(4)
+
+    /**
+     * audiosrc: the sleeve of a source with no artwork of its own (the radio, DAB): a deep blue-green gradient with a
+     * soft light and the source's glyph, baked once per size and glyph.
+     */
+    fun source(size: Int, glyph: CardIcon): Bitmap {
+        val s = size.coerceAtLeast(1)
+        val key = s.toLong() * 31L + System.identityHashCode(glyph)
+        sleeves.get(key)?.let { if (!it.isRecycled) return it }
+        val b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val f = s.toFloat()
+        c.clipPath(Path().apply { addRoundRect(RectF(0f, 0f, f, f), f * .17f, f * .17f, Path.Direction.CW) })
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = LinearGradient(0f, 0f, f, f, intArrayOf(0xFF2A8C86.toInt(), 0xFF1B4F7A.toInt(), 0xFF0D1A36.toInt()),
+            floatArrayOf(0f, .55f, 1f), Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, f, f, p)
+        p.shader = RadialGradient(f * .3f, f * .25f, f * .75f, intArrayOf(0x66B8FFF0, 0x00B8FFF0), null, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, f, f, p)
+        p.shader = null
+        val ink = iconPaint(0xE6FFFFFF.toInt())
+        glyph.drawCentered(c, f / 2f, f / 2f, f * .46f, ink, 1.5f)
+        sleeves.put(key, b)
+        return b
+    }
 }
 
 /**
@@ -266,7 +293,10 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
     private val artShaderRect = RectF()
 
     private fun layoutArt() {
-        val b = artBitmap ?: CardArtwork.get(max(artRect.width(), artRect.height()).toInt())
+        val side = max(artRect.width(), artRect.height()).toInt()
+        // audiosrc: the radio and DAB have no artwork: their own sleeve, not the track's stand-in
+        val sleeve = if (artBitmap == null) when (s?.sourceKind) { "radio" -> CardIcons.radio; "dab" -> CardIcons.dab; else -> null } else null
+        val b = artBitmap ?: if (sleeve != null) CardArtwork.source(side, sleeve) else CardArtwork.get(side)
         if (artShaderFor === b && artPaint.shader != null && artShaderRect == artRect) return
         artShaderFor = b
         artShaderRect.set(artRect)
