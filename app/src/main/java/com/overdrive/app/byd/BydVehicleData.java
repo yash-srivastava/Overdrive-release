@@ -324,6 +324,8 @@ public class BydVehicleData {
     public final double currentTripMileageKm;
     public final double currentTripTimeHours;
     public final double currentTripConsumptionKwh;
+    /** DI5: the unit the car counted currentTripMileageKm in (1 km, 2 miles; 0 = no distance). */
+    public final int tripDistanceUnit;
 
     // ==================== EXTENDED ENGINE ====================
     public final int engineCoolantLevel;      // 0=normal, 1=low
@@ -513,6 +515,7 @@ public class BydVehicleData {
         this.currentTripMileageKm = b.currentTripMileageKm;
         this.currentTripTimeHours = b.currentTripTimeHours;
         this.currentTripConsumptionKwh = b.currentTripConsumptionKwh;
+        this.tripDistanceUnit = b.tripDistanceUnit;
         this.engineCoolantLevel = b.engineCoolantLevel;
         this.oilLevel = b.oilLevel;
         this.engineCode = b.engineCode;
@@ -934,6 +937,7 @@ public class BydVehicleData {
                     currentTripTimeHours, roundDoubles);
             putIfValid(extTrip, "currentTripConsumptionKwh",
                     currentTripConsumptionKwh, roundDoubles);
+            if (tripDistanceUnit != 0) extTrip.put("distanceUnit", tripDistanceUnit);
             if (extTrip.length() > 0) j.put("extendedTrip", extTrip);
 
             // Extended Engine
@@ -1301,6 +1305,7 @@ public class BydVehicleData {
                         "currentTripTimeHours", NaN);
                 b.currentTripConsumptionKwh = extendedTrip.optDouble(
                         "currentTripConsumptionKwh", NaN);
+                b.tripDistanceUnit = extendedTrip.optInt("distanceUnit", 0);
             }
             JSONObject extendedEngine = json.optJSONObject("extendedEngine");
             if (extendedEngine != null) {
@@ -1537,6 +1542,7 @@ public class BydVehicleData {
         b.currentTripMileageKm = currentTripMileageKm;
         b.currentTripTimeHours = currentTripTimeHours;
         b.currentTripConsumptionKwh = currentTripConsumptionKwh;
+        b.tripDistanceUnit = tripDistanceUnit;
         b.engineCoolantLevel = engineCoolantLevel; b.oilLevel = oilLevel;
         b.engineCode = engineCode; b.wiperState = wiperState;
         b.autoWiperState = autoWiperState; b.lightAutoStatus = lightAutoStatus;
@@ -1641,6 +1647,7 @@ public class BydVehicleData {
         double currentTripMileageKm = NaN;
         double currentTripTimeHours = NaN;
         double currentTripConsumptionKwh = NaN;
+        int tripDistanceUnit;
         int engineCoolantLevel = UNAVAILABLE;
         int oilLevel = UNAVAILABLE;
         String engineCode;
@@ -1953,6 +1960,7 @@ public class BydVehicleData {
         public Builder currentTripMileageKm(double v) { currentTripMileageKm = v; return this; }
         public Builder currentTripTimeHours(double v) { currentTripTimeHours = v; return this; }
         public Builder currentTripConsumptionKwh(double v) { currentTripConsumptionKwh = v; return this; }
+        public Builder tripDistanceUnit(int v) { tripDistanceUnit = v; return this; }
         public Builder engineCoolantLevel(int v) { engineCoolantLevel = v; return this; }
         public Builder oilLevel(int v) { oilLevel = v; return this; }
         public Builder engineCode(String v) { engineCode = v; return this; }
