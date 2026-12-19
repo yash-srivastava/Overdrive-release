@@ -122,7 +122,10 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
         carplay = first(pm, ProjectionApps.CARPLAY, ProjectionApps.CARPLAY_DILINK5);
         androidAuto = first(pm, ProjectionApps.ANDROID_AUTO, ProjectionApps.ANDROID_AUTO_SINK, ProjectionApps.ANDROID_AUTO_DILINK5);
         apps = musicApps(pm);
+        int byds = 0;
+        for (AudioSourceRules.App a : apps) for (String p : AudioSourceRules.BYD_PLAYERS) if (p.equals(a.pkg)) byds++;
         logger.info("audio sources: media centre " + (mediaCentre ? "yes" : "no") + ", " + apps.size() + " music apps"
+                + (byds > 0 ? " (" + byds + " of BYD's own)" : "")
                 + (carplay != null ? ", CarPlay" : "") + (androidAuto != null ? ", Android Auto" : ""));
     }
 
