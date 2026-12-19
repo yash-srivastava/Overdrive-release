@@ -178,6 +178,11 @@ final class VoiceChat {
         return true;
     }
 
+    /** True when at least one car command ran in the current reply(). */
+    boolean commandRan() {
+        return commandRanThisTurn;
+    }
+
     private JSONObject requestBody(boolean allowTools) throws GenAiRuntime.GenAiException {
         try {
             JSONArray messages = new JSONArray();
