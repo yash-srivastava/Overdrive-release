@@ -11219,11 +11219,14 @@ public class BydDataCollector {
     private void collectAdas(BydVehicleData.Builder b) {
         if (isDiLink5Vehicle()) {
             // DiPilot per-frame readback (0 off / 1 on); the plain ISLA getter is a constant 0 on DI5.
+            // Off needs a 0 on the frame the car sends, so an unclear read stays unknown.
             Object dp = ensureDiLink5DiPilotDevice();
             if (dp != null && BydDeviceHelper.isDiLink5AdapterReady(
                     context, dp, "getCarAssistAdapterManager")) {
-                int isla = readDiLink5SpeedLimitState(dp,
-                        "getIntelligentSpeedLimitAlert2B4State", "getIntelligentSpeedLimitAlert2D5State");
+                int isla = DiLink5AssistOffControls.combineSlwRead(
+                        readDiLink5DiPilotSwitch(dp, "getIntelligentSpeedLimitAlert2B4State"),
+                        readDiLink5DiPilotSwitch(dp, "getIntelligentSpeedLimitAlert2D5State"),
+                        () -> diLink5CanMessage(141));
                 if (isla == 0 || isla == 1) {
                     b.speedLimitWarning(isla == 1);
                     return;
@@ -25369,6 +25372,14 @@ public class BydDataCollector {
     public boolean hasDiLink5CanMessage(int index) {
         return bodyworkDevice != null && Integer.valueOf(1).equals(
                 BydDeviceHelper.callGetter(bodyworkDevice, "hasMessage", index));
+    }
+
+    /** {@link #hasDiLink5CanMessage} as yes (1) / no (0), or null when the car gives neither. */
+    public Boolean diLink5CanMessage(int index) {
+        Object has = bodyworkDevice == null ? null
+                : BydDeviceHelper.callGetter(bodyworkDevice, "hasMessage", index);
+        if (Integer.valueOf(1).equals(has)) return Boolean.TRUE;
+        return Integer.valueOf(0).equals(has) ? Boolean.FALSE : null;
     }
 
     /** [adas, body, seat] raw getter values as key=value tokens. */

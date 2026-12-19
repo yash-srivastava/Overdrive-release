@@ -2,6 +2,8 @@ package com.overdrive.app.byd.assist;
 
 import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
 
+import java.util.function.Supplier;
+
 /**
  * Per-control write/readback specification of the DiLink 5 assist-off profile.
  *
@@ -21,9 +23,9 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffGate.Control;
  *   <li>LDA/LKA mode: write 1 = off; getter reads 0 when off (3 = warning + prevent).</li>
  *   <li>ELKA: write 1 = off; car-tested reads 1 or 2 on, 0 off, 3 not fitted, on the {@code 32F}
  *       or the {@code 2F0} bus ({@link #combineElkaRead}).</li>
- *   <li>SLW (ISLA): write 1 = off; per-frame getters ({@code 2B4}/{@code 2D5}) read 0 when off
- *       (on the Sealion 7 profile 2B4 also 2), 1 when on. Both frames are read and combined
- *       fail-closed so an unpopulated 0 on one frame never masks a 1 on the other.</li>
+ *   <li>SLW (ISLA): write 1 = off; per-frame getters ({@code 2B4}/{@code 2D5}) read 0 when off,
+ *       1 when on ({@link #combineSlwRead}). A 1 on either frame is on; off needs an exact 0 on
+ *       the frame the car sends. The Sealion 7's 2B4 also reads 2, which has no defined meaning.</li>
  *   <li>Speed-limit change chime: car-tested write 1 = off (2 = on); getter reads 0 on, 1 off.</li>
  *   <li>DMS: no DiPilot getter/setter tracks the real switch; it goes through the raw-Parcel
  *       settings client, read back through its callback ({@link DiLink5DmsSettingsClient}).</li>
@@ -109,9 +111,18 @@ public final class DiLink5AssistOffControls {
         return READ_UNAVAILABLE;
     }
 
-    /** Sealion 7 profile SLW: {@link #combineBinaryRead}, and the 2B4 frame also reads 2 for off. */
-    public static int combineSealion7SlwRead(int bus2b4, int bus2d5) {
-        return combineBinaryRead(bus2b4 == 2 ? 0 : bus2b4, bus2d5);
+    /**
+     * DI5 SLW (ISLA). On (1) when EITHER frame reads 1. Off (0) needs an exact 0 on the frame the
+     * car sends: 2D5 when it has message index 141 (CAN 0x2D5), else 2B4; on both while
+     * {@code has2d5Frame} gives null. Anything else (2, a failed read) is unavailable. The
+     * supplier is asked only when the two frames disagree.
+     */
+    public static int combineSlwRead(int bus2b4, int bus2d5, Supplier<Boolean> has2d5Frame) {
+        if (bus2b4 == 1 || bus2d5 == 1) return 1;
+        if (bus2b4 == 0 && bus2d5 == 0) return 0;
+        Boolean has2d5 = has2d5Frame == null ? null : has2d5Frame.get();
+        if (has2d5 == null) return READ_UNAVAILABLE;
+        return (has2d5 ? bus2d5 : bus2b4) == 0 ? 0 : READ_UNAVAILABLE;
     }
 
     /**
