@@ -103,6 +103,27 @@ public final class AudioSources {
         return ORDER.length;
     }
 
+    /**
+     * Whether a media session in playback state {@code state} ({@code PlaybackState.STATE_*}) plays: playing, and every
+     * state Android itself counts as active playback (buffering, connecting, skipping to a track, seeking), so a player
+     * still buffering or between tracks stays the one that plays. Paused, stopped, none and error don't.
+     */
+    public static boolean plays(int state) {
+        switch (state) {
+            case android.media.session.PlaybackState.STATE_PLAYING:
+            case android.media.session.PlaybackState.STATE_BUFFERING:
+            case android.media.session.PlaybackState.STATE_CONNECTING:
+            case android.media.session.PlaybackState.STATE_FAST_FORWARDING:
+            case android.media.session.PlaybackState.STATE_REWINDING:
+            case android.media.session.PlaybackState.STATE_SKIPPING_TO_NEXT:
+            case android.media.session.PlaybackState.STATE_SKIPPING_TO_PREVIOUS:
+            case android.media.session.PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /** {@code s} trimmed and cut to {@link #TEXT_MAX}; null when empty. */
     @Nullable
     public static String text(@Nullable CharSequence s) {

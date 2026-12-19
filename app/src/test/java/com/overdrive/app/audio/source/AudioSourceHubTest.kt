@@ -31,6 +31,8 @@ class AudioSourceHubTest {
         var playing: String? = null
         var paused: String? = null
         var bluetooth = AudioSourceRules.YES
+        /** The names of the apps whose sessions the picker can offer. */
+        val labels = HashMap<String, String>()
 
         override fun read(car: AudioSourceRules.Car, full: Boolean) {
             reads++
@@ -43,8 +45,8 @@ class AudioSourceHubTest {
             car.apps += AudioSourceRules.App("com.example.tunes", "Tunes")
             car.bydType = bydType
             car.bydPlay = bydPlay
-            playing?.let { car.sessions += AudioSourceRules.Session(it, true, "Track") }
-            paused?.let { car.sessions += AudioSourceRules.Session(it, false, "Track") }
+            playing?.let { car.sessions += AudioSourceRules.Session(it, true, "Track", labels[it]) }
+            paused?.let { car.sessions += AudioSourceRules.Session(it, false, "Track", labels[it]) }
         }
 
         override fun follow(changed: Runnable, bydChanged: Runnable, radio: Boolean) {
@@ -277,6 +279,31 @@ class AudioSourceHubTest {
         car.advance()
         assertEquals(listOf("usb"), car.started)
         assertEquals(CommandResult.PHASE_REQUESTED, play.last!!.first)
+    }
+
+    @Test
+    fun aPlayerThatGetsASessionIsChoosableAtTheNextReadWithoutListingTheAppsAgain() {
+        val car = FakeCar()
+        val hub = AudioSourceHub(car)
+        hub.acquire("card")
+        car.advance()
+        assertNull(hub.state().source("app:com.vivid.music.byd"))
+        // BYD's streaming build starts playing: its session names it, no full read needed
+        car.labels["com.vivid.music.byd"] = "Spotify"
+        car.playing = "com.vivid.music.byd"
+        car.changed!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        assertEquals(1, car.fullReads)
+        val s = hub.state().source("app:com.vivid.music.byd")
+        assertEquals("Spotify", s?.label)
+        assertEquals("app:com.vivid.music.byd", hub.state().current)
+        assertEquals("Spotify", hub.state().currentLabel())
+        assertTrue(hub.state().playing)
+        // its session gone (the app stopped), it leaves the list again
+        car.playing = null
+        car.changed!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        assertNull(hub.state().source("app:com.vivid.music.byd"))
     }
 
     @Test

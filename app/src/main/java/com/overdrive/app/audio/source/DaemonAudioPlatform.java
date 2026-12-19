@@ -22,6 +22,7 @@ import com.overdrive.rails.widgets.AudioSources;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -32,7 +33,8 @@ import java.util.Set;
  * MEDIA_CONTENT_CONTROL), each session's own callback, and BYD's media centre and radio listeners ({@link BydMediaCentre}).
  * The rest is read when the hub reads: system properties ({@code persist.sys.byd.mediaMode}, {@code persist.sys.has.dab},
  * {@code sys.carplay.connected}, {@code sys.androidauto.connect}), the phone link and core's own USB reading. The
- * installed receivers and music apps are listed only on a full read.
+ * installed receivers and music apps are listed only on a full read; an app holding a session is named at every read
+ * (looked up once per package until the next full read).
  *
  * <p>Tracks, stations and app names are never logged.
  */
@@ -53,6 +55,9 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
     private boolean mediaCentre;
     @Nullable private String dabApp, carplay, androidAuto;
     private List<AudioSourceRules.App> apps = Collections.emptyList();
+    /** Hub thread: the name of each app a session was seen from ({@link #NOT_OFFERED} for one the picker can't offer). */
+    private final HashMap<String, String> sessionApps = new HashMap<>();
+    private static final String NOT_OFFERED = "";
 
     // hub thread: what is followed
     @Nullable private MediaSessionManager sessions;
@@ -109,6 +114,7 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
 
     private void readPackages(@Nullable Context ctx) {
         packagesRead = true;
+        sessionApps.clear(); // an app installed, removed or renamed meanwhile is looked up again
         PackageManager pm = ctx == null ? null : ctx.getPackageManager();
         if (pm == null) return;
         mediaCentre = installed(pm, AudioSourceRules.MEDIA_CENTRE);
@@ -121,38 +127,50 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
     }
 
     /**
-     * The installed music apps: those with a media browser service or Android's music category, and those with only a
-     * media button receiver while they hold a session (a player, not every app that hears the keys). Launchable ones.
+     * The installed music apps: those with a media browser service or Android's music category, and BYD's own streaming
+     * builds ({@link AudioSourceRules#BYD_PLAYERS}), which declare neither. Launchable ones. Any other player (one with
+     * only a media button receiver, or nothing at all) is a source while it holds a session ({@link #readSessions}).
      */
     private List<AudioSourceRules.App> musicApps(PackageManager pm) {
-        Set<String> strong = new HashSet<>();
-        Set<String> weak = new HashSet<>();
-        collect(services(pm, new Intent(MEDIA_BROWSER)), strong);
-        collect(activities(pm, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)), strong);
-        collect(receivers(pm, new Intent(Intent.ACTION_MEDIA_BUTTON)), weak);
-        Set<String> live = new HashSet<>();
-        Context ctx = context();
-        MediaSessionManager m = ctx == null ? null : ctx.getSystemService(MediaSessionManager.class);
-        try {
-            if (m != null) for (MediaController c : m.getActiveSessions(null)) live.add(c.getPackageName());
-        } catch (Throwable ignored) {
-            // sessions unreadable: the strong kinds only
-        }
+        Set<String> all = new HashSet<>();
+        collect(services(pm, new Intent(MEDIA_BROWSER)), all);
+        collect(activities(pm, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC)), all);
+        Collections.addAll(all, AudioSourceRules.BYD_PLAYERS);
         List<AudioSourceRules.App> out = new ArrayList<>();
-        Set<String> all = new HashSet<>(strong);
-        for (String p : weak) if (live.contains(p)) all.add(p);
         for (String p : all) {
             if (AudioSourceRules.systemPlayer(p) || !AudioSources.validPackage(p)) continue;
-            try {
-                if (pm.getLaunchIntentForPackage(p) == null) continue;
-                CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(p, 0));
-                out.add(new AudioSourceRules.App(p, label == null ? null : label.toString()));
-            } catch (Throwable ignored) {
-                // gone meanwhile
-            }
+            String label = offered(pm, p);
+            if (label != null) out.add(new AudioSourceRules.App(p, label));
             if (out.size() >= AudioSources.MAX) break;
         }
         return out;
+    }
+
+    /** [pkg]'s name where the picker can offer it (installed here and launchable), else null. */
+    @Nullable
+    private static String offered(PackageManager pm, String pkg) {
+        try {
+            if (pm.getLaunchIntentForPackage(pkg) == null) return null;
+            CharSequence label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0));
+            return label == null || label.toString().trim().isEmpty() ? pkg : label.toString();
+        } catch (Throwable notHere) {
+            return null;
+        }
+    }
+
+    /** The name of the app session [pkg] came from, as {@link #offered} has it, looked up once per package. */
+    @Nullable
+    private String sessionApp(@Nullable Context ctx, String pkg) {
+        if (AudioSourceRules.systemPlayer(pkg) || !AudioSources.validPackage(pkg)) return null;
+        String known = sessionApps.get(pkg);
+        if (known == null) {
+            PackageManager pm = ctx == null ? null : ctx.getPackageManager();
+            if (pm == null) return null;
+            String label = offered(pm, pkg);
+            known = label == null ? NOT_OFFERED : label;
+            sessionApps.put(pkg, known);
+        }
+        return known.isEmpty() ? null : known;
     }
 
     private static void collect(List<ResolveInfo> list, Set<String> into) {
@@ -168,10 +186,6 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
 
     private static List<ResolveInfo> activities(PackageManager pm, Intent i) {
         try { return pm.queryIntentActivities(i, 0); } catch (Throwable t) { return Collections.emptyList(); }
-    }
-
-    private static List<ResolveInfo> receivers(PackageManager pm, Intent i) {
-        try { return pm.queryBroadcastReceivers(i, 0); } catch (Throwable t) { return Collections.emptyList(); }
     }
 
     private static boolean installed(PackageManager pm, String pkg) {
@@ -229,13 +243,15 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
                 String pkg = c.getPackageName();
                 if (pkg == null) continue;
                 PlaybackState st = c.getPlaybackState();
-                boolean playing = st != null && (st.getState() == PlaybackState.STATE_PLAYING || st.getState() == PlaybackState.STATE_BUFFERING);
+                // buffering, connecting and skipping to a track play too: a player between tracks stays the one playing
+                boolean playing = st != null && AudioSources.plays(st.getState());
                 MediaMetadata md = c.getMetadata();
                 String title = md == null ? null : md.getString(MediaMetadata.METADATA_KEY_TITLE);
                 if (title == null && md != null && md.getDescription() != null && md.getDescription().getTitle() != null) {
                     title = md.getDescription().getTitle().toString();
                 }
-                car.sessions.add(new AudioSourceRules.Session(pkg, playing, title));
+                // any app holding a session is a source the picker offers, whatever its manifest declares
+                car.sessions.add(new AudioSourceRules.Session(pkg, playing, title, sessionApp(ctx, pkg)));
             }
         } catch (SecurityException denied) {
             // this process may not list sessions: the car's own sources still read

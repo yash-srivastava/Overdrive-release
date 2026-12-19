@@ -18,8 +18,10 @@ import java.util.Set;
  *
  * <p>What is there ({@link #sources}): BYD's media centre's own sources on a head unit that has it (radio, DAB where the
  * firmware says it is fitted, Bluetooth, USB, music stored on the head unit), CarPlay and Android Auto where their
- * receivers are installed, and the music apps installed. A source that can't play now says why (no phone over Bluetooth,
- * no phone on the projection); what core can't read stays choosable, so the car's own app has the last word.
+ * receivers are installed, the music apps installed, and any other app with a media session (whatever its manifest
+ * declares: BYD's own builds take BYD's keys and may declare nothing). A source that can't play now says why (no phone
+ * over Bluetooth, no phone on the projection); what core can't read stays choosable, so the car's own app has the last
+ * word.
  *
  * <p>What plays ({@link #current}): a player that plays wins, in the order Android ranks its sessions; else BYD's media
  * centre playing a source it has no session for (the radio); else BYD's source when the driver changed it last (in
@@ -39,6 +41,12 @@ public final class AudioSourceRules {
     public static final String DAB_APP_FLAG = "dab1";
     /** Android's Bluetooth stack, whose controller session carries a phone's tracks on some head units. */
     public static final String BLUETOOTH_STACK = "com.android.bluetooth";
+    /**
+     * The streaming builds BYD preinstalls (seen on DiLink 3 and DiLink 5 cars; the first is the one the DiLink 3/4
+     * framework's MediaControl sends the media keys to). They take BYD's keys and declare no media browser, music
+     * category or media button receiver, so they are music apps by name even before they hold a session.
+     */
+    static final String[] BYD_PLAYERS = {"com.vivid.music.byd", "com.telenav.scoutivi.spotify.byd"};
 
     // BYDAutoMultimediaDevice.MULTIMEDIA_TYPE_* (the hud firmware's framework)
     static final int TYPE_AM = 0, TYPE_FM = 1, TYPE_LOCAL_AUDIO = 8, TYPE_LOCAL_VIDEO = 9, TYPE_USB_AUDIO = 10,
@@ -62,14 +70,22 @@ public final class AudioSourceRules {
     /** One active media session, as Android ranks them (most recent first). */
     public static final class Session {
         public final String pkg;
+        /** It plays ({@link AudioSources#plays}: buffering and skipping to a track too). */
         public final boolean playing;
         /** Its track's title (a radio session's station), or null; never logged. */
         @Nullable public final String title;
+        /** Its app's name where the picker can offer that app (installed here and launchable), else null. */
+        @Nullable public final String label;
 
         public Session(@NonNull String pkg, boolean playing, @Nullable String title) {
+            this(pkg, playing, title, null);
+        }
+
+        public Session(@NonNull String pkg, boolean playing, @Nullable String title, @Nullable String label) {
             this.pkg = pkg;
             this.playing = playing;
             this.title = title == null || title.trim().isEmpty() ? null : title.trim();
+            this.label = label == null || label.trim().isEmpty() ? null : label.trim();
         }
     }
 
@@ -89,7 +105,7 @@ public final class AudioSourceRules {
         public int bluetoothAudio = UNKNOWN;
         /** A USB drive mounted, as core's storage reads it. */
         public int usb = UNKNOWN;
-        /** The installed music apps, by package. */
+        /** The installed music apps (by their manifest, or one of {@link #BYD_PLAYERS}), by package. */
         public final List<App> apps = new ArrayList<>();
         /** The active media sessions, most recent first. */
         public final List<Session> sessions = new ArrayList<>();
@@ -187,7 +203,11 @@ public final class AudioSourceRules {
                 || com.overdrive.rails.ProjectionApps.isProjection(pkg) || pkg.startsWith("com.overdrive.");
     }
 
-    /** The sources [car] has, in the order a picker lists them: the car's own, the projections, then apps by name. */
+    /**
+     * The sources [car] has, in the order a picker lists them: the car's own, the projections, then apps by name: the
+     * music apps installed and every app holding a session the picker can offer. When they don't all fit
+     * ({@link AudioSources#MAX}), the apps with a session go first, so what plays is always there.
+     */
     @NonNull
     public static List<Source> sources(@NonNull Car car) {
         List<Source> out = new ArrayList<>(8 + car.apps.size());
@@ -206,17 +226,22 @@ public final class AudioSourceRules {
             out.add(own(AudioSources.ANDROID_AUTO, car.androidAuto,
                     car.androidAutoPhone == NO ? AudioSources.NO_PROJECTION : AudioSources.READY));
         }
-        List<App> apps = new ArrayList<>(car.apps);
+        // the apps with a session first (in Android's order), then the installed ones, each once, as many as fit
+        List<App> candidates = new ArrayList<>(car.sessions.size() + car.apps.size());
+        for (Session s : car.sessions) if (s.label != null) candidates.add(new App(s.pkg, s.label));
+        candidates.addAll(car.apps);
+        List<App> apps = new ArrayList<>(candidates.size());
+        Set<String> seen = new HashSet<>();
+        for (App a : candidates) {
+            if (out.size() + apps.size() >= AudioSources.MAX) break;
+            if (systemPlayer(a.pkg) || !AudioSources.validPackage(a.pkg) || !seen.add(a.pkg)) continue;
+            apps.add(a);
+        }
         Collections.sort(apps, (a, b) -> {
             int c = a.label.compareToIgnoreCase(b.label);
             return c != 0 ? c : a.pkg.compareTo(b.pkg);
         });
-        Set<String> seen = new HashSet<>();
-        for (App a : apps) {
-            if (out.size() >= AudioSources.MAX) break;
-            if (systemPlayer(a.pkg) || !AudioSources.validPackage(a.pkg) || !seen.add(a.pkg)) continue;
-            out.add(new Source(AudioSources.appId(a.pkg), AudioSources.APP, AudioSources.text(a.label), a.pkg, AudioSources.READY));
-        }
+        for (App a : apps) out.add(new Source(AudioSources.appId(a.pkg), AudioSources.APP, AudioSources.text(a.label), a.pkg, AudioSources.READY));
         return out;
     }
 

@@ -83,6 +83,61 @@ class AudioSourceRulesTest {
     }
 
     @Test
+    fun anAppHoldingASessionIsASourceByItsNameWhateverItsManifestDeclares() {
+        // BYD's preinstalled streaming build declares no browser, music category or media button receiver
+        val car = dilink3().apply {
+            sessions += AudioSourceRules.Session("com.vivid.music.byd", true, "Midnight City", "Spotify")
+            sessions += AudioSourceRules.Session("com.example.unlaunchable", false, "Track", null) // not offered here
+            sessions += AudioSourceRules.Session(AudioSourceRules.MEDIA_CENTRE, false, "Phone track", "Media")
+            sessions += AudioSourceRules.Session("com.byd.carplay.ui", false, "Song", "CarPlay")
+            sessions += AudioSourceRules.Session("com.example.tunes", false, "Track", "Tunes") // listed once
+        }
+        val apps = AudioSourceRules.sources(car).filter { it.kind == AudioSources.APP }
+        assertEquals(listOf("app:com.example.casts", "app:com.vivid.music.byd", "app:com.example.tunes"), apps.map { it.id })
+        assertEquals("Spotify", apps[1].label)
+        assertEquals("com.vivid.music.byd", apps[1].pkg)
+        // so the source that plays is one the picker has, by its name
+        val c = AudioSourceRules.current(car, null)
+        assertEquals("app:com.vivid.music.byd", c.id)
+        assertTrue(AudioSourceRules.sources(car).any { it.id == c.id })
+    }
+
+    @Test
+    fun whenTheAppsDontAllFitTheOnesWithASessionStay() {
+        val car = dilink3().apply {
+            for (i in 0 until 40) apps += AudioSourceRules.App("com.example.app$i", "App $i")
+            sessions += AudioSourceRules.Session("com.telenav.scoutivi.spotify.byd", false, "Track", "Spotify")
+        }
+        val list = AudioSourceRules.sources(car)
+        assertEquals(AudioSources.MAX, list.size)
+        assertTrue(list.any { it.id == "app:com.telenav.scoutivi.spotify.byd" })
+        // still by name among the apps
+        val names = list.filter { it.kind == AudioSources.APP }.map { it.label!! }
+        assertEquals(names.sortedWith(String.CASE_INSENSITIVE_ORDER), names)
+    }
+
+    @Test
+    fun bydsStreamingBuildsAreKnownMusicAppsBeforeTheyHoldASession() {
+        assertTrue("com.vivid.music.byd" in AudioSourceRules.BYD_PLAYERS)
+        assertTrue("com.telenav.scoutivi.spotify.byd" in AudioSourceRules.BYD_PLAYERS)
+        assertFalse(AudioSourceRules.BYD_PLAYERS.any { AudioSourceRules.systemPlayer(it) || !AudioSources.validPackage(it) })
+    }
+
+    @Test
+    fun aPlayerBufferingConnectingOrSkippingToATrackPlays() {
+        for (st in intArrayOf(android.media.session.PlaybackState.STATE_PLAYING, android.media.session.PlaybackState.STATE_BUFFERING,
+                android.media.session.PlaybackState.STATE_CONNECTING, android.media.session.PlaybackState.STATE_SKIPPING_TO_NEXT,
+                android.media.session.PlaybackState.STATE_SKIPPING_TO_PREVIOUS, android.media.session.PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM,
+                android.media.session.PlaybackState.STATE_FAST_FORWARDING, android.media.session.PlaybackState.STATE_REWINDING)) {
+            assertTrue("state $st", AudioSources.plays(st))
+        }
+        for (st in intArrayOf(android.media.session.PlaybackState.STATE_NONE, android.media.session.PlaybackState.STATE_PAUSED,
+                android.media.session.PlaybackState.STATE_STOPPED, android.media.session.PlaybackState.STATE_ERROR, -1)) {
+            assertFalse("state $st", AudioSources.plays(st))
+        }
+    }
+
+    @Test
     fun aPlayingSessionWinsInAndroidsOrder() {
         val car = dilink3().apply {
             sessions += AudioSourceRules.Session("com.example.casts", false, "Episode 4")
