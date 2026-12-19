@@ -318,4 +318,34 @@ class StatusPillModelTest {
             assertEquals(f.name, f.get(a), f.get(b))
         }
     }
+
+    // ── the launcher's talk buttons (VoiceTalk) ───────────────────────────────────────────────────────────────────
+
+    @Test
+    fun theHomeCarriesTheTalkStateEvenWithoutAMicChip() {
+        // the assistant ready, its microphone closed (held back): no MIC chip, but the talk buttons know it's ready
+        val chips = StatusPillModel.home(input { voiceTalk = com.overdrive.rails.bar.VoiceTalk.IDLE }).homeStatus(labels)
+        for (i in 0 until chips.size()) assertTrue(chips.kind(i) != HomeStatus.KIND_MIC)
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.IDLE, chips.voice())
+        // a turn's phase is a change the home hears
+        val listening = StatusPillModel.home(input {
+            voiceTalk = com.overdrive.rails.bar.VoiceTalk.LISTENING; voiceCapturing = true; voiceHearing = true
+        }).homeStatus(labels)
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.LISTENING, listening.voice())
+        assertTrue(listening != chips)
+    }
+
+    @Test
+    fun theFloatingPillsModelKeepsTheTalkStateToo() {
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.THINKING,
+            StatusPillModel.of(input { voiceTalk = com.overdrive.rails.bar.VoiceTalk.THINKING }).talk)
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.NONE, StatusPillModel.of(input()).talk)
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.NONE, StatusPillModel.home(input()).homeStatus(labels).voice())
+    }
+
+    @Test
+    fun aCopyKeepsTheTalkState() {
+        val a = input { voiceTalk = com.overdrive.rails.bar.VoiceTalk.SPEAKING }
+        assertEquals(com.overdrive.rails.bar.VoiceTalk.SPEAKING, a.copy().voiceTalk)
+    }
 }
