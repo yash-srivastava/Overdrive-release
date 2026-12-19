@@ -27238,12 +27238,18 @@ public class BydDataCollector {
 
     /** Drive/operation mode using the public Energy enum: economy=1, sport=2, normal=3, snow/rain=4. */
     public boolean setOperationMode(int mode) {
+        boolean diLink5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
+        return setOperationMode(
+                mode,
+                diLink5 ? DILINK5_OPERATION_MODE_TIMEOUT_MS : DRIVE_MODE_APPLY_TIMEOUT_MS,
+                true);
+    }
+
+    private boolean setOperationMode(int mode, long timeoutMs, boolean warnUnconfirmed) {
         if (!invokeModeSetterForReadback(energyDevice, "setOperationMode", mode)) return false;
 
-        long started = SystemClock.elapsedRealtime();
+        long deadline = SystemClock.elapsedRealtime() + timeoutMs;
         boolean diLink5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
-        long deadline = started + (diLink5
-                ? DILINK5_OPERATION_MODE_TIMEOUT_MS : DRIVE_MODE_APPLY_TIMEOUT_MS);
         int expected = diLink5 ? mode : legacyInputModeToConfig(mode);
         int observed = -1;
         do {
@@ -27261,12 +27267,20 @@ public class BydDataCollector {
             }
         } while (SystemClock.elapsedRealtime() < deadline);
 
-        logger.warn("setOperationMode(" + mode + ") accepted but expected config mode="
-                + expected + ", observed=" + observed);
+        String unconfirmed = "setOperationMode(" + mode + ") accepted but expected config mode="
+                + expected + ", observed=" + observed;
+        if (warnUnconfirmed) {
+            logger.warn(unconfirmed);
+        } else {
+            logger.info(unconfirmed + " within " + timeoutMs + " ms");
+        }
         return false;
     }
 
     private static final long DRIVE_MODE_APPLY_TIMEOUT_MS = 1500L;
+    // The daemon's first write reads back within a few hundred ms when the car takes it; past this the
+    // standalone helper writes the same mode again.
+    private static final long DRIVE_MODE_DAEMON_FIRST_TIMEOUT_MS = 800L;
     // DiLink 5's energy readback is reported to settle 3-4 s after the write (#495); only this
     // first leg waits longer, so the fallbacks stay inside the 10 s DI5 bridge budget.
     private static final long DILINK5_OPERATION_MODE_TIMEOUT_MS = 4000L;
@@ -27298,7 +27312,9 @@ public class BydDataCollector {
      * Drive mode exposed to OverDrive on the config-axis convention:
      * <pre>NORMAL = 1, ECO = 2, SPORT = 3, SNOW = 4</pre>
      *
-     * <p>Fallback chain (first physically confirmed path wins):
+     * <p>Legs ({@link DriveModeCommandSequence}): on legacy units the daemon's own Energy write
+     * first, then the standalone app_process helper, then the in-process fallback chain (first
+     * physically confirmed path wins):
      * <ol>
      *   <li>NORMAL/ECO/SPORT/SNOW: energy-device {@code setOperationMode(3/1/2/4)};</li>
      *   <li>SNOW compatibility fallback: {@code setRoadSurfaceMode(2)};</li>
@@ -27310,19 +27326,134 @@ public class BydDataCollector {
     * @return true if any path reported success
      */
     public boolean setDriveConfigMode(int configMode) {
-        boolean ok = configMode >= 1 && configMode <= 4
-                && VehicleActuatorBridge.dispatchStandaloneDriveMode(context, configMode);
-        if (ok) {
-            logger.info("setDriveConfigMode(" + configMode
-                    + ") confirmed by standalone app_process");
-        } else {
-            ok = setDriveConfigModeInternal(configMode);
+        if (configMode < 1 || configMode > 4) {
+            logger.warn("setDriveConfigMode: invalid mode " + configMode);
+            return false;
         }
-        if (ok) {
-            lastCommandedDriveMode = configMode;
-            lastCommandedDriveModeAtMs = SystemClock.elapsedRealtime();
+        if (!daemonDriveModeWriteFirst()) {
+            return runDriveModeCommand(configMode, false, () -> true, () -> true);
+        }
+        long request = driveModeRequests.incrementAndGet();
+        java.util.function.BooleanSupplier latest = () -> driveModeRequests.get() == request;
+        java.util.function.BooleanSupplier current =
+                () -> latest.getAsBoolean() && !Thread.currentThread().isInterrupted();
+        boolean ok = DriveModeCommandSequence.runLatest(
+                driveModeCommandLock,
+                driveModeCommandHeldSinceMs,
+                DRIVE_MODE_COMMAND_STUCK_MS,
+                SystemClock::elapsedRealtime,
+                current,
+                () -> runDriveModeCommand(configMode, true, current, latest),
+                () -> {
+                    logger.warn("setDriveConfigMode(" + configMode + "): the previous command has held "
+                            + "the drive-mode lock for over " + DRIVE_MODE_COMMAND_STUCK_MS
+                            + " ms; trying the standalone helper only");
+                    boolean written = DriveModeCommandSequence.runHelperOnly(
+                            configMode, new DriveModeLegs(current, latest), current);
+                    if (written) noteCommandedDriveMode(configMode);
+                    return written;
+                });
+        if (!ok && !latest.getAsBoolean()) {
+            logger.info("setDriveConfigMode(" + configMode + "): superseded by a newer request");
         }
         return ok;
+    }
+
+    // Longer than any normal command (helper start, confirm and the whole fallback chain); a holder
+    // past this is stuck in a HAL call and later requests run without the lock.
+    private static final long DRIVE_MODE_COMMAND_STUCK_MS = 30_000L;
+    private final java.util.concurrent.locks.ReentrantLock driveModeCommandLock =
+            new java.util.concurrent.locks.ReentrantLock();
+    private final java.util.concurrent.atomic.AtomicLong driveModeCommandHeldSinceMs =
+            new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong driveModeRequests =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    /** Runs the legs and records the command echo (under the lock when the caller holds it). */
+    private boolean runDriveModeCommand(
+            int configMode,
+            boolean daemonFirst,
+            java.util.function.BooleanSupplier current,
+            java.util.function.BooleanSupplier latest) {
+        boolean ok = DriveModeCommandSequence.run(
+                configMode, daemonFirst, new DriveModeLegs(current, latest), current);
+        if (ok) noteCommandedDriveMode(configMode);
+        return ok;
+    }
+
+    private void noteCommandedDriveMode(int configMode) {
+        lastCommandedDriveMode = configMode;
+        lastCommandedDriveModeAtMs = SystemClock.elapsedRealtime();
+    }
+
+    /** Legacy units only: DiLink 5 keeps its bridged path and its longer settle window. */
+    private boolean daemonDriveModeWriteFirst() {
+        return energyDevice != null
+                && !isDiLink5Vehicle()
+                && !VehicleActuatorBridge.hasDiLink5RequestScope();
+    }
+
+    private final class DriveModeLegs implements DriveModeCommandSequence.Legs {
+        private final java.util.function.BooleanSupplier current;
+        private final java.util.function.BooleanSupplier latest;
+
+        DriveModeLegs(
+                java.util.function.BooleanSupplier current,
+                java.util.function.BooleanSupplier latest) {
+            this.current = current;
+            this.latest = latest;
+        }
+
+        @Override
+        public boolean daemonWrite(int configMode) {
+            return setDriveConfigModeInProcess(configMode, current);
+        }
+
+        @Override
+        public DriveModeCommandSequence.HelperResult helper(int configMode) {
+            DriveModeCommandSequence.HelperResult result = DriveModeCommandSequence.helperResult(
+                    VehicleActuatorBridge.dispatchStandaloneDriveMode(context, configMode, latest));
+            if (result == DriveModeCommandSequence.HelperResult.CONFIRMED) {
+                logger.info("setDriveConfigMode(" + configMode
+                        + ") confirmed by standalone app_process");
+            }
+            return result;
+        }
+
+        @Override
+        public boolean confirm(int configMode) {
+            boolean confirmed = awaitDriveModeSettled(configMode);
+            logger.info("setDriveConfigMode(" + configMode + "): standalone write "
+                    + (confirmed ? "confirmed by the daemon readback" : "not confirmed here either"));
+            return confirmed;
+        }
+
+        @Override
+        public boolean fallback(int configMode) {
+            return setDriveConfigModeInternal(configMode, current);
+        }
+    }
+
+    /** First leg on legacy units: the fallback chain's Energy write, with a short readback window. */
+    private boolean setDriveConfigModeInProcess(
+            int configMode, java.util.function.BooleanSupplier current) {
+        int energyOperationMode = energyOperationModeForDriveConfig(configMode);
+        if (energyOperationMode <= 0) return false;
+        long started = SystemClock.elapsedRealtime();
+        if (configMode == 2) {
+            // Leaving Snow requires restoring the common road surface before selecting Eco. Wait for
+            // it only while Snow shows: a trim without a surface reading would never confirm it.
+            int surface = readRoadSurfaceMode(energyDevice);
+            if (surface != 1 && surface != 2) surface = lastEnergyRoadSurfaceEvent;
+            setRoadSurfaceMode(1, surface == 2 ? DRIVE_MODE_DAEMON_FIRST_TIMEOUT_MS : 0L);
+        }
+        if (!current.getAsBoolean()
+                || !setOperationMode(energyOperationMode, DRIVE_MODE_DAEMON_FIRST_TIMEOUT_MS, false)) {
+            return false;
+        }
+        logger.info("setDriveConfigMode(" + configMode + "): applied in-process via setOperationMode("
+                + energyOperationMode + ") in " + (SystemClock.elapsedRealtime() - started) + " ms");
+        return true;
     }
 
     // Short optimistic echo while the HAL settles. It must expire so a later physical/manual
@@ -27517,17 +27648,24 @@ public class BydDataCollector {
         }
     }
 
-    private boolean setDriveConfigModeInternal(int configMode) {
+    /**
+     * The in-process fallback chain. A superseded request starts no new write, but each write it
+     * did start still gets its readback wait, so a newer request reads the car after it.
+     */
+    private boolean setDriveConfigModeInternal(
+            int configMode, java.util.function.BooleanSupplier current) {
         if (configMode < 1 || configMode > 4) {
             logger.warn("setDriveConfigMode: invalid mode " + configMode);
             return false;
         }
 
         int energyOperationMode = energyOperationModeForDriveConfig(configMode);
+        if (!current.getAsBoolean()) return false;
         if (configMode == 2) {
             // Leaving Snow requires restoring the common road surface before selecting Eco.
             setRoadSurfaceMode(1);
         }
+        if (!current.getAsBoolean()) return false;
         if (energyOperationMode > 0 && setOperationMode(energyOperationMode)) {
             logger.info("setDriveConfigMode(" + configMode
                     + "): applied via energy setOperationMode(" + energyOperationMode + ")");
@@ -27535,6 +27673,7 @@ public class BydDataCollector {
         }
 
         // Older implementations encode Snow as Eco + a separate road-surface selector.
+        if (!current.getAsBoolean()) return false;
         if (configMode == 4 && setRoadSurfaceMode(2)) {
             logger.info("setDriveConfigMode(SNOW): applied via energy-device setRoadSurfaceMode(2)");
             return true;
@@ -27565,6 +27704,7 @@ public class BydDataCollector {
             if (m != null) {
                 try {
                     if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
+                    if (!current.getAsBoolean()) return false;
                     Object r = m.invoke(settingDevice, apiMode);
                     logger.info("setDriveMode(" + m.getName() + ", " + apiMode + ") return=" + r);
                     if (awaitDriveMode(configMode)) {
@@ -27584,6 +27724,7 @@ public class BydDataCollector {
         // Target-mode feature ids use the same API value. Use the device family's
         // COMMAND_SUCCESS constant rather than assuming success is always zero.
         if (settingDevice != null) {
+            if (!current.getAsBoolean()) return false;
             int r1 = BydDeviceHelper.sendSetCommandRaw(settingDevice, BydFeatureIds.SETTING_TARGET_DRIVING_MODE, apiMode);
             if (isSdkWriteSuccess(settingDevice, r1, "SETTING_TARGET_DRIVING_MODE")) {
                 if (awaitDriveMode(configMode)) {
@@ -27595,6 +27736,7 @@ public class BydDataCollector {
                         + "): SETTING_TARGET_DRIVING_MODE(" + apiMode
                         + ") accepted but not confirmed");
             }
+            if (!current.getAsBoolean()) return false;
             int r2 = BydDeviceHelper.sendSetCommandRaw(settingDevice, BydFeatureIds.SETTING_TARGET_DRIVING_MODE_ALT, apiMode);
             if (isSdkWriteSuccess(settingDevice, r2, "SETTING_TARGET_DRIVING_MODE_ALT")) {
                 if (awaitDriveMode(configMode)) {
@@ -27620,6 +27762,30 @@ public class BydDataCollector {
         return false;
     }
 
+    /**
+     * The readback wait after another process's write. An interrupt cannot cut it short, so the write
+     * shows before a newer request reads the car; the interrupt is restored afterwards.
+     */
+    private boolean awaitDriveModeSettled(int configMode) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            long deadline = SystemClock.elapsedRealtime() + DRIVE_MODE_APPLY_TIMEOUT_MS;
+            do {
+                if (readObservedDriveMode() == configMode) return true;
+                long remaining = deadline - SystemClock.elapsedRealtime();
+                if (remaining <= 0L) break;
+                try {
+                    Thread.sleep(Math.min(DRIVE_MODE_APPLY_POLL_MS, remaining));
+                } catch (InterruptedException again) {
+                    interrupted = true;
+                }
+            } while (SystemClock.elapsedRealtime() < deadline);
+            return false;
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
     private boolean awaitDriveMode(int configMode) {
         long deadline = SystemClock.elapsedRealtime() + DRIVE_MODE_APPLY_TIMEOUT_MS;
         do {
@@ -27643,13 +27809,19 @@ public class BydDataCollector {
      * device is absent so a trim without it never falsely reports success.
      */
     private boolean setRoadSurfaceMode(int mode) {
+        return setRoadSurfaceMode(mode, DRIVE_MODE_APPLY_TIMEOUT_MS);
+    }
+
+    /** With {@code timeoutMs} 0 the write is sent without a readback wait; true then means "sent". */
+    private boolean setRoadSurfaceMode(int mode, long timeoutMs) {
         if (energyDevice == null) return false;
         try {
             Method m = energyDevice.getClass().getMethod("setRoadSurfaceMode", int.class);
             if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
             Object r = m.invoke(energyDevice, mode);
             logger.info("setRoadSurfaceMode(" + mode + ") return=" + r);
-            long deadline = SystemClock.elapsedRealtime() + DRIVE_MODE_APPLY_TIMEOUT_MS;
+            if (timeoutMs <= 0L) return true;
+            long deadline = SystemClock.elapsedRealtime() + timeoutMs;
             int seen;
             do {
                 seen = readRoadSurfaceMode(energyDevice);
