@@ -508,7 +508,12 @@ public class ModelsApiHandler {
         } catch (Throwable unreadable) {
             before = new JSONObject();
         }
-        final boolean changesModelSelection = modelSelectionChanged;
+        // Picking the car the page shows for the stored model (the owner's pick, or an unset default such as the
+        // Sealion 7 on DiLink 5) only makes it the owner's: no capacity lookup, no battery-health reset or re-seed.
+        // Sent with a capacity, it stays a model change.
+        final boolean confirmsModel = incoming.has("modelId") && !nominalChangeRequested
+            && patch.optString("modelId", "").equals(displayFallback(storedModelIdStrict(), readManifest(), null));
+        final boolean changesModelSelection = modelSelectionChanged && !confirmsModel;
         final boolean changesNominal = nominalChangeRequested;
         final double replacementNominal = requestedNominalKwh;
         final double selectedModelNominal = changesModelSelection
@@ -539,6 +544,10 @@ public class ModelsApiHandler {
                 // either crash window.
                 ok = UnifiedConfigManager.runUnderConfigLock(() -> {
                     if (!changesModelSelection) {
+                        // Checked again under the lock: a model changed meanwhile needs the reset, so fail instead.
+                        if (confirmsModel && !patch.optString("modelId", "").equals(storedModelIdStrict().trim())) {
+                            throw new IllegalStateException("vehicle model changed during the save");
+                        }
                         return UnifiedConfigManager.setVehicle(patch);
                     }
                     if (estimator == null) {
@@ -593,6 +602,19 @@ public class ModelsApiHandler {
 
         logger.info(TAG + ": vehicle saved: " + vehicleChange(before, patch));
         HttpResponse.sendJson(out, "{\"ok\":true}");
+    }
+
+    /**
+     * The durable config's vehicle.modelId, whatever its source; "" when absent or unreadable. GET /api/models/selected
+     * shows this model whenever the manifest has it ({@link #displayFallback} for an unset one).
+     */
+    private static String storedModelIdStrict() {
+        try {
+            JSONObject vehicle = UnifiedConfigManager.readDurableConfigStrict().optJSONObject("vehicle");
+            return vehicle != null ? vehicle.optString("modelId", "") : "";
+        } catch (Exception unreadable) {
+            return "";
+        }
     }
 
     /** The vehicle settings in {@code patch}, each with its value {@code before} it: "color #E8E8EC -> #1E3A5F". */

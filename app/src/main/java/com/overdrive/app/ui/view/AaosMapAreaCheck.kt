@@ -367,16 +367,30 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
             }
         }
 
-        @JvmStatic fun isTarget(context: Context, display: Display): Boolean {
-            if (!isCapturedVehicle(context) || !display.isValid || display.state != Display.STATE_ON || display.displayId <= 0 ||
-                display.flags and Display.FLAG_PRESENTATION == 0 || display.flags and Display.FLAG_PRIVATE != 0
-            ) return false
+        @JvmStatic fun isTarget(context: Context, display: Display): Boolean = mismatch(context, display) == null
+
+        /** The first check [display] fails as the HDMI map panel ([CHECKS]; "none" is the default display), null for the panel. */
+        @JvmStatic fun mismatch(context: Context, display: Display): String? {
+            if (!isCapturedVehicle(context)) return "no_automotive"
+            if (!display.isValid || display.state != Display.STATE_ON) return "state_off"
+            if (display.displayId <= 0) return "none"
+            if (display.flags and Display.FLAG_PRESENTATION == 0) return "not_presentation"
+            if (display.flags and Display.FLAG_PRIVATE != 0) return "private"
             val size = Point()
             @Suppress("DEPRECATION")
             display.getRealSize(size)
             val (type, uniqueId) = panelIdentity(display)
-            return matchesMapPanel(type, uniqueId, size.x, size.y)
+            return when {
+                matchesMapPanel(type, uniqueId, size.x, size.y) -> null
+                size.x != 1920 || size.y != 720 -> "size"
+                type != DISPLAY_TYPE_EXTERNAL -> "type"
+                else -> "unique_id"
+            }
         }
+
+        /** [mismatch]'s codes in the order it checks them. */
+        internal val CHECKS =
+            listOf("no_automotive", "state_off", "none", "not_presentation", "private", "size", "type", "unique_id")
 
         internal fun matchesMapPanel(type: Int?, uniqueId: String?, width: Int, height: Int) =
             width == 1920 && height == 720 && type == DISPLAY_TYPE_EXTERNAL && uniqueId == "local:3"
