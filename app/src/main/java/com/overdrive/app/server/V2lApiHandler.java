@@ -1,6 +1,7 @@
 package com.overdrive.app.server;
 
 import com.overdrive.app.byd.BydDataCollector;
+import com.overdrive.app.byd.CampMode;
 import com.overdrive.app.byd.V2lCommand;
 import com.overdrive.app.byd.V2lControl;
 import com.overdrive.app.byd.V2lControlPolicy;
@@ -72,6 +73,9 @@ final class V2lApiHandler {
         }
 
         CommandResult routed = VehicleCommandRouter.getInstance().execute(new V2lCommand(start));
+        // Camp mode, only while it is switched on: a stop the car took is the owner's.
+        CampMode.onV2lCommand(start, routed.outcome == VehicleCommandRouter.Outcome.SUCCESS
+                || routed.outcome == VehicleCommandRouter.Outcome.ACCEPTED_UNVERIFIED);
         logger.info("V2L " + (start ? "start" : "stop") + ": " + routed.outcome
                 + " path=" + routed.pathString());
         JSONObject response = VehicleControlApiHandler.routedResponse(
