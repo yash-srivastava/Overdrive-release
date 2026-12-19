@@ -177,13 +177,12 @@ class DaemonsFragment : Fragment() {
     private fun setWifiEnabledThroughDaemon(enabled: Boolean): Boolean {
         var connection: java.net.HttpURLConnection? = null
         return try {
-            connection = DaemonHttpClient.open("/api/keymap/fire", "POST", 2000, 7000)
+            // The daemon's Wi-Fi route, as the web page uses. Not the key-mapping route: a Service Mode
+            // pause of Key Mapping refuses that one.
+            connection = DaemonHttpClient.open("/api/network/wifi", "POST", 2000, 7000)
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
-            val payload = JSONObject()
-                .put("kind", "radio")
-                .put("radio", "wifi")
-                .put("enable", enabled)
+            val payload = JSONObject().put("enabled", enabled)
             connection.outputStream.use {
                 it.write(payload.toString().toByteArray(Charsets.UTF_8))
             }

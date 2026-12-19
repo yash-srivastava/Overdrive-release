@@ -58,6 +58,10 @@ public class TripDetector {
     // mode share. Idle on BEVs (sampler is started only when isPhev=true).
     private volatile ScheduledFuture<?> iceSamplerTask;
     private static final int ICE_RPM_THRESHOLD = 600;
+    // DI5 only: the car's own trip counters over the active trip (null when not followed).
+    private volatile DiLink5TripCounters diLink5Counters;
+    private volatile ScheduledFuture<?> diLink5CounterTask;
+    private static final long DILINK5_COUNTER_SAMPLE_S = 5;
 
     public TripDetector() {
         this.scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -341,6 +345,8 @@ public class TripDetector {
             }
         }
 
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) startDiLink5Counters();
+
         state = State.ACTIVE;
         logger.info("Trip started at " + now + " (SoC=" + activeTrip.socStart
                 + "%, GPS=" + activeTrip.startLat + "," + activeTrip.startLon + ")");
@@ -534,6 +540,9 @@ public class TripDetector {
                         + " (straight=" + String.format("%.2f", straightLine) + " km)");
             }
         }
+
+        // DI5: the car's own trip counters, when they followed the whole trip, replace our figures.
+        applyDiLink5Counters();
 
         // Compute efficiency if we have distance
         if (activeTrip.distanceKm > 0) {
@@ -738,6 +747,286 @@ public class TripDetector {
             iceSamplerTask.cancel(false);
             iceSamplerTask = null;
         }
+    }
+
+    // ==================== DI5 TRIP COUNTERS ====================
+
+    /**
+     * DI5: the car's own trip counters (distance and energy since the car was switched on), followed
+     * over one of our trips so its figures match the dash. At the next start the car still shows the
+     * last drive's figures for a few seconds and then resets them, so a fall in distance starts a new
+     * segment from 0, and the energy must reset with it. A gap that could hide a reset, a jump no
+     * car can drive, a late first reading that never reset, or energy that fell on its own leaves
+     * the trip on our own figures. A 0 gets here only while the car's trip clock runs (the producer
+     * drops it otherwise as "still connecting"), and never a negative.
+     */
+    static final class DiLink5TripCounters {
+        /** Without a reading for this long a reset or the end of a drive could have gone unseen. */
+        static final long MAX_GAP_MS = 60_000L;
+        /** A first reading later than this may have missed the start of the trip. */
+        static final long MAX_FIRST_MS = 30_000L;
+        /** Both counters count in 0.1 steps. */
+        private static final double STEP = 0.05;
+        private static final double KM_PER_MILE = 1.60934;
+
+        private final long startMs;
+        private long lastMs = -1L;
+        private boolean firstLate;
+        private double firstKm = Double.NaN;
+        private int resets;
+        private double kmBase = Double.NaN, kmLast, kmDone;
+        private double kwhBase = Double.NaN, kwhLast, kwhDone;
+        /** The energy figure at the distance reset, when it did not fall with it. */
+        private double kwhStale = Double.NaN;
+        /** The energy figure reset ahead of the distance (whose first 0.1 km comes later). */
+        private boolean kwhResetFirst;
+        private boolean kmBad, kwhBad;
+        /** The car's odometer (in the counter's unit) at the first and last reading. */
+        private int unit, odoFirst = Integer.MIN_VALUE, odoLast = Integer.MIN_VALUE;
+        private boolean odoBad;
+
+        DiLink5TripCounters(long startMs) {
+            this.startMs = startMs;
+        }
+
+        /**
+         * One look at the counters (km, kWh; NaN = no reading), with the odometer and the unit the
+         * car counts distance in (1 km, 2 miles), on a monotonic clock in ms.
+         */
+        synchronized void observe(double km, double kwh, int odometer, int distanceUnit, long nowMs) {
+            if (!(km >= 0)) return;
+            if (unit == 0) unit = distanceUnit;
+            if (distanceUnit != unit) {
+                odoBad = true;   // the car's unit changed mid-trip
+            } else if (odometer > 0) {
+                // Only the trip's first reading may start the odometer pair.
+                if (lastMs < 0) odoFirst = odometer;
+                if (odoFirst != Integer.MIN_VALUE) odoLast = odometer;
+            }
+            long since = nowMs - (lastMs >= 0 ? lastMs : startMs);
+            double hours = Math.max(0L, since) / 3_600_000.0;
+            if (lastMs < 0) {
+                firstLate = since > MAX_FIRST_MS;
+                firstKm = km;
+            } else if (since > MAX_GAP_MS && (km + STEP < kmLast
+                    || (km > kmLast + STEP && km <= 0.5 + 250 * hours))) {
+                // Unseen long enough to have missed the end of a drive, or a reset and a drive
+                // back past the last figure. A parked car (no change) is fine.
+                kmBad = true;
+                kwhBad = true;
+            }
+            lastMs = nowMs;
+
+            boolean reset = false;
+            if (Double.isNaN(kmBase)) {
+                kmBase = km;
+                kmLast = km;
+            } else if (km + STEP < kmLast) {
+                kmDone += kmLast - kmBase;
+                kmBase = 0;
+                kmLast = km;
+                resets++;
+                reset = true;
+            } else {
+                if (km - kmLast > 0.5 + 250 * hours) kmBad = true;
+                // The distance is live, so no reset of it is still to come.
+                if (km > kmLast + STEP) kwhResetFirst = false;
+                kmLast = Math.max(kmLast, km);
+            }
+
+            boolean haveKwh = kwh >= 0;
+            if (reset && kwhResetFirst) {
+                kwhResetFirst = false;
+            } else if (reset) {
+                if (Double.isNaN(kwhBase)) {
+                    kwhBad = true;
+                    return;
+                }
+                double segment = kwhLast - kwhBase;
+                // Energy that had already fallen before the distance did: not one reset.
+                if (segment < -STEP) kwhBad = true;
+                kwhDone += Math.max(0, segment);
+                if (kwhLast <= 3 * STEP || (haveKwh && kwh + STEP < kwhLast)) {
+                    kwhBase = 0;
+                    kwhLast = haveKwh ? kwh : 0;
+                } else {
+                    // The last drive's figure (it falls later) or one that reset before the
+                    // trip and already counts it (it keeps rising).
+                    kwhStale = kwhLast;
+                }
+            } else if (!Double.isNaN(kwhStale)) {
+                if (haveKwh && kwh + STEP < kwhStale) {
+                    kwhStale = Double.NaN;
+                    kwhBase = 0;
+                    kwhLast = kwh;
+                } else if (haveKwh && kwh > kwhStale + 3 * STEP) {
+                    kwhBase = kwhStale;
+                    kwhStale = Double.NaN;
+                    kwhLast = kwh;
+                }
+            } else if (haveKwh) {
+                if (Double.isNaN(kwhBase)) {
+                    kwhBase = kwh;
+                } else if (kwh <= 0.3 && kwhLast - kwh > 0.2 + 150 * hours) {
+                    // Faster than any regeneration: the energy figure reset ahead of the distance.
+                    kwhDone += Math.max(0, kwhLast - kwhBase);
+                    kwhBase = 0;
+                    kwhResetFirst = true;
+                } else if (kwh - kwhLast > 0.5 + 300 * hours) {
+                    kwhBad = true;
+                }
+                // The car's figure is net: regeneration can lower it.
+                kwhLast = kwh;
+            }
+        }
+
+        /**
+         * Distance over a trip that ended at {@code endMs} (same clock), or NaN when the counters
+         * can't be trusted for it, including when the last reading came long before the end.
+         */
+        synchronized double distanceKm(long endMs) {
+            if (kmBad || Double.isNaN(kmBase) || missedStart() || endMs - lastMs > MAX_GAP_MS) {
+                return Double.NaN;
+            }
+            return kmDone + kmLast - kmBase;
+        }
+
+        /** Energy over the trip in kWh, or NaN when the counters can't be trusted for it. */
+        synchronized double energyKwh(long endMs) {
+            if (kwhBad || Double.isNaN(kwhBase) || !Double.isNaN(kwhStale)
+                    || Double.isNaN(distanceKm(endMs))) {
+                return Double.NaN;
+            }
+            double kwh = kwhDone + kwhLast - kwhBase;
+            return kwh >= 0 ? kwh : Double.NaN;
+        }
+
+        /** The odometer's move over the readings in the counter's own unit, or NaN. */
+        synchronized double odometerUnits() {
+            return odoBad || odoFirst == Integer.MIN_VALUE || odoLast < odoFirst
+                    ? Double.NaN : odoLast - odoFirst;
+        }
+
+        synchronized double kmPerUnit() {
+            return unit == 2 ? KM_PER_MILE : 1.0;
+        }
+
+        /** The last energy figure is the lowest the car shows: a net negative would hide there. */
+        synchronized boolean energyAtFloor() {
+            return !(kwhLast >= 3 * STEP);
+        }
+
+        /** First seen late, never reset, and already well under way: the start was missed. */
+        private boolean missedStart() {
+            return firstLate && resets == 0 && firstKm > 0.2;
+        }
+    }
+
+    private static long monotonicMs() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    /** Follow the car's trip counters (bridged from the app process) every few seconds. */
+    private void startDiLink5Counters() {
+        stopDiLink5Counters();
+        DiLink5TripCounters counters = new DiLink5TripCounters(monotonicMs());
+        sampleDiLink5Counters(counters);
+        try {
+            diLink5CounterTask = scheduler.scheduleWithFixedDelay(
+                    () -> sampleDiLink5Counters(counters),
+                    DILINK5_COUNTER_SAMPLE_S, DILINK5_COUNTER_SAMPLE_S, TimeUnit.SECONDS);
+            diLink5Counters = counters;
+        } catch (RuntimeException e) {
+            logger.debug("DI5 trip counters not followed: " + e.getMessage());
+        }
+    }
+
+    private static void sampleDiLink5Counters(DiLink5TripCounters counters) {
+        try {
+            com.overdrive.app.byd.BydVehicleData vd = VehicleDataMonitor.getInstance().getVd();
+            if (vd != null && vd.tripDistanceUnit != 0) {
+                counters.observe(vd.currentTripMileageKm, vd.currentTripConsumptionKwh,
+                        vd.totalMileageKm, vd.tripDistanceUnit, monotonicMs());
+            }
+        } catch (Throwable t) {
+            logger.debug("DI5 trip counter sample failed: " + t.getMessage());
+        }
+    }
+
+    private void stopDiLink5Counters() {
+        ScheduledFuture<?> task = diLink5CounterTask;
+        if (task != null) task.cancel(false);
+        diLink5CounterTask = null;
+        diLink5Counters = null;
+    }
+
+    /**
+     * DI5: the counters' km and kWh become the trip's only when they cover it and a witness agrees:
+     * the car's odometer over the same readings (|counter - odometer| <= 1 + 10%, in the counter's
+     * unit), else our recorder (8% + 0.2 km below to 25% + 0.2 km above it). The kWh
+     * goes in as the trip's metered pair, and the end remaining-kWh reading is dropped so that
+     * figure is the one every consumer uses; a net-regenerating trip keeps the battery's own delta.
+     */
+    private void applyDiLink5Counters() {
+        DiLink5TripCounters counters = diLink5Counters;
+        stopDiLink5Counters();
+        if (counters == null || activeTrip == null) return;
+        sampleDiLink5Counters(counters);
+        // The trip ended when the car stopped in P: readings after that don't matter.
+        long parkedForMs = parkStartTime > 0
+                ? Math.max(0L, System.currentTimeMillis() - parkStartTime) : 0L;
+        long end = monotonicMs() - parkedForMs;
+        double km = counters.distanceKm(end);
+        double kwh = counters.energyKwh(end);
+        double odometer = counters.odometerUnits();
+        double recorded = 0;
+        if (listener != null) {
+            try {
+                recorded = Math.max(0, listener.getRecordedDistanceKm());
+            } catch (Exception e) {
+                recorded = 0;
+            }
+        }
+        boolean haveOdometer = !Double.isNaN(odometer);
+        boolean haveRecorder = recorded > 0;
+        // The trusted OdometerReader pair, when it set our distance above.
+        double trustedKm = activeTrip.odometerStartKm > 0 && activeTrip.odometerEndKm > 0
+                ? activeTrip.distanceKm : Double.NaN;
+        boolean odometerWitness = haveOdometer || !Double.isNaN(trustedKm);
+        String skip = !(km > 0) ? "no distance"
+                : !odometerWitness && !haveRecorder ? "nothing to check it against"
+                : km > 1.0 + 200.0 * activeTrip.durationSeconds / 3600.0 ? "too far for the time"
+                : haveOdometer && Math.abs(km / counters.kmPerUnit() - odometer)
+                        > 1.0 + 0.1 * odometer ? "odometer disagrees"
+                : !Double.isNaN(trustedKm) && Math.abs(km - trustedKm) > 1.0 + 0.1 * trustedKm
+                        ? "trip odometer disagrees"
+                // The recorder (which may integrate a dash speed reading a few % high) only
+                // decides without an odometer.
+                : !odometerWitness && km < 0.92 * recorded - 0.2 ? "below our recorded distance"
+                : !odometerWitness && km > 1.25 * recorded + 0.2 ? "above our recorded distance"
+                : null;
+        if (skip != null) {
+            logger.info("DI5 trip counters not used (" + skip + "): km=" + String.format("%.2f", km)
+                    + " odometer=" + odometer + " recorded=" + String.format("%.2f", recorded));
+            return;
+        }
+        activeTrip.distanceKm = km;
+        activeTrip.diLink5CarCounters = true;
+        // Readings at or below 0 never arrive, so a figure at the floor or a battery that ended
+        // fuller may hide a net-negative trip: the battery's own signed delta stands then.
+        boolean batteryGained = activeTrip.kwhStart > 0 && activeTrip.kwhEnd > 0
+                && activeTrip.kwhStart < activeTrip.kwhEnd;
+        boolean kwhOk = kwh > 0 && kwh <= 1.0 + km && !batteryGained && !counters.energyAtFloor();
+        if (kwhOk) {
+            activeTrip.elecConStart = 0;
+            activeTrip.elecConEnd = kwh;
+            activeTrip.kwhEnd = 0;
+        }
+        logger.info("DI5 trip from the car's counters: " + String.format("%.2f", km) + " km, "
+                + (kwhOk ? String.format("%.2f", kwh) + " kWh" : "kWh not used ("
+                        + String.format("%.2f", kwh) + (batteryGained ? ", battery gained" : "")
+                        + ")")
+                + " (odometer " + odometer + ", recorded " + String.format("%.2f", recorded) + ")");
     }
 
     // ==================== ORPHANED TRIP CHECK ====================

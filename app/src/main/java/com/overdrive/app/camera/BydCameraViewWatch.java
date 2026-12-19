@@ -78,12 +78,15 @@ public final class BydCameraViewWatch {
         });
     }
 
-    /** Camera daemon start, once the app context exists. Returns at once; never throws. Not on DiLink 5 (com.ts.avm). */
+    /**
+     * Camera daemon start, once the app context exists. Returns at once; never throws. Not on DiLink 5, whose camera
+     * view is another app (com.byd.avm, CameraApps).
+     */
     public static synchronized void start() {
         if (instance != null) return;
         try {
             if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
-                log.info("BYD camera view watch off: DiLink 5's camera app is com.ts.avm");
+                log.info("BYD camera view watch off: it reads com.byd.avc; DiLink 5's camera view is com.byd.avm");
                 return;
             }
             HandlerThread t = com.overdrive.app.daemon.DaemonThreads.handlerThread("BydViewWatch",
@@ -136,6 +139,11 @@ public final class BydCameraViewWatch {
         look.topPkg = topPackage();
         look.panoStart = property(PROP_PANO_START);
         BydCameraViewActions.snapshot(look.counts);
+        // OverDrive steps back while the view is up: each look is one more word on it (BYD's property stands in where
+        // the task list can't be read).
+        int view = BydCameraViewTimeline.viewOf(look);
+        com.overdrive.app.priority.ReversePriority.onViewLook(view == BydCameraViewTimeline.UNKNOWN ? null
+                : view == BydCameraViewTimeline.UP);
     }
 
     /** The package on top of display 0 (one task query), or null when unreadable. */

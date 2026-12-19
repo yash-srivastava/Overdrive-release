@@ -62,9 +62,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
     /** RailsHost.dark (ACC off, panel dark): the parked SDK reads (turn lamps, doors and locks) this often. */
     private static final long DARK_READ_MS = 5_000L;
     /**
-     * The vehicle settings (model, paint, interior colour, drive side) and tyre limits, read again this often: the
-     * fallback for a write in another process. A write in the daemon (the vehicle page's POST /api/models/selected)
-     * reads them on the next pass ({@link #onConfigChanged}), so the launcher re-bakes the car within a second or two.
+     * The vehicle settings (model, paint, interior colour, drive side), the tyre limits and OverDrive's app language
+     * (applang), read again this often: the fallback for a write in another process. A write in the daemon (the vehicle
+     * page's POST /api/models/selected; a language picked in the app, which reaches the daemon's config over its IPC, or
+     * in the web UI) reads them on the next pass ({@link #onConfigChanged}), so the launcher re-bakes the car, or shows
+     * the new language, within a second or two.
      */
     static final long CONFIG_MS = 5_000L;
     private static final long ENV_MS = 60_000L;
@@ -171,7 +173,18 @@ final class DaemonVehicleSource implements RailsHost.Source {
 
     /** Whether a write of {@code section} can change what {@link #readConfig} reads. */
     static boolean configWatches(String section) {
-        return "vehicle".equals(section) || "all".equals(section) || "tyres".equals(section);
+        return "vehicle".equals(section) || "all".equals(section) || "tyres".equals(section)
+                || "nativeShell".equals(section); // applang: the app's language
+    }
+
+    /**
+     * applang: the snapshot's appLanguage for the language OverDrive keeps (LocaleManager.getRaw: a tag it ships,
+     * "auto", or null before any pick): the tag, else VehicleSnapshot.LANGUAGE_AUTO, as core then follows the system.
+     */
+    static String appLanguage(String raw) {
+        String tag = raw == null || com.overdrive.app.server.LocaleManager.AUTO_TAG.equalsIgnoreCase(raw.trim())
+                ? null : com.overdrive.app.server.LocaleManager.resolveOrNull(raw.trim());
+        return tag != null ? tag : VehicleSnapshot.LANGUAGE_AUTO;
     }
 
     /** Whether the reader reads the settings now: a write here asked for it, or the fallback period has passed. */
@@ -217,6 +230,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         int paintArgb;
         int interiorArgb;
         int[] ambientPalette; // lv2-ambientaccent: ARGB, shared, never changed; null unknown
+        String appLanguage; // applang: null until the config is read
         int phev = UNKNOWN;
         int rightHandDrive = UNKNOWN;
         int thermalLevel = UNKNOWN;
@@ -248,6 +262,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev; rightHandDrive = o.rightHandDrive;
             interiorArgb = o.interiorArgb;
             ambientPalette = o.ambientPalette; // lv2-ambientaccent
+            appLanguage = o.appLanguage; // applang
             thermalLevel = o.thermalLevel; socTempC = o.socTempC; frontLow = o.frontLow; frontHigh = o.frontHigh;
             rearLow = o.rearLow; rearHigh = o.rearHigh; critical = o.critical;
             brake = o.brake; brakeAtMs = o.brakeAtMs; energyMode = o.energyMode; // lv2-drive2
@@ -317,6 +332,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.paintArgb = s.paintArgb;
         out.interiorArgb = s.interiorArgb;
         out.ambientPalette = s.ambientPalette; // lv2-ambientaccent
+        out.appLanguage = s.appLanguage; // applang
         out.phev = s.phev;
         out.rightHandDrive = s.rightHandDrive;
         out.recording = s.recording;
@@ -527,7 +543,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             out.fanLevel = UNKNOWN; out.recirc = UNKNOWN; out.airDirection = UNKNOWN;
             fill(out.seatHeat); fill(out.seatVent); out.steeringHeat = UNKNOWN;
             out.cabinTempC = Float.NaN; out.outsideTempC = Float.NaN; out.pm25In = UNKNOWN; out.pm25Out = UNKNOWN;
-            out.acCompressor = UNKNOWN; out.ventOnly = UNKNOWN;
+            out.acCompressor = UNKNOWN; out.ventOnly = UNKNOWN; out.maxCool = UNKNOWN;
             return;
         }
         // Legacy snapshots hold stale AC values while the car is off; DiLink 5 refreshes them directly.
@@ -554,6 +570,13 @@ final class DaemonVehicleSource implements RailsHost.Source {
         // No verified read-back for the compressor or fan-only mode on these cars.
         out.acCompressor = UNKNOWN;
         out.ventOnly = UNKNOWN;
+        out.maxCool = maxCool(vd.acMaxCooling, current); // climate-parity
+    }
+
+    /** climate-parity: BYD's MAX for the rails: 1 on, 0 off while the reading is current, else unknown. */
+    static int maxCool(int raw, boolean current) {
+        if (!current || (raw != 0 && raw != 1)) return UNKNOWN;
+        return raw == 1 ? YES : NO;
     }
 
     private static float setpointC(int raw) {
@@ -1393,6 +1416,12 @@ final class DaemonVehicleSource implements RailsHost.Source {
             String name = model != null ? model.optString("name", "") : "";
             next.modelName = name.isEmpty() ? null : name;
             next.phev = phevOf(model, collector != null ? collector.fuelCapableHybridAsProbed() : null);
+        } catch (Throwable unavailable) {
+            // Keeps the last reading.
+        }
+        try {
+            // applang: the language OverDrive's pickers keep, which the launcher's own surfaces follow
+            next.appLanguage = appLanguage(com.overdrive.app.server.LocaleManager.getRaw());
         } catch (Throwable unavailable) {
             // Keeps the last reading.
         }

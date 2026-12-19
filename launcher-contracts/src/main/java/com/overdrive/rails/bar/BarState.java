@@ -76,6 +76,14 @@ public final class BarState implements Parcelable {
      * {@link BarContract#NATIVE_SHOWN} and so on; {@link BarContract#NATIVE_NONE} without one (and from older cores).
      */
     public int nativeMode = BarContract.NATIVE_NONE;
+    /**
+     * From {@link BarContract#VERSION_BAR_FIT}: while our bar is shown over BYD's camera view in a band taller than
+     * BYD's own bar, the height in px the bar itself is drawn at, along the band's bottom (BYD's bar's own); the band
+     * above it, which reaches up to where BYD's view ends so that nothing of BYD's bar shows, is the bar's own ground.
+     * 0: the bar fills its band as ever (and from older cores). Core says 0 again since lv2-reverseband: over BYD's
+     * view the band runs from where the view ends, and the bar fills it, with no strip of bare ground above it.
+     */
+    public int fitPx;
 
     public BarState() {}
 
@@ -117,6 +125,7 @@ public final class BarState implements Parcelable {
         topReason = o.topReason;
         heldTaps = o.heldTaps;
         nativeMode = o.nativeMode;
+        fitPx = o.fitPx;
     }
 
     /** Our bar is the system bar now (BYD's bar hidden or covered). */
@@ -157,6 +166,7 @@ public final class BarState implements Parcelable {
         p.writeString(topReason);
         p.writeInt(heldTaps);
         p.writeInt(nativeMode);
+        p.writeInt(fitPx);
         BarParcels.end(p, start);
     }
 
@@ -192,6 +202,7 @@ public final class BarState implements Parcelable {
         topReason = BarParcels.readString(p, end);
         heldTaps = BarParcels.readInt(p, end, 0);
         nativeMode = BarParcels.readInt(p, end, BarContract.NATIVE_NONE);
+        fitPx = BarParcels.readInt(p, end, 0);
         BarParcels.close(p, end);
     }
 
@@ -227,6 +238,7 @@ public final class BarState implements Parcelable {
                 + " top=" + topSupport + "/" + BarContract.phaseName(topPhase) + "/aside" + topAside
                 + (topBottom > topTop ? " [" + topLeft + "," + topTop + "][" + topRight + "," + topBottom + "]" : "")
                 + (nativeMode != BarContract.NATIVE_NONE ? " native=" + nativeMode : "")
+                + (fitPx > 0 ? " fit=" + fitPx : "")
                 + (heldTaps > 0 ? " heldTaps=" + heldTaps : "")
                 + (reason != null ? " reason=" + reason : "") + "}";
     }

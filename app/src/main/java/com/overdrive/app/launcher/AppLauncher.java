@@ -863,9 +863,10 @@ public final class AppLauncher {
 
     /**
      * List only third-party launchable applications that are safe candidates for
-     * temporary Service Mode hiding. PackageManager is authoritative here: if it
-     * is unavailable, return an empty list rather than falling back to a shell
-     * package list that cannot distinguish Android/BYD system packages.
+     * temporary Service Mode hiding, never OverDrive's own apps. PackageManager is
+     * authoritative here: if it is unavailable, return an empty list rather than
+     * falling back to a shell package list that cannot distinguish Android/BYD
+     * system packages.
      */
     public static JSONArray listUserLaunchableApps() {
         JSONArray result = new JSONArray();
@@ -918,8 +919,11 @@ public final class AppLauncher {
      * after a firmware update. A failed PackageManager lookup is fail-closed.
      */
     public static boolean isUserLaunchableApp(String pkg) {
+        // Never OverDrive's own apps: OverDrive has its own option, and hiding the
+        // OverDrive Launcher would lose its HOME role for good.
         if (pkg == null || !pkg.matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")
-                || "com.overdrive.app".equals(pkg)) return false;
+                || "com.overdrive.app".equals(pkg)
+                || com.overdrive.app.server.OverDriveApps.LAUNCHER.equals(pkg)) return false;
 
         Context context = com.overdrive.app.util.ShellUser.context(CameraDaemon.getAppContext());
         if (context == null) return false;

@@ -11,8 +11,9 @@ import java.util.Locale;
  * <p>Budget: at most {@value #MAX_ATTEMPTS} writes, at least {@value #MIN_ATTEMPT_SPACING_MS} ms
  * apart; after an accepted write the getter is polled every {@value #VERIFY_POLL_MS} ms for up to
  * {@value #VERIFY_WINDOW_MS} ms before the next attempt. A confirming readback ends the control;
- * exhausting the budget gives up. DMS has no readback: a sent request is terminal
- * ({@link Action#REQUEST_SENT}) and the plan never reports it {@link Action#VERIFIED}.
+ * exhausting the budget gives up. DMS has no getter here (the applier reads it back through the
+ * settings callback): a request sent without an answer is terminal ({@link Action#REQUEST_SENT})
+ * and the plan never reports it {@link Action#VERIFIED}.
  *
  * <p>The applier drives it as: read getter → {@link #nextAction} → on {@link Action#WRITE} write
  * and call {@link #noteWrite} (or {@link #noteRequestSent} for DMS); on {@link Action#WAIT} sleep
@@ -49,7 +50,7 @@ public final class DiLink5AssistOffPlan {
     public static final long VERIFY_POLL_MS = 500L;
 
     /**
-     * Readiness (adapter connected AND CPD getter 1/2, AND positive stationary evidence) must
+     * Readiness (adapter connected AND CPD getter 1/2/3, AND positive stationary evidence) must
      * appear within this after ACC ON.
      */
     public static final long READINESS_DEADLINE_MS = 90_000L;
@@ -171,7 +172,7 @@ public final class DiLink5AssistOffPlan {
         lastWriteAccepted = accepted;
     }
 
-    /** DMS only: the settings service accepted the request. There is no readback to confirm. */
+    /** DMS only: the settings service accepted the request but never answered its readback. */
     public void noteRequestSent(long nowMs) {
         if (terminal != null) return;
         attempts++;

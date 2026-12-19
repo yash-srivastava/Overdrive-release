@@ -185,10 +185,10 @@ BYD.map = {
                 const ago = this.formatTimeAgo(gpsData.lastUpdate);
                 if (gpsData.isCached) {
                     // Location is from cache (ACC likely off, no recent GPS)
-                    this._setFreshness(lastUpdateEl, this._t('map.gps_cached', { ago: ago }, ago + ' (cached)'), 'is-stale');
+                    this._setFreshness(lastUpdateEl, this._t('map.gps_cached', { ago: ago }, ago + ' (last known)'), 'is-stale');
                 } else if (gpsData.isStale) {
                     // Location is stale but not too old
-                    this._setFreshness(lastUpdateEl, this._t('map.gps_stale', { ago: ago }, ago + ' (stale)'), 'is-stale');
+                    this._setFreshness(lastUpdateEl, this._t('map.gps_stale', { ago: ago }, ago + ' (delayed)'), 'is-stale');
                 } else {
                     this._setFreshness(lastUpdateEl, ago, 'is-live');
                 }

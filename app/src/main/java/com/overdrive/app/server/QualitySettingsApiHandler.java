@@ -610,7 +610,7 @@ public class QualitySettingsApiHandler {
             case "bydCloud": return new String[]{"loginKey", "signPassword", "commandPwd", "rawPassword"};
             case "telegram": return new String[]{"botToken", "pairPin", "pairPinExpiry"};
             case "navMap": return new String[]{"routingApiKey", "googleApiKey"};
-            case "genAi": return new String[]{"apiKey", "customHeaders"};
+            case "genAi": return new String[]{"apiKey", "sttApiKey", "ttsApiKey", "customHeaders"};
             case "cloudflared": return new String[]{"token"};
             case "hotspot": return new String[]{"password"};
             case "hotspotState": return new String[]{"activePassword"};
@@ -630,7 +630,8 @@ public class QualitySettingsApiHandler {
         switch (section) {
             case "telegram": return new String[]{"ownerChatId"};
             case "navMap": return new String[]{"routingEndpoint"};
-            case "genAi": return new String[]{"provider", "baseUrl"};
+            // sttBaseUrl/ttsBaseUrl decide where the stored sttApiKey/ttsApiKey are sent.
+            case "genAi": return new String[]{"provider", "baseUrl", "sttBaseUrl", "ttsBaseUrl"};
             case "community": return new String[]{"workerUrl"};
             default: return NO_KEYS;
         }
@@ -730,9 +731,9 @@ public class QualitySettingsApiHandler {
                 return;
             }
             // Service Mode is device-local runtime state with its own authenticated
-            // API. Do not let the generic section writer mutate it or import a stale
-            // schedule through a broad settings payload.
-            if ("serviceMode".equals(section)) {
+            // API. Do not let the generic section writer mutate it (or its preset) or
+            // import a stale schedule through a broad settings payload.
+            if (ServiceModeManager.ownsSection(section)) {
                 HttpResponse.sendJson(out, 403, new JSONObject()
                         .put("success", false)
                         .put("error", "Service Mode state must be changed through its dedicated API.")

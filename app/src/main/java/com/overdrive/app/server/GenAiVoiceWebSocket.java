@@ -445,9 +445,15 @@ public final class GenAiVoiceWebSocket {
         return openAiSetup(model, instructions, false);
     }
 
-    /** Far-field sessions get the typed-intent tool as a third tool; the page keeps two. */
     static JSONObject openAiSetup(String model, String instructions, boolean farField)
             throws Exception {
+        return openAiSetup(model, instructions, farField,
+                GenAiConfig.DEFAULT_OPENAI_VOICE);
+    }
+
+    /** Far-field sessions get the typed-intent tool as a third tool; the page keeps two. */
+    static JSONObject openAiSetup(String model, String instructions, boolean farField,
+                                  String voice) throws Exception {
         JSONArray tools = new JSONArray()
                 .put(GenAiAction.openAiTool())
                 .put(GenAiContext.openAiRealtimeTool(farField));
@@ -482,7 +488,7 @@ public final class GenAiVoiceWebSocket {
                                         .put("format", new JSONObject()
                                                 .put("type", "audio/pcm")
                                                 .put("rate", 24_000))
-                                        .put("voice", "marin")))
+                                        .put("voice", voice)))
                         .put("tools", tools)
                         .put("tool_choice", "auto")
                         .put("instructions", instructions));
@@ -532,9 +538,16 @@ public final class GenAiVoiceWebSocket {
         return geminiSetup(model, instructions, farField, googleSearch, false);
     }
 
-    /** {@code searchFunction} declares search_web last and appends its guidance to the instructions. */
     static JSONObject geminiSetup(String model, String instructions, boolean farField,
                                   boolean googleSearch, boolean searchFunction) throws Exception {
+        return geminiSetup(model, instructions, farField, googleSearch,
+                searchFunction, GenAiConfig.DEFAULT_GEMINI_VOICE);
+    }
+
+    /** {@code searchFunction} declares search_web last and appends its guidance to the instructions. */
+    static JSONObject geminiSetup(String model, String instructions, boolean farField,
+                                  boolean googleSearch, boolean searchFunction,
+                                  String voice) throws Exception {
         String resource = model.startsWith("models/")
                 ? model : "models/" + model;
         JSONArray declarations = new JSONArray()
@@ -574,7 +587,7 @@ public final class GenAiVoiceWebSocket {
                                 .put("voiceConfig", new JSONObject()
                                         .put("prebuiltVoiceConfig",
                                                 new JSONObject().put(
-                                                        "voiceName", "Kore")))))
+                                                        "voiceName", voice)))))
                 .put("systemInstruction", new JSONObject()
                         .put("parts", new JSONArray().put(
                                 new JSONObject().put(
@@ -600,16 +613,17 @@ public final class GenAiVoiceWebSocket {
      * tool (no vehicle tools, no search), so nothing else can run from it.
      */
     static JSONObject briefingSetup(boolean openAi, String model, String instructions,
-                                    com.overdrive.app.genai.GenAiTripBriefing briefing) throws Exception {
+                                    com.overdrive.app.genai.GenAiTripBriefing briefing,
+                                    String voice) throws Exception {
         if (openAi) {
-            JSONObject setup = openAiSetup(model, instructions, true);
+            JSONObject setup = openAiSetup(model, instructions, true, voice);
             setup.getJSONObject("session").put("tools", new JSONArray().put(briefing.openAiTool()));
             return setup;
         }
         JSONObject declaration = briefing.geminiTool();
         stripUnsupportedGeminiSchemaKeys(declaration.optJSONObject("parameters"));
         if (geminiDeclaresBehavior(model)) declaration.put("behavior", GEMINI_TOOL_BEHAVIOR);
-        JSONObject setup = geminiSetup(model, instructions, true, false, false);
+        JSONObject setup = geminiSetup(model, instructions, true, false, false, voice);
         setup.getJSONObject("setup").put("tools", new JSONArray().put(new JSONObject()
                 .put("functionDeclarations", new JSONArray().put(declaration))));
         return setup;
@@ -1937,13 +1951,16 @@ public final class GenAiVoiceWebSocket {
                         + " ms (HTTP 101)");
                 try {
                     JSONObject setup = briefing != null
-                            ? briefingSetup(openAi, modelThisAttempt, instructions, briefing)
+                            ? briefingSetup(openAi, modelThisAttempt, instructions,
+                                    briefing, config.realtimeVoiceOrDefault())
                             : openAi
                             ? openAiSetup(
-                                    modelThisAttempt, instructions, farField)
+                                    modelThisAttempt, instructions, farField,
+                                    config.realtimeVoiceOrDefault())
                             : geminiSetup(
                                     modelThisAttempt, instructions, farField,
-                                    searchThisAttempt, searchFunctionThisAttempt);
+                                    searchThisAttempt, searchFunctionThisAttempt,
+                                    config.realtimeVoiceOrDefault());
                     String handle = resumeWith;
                     JSONObject resumption = openAi ? null
                             : setup.getJSONObject("setup").optJSONObject("sessionResumption");

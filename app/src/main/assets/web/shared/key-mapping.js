@@ -369,10 +369,12 @@ window.KM = (function () {
         { id: 'volume_step', i18n: 'keymap.act_volume_step', kind: 'api',
           method: 'POST', path: '/api/vehicle/media', body: '{"target":"volume_step","channel":"media","value":${v}}',
           payloads: [ { v: '1', i18n: 'keymap.volume_up' }, { v: '-1', i18n: 'keymap.volume_down' } ] },
-        // Media transport — controls whatever holds the media session (radio/BT/app).
+        // Media transport — controls whatever holds the media session (radio/BT/app); source_next
+        // moves to the next audio source that can play (audiosrc).
         { id: 'media_control', i18n: 'keymap.act_media_control', kind: 'api',
           method: 'POST', path: '/api/vehicle/media', body: '{"target":"media_key","key":"${v}"}',
-          payloads: [ { v: 'play_pause', i18n: 'keymap.media_play_pause' }, { v: 'next', i18n: 'keymap.media_next' }, { v: 'previous', i18n: 'keymap.media_previous' } ] },
+          payloads: [ { v: 'play_pause', i18n: 'keymap.media_play_pause' }, { v: 'next', i18n: 'keymap.media_next' }, { v: 'previous', i18n: 'keymap.media_previous' },
+                      { v: 'source_next', i18n: 'keymap.media_source_next' } ] },
         // Play audio: the payload dropdown is populated LIVE from the audio library
         // (dynamicPayloads:'audio' → GET /api/audio/library), so a button binds one of
         // the sounds the user uploaded on the Automations page. ${v} = the sound's
@@ -649,6 +651,23 @@ window.KM = (function () {
         { code: 312, i18n: 'keymap.btn_voice_long',  fixed: 'single' }
     ];
 
+    // DiLink 5 wheel keys arrive as 65536 + the car's key number (Dilink5KeySource);
+    // key 19 (cluster page) is not listed because the car never passes it to apps.
+    var KNOWN_BUTTONS_DI5 = [
+        { code: 65537, i18n: 'keymap.btn_surround',      pressTypes: ['single', 'double', 'long'] },
+        { code: 65538, i18n: 'keymap.btn_rotate',        pressTypes: ['single', 'double', 'long'] },
+        { code: 65543, i18n: 'keymap.btn_mode',          pressTypes: ['single', 'double', 'long'] },
+        { code: 65544, i18n: 'keymap.btn_left',          pressTypes: ['single', 'double', 'long'] },
+        { code: 65545, i18n: 'keymap.btn_wheel_press',   pressTypes: ['single', 'double', 'long'] },
+        { code: 65546, i18n: 'keymap.btn_right',         pressTypes: ['single', 'double', 'long'] },
+        { code: 65547, i18n: 'keymap.btn_voice',         pressTypes: ['single', 'double'] },
+        { code: 65548, i18n: 'keymap.btn_phone',         pressTypes: ['single', 'double'] },
+        { code: 65549, i18n: 'keymap.btn_cluster_return', pressTypes: ['single', 'double'] },
+        { code: 65553, i18n: 'keymap.btn_wheel_up',      pressTypes: ['single', 'double'] },
+        { code: 65554, i18n: 'keymap.btn_wheel_down',    pressTypes: ['single', 'double'] },
+        { code: 65556, i18n: 'keymap.btn_right_custom',  pressTypes: ['single', 'double', 'long'] }
+    ];
+
     // Buttons whose OEM function the car firmware performs itself at a layer BELOW the
     // Android input pipeline (audio-policy mute / the phone-BT app or MCU). An
     // accessibility key filter can consume the app-level event but CANNOT veto that
@@ -676,6 +695,9 @@ window.KM = (function () {
         a11yBound: undefined,
         // undefined until the daemon has a reliable drivetrain verdict.
         fuelCapableHybrid: undefined,
+        // DiLink 5: the wheel keys arrive as synthetic 65536+key codes, so the
+        // known-button list is KNOWN_BUTTONS_DI5 instead of KNOWN_BUTTONS.
+        dilink5: false,
         restartRequired: false
     };
     var capturing = false;
@@ -771,6 +793,10 @@ window.KM = (function () {
                     buildCuratedOptions();
                     formDirty = wasDirty;
                 }
+                if (typeof s.dilink5 === 'boolean' && s.dilink5 !== state.dilink5) {
+                    state.dilink5 = s.dilink5;
+                    applyKnownButtonList();
+                }
                 state.restartRequired = !!s.restartRequired;
                 paint();
                 configLoaded = true;
@@ -831,6 +857,10 @@ window.KM = (function () {
                 // Adopt ONLY the a11y status — do NOT touch bindings/enabled/allowAdvanced.
                 state.a11yEnabled = !!s.a11yEnabled;
                 if (typeof s.a11yBound === 'boolean') state.a11yBound = s.a11yBound;
+                if (typeof s.dilink5 === 'boolean' && s.dilink5 !== state.dilink5) {
+                    state.dilink5 = s.dilink5;
+                    applyKnownButtonList();
+                }
                 // Refresh just the nudge card, not the whole list (paint() re-renders
                 // from the untouched state.bindings, so it's safe, but keep it minimal).
                 updateA11yCard();
@@ -1265,6 +1295,10 @@ window.KM = (function () {
               // let paint() hide the nag without waiting for a full reload.
               if (d && typeof d.a11yEnabled !== 'undefined') state.a11yEnabled = !!d.a11yEnabled;
               if (d && typeof d.a11yBound === 'boolean') state.a11yBound = d.a11yBound;
+              if (d && typeof d.dilink5 === 'boolean' && d.dilink5 !== state.dilink5) {
+                  state.dilink5 = d.dilink5;
+                  applyKnownButtonList();
+              }
               if (d && d.success && typeof d.restartRequired !== 'undefined') {
                   state.restartRequired = !!d.restartRequired;
                   paintRestartWarning();
@@ -1669,7 +1703,11 @@ window.KM = (function () {
             ['catch'](function () { appList = []; fill(appList); });
     }
 
-    // Populate the "Button" dropdown from KNOWN_BUTTONS. First option is a
+    // The known-button list for the current car: DiLink 5 wheels never reach
+    // Android input, so they use the Dilink5KeySource synthetic codes instead.
+    function knownButtons() { return state.dilink5 ? KNOWN_BUTTONS_DI5 : KNOWN_BUTTONS; }
+
+    // Populate the "Button" dropdown from the known-button list. First option is a
     // placeholder ("Choose a button…"); a final option is the custom/capture
     // escape hatch that reveals the capture box + manual field.
     function buildKnownButtonOptions() {
@@ -1680,8 +1718,9 @@ window.KM = (function () {
         ph.value = '';
         ph.textContent = tr('keymap.pick_button');
         sel.appendChild(ph);
-        for (var i = 0; i < KNOWN_BUTTONS.length; i++) {
-            var b = KNOWN_BUTTONS[i];
+        var buttons = knownButtons();
+        for (var i = 0; i < buttons.length; i++) {
+            var b = buttons[i];
             var o = document.createElement('option');
             o.value = String(b.code);
             // Show the code so power users can still see it: "Next  (87)"
@@ -1695,10 +1734,28 @@ window.KM = (function () {
     }
 
     function knownByCode(code) {
-        for (var i = 0; i < KNOWN_BUTTONS.length; i++) {
-            if (KNOWN_BUTTONS[i].code === code) return KNOWN_BUTTONS[i];
+        var buttons = knownButtons();
+        for (var i = 0; i < buttons.length; i++) {
+            if (buttons[i].code === code) return buttons[i];
         }
         return null;
+    }
+
+    // Rebuild the Button dropdown for the current car (dilink5 list vs. the
+    // DiLink 3/4 list) and keep the current selection if it still exists — a
+    // known code that's still listed, or the "custom / capture" escape hatch.
+    // formDirty is preserved across the rebuild, like the fuelCapableHybrid branch.
+    function applyKnownButtonList() {
+        var wasDirty = formDirty;
+        var sel = $('kmKnownButton');
+        var prev = sel ? sel.value : '';
+        buildKnownButtonOptions();
+        if (sel && prev) {
+            for (var i = 0; i < sel.options.length; i++) {
+                if (sel.options[i].value === prev) { sel.value = prev; break; }
+            }
+        }
+        formDirty = wasDirty;
     }
 
     // When a known button is chosen: set the keycode, reveal/hide the capture
@@ -1708,7 +1765,15 @@ window.KM = (function () {
     function syncNativeSideEffectWarn(code) {
         var w = $('kmNativeSideEffectWarn');
         if (!w) return;
-        var key = code != null ? NATIVE_SIDE_EFFECT_CODES[code] : null;
+        // On DiLink 5 the car always runs the button's own function and an app
+        // cannot consume it (Dilink5KeySource), so warn for every synthetic
+        // wheel code (65536+) — this takes priority over NATIVE_SIDE_EFFECT_CODES.
+        var key = null;
+        if (state.dilink5 && typeof code === 'number' && code >= 65536) {
+            key = 'keymap.native_side_effect_di5_warn';
+        } else if (code != null) {
+            key = NATIVE_SIDE_EFFECT_CODES[code];
+        }
         if (key) {
             w.setAttribute('data-i18n', key);
             w.textContent = tr(key);

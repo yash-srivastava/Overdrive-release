@@ -13,14 +13,16 @@ import java.util.concurrent.TimeUnit
  *
  * When CarPlay navigation starts, the car sets `moet_extension_navi_focus_map` to 2 (CARPLAY_MAP)
  * and CarPlay's own surface takes the HDMI cluster (`local:3`) above OverDrive's hosted window.
- * OverDrive then **yields**: it stops re-asserting its own map focus, so it never fights CarPlay.
- * It **reclaims** (re-sends its Instrument Full open, which asks QNX for map focus 1) when the
- * setting leaves 2. The user can also request reclaim if the setting gets stuck at 2. In saved
+ * OverDrive then **yields**: it stops re-asserting its own map focus, so it never fights CarPlay
+ * (or Android Auto, focus 3). It **reclaims** (re-sends its Instrument Full open, which asks QNX for
+ * map focus 1) when the setting leaves 2, in Park only. The user can also request reclaim if the setting gets stuck at 2. In saved
  * Full mode a CarPlay window can sit above OverDrive's overlay even after a reclaim is sent.
  */
 internal object CarPlayClusterArbiter {
     const val FOCUS_SETTING = "moet_extension_navi_focus_map"
     const val CARPLAY_MAP = 2
+    /** Android Auto's cluster map; stepped aside for like CarPlay's. */
+    const val ANDROID_AUTO_MAP = 3
     internal const val POLL_MS = 2_000L
 
     private val logger by lazy { DaemonLogger.getInstance("CarPlayClusterArbiter") }
@@ -45,16 +47,17 @@ internal object CarPlayClusterArbiter {
         private var candidate: Int? = null
         private var streak = 0
 
-        /** A failed read breaks the streak and leaves arbitration unchanged. */
-        fun onFocus(focus: Int?): Action {
+        /** A failed read breaks the streak and leaves arbitration unchanged; [parked] gates only the automatic reclaim. */
+        fun onFocus(focus: Int?, parked: () -> Boolean = { true }): Action {
             streak = if (focus == null) 0 else if (focus == candidate) minOf(streak + 1, 2) else 1
             candidate = focus
             if (focus == null || streak < 2) return Action.NONE
-            val carPlay = focus == CARPLAY_MAP
+            val carPlay = isPhoneMap(focus)
             if (!carPlay) armed = true
             return when {
                 carPlay && armed && !yielded -> { yielded = true; Action.YIELD }
-                !carPlay && yielded -> { yielded = false; Action.RECLAIM }
+                // Out of Park it stays yielded: a later poll in Park reclaims.
+                !carPlay && yielded && parked() -> { yielded = false; Action.RECLAIM }
                 else -> Action.NONE
             }
         }
@@ -62,7 +65,7 @@ internal object CarPlayClusterArbiter {
         /** A successful manual dispatch suppresses a stuck 2 until the setting leaves it. */
         fun onManualReclaim(focus: Int?) {
             armed = when (focus) {
-                CARPLAY_MAP -> false
+                CARPLAY_MAP, ANDROID_AUTO_MAP -> false
                 null -> armed && !yielded
                 else -> true
             }
@@ -152,10 +155,14 @@ internal object CarPlayClusterArbiter {
                 }
             }
             val focus = readFocus()
+            // Read only when a reclaim may follow (a phone map left while yielded), and outside the lock.
+            val parked = if (focus != null && !isPhoneMap(focus) && current.decider.yielded) {
+                DiLink5InstrumentFullSession.parked()
+            } else true
             val action = synchronized(lock) {
                 if (!isCurrentLocked(current)) return
                 current.focus = focus
-                current.decider.onFocus(focus)
+                current.decider.onFocus(focus) { parked }
             }
             when (action) {
                 Action.YIELD -> logger.info("CarPlay cluster focus observed; yielding generation=${current.generation}")
@@ -164,6 +171,9 @@ internal object CarPlayClusterArbiter {
             }
         }
     }
+
+    /** CarPlay's (2) or Android Auto's (3) map holds the cluster. */
+    internal fun isPhoneMap(focus: Int): Boolean = focus == CARPLAY_MAP || focus == ANDROID_AUTO_MAP
 
     private fun isCurrent(current: Watch): Boolean = synchronized(lock) { isCurrentLocked(current) }
 

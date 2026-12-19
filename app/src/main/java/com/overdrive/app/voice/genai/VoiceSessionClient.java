@@ -104,7 +104,6 @@ public final class VoiceSessionClient {
 
     private final Context app;
     private final String language;
-    private final String audioChannel;
     /** Trip Briefing context (JSON) for the daemon, or null for an ordinary session. */
     private final String brief;
     private final Listener listener;
@@ -151,6 +150,10 @@ public final class VoiceSessionClient {
     private String mutedItemId = "";
     private boolean mutedTurn;
     private int resultsInFlight;
+    /** The channel reply audio plays on; starts as the configured one. */
+    private String replyChannel;
+    /** A playing player must finish before the next reply opens a fresh one on {@link #replyChannel}. */
+    private boolean replacePlayerWhenIdle;
     private final ArrayDeque<Control> deferred = new ArrayDeque<>();
     private final Map<JSONObject, Long> openProposals = new IdentityHashMap<>();
     private final Map<String, Long> openContexts = new HashMap<>();
@@ -163,7 +166,7 @@ public final class VoiceSessionClient {
                                String brief, Listener listener) {
         this.app = app;
         this.language = language == null ? "" : language.trim();
-        this.audioChannel = audioChannel == null ? "media" : audioChannel;
+        this.replyChannel = audioChannel == null ? "media" : audioChannel;
         this.brief = brief;
         this.listener = listener;
         this.events = new ScheduledThreadPoolExecutor(1, r -> {
@@ -215,6 +218,29 @@ public final class VoiceSessionClient {
     /** True: mic audio keeps uplinking while the reply plays, and the provider's VAD can barge in. */
     public void setFullDuplex(boolean enabled) {
         fullDuplex = enabled;
+    }
+
+    /**
+     * Reply audio plays on this channel from now on. Later replies use it; a player that exists but
+     * plays nothing is closed so the next reply opens a fresh one on the new channel, and one that
+     * is still playing finishes first and is replaced once it drains. A no-op when the channel is
+     * unchanged.
+     */
+    public void setAudioChannel(String channel) {
+        if (channel == null) return;
+        synchronized (stateLock) {
+            if (ended.get() || channel.equals(replyChannel)) return;
+            replyChannel = channel;
+            ReplyPlayer p = player;
+            if (p == null) return;
+            if (p.isActive()) {
+                // It finishes first; the next reply audio opens the replacement player.
+                replacePlayerWhenIdle = true;
+            } else {
+                p.close();
+                player = null;
+            }
+        }
     }
 
     /**
@@ -700,9 +726,16 @@ public final class VoiceSessionClient {
             if (mutedTurn || replySuppressedLocked()) return;
             if (!mutedItemId.isEmpty() && mutedItemId.equals(currentItemId)) return;
             ReplyPlayer p = player;
+            if (p != null && replacePlayerWhenIdle && !p.isActive()) {
+                // It finished on the old channel; the next reply opens a fresh one.
+                p.close();
+                p = null;
+                replacePlayerWhenIdle = false;
+            }
             if (p == null) {
-                p = new ReplyPlayer(app, audioChannel, outputRate, new PlayerEvents());
+                p = new ReplyPlayer(app, replyChannel, outputRate, new PlayerEvents());
                 player = p;
+                replacePlayerWhenIdle = false;
             }
             p.enqueue(itemKey(currentItemId, currentContentIndex), bytes.toByteArray());
         }

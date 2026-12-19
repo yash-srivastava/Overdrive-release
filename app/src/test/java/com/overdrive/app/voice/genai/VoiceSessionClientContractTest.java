@@ -160,6 +160,43 @@ public class VoiceSessionClientContractTest {
         assertTrue(src.contains("10_000"));
     }
 
+    @Test
+    public void setAudioChannelMovesReplyAudioToTheNewChannel() throws Exception {
+        String src = readProjectFile(CLIENT);
+        // The reply channel starts as the configured one; both fields are guarded by stateLock.
+        assertTrue(src.contains("private String replyChannel;"));
+        assertTrue(src.contains("private boolean replacePlayerWhenIdle;"));
+        String ctor = block(src, "    private VoiceSessionClient(Context app, String language, String audioChannel, int frameMs,");
+        assertTrue(ctor.contains("this.replyChannel = audioChannel == null ? \"media\" : audioChannel;"));
+        // A no-op when the channel is unchanged; the change is made under stateLock.
+        String set = block(src, "    public void setAudioChannel(String channel) {");
+        assertTrue(set.contains("if (channel == null) return;"));
+        assertTrue(set.contains("synchronized (stateLock) {"));
+        assertTrue(set.contains("if (ended.get() || channel.equals(replyChannel)) return;"));
+        assertTrue(set.contains("replyChannel = channel;"));
+        // An idle player is closed so the next reply opens a fresh one on the new channel.
+        assertTrue(set.contains("p.close();"));
+        assertTrue(set.contains("player = null;"));
+        // A player that is still playing finishes first and is replaced once it drains.
+        assertTrue(set.contains("if (p.isActive()) {"));
+        assertTrue(set.contains("replacePlayerWhenIdle = true;"));
+    }
+
+    @Test
+    public void replyAudioPlaysOnTheReplyChannelAndReplacesADrainedPlayer() throws Exception {
+        String src = readProjectFile(CLIENT);
+        String audio = block(src, "    private void onAudio(ByteString bytes) {");
+        // The player is created on the reply channel, not the configured one.
+        assertTrue(audio.contains("p = new ReplyPlayer(app, replyChannel, outputRate, new PlayerEvents());"));
+        // A drained player flagged for replacement is closed before the next reply.
+        assertTrue(audio.contains("if (p != null && replacePlayerWhenIdle && !p.isActive()) {"));
+        assertTrue(audio.contains("p.close();"));
+        // A new player clears the replacement flag.
+        int create = audio.indexOf("p = new ReplyPlayer(app, replyChannel, outputRate, new PlayerEvents());");
+        int clear = audio.indexOf("replacePlayerWhenIdle = false;", create);
+        assertTrue(create >= 0 && clear > create);
+    }
+
     private static String block(String src, String openingLine) {
         int start = src.indexOf(openingLine);
         assertTrue("missing " + openingLine.trim(), start >= 0);

@@ -715,14 +715,14 @@ public class BydEvent {
 
     public static void bydEvent(BydVehicleData data) {
         // Do nothing when no automations enabled — EXCEPT while the editor is asking for live
-        // values. With nothing enabled, Automations.update() short-circuits and stores nothing,
+        // values, or a Car value tile on the Home shows one (HomeSignals). With nothing enabled, Automations.update() short-circuits and stores nothing,
         // so the whole state map was empty and every signal in the editor read "not reported yet
         // on this car" — including on the very first automation a user ever builds, which is
         // exactly when the hint matters most. The store itself is allowed by the matching gate in
         // Automations.update (one central place, since most publish sites call plain update); this
         // gate only stops the poller returning before it ever gets there. Storing is never
         // firing — update() forces fire=false while disabled.
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
 
         publishPower(data.powerLevel);
         publishFromSnapshot(GEAR, GearMonitor.gearToString(data.gearMode).toLowerCase());
@@ -1051,7 +1051,7 @@ public class BydEvent {
      * rule never sees a manufactured drop to 0.
      */
     public static void pollChargingPower() {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         com.overdrive.app.monitor.VehicleDataMonitor monitor =
                 com.overdrive.app.monitor.VehicleDataMonitor.getInstance();
         if (monitor == null) return;
@@ -1169,7 +1169,7 @@ public class BydEvent {
      * the value hasn't changed since the last sample.
      */
     public static void pollSeatbelts() {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         int[] belts;
         try {
             belts = com.overdrive.app.byd.BydDataCollector.getInstance().readSeatbeltsNow();
@@ -1190,7 +1190,7 @@ public class BydEvent {
      * is exactly the parked case — so the trigger lagged by up to 90s.
      */
     public static void pollOccupants() {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         try {
             com.overdrive.app.byd.BydDataCollector.getInstance().pollPassengerOccupancyEvent();
         } catch (Throwable t) {
@@ -1200,7 +1200,7 @@ public class BydEvent {
 
     /** Publish one validated front-passenger callback state through the normal dedup path. */
     public static void publishPassengerOccupancy(int occupancy) {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         publishOccupant(OCCUPANT_PASSENGER, occupancy);
     }
 
@@ -1227,7 +1227,7 @@ public class BydEvent {
      * clears "occupied" to a silent, expired "unknown" so the next confirmed presence fires again.
      */
     public static void pollDriverOccupant() {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         int occ;
         try {
             occ = com.overdrive.app.byd.BydDataCollector.getInstance().readDriverOccupancyNow();
@@ -1258,7 +1258,7 @@ public class BydEvent {
         // The fast poll already gates on Automations.isEventReferenced, but re-guard on
         // isDisabled so a race that disables the last automation mid-tick is a no-op
         // (mirrors Automations.update's own guard; keeps this a true no-op when off).
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         updateTurnSignals();
     }
 
@@ -1273,7 +1273,7 @@ public class BydEvent {
      * from conditions until the collector can identify it again.
      */
     public static void pollDriveMode() {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         int mode = com.overdrive.app.byd.BydDataCollector.getInstance().getDriveConfigMode();
         String word = driveModeToString(mode);
         if (word == null) {
@@ -1297,7 +1297,7 @@ public class BydEvent {
      * trim without the getter never manufactures a spurious edge.
      */
     public static void pollGear() {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         int gear = com.overdrive.app.byd.BydDataCollector.getInstance()
                 .readGearNow(SHARED_SIGNAL_MAX_AGE_MS);
         if (gear == BydVehicleData.UNAVAILABLE) return;
@@ -1317,7 +1317,7 @@ public class BydEvent {
      * an enabled rule references speed, reusing a recent RoadSense sample when available.
      */
     public static void pollSpeed() {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         double speedKmh =
                 com.overdrive.app.byd.BydDataCollector.getInstance()
                         .readSpeedNowKmh(SHARED_SIGNAL_MAX_AGE_MS);
@@ -1342,7 +1342,7 @@ public class BydEvent {
      * references hard braking or acceleration. Reuses the speed poll's recent reading.
      */
     static void pollHardMotion(HardMotionDetector detector, long nowMs) {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         double speedKmh = com.overdrive.app.byd.BydDataCollector.getInstance()
                 .readSpeedNowKmh(SHARED_SIGNAL_MAX_AGE_MS);
         publishHardMotion(detector.feed(speedKmh, nowMs), nowMs);
@@ -1391,7 +1391,7 @@ public class BydEvent {
      * of them never reads the others' SDK getters.
      */
     public static void pollClimate() {
-        if (Automations.isDisabled() && !Automations.editorSeedActive()) return;
+        if (!Automations.publishWanted()) return;
         com.overdrive.app.byd.BydDataCollector collector =
                 com.overdrive.app.byd.BydDataCollector.getInstance();
         // AC system power. This must be a live read: while parked, the regular telemetry

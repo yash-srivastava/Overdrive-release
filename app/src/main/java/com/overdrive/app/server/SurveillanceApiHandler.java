@@ -60,6 +60,10 @@ public class SurveillanceApiHandler {
         if (dedicated && driving instanceof Boolean) {
             values.put(DiLink5AssistOffProfile.KEY_WHILE_DRIVING, driving);
         }
+        Object dmsMode = request.opt(DiLink5AssistOffProfile.JSON_DMS_MODE);
+        if (dedicated && DiLink5AssistOffProfile.isDmsMode(dmsMode)) {
+            values.put(DiLink5AssistOffProfile.KEY_DMS_MODE, dmsMode);
+        }
         return values.size() == request.length() ? values : null;
     }
 
@@ -859,9 +863,6 @@ public class SurveillanceApiHandler {
                 com.overdrive.app.camera.DiLink100Platform.isByd100f());
         config.put("byd100fParkedSentry", survConfig.optBoolean(
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false));
-        // Test switch (#1911): lifts the parked window's 4-min cap. Shown only with the opt-in on.
-        config.put("byd100fParkedNoTimeLimit", survConfig.optBoolean(
-                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false));
         // Shared rows use separate preferences for parked-only startup requests.
         org.json.JSONObject vehicleConfig =
                 com.overdrive.app.config.UnifiedConfigManager.getVehicle();
@@ -870,6 +871,8 @@ public class SurveillanceApiHandler {
         assistOffJson.put(com.overdrive.app.byd.assist.DiLink5AssistOffProfile.JSON_WHILE_DRIVING,
                 com.overdrive.app.byd.assist.DiLink5AssistOffProfile
                         .whileDrivingFromVehicle(vehicleConfig));
+        assistOffJson.put(DiLink5AssistOffProfile.JSON_DMS_MODE,
+                DiLink5AssistOffProfile.dmsModeFromVehicle(vehicleConfig));
         boolean di5 = DiLink5Platform.isSelected();
         String model = vehicleConfig.optString("modelId");
         String source = vehicleConfig.optString("modelSource");
@@ -2001,36 +2004,6 @@ public class SurveillanceApiHandler {
                         + optIn + " (applies from the next switch-off)");
             }
 
-            // BYD100F parked test switch (#1911): lifts the 4-min parked window cap. Pure
-            // persist, read fresh on every window check. Only a real boolean is accepted.
-            if (configJson.has(com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT)) {
-                Object raw = configJson.opt(
-                        com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT);
-                if (!(raw instanceof Boolean)) {
-                    HttpResponse.sendJsonError(out,
-                            "BYD100F parked time-limit test setting must be a boolean");
-                    return;
-                }
-                boolean noLimit = (Boolean) raw;
-                boolean persisted =
-                        com.overdrive.app.config.UnifiedConfigManager.updateValues(
-                                "surveillance",
-                                java.util.Collections.singletonMap(
-                                        com.overdrive.app.camera.Byd100fParkedSentryGate
-                                                .KEY_NO_TIME_LIMIT,
-                                        noLimit));
-                if (!persisted) {
-                    CameraDaemon.log("Failed to persist "
-                            + com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT
-                            + "=" + noLimit);
-                    HttpResponse.sendJsonError(out,
-                            "Failed to save BYD100F parked time-limit test setting");
-                    return;
-                }
-                CameraDaemon.log("BYD100F parked test: 4-minute limit lifted set to: " + noLimit
-                        + " (#1911)");
-            }
-
             // DiLink 5 parked keep-alive (Experimental). Pure persist: the lease
             // in acc_sentry_daemon re-reads this on its next 10 s parked tick (so
             // OFF releases within one tick) and on the next ACC-OFF transition.
@@ -2084,7 +2057,8 @@ public class SurveillanceApiHandler {
                 JSONObject assistOff = configJson.optJSONObject("assistOff");
                 if (assistOff == null || assistOff.length() == 0) {
                     HttpResponse.sendJsonError(out,
-                            "assistOff must name at least one of cpd, lda, elka, dms, slw, whileDriving");
+                            "assistOff must name at least one of cpd, lda, elka, dms, slw, chime, "
+                                    + "dmsMode, whileDriving");
                     return;
                 }
                 String scope = configJson.optString("assistOffScope");

@@ -1,0 +1,46 @@
+{
+  "call": {
+    "id": "v1_call",
+    "status": "requires_action",
+    "steps": [
+      {"type": "thought", "signature": "c2lnbmF0dXJlLTE=",
+        "summary": [{"type": "text", "text": "The user wants the battery level."}]},
+      {"type": "function_call", "id": "fc_7", "name": "get_overdrive_context",
+        "arguments": {"mode": "current_vehicle", "query": "battery"}}
+    ],
+    "usage": {"total_input_tokens": 900, "total_output_tokens": 30, "total_tokens": 930}
+  },
+  "answer": {
+    "id": "v1_answer",
+    "status": "completed",
+    "steps": [
+      {"type": "model_output", "content": [{"type": "text", "text": "Your battery is at 81%."}]}
+    ],
+    "usage": {"total_input_tokens": 1500, "total_output_tokens": 12, "total_tokens": 1512}
+  },
+  "callStream": [
+    {"event_type": "interaction.created", "interaction": {"id": "v1_call", "status": "in_progress"}},
+    {"event_type": "step.start", "index": 0, "step": {"type": "thought"}},
+    {"event_type": "step.delta", "index": 0,
+      "delta": {"type": "thought_summary", "content": {"type": "text", "text": "The user wants the battery level."}}},
+    {"event_type": "step.delta", "index": 0, "delta": {"type": "thought_signature", "signature": "c2lnbmF0dXJlLTE="}},
+    {"event_type": "step.stop", "index": 0},
+    {"event_type": "step.start", "index": 1,
+      "step": {"type": "function_call", "id": "fc_7", "name": "get_overdrive_context", "arguments": {}}},
+    {"event_type": "step.delta", "index": 1, "delta": {"type": "arguments_delta", "arguments": "{\"mode\":\"curr"}},
+    {"event_type": "step.delta", "index": 1, "delta": {"type": "arguments_delta", "arguments": "ent_vehicle\",\"query\":"}},
+    {"event_type": "step.delta", "index": 1, "delta": {"type": "arguments_delta", "arguments": "\"battery\"}"}},
+    {"event_type": "step.stop", "index": 1},
+    {"event_type": "interaction.completed", "interaction": {"id": "v1_call", "status": "requires_action",
+      "usage": {"total_input_tokens": 900, "total_output_tokens": 30, "total_tokens": 930}}}
+  ],
+  "answerStream": [
+    {"event_type": "interaction.created", "interaction": {"id": "v1_answer", "status": "in_progress"}},
+    {"event_type": "step.start", "index": 0, "step": {"type": "model_output"}},
+    {"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": "Your battery "}},
+    {"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": "is at 81%."}},
+    {"event_type": "step.stop", "index": 0},
+    {"event_type": "interaction.completed", "interaction": {"id": "v1_answer", "status": "completed",
+      "usage": {"total_input_tokens": 1500, "total_output_tokens": 12, "total_tokens": 1512}}}
+  ]
+}

@@ -337,11 +337,25 @@ public class HttpServer {
         // Initialize auth system
         AuthManager.initialize();
         CameraDaemon.log("Auth system initialized");
+        // Listening before the persisted gates below are applied, a hidden Service Mode visit also stops a sound an
+        // earlier daemon run left playing.
+        try {
+            com.overdrive.app.byd.AudioPlaybackController.installServiceVisitStop();
+        } catch (Throwable error) {
+            CameraDaemon.log("Service Mode sound stop not installed: " + error.getMessage());
+        }
         // Apply persisted pause gates before the first HTTP request can dispatch actions.
         try {
             ServiceModeManager.start();
         } catch (Throwable error) {
             CameraDaemon.log("Service Mode startup failed: " + error.getMessage());
+        }
+        // The owner's phone during a visit, once its gates are in: the visit's car alerts and Telegram /service.
+        try {
+            ServiceVisitAlerts.install();
+            ServiceModeTelegram.register();
+        } catch (Throwable error) {
+            CameraDaemon.log("Service Mode phone controls failed: " + error.getMessage());
         }
         HeadUnitClock.setting(); // start the 12/24-hour read before the first page asks
 
@@ -846,7 +860,8 @@ public class HttpServer {
             // state as /api/vehicle/media?poll=… (1 Hz while armed); its pause/resume calls use
             // the plain path and still log. The proximity signal relay and the automations list
             // are 0.5-1 Hz background polls; a refused non-local relay call logs below. The Trip Briefing card
-            // reads /api/briefing/gear at 4 Hz while it is up. The Custom Layouts cluster's heartbeat and
+            // reads /api/briefing/gear at 4 Hz while it is up, and companion apps poll /api/vehicle/steering
+            // for guide lines. The Custom Layouts cluster's heartbeat and
             // config polls log the first of a run, a count a minute and every non-200 (RoutinePollLog).
             // All other requests still log.
             routinePoll = RoutinePollLog.kind(requestLine);
@@ -865,6 +880,7 @@ public class HttpServer {
                     || requestLine.startsWith("GET /api/widgets/mqtt?")
                     || requestLine.startsWith("POST /api/vehicle/media?poll=")
                     || requestLine.startsWith("GET /api/briefing/gear")
+                    || requestLine.startsWith("GET /api/vehicle/steering")
                     || requestLine.contains("/api/remote-access/relay")
                     || requestLine.contains("/api/automations/list"))) {
                 CameraDaemon.log("HTTP: " + redactQueryToken(requestLine));
@@ -2862,6 +2878,10 @@ public class HttpServer {
         } catch (Exception e) {
             // Recording status not available
         }
+        // Whether OverDrive steps back now (BYD's camera view, the ACC-on start-up), for an app process that missed
+        // the daemon's broadcast (PriorityClient).
+        JSONObject priority = com.overdrive.app.priority.ReversePriority.status();
+        if (priority != null) status.put(com.overdrive.app.priority.PriorityWord.STATUS_KEY, priority);
 
         // Instant-replay lifecycle (for the status overlay's clip segment).
         // Poll catch-up channel for the daemon's REPLAY_STATE broadcast:

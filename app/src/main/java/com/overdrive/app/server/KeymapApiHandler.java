@@ -600,6 +600,13 @@ public final class KeymapApiHandler {
         } catch (Throwable ignored) {
             // Capability is optional; an unknown drivetrain keeps all choices visible.
         }
+        try {
+            // DiLink 5 wheels never reach Android input; the key-mapping page swaps its
+            // known-button list to the Dilink5KeySource synthetic codes when this is true.
+            resp.put("dilink5", com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected());
+        } catch (Throwable ignored) {
+            // Platform probe is optional; on failure the key is simply absent.
+        }
         HttpResponse.sendJson(out, resp.toString());
 
         // Load-time self-heal: the reported on-car state is an already-enabled
@@ -1170,8 +1177,15 @@ public final class KeymapApiHandler {
     private static void handleFire(OutputStream out, String body) throws Exception {
         try {
             JSONObject req = new JSONObject(body == null ? "" : body);
-            // A feature may turn key mappings off on the car for now: the key does nothing mapped.
             String kind = req.optString("kind", "");
+            // Service Mode's Key Mapping pause holds this route too, not only the car's key filter (whose cached
+            // pause can lag the visit by a moment).
+            if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("keymap")) {
+                logger.info("Keymap fire refused: Key Mapping is paused by Service Mode (" + kind + ")");
+                HttpResponse.sendError(out, 423, "Paused by Service Mode");
+                return;
+            }
+            // A feature may turn key mappings off on the car for now: the key does nothing mapped.
             if (!com.overdrive.app.policy.OnCarPolicy.allows(com.overdrive.app.policy.OnCarPolicy.KEYMAP, kind)) {
                 logger.info("Keymap fire refused by the on-car policy: " + kind);
                 HttpResponse.sendError(out, 403, "Refused");

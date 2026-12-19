@@ -6,7 +6,7 @@
     <title data-i18n="app.road_sense_title">RoadSense - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=41"></script>
     <!--
       Bottom-tab manifest. Tabs grouping the RoadSense settings cards:
         General      — master enable + calibration mode
@@ -26,7 +26,7 @@
             { id: 'blindspot',   label: 'Blind Spot',  i18n: 'road_sense.tab_blindspot',   svg: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -549,8 +549,8 @@
                         <!-- Same key as the Projection screen's switch: surveillance.clusterAdasHideEnabled. -->
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="road_sense.map_cluster_adas_hide">Hide ADAS box while projecting</div>
-                                <div class="setting-desc" data-i18n="road_sense.map_cluster_adas_hide_desc">Hide the car's driver-assist (ADAS) box on the cluster while something is projected, on cars that support it. Same setting as on the Projection screen. If you turn it off during a projection, the box comes back when that projection ends.</div>
+                                <div class="setting-name" data-i18n="road_sense.map_cluster_adas_hide">Hide driver assistance box while projecting</div>
+                                <div class="setting-desc" data-i18n="road_sense.map_cluster_adas_hide_desc">Hide the car's own driver assistance box on the cluster while something is projected, on cars that support it. Same setting as on the Projection screen. If you turn it off during a projection, the box comes back when that projection ends.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -574,7 +574,7 @@
                         </div>
                         <div class="setting-row" id="rsClusterIconsRow" style="display:none">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="road_sense.map_cluster_icons">Remove vehicle &amp; ADAS icons</div>
+                                <div class="setting-name" data-i18n="road_sense.map_cluster_icons">Remove vehicle &amp; driver assistance icons</div>
                                 <div class="setting-desc" data-i18n="road_sense.map_cluster_icons_desc">Hides BYD&rsquo;s lamp, assist and mode icons while the full cluster runs. BYD fault and safety warnings always stay visible.</div>
                             </div>
                             <div class="setting-control">

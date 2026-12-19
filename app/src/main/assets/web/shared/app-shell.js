@@ -854,6 +854,15 @@
             + '.main-content>[data-od-custom-slot]>.od-custom-note{margin:16px var(--page-pad-x) 0}'
             + '@media (max-width:768px){.main-content>[data-od-custom-slot]>.od-custom-note{margin:12px 16px 0}}'
             + 'html:not([data-od-ui="simple"]) .od-custom-tag{display:none}'
+            // The Advanced switch a page places in its [data-od-advanced-slot]: a settings tile, new interface only.
+            + '.od-adv-tile{display:none}'
+            + 'html[data-od-ui] .od-adv-tile{display:flex;align-items:center;min-height:56px;padding:0 20px;border:1px solid transparent;border-radius:var(--radius-tile);'
+            +   'background:var(--tile);box-shadow:var(--tile-shadow);color:var(--on-surface);cursor:pointer}'
+            + '.od-adv-tile>svg{flex:none;width:24px;height:24px;margin-right:20px;color:var(--on-surface-variant)}'
+            + '.od-adv-tile>span:not(.toggle-switch){flex:1;min-width:0;font-size:var(--fs-body);font-weight:600;line-height:1.35}'
+            + '.od-adv-tile>.toggle-switch{flex:none;margin-left:16px}'
+            + '[dir="rtl"] .od-adv-tile>svg{margin-right:0;margin-left:20px}'
+            + '[dir="rtl"] .od-adv-tile>.toggle-switch{margin-left:0;margin-right:16px}'
             + '.sidebar-nav label.od-ui-row{padding-top:0;padding-bottom:0;font-size:14px;cursor:pointer}'
             + '.od-ui-row>span{overflow-wrap:normal;word-break:normal}'
             + '.od-ui-row>.toggle-switch{flex:none}'
@@ -910,7 +919,8 @@
         var root = document.documentElement;
         if (uiMode) root.setAttribute('data-od-ui', uiMode);
         else root.removeAttribute('data-od-ui');
-        var a = document.getElementById('odUiNew'), b = document.getElementById('odUiAdv');
+        var a = document.getElementById('odUiNew'), b = document.getElementById('odUiAdv'), c = document.getElementById('odAdvHere');
+        if (c) c.checked = adv;
         if (a) a.checked = on;
         if (b) { b.checked = adv; b.closest('label').hidden = !on; }
         syncHeaderHeight();
@@ -982,6 +992,24 @@
         main.insertBefore(gap, ref);
         main.parentNode.insertBefore(strip, main);
         syncHeaderHeight();
+    }
+
+    // The Advanced switch on a simplified page ([data-od-advanced-slot]): the same app-wide setting as the menu's
+    // and Settings > Appearance's, where the hidden settings are missed.
+    function mountAdvancedHere() {
+        var slot = document.querySelector('[data-od-advanced-slot]');
+        if (!slot) return;
+        var name = i18nText('ui_mode.show_advanced', 'Show advanced options');
+        slot.innerHTML = '<label class="od-adv-tile">'
+            + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4"/><circle cx="16" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="14" cy="18" r="2"/></svg>'
+            + '<span data-i18n="ui_mode.show_advanced">' + name + '</span>'
+            + '<span class="toggle-switch"><input type="checkbox" id="odAdvHere"' + (uiAdv ? ' checked' : '')
+            +   ' aria-label="' + name + '" data-i18n-attr="aria-label:ui_mode.show_advanced"><span class="toggle-slider"></span></span></label>';
+        var input = slot.querySelector('input');
+        input.addEventListener('change', function () {
+            applyUi(true, input.checked);
+            saveUi({ advanced: input.checked });
+        });
     }
 
     // "Custom settings active" (#1944 D3): pages report, per source, the elements (a [data-advanced]
@@ -1116,6 +1144,7 @@
         watchScrolled();
         ensureUiStyle();
         mountStrip();
+        mountAdvancedHere();
         syncUi();
         // The car re-reads the flag on return from native Settings; a browser gets the menu switches.
         if (inCarApp()) window.addEventListener('overdrive:resume', syncUi);
@@ -2144,7 +2173,7 @@
     function ensureCollapseScript() {
         if (document.querySelector('script[data-overdrive-collapse]')) return;
         var s = document.createElement('script');
-        s.src = '../shared/app-collapse.js';
+        s.src = '../shared/app-collapse.js?v=2';
         s.setAttribute('data-overdrive-collapse', '1');
         s.async = false;
         // Place it next to app-shell.js so the relative path resolves the
@@ -2177,7 +2206,7 @@
         if (document.querySelector('script[data-overdrive-search]')) return;
         ensureSearchCss();
         var s = document.createElement('script');
-        s.src = '../shared/search.js?v=6';
+        s.src = '../shared/search.js?v=7';
         s.setAttribute('data-overdrive-search', '1');
         s.async = false;
         var ref = document.querySelector('script[src*="app-shell.js"]');

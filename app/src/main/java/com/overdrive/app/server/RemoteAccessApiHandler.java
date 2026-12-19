@@ -76,6 +76,8 @@ public final class RemoteAccessApiHandler {
         JSONObject signal;
         long lastNearEvidenceElapsedMs = -1;
         long lastAcceptedElapsedMs = -1;
+        final com.overdrive.app.remoteaccess.ProximityAutomationState.PhoneHold hold =
+                new com.overdrive.app.remoteaccess.ProximityAutomationState.PhoneHold();
         AutomationPhoneEvidence(PhoneState phone) throws Exception {
             evaluator = new ProximityEvaluator(RemoteAccessSettings.evaluatorConfig(effectiveConfig, phone.profile));
             signal = emptySignal("waiting_for_phone");
@@ -85,6 +87,7 @@ public final class RemoteAccessApiHandler {
             signal = emptySignal(reason);
             lastAcceptedElapsedMs = -1;
             lastNearEvidenceElapsedMs = -1;
+            hold.clear();
         }
     }
 
@@ -2759,6 +2762,9 @@ public final class RemoteAccessApiHandler {
             if (D50F_CAPABILITY_LOG.changed(line))
                 com.overdrive.app.daemon.CameraDaemon.log(com.overdrive.app.remoteaccess.KeyFobD50fExperiment.LOG_PREFIX + line);
         }
+        // #2370: the DiLink 5 keyfob detection test switch is offered in DiLink 5 mode only.
+        if (com.overdrive.app.remoteaccess.KeyFobDi5Probe.offered())
+            result.getJSONObject("capabilities").put("keyFobDi5Probe", true);
         return result;
     }
 
@@ -3091,9 +3097,13 @@ public final class RemoteAccessApiHandler {
             automationUnconfirmedSince = -1;
         }
         boolean near = false, away = false;
+        java.util.function.BooleanSupplier departing = () -> false;
         if (enabled && safe) {
             java.util.List<MultiPhoneProximityPolicy.Observation> phones = automationPhoneDepartureStates(now);
             long staleMs = effectiveConfig.optLong("staleMs");
+            int power = motion.power;
+            departing = () -> automationPhonesStillDepartingLocked(phones, now, staleMs, power);
+            noteAutomationPhoneHoldsLocked(phones, now, staleMs);
             // An expired collector/phone lease invalidates the earlier visit even if
             // a future source generation reports all phones Away after the restart.
             for (PhoneState phone : PHONES.values()) {
@@ -3134,8 +3144,62 @@ public final class RemoteAccessApiHandler {
         // Disabled or uncertain motion also invalidates the prior visit. A stale
         // collector must not leave a departure latched indefinitely.
         if (!enabled || !safe) PROXIMITY_AUTOMATION.forgetVisit();
-        String next = PROXIMITY_AUTOMATION.observe(near, away);
+        String next = PROXIMITY_AUTOMATION.observe(near, away, now, departing);
         if (next != null) PROXIMITY_AUTOMATION_EVENTS.addLast(next);
+    }
+
+    /** Caller holds STATE. Feed each phone's latest sample to its Away hold, in PHONES order. */
+    private static void noteAutomationPhoneHoldsLocked(
+            java.util.List<MultiPhoneProximityPolicy.Observation> phones, long now, long staleMs) throws Exception {
+        int index = 0;
+        for (PhoneState phone : PHONES.values()) {
+            MultiPhoneProximityPolicy.Observation observation = phones.get(index++);
+            AutomationPhoneEvidence evidence = automationPhoneLocked(phone);
+            Object raw = evidence.signal.opt("rawRssi");
+            evidence.hold.note(MultiPhoneProximityPolicy.awayForLock(observation, now, staleMs),
+                    observation.connected, evidence.lastAcceptedElapsedMs,
+                    raw instanceof Number ? ((Number) raw).intValue() : null,
+                    phone.profile.optInt("awayThreshold", -24));
+        }
+    }
+
+    /**
+     * Caller holds STATE. Whether a started Away may ride out this reading: the key half of the Away
+     * consensus still passes (same inputs as its call above), and every enabled phone is still
+     * confirmed away or still reads as leaving. {@code phones} is automationPhoneDepartureStates(),
+     * in PHONES order.
+     */
+    private static boolean automationPhonesStillDepartingLocked(
+            java.util.List<MultiPhoneProximityPolicy.Observation> phones, long now, long staleMs, int power) {
+        try {
+            boolean fobDetection = config.optBoolean("keyFobEnabled") && KeyFobAccessMonitor.platformSupported();
+            boolean fobConfigured = fobDetection && config.optBoolean("keyFobLockEnabled");
+            boolean fobDetected = fobDetection && (hasFreshKeyFobApproach(now) || hasFreshKeyFobPresence(now));
+            boolean waitForKey = power == 0 && effectiveConfig.optBoolean(
+                    RemoteAccessSettings.LOCK_WAITS_FOR_KEY_ABSENCE_KEY,
+                    RemoteAccessSettings.LOCK_WAITS_FOR_KEY_ABSENCE_DEFAULT);
+            if (!MultiPhoneProximityPolicy.keysAllowAway(fobDetected,
+                    RemoteAccessSettings.lockWithKeyInside(effectiveConfig), fobConfigured, waitForKey,
+                    fobConfigured && keyFobPresence.allowsLock(now))) return false;
+            boolean any = false;
+            int index = 0;
+            for (PhoneState phone : PHONES.values()) {
+                MultiPhoneProximityPolicy.Observation observation = phones.get(index++);
+                if (!observation.enabled) continue;
+                any = true;
+                if (MultiPhoneProximityPolicy.awayForLock(observation, now, staleMs)) continue;
+                AutomationPhoneEvidence evidence = automationPhoneLocked(phone);
+                JSONObject signal = evidence.signal;
+                Double median = signal.isNull("departureFilteredRssi") ? null
+                        : signal.optDouble("departureFilteredRssi", Double.POSITIVE_INFINITY);
+                if (!evidence.hold.leaving(signal.optString("state", "UNKNOWN"), signal.optString("reason", ""),
+                        signal.optString("candidate", "UNKNOWN"), median,
+                        phone.profile.optInt("awayThreshold", -24))) return false;
+            }
+            return any;
+        } catch (Exception unavailable) {
+            return false;
+        }
     }
 
     /** Drain in evidence order; never hold STATE while entering the automation engine. */

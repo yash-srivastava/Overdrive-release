@@ -6,7 +6,7 @@
     <title data-i18n="app.performance_title">Performance - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=41"></script>
     <!--
       Bottom-tab manifest — performance dashboard splits into 4 tabs
       so the long single-scroll page stops being a wall of charts:
@@ -26,7 +26,7 @@
             { id: 'reset',   label: 'Reset',   i18n: 'performance.tab_reset',   svg: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>', readOnly: true }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -1395,7 +1395,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="performance.cat_abrp_token">ABRP token</div>
-                                <div class="setting-desc" data-i18n="performance.cat_abrp_token_desc">Disables ABRP telemetry until re-paired</div>
+                                <div class="setting-desc" data-i18n="performance.cat_abrp_token_desc">Disables ABRP live data until re-paired</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch"><input type="checkbox" data-cat="abrpToken"><span class="toggle-slider"></span></label>
@@ -1422,7 +1422,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="performance.cat_sentry_events">Sentry events</div>
-                                <div class="setting-desc" data-i18n="performance.cat_sentry_events_desc">Sentry event clips and JSON sidecars</div>
+                                <div class="setting-desc" data-i18n="performance.cat_sentry_events_desc">Sentry event clips and their detail files</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch"><input type="checkbox" data-cat="mediaSurveillance"><span class="toggle-slider"></span></label>
@@ -1439,8 +1439,8 @@
                         </div>
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="performance.cat_trip_telemetry">Trip telemetry files</div>
-                                <div class="setting-desc" data-i18n="performance.cat_trip_telemetry_desc">Per-trip JSON telemetry on disk (DB rows handled by Trips above)</div>
+                                <div class="setting-name" data-i18n="performance.cat_trip_telemetry">Detailed trip data</div>
+                                <div class="setting-desc" data-i18n="performance.cat_trip_telemetry_desc">Detailed data saved for each trip (trip history is cleared by Trips above)</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch"><input type="checkbox" data-cat="mediaTrips"><span class="toggle-slider"></span></label>

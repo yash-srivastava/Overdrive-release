@@ -1,16 +1,18 @@
 package com.overdrive.app.navmap
 
 import com.overdrive.app.navmap.nav.CongestionSpan
+import com.overdrive.app.navmap.nav.GeoPoint
 import com.overdrive.app.navmap.nav.NavRoute
 
 /**
- * Process-wide active-navigation state, shared between the two map instances:
- *  - the INTERACTIVE map on the infotainment display (display 0) PUBLISHES here
- *    when the user starts/changes/stops guidance (it's the control surface);
- *  - the VIEW-ONLY cluster mirror (the RoadSenseClusterMapActivity alias on the
- *    fission display) OBSERVES and re-renders the same route in real time.
+ * Process-wide active-navigation state, shared between the map instances:
+ *  - an INTERACTIVE map on the head unit (the full-screen map on display 0, OverDrive Map in a launcher pane)
+ *    PUBLISHES here when the user starts/changes/stops guidance (it's the control surface). When two of them guide
+ *    one trip, only its lead publishes ([Guide], [TripLead]);
+ *  - the VIEW-ONLY cluster mirrors (the cluster map, Custom Layouts' map) OBSERVE and re-render the same route in
+ *    real time.
  *
- * Both instances live in the SAME app process, so this is a plain in-memory
+ * All instances live in the SAME app process, so this is a plain in-memory
  * singleton + listener set — no IPC. The cluster is non-touch, so it never
  * writes here; it only listens. Publishing is idempotent and cheap.
  *
@@ -68,21 +70,65 @@ object NavSession {
 
     fun removeListener(l: Listener?) { if (l != null) listeners.remove(l) }
 
-    /** Publish an active route (selected on the infotainment map). navigating=true. */
-    fun publishRoute(route: NavRoute, destLabel: String) {
-        update(State(route, destLabel))
+    /**
+     * A head-unit map that guides trips. Another map guiding the same trip tells it what became of it here: OverDrive
+     * Map in a pane and the full-screen map are separate activities, and the trip (like the cluster) is one.
+     */
+    interface Guide {
+        /** The trip this map guides ended on another map, or another map started a new one: it stops guiding it. */
+        fun onTripEnded()
+
+        /** The map that led this map's trip went without ending it: this one leads it now (it publishes); false if not. */
+        fun onLeadOffered(): Boolean
     }
 
-    /** Clear the active trip (route ended / cancelled). */
-    fun clear() {
-        if (state.route == null) return
-        update(State(null, ""))
+    private val trip = TripLead<Guide>()
+
+    /** The cluster's own-routing turn goes: ClusterGuidanceClient, replaced in tests. */
+    @Volatile
+    internal var clearTurn: () -> Unit = { com.overdrive.app.navmap.cluster.ClusterGuidanceClient.clear("roadsense") }
+
+    /**
+     * [by] guides a trip to [dest] on [route]. Published (navigating=true) when [by] leads it: nobody else does, or
+     * [takes] (the driver started or changed the trip on that map; a new destination replaces the old trip on every
+     * map). A map guiding the trip another one leads publishes nothing. True when [by] leads.
+     */
+    fun publishRoute(route: NavRoute, destLabel: String, by: Guide, dest: GeoPoint?, takes: Boolean): Boolean {
+        val p = trip.publish(by, dest, takes)
+        if (!p.publishes) return false
+        update(State(route, destLabel))
+        for (g in p.ended) try { g.onTripEnded() } catch (_: Throwable) {}
+        return true
+    }
+
+    /** Whether [by] leads the trip the cluster shows: only the lead sends the turns. Main thread. */
+    fun leads(by: Guide): Boolean = trip.leads(by)
+
+    /** [by]'s trip ended there (End, arrival, a stale trip): the trip ends on every map guiding it, the cluster's with it. */
+    fun endTrip(by: Guide) {
+        val e = trip.end(by)
+        if (!e.clears) return
+        clearShown()
+        for (g in e.ended) try { g.onTripEnded() } catch (_: Throwable) {}
+    }
+
+    /** [by] goes (its activity ends) and leaves its trip be: a map still guiding it leads now, else the cluster clears. */
+    fun release(by: Guide) {
+        val heirs = trip.release(by) ?: return
+        for (g in heirs) {
+            if (try { g.onLeadOffered() } catch (_: Throwable) { false }) return
+            trip.forget(g)
+        }
+        clearShown()
+    }
+
+    // The route goes, and the turn with it even when the route went before (a turn left behind stays up to 30 s).
+    private fun clearShown() {
+        if (state.route != null) update(State(null, "")) else clearTurn()
     }
 
     private fun update(next: State) {
-        if (next.route == null) {
-            com.overdrive.app.navmap.cluster.ClusterGuidanceClient.clear("roadsense")
-        }
+        if (next.route == null) clearTurn()
         if (next.route == null || traffic?.route !== next.route) traffic = null
         state = next
         for (l in listeners) {

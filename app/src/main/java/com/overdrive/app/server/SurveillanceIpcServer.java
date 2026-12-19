@@ -470,6 +470,7 @@ public class SurveillanceIpcServer implements Runnable {
                         if (!"DILINK5_TELEMETRY".equals(signedCommand)
                                 && !"DILINK5_VEHICLE_EVENT".equals(signedCommand)
                                 && !"DILINK5_DYNAMICS".equals(signedCommand)
+                                && !"DILINK5_TURN".equals(signedCommand)
                                 && !"DILINK5_HELLO".equals(signedCommand)) {
                             throw new SecurityException("signed command is not a vehicle ingress");
                         }
@@ -728,6 +729,24 @@ public class SurveillanceIpcServer implements Runnable {
                     return null;
                 }
 
+                case "DILINK5_TURN": {
+                    // #1604: the app producer's per-tick turn read for the blind-spot trigger; its own
+                    // numbering, so it never displaces or is displaced by a vehicle event.
+                    if (!diLink5Authenticated
+                            || !hasCurrentDiLink5IngressSession(request)) {
+                        return null;
+                    }
+                    if (request.optInt("protocol", -1) == 1) {
+                        com.overdrive.app.byd.BydDataCollector.getInstance()
+                                .acceptDiLink5Turn(
+                                        request.optInt("turn", -1),
+                                        request.optLong("sourceEpoch", 0L),
+                                        request.optLong("sequence", 0L),
+                                        request.optLong("sentElapsedMs", 0L));
+                    }
+                    return null;
+                }
+
                 case "DILINK5_VEHICLE_EVENT": {
                     if (!diLink5Authenticated
                             || !hasCurrentDiLink5IngressSession(request)) {
@@ -969,8 +988,8 @@ public class SurveillanceIpcServer implements Runnable {
                     String s = request.optString("section", "");
                     JSONObject data = request.optJSONObject("data");
                     boolean ok = false;
-                    // Service Mode state is owned by the daemon's dedicated manager.
-                    if ("serviceMode".equals(s)) {
+                    // Service Mode state (and its preset) is owned by the daemon's dedicated manager.
+                    if (ServiceModeManager.ownsSection(s)) {
                         response.put("success", false);
                         response.put("error", "Service Mode state uses its dedicated API");
                         break;
@@ -1004,7 +1023,7 @@ public class SurveillanceIpcServer implements Runnable {
                     String s = request.optString("section", "");
                     JSONObject values = request.optJSONObject("values");
                     boolean ok = false;
-                    if ("serviceMode".equals(s)) {
+                    if (ServiceModeManager.ownsSection(s)) {
                         response.put("success", false);
                         response.put("error", "Service Mode state uses its dedicated API");
                         break;
@@ -2576,6 +2595,13 @@ public class SurveillanceIpcServer implements Runnable {
         if (CameraDaemon.isPublicMode()) {
             response.put("success", false);
             response.put("error", Messages.get("errors.update_disabled_in_public_mode"));
+            return;
+        }
+
+        // A hidden Service Mode visit holds every update (Telegram's and the app's alike).
+        if (com.overdrive.app.updater.UpdateHold.isHeld()) {
+            response.put("success", false);
+            response.put("error", Messages.get("service_mode.update_held"));
             return;
         }
 

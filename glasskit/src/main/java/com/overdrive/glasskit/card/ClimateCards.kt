@@ -29,6 +29,8 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
     private var cabin = ""
     private var outside = ""
     private val fanTxt = CardTxt(2)
+    // climate-parity: the degree sign after the set temperature: none after LO or HI
+    private var tempUnit: String = DEG
     private val st = VStack()
     private var iBig = 0
     private var iBtn = 0
@@ -157,10 +159,12 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
             on -> chip.set(str(if (c.auto == YES) R.string.glass_card_on_auto else R.string.glass_card_on).uppercase())
             else -> chip.set(str(R.string.glass_card_off).uppercase())
         }
-        // lv2-units: in the car's own °C or °F (a °F dial's setpoint comes back whole, as the car shows it)
+        // lv2-units: in the car's own °C or °F (a °F dial's setpoint comes back whole, as the car shows it).
+        // climate-parity: as the car's dial shows it, whole, LO and HI at its ends; the cabin's whole degrees too
         val f = env.fahrenheit
-        temp.clear().tempDeci(c.driverDeci, f)
-        cabin = if (c.cabinDeci == NONE) "" else str(R.string.glass_card_cabin, CardTxt().tempDeci(c.cabinDeci, f).toString())
+        temp.clear().setpointDeci(c.driverDeci, f)
+        tempUnit = if (setpointNumeric(c.driverDeci, f)) DEG else ""
+        cabin = if (c.cabinDeci == NONE) "" else str(R.string.glass_card_cabin, degreesOfDeci(c.cabinDeci, f).toString())
         outside = if (c.outsideDeci == NONE) "" else str(R.string.glass_card_outside, degreesOfDeci(c.outsideDeci, f))
         fanTxt.clear()
         val fan = if (want[0] >= 0) want[0] else c.fan
@@ -171,7 +175,7 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         }
     }
 
-    override fun describe(): CharSequence = labelText + " " + temp + DEG + " " + chip
+    override fun describe(): CharSequence = labelText + " " + temp + tempUnit + " " + chip
 
     override fun onTap(id: Int) {
         val c = s ?: return
@@ -296,13 +300,13 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
                 val on = if (want[ID_POWER] >= 0) want[ID_POWER] == 1 else cs.on == YES
                 icon.color = if (on) t.accent else t.ink3
                 CardIcons.fan.draw(c, pad, padY, 24f * u, icon)
-                drawBig(c, pad, h - padY - faint.textSize * 1.4f, temp, DEG)
+                drawBig(c, pad, h - padY - faint.textSize * 1.4f, temp, tempUnit)
                 faint.color = if (on) t.accent else t.ink3
                 chip.draw(c, pad, h - padY, faint)
             }
             GlassShape.STRIP -> {
                 drawLabel(c, false)
-                drawBig(c, pad, h - padY, temp, DEG)
+                drawBig(c, pad, h - padY, temp, tempUnit)
                 drawButtons(c, cs, nowMs, live)
             }
             else -> {
@@ -312,7 +316,7 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
                     drawFeedback(c, chipRect, 15f * u, ID_POWER, nowMs)
                 }
                 val rowBottom = st.bottom(iBig)
-                val right = drawBig(c, pad, bigBaseline(st.top(iBig), bigSize * u), temp, DEG)
+                val right = drawBig(c, pad, bigBaseline(st.top(iBig), bigSize * u), temp, tempUnit)
                 val r = w - pad
                 if (cabin.isNotEmpty() && r - cabinP.measureText(cabin) > right + 8f * u) {
                     c.drawText(cabin, r - cabinP.measureText(cabin), rowBottom - 35f * u, cabinP)

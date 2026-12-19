@@ -201,7 +201,7 @@
       "defaultEnabled": true,
       "severity": "info",
       "defaultClickUrl": "/parking.html",
-      "note": "About 90 s after switch-off: place, GPS freshness, whether Sentry was armed, and the four-camera still. Requires Parking Intelligence to be turned on in Parking → Settings."
+      "note": "About 90 s after switch-off: place, how recent the location is, whether Sentry was armed, and the four-camera still. Requires Parking Intelligence to be turned on in Parking → Settings."
     },
     {
       "id": "parking.session.ended",
@@ -230,6 +230,16 @@
       "bypassQuietHours": true,
       "defaultClickUrl": "/trips.html",
       "note": "The urgent driving alerts, such as the cabin getting too hot or the car switching off. Delivered during quiet hours too."
+    },
+    {
+      "id": "service_visit",
+      "label": "Service visit",
+      "group": "Security",
+      "defaultEnabled": true,
+      "severity": "auto",
+      "bypassQuietHours": true,
+      "defaultClickUrl": "/service-mode",
+      "note": "While OverDrive is hidden for a service visit: when the visit starts and ends, when the car is switched on or driven, and any problem putting everything back. Delivered during quiet hours too."
     },
     {
       "id": "network.hotspot.limit",

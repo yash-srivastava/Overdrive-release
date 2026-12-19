@@ -98,7 +98,9 @@ public final class SharedBluetoothKeepAliveController {
                 }
             }
 
-            Consent consent = freshConsent();
+            // The 10 s tick usually decides NONE: read consent through the cache, and force a
+            // fresh read before acting (re-decided below). An explicit apply always reads fresh.
+            Consent consent = forceDisable ? freshConsent() : cachedConsent();
             BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
             int state = adapter == null ? -1 : adapter.getState();
             boolean owned = lease.getBoolean(OWNED, false);
@@ -132,6 +134,12 @@ public final class SharedBluetoothKeepAliveController {
             ParkedBluetoothKeepAlivePolicy.Action action = ParkedBluetoothKeepAlivePolicy.decide(
                     consent.enabled, consent.onOnly, vehicleOff, vehicleOn, owned,
                     forceDisable, safeZoneDirective, safeZoneOwned, radioState(state));
+            if (action != ParkedBluetoothKeepAlivePolicy.Action.NONE) {
+                consent = freshConsent();
+                action = ParkedBluetoothKeepAlivePolicy.decide(
+                        consent.enabled, consent.onOnly, vehicleOff, vehicleOn, owned,
+                        forceDisable, safeZoneDirective, safeZoneOwned, radioState(state));
+            }
             lastError = "";
             if (action == ParkedBluetoothKeepAlivePolicy.Action.RELEASE_OWNERSHIP) {
                 if (!writeOwned(lease, false) || !writeSafeZoneDisabled(lease, false)
@@ -194,7 +202,7 @@ public final class SharedBluetoothKeepAliveController {
                     }
                 }
             }
-            return runtime(context);
+            return runtime(context, consent);
         } catch (Throwable failure) {
             lastError = failure.getClass().getSimpleName();
             return runtime(context);
@@ -279,10 +287,15 @@ public final class SharedBluetoothKeepAliveController {
 
     /** Read-only snapshot; it starts no monitoring and owns no additional resources. */
     public static synchronized JSONObject runtime(Context context) {
+        return runtime(context, null);
+    }
+
+    /** {@code known}: the consent the caller just decided on, so the snapshot does not read it again. */
+    private static JSONObject runtime(Context context, Consent known) {
         JSONObject result = new JSONObject();
         try {
             SharedPreferences lease = lease(context);
-            Consent consent = freshConsent();
+            Consent consent = known != null ? known : freshConsent();
             BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
             int state = adapter == null ? -1 : adapter.getState();
             boolean owned = lease.getBoolean(OWNED, false);
@@ -391,6 +404,10 @@ public final class SharedBluetoothKeepAliveController {
 
     private static Consent freshConsent() {
         UnifiedConfigManager.forceReload();
+        return cachedConsent();
+    }
+
+    private static Consent cachedConsent() {
         return new Consent(UnifiedConfigManager.isBluetoothKeepAliveEnabled(),
                 UnifiedConfigManager.isVehicleOnOnlyMode());
     }

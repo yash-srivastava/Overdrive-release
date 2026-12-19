@@ -280,7 +280,9 @@ public final class GenAiApiHandler {
         if ("/api/genai/config".equals(pathOnly) && "DELETE".equals(method)) {
             JSONObject clear = new JSONObject()
                     .put("enabled", false)
-                    .put("clearApiKey", true);
+                    .put("clearApiKey", true)
+                    .put("clearSttApiKey", true)
+                    .put("clearTtsApiKey", true);
             GenAiConfig.SaveResult saved = GenAiConfig.save(clear);
             if (!saved.success) {
                 sendError(out, 500, "clear_failed", saved.error);

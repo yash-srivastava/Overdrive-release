@@ -159,8 +159,31 @@ public class AccMonitor {
     // in-memory admission state; other processes that observe an ACC edge do not.
     private static volatile boolean clusterRecoveryOwner;
 
+    /** The close reason a hidden Service Mode visit gives the mirrors and the projection. */
+    private static final String SERVICE_VISIT = "service-visit";
+    /** The longest the visit's pause waits for Custom Layouts to let go of the cluster, as long as a release can take. */
+    private static final long SERVICE_VISIT_RELEASE_WAIT_MS = 25_000L;
+
+    /**
+     * Camera daemon: a hidden Service Mode visit's start closes what OverDrive shows on the cluster, its end runs the
+     * ACC-on auto-starts again. Queued in order on the cluster's own thread, because the visit's listener thread is
+     * shared and the pause can take seconds.
+     */
+    private static final com.overdrive.app.config.ServiceVisit.Listener SERVICE_VISIT_CLUSTER = hidden -> {
+        try {
+            ServiceVisitCluster.WORKER.execute(hidden
+                    ? AccMonitor::closeClusterForServiceVisit
+                    : AccMonitor::resumeClusterAfterServiceVisit);
+        } catch (Throwable t) {
+            CameraDaemon.log("Hidden Service Mode visit: cluster " + (hidden ? "pause" : "resume")
+                    + " not queued: " + t.getMessage());
+        }
+    };
+
     public static void markClusterRecoveryOwner() {
         clusterRecoveryOwner = true;
+        // The cluster owner follows hidden Service Mode visits from here, before its HTTP server starts or restores one.
+        com.overdrive.app.config.ServiceVisit.addListener(SERVICE_VISIT_CLUSTER);
     }
 
     // Track the last sentinel state we logged (FAKE_OK=4, INVALID=255, or
@@ -377,6 +400,15 @@ public class AccMonitor {
         try {
             ParkedPosition.get().onAccEdge(isAccOn);
         } catch (Throwable ignored) {}
+        // A hidden Service Mode visit tells the owner's phone the car was switched on. Queues only; a no-op outside
+        // the camera daemon (never installed there).
+        try {
+            com.overdrive.app.server.ServiceVisitAlerts.accChanged(isAccOn);
+        } catch (Throwable ignored) {}
+        try {
+            // ACC-on starts the start-up hold for non-critical work; ACC-off ends every hold (posts and returns).
+            com.overdrive.app.priority.ReversePriority.onAcc(isAccOn);
+        } catch (Throwable ignored) {}
         if (!isAccOn) {
             // Load-bearing ordering for BOTH legacy and DI5: every map/app stop
             // below may physically retire the OEM projection source. Detach
@@ -506,6 +538,103 @@ public class AccMonitor {
     }
 
     /**
+     * A hidden Service Mode visit began: what OverDrive shows on the cluster closes and the gauges come back, in the
+     * ACC-off order of {@link #notifyAccEdge}. The car stays on, so a cast app and Layouts go back to the head unit as
+     * on the owner's Stop rather than through the ACC-off stops. Custom Layouts pauses itself (its own Service Mode
+     * participant) and, as at ACC-off, its release comes before the cast stop and the projection close. Each step runs
+     * only while the visit lasts. Meanwhile new takeovers are refused where they start
+     * (ClusterProjectionController.requestOpen, DiLink5ClusterCast.startTarget, ClusterGuidanceDaemon.submit).
+     */
+    private static void closeClusterForServiceVisit() {
+        if (!com.overdrive.app.config.ServiceVisit.isHidden()) return;
+        CameraDaemon.log("Hidden Service Mode visit: the cluster goes back to stock");
+        serviceVisitStep("mirror detach", () -> {
+            com.overdrive.app.surveillance.ClusterViewMirrorService.forceDetachIfActive(SERVICE_VISIT);
+            if (!com.overdrive.app.surveillance.ClusterMirrorController.forceCloseIfActive(SERVICE_VISIT)) {
+                CameraDaemon.log("Hidden Service Mode visit: mirror detach not yet confirmed; "
+                        + "projection close paths will retain recovery ownership");
+            }
+        });
+        serviceVisitStep("Layouts stop", () -> {
+            if (com.overdrive.app.launcher.ClusterLayouts.isActive()
+                    || com.overdrive.app.launcher.ClusterLayouts.isBusy()) {
+                com.overdrive.app.launcher.ClusterLayouts.stop();
+            }
+        });
+        serviceVisitStep("map stop", () -> {
+            if (com.overdrive.app.navmap.ClusterMapProjector.isActive()) {
+                com.overdrive.app.navmap.ClusterMapProjector.stop();
+            }
+        });
+        serviceVisitStep("Custom Layouts release", AccMonitor::awaitCustomLayoutsRelease);
+        serviceVisitStep("cast stop", () -> {
+            // A DiLink 5 cast still being prepared counts: getCastPackage names it before it is active.
+            if (com.overdrive.app.launcher.ClusterCast.isActive()
+                    || com.overdrive.app.launcher.ClusterCast.getCastPackage() != null) {
+                com.overdrive.app.launcher.ClusterCast.stop();
+            }
+        });
+        serviceVisitStep("projection close", () ->
+                com.overdrive.app.surveillance.ClusterProjectionController.forceCloseIfActive(SERVICE_VISIT));
+        serviceVisitStep("guidance clear", com.overdrive.app.navmap.cluster.ClusterGuidanceDaemon::settingsChanged);
+    }
+
+    /** One step of the visit's pause, only while the visit lasts: an End mid-way leaves the rest to the resume. */
+    private static void serviceVisitStep(String step, Runnable work) {
+        if (!com.overdrive.app.config.ServiceVisit.isHidden()) return;
+        try {
+            work.run();
+        } catch (Throwable t) {
+            CameraDaemon.log("Hidden Service Mode visit: cluster " + step + " failed: " + t.getMessage());
+        }
+    }
+
+    /** Custom Layouts lets go of the cluster by itself for the visit; this waits for that, bounded. */
+    private static void awaitCustomLayoutsRelease() {
+        long deadline = android.os.SystemClock.elapsedRealtime() + SERVICE_VISIT_RELEASE_WAIT_MS;
+        while (com.overdrive.app.customlayouts.daemon.CustomLayoutsController.ownsCluster()
+                && com.overdrive.app.config.ServiceVisit.isHidden()
+                && android.os.SystemClock.elapsedRealtime() < deadline) {
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+
+    /**
+     * A hidden Service Mode visit ended: the ACC-on auto-starts (the map, or the chosen app cast) run again as after a
+     * cluster recovery, only while ACC is on; otherwise the next ACC-on edge runs them. Custom Layouts resumes through
+     * its own Service Mode participant, so it is not asked here.
+     */
+    private static void resumeClusterAfterServiceVisit() {
+        if (!resumesClusterAfterServiceVisit(com.overdrive.app.config.ServiceVisit.isHidden(),
+                isAccStateAuthoritative(), isAccOn())) {
+            return;
+        }
+        autoStartClusterProjectionUnlessActive("service-visit-end");
+    }
+
+    /** The end of a visit resumes only once no visit is on, with ACC known and on. */
+    static boolean resumesClusterAfterServiceVisit(boolean hidden, boolean accKnown, boolean accOn) {
+        return !hidden && accKnown && accOn;
+    }
+
+    /** The cluster's thread for hidden Service Mode visits: made at the first visit, never otherwise. */
+    private static final class ServiceVisitCluster {
+        static final java.util.concurrent.ExecutorService WORKER =
+                java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+                    Thread thread = new Thread(task, "ClusterServiceVisit");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+
+        private ServiceVisitCluster() {}
+    }
+
+    /**
      * Replays a consumed ACC-on auto-projection request after cross-mode boot
      * recovery drops its admission fence. If ACC has not yet been established,
      * the normal future ACC edge remains the owner and this is a no-op.
@@ -516,6 +645,11 @@ public class AccMonitor {
             com.overdrive.app.customlayouts.daemon.CustomLayoutsController.onClusterRecoverySettled();
         } catch (Throwable ignored) {
         }
+        autoStartClusterProjectionUnlessActive("projection-recovery");
+    }
+
+    /** The ACC-on auto-starts, unless a map or an app cast already holds the cluster. */
+    private static void autoStartClusterProjectionUnlessActive(String reason) {
         try {
             if (com.overdrive.app.navmap.ClusterMapProjector.isActive()
                     || com.overdrive.app.launcher.ClusterCast.isActive()) {
@@ -523,10 +657,15 @@ public class AccMonitor {
             }
         } catch (Throwable ignored) {
         }
-        maybeAutoStartClusterProjection("projection-recovery");
+        maybeAutoStartClusterProjection(reason);
     }
 
     private static void maybeAutoStartClusterProjection(String reason) {
+        // A hidden Service Mode visit keeps the cluster stock; its end runs these again (resumeClusterAfterServiceVisit).
+        if (com.overdrive.app.config.ServiceVisit.isHidden()) {
+            CameraDaemon.log(reason + ": hidden Service Mode visit; cluster auto-start skipped");
+            return;
+        }
         try {
             // At most ONE cluster takeover can auto-start. Read both settings
             // from one snapshot and keep the established map-wins tiebreak.

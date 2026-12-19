@@ -31,7 +31,9 @@ class AdbRecoveryManagerTest {
         var observerFailure = false
         var unregisterFailure = false
         var rejectWrite = false
+        var writeFailure: Exception? = null
         var firmwareResetsFlag = false
+        val reports = mutableListOf<AdbRecoveryManager.Result>()
         var writes = 0
         var probes = 0
         var grants = 0
@@ -56,6 +58,7 @@ class AdbRecoveryManagerTest {
         override fun hasWriteSecureSettings() = permission
         override fun writeAdbEnabled(): Boolean {
             writes++
+            writeFailure?.let { throw it }
             if (!firmwareResetsFlag) flag = 1
             writeHook()
             return !rejectWrite
@@ -79,6 +82,7 @@ class AdbRecoveryManagerTest {
         }
         override fun tlsRecoveryAvailable() = tls
         override fun startHelpers() { helperStarts++ }
+        override fun report(result: AdbRecoveryManager.Result) { reports.add(result) }
     }
 
     private class FakeWireless(private val gateway: FakeGateway) : AdbRecoveryManager.WirelessRecovery {
@@ -736,5 +740,107 @@ class AdbRecoveryManagerTest {
         assertEquals(AdbRecoveryManager.Outcome.SETTING_FAILED, f.manager.lastResult()?.outcome)
         assertTrue(f.manager.lastResult()!!.authenticated)
         assertFalse(f.manager.lastResult()!!.settingEnabled)
+    }
+
+    private fun byd100f() = Fixture().apply { gateway.authority = AdbRecoveryAuthority.BYD100F_LOCAL }
+
+    @Test fun byd100fLocalOnlyRestoreWritesOnlyWhenOnAllowedPermittedAndOff() {
+        data class Case(
+            val name: String,
+            val automatic: Boolean = true,
+            val parked: Boolean = false,
+            val permission: Boolean = true,
+            val flag: Int = 0,
+            val writes: Int = 0,
+            val outcome: AdbRecoveryManager.Outcome? = null,
+        )
+        for (case in listOf(
+            Case("on and off", writes = 1, outcome = AdbRecoveryManager.Outcome.SETTING_ENABLED),
+            Case("already on", flag = 1, outcome = AdbRecoveryManager.Outcome.SETTING_ENABLED),
+            Case("switch off", automatic = false),
+            Case("parked stand-down", parked = true),
+            Case("no permission", permission = false, outcome = AdbRecoveryManager.Outcome.MISSING_PERMISSION),
+        )) {
+            val f = byd100f()
+            f.gateway.automatic = case.automatic
+            f.gateway.parkedAllowed = !case.parked
+            f.gateway.permission = case.permission
+            f.gateway.flag = case.flag
+            f.start()
+            assertEquals(case.name, case.writes, f.gateway.writes)
+            assertEquals(case.name, case.outcome, f.manager.lastResult()?.outcome)
+            assertEquals(case.name, if (case.writes > 0 || case.flag == 1) 1 else 0, f.gateway.flag)
+        }
+    }
+
+    @Test fun byd100fObserverRestoresEachOffEdgeUntilTheSwitchIsTurnedOff() {
+        val f = byd100f()
+        f.gateway.automatic = true
+        f.gateway.flag = 1
+        f.start()
+        f.gateway.flag = 0
+        f.gateway.observerCallback!!.invoke()
+        f.queue.drain()
+        assertEquals(1, f.gateway.writes)
+        assertEquals(1, f.gateway.flag)
+        assertTrue(f.manager.setAutomaticRestore(false))
+        f.queue.drain()
+        assertNull(f.gateway.observerCallback)
+        // Turning the switch off never turns ADB off, and stops every later write.
+        assertEquals(1, f.gateway.flag)
+        f.gateway.flag = 0
+        f.manager.trigger(AdbRecoveryManager.Trigger.FLAG_CHANGE)
+        f.manager.triggerAutomatic()
+        f.queue.drain()
+        assertEquals(1, f.gateway.writes)
+    }
+
+    @Test fun byd100fLocalOnlyAuthorityNeverStartsWirelessRecovery() {
+        val f = byd100f()
+        f.gateway.automatic = true
+        // Even a committed DiLink 5 marker cannot open TLS work under the local-only scope.
+        f.gateway.tls = true
+        f.gateway.classic = true
+        f.start()
+        assertEquals(1, f.gateway.writes)
+        assertEquals(AdbRecoveryManager.Outcome.AUTHENTICATED, f.manager.lastResult()?.outcome)
+        f.gateway.flag = 0
+        var result: AdbRecoveryManager.Result? = null
+        f.manual { result = it }
+        assertEquals(2, f.gateway.writes)
+        assertEquals(AdbRecoveryManager.Outcome.AUTHENTICATED, result?.outcome)
+        assertNull(result!!.wirelessResult)
+        assertEquals(0, f.wireless.automaticTriggers)
+        assertEquals(0, f.wireless.manualRequests)
+        assertFalse(f.manager.hasManualRecoveryOwner())
+    }
+
+    @Test fun eachAttemptReportsWhatTheProviderDidWithTheWrite() {
+        val refused = byd100f().apply {
+            gateway.automatic = true
+            gateway.writeFailure = SecurityException("Permission denial")
+            start()
+        }
+        assertEquals(AdbRecoveryManager.Outcome.SETTING_FAILED, refused.manager.lastResult()?.outcome)
+        assertEquals("write refused: SecurityException (now 0)", refused.manager.lastResult()?.localDetail)
+        assertEquals(refused.manager.lastResult(), refused.gateway.reports.last())
+        val ignored = byd100f().apply {
+            gateway.automatic = true
+            gateway.firmwareResetsFlag = true
+            start()
+        }
+        assertEquals("write ignored: still 0", ignored.manager.lastResult()?.localDetail)
+        val restored = byd100f().apply { gateway.automatic = true; start() }
+        assertEquals("write ok (0 -> 1)", restored.manager.lastResult()?.localDetail)
+        val unreadable = byd100f().apply {
+            gateway.automatic = true
+            gateway.preferenceFailure = true
+            start()
+        }
+        assertEquals(0, unreadable.gateway.writes)
+        assertEquals(
+            "preference unreadable: IllegalStateException",
+            unreadable.gateway.reports.single().localDetail,
+        )
     }
 }

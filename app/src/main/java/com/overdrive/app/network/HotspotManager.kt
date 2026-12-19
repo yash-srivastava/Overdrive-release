@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.ResultReceiver
 import com.overdrive.app.R
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.logging.LogManager
 import java.io.File
@@ -166,6 +167,12 @@ object HotspotManager {
      */
     @JvmStatic
     fun armBootAutoStart(context: Context) {
+        // A hidden Service Mode visit starts nothing by itself. Asked before the latch, so the first power-up after
+        // the visit still honours the switch.
+        if (ServiceVisit.isHiddenInConfig()) {
+            log.info(TAG, "auto-start at power-up held: hidden Service Mode visit")
+            return
+        }
         if (!bootAutoStartArmed.compareAndSet(false, true)) return
         // This runs on EVERY ACC-on, so decide with a cached config read before
         // touching init(): a device that never uses the hotspot must not pay for

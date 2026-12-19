@@ -89,7 +89,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
-- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Events also offers **Mark all watched** to mark every indexed recording regardless of the current page or active filters. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters. In browser fullscreen, Playlist settings and the keyboard shortcut reference (where available) sit above the playback controls without reducing the space reserved for the picture.
+- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Events also offers **Mark all watched** to mark every indexed recording regardless of the current page or active filters. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters. The shared Events and Parking clip player supports 0.1×–10.0× playback speed: use the slider, −/+ buttons or [ / ] shortcuts for 0.1× steps, or tap a preset. In browser fullscreen, Playlist settings and the keyboard shortcut reference (where available) sit above the playback controls without reducing the space reserved for the picture.
 
 ### SafeKeep backups
 
@@ -547,6 +547,80 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v72.1: Voice That Uses Your Apps, Climate Like the Car & More DiLink 5 Controls
+
+#### 🏠 OverDrive Launcher
+
+- **Climate like the car** — Whole degrees with LO and HI, MAX, hold an arrow to repeat, and bigger bar arrows.
+- **Music source** — Pick the audio source from the Music card; the cluster shows which one is playing.
+- **Follows OverDrive's language** — The launcher uses OverDrive's app language unless you picked one for the launcher.
+- **Panes** — No blank pane after BYD's camera view, the camera view is never pulled into a pane, and a pane app's keyboard shows on the head unit again on DiLink 5.
+- **Reverse camera view** — The bar over BYD's camera view stays solid and fills the whole band.
+- **Smoother home** — The drive home redraws only what changed.
+- **Languages** — Updated Italian.
+
+##### 🎛️ Custom Layouts
+
+- **Sealion 7** — A blind-spot slot on the HDMI cluster, and the cluster window hides and comes back instead of ending.
+- **DiLink 5** — The cluster HUD draws on its own thread, so it stays smooth.
+
+#### 🚗 OverDrive Core
+
+- **Voice uses your apps** — Open an app by name, play or search in the music app you name, and navigate in the map you name (Google Maps, Waze, Telenav, OverDrive's map or the car's map). With no map named, it follows the Default navigation app setting.
+- **Voice finds the right place** — A place not found under its name is looked up under its other name (local or English), and the assistant asks before it opens it.
+- **Voice choices and quieter music** — Choose the assistant's voice for OpenAI and Gemini, and music that starts during a conversation is turned down.
+- **Driving guard** — Opening a video app or YouTube search results by voice follows the Full-screen media guard while driving.
+- **Assistant chat** — Looks up the car data it needs by itself, and gives longer answers.
+- **Simpler pages** — In the new interface, Recording and Sentry settings fit on one simple page.
+- **DiLink 5** — More settings read back (seat, ambient light, HUD, wheel, sunshade, steering and brake feel, regen), HUD height and heated wheel level, remaining kWh and outside temperature, trips from the car's own counters, range in miles cars, and a lighter start.
+- **Assist off on Sealion 7** — Driver monitoring stays off (or keeps only distraction alerts), and the speed-limit change chime can be switched off.
+- **Sealion 7** — Blind-spot view follows the turn signal.
+- **Walk-away lock** — Away holds through a brief weak Bluetooth reading, as long as every reading still says you're leaving.
+- **BYD100F** — Parked Sentry without the 4-minute limit, and ADB comes back by itself.
+- **SD card** — A card Android marked unmountable is tried again.
+- **Key mapping** — DiLink 5 steering-wheel buttons can be picked by name.
+- **Auto-start** — The setup guide shows again when the accessibility service never connected.
+- **Privacy and logs** — Exported logs hide every IP address, and routine messages no longer flood the logs.
+- **Clearer English** — Plain words for Live View and live voice errors.
+- **Languages** — Updated Italian.
+
+#### 🙏 Thanks
+
+Thanks to [K02ncha1K0](https://github.com/K02ncha1K0) for the voice app, music and map commands, the voice picker and the DiLink 5 wheel buttons, [Kiroha](https://github.com/Kiroha) for the simple Recording and Sentry pages and the clearer English, [Obegg](https://github.com/Obegg) for the Sentry and log fixes, and [stecekk](https://github.com/stecekk) for Italian.
+
+### v72.0: Community Home Designs, Car Tiles & Hide OverDrive in Service Mode
+
+#### 🏠 OverDrive Launcher
+
+- **Community home designs** — Browse, try, use and share home designs under Customise › Community, and keep up to 12 saved layouts with a one-tap switch while parked.
+- **Car value and Car control tiles** — New home tiles show a live car reading or control a car function, in several sizes, as a Box or Circle, with or without a card. Controls go through the same safety checks as automations.
+- **Climate power** — An Off/On key with the bar's climate keys, and a Turn off button in the climate panel.
+- **Heading-up maps** — The OD map and the cluster's Navigator map keep the direction of travel up, in free drive and navigation, and hold it while standing and in R.
+- **Reverse camera view** — The bar over BYD's camera view sits exactly on BYD's bar, with no strip of BYD's bar above it, and the launcher holds back its work while the view is up.
+- **Smoother panes** — No black pane after Home, a hidden pane app stays ready for two minutes, and open panels lay out at once when the screen turns.
+- **Languages** — Updated Italian.
+
+##### 🎛️ Custom Layouts
+
+- **8.8" clusters** — The bars can now be removed on 8.8" clusters with the verified cluster firmware.
+
+#### 🚗 OverDrive Core
+
+- **Hide OverDrive in Service Mode** — During a service visit, OverDrive can disappear from the car while it keeps watching quietly, and everything comes back when the visit ends.
+- **Steps back in reverse** — While BYD's camera view is up, and for 45 s after the car turns on, OverDrive pauses voice listening, road sensing and other work that can wait.
+- **Storage limits kept** — An SD card or USB drive that mounts late no longer cuts storage limits above 100 GB, which could delete older recordings.
+- **Faster unlock** — Unlock sends the four-door command first on cars where it works, and falls back to the old order if a door stays locked.
+- **DiLink 3 camera** — The camera runs at each mode's own frame rate instead of always 30.
+- **Less CPU while parked** — Settings, mobile data and screen deterrent checks run far less often, and storage cleanup skips needless lookups on the SD card.
+- **New car** — BYD Song Plus EV.
+- **DiLink 5 ADAS** — ADAS readings from the car's CAN bus now work on DiLink 5.
+- **Clearer English** — "Head unit" instead of IVI, and plain words for driver assistance, location, trip data and notifications.
+- **Languages** — Updated Italian.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the storage-limit fix, the parked CPU savings and the clearer English, and [stecekk](https://github.com/stecekk) for Italian.
 
 ### v71.1: Video in Panes, Save Clips as One Video & a Lighter App
 

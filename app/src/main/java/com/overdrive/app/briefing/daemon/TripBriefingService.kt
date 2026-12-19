@@ -11,6 +11,7 @@ import com.overdrive.app.briefing.engine.PlaceSource
 import com.overdrive.app.briefing.engine.Routine
 import com.overdrive.app.briefing.engine.RoutineKey
 import com.overdrive.app.briefing.engine.TripBriefingModel
+import com.overdrive.app.config.ServiceVisit
 import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.Instant
@@ -219,10 +220,15 @@ class TripBriefingService internal constructor(
 
     /**
      * The pending offer while it's current. One the car drives off from before the app has it is withdrawn;
-     * once fetched it stays, so a reply given while pulling away still counts.
+     * once fetched it stays, so a reply given while pulling away still counts. A hidden Service Mode visit shows no
+     * card and asks nothing: its offers are withdrawn too, so none comes up after the visit.
      */
     private fun livePending(): PublishedOffer? {
         val p = pending ?: return null
+        if (ServiceVisit.isHidden()) {
+            withdraw(p)
+            return null
+        }
         if (env.nowMs() >= p.expiresAt || System.nanoTime() - p.deadlineNs >= 0L) return null
         if (p.test || deliveredId == p.id) return p
         if (moving()) {

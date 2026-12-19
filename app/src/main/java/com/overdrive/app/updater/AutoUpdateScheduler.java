@@ -35,6 +35,8 @@ public final class AutoUpdateScheduler {
         // Probe on startup; persistent timing bounds requests to 6h/30m/backoff.
         // The five-minute local poll never forces a config reload when disabled.
         executor.scheduleWithFixedDelay(() -> {
+            // Non-critical while OverDrive steps back (BYD's camera view, the start-up): the next tick checks.
+            if (com.overdrive.app.priority.ReversePriority.held()) return;
             try { checkOnce(app); }
             catch (Throwable t) { logger.error("Auto-update check crashed", t); }
         }, 0, 5, TimeUnit.MINUTES);
@@ -108,6 +110,10 @@ public final class AutoUpdateScheduler {
 
     /** Recheck before streaming and before any destructive handoff. */
     private static boolean mayInstall() {
+        if (UpdateHold.isHeld()) {
+            refuse("a hidden Service Mode visit holds updates");
+            return false;
+        }
         if (!mayQueryRelease()) return false;
         if (UnifiedConfigManager.isVehicleOnOnlyMode()) {
             refuse("Vehicle-ON-only mode shuts down when ACC turns off");

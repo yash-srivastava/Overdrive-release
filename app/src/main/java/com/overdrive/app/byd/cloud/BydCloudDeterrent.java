@@ -2,6 +2,7 @@ package com.overdrive.app.byd.cloud;
 
 import android.os.SystemClock;
 
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
 
@@ -129,6 +130,12 @@ public final class BydCloudDeterrent {
 
     /** Shared 60 s floor prevents motion and impact from issuing adjacent cloud commands. */
     private boolean dispatch(String action, boolean impact) {
+        // A hidden Service Mode visit: the event still records, but no lights or horn. Motion and impact both
+        // come through here.
+        if (ServiceVisit.isHidden()) {
+            logger.debug("Deterrent held: OverDrive is hidden by Service Mode");
+            return false;
+        }
         long now = SystemClock.elapsedRealtime();
         long lastCommand = lastCommandTimeMs.get();
         long cooldownMs = Math.max(MIN_COMMAND_GAP_MS, getCooldownMs());
@@ -194,6 +201,11 @@ public final class BydCloudDeterrent {
             }
 
             // Re-check after dispatch and stamp every attempt, including a DI5 power-gate hold.
+            // A hidden Service Mode visit that started after dispatch holds the command too.
+            if (ServiceVisit.isHidden()) {
+                logger.debug("Deterrent held after dispatch: OverDrive is hidden by Service Mode");
+                return;
+            }
             long commandAt = SystemClock.elapsedRealtime();
             long previousCommandAt = lastCommandTimeMs.get();
             long sharedGapMs = Math.max(MIN_COMMAND_GAP_MS, getCooldownMs());

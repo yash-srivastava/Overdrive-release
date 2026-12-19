@@ -100,6 +100,8 @@
     <string name="glass_card_bluetooth">Bluetooth</string>
     <string name="glass_card_bt">BT</string>
     <string name="glass_card_nothing_playing">Nothing playing</string>
+    <!-- audiosrc: the Music card's source chip when no source is known yet; a tap opens the source picker -->
+    <string name="glass_card_source">Source</string>
     <string name="glass_card_open_music">Tap to open your music</string>
     <!-- Nothing playing, with the music app the card opens: "Tap to open Radio" -->
     <string name="glass_card_open_app">Tap to open %1$s</string>

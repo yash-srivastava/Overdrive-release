@@ -1,0 +1,64 @@
+{
+  "call": {
+    "id": "resp_call",
+    "object": "response",
+    "status": "completed",
+    "output": [
+      {"id": "msg_1", "type": "message", "role": "assistant", "status": "completed",
+        "content": [{"type": "output_text", "text": "Let me check.", "annotations": []}]},
+      {"id": "fc_1", "type": "function_call", "status": "completed", "call_id": "call_abc",
+        "name": "get_overdrive_context",
+        "arguments": "{\"mode\":\"current_vehicle\",\"query\":\"battery\"}"}
+    ],
+    "usage": {"input_tokens": 900, "output_tokens": 30, "total_tokens": 930}
+  },
+  "answer": {
+    "id": "resp_answer",
+    "object": "response",
+    "status": "completed",
+    "output": [
+      {"id": "msg_2", "type": "message", "role": "assistant", "status": "completed",
+        "content": [{"type": "output_text", "text": "Your battery is at 81%.", "annotations": []}]}
+    ],
+    "usage": {"input_tokens": 1500, "output_tokens": 12, "total_tokens": 1512}
+  },
+  "callStream": [
+    {"type": "response.created", "sequence_number": 0,
+      "response": {"id": "resp_call", "status": "in_progress", "output": []}},
+    {"type": "response.output_item.added", "sequence_number": 1, "output_index": 0,
+      "item": {"id": "msg_1", "type": "message", "role": "assistant", "status": "in_progress", "content": []}},
+    {"type": "response.output_text.delta", "sequence_number": 2, "item_id": "msg_1",
+      "output_index": 0, "content_index": 0, "delta": "Let me "},
+    {"type": "response.output_text.delta", "sequence_number": 3, "item_id": "msg_1",
+      "output_index": 0, "content_index": 0, "delta": "check."},
+    {"type": "response.output_item.added", "sequence_number": 4, "output_index": 1,
+      "item": {"id": "fc_1", "type": "function_call", "status": "in_progress", "arguments": "",
+        "call_id": "call_abc", "name": "get_overdrive_context"}},
+    {"type": "response.function_call_arguments.delta", "sequence_number": 5, "item_id": "fc_1",
+      "output_index": 1, "delta": "{\"mode\":\"curr"},
+    {"type": "response.function_call_arguments.delta", "sequence_number": 6, "item_id": "fc_1",
+      "output_index": 1, "delta": "ent_vehicle\",\"que"},
+    {"type": "response.function_call_arguments.delta", "sequence_number": 7, "item_id": "fc_1",
+      "output_index": 1, "delta": "ry\":\"battery\"}"},
+    {"type": "response.function_call_arguments.done", "sequence_number": 8, "item_id": "fc_1",
+      "output_index": 1, "arguments": "{\"mode\":\"current_vehicle\",\"query\":\"battery\"}"},
+    {"type": "response.output_item.done", "sequence_number": 9, "output_index": 1,
+      "item": {"id": "fc_1", "type": "function_call", "status": "completed",
+        "arguments": "{\"mode\":\"current_vehicle\",\"query\":\"battery\"}",
+        "call_id": "call_abc", "name": "get_overdrive_context"}},
+    {"type": "response.completed", "sequence_number": 10,
+      "response": {"id": "resp_call", "status": "completed",
+        "usage": {"input_tokens": 900, "output_tokens": 30, "total_tokens": 930}}}
+  ],
+  "answerStream": [
+    {"type": "response.created", "sequence_number": 0,
+      "response": {"id": "resp_answer", "status": "in_progress", "output": []}},
+    {"type": "response.output_text.delta", "sequence_number": 1, "item_id": "msg_2",
+      "output_index": 0, "content_index": 0, "delta": "Your battery "},
+    {"type": "response.output_text.delta", "sequence_number": 2, "item_id": "msg_2",
+      "output_index": 0, "content_index": 0, "delta": "is at 81%."},
+    {"type": "response.completed", "sequence_number": 3,
+      "response": {"id": "resp_answer", "status": "completed",
+        "usage": {"input_tokens": 1500, "output_tokens": 12, "total_tokens": 1512}}}
+  ]
+}

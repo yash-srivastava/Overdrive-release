@@ -11,10 +11,12 @@ import com.overdrive.app.byd.assist.DiLink5AssistOffPlan.Action;
 import com.overdrive.app.byd.assist.DiLink5AssistOffPlan.Motion;
 import com.overdrive.app.byd.assist.DiLink5AssistOffStatus.State;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.logging.DaemonLogger;
 
 import java.io.File;
+import java.util.EnumSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -43,7 +45,7 @@ import org.json.JSONObject;
  *       change mid-run), so a rapid OFF→ON ends the old run and starts a fresh one that waits for
  *       readiness again.</li>
  *   <li>Readiness before any write: the TS assist adapter manager is connected AND the DiPilot CPD
- *       getter reports a real state (1 or 2) AND there is positive stationary evidence (not needed
+ *       getter reports a real state (1, 2 or 3) AND there is positive stationary evidence (not needed
  *       with the while-driving opt-in, see below). Polled every
  *       {@link #READINESS_POLL_MS} for up to {@link #READINESS_DEADLINE_MS}; never ready, or no
  *       stationary evidence by then → the cycle is skipped and logged.</li>
@@ -68,10 +70,12 @@ import org.json.JSONObject;
  *       user's explicit CPD opt-in — offered only for the model without a cabin-camera CPD
  *       switch — stands in for that evidence here and nowhere else.</li>
  *   <li>Readback-verified per {@link DiLink5AssistOffPlan}: up to three attempts, two seconds
- *       apart, each polled for six seconds. DMS has no readback and is reported as
- *       {@code request_sent}, never {@code verified}; its three settings are tracked per
- *       transaction ({@link DiLink5DmsSettingsClient.Delivery}), so a partially acknowledged
- *       request is {@code request_sent} with a {@code partial: ...} detail, not {@code failed}.</li>
+ *       apart, each polled for six seconds. DMS is read back through the settings callback
+ *       ({@link DiLink5DmsSettingsClient#apply}): {@code verified} only when it reports the three
+ *       switches at the owner's choice; when the service never answers, a sent request stays
+ *       {@code request_sent} (partial delivery: {@code partial: ...}), never {@code applied}.</li>
+ *   <li>After the pass, {@link #watch} keeps the verified DMS, SLW and chime off for a few minutes
+ *       with the same rules, re-applying a capped number of times when the car turns one back on.</li>
  *   <li>Nothing here feeds the legacy lane-assist vocabulary, MQTT, the keymap or the quick panel;
  *       the status surface is additive ({@link DiLink5AssistOffStatus}).</li>
  * </ul>
@@ -135,6 +139,9 @@ public final class DiLink5AssistOffApplier {
         // Cheapest gates first: a volatile read off DiLink 5, one long compare when this cycle
         // was already evaluated. Neither allocates.
         if (!DiLink5Platform.isSelected() || context == null) return;
+        // A hidden Service Mode visit changes nothing on the car by itself. Asked before the cycle is marked, so a
+        // visit doesn't use it up.
+        if (ServiceVisit.isHiddenInConfig()) return;
         synchronized (LOCK) {
             if (evaluatedCycle == cycle) return;
             evaluatedCycle = cycle;
@@ -192,12 +199,32 @@ public final class DiLink5AssistOffApplier {
         }
 
         /**
+         * DMS choice in force now: all off only when chosen at the ACC edge AND still chosen, so
+         * a change to turn more off waits for the next ignition. Unreadable config: less off.
+         */
+        DiLink5DmsSettingsClient.Mode dmsMode() {
+            boolean distraction = profile.dmsDistractionOnly;
+            if (!distraction) {
+                try {
+                    distraction = DiLink5AssistOffProfile.fromVehicle(
+                            UnifiedConfigManager.getVehicle()).dmsDistractionOnly;
+                } catch (Throwable failure) {
+                    distraction = true;
+                }
+            }
+            return distraction ? DiLink5DmsSettingsClient.Mode.DISTRACTION_ONLY
+                    : DiLink5DmsSettingsClient.Mode.ALL;
+        }
+
+        /**
          * Live write check: re-reads {@code UnifiedConfigManager.getVehicle()} (model, provenance
          * and this control's opt-in) and the platform flag, and combines them with the ACC-edge
          * snapshot through {@link DiLink5AssistOffGate#writeDenial}. Null means the write may go
          * ahead; otherwise the reason. Fail-closed: an unreadable config denies.
          */
         String denial(Control control) {
+            // A hidden Service Mode visit that started during this run: no further writes.
+            if (ServiceVisit.isHiddenInConfig()) return "paused by Service Mode";
             boolean selected = DiLink5Platform.isSelected();
             try {
                 JSONObject vehicle = UnifiedConfigManager.getVehicle();
@@ -244,8 +271,11 @@ public final class DiLink5AssistOffApplier {
                 cycle, accGeneration, trigger, e.modelId, System.currentTimeMillis(), e.profile);
         File statusFile = resolveStatusFile(context);
         logger.info("DI5 assist-off: cycle " + cycle + " (" + trigger + ") model=" + e.modelId
-                + " profile " + e.profile + (e.whileDriving ? " whileDriving=true" : ""));
+                + " profile " + e.profile + (e.whileDriving ? " whileDriving=true" : "")
+                + (e.profile.dms ? " dms=" + e.dmsMode().label : ""));
         publish(statusFile, status);
+        DiLink5DmsSettingsClient.Session dms =
+                e.profile.dms ? new DiLink5DmsSettingsClient.Session(context) : null;
         try {
             Object dp = awaitReadiness(context, collector, e, cycle, status, statusFile);
             if (dp == null) return;
@@ -266,10 +296,11 @@ public final class DiLink5AssistOffApplier {
                     continue;
                 }
                 boolean keepGoing = control == Control.DMS
-                        ? applyDms(context, collector, e, cycle, status, statusFile)
+                        ? applyDms(collector, e, dms, cycle, status, statusFile)
                         : applySdkControl(collector, e, dp, control, cycle, status, statusFile);
                 if (!keepGoing) return;
             }
+            watch(context, collector, e, dms, cycle, status, statusFile);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             endRun(status, statusFile, "interrupted (ACC OFF)");
@@ -277,6 +308,7 @@ public final class DiLink5AssistOffApplier {
             logger.warn("DI5 assist-off: cycle " + cycle + " aborted: " + failure);
             endRun(status, statusFile, "error: " + failure.getClass().getSimpleName());
         } finally {
+            if (dms != null) dms.close();
             status.finished(System.currentTimeMillis());
             publish(statusFile, status);
             logger.info("DI5 assist-off: cycle " + cycle + " done: " + status.summary());
@@ -308,7 +340,7 @@ public final class DiLink5AssistOffApplier {
             Object dp = collector.diLink5DiPilotDeviceForAssistOff();
             lastCpd = dp != null ? readInt(dp, DiLink5AssistOffControls.CPD.getter) : UNAVAILABLE;
             boolean adapterReady = dp != null
-                    && DiLink5AssistOffControls.isReadinessRead(lastCpd)
+                    && DiLink5AssistOffControls.isSealion7ReadinessRead(lastCpd)
                     && BydDeviceHelper.isDiLink5AdapterReady(context, dp, ASSIST_ADAPTER_GETTER);
             if (adapterReady && !status.isReadinessObserved()) {
                 status.readinessObserved(System.currentTimeMillis());
@@ -370,7 +402,7 @@ public final class DiLink5AssistOffApplier {
         DiLink5AssistOffControls.Spec spec = DiLink5AssistOffControls.spec(control);
         DiLink5AssistOffPlan plan = new DiLink5AssistOffPlan(control);
         int writeValue = spec.offWriteValue;
-        int lastRead = readControlState(dp, spec);
+        int lastRead = readProfileState(dp, spec);
         int before = lastRead;          // readback immediately before the latest write
         int unloggedAttempt = 0;        // attempt whose outcome line has not been logged yet
         while (true) {
@@ -434,6 +466,7 @@ public final class DiLink5AssistOffApplier {
                     String detail = action == Action.ALREADY_OFF
                             ? "already off; no write" : "readback confirmed off";
                     if (control == Control.CPD) {
+                        if (before == 3) detail += "; was on (Delay)";
                         int carSvc = collector.readDiLink5DiPilotCpdStatusForAssistOff();
                         if (carSvc != UNAVAILABLE) detail += "; car_service=" + carSvc;
                     }
@@ -468,33 +501,35 @@ public final class DiLink5AssistOffApplier {
                     return true;
                 }
             }
-            lastRead = readControlState(dp, spec);
+            lastRead = readProfileState(dp, spec);
         }
     }
 
     /**
-     * DMS via the vendor settings Binder. Same contract as {@link #applySdkControl}. The three
-     * settings (monitoring, fatigue, attention) are tracked per transaction across the attempts:
-     * all acknowledged → {@code request_sent}; some, once no further attempt will be made →
-     * {@code request_sent} with {@code partial: monitoring=ok, fatigue=failed, attention=ok}; none
-     * → {@code failed}. Never {@code verified} or {@code applied}.
+     * DMS via the vendor settings Binder. Same contract as {@link #applySdkControl}: the settings
+     * callback reading the three switches back at the owner's choice is {@code verified} (already
+     * there: no write); read back otherwise after the attempts is {@code failed}. When the service
+     * never answers, the settings are tracked per transaction as before: all acknowledged →
+     * {@code request_sent}; some → {@code request_sent} with {@code partial: ...}; none →
+     * {@code failed}. Never {@code applied}.
      */
     private static boolean applyDms(
-            Context context,
             BydDataCollector collector,
             Eligibility e,
+            DiLink5DmsSettingsClient.Session session,
             long cycle,
             DiLink5AssistOffStatus status,
             File statusFile) throws InterruptedException {
         DiLink5AssistOffPlan plan = new DiLink5AssistOffPlan(Control.DMS);
         DiLink5DmsSettingsClient.Delivery delivery = new DiLink5DmsSettingsClient.Delivery();
         String lastDetail = "";
+        String mismatch = null;   // newest readback that differed from the target
         while (true) {
             if (!stillCurrent(collector, cycle)) {
                 if (plan.isTerminal()) return true;   // request_sent already recorded; nothing left
                 if (delivery.anyAcknowledged()) {
                     // Part of the request did go out; report what was acknowledged.
-                    finishDms(status, statusFile, plan, delivery, "not sent; superseded");
+                    finishDms(status, statusFile, plan, delivery, mismatch, "not sent; superseded");
                 } else {
                     status.update(Control.DMS, plan.attempts() > 0 ? State.FAILED : State.SKIPPED,
                             plan.attempts(), System.currentTimeMillis(), UNAVAILABLE, UNAVAILABLE,
@@ -517,31 +552,57 @@ public final class DiLink5AssistOffApplier {
                                     System.currentTimeMillis(), UNAVAILABLE, UNAVAILABLE, denied);
                             publish(statusFile, status);
                         } else {
-                            finishDms(status, statusFile, plan, delivery, "not sent; " + denied);
+                            finishDms(status, statusFile, plan, delivery, mismatch,
+                                    "not sent; " + denied);
                         }
                         return true;
                     }
                     if (!motionAllowsWrite(collector, e, status, statusFile,
                             "dms attempt " + (plan.attempts() + 1))) {
+                        dmsStopped(status, statusFile, plan, delivery, mismatch);
                         return false;
                     }
-                    DiLink5DmsSettingsClient.Result result = DiLink5DmsSettingsClient.requestOff(
-                            context, DMS_BIND_TIMEOUT_MS, delivery);
+                    DiLink5DmsSettingsClient.Mode mode = e.dmsMode();
+                    String where = "dms write " + (plan.attempts() + 1);
+                    // Binding and the first readback take seconds: motion is checked again
+                    // right before the first setter.
+                    DiLink5DmsSettingsClient.Result result = DiLink5DmsSettingsClient.apply(
+                            session, mode, delivery, DMS_BIND_TIMEOUT_MS,
+                            DiLink5AssistOffPlan.VERIFY_WINDOW_MS,
+                            () -> motionAllowsWrite(collector, e, status, statusFile, where));
+                    if (result.outcome == DiLink5DmsSettingsClient.Outcome.BLOCKED) {
+                        dmsStopped(status, statusFile, plan, delivery, mismatch);
+                        return false;
+                    }
                     lastDetail = result.toString();
+                    if (result.outcome == DiLink5DmsSettingsClient.Outcome.MATCHED) {
+                        boolean wrote = result.wrote || delivery.anyAcknowledged();
+                        if (result.wrote) plan.noteWrite(now, true);
+                        String detail = (wrote ? "readback confirmed " + mode.label
+                                : "already " + mode.label + "; no write") + ": " + result.detail;
+                        status.update(Control.DMS, State.VERIFIED, plan.attempts(),
+                                System.currentTimeMillis(), UNAVAILABLE, UNAVAILABLE, detail);
+                        logger.info("DI5 assist-off dms: " + detail);
+                        publish(statusFile, status);
+                        return true;
+                    }
                     if (result.outcome == DiLink5DmsSettingsClient.Outcome.REQUEST_SENT) {
-                        // All three settings acknowledged (cumulatively): terminal.
+                        // All three settings acknowledged (cumulatively), no answer: terminal.
                         plan.noteRequestSent(now);
                         status.update(Control.DMS, State.REQUEST_SENT, plan.attempts(),
                                 System.currentTimeMillis(), UNAVAILABLE, UNAVAILABLE,
-                                "request sent; no readback on this route: " + result.detail);
+                                "request sent; no full readback: " + result.detail);
                         logger.info("DI5 assist-off dms: attempt " + plan.attempts()
-                                + " request sent (no readback available): " + result.detail);
+                                + " request sent (no full readback): " + result.detail);
                     } else {
+                        if (result.outcome == DiLink5DmsSettingsClient.Outcome.MISMATCH) {
+                            mismatch = result.detail;
+                        }
                         plan.noteWrite(now, false);
                         status.update(Control.DMS, State.PENDING, plan.attempts(),
                                 System.currentTimeMillis(), UNAVAILABLE, UNAVAILABLE, lastDetail);
                         logger.warn("DI5 assist-off dms: attempt " + plan.attempts()
-                                + " not fully sent: " + lastDetail);
+                                + " not confirmed: " + lastDetail);
                     }
                     publish(statusFile, status);
                     break;
@@ -553,7 +614,7 @@ public final class DiLink5AssistOffApplier {
                     return true;
                 default: {
                     // Attempt budget exhausted: partial → request_sent + "partial: ...", none → failed.
-                    finishDms(status, statusFile, plan, delivery,
+                    finishDms(status, statusFile, plan, delivery, mismatch,
                             "not sent after " + plan.attempts() + " attempt(s): " + lastDetail);
                     return true;
                 }
@@ -562,25 +623,200 @@ public final class DiLink5AssistOffApplier {
     }
 
     /**
-     * Final DMS state once no further attempt will be made, from the per-transaction record:
-     * {@code request_sent} (all or some acknowledged; the latter with the {@code partial: ...}
-     * summary) or {@code failed} with {@code failureDetail}.
+     * Final DMS state once no further attempt will be made: {@code failed} when the car read back
+     * otherwise ({@code mismatch}), else from the per-transaction record: {@code request_sent}
+     * (all or some acknowledged; the latter with the {@code partial: ...} summary) or
+     * {@code failed} with {@code failureDetail}.
      */
     private static void finishDms(
             DiLink5AssistOffStatus status, File statusFile, DiLink5AssistOffPlan plan,
-            DiLink5DmsSettingsClient.Delivery delivery, String failureDetail) {
-        DiLink5DmsSettingsClient.Result result = delivery.finalResult(failureDetail);
+            DiLink5DmsSettingsClient.Delivery delivery, String mismatch, String failureDetail) {
+        DiLink5DmsSettingsClient.Result result = mismatch != null
+                ? new DiLink5DmsSettingsClient.Result(DiLink5DmsSettingsClient.Outcome.FAILED,
+                        "not confirmed; readback " + mismatch)
+                : delivery.finalResult(failureDetail);
         boolean sent = result.outcome == DiLink5DmsSettingsClient.Outcome.REQUEST_SENT;
         status.update(Control.DMS, sent ? State.REQUEST_SENT : State.FAILED, plan.attempts(),
                 System.currentTimeMillis(), UNAVAILABLE, UNAVAILABLE, result.detail);
         if (sent) {
             logger.warn("DI5 assist-off dms: after " + plan.attempts() + " attempt(s): "
-                    + result.detail + " (no readback available)");
+                    + result.detail + " (no full readback)");
         } else {
             logger.warn("DI5 assist-off dms: giving up after " + plan.attempts()
                     + " attempt(s): " + result.detail);
         }
         publish(statusFile, status);
+    }
+
+    /** Motion ended the run during DMS: what earlier attempts sent is reported, not "skipped". */
+    private static void dmsStopped(DiLink5AssistOffStatus status, File statusFile,
+            DiLink5AssistOffPlan plan, DiLink5DmsSettingsClient.Delivery delivery,
+            String mismatch) {
+        if (delivery.anyAcknowledged() || mismatch != null) {
+            finishDms(status, statusFile, plan, delivery, mismatch,
+                    "not confirmed; " + status.skipReason());
+        }
+    }
+
+    // ── Re-apply watch ─────────────────────────────────────────────────────
+
+    /** How long after the pass the verified controls are kept off. */
+    static final long WATCH_MAX_MS = 5L * 60_000L;
+    /** Re-read of the SDK controls; DMS reports through its callback in between. */
+    static final long WATCH_RECHECK_MS = 60_000L;
+    /** Re-applies per control per ignition, so a driver who turns one back on isn't fought. */
+    static final int MAX_REAPPLY = 3;
+    /** Wait after a control's first re-apply, doubled after each further one. */
+    static final long REAPPLY_BACKOFF_MS = 15_000L;
+    /** Safety controls (ELKA, lane keep, CPD) turned back on stay on: only these are re-applied. */
+    private static final EnumSet<Control> WATCHED =
+            EnumSet.of(Control.DMS, Control.SLW, Control.CHIME);
+
+    /**
+     * Keeps the {@link #WATCHED} controls the pass verified off for {@link #WATCH_MAX_MS}: a DMS
+     * callback reporting a switch the owner keeps off as on, or SLW / chime reading on at the
+     * re-check, runs that control's pass again (live opt-in, motion gate and readback as above), at
+     * most {@link #MAX_REAPPLY} times with a backoff. A moving car ends the watch, unless the
+     * while-driving opt-in is in force.
+     */
+    private static void watch(Context context, BydDataCollector collector, Eligibility e,
+            DiLink5DmsSettingsClient.Session dms, long cycle, DiLink5AssistOffStatus status,
+            File statusFile) throws InterruptedException {
+        EnumSet<Control> watched = EnumSet.noneOf(Control.class);
+        for (Control control : WATCHED) {
+            if (status.stateOf(control) == State.VERIFIED
+                    && (control != Control.DMS || dms != null)) {
+                watched.add(control);
+            }
+        }
+        if (watched.isEmpty()) return;
+        int[] reapplied = new int[Control.values().length];
+        long[] notBefore = new long[Control.values().length];
+        EnumSet<Control> backOn = EnumSet.noneOf(Control.class);   // seen on, not re-applied since
+        long start = SystemClock.elapsedRealtime();
+        long recheckAt = start + WATCH_RECHECK_MS;
+        long seen = dms != null ? dms.changes() : 0L;
+        status.watch("watching " + keys(watched));
+        publish(statusFile, status);
+        logger.info("DI5 assist-off: watching " + keys(watched) + " for "
+                + (WATCH_MAX_MS / 60_000L) + " min");
+        String ended = "watch over after " + (WATCH_MAX_MS / 60_000L) + " min";
+        try {
+            watching:
+            while (SystemClock.elapsedRealtime() - start < WATCH_MAX_MS) {
+                long wait = Math.min(recheckAt, start + WATCH_MAX_MS) - SystemClock.elapsedRealtime();
+                if (wait > 0L) {
+                    if (watched.contains(Control.DMS) && dms.usable()) {
+                        seen = dms.awaitChange(seen, wait);
+                    } else {
+                        Thread.sleep(wait);
+                    }
+                }
+                if (!stillCurrent(collector, cycle)) {
+                    ended = "superseded";
+                    break;
+                }
+                boolean recheck = SystemClock.elapsedRealtime() >= recheckAt;
+                if (recheck) {
+                    recheckAt += WATCH_RECHECK_MS;
+                    if (watched.contains(Control.DMS)) dms.refresh(DMS_BIND_TIMEOUT_MS);
+                }
+                for (Control control : watched) {
+                    if (control != Control.DMS && !recheck) continue;
+                    boolean on = control == Control.DMS ? dms.unwanted(e.dmsMode())
+                            : readsOn(context, collector.diLink5DiPilotDeviceForAssistOff(), control);
+                    if (on) backOn.add(control); else backOn.remove(control);
+                }
+                EnumSet<Control> due = EnumSet.noneOf(Control.class);
+                EnumSet<Control> capped = EnumSet.noneOf(Control.class);
+                for (Control control : backOn) {
+                    int i = control.ordinal();
+                    if (reapplied[i] >= MAX_REAPPLY) {
+                        capped.add(control);
+                    } else if (SystemClock.elapsedRealtime() >= notBefore[i]) {
+                        due.add(control);
+                    }
+                }
+                for (Control control : capped) {
+                    notReapplied(status, control, "limit of " + MAX_REAPPLY + " re-applies reached");
+                    watched.remove(control);
+                    backOn.remove(control);
+                    publish(statusFile, status);
+                }
+                if (!recheck && due.isEmpty()) continue;
+                DiLink5AssistOffStationaryReader.Reading reading =
+                        resolveMotionEvidence(context, collector);
+                Motion motion = DiLink5AssistOffPlan.motion(reading.speedKmh, reading.gearMode);
+                if (DiLink5AssistOffPlan.motionEndsRun(motion, e.whileDriving())) {
+                    ended = DiLink5AssistOffPlan.describeMotion(reading.speedKmh, reading.gearMode);
+                    break;
+                }
+                for (Control control : due) {
+                    int i = control.ordinal();
+                    reapplied[i]++;
+                    logger.info("DI5 assist-off " + control.key() + ": back on, applying again ("
+                            + reapplied[i] + "/" + MAX_REAPPLY + ")");
+                    boolean keepGoing = control == Control.DMS
+                            ? applyDms(collector, e, dms, cycle, status, statusFile)
+                            : applySdkControl(collector, e,
+                                    collector.diLink5DiPilotDeviceForAssistOff(), control, cycle,
+                                    status, statusFile);
+                    // The backoff counts from the end of the re-apply.
+                    notBefore[i] = SystemClock.elapsedRealtime()
+                            + (REAPPLY_BACKOFF_MS << (reapplied[i] - 1));
+                    if (!keepGoing) {
+                        ended = status.skipReason();
+                        break watching;
+                    }
+                    DiLink5AssistOffStatus.ControlStatus cs = status.control(control);
+                    cs.detail = "turned back on (" + reapplied[i] + "/" + MAX_REAPPLY + "); "
+                            + cs.detail;
+                    if (status.stateOf(control) == State.VERIFIED) backOn.remove(control);
+                    if (status.stateOf(control) == State.DISABLED) {
+                        watched.remove(control);
+                        backOn.remove(control);
+                    }
+                    publish(statusFile, status);
+                }
+                if (dms != null) seen = dms.changes();
+            }
+        } catch (InterruptedException interrupted) {
+            ended = "interrupted (ACC OFF)";
+            throw interrupted;
+        } catch (RuntimeException failure) {
+            ended = "error: " + failure.getClass().getSimpleName();
+            throw failure;
+        } finally {
+            for (Control control : backOn) notReapplied(status, control, ended);
+            status.watch("ended: " + ended);
+            publish(statusFile, status);
+            logger.info("DI5 assist-off: watch ended: " + ended);
+        }
+    }
+
+    /** A watched control seen back on and left on is no longer reported verified. */
+    private static void notReapplied(DiLink5AssistOffStatus status, Control control, String reason) {
+        if (status.stateOf(control) != State.VERIFIED) return;
+        DiLink5AssistOffStatus.ControlStatus cs = status.control(control);
+        status.update(control, State.SKIPPED, cs.attempts, cs.lastAttemptAtMs, cs.before, cs.after,
+                "back on; not re-applied (" + reason + ")");
+        logger.info("DI5 assist-off " + control.key() + ": back on; not re-applied (" + reason + ")");
+    }
+
+    /** A clean ON read of an SDK control on a ready adapter, never an unready 0. */
+    private static boolean readsOn(Context context, Object dp, Control control) {
+        DiLink5AssistOffControls.Spec spec = DiLink5AssistOffControls.spec(control);
+        return spec != null && dp != null
+                && DiLink5AssistOffControls.isSealion7ReadinessRead(
+                        readInt(dp, DiLink5AssistOffControls.CPD.getter))
+                && BydDeviceHelper.isDiLink5AdapterReady(context, dp, ASSIST_ADAPTER_GETTER)
+                && DiLink5AssistOffControls.isOn(control, readProfileState(dp, spec));
+    }
+
+    private static String keys(EnumSet<Control> controls) {
+        StringBuilder sb = new StringBuilder();
+        for (Control c : controls) sb.append(sb.length() > 0 ? "," : "").append(c.key());
+        return sb.toString();
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────
@@ -701,6 +937,20 @@ public final class DiLink5AssistOffApplier {
                     readInt(dp, spec.getter), readInt(dp, spec.fallbackGetter));
         }
         return readInt(dp, spec.getter);
+    }
+
+    /** Sealion 7 profile read: ELKA on its two buses, SLW with 2B4's 2 = off. Parked: above. */
+    private static int readProfileState(Object dp, DiLink5AssistOffControls.Spec spec) {
+        if (spec == DiLink5AssistOffControls.ELKA) {
+            return DiLink5AssistOffControls.combineElkaRead(readInt(dp, spec.getter),
+                    readInt(dp, spec.fallbackGetter),
+                    BydDataCollector.getInstance().hasDiLink5CanMessage(143));
+        }
+        if (spec == DiLink5AssistOffControls.SLW) {
+            return DiLink5AssistOffControls.combineSealion7SlwRead(
+                    readInt(dp, spec.getter), readInt(dp, spec.fallbackGetter));
+        }
+        return readControlState(dp, spec);
     }
 
     private static int readInt(Object device, String getter) {

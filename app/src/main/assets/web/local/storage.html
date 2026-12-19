@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=41"></script>
     <!--
       Storage: every storage option on one page (moved here from the Surveillance,
       Recording and Trips pages). Location + limit picks are staged and committed
@@ -274,7 +274,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="trip.settings.storage_location">Storage Location</div>
-                                <div class="setting-desc" data-i18n="trip.settings.storage_location_desc">Choose where to save trip telemetry</div>
+                                <div class="setting-desc" data-i18n="trip.settings.storage_location_desc">Choose where to save trip data</div>
                             </div>
                             <div class="setting-control">
                                 <div class="btn-group" id="tripStorageTypeBtns">
@@ -287,7 +287,7 @@
                         <div class="setting-row st-usage-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="trip.settings.storage_usage">Storage Usage</div>
-                                <div class="setting-desc" id="tripStoragePath" data-i18n="trip.settings.storage_path_default">Telemetry saved to Overdrive/trips</div>
+                                <div class="setting-desc" id="tripStoragePath" data-i18n="trip.settings.storage_path_default">Trip data saved to Overdrive/trips</div>
                             </div>
                         </div>
                         <div class="storage-bar">
@@ -445,7 +445,7 @@
                         <div class="setting-row st-action-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="trip.recover.action">Rebuild from storage</div>
-                                <div class="setting-desc" data-i18n="trip.recover.desc">If trips vanished from your history after an SD card was briefly undetected, this rebuilds them from the telemetry files still on disk. Distance, speed, route and elevation are restored; energy, cost and driving scores aren’t available for recovered trips. Safe to run anytime.</div>
+                                <div class="setting-desc" data-i18n="trip.recover.desc">If trips vanished from your history after an SD card was briefly undetected, this rebuilds them from the saved trip data still on disk. Distance, speed, route and elevation are restored; energy, cost and driving scores aren’t available for recovered trips. Safe to run anytime.</div>
                             </div>
                             <div class="setting-control">
                                 <button class="btn btn-secondary" id="tripRecoverBtn" onclick="StoragePage.recoverTrips()" data-i18n="trip.recover.button">Scan &amp; Recover Trips</button>

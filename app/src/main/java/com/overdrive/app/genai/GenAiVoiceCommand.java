@@ -46,7 +46,7 @@ public final class GenAiVoiceCommand {
             "seat.heat", "seat.vent", "steering.heat", "sunshade",
             "windows.close_all", "windows.vent_all", "ambient.power", "recording.save_clip",
             "media.pause", "media.play", "media.next", "media.previous", "media.search", "volume.step", "volume.set",
-            "nav.go", "phone.call", "vehicle.lock", "vehicle.unlock", "vehicle.power_off",
+            "nav.go", "phone.call", "app.open", "vehicle.lock", "vehicle.unlock", "vehicle.power_off",
             "trunk.open", "trunk.close", "windows.open_all", "window.set", "windows.rain_close",
             "sunroof", "child_lock", "mirrors.fold", "lights.headlights", "lights.drl",
             "lights.hazard", "lights.reading", "ambient.colour", "ambient.brightness",
@@ -64,6 +64,7 @@ public final class GenAiVoiceCommand {
     private static final int DELTA_MAX = 10;
     private static final int QUERY_MAX = 200;
     private static final int ARTIST_MAX = 100;
+    private static final int MEDIA_APP_MAX = 40;
     private static final int NUMBER_MAX = 24;
     private static final int TOKEN_MAX = 12;
 
@@ -134,10 +135,18 @@ public final class GenAiVoiceCommand {
             if (percent >= 0) slots.put("percent", percent);
             String query = text(args, "query", QUERY_MAX);
             if (!query.isEmpty()) slots.put("query", query);
+            String queryAlt = text(args, "query_alt", QUERY_MAX);
+            if (!queryAlt.isEmpty() && "nav.go".equals(intent)) slots.put("query_alt", queryAlt);
             String kind = enumValue(args, "media_kind");
             if (!kind.isEmpty()) slots.put("kind", kind);
             String artist = text(args, "artist", ARTIST_MAX);
             if (!artist.isEmpty()) slots.put("artist", artist);
+            String app = text(args, "media_app", MEDIA_APP_MAX);
+            String mapWords = text(args, "map_words", MEDIA_APP_MAX);
+            // For nav.go the app is only used when the driver named it (map_words present).
+            boolean appUsed = "media.search".equals(intent) || "media.play".equals(intent)
+                    || ("nav.go".equals(intent) && !mapWords.isEmpty());
+            if (!app.isEmpty() && appUsed) slots.put("app", app);
             String number = text(args, "number", NUMBER_MAX);
             if (!number.isEmpty()) slots.put("number", number);
             JSONObject request = new JSONObject()
@@ -211,9 +220,12 @@ public final class GenAiVoiceCommand {
             {"mode", "Mode for sunroof, lights.headlights, drive.mode, drive.power, drive.regen, drive.steering, drive.brake, or max for charging.current; none when unused."},
             {"feature", "Driver assistance feature for adas.on; none when unused."},
             {"colour", "Ambient light colour for ambient.colour; none when unused."},
-            {"query", "Destination for nav.go (a place, an address, or a saved place such as Home), the contact name for phone.call, or for media.search only the name of what to play, as the driver said it, without words such as play, songs, music or on Spotify; empty when unused."},
+            {"query", "Destination for nav.go (a place with its town or province when said, an address, or a saved place such as Home), the contact name for phone.call, or for media.search only the name of what to play, as the driver said it, without words such as play, songs, music or on Spotify, or for app.open the app's name as on its icon, in English when it has one (YouTube Music), or the exact name from a failed app.open's installed list; empty when unused."},
+            {"query_alt", "For nav.go, the same place under its other name, because maps often know only one: the local name in the local script when query is in English, or the English name when query is in the local script, with the town or province; empty for a saved place, when there is no other name, or for any other command."},
             {"media_kind", "What media.search plays: song (query is its title), artist, album, playlist (also a genre, mood or chart, such as lofi, Punjabi or Top 50 India), or liked (the driver's liked songs, query empty); none when unused."},
             {"artist", "For media.search, the artist when the driver names one with a song or album (Tum Hi Ho by Arijit Singh: query Tum Hi Ho, artist Arijit Singh); empty when unused."},
+            {"media_app", "For media.search and media.play, the app the driver named, in English as on its icon (Spotify, YouTube Music, YouTube), whatever language the driver speaks; for nav.go, the map app the driver named: Google Maps, Waze, Telenav, car map (the car's own map), OverDrive map (this app's own map), or the name of any other map app they said, also when it may not be on the car: OverDrive then uses the default map and says so. Fill it only when the driver named or chose a map. Empty when the driver named none, never pick one yourself."},
+            {"map_words", "For nav.go with media_app set: the driver's own words that name the map app, copied exactly from what they said, in their language; empty when they named no map app."},
             {"number", "Phone number for phone.call when the driver says digits; empty when unused."},
             {"confirm_token", "Only when repeating a call after needs_confirmation and a clear yes: the token it returned; empty otherwise."},
     };
@@ -285,12 +297,21 @@ public final class GenAiVoiceCommand {
                 .put("query", new JSONObject()
                         .put("type", "string")
                         .put("maxLength", QUERY_MAX))
+                .put("query_alt", new JSONObject()
+                        .put("type", "string")
+                        .put("maxLength", QUERY_MAX))
                 .put("media_kind", new JSONObject()
                         .put("type", "string")
                         .put("enum", enumOf("song", "artist", "album", "playlist", "liked")))
                 .put("artist", new JSONObject()
                         .put("type", "string")
                         .put("maxLength", ARTIST_MAX))
+                .put("media_app", new JSONObject()
+                        .put("type", "string")
+                        .put("maxLength", MEDIA_APP_MAX))
+                .put("map_words", new JSONObject()
+                        .put("type", "string")
+                        .put("maxLength", MEDIA_APP_MAX))
                 .put("number", new JSONObject()
                         .put("type", "string")
                         .put("maxLength", NUMBER_MAX))
@@ -321,8 +342,11 @@ public final class GenAiVoiceCommand {
                         .put("feature")
                         .put("colour")
                         .put("query")
+                        .put("query_alt")
                         .put("media_kind")
                         .put("artist")
+                        .put("media_app")
+                        .put("map_words")
                         .put("number")
                         .put("confirm_token"))
                 .put("properties", properties);
@@ -350,8 +374,10 @@ public final class GenAiVoiceCommand {
                 + "heating or ventilation, steering wheel heat, sunshade, windows, ambient "
                 + "lights, or saving a dashcam clip; also music (pause, play, next, previous, "
                 + "volume, or media.search to play a named song, artist, album, playlist or mood, "
-                + "or the driver's liked songs, in the car's music app), navigation to a place, "
-                + "calling a contact or number, locking or "
+                + "or the driver's liked songs, in the app the driver names, else the car's music app), navigation to a place, "
+                + "calling a contact or number, opening an installed app on the screen by its "
+                + "name (app.open; it only opens the app, never starts music, and media.play "
+                + "never opens an app), locking or "
                 + "unlocking, the trunk, sunroof, child lock, mirrors, lights (lights.drl is the "
                 + "daytime running lights, said \"DRL\" or \"DRLs\", and turning them off is allowed; "
                 + "a lights request is never music), "
@@ -359,13 +385,16 @@ public final class GenAiVoiceCommand {
                 + "and battery hold, drive settings, and turning driver assistance on (never off). "
                 + "Fill every field; send none, -1, 0 or an empty string for fields the command "
                 + "does not use. Call it only for an explicit request with every detail known, "
-                + "never for questions. media.play resumes whatever the car was playing: call it "
-                + "at once for play, resume, continue or start the music, without asking what to "
-                + "play. media.search plays the closest match at once: never ask which version, "
+                + "never for questions. media.play resumes whatever the car was playing, or the "
+                + "app in media_app when the driver names one: call it at once for play, resume, "
+                + "continue or start the music when no song, artist or playlist is named, without "
+                + "asking what to play. media.search plays the closest match at once: never ask "
+                + "which version, "
                 + "artist, album or language, and never answer a music request from your own "
                 + "playback, which cannot reach the car's speakers. "
                 + "A needs_confirmation status means: ask the driver its "
                 + "detail as a yes or no question, and only after a clear yes call it again with "
-                + "the same fields and its confirm_token.";
+                + "the same fields and its confirm_token. If the driver names another map app "
+                + "in the yes, set media_app and map_words to that app.";
     }
 }

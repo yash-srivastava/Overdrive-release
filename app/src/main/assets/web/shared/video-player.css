@@ -1246,7 +1246,13 @@ html.video-modal-open #bydThemePicker {
 }
 [dir="rtl"] .video-speed-panel { right: auto; left: 8px; }
 .video-speed-panel[hidden] { display: none; }
+.video-speed-adjust {
+    display: flex;
+    align-items: center;
+}
 .video-speed-slider {
+    flex: 1;
+    min-width: 0;
     width: 100%;
     height: 32px;
     margin: 0;
@@ -1256,6 +1262,8 @@ html.video-modal-open #bydThemePicker {
     -webkit-appearance: none;
     appearance: none;
 }
+/* Chrome 58 has no flex gap. */
+.video-speed-adjust > .video-speed-slider { margin: 0 4px; }
 .video-speed-slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.35); }
 .video-speed-slider::-webkit-slider-thumb {
     -webkit-appearance: none;
@@ -1274,6 +1282,7 @@ html.video-modal-open #bydThemePicker {
     justify-content: space-between;
     margin-top: 4px;
 }
+.video-speed-adjust button,
 .video-speed-presets button {
     min-width: 34px;
     height: 32px;
@@ -1289,6 +1298,7 @@ html.video-modal-open #bydThemePicker {
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
 }
+.video-speed-adjust button { flex: 0 0 36px; font-size: 18px; background: rgba(255, 255, 255, 0.14); }
 .video-speed-presets button.active { background: var(--primary); color: var(--on-primary); }
 @media (hover: hover) {
     .video-speed-presets button:not(.active):hover { background: rgba(255, 255, 255, 0.14); }
