@@ -897,6 +897,8 @@ public final class VehicleActuatorBridge {
                     LocalActuationAbort.Kind.REQUEST_EXPIRED, "active vehicle mode unavailable"));
             return null;
         }
+        // Outside the lock below, and before the gear/speed sample so that sample stays fresh.
+        if (withAccLease) com.overdrive.app.monitor.AccMonitor.renewDiLink5StateForCommand();
         if (withDynamics) {
             // The app UID cannot read DI5 gear/speed; it gates on the daemon's sample.
             BydDataCollector collector = BydDataCollector.getInstance();
