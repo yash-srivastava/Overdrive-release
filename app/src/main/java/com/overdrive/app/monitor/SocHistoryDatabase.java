@@ -1299,7 +1299,9 @@ public class SocHistoryDatabase {
             try {
                 com.overdrive.app.abrp.SohEstimator sohEst = getSohEstimator();
                 if (sohEst != null) {
-                    if (sohEst.getNominalCapacityKwh() <= 0) {
+                    // Also retried while a model with several pack sizes waits for a reading.
+                    if (sohEst.getNominalCapacityKwh() <= 0
+                            || sohEst.isModelPackDecisionDue()) {
                         sohEst.autoDetectCarModel(
                             com.overdrive.app.daemon.CameraDaemon.getAppContext());
                     }

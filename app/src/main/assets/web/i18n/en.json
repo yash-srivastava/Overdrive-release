@@ -3947,6 +3947,8 @@
     "battery_capacity_label": "Battery capacity",
     "nominal_source_user": "user-set",
     "nominal_source_auto": "auto-detected",
+    "nominal_source_model": "from the model",
+    "nominal_source_car": "from your car",
     "kwh_unit": "kWh",
     "modal_title": "Set battery capacity",
     "modal_capacity_label": "Capacity (kWh)",
