@@ -83,6 +83,24 @@ public class LogUploaderRedactionTest {
     }
 
     @Test
+    public void masksCloudAccountTopicsAndTunnelIdentifiers() {
+        String raw = "CloudMqttSub: Connecting topic=oversea/res/123456 proxy=false\n"
+                + "CloudMqttSub: messageArrived: topic=dynasty/res/demo-account bytes=42\n"
+                + "{\"sessionId\":\"sample-session-id\",\"error\":\"channel closed\"}\n"
+                + "{\"serviceName\":\"sample-share\",\"msg\":\"failed to close listener\"}\n"
+                + "{\"serviceName\":\"escaped\\\"name\",\"connId\":1}\n"
+                + "{\"otherServiceName\":\"keep\",\"msg\":\"ordinary log\"}\n";
+        String expected = "CloudMqttSub: Connecting topic=oversea/res/[REDACTED] proxy=false\n"
+                + "CloudMqttSub: messageArrived: topic=dynasty/res/[REDACTED] bytes=42\n"
+                + "{\"sessionId\":\"[REDACTED]\",\"error\":\"channel closed\"}\n"
+                + "{\"serviceName\":\"[REDACTED]\",\"msg\":\"failed to close listener\"}\n"
+                + "{\"serviceName\":\"[REDACTED]\",\"connId\":1}\n"
+                + "{\"otherServiceName\":\"keep\",\"msg\":\"ordinary log\"}\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
+    }
+
+    @Test
     public void masksGpsPairsAndNamedCoordinateFields() {
         String raw = "GpsMonitor: GPS: -12.345678, 45.6789 (speed=0.0m/s, fixAge=unknown)\n"
                 + "GPS: Sending location - lat=+12.34 lng=-4.56e-2\n"

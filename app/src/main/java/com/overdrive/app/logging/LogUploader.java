@@ -293,6 +293,13 @@ public final class LogUploader {
             "(?i)(\\b(?:lookup|unable to resolve host)\\s+[\"']?)([a-z0-9-]+(?:\\.[a-z0-9-]+){1,20})");
     private static final Pattern ZROK_HOST_REDACTOR = Pattern.compile(
             "(?i)(?<![\\w.-])[a-z0-9-]+\\.share\\.zrok\\.io(?![\\w.-])");
+    // Cloud MQTT topics contain the account identifier; zrok JSON records can expose
+    // the reserved share name even after its URL has been masked.
+    private static final Pattern CLOUD_TOPIC_REDACTOR = Pattern.compile(
+            "(?i)(?<![\\w/])((?:oversea|dynasty)/res/)[A-Za-z0-9._-]+");
+    private static final Pattern TUNNEL_ID_REDACTOR = Pattern.compile(
+            "(?i)(\"(?:serviceName|sessionId)\"\\s*:\\s*\")"
+                    + "(?:[^\"\\\\\\r\\n]|\\\\.)*(\")");
     private static final String COORDINATE = "[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?";
     private static final Pattern GPS_PAIR_REDACTOR = Pattern.compile(
             "(?i)(\\bGPS:\\s*)" + COORDINATE + "\\s*,\\s*" + COORDINATE);
@@ -331,6 +338,8 @@ public final class LogUploader {
         out = HOST_PORT_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
         out = DNS_HOST_REDACTOR.matcher(out).replaceAll("$1[REDACTED_HOST]");
         out = ZROK_HOST_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
+        out = CLOUD_TOPIC_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
+        out = TUNNEL_ID_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
         // key=value → keep the key, mask the value.
         Matcher m = REDACTORS[2].matcher(out);
         StringBuffer sb = new StringBuffer();
