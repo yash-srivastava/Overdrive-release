@@ -1243,7 +1243,6 @@ html.video-modal-open #bydThemePicker {
 .video-speed-adjust {
     display: flex;
     align-items: center;
-    gap: 4px;
 }
 .video-speed-slider {
     flex: 1;
@@ -1257,6 +1256,8 @@ html.video-modal-open #bydThemePicker {
     -webkit-appearance: none;
     appearance: none;
 }
+/* Chrome 58 has no flex gap. */
+.video-speed-adjust > .video-speed-slider { margin: 0 4px; }
 .video-speed-slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.35); }
 .video-speed-slider::-webkit-slider-thumb {
     -webkit-appearance: none;
