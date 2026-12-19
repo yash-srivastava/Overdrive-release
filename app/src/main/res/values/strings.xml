@@ -727,6 +727,8 @@
     <string name="soh_dialog_calibration_anchor_label">Last calibrated</string>
     <string name="soh_dialog_source_user">user-set</string>
     <string name="soh_dialog_source_auto">auto-detected</string>
+    <string name="soh_dialog_source_model">from the model</string>
+    <string name="soh_dialog_source_car">from your car</string>
     <string name="soh_dialog_display_source_oem">Vehicle</string>
     <string name="soh_dialog_display_source_frame_anchor">Observed full charge</string>
     <string name="soh_dialog_display_source_calibration">Charge calibration</string>

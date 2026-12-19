@@ -36,9 +36,6 @@ import java.util.ArrayDeque;
 public final class ReversePriority {
     private static final DaemonLogger log = DaemonLogger.getInstance("ReversePriority");
 
-    /** BYD's camera apps, as the bar's native screens list them: DiLink 3/4/100, and DiLink 5. */
-    private static final String[] CAMERA_APPS = {"com.byd.avc", "com.ts.avm"};
-
     /** Jobs that waited are let go this far apart, so the end of a hold isn't a storm of its own. */
     static final long FREE_SPACING_MS = 1_000L;
 
@@ -188,10 +185,12 @@ public final class ReversePriority {
         }
     }
 
-    static boolean isCameraApp(@Nullable String pkg) {
-        if (pkg == null) return false;
-        for (String p : CAMERA_APPS) if (p.equals(pkg)) return true;
-        return false;
+    /**
+     * Whether {@code pkg} is BYD's camera app (its view: R, the 360 view; {@link com.overdrive.rails.CameraApps}, the
+     * list the bar, the panes and Modes share); also the panes' (panehealth).
+     */
+    public static boolean isCameraApp(@Nullable String pkg) {
+        return com.overdrive.rails.CameraApps.isCameraApp(pkg);
     }
 
     // ── The priority thread ──────────────────────────────────────────────────────────────────────────────────

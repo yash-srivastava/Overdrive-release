@@ -199,7 +199,8 @@ object CarSignals {
         // ── Climate ──────────────────────────────────────────────────────────────────────────────────────────────
         bool("climate_on", Group.CLIMATE, R.string.cv_climate_on, R.string.cv_w_on, R.string.cv_w_off, HOME, "ac"),
         bool("climate_auto", Group.CLIMATE, R.string.cv_climate_auto, R.string.cv_w_on, R.string.cv_w_off, HOME, flags = CONTROL_STATE),
-        num("ac_setpoint", Group.CLIMATE, R.string.cv_ac_setpoint, Unit.CELSIUS, 15.0, 33.0, 0.5, HOME, "acSetpoint"),
+        // climate-parity: the car's dial, LO (17) to HI (33), whole degrees ([ClimateDial])
+        num("ac_setpoint", Group.CLIMATE, R.string.cv_ac_setpoint, Unit.CELSIUS, 17.0, 33.0, 1.0, HOME, "acSetpoint"),
         num("fan_level", Group.CLIMATE, R.string.cv_fan_level, Unit.NONE, 0.0, 7.0, 1.0, HOME, "acFanLevel"),
         num("cabin_temp", Group.CLIMATE, R.string.cv_cabin_temp, Unit.CELSIUS, -40.0, 100.0, 0.5, HOME, "temperature"),
         bool("sync", Group.CLIMATE, R.string.cv_sync, R.string.cv_w_on, R.string.cv_w_off, HOME, flags = CONTROL_STATE),

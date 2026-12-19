@@ -5064,7 +5064,9 @@ public class AccSentryDaemon {
             boolean on,
             ShellOwnership ownership,
             boolean allowDeviceSleep) {
-        log("Setting backlight: " + (on ? "ON" : "OFF"));
+        if (logger != null) {
+            logger.debug("Setting backlight: " + (on ? "ON" : "OFF"));
+        }
 
         // Try PowerManager reflection
         if (appContext != null) {
@@ -7206,7 +7208,9 @@ public class AccSentryDaemon {
                     if (screenStatus == 0) {
                         // Screen is OFF - userActivity may fail or be ignored
                         // Skip it - the wakeUp call in performSystemWakeUp() handles keeping CPU alive
-                        log("Screen OFF - skipping userActivity");
+                        if (logger != null) {
+                            logger.debug("Screen OFF - skipping userActivity");
+                        }
                         return true;
                     }
                     screenConfirmedOn = screenStatus == 1;

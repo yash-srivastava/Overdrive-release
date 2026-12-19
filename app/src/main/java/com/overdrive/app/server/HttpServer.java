@@ -667,6 +667,7 @@ public class HttpServer {
         RemoteCommunicationWebSocket.stopActive("Communication server stopped");
         CabinAudioWebSocket.stopActive("Communication server stopped");
         GenAiVoiceWebSocket.stopActive("GenAI server stopped");
+        CloudVoiceWebSocket.stopActive("GenAI server stopped");
         synchronized (clientLock) {
             for (Socket client : clientSockets) {
                 try { client.close(); } catch (Exception ignored) {}
@@ -860,7 +861,8 @@ public class HttpServer {
             // state as /api/vehicle/media?poll=… (1 Hz while armed); its pause/resume calls use
             // the plain path and still log. The proximity signal relay and the automations list
             // are 0.5-1 Hz background polls; a refused non-local relay call logs below. The Trip Briefing card
-            // reads /api/briefing/gear at 4 Hz while it is up. The Custom Layouts cluster's heartbeat and
+            // reads /api/briefing/gear at 4 Hz while it is up, and companion apps poll /api/vehicle/steering
+            // for guide lines. The Custom Layouts cluster's heartbeat and
             // config polls log the first of a run, a count a minute and every non-200 (RoutinePollLog).
             // All other requests still log.
             routinePoll = RoutinePollLog.kind(requestLine);
@@ -879,6 +881,7 @@ public class HttpServer {
                     || requestLine.startsWith("GET /api/widgets/mqtt?")
                     || requestLine.startsWith("POST /api/vehicle/media?poll=")
                     || requestLine.startsWith("GET /api/briefing/gear")
+                    || requestLine.startsWith("GET /api/vehicle/steering")
                     || requestLine.contains("/api/remote-access/relay")
                     || requestLine.contains("/api/automations/list"))) {
                 CameraDaemon.log("HTTP: " + redactQueryToken(requestLine));
@@ -1095,12 +1098,28 @@ public class HttpServer {
                     } catch (Throwable t) {
                         voiceExempt = false;
                     }
-                    GenAiVoiceWebSocket.handle(
-                            client, websocketKey,
-                            GenAiApiHandler.queryParam(path, "lang"),
-                            GenAiApiHandler.queryParam(path, "mic"),
-                            GenAiApiHandler.queryParam(path, "brief"),
-                            voiceExempt, input);
+                    String voiceMic = GenAiApiHandler.queryParam(path, "mic");
+                    String voiceBrief = GenAiApiHandler.queryParam(path, "brief");
+                    boolean cloudVoiceReady;
+                    try {
+                        cloudVoiceReady = com.overdrive.app.genai.GenAiConfig
+                                .fromUnifiedConfig().isCloudVoiceConfigured();
+                    } catch (Throwable t) {
+                        cloudVoiceReady = false;
+                    }
+                    if (CloudVoiceWebSocket.handles(cloudVoiceReady, voiceMic, voiceBrief)) {
+                        CloudVoiceWebSocket.handle(
+                                client, websocketKey,
+                                GenAiApiHandler.queryParam(path, "lang"),
+                                voiceExempt, input);
+                    } else {
+                        GenAiVoiceWebSocket.handle(
+                                client, websocketKey,
+                                GenAiApiHandler.queryParam(path, "lang"),
+                                voiceMic,
+                                voiceBrief,
+                                voiceExempt, input);
+                    }
                 } else if (wsPathOnly.equals(GenAiChatWebSocket.PATH)) {
                     GenAiChatWebSocket.handle(client, websocketKey, input);
                 } else {

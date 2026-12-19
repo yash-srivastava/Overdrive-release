@@ -1417,7 +1417,10 @@ class ProjectionFragment : Fragment() {
         }
         if (!submitIo {
                 val key = if (hdmiExperiment) Sealion7HdmiProjection.EXPERIMENT_KEY else Sealion7HdmiProjection.CONFIG_KEY
-                val saved = postUnified("projection", JSONObject().put(key, enabled))
+                val patch = JSONObject().put(key, enabled)
+                // An unmeasured Android 11 Sealion 7 is on with either switch: off clears both.
+                if (!enabled) patch.put(Sealion7HdmiProjection.EXPERIMENT_KEY, false)
+                val saved = postUnified("projection", patch)
                 postMain { complete(saved) }
             }) complete(false)
     }

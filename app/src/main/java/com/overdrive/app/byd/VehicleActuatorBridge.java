@@ -897,6 +897,8 @@ public final class VehicleActuatorBridge {
                     LocalActuationAbort.Kind.REQUEST_EXPIRED, "active vehicle mode unavailable"));
             return null;
         }
+        // Outside the lock below, and before the gear/speed sample so that sample stays fresh.
+        if (withAccLease) com.overdrive.app.monitor.AccMonitor.renewDiLink5StateForCommand();
         if (withDynamics) {
             // The app UID cannot read DI5 gear/speed; it gates on the daemon's sample.
             BydDataCollector collector = BydDataCollector.getInstance();
@@ -1286,36 +1288,56 @@ public final class VehicleActuatorBridge {
 
     static boolean dispatchStandaloneEnergyMode(
             android.content.Context context, int mode, long generation) {
+        String command = buildStandaloneEnergyCommand(mode, generation);
         return dispatchStandaloneMode(
                 context,
-                buildStandaloneEnergyCommand(mode, generation),
+                command,
                 "energy_mode=" + mode + " generation=" + generation,
+                () -> isEnergyLaunchCommandCurrent(command),
+                false) == LaunchOutcome.SUCCESS;
+    }
+
+    /**
+     * SUCCESS when the helper confirmed the mode, UNVERIFIED when it wrote but could not read it back.
+     * A launch still queued when {@code stillWanted} turns false never starts, and one the caller
+     * stopped waiting for is cancelled rather than left to land later.
+     */
+    static LaunchOutcome dispatchStandaloneDriveMode(
+            android.content.Context context,
+            int mode,
+            java.util.function.BooleanSupplier stillWanted) {
+        return dispatchStandaloneMode(
+                context,
+                buildStandaloneDriveCommand(mode),
+                "drive_mode=" + mode,
+                stillWanted == null ? null : stillWanted::getAsBoolean,
                 true);
     }
 
-    static boolean dispatchStandaloneDriveMode(android.content.Context context, int mode) {
-        return dispatchStandaloneMode(
-                context, buildStandaloneDriveCommand(mode), "drive_mode=" + mode, false);
-    }
-
-    private static boolean dispatchStandaloneMode(
-            android.content.Context context, String command, String tag, boolean fenced) {
-        if (hasDiLink5RequestScope() || command == null || context == null) return false;
+    private static LaunchOutcome dispatchStandaloneMode(
+            android.content.Context context,
+            String command,
+            String tag,
+            LaunchAuthority authority,
+            boolean cancelAtDeadline) {
+        if (hasDiLink5RequestScope() || command == null || context == null) {
+            return LaunchOutcome.FAILURE;
+        }
         String classpath;
         try {
             classpath = context.getApplicationInfo().sourceDir;
         } catch (Throwable unavailable) {
             classpath = System.getenv("CLASSPATH");
         }
-        if (classpath == null || classpath.trim().isEmpty()) return false;
-        LaunchOutcome outcome = execLoggedBlocking(
+        if (classpath == null || classpath.trim().isEmpty()) return LaunchOutcome.FAILURE;
+        return execLoggedBlocking(
                 command,
                 tag + " standalone",
                 ENERGY_STANDALONE_TIMEOUT_MS,
                 null,
-                fenced,
-                classpath);
-        return outcome == LaunchOutcome.SUCCESS;
+                authority,
+                classpath,
+                cancelAtDeadline);
     }
 
     static String buildStandaloneEnergyCommand(int mode, long generation) {
@@ -1381,7 +1403,18 @@ public final class VehicleActuatorBridge {
         SUCCESS,
         FAILURE,
         TIMEOUT,
-        INTERRUPTED
+        INTERRUPTED,
+        /** The standalone mode helper wrote but could not read the mode back in its process. */
+        UNVERIFIED
+    }
+
+    /** Exit status of one launch; only the standalone helper reports UNVERIFIED. */
+    static LaunchOutcome classifyLaunchExit(int exitCode, String output, boolean standalone) {
+        if (standalone && exitCode == BydModeCommand.EXIT_UNVERIFIED) return LaunchOutcome.UNVERIFIED;
+        if (exitCode != 0 || !standalone && output != null && output.contains("Error")) {
+            return LaunchOutcome.FAILURE;
+        }
+        return LaunchOutcome.SUCCESS;
     }
 
     static final class EnergyGenerationGate {
@@ -3819,7 +3852,8 @@ public final class VehicleActuatorBridge {
     private static LaunchOutcome execLoggedBlocking(
             String cmd, String tag, long timeoutMs, Runnable onInterrupted) {
         return execLoggedBlocking(
-                cmd, tag, timeoutMs, onInterrupted, true, null);
+                cmd, tag, timeoutMs, onInterrupted,
+                () -> isEnergyLaunchCommandCurrent(cmd), null, false);
     }
 
     private static LaunchOutcome execLoggedBlocking(
@@ -3827,15 +3861,19 @@ public final class VehicleActuatorBridge {
             String tag,
             long timeoutMs,
             Runnable onInterrupted,
-            boolean fenced,
-            String classpath) {
-        LaunchTask task = ENERGY_LAUNCH_LANE.submit(
-                cmd, tag, timeoutMs,
-                fenced ? () -> isEnergyLaunchCommandCurrent(cmd) : null,
-                classpath);
+            LaunchAuthority authority,
+            String classpath,
+            boolean cancelAtDeadline) {
+        LaunchTask task = ENERGY_LAUNCH_LANE.submit(cmd, tag, timeoutMs, authority, classpath);
         try {
             if (!task.done.await(timeoutMs, TimeUnit.MILLISECONDS)) {
-                logger.warn(tag + ": am launch still running at caller deadline");
+                if (cancelAtDeadline) {
+                    // Nothing waits for this launch any more; it must not start, or land, later.
+                    ENERGY_LAUNCH_LANE.cancel(task);
+                    logger.warn(tag + ": launch cancelled at caller deadline");
+                } else {
+                    logger.warn(tag + ": am launch still running at caller deadline");
+                }
                 return LaunchOutcome.TIMEOUT;
             }
             return task.outcome;
@@ -3893,13 +3931,15 @@ public final class VehicleActuatorBridge {
             drainAvailableProcessOutput(stream, output);
             String text = output.toString().trim();
             int exitCode = process.exitValue();
-            if (exitCode != 0 || task.classpath == null && text.contains("Error")) {
+            LaunchOutcome outcome = classifyLaunchExit(exitCode, text, task.classpath != null);
+            if (outcome == LaunchOutcome.FAILURE) {
                 logger.warn(task.tag + ": am FAILED (exit=" + exitCode + ") " + text);
-                return LaunchOutcome.FAILURE;
+            } else if (outcome == LaunchOutcome.UNVERIFIED) {
+                logger.info(task.tag + ": written, readback left to the daemon — " + text);
             } else if (!text.isEmpty()) {
                 logger.debug(task.tag + ": am ok — " + text);
             }
-            return LaunchOutcome.SUCCESS;
+            return outcome;
         } catch (Throwable t) {
             if (t instanceof InterruptedException) {
                 Thread.currentThread().interrupt();

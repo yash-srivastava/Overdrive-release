@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=41"></script>
     <!--
       Per-page bottom-tab manifest. Tabs grouped by user task:
         General   — mode toggle + schedule + deterrent (when/how surveillance runs)
@@ -32,9 +32,10 @@
             { id: 'oem',       label: 'Dashcam',   i18n: 'surveillance.tab_oem',     svg: '<rect x="3" y="6" width="14" height="12" rx="2"/><path d="M17 10l4-2v8l-4-2"/><circle cx="10" cy="12" r="2.5"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
+    <link rel="stylesheet" href="../shared/one-page.css?v=1">
     <style>
         /* Per-camera detection toggles: 2-up tiles, one column under 600px. */
         .surv-camera-grid {
@@ -260,43 +261,13 @@
         .timeline-post { background-color: var(--warning-soft); color: var(--warning); }
         .timeline-labels { color: var(--on-surface-variant); font-size: var(--fs-caption); }
 
-        /* Simple mode shows every tab on one page (data-ot-flat-simple, app-tabs.js): no tab strip, and
-           Apply floats bottom-right, out of flow, only while something is unsaved. */
-        html[data-od-ui="simple"] body.ot-tabs-on .main-content > .bottom-tabs.is-inflow {
-            height: 0;
-            margin: 0;
-            padding: 0;
-            background: none;
-            box-shadow: none;
-            /* A filter would make this bar the fixed pill's containing block. */
-            -webkit-backdrop-filter: none;
-            backdrop-filter: none;
-        }
-        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tabs-track,
-        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tab-action #btnApply:not(.has-changes) { display: none; }
-        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action {
-            position: fixed;
-            right: 24px;
-            bottom: 24px;
-            left: auto;
-            margin: 0;
-            padding: 0;
-            background: none;
-        }
-        [dir="rtl"][data-od-ui="simple"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: auto; left: 24px; }
-        html[data-od-ui="simple"] body.ot-tabs-on .bottom-tab-action #btnApply { box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24); }
-        /* Room for the pill under the last tile, kept while it is hidden so nothing moves. */
-        html[data-od-ui="simple"] body.ot-tabs-on .main-content .page-body { padding-bottom: 96px; }
-        @media (max-width: 768px) {
-            html.has-bottom-nav[data-od-ui="simple"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action {
-                bottom: 92px;
-                bottom: calc(var(--bottom-nav-h) + 16px + env(safe-area-inset-bottom, 0px));
-            }
-        }
-        /* Car: clear of the overlays along the WebView's side edges. */
-        html[data-od-ui="simple"][data-android-embed="1"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: 64px; }
-        [dir="rtl"][data-od-ui="simple"][data-android-embed="1"] body.ot-tabs-on .bottom-tabs.is-inflow .bottom-tab-action { right: auto; left: 64px; }
-
+        /* New interface (#1944): shared/one-page.css. The advanced settings come under their classic tab name. */
+        html[data-od-ui] .page-body > [data-tab="detection"] { order: 1; }
+        html[data-od-ui] .page-body > [data-tab="recording"] { order: 2; }
+        html[data-od-ui] .page-body > [data-tab="oem"] { order: 3; }
+        /* Car: the Simple page fits its 548px window. */
+        html[data-od-ui="simple"][data-android-embed="1"] .main-content .page-body { padding-bottom: 0; }
+        [data-android-embed="1"] .rec-row { min-height: 56px; }
     </style>
     <link rel="stylesheet" href="../shared/leaflet.css" />
     <script src="../shared/leaflet.js"></script>
@@ -331,7 +302,7 @@
             <!-- Simple mode: "Custom settings active" note (app-shell.js) -->
             <div data-od-custom-slot></div>
             <!-- Summary tile above the section tabs: title + badge, master switch, today's readouts. -->
-            <div class="r-hero surv-hero" data-hero-badge="survStatusBadge">
+            <div class="r-hero surv-hero rec-classic" data-hero-badge="survStatusBadge">
                 <span class="r-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
                 <div class="card-header">
                     <div class="card-title r-hero-title">
@@ -367,9 +338,55 @@
                 </div>
             </div>
 
-            <div class="page-body" data-ot-flat-simple>
+            <div class="page-body" data-ot-flat-simple="always">
+                <div class="rec-new">
+                    <section class="card rec-dash" id="survDash">
+                        <label class="rec-row rec-main">
+                            <span class="rec-chip" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>
+                            <span class="rec-row-text"><span class="setting-name" id="survDashName" data-i18n="surveillance.mode">Sentry</span><span class="rec-state" id="survDashState" role="status"></span></span>
+                            <span class="toggle-switch"><input type="checkbox" id="survDashOn" disabled aria-labelledby="survDashName" aria-describedby="survDashState" onchange="SurvSettings.setSentry(this.checked)"><span class="toggle-slider"></span></span>
+                        </label>
+                        <div class="rec-fix" id="survFix" hidden><span id="survFixText"></span><button type="button" class="btn btn-primary" id="survFixBtn" onclick="SurvSettings.fixParked()" data-i18n="surveillance.simple_fix_button">Keep it running</button></div>
+                        <div class="rec-when" id="survWhen">
+                            <h2 class="rec-when-title" id="survWhenTitle"></h2>
+                            <div class="rec-when-list" role="radiogroup" aria-labelledby="survWhenTitle">
+                                <label><input type="radio" name="survDo" value="silent" disabled onchange="SurvSettings.chooseDeterrent(this.value)"><span data-i18n="surveillance.simple_record">Just record</span></label>
+                                <label><input type="radio" name="survDo" value="flash_lights" disabled onchange="SurvSettings.chooseDeterrent(this.value)"><span data-i18n="surveillance.simple_lights">Flash the lights</span></label>
+                                <label><input type="radio" name="survDo" value="find_car" disabled onchange="SurvSettings.chooseDeterrent(this.value)"><span data-i18n="surveillance.simple_horn">Horn and lights</span></label>
+                            </div>
+                        </div>
+                        <a class="rec-note" id="survNeedAccount" href="byd-cloud.html" hidden><span data-i18n="surveillance.simple_need_account">Lights and horn may need your BYD account.</span><b data-i18n="surveillance.simple_connect">Connect</b></a>
+                    </section>
+                    <section class="card">
+                        <label class="rec-row">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+                            <span class="rec-row-text"><span class="setting-name" id="survSafeName" data-i18n="surveillance.simple_safe">Pause at safe places</span></span>
+                            <span class="toggle-switch"><input type="checkbox" id="survSafeOn" disabled aria-labelledby="survSafeName" onchange="SafeLocations.setFeature(this.checked)"><span class="toggle-slider"></span></span>
+                        </label>
+                        <div id="survPlaces" hidden></div>
+                        <a class="rec-row" href="events.html?filter=sentry">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>
+                            <span class="rec-row-text" data-i18n="nav.events">Events</span><span class="rec-row-value num" id="survSimpleToday"></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                        </a>
+                        <a class="rec-row" href="storage.html">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2l3.5-7h13z"/><path d="M2 12v6a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-6M6 15.5h.01"/></svg>
+                            <span class="rec-row-text" data-i18n="surveillance.tab_storage">Storage</span><span class="rec-row-value" id="survSimpleStorage"></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                        </a>
+                    </section>
+                    <div data-od-advanced-slot></div>
+                </div>
+                <h2 class="rec-group" data-tab="general" data-i18n="surveillance.tab_general">General</h2>
+                <h2 class="rec-group" data-tab="detection" data-i18n="surveillance.tab_detection">Detection</h2>
+                <h2 class="rec-group" data-tab="recording" data-i18n="surveillance.tab_recording">Recording</h2>
+                <h2 class="rec-group" data-tab="oem" data-i18n="surveillance.tab_oem">Dashcam</h2>
                 <!-- Surveillance Mode settings -->
-                <div class="card" data-tab="general">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="general">
+                    <div class="card-header rec-head">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0M12 2v10"/></svg>
+                            <span data-i18n="surveillance.parked_title">While parked</span>
+                        </div>
+                    </div>
                     <div class="card-body">
                         <!-- Operating mode: ON+OFF (keep working while parked) vs ON only (sleep after car off) -->
                         <div class="setting-row">
@@ -543,28 +560,11 @@
                         <div class="setting-row" id="survByd100fParkedSentryRow" style="display:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.byd100f_parked_sentry">Experimental: Sentry while parked on BYD100F</div>
-                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Sentry use the cameras while the car is parked, but only during the first ~4 minutes after you switch the car off: this car powers its cameras down after that, so Sentry stops recording until you switch the car on again. Warning: on BYD100F head units OverDrive's parked camera stream can freeze the car's own cameras (360 and reverse view) until the head unit is rebooted. Applies from the next time you switch the car off.</div>
+                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_sentry_desc">Off by default. Lets Sentry use the cameras while the car is parked. OverDrive only keeps the car's control unit awake, without the car's own sentry mode. If the car still powers its cameras down, Sentry closes the camera until you switch the car on again. Warning: on BYD100F head units a parked camera stream has frozen the car's own cameras (360 and reverse view) until a reboot. Applies from the next time you switch the car off.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="survByd100fParkedSentry" disabled onchange="SurvSettings.toggleByd100fParkedSentry()">
-                                    <span class="toggle-slider"></span>
-                                </label>
-                            </div>
-                        </div>
-
-                        <!-- BYD100F only (#1911): test switch that lifts the parked window's
-                             4-min camera limit. Shown only while the opt-in above is on
-                             (SurvSettings.applyByd100fParkedSentryUI). Turning ON asks for
-                             confirmation. -->
-                        <div class="setting-row" id="survByd100fParkedNoTimeLimitRow" style="display:none;">
-                            <div class="setting-info">
-                                <div class="setting-name" data-i18n="surveillance.byd100f_parked_no_limit">Test: no 4-minute limit while parked (BYD100F)</div>
-                                <div class="setting-desc" data-i18n="surveillance.byd100f_parked_no_limit_desc">For testing only, off by default. Keeps the parked camera open past the first 4 minutes after you switch the car off, to test whether the car still powers its cameras down at about 5-6 minutes. Sentry still closes the camera as soon as the car starts powering the cameras down. Warning: lifting the limit can lock the car's cameras (360 and reverse view) until the head unit is rebooted.</div>
-                            </div>
-                            <div class="setting-control">
-                                <label class="toggle-switch">
-                                    <input type="checkbox" id="survByd100fParkedNoTimeLimit" disabled onchange="SurvSettings.toggleByd100fParkedNoTimeLimit()">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
@@ -616,13 +616,25 @@
                         <div class="setting-row" data-advanced="1" id="survAssistOffDmsRow">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="surveillance.assist_off_dms">Driver monitoring (Cabin Perception) off every time the car turns on</div>
-                                <div class="setting-desc" data-i18n="surveillance.assist_off_dms_desc">Asks the car to turn the driver monitoring switches (monitoring, fatigue, attention) off each time the car turns on. OverDrive cannot see whether the switches really changed, so look in Settings › Cabin Perception on the car.</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_dms_readback_desc">Turns the driver monitoring switches (monitoring, fatigue, attention, or only the distraction alerts, as chosen below) off each time the car turns on, then checks that they are off. If the car turns them back on within the first 5 minutes, OverDrive switches them off again (up to 3 times). Only while the car is stopped, unless &quot;Apply even when already driving&quot; is on.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="survAssistOffDms" disabled onchange="SurvSettings.toggleAssistOff('dms')">
                                     <span class="toggle-slider"></span>
                                 </label>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="survAssistOffDmsModeRow" style="display:none;">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.assist_off_dms_mode">Driver monitoring: what to turn off</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_dms_mode_desc">&quot;Distraction alerts only&quot; keeps monitoring and the fatigue warning on and turns only the distraction (attention) alerts off.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-control" id="survAssistOffDmsMode" disabled onchange="SurvSettings.setAssistOffDmsMode(this.value)">
+                                    <option value="all" data-i18n="surveillance.assist_off_dms_mode_all">All three switches</option>
+                                    <option value="distraction" data-i18n="surveillance.assist_off_dms_mode_distraction">Distraction alerts only</option>
+                                </select>
                             </div>
                         </div>
                         <div class="setting-row" data-advanced="1" id="survAssistOffSlwRow">
@@ -633,6 +645,18 @@
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="survAssistOffSlw" disabled onchange="SurvSettings.toggleAssistOff('slw')">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="setting-row" data-advanced="1" id="survAssistOffChimeRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.assist_off_chime">Speed-limit change chime off every time the car turns on</div>
+                                <div class="setting-desc" data-i18n="surveillance.assist_off_chime_desc">Turns off the chime the car plays when the speed limit changes, each time the car turns on, then checks that it is off. If the car turns it back on within the first 5 minutes, OverDrive switches it off again (up to 3 times). Only while the car is stopped, unless &quot;Apply even when already driving&quot; is on.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survAssistOffChime" disabled onchange="SurvSettings.toggleAssistOff('chime')">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
@@ -706,7 +730,7 @@
                 </div>
 
                 <!-- Safe Locations -->
-                <div class="card" data-tab="detection">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="detection">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
@@ -774,7 +798,7 @@
                 </div>
 
                 <!-- Detection Settings -->
-                <div class="card" data-advanced="1" data-tab="detection">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="detection">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -1050,7 +1074,7 @@
                      Advanced tab; folded back into Detection (the motion-detection
                      diagnostics are conceptually adjacent). Input IDs preserved so
                      SurvSettings.updateV2Dev() / loadConfig() bindings keep working. -->
-                <div class="card" data-advanced="1" data-tab="detection">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="detection">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
@@ -1086,7 +1110,7 @@
                 </div>
 
                 <!-- Detection Zones (Per-Camera ROI) -->
-                <div class="card" data-advanced="1" data-tab="detection">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="detection">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="M3 9h18"/></svg>
@@ -1142,7 +1166,7 @@
                 </div>
 
                 <!-- Surveillance Schedule -->
-                <div class="card" data-advanced="1" data-tab="general">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -1185,7 +1209,7 @@
                      daemon's ParkingController starts/stops live on the flip.
                      Deliberately separate from the sentry toggles above: it
                      never changes detection, triggers or recording. -->
-                <div class="card" data-advanced="1" data-tab="general" id="parking">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="general" id="parking">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg>
@@ -1294,7 +1318,7 @@
 
                 <!-- Screen Deterrent — placed BEFORE cloud deterrent because
                      it works out-of-the-box without any external service. -->
-                <div class="card" data-advanced="1" data-tab="general">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
@@ -1464,7 +1488,7 @@
                 </div>
 
                 <!-- Cloud Deterrent (was: Deterrent Action) -->
-                <div class="card" data-tab="general">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
@@ -1548,7 +1572,7 @@
                 <!-- Parked impact watch (opt-in). Reads the head unit's accelerometer only while
                      the car is off and sentry is armed; confirmed detections create event clips,
                      send notifications and may trigger the independent impact deterrent. -->
-                <div class="card" data-advanced="1" data-tab="general">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
@@ -1618,7 +1642,7 @@
                      shared between both pages and surfaces here too so a
                      privacy-paranoid user setting up sentry surveillance
                      can find it without bouncing between pages. -->
-                <div class="card" data-advanced="1" data-tab="general">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="general">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1666,7 +1690,7 @@
                 </div>
 
                 <!-- Recording Settings -->
-                <div class="card" data-advanced="1" data-tab="recording">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="recording">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg>
@@ -1813,7 +1837,7 @@
                      immediately (not via the Apply button), mirroring the
                      dashcam layout card. Reuses the recording.layout_* i18n
                      strings (already translated everywhere). -->
-                <div class="card" data-advanced="1" data-tab="recording">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="recording">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1861,7 +1885,7 @@
                 <!-- Surveillance telemetry overlay. Separate master toggle AND
                      separate field selection from the ACC-on recording overlay;
                      both live in the same `telemetry-overlay` API. -->
-                <div class="card" data-advanced="1" data-tab="recording">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="recording">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1896,7 +1920,7 @@
                 </div>
 
                 <!-- Floating status-pill preferences shared with Android Settings → Overlay. -->
-                <div class="card" data-advanced="1" data-tab="recording" id="statusOverlaySettings">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="recording" id="statusOverlaySettings">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1957,7 +1981,7 @@
                      Hidden on dilink4 cars: HAL emits a clean 2x2 mosaic
                      natively and the legacy-mode shader branch is not
                      exercised on those firmwares. -->
-                <div class="card" data-advanced="1" data-tab="recording" id="survRectifyCard">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="recording" id="survRectifyCard">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1994,7 +2018,7 @@
                 </div>
 
                 <!-- Event storage location + limit live on the Storage page. -->
-                <a class="card r-link-card" href="storage.html" data-tab="recording">
+                <a class="card r-link-card rec-classic" href="storage.html" data-tab="recording">
                     <span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span>
                     <span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="surveillance.storage_location_desc">Choose where to save Sentry events</span></span>
                     <svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
@@ -2005,7 +2029,7 @@
                      Off | Continuous | Smart. Smart = follow pano motion
                      detection (write dvr_*.mp4 alongside event_*.mp4 on
                      each surveillance trigger). -->
-                <div class="card" data-advanced="1" data-tab="oem" id="oemDashcamMainCard">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="oem" id="oemDashcamMainCard">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -2083,7 +2107,7 @@
                 </div>
 
                 <!-- Native DVR (com.byd.cdr) — same surface as recording.html. -->
-                <div class="card" data-advanced="1" data-tab="oem" id="oemNativeDvrCard" style="display:none;">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="oem" id="oemNativeDvrCard" style="display:none;">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -2106,7 +2130,7 @@
                         </div>
                     </div>
                 </div>
-                <a class="card r-link-card" href="storage.html" data-advanced="1" data-tab="oem"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.cdr_reserved">Reserved Space for Overdrive</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+                <a class="card r-link-card rec-classic" href="storage.html" data-advanced="1" data-tab="oem"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.cdr_reserved">Reserved Space for Overdrive</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
             </div>
         </main>
 
@@ -2128,8 +2152,8 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1"></script>
-    <script src="../shared/safe-locations.js?v=7"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2"></script>
+    <script src="../shared/safe-locations.js?v=8"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>
     <script>

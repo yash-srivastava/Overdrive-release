@@ -6,7 +6,7 @@
     <title data-i18n="app.automations_title">Automations - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=41"></script>
     <!--
       Bottom-tab manifest for Automations — five task-based tabs:
         Automations — automation list (or empty-state with a CTA that switches to Add)
@@ -36,7 +36,7 @@
             return false;
         };
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="stylesheet" href="../shared/automations.css?v=av58">
@@ -335,6 +335,19 @@
                             <div class="setting-control">
                                 <label class="toggle-switch">
                                     <input type="checkbox" role="switch" id="safetyScreenMedia" data-safety-key="screenMedia" checked aria-labelledby="safetyScreenMediaName" aria-describedby="safetyScreenMediaDesc" onchange="AutomationSettings.saveSafetySetting(this)">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" id="safetyClusterAppWindowName" data-i18n="automation.safety_cluster_app_window">App window on the cluster</div>
+                                <div class="setting-desc" id="safetyClusterAppWindowDesc" data-i18n="automation.safety_cluster_app_window_desc">Block automations from opening an app window on the driver cluster. The head-unit screen remains available.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" role="switch" id="safetyClusterAppWindow" data-safety-key="clusterAppWindow" checked aria-labelledby="safetyClusterAppWindowName" aria-describedby="safetyClusterAppWindowDesc" onchange="AutomationSettings.saveSafetySetting(this)">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>

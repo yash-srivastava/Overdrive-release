@@ -16,8 +16,10 @@ class WidgetsInterestTest {
     fun aCurrentLauncherIsTakenAtItsWord() {
         // 4 added the dashcam recording, which asks for no interest; 5 the Widget Builder readings, asked for by group;
         // 6 the live power while a power card shows; 7 the joined network while the Connections dropdown is open;
-        // 8 the car values, asked for by key (setValueKeys), not by interest bits
-        assertEquals(8, WidgetsContract.VERSION)
+        // 8 the car values, asked for by key (setValueKeys), not by interest bits; 9 the audio sources while a Music card
+        // shows, and afresh while the source picker is open
+        assertEquals(9, WidgetsContract.VERSION)
+        val audio = WidgetsContract.INTEREST_AUDIO or WidgetsContract.INTEREST_AUDIO_PICKER
         for (v in 3..WidgetsContract.VERSION) {
             assertEquals(weather or air, WidgetsContract.interestOf(v, weather or air))
             // the owner hides the air quality: the weather alone
@@ -25,6 +27,7 @@ class WidgetsInterestTest {
             assertEquals(charging, WidgetsContract.interestOf(v, charging))
             assertEquals(0, WidgetsContract.interestOf(v, 0))
             assertEquals(WidgetsContract.INTEREST_CONNECTIONS, WidgetsContract.interestOf(v, WidgetsContract.INTEREST_CONNECTIONS))
+            assertEquals(audio, WidgetsContract.interestOf(v, audio))
         }
     }
 

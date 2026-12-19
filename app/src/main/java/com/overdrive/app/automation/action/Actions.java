@@ -784,7 +784,8 @@ public class Actions {
                         new Label("sport", "automation.brake_sport"),
                         new Label("toggle", "automation.toggle"))));
         // Media transport (play/pause/next/prev) via AudioManager.dispatchMediaKeyEvent
-        // — controls whatever media app currently holds the session (radio, BT, etc.).
+        // — controls whatever media app currently holds the session (radio, BT, etc.);
+        // source_next moves to the next audio source through core's audio-source model.
         addAction(new ApiAction(
                 new Label("mediaControl", "automation.media_control"),
                 "automation.media_control_description",
@@ -797,7 +798,9 @@ public class Actions {
                         new Label("play", "automation.media_play"),
                         new Label("pause", "automation.media_pause"),
                         new Label("next", "automation.media_next"),
-                        new Label("previous", "automation.media_previous"))));
+                        new Label("previous", "automation.media_previous"),
+                        // audiosrc: the next audio source (radio, Bluetooth, an app…) that can play now
+                        new Label("source_next", "automation.media_source_next"))));
         // Volume up / down — one relative step on a chosen channel (value carries the
         // direction: +1 up / -1 down; the daemon clamps to the stream max).
         addAction(new ApiAction(
@@ -1517,6 +1520,15 @@ public class Actions {
                 "automation.mqtt_publish_description"));
 
         // Shell command — the free-text StringType variable is defined inside
+        // Send a command (a package-limited broadcast, in-process) to an app.
+        addAction(new AppCommandAction(
+                new Label(AppCommandAction.TYPE, "automation.app_command"),
+                "automation.app_command_description"));
+        // Open an app's window on the cluster while it projects, otherwise on the head unit.
+        addAction(new OpenAppWindowAction(
+                new Label(OpenAppWindowAction.TYPE, "automation.open_app_window"),
+                "automation.open_app_window_description"));
+
         // ShellAction. Autonomous exec, so it self-gates on the dedicated
         // automation.allowShell flag (toggle on the Automations page) at fire
         // time (off → logged no-op). Registered last so curated actions lead.

@@ -1955,7 +1955,23 @@ class DashboardFragment : Fragment() {
         var saveInFlight = false
         resetButton.isEnabled = false
 
-        capInput.doAfterTextChanged { capLayout.error = null }
+        // Only an owner edit makes the capacity typed; prefills go through prefillCapacity.
+        var capEdited = false
+        var capPrefilling = false
+        var prefilledKwh = 0.0
+        capInput.doAfterTextChanged {
+            capLayout.error = null
+            if (!capPrefilling) capEdited = true
+        }
+        fun prefillCapacity(kwh: Double) {
+            capPrefilling = true
+            // Locale.ROOT: the field accepts only ASCII digits and '.', so a localized
+            // prefill ("82,5", Arabic digits) could not be saved again.
+            capInput.setText(String.format(java.util.Locale.ROOT, "%.1f", kwh))
+            capPrefilling = false
+            capEdited = false
+            prefilledKwh = kwh
+        }
 
         // Placeholders from the start: the fetch below is off the main thread,
         // and filling empty rows on its return would resize the live dialog.
@@ -1970,7 +1986,9 @@ class DashboardFragment : Fragment() {
         // carries the manifest's canonical nominalKwh so picking a model
         // can auto-fill the capacity input. The list is refreshed from
         // the manifest below.
-        data class ModelEntry(val id: String, val title: String, val nominalKwh: Double)
+        // packChoice: the manifest lists several pack sizes, so the car picks its own.
+        data class ModelEntry(
+            val id: String, val title: String, val nominalKwh: Double, val packChoice: Boolean)
         val modelEntries = mutableListOf<ModelEntry>()
         var selectedModelId: String? = null
         var modelSelectionChanged = false
@@ -1984,11 +2002,7 @@ class DashboardFragment : Fragment() {
                 // edit it before saving — this is just a sensible starting
                 // value rather than leaving the field showing the previous
                 // model's number.
-                if (entry.nominalKwh > 0) {
-                    // Locale.ROOT: the field accepts only ASCII digits and '.', so a localized
-                    // prefill ("82,5", Arabic digits) could not be saved again.
-                    capInput.setText(String.format(java.util.Locale.ROOT, "%.1f", entry.nominalKwh))
-                }
+                if (entry.nominalKwh > 0) prefillCapacity(entry.nominalKwh)
             }
         }
 
@@ -2073,7 +2087,12 @@ class DashboardFragment : Fragment() {
                             // doesn't carry a value for it; the dropdown
                             // listener treats 0 as "don't touch the input".
                             val kwh = m.optDouble("nominalKwh", 0.0)
-                            if (id.isNotEmpty()) modelIds.add(ModelEntry(id, title, kwh))
+                            val packs = m.optJSONArray("packKwh")
+                            val packChoice = packs != null && (0 until packs.length()).any {
+                                val size = packs.optDouble(it, Double.NaN)
+                                size.isFinite() && size > 0 && size != kwh
+                            }
+                            if (id.isNotEmpty()) modelIds.add(ModelEntry(id, title, kwh, packChoice))
                         }
                     }
                 }
@@ -2094,7 +2113,7 @@ class DashboardFragment : Fragment() {
                 if (!isAdded || view == null) return@post
 
                 // Capacity input — current user value if any.
-                if (initialKwh > 0) capInput.setText(String.format(java.util.Locale.ROOT, "%.1f", initialKwh))
+                if (initialKwh > 0) prefillCapacity(initialKwh)
 
                 // Model dropdown — populate using a Material adapter so the
                 // popup uses M3 list-item styling. setText(filter=false) sets
@@ -2222,15 +2241,27 @@ class DashboardFragment : Fragment() {
                 } else {
                     raw
                 }
-                val kwh = normalized.toDoubleOrNull()
+                // An untouched prefill saves the exact figure it shows rounded (82.56 as "82.6").
+                val kwh = if (!capEdited && prefilledKwh > 0 &&
+                    raw == String.format(java.util.Locale.ROOT, "%.1f", prefilledKwh)) prefilledKwh
+                    else normalized.toDoubleOrNull()
                 if (kwh == null || !kwh.isFinite() || kwh < 5.0 || kwh > 120.0) {
                     capLayout.error = getString(R.string.vehicle_dialog_invalid_capacity)
+                    return@setOnClickListener
+                }
+                // The untouched default of a model with several pack sizes is not a typed
+                // capacity: the car picks its size, as for a plain model pick.
+                val entry = modelEntries.firstOrNull { it.id == selectedModelId }
+                val keepDefault = !capEdited && entry != null && entry.packChoice &&
+                    raw == String.format(java.util.Locale.ROOT, "%.1f", entry.nominalKwh)
+                if (keepDefault && !modelSelectionChanged) {
+                    dialog.dismiss()
                     return@setOnClickListener
                 }
                 completionDeferred = true
                 setSaving(true)
                 postNominalAndModel(
-                    kwh,
+                    kwh.takeUnless { keepDefault },
                     selectedModelId.takeIf { modelSelectionChanged },
                 ) { error ->
                     if (error == null) {
@@ -2299,8 +2330,9 @@ class DashboardFragment : Fragment() {
         }
     }
 
+    /** [kwh] null with a model saves the pick without a typed kWh, so the car picks the size. */
     private fun postNominalAndModel(
-        kwh: Double,
+        kwh: Double?,
         modelId: String?,
         onComplete: ((String?) -> Unit)? = null,
     ) {
@@ -2313,17 +2345,19 @@ class DashboardFragment : Fragment() {
                     "/api/models/selected",
                     org.json.JSONObject()
                         .put("modelId", modelId)
-                        .put("nominalKwh", kwh),
+                        .put("nominalKwh", kwh ?: org.json.JSONObject.NULL),
                     "ok",
                     networkError,
                 )
-            } else {
+            } else if (kwh != null) {
                 postJsonResult(
                     "/api/performance/soh/nominal",
                     org.json.JSONObject().put("nominalKwh", kwh),
                     "success",
                     networkError,
                 )
+            } else {
+                null
             }
 
             mainHandler.post {

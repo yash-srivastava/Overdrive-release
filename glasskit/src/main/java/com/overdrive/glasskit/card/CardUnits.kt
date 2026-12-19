@@ -11,6 +11,25 @@ internal fun CardTxt.tempDeci(deciC: Int, fahrenheit: Boolean): CardTxt = when {
     else -> fixed(deciC / 10f, 1)
 }
 
+/**
+ * climate-parity: a climate setpoint in tenths of °C as the car's own dial shows it ([ClimateDial]): the whole figure,
+ * or LO or HI; a dash when unknown.
+ */
+internal fun CardTxt.setpointDeci(deciC: Int, fahrenheit: Boolean): CardTxt {
+    if (deciC == NONE) return add('–')
+    val c = deciC / 10f
+    val n = com.overdrive.glasskit.car.ClimateDial.notch(c, fahrenheit)
+    return when (n) {
+        com.overdrive.glasskit.car.ClimateDial.lo(fahrenheit) -> add(com.overdrive.glasskit.car.ClimateDial.LO)
+        com.overdrive.glasskit.car.ClimateDial.hi(fahrenheit) -> add(com.overdrive.glasskit.car.ClimateDial.HI)
+        else -> int(n)
+    }
+}
+
+/** climate-parity: whether [setpointDeci] is a figure (a degree sign goes after it), not LO, HI or the dash. */
+internal fun setpointNumeric(deciC: Int, fahrenheit: Boolean): Boolean =
+    deciC != NONE && com.overdrive.glasskit.car.ClimateDial.numeric(deciC / 10f, fahrenheit)
+
 /** Whole degrees as shown, from tenths of °C ([NONE] stays [NONE]). */
 internal fun degreesOfDeci(deciC: Int, fahrenheit: Boolean): Int =
     if (deciC == NONE) NONE else GlassUnits.degrees(deciC / 10f, fahrenheit)

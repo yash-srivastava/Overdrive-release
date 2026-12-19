@@ -20,9 +20,10 @@ public final class BarContract {
      * ({@link #SURFACE_TOP}) over BYD's status bar on every app, {@link BarSpec#topBar}, the top fields of
      * {@link BarState} and {@link IRailsBar#openPullDown}. 8: {@link BarState#nativeMode}, what our bar does over BYD's
      * camera view, and {@link BarState#heldTaps}, the taps core holds off on it in R. 9: {@link BarState#fitPx}, the
-     * bar drawn at BYD's own bar's height at the bottom of a band that reaches up to BYD's camera view.
+     * bar drawn at BYD's own bar's height at the bottom of a band that reaches up to BYD's camera view. 10:
+     * {@link IRailsBar#setLayer}, a surface's layer made opaque while every pixel the launcher draws into it is.
      */
-    public static final int VERSION = 9;
+    public static final int VERSION = 10;
 
     /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
     public static final int VERSION_ROTATE_SCREEN = 5;
@@ -46,6 +47,12 @@ public final class BarContract {
      * itself at BYD's bar's height) for a launcher that doesn't say it is this new.
      */
     public static final int VERSION_BAR_FIT = 9;
+
+    /**
+     * The first {@link #VERSION} whose core takes {@link IRailsBar#setLayer}: a band whose every pixel is opaque gets an
+     * opaque layer, so SurfaceFlinger leaves out what lies under it (BYD's status and navigation bars).
+     */
+    public static final int VERSION_LAYER = 10;
 
     // ── Our bar over BYD's own screens (BarState.nativeMode, from VERSION_HELD_TAPS) ──────────────────────────────
     /** No BYD screen holds the bar (or an older core): our bar as ever. */
@@ -185,6 +192,14 @@ public final class BarContract {
      * the home. BYD's status bar stays shown under it; nothing about the display changes.
      */
     public static final int SURFACE_TOP = 2;
+
+    // ── A surface's layer ({@link IRailsBar#setLayer}, from {@link #VERSION_LAYER}) ──────────────────────────────────
+    /** As core made it: blended over whatever lies under it. */
+    public static final int LAYER_TRANSLUCENT = 0;
+    /** Every pixel opaque: SurfaceFlinger leaves out what the surface covers. */
+    public static final int LAYER_OPAQUE = 1;
+    /** {@link IBarCallback#onLayer}'s epoch when this core can't change layers on this head unit: don't ask again. */
+    public static final int LAYER_EPOCH_NONE = -1;
 
     // ── Keys ───────────────────────────────────────────────────────────────────────────────────────────────────────
     public static final int KEY_BACK = 1;

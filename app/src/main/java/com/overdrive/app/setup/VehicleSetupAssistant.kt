@@ -50,7 +50,9 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class VehicleSetupAssistant(private val activity: MainActivity) {
 
-    private data class Model(val id: String, val name: String, val nominalKwh: Double?)
+    // packKwh: the sizes the car picks from, when the manifest lists more than one.
+    private data class Model(
+        val id: String, val name: String, val nominalKwh: Double?, val packKwh: List<Double>)
 
     private enum class Step { STORAGE, SERVICE, MODEL, CAMERA_MODE, VERIFY }
 
@@ -350,6 +352,8 @@ class VehicleSetupAssistant(private val activity: MainActivity) {
         } else {
             addRow(rows, R.drawable.ic_directions_car, model.name,
                 if (!plan.changeModel) activity.getString(R.string.vehicle_setup_row_unchanged)
+                else if (model.packKwh.size > 1) activity.getString(R.string.vehicle_setup_row_kwh,
+                    model.packKwh.joinToString(" / ") { String.format(Locale.getDefault(), "%.1f", it) })
                 else model.nominalKwh?.let {
                     activity.getString(R.string.vehicle_setup_row_kwh,
                         String.format(Locale.getDefault(), "%.1f", it))
@@ -654,8 +658,10 @@ class VehicleSetupAssistant(private val activity: MainActivity) {
         // Any model POST resets battery health, so an unchanged car is never re-sent.
         if (savedModelId() == targetId) return Outcome.Skipped()
         val body = JSONObject().put("modelId", targetId)
-        loadModels(appContext).firstOrNull { it.id == targetId }?.nominalKwh
-            ?.let { body.put("nominalKwh", it) }
+        val model = loadModels(appContext).firstOrNull { it.id == targetId }
+        // Several pack sizes: saved without a typed kWh, so the car picks its own.
+        if (model != null && model.packKwh.size > 1) body.put("nominalKwh", JSONObject.NULL)
+        else model?.nominalKwh?.let { body.put("nominalKwh", it) }
         val deadline = System.currentTimeMillis() + MODEL_DEADLINE_MS
         var attempt = 0
         var reason: String? = null
@@ -960,10 +966,18 @@ class VehicleSetupAssistant(private val activity: MainActivity) {
                 val entry = array.optJSONObject(i) ?: continue
                 val id = entry.optString("id", "")
                 if (id.isEmpty()) continue
-                val kwh = entry.optDouble("nominalKwh", Double.NaN)
+                val kwh = entry.optDouble("nominalKwh", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
                 val name = if (id == "seagull") context.getString(R.string.vehicle_model_seagull)
                     else entry.optString("name", id)
-                list.add(Model(id, name, kwh.takeIf { it.isFinite() && it > 0.0 }))
+                val listed = entry.optJSONArray("packKwh")
+                val sizes = sortedSetOf<Double>()
+                if (kwh != null && listed != null) {
+                    sizes.add(kwh)
+                    for (j in 0 until listed.length()) {
+                        listed.optDouble(j, Double.NaN).takeIf { it.isFinite() && it > 0.0 }?.let { sizes.add(it) }
+                    }
+                }
+                list.add(Model(id, name, kwh, if (sizes.size > 1) sizes.toList() else emptyList()))
             }
         }
         list

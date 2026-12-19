@@ -22,6 +22,8 @@ public class VoiceSessionClientContractTest {
             "src/main/java/com/overdrive/app/server/GenAiApiHandler.java";
     private static final String SOCKET =
             "src/main/java/com/overdrive/app/server/GenAiVoiceWebSocket.java";
+    private static final String CLOUD_SOCKET =
+            "src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java";
 
     @Test
     public void gateIsCheckedBeforeThePost() throws Exception {
@@ -94,6 +96,25 @@ public class VoiceSessionClientContractTest {
     }
 
     @Test
+    public void realtimeAndCloudVoiceSessionsNeverRunTogether() throws Exception {
+        String realtime = readProjectFile(SOCKET);
+        int setActive = realtime.indexOf("ACTIVE.compareAndSet(null, session)");
+        assertTrue(setActive >= 0);
+        int cloudCheck = realtime.indexOf("CloudVoiceWebSocket.isActive()");
+        assertTrue(cloudCheck > setActive);
+        int run = realtime.indexOf("session.run();", cloudCheck);
+        assertTrue(run > cloudCheck);
+        assertTrue(realtime.substring(cloudCheck, run).contains("return;"));
+
+        String cloud = readProjectFile(CLOUD_SOCKET);
+        int cloudSet = cloud.indexOf("ACTIVE.compareAndSet(null, session)");
+        assertTrue(cloudSet >= 0);
+        int realtimeCheck = cloud.indexOf("GenAiVoiceWebSocket.activeSessionId() != null");
+        assertTrue(realtimeCheck > cloudSet);
+        assertTrue(cloud.indexOf("session.run();", realtimeCheck) > realtimeCheck);
+    }
+
+    @Test
     public void connectCodesMapToConnectFailedOnlyBeforeLive() throws Exception {
         String src = readProjectFile(CLIENT);
         String reason = block(src, "    private String failureReasonLocked() {");
@@ -158,6 +179,60 @@ public class VoiceSessionClientContractTest {
         assertTrue(src.contains("LIVE_TIMEOUT_MS = 8_000"));
         assertFalse(src.contains("60_000"));
         assertTrue(src.contains("10_000"));
+    }
+
+    @Test
+    public void setAudioChannelMovesReplyAudioToTheNewChannel() throws Exception {
+        String src = readProjectFile(CLIENT);
+        // The reply channel starts as the configured one; both fields are guarded by stateLock.
+        assertTrue(src.contains("private String replyChannel;"));
+        assertTrue(src.contains("private boolean replacePlayerWhenIdle;"));
+        String ctor = block(src, "    private VoiceSessionClient(Context app, String language, String audioChannel, int frameMs,");
+        assertTrue(ctor.contains("this.replyChannel = audioChannel == null ? \"media\" : audioChannel;"));
+        // A no-op when the channel is unchanged; the change is made under stateLock.
+        String set = block(src, "    public void setAudioChannel(String channel) {");
+        assertTrue(set.contains("if (channel == null) return;"));
+        assertTrue(set.contains("synchronized (stateLock) {"));
+        assertTrue(set.contains("if (ended.get() || channel.equals(replyChannel)) return;"));
+        assertTrue(set.contains("replyChannel = channel;"));
+        // An idle player is closed so the next reply opens a fresh one on the new channel.
+        assertTrue(set.contains("p.close();"));
+        assertTrue(set.contains("player = null;"));
+        // A player that is still playing finishes first and is replaced once it drains.
+        assertTrue(set.contains("if (p.isActive()) {"));
+        assertTrue(set.contains("replacePlayerWhenIdle = true;"));
+    }
+
+    @Test
+    public void aCloudVoiceSessionEndsTurnsLocallyAndWaitsForTheEngine() throws Exception {
+        String src = readProjectFile(CLIENT);
+        String onText = block(src, "    private void onText(String text) {");
+        assertTrue(onText.contains("startHeld = isCloudVoice();"));
+        String onLive = block(src, "    private void onLiveLocked(JSONObject m) {");
+        int held = onLive.indexOf("if (startHeld) {");
+        int setLive = onLive.indexOf("pump.setLive(inputRate);");
+        assertTrue(held >= 0 && setLive > held);
+        String endOfSpeech = block(src, "    public void endOfUserSpeech() {");
+        assertTrue(endOfSpeech.contains("!endsTurnLocally()"));
+        String onState = block(src, "    private void onStateLocked(String state, String reason, boolean afterClear) {");
+        int noSpeech = onState.indexOf("post(listener::onNoSpeech)");
+        int owed = onState.indexOf("turnCompleteOwed = true;");
+        assertTrue(noSpeech >= 0 && owed > noSpeech);
+    }
+
+    @Test
+    public void replyAudioPlaysOnTheReplyChannelAndReplacesADrainedPlayer() throws Exception {
+        String src = readProjectFile(CLIENT);
+        String audio = block(src, "    private void onAudio(ByteString bytes) {");
+        // The player is created on the reply channel, not the configured one.
+        assertTrue(audio.contains("p = new ReplyPlayer(app, replyChannel, outputRate, new PlayerEvents());"));
+        // A drained player flagged for replacement is closed before the next reply.
+        assertTrue(audio.contains("if (p != null && replacePlayerWhenIdle && !p.isActive()) {"));
+        assertTrue(audio.contains("p.close();"));
+        // A new player clears the replacement flag.
+        int create = audio.indexOf("p = new ReplyPlayer(app, replyChannel, outputRate, new PlayerEvents());");
+        int clear = audio.indexOf("replacePlayerWhenIdle = false;", create);
+        assertTrue(create >= 0 && clear > create);
     }
 
     private static String block(String src, String openingLine) {

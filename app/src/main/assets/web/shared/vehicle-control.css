@@ -833,6 +833,15 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
 [dir="rtl"] .vc-tile.on3::before { right: auto; left: 8px; }
 [dir="rtl"] .vc-tile.on2::before { box-shadow: 10px 0 0 currentColor; }
 [dir="rtl"] .vc-tile.on3::before { box-shadow: 10px 0 0 currentColor, 20px 0 0 currentColor; }
+/* A state the car did not report shows a dash where the dot goes, never "off". */
+.vc-tile.unknown::before {
+    content: "\2014";
+    position: absolute;
+    top: 4px; right: 8px;
+    font-size: var(--fs-label); line-height: 1;
+    color: var(--vc-text-muted);
+}
+[dir="rtl"] .vc-tile.unknown::before { right: auto; left: 8px; }
 /* The wheel heater is on/off (JS marks it on2), so it shows one dot. */
 #btnSteeringHeat.on2::before { box-shadow: none; }
 /* Reboot keeps its inline danger colour and outline; the fill makes it a danger-tonal tile. */

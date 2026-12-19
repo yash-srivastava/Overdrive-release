@@ -50,6 +50,36 @@ public class MediaTurnPolicyTest {
     }
 
     @Test
+    public void newMediaIsHeldOnlyWhenTheSourceIsKnownPlayingAndNothingHolds() {
+        assertTrue(MediaTurnPolicy.holdsNewMedia("session", true, false));
+        assertTrue(MediaTurnPolicy.holdsNewMedia("dumpsys", true, false));
+        // Not playing: nothing to hold.
+        assertFalse(MediaTurnPolicy.holdsNewMedia("session", false, false));
+        assertFalse(MediaTurnPolicy.holdsNewMedia("dumpsys", false, false));
+        // Unknown or no source: the daemon cannot see the media sessions at all.
+        assertFalse(MediaTurnPolicy.holdsNewMedia("unknown", true, false));
+        assertFalse(MediaTurnPolicy.holdsNewMedia(null, true, false));
+        // Already held: the existing hold keeps the volume down.
+        assertFalse(MediaTurnPolicy.holdsNewMedia("session", true, true));
+        assertEquals("started_in_turn", MediaTurnPolicy.NEW_MEDIA_HOLD_REASON);
+    }
+
+    @Test
+    public void onlyADifferentPlayingPackageReplacesThePausedMedia() {
+        // Another package playing replaces the paused one: the resume is no longer owed.
+        assertTrue(MediaTurnPolicy.replacesPausedMedia("com.a", "com.b"));
+        // No package was paused (null or ""): a known playing one replaces it.
+        assertTrue(MediaTurnPolicy.replacesPausedMedia(null, "com.a"));
+        assertTrue(MediaTurnPolicy.replacesPausedMedia("", "com.a"));
+        // The same package playing again (a late pause confirmation) keeps the debt.
+        assertFalse(MediaTurnPolicy.replacesPausedMedia("com.a", "com.a"));
+        // The playing package is unknown (null or ""): nothing replaces the paused one.
+        assertFalse(MediaTurnPolicy.replacesPausedMedia("com.a", null));
+        assertFalse(MediaTurnPolicy.replacesPausedMedia("com.a", ""));
+        assertFalse(MediaTurnPolicy.replacesPausedMedia(null, null));
+    }
+
+    @Test
     public void mediaVolumeIsLoweredOnlyWithTheToggleOffAndMediaPlaying() {
         assertTrue(MediaTurnPolicy.lowersVolume(true, false, true, false));
         assertFalse(MediaTurnPolicy.lowersVolume(false, false, true, false));

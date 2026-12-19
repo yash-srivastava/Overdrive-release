@@ -63,9 +63,11 @@ class RemoteDevViewBridgeService : Service() {
         // Restore saved monitoring here as well as at process startup.
         if (com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("proximity")) {
             com.overdrive.app.remoteaccess.KeyFobAccessMonitor.stop()
+            com.overdrive.app.remoteaccess.KeyFobDi5Probe.stop("service_mode")
             com.overdrive.app.remoteaccess.BluetoothAccessMonitor.stop()
         } else {
             com.overdrive.app.remoteaccess.KeyFobAccessMonitor.resumeIfEnabled(application)
+            com.overdrive.app.remoteaccess.KeyFobDi5Probe.resumeIfEnabled(application)
             com.overdrive.app.remoteaccess.BluetoothAccessMonitor.resumeIfEnabled(application)
         }
         return START_NOT_STICKY

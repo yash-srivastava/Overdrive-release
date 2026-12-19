@@ -554,8 +554,9 @@ public class PanoramicCameraGpu {
     // the log (is drawFrame even running? is the texture valid?) instead of guessing.
     private long bsDiagFrames = 0L;
     private long bsDiagLastLogMs = 0L;
-    private long bsDiagSkipScaler = 0L;   // skipped: scaler null
-    private long bsDiagSkipHidden = 0L;   // skipped: bsLayerVisible false
+    private long bsDiagSkipScaler = 0L;   // visible, scaler null
+    private long bsDiagSkipHidden = 0L;   // bsLayerVisible false
+    private long bsDiagSkipUnbound = 0L;  // visible, frame not GPU-bound
     private GpuDownscaler downscaler;
     /** Lazy-allocated full-resolution sampler for the camera-mapping dialog.
      *  Lives on the GL handler; allocates GL resources on first use. */
@@ -8304,7 +8305,8 @@ public class PanoramicCameraGpu {
             // the turn trigger sets bsLayerVisible=true picks up rendering (~66ms
             // worst-case latency, imperceptible).
             com.overdrive.app.streaming.GpuStreamScaler localBsScaler = bsStreamScaler;
-            if (localBsScaler != null && bsLayerVisible && frameGpuBound) {
+            boolean localBsVisible = bsLayerVisible;
+            if (localBsScaler != null && localBsVisible && frameGpuBound) {
                 if (USE_SURFACE_TEXTURE_CONSUMER && localBsScaler == bsStreamScaler) {
                     localBsScaler.setTextureMatrix(currentTexMatrix);
                 }
@@ -8313,10 +8315,12 @@ public class PanoramicCameraGpu {
                 // Native path: drawFrame's swapBuffers presented straight to the
                 // SurfaceControl layer — no encoder to drain. (The old
                 // localBsEncoder.drainEncoder() here was a no-op; removed.)
+            } else if (!localBsVisible) {
+                bsDiagSkipHidden++;
             } else if (localBsScaler == null) {
                 bsDiagSkipScaler++;
             } else {
-                bsDiagSkipHidden++;
+                bsDiagSkipUnbound++;
             }
             // Throttled BS render diagnostic (~5s). Logs whether PASS 1C is actually
             // drawing the BS lane and, when not, WHY — so "card shows but black" is
@@ -8327,23 +8331,26 @@ public class PanoramicCameraGpu {
             {
                 long nowDiagMs = android.os.SystemClock.elapsedRealtime();
                 if (nowDiagMs - bsDiagLastLogMs >= 5000L
-                        && (bsDiagFrames > 0 || bsDiagSkipScaler > 0 || bsDiagSkipHidden > 0)) {
+                        && (bsDiagFrames > 0 || bsDiagSkipScaler > 0
+                            || bsDiagSkipHidden > 0 || bsDiagSkipUnbound > 0)) {
                     boolean odReady = false;
                     try { odReady = com.overdrive.app.od.Od.INSTANCE.isReady(); } catch (Throwable ignored) {}
                     String bsDiag = "BS render diag: drawn=" + bsDiagFrames
                             + " skipNoScaler=" + bsDiagSkipScaler
                             + " skipHidden=" + bsDiagSkipHidden
+                            + " skipUnbound=" + bsDiagSkipUnbound
                             + " camTex=" + cameraTextureId
                             + " bsVisible=" + bsLayerVisible
                             + " odReady=" + odReady;
-                    // Healthy windows are DEBUG; any black-card cause above stays INFO.
-                    if (bsDiagSkipScaler == 0 && cameraTextureId != 0 && odReady) {
-                        logger.debug(bsDiag);
-                    } else {
+                    // Idle windows are normal; keep visible-lane faults at INFO.
+                    if (hasVisibleBsRenderFault(bsDiagFrames, bsDiagSkipScaler,
+                            bsDiagSkipUnbound, cameraTextureId, odReady)) {
                         logger.info(bsDiag);
+                    } else {
+                        logger.debug(bsDiag);
                     }
                     bsDiagLastLogMs = nowDiagMs;
-                    bsDiagFrames = 0; bsDiagSkipScaler = 0; bsDiagSkipHidden = 0;
+                    bsDiagFrames = 0; bsDiagSkipScaler = 0; bsDiagSkipHidden = 0; bsDiagSkipUnbound = 0;
                 }
             }
 
@@ -12023,6 +12030,12 @@ public class PanoramicCameraGpu {
     public void clearBsStreamingComponents() {
         this.bsStreamScaler = null;
         this.bsStreamEncoder = null;
+    }
+
+    static boolean hasVisibleBsRenderFault(long drawn, long missingScaler, long unbound,
+                                           int textureId, boolean odReady) {
+        return missingScaler > 0 || unbound > 0
+                || (drawn > 0 && (textureId == 0 || !odReady));
     }
 
     /** @return the live blind-spot scaler, or null if the BS lane isn't active. */

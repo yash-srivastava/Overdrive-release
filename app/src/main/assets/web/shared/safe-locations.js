@@ -37,6 +37,9 @@ window.SafeLocations = {
         this.ready = await this.loadData();
         this.updateUI();
         this.refreshTimer = setInterval(() => this.refreshStatus(), 5000);
+        // Unfold, tab switch, Show or mode change: fit the map at once, not at the next refresh.
+        const fit = () => setTimeout(() => this._fitMap(), 350);
+        ['click', 'ot-tabs:active-changed', 'od:reveal', 'od:ui-mode'].forEach((t) => window.addEventListener(t, fit));
     },
 
     _enqueueWrite(task) {
@@ -85,6 +88,9 @@ window.SafeLocations = {
     },
 
     updateStatusText(data) {
+        // The place the car is in, whether or not it is switched on.
+        this.here = data.currentZone || null;
+        this.renderPlaces();
         const el = document.getElementById('safeLocStatus');
         if (!el) return;
         let stateClass = 'is-pending';
@@ -128,6 +134,49 @@ window.SafeLocations = {
         return ' · ' + this.text('dashboard.time_hours_ago', { n: hours }, hours + 'h ago');
     },
 
+    /** Simple card switch: same path as the classic one. */
+    setFeature(on) {
+        document.getElementById('safeLocEnabled').checked = on;
+        this.toggleFeature();
+        this.renderPlaces();
+    },
+
+    /** Saved places on the Simple card; the map, radius and per-place switches stay in the advanced card. */
+    renderPlaces() {
+        const list = document.getElementById('survPlaces');
+        if (!list) return;
+        const toggle = document.getElementById('survSafeOn');
+        toggle.checked = document.getElementById('safeLocEnabled').checked;
+        toggle.disabled = !this.ready || this.togglePending;
+        list.hidden = !toggle.checked;
+        if (window.SurvSettings && SurvSettings.renderSimple) SurvSettings.renderSimple();
+        // Refreshed every 5 s: rebuilt only when something changed, so focus and a tap in progress survive.
+        const key = JSON.stringify([this.zones.map(z => [z.id, z.name, z.enabled]), this.here, this.text('safe_loc.you_are_here')]);
+        if (key === this._placesKey) return;
+        this._placesKey = key;
+        list.textContent = '';
+        this.zones.forEach(z => {
+            const row = document.createElement('div');
+            row.className = 'rec-row rec-sub';
+            row.innerHTML = '<span class="rec-row-text"></span><span class="rec-row-value"></span>'
+                + '<button type="button" class="safe-zone-icon-btn is-danger">' + this.icons.trash + '</button>';
+            row.children[0].textContent = z.name;
+            row.children[1].textContent = !z.enabled ? this.text('status.off', null, 'OFF')
+                : z.name === this.here ? this.text('safe_loc.you_are_here', null, 'You are here') : '';
+            row.children[2].setAttribute('aria-label', this.text('common.delete', null, 'Delete') + ': ' + z.name);
+            row.children[2].addEventListener('click', () => this.deleteZone(z.id));
+            list.appendChild(row);
+        });
+        if (this.zones.some(z => z.name === this.here)) return;
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'rec-row rec-sub';
+        add.innerHTML = '<span class="rec-row-text"></span>';
+        add.firstChild.textContent = this.text('surveillance.simple_add_place', null, 'Add this place');
+        add.addEventListener('click', () => this.addCurrentZone());
+        list.appendChild(add);
+    },
+
     updateUI() {
         const toggle = document.getElementById('safeLocEnabled');
         if (toggle) {
@@ -149,7 +198,7 @@ window.SafeLocations = {
         if (statusBox) statusBox.style.display = this.featureEnabled ? 'block' : 'none';
 
         if (this.featureEnabled && !this.map) {
-            setTimeout(() => this.initMap(), 150);
+            this._initMapIn(150);
         } else if (this.featureEnabled && this.map) {
             setTimeout(() => this.map.invalidateSize(), 0);
         }
@@ -157,17 +206,23 @@ window.SafeLocations = {
         this.renderZoneList();
     },
 
+    _initMapIn(ms) {
+        clearTimeout(this._mapTimer);
+        this._mapTimer = setTimeout(() => this.initMap(), ms);
+    },
+
     initMap() {
-        if (this.map) return;
+        if (this.map || !this.featureEnabled) return;
         const container = document.getElementById('safeLocMap');
         if (!container) return;
         
         // Guard: Leaflet may not be loaded yet (async script)
         if (typeof L === 'undefined') {
-            setTimeout(() => this.initMap(), 500);
+            this._initMapIn(500);
             return;
         }
 
+        this._mapWidth = container.offsetWidth;
         const center = this.currentGps ? [this.currentGps.lat, this.currentGps.lng] : [31.23, 121.47];
         const zoom = this.currentGps ? 16 : 3;
 
@@ -286,6 +341,7 @@ window.SafeLocations = {
     },
 
     renderZoneList() {
+        this.renderPlaces();
         const container = document.getElementById('safeLocZoneList');
         if (!container) return;
         container.textContent = '';
@@ -581,6 +637,7 @@ window.SafeLocations = {
             const slider = document.getElementById('safeLocRadiusSlider');
             if (slider) slider.value = String(values.radiusM);
             this.renderZoneList();
+            this.refreshStatus();
             this.toast(this.text('safe_loc.zone_added', {
                 name: data.zone.name,
                 radius: data.zone.radiusM
@@ -693,6 +750,16 @@ window.SafeLocations = {
         }
     },
 
+    // A map built in a folded card or a hidden tab has no size: fit it once the card shows.
+    _fitMap() {
+        const container = document.getElementById('safeLocMap');
+        const width = container ? container.offsetWidth : 0;
+        if (!this.map || !width || width === this._mapWidth) return;
+        this._mapWidth = width;
+        this.map.invalidateSize();
+        if (this.editCircle) this.map.fitBounds(this.editCircle.getBounds().pad(0.3));
+    },
+
     async refreshStatus() {
         if (!this.ready) {
             this.ready = await this.loadData();
@@ -702,6 +769,7 @@ window.SafeLocations = {
         try {
             const resp = await fetch('/api/surveillance/safe-locations');
             const data = await resp.json();
+            this._fitMap();
             this.currentGps = data.hasGps ? { lat: data.lat, lng: data.lng, accuracy: data.accuracy } : null;
 
             // Update GPS marker

@@ -97,6 +97,16 @@ class DaemonStartupManager(
 
     companion object {
         private const val TAG = "DaemonStartup"
+        // A normal bind lands within seconds of the enable; a re-list sooner could cut into it.
+        private const val A11Y_BIND_GRACE_MS = 15_000L
+        private const val A11Y_RELIST_CONFIRM_MS = 10_000L
+        // Shared by the boot- and Activity-scoped managers. One re-list per process: one that didn't
+        // bind isn't repeated (#1773: some units never bind a fresh process either). A run that
+        // re-listed nothing (ADB not up, a bind under way) leaves the attempt to a later enable.
+        private val a11yRelisted = java.util.concurrent.atomic.AtomicBoolean(false)
+        private val a11yRelistRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+        // DiLink 5: whether this car has what the seat-position capture watches (null: not looked up yet).
+        @Volatile private var seatCaptureTargets: Boolean? = null
         // Last staged Tailscale launch: the lead and optional stages must not overlap it.
         private val tailscaleStageLaunchAtMs = java.util.concurrent.atomic.AtomicLong(0L)
         private const val HEALTH_CHECK_INTERVAL_MS = 30_000L  // 30 seconds
@@ -1485,6 +1495,12 @@ class DaemonStartupManager(
      * will not kill an active AccessibilityService even after 24+ hours.
      */
     private fun enableAccessibilityKeepAlive() {
+        // DiLink 5 force-stops the app at every switch-off and its wheel keys skip Android input, so the
+        // keep-alive buys nothing there: it stays listed only while something uses it, else only ours goes.
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() && !diLink5AccessibilityNeeded()) {
+            removeAccessibilityKeepAliveOnDiLink5()
+            return
+        }
         // Check if already running in-process first
         if (com.overdrive.app.services.KeepAliveAccessibilityService.isRunning()) {
             log.info(TAG, "AccessibilityService already running")
@@ -1501,9 +1517,92 @@ class DaemonStartupManager(
         )
         serviceLauncher.enableAccessibilityKeepAlive(object : com.overdrive.app.launcher.ServiceLauncher.LaunchCallback {
             override fun onLog(message: String) { log.debug(TAG, "[A11y] $message") }
-            override fun onLaunched() { log.info(TAG, "AccessibilityService keep-alive enabled") }
+            override fun onLaunched() {
+                log.info(TAG, "AccessibilityService keep-alive enabled")
+                scheduleAccessibilityRelist(serviceLauncher)
+            }
             override fun onError(error: String) { log.warn(TAG, "AccessibilityService enable failed: $error (non-fatal)") }
         })
+    }
+
+    /**
+     * DiLink 5 users of the service: key mapping, home-screen-only glass widgets (they hide on its
+     * window events), ADB recovery (its wireless-debugging dialog auto-confirm) and seat-position
+     * long-press capture (its targets exist on this car, or a car slot was already captured). An
+     * unreadable config, store or resource lookup keeps it.
+     */
+    private fun diLink5AccessibilityNeeded(): Boolean = try {
+        val root = com.overdrive.app.config.UnifiedConfigManager.readDurableConfigStrict()
+        val widgets = root.optJSONObject("glassWidgets")
+        root.optJSONObject("keymap")?.optBoolean("enabled", false) == true ||
+            (widgets != null && widgets.optBoolean("enabled", false) && widgets.optString("mode") != "global") ||
+            // DiLink 5 keeps the ADB recovery state in the app's store; this UI-thread hint reads its
+            // last committed value without the store lock.
+            com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore.peekDialogAutoConfirm(
+                context, root.optJSONObject("adbRecovery"),
+            ) ||
+            seatCaptureTargetsPresent() ||
+            hasCapturedSeatPosition()
+    } catch (_: Throwable) {
+        true
+    }
+
+    /**
+     * What KeepAliveAccessibilityService's long-press capture matches: the seat settings' location1..3
+     * buttons and the floating seat widget. Looked up once per process; a lookup that throws isn't kept.
+     */
+    private fun seatCaptureTargetsPresent(): Boolean = seatCaptureTargets
+        ?: (hasResource("com.byd.carsettings", "location1", "id") ||
+            hasResource("com.byd.diLinkAccount", "window_glb_driver_pos", "layout"))
+            .also { seatCaptureTargets = it }
+
+    /** A missing package counts as no; any other lookup error is thrown. */
+    private fun hasResource(pkg: String, name: String, type: String): Boolean = try {
+        context.packageManager.getResourcesForApplication(pkg).getIdentifier(name, type, pkg) != 0
+    } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+        false
+    }
+
+    /** Read directly: the store's own error log is daemon-side. Absent store: none captured. */
+    private fun hasCapturedSeatPosition(): Boolean {
+        val store = com.overdrive.app.byd.PositionStore.STORE_FILE
+        val file = java.io.File(store).takeIf { it.isFile } ?: java.io.File("$store.bak").takeIf { it.isFile }
+            ?: return false
+        val positions = org.json.JSONObject(file.readText()).optJSONArray("positions") ?: return false
+        return (0 until positions.length()).any { positions.optJSONObject(it)?.optString("source") == "captured" }
+    }
+
+    /** Turning key mapping on lists the service again (KeymapApiHandler's enable edge and watchdog). */
+    private fun removeAccessibilityKeepAliveOnDiLink5() {
+        com.overdrive.app.launcher.ServiceLauncher(context, adbLauncher.adbShellExecutor, log)
+            .removeAccessibilityKeepAlive { outcome ->
+                log.info(TAG, "[A11y] DiLink 5, unused: ${outcome ?: "removal did not run"}")
+            }
+    }
+
+    /**
+     * A service listed before this process started can stay unbound: the system binds only when the
+     * enabled list changes, and BYD's start gate refuses that bind while the app is down and still
+     * blocked after an install. Re-list it from this live process once, where BYD's auto-start
+     * manager exists (the automatic auto-start re-apply needs the service).
+     */
+    private fun scheduleAccessibilityRelist(serviceLauncher: com.overdrive.app.launcher.ServiceLauncher) {
+        if (!com.overdrive.app.services.AutoStartReapply.isAvailable(context)) return
+        handler.postDelayed({
+            if (supervisionStopped ||
+                com.overdrive.app.services.KeepAliveAccessibilityService.isRunning()) return@postDelayed
+            if (a11yRelisted.get() || !a11yRelistRunning.compareAndSet(false, true)) return@postDelayed
+            log.info(TAG, "AccessibilityService not bound ${A11Y_BIND_GRACE_MS / 1000}s after enable; re-listing it")
+            serviceLauncher.relistAccessibilityKeepAlive { outcome, relisted ->
+                if (relisted) a11yRelisted.set(true)
+                a11yRelistRunning.set(false)
+                log.info(TAG, "[A11y] ${outcome ?: "re-list did not run"}")
+                if (relisted) handler.postDelayed({
+                    log.info(TAG, "AccessibilityService bound after re-list: " +
+                        com.overdrive.app.services.KeepAliveAccessibilityService.isRunning())
+                }, A11Y_RELIST_CONFIRM_MS)
+            }
+        }, A11Y_BIND_GRACE_MS)
     }
 
     // AtomicBoolean (not just @Volatile) because startDaemonHealthCheck does

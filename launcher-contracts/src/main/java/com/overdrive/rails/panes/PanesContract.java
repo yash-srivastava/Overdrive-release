@@ -120,6 +120,11 @@ public final class PanesContract {
     public static final int REASON_PROJECTION_CLUSTER = 12;
     /** projpane: the tile is narrower than {@link com.overdrive.rails.ProjectionApps#PANE_MIN_WIDTH} of the head unit. */
     public static final int REASON_PROJECTION_SMALL = 13;
+    /**
+     * panecam: BYD's camera app ({@link com.overdrive.rails.CameraApps}): its view is the head unit's, so core never
+     * starts, moves or takes it back into a pane. A launcher that doesn't know it shows its plain refusal.
+     */
+    public static final int REASON_CAMERA_VIEW = 14;
 
     // ── State flags ({@link PaneState#flags}) ────────────────────────────────────────────────────────────────────
     /** The pane's display has input focus: keys and the IME go to its app. */
@@ -143,6 +148,13 @@ public final class PanesContract {
      * launcher offers full screen.
      */
     public static final int STATE_PROTECTED = 64;
+    /**
+     * panehealth: the pane's display draws nothing of its app (its backdrop alone), and core brings the app's picture
+     * back (BYD's camera view came and went, a parked pane woke, a start Android held back went through late): the
+     * launcher covers the pane ("bringing it back") until a frame of the app clears this. A launcher that doesn't know
+     * it shows the pane as before.
+     */
+    public static final int STATE_HEALING = 128;
 
     // ── Spec flags ({@link PaneSpec#flags}) ──────────────────────────────────────────────────────────────────────
     /** The floating pane; only naming and the parking order differ. */
@@ -211,6 +223,7 @@ public final class PanesContract {
             case REASON_PROJECTION_UPRIGHT: return "projection-upright";
             case REASON_PROJECTION_CLUSTER: return "projection-cluster";
             case REASON_PROJECTION_SMALL: return "projection-small";
+            case REASON_CAMERA_VIEW: return "camera-view";
             default: return "reason-" + reason;
         }
     }

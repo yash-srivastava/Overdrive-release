@@ -128,6 +128,14 @@ public class DrivingSafetyGuardTest {
     }
 
     @Test
+    public void clusterAppWindowGuardIsKnownOnByDefaultAndCanBeTurnedOff() throws Exception {
+        String key = DrivingSafetyGuard.GUARD_CLUSTER_APP_WINDOW;
+        assertTrue(DrivingSafetyGuard.isKnownGuard(key));
+        assertTrue(DrivingSafetyGuard.isGuardEnabled(new JSONObject(), key));
+        assertFalse(DrivingSafetyGuard.isGuardEnabled(new JSONObject().put(key, false), key));
+    }
+
+    @Test
     public void daemonAdmissionRequiresStrictMatchingBooleanResponse() throws Exception {
         String key = DrivingSafetyGuard.GUARD_SCREEN_MEDIA;
         assertTrue(DrivingSafetyGuard.isDaemonResponseUnblocked(

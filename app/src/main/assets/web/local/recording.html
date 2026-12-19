@@ -6,7 +6,7 @@
     <title data-i18n="app.recordings_title">Recordings - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=41"></script>
     <!--
       Bottom-tab manifest. 4 tabs grouping the settings cards:
         Status      — live recording status pill
@@ -27,9 +27,10 @@
             { id: 'oem',     label: 'Dashcam',   i18n: 'recording.tab_oem', svg: '<rect x="3" y="6" width="14" height="12" rx="2"/><path d="M17 10l4-2v8l-4-2"/><circle cx="10" cy="12" r="2.5"/>' }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
+    <link rel="stylesheet" href="../shared/one-page.css?v=1">
     <style>
         /* Recording settings page layer (tokens only; Chrome 58 safe). */
 
@@ -203,6 +204,13 @@
         /* Callouts */
         .card[data-tab="quality"] .info-box-note > .info-icon { color: var(--warning); }
 
+        /* New interface (#1944): shared/one-page.css. The advanced settings come quality first. */
+        html[data-od-ui] #proximitySettingsCard { order: 1; }
+        html[data-od-ui] .page-body > [data-tab="quality"] { order: 2; }
+        html[data-od-ui] .page-body > [data-tab="capture"]:not(#proximitySettingsCard) { order: 3; }
+        html[data-od-ui] .page-body > [data-tab="oem"] { order: 4; }
+        .rec-dash:not(.is-on) + .card > .rec-sound { display: none; }
+        .rec-dash:not(.is-on) + .card > .rec-sound + .rec-row { box-shadow: none; }
     </style>
 </head>
 <body class="r-settings">
@@ -227,7 +235,7 @@
             </header>
 
             <!-- Recording Status (summary tile). The badge sits before the icon so CSS can mirror its state class. -->
-            <div class="r-hero rec-hero is-off" id="recHero">
+            <div class="r-hero rec-hero rec-classic is-off" id="recHero">
                 <div class="r-hero-text">
                     <div class="r-hero-title card-title"><span data-i18n="recording.status_title">Recording Status</span></div>
                     <div class="r-hero-sub" id="recHeroSub"></div>
@@ -248,9 +256,44 @@
                 </div>
             </div>
 
-            <div class="page-body">
+            <div class="page-body" data-ot-flat-simple="always">
+                <!-- New interface: one switch and one question, saved at once (RecSettings.setMode). -->
+                <div class="rec-new">
+                    <section class="card rec-dash" id="recDash">
+                        <label class="rec-row rec-main">
+                            <span class="rec-chip" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4" fill="currentColor"/></svg></span>
+                            <span class="rec-row-text"><span class="setting-name" id="recDashName" data-i18n="recording.tab_oem">Dashcam</span><span class="rec-state" id="recDashState" role="status"></span></span>
+                            <span class="toggle-switch"><input type="checkbox" id="recDashOn" aria-labelledby="recDashName" aria-describedby="recDashState" onchange="RecSettings.setDashcam(this.checked)"><span class="toggle-slider"></span></span>
+                        </label>
+                        <div class="rec-when">
+                            <h2 class="rec-when-title" id="recWhenTitle" data-i18n="recording.simple_when">When to record</h2>
+                            <div class="rec-when-list" role="radiogroup" aria-labelledby="recWhenTitle">
+                                <label><input type="radio" name="recWhen" value="DRIVE_MODE" onchange="RecSettings.setMode(this.value)"><span data-i18n="recording.simple_driving">While driving</span></label>
+                                <label><input type="radio" name="recWhen" value="CONTINUOUS" onchange="RecSettings.setMode(this.value)"><span data-i18n="recording.simple_car_on">Whenever the car is on</span></label>
+                                <label><input type="radio" name="recWhen" value="PROXIMITY_GUARD" onchange="RecSettings.setMode(this.value)"><span data-i18n="recording.simple_close">When something gets close</span></label>
+                            </div>
+                        </div>
+                    </section>
+                    <section class="card">
+                        <label class="rec-row rec-sound">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/></svg>
+                            <span class="rec-row-text"><span class="setting-name" id="recSoundName" data-i18n="recording.simple_sound">Record sound in the car</span></span>
+                            <span class="toggle-switch"><input type="checkbox" id="recSound" aria-labelledby="recSoundName" onchange="RecSettings.toggleAudioRecording(this)"><span class="toggle-slider"></span></span>
+                        </label>
+                        <a class="rec-row" href="events.html">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>
+                            <span class="rec-row-text" data-i18n="nav.recordings">Recordings</span><span class="rec-row-value num" id="recSimpleToday"></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                        </a>
+                        <a class="rec-row" href="storage.html">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2l3.5-7h13z"/><path d="M2 12v6a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-6M6 15.5h.01"/></svg>
+                            <span class="rec-row-text" data-i18n="recording.tab_storage">Storage</span><span class="rec-row-value" id="recSimpleStorage"></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+                        </a>
+                    </section>
+                    <div data-od-advanced-slot></div>
+                </div>
+
                 <!-- Recording Mode (ACC ON) -->
-                <div class="card" data-tab="capture">
+                <div class="card rec-classic" data-tab="capture">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -332,7 +375,7 @@
                 </div>
 
                 <!-- Proximity Guard Settings (shown when PROXIMITY_GUARD selected; sits right under the mode picker) -->
-                <div class="card" data-tab="capture" id="proximitySettingsCard" style="display:none;">
+                <div class="card" data-tab="capture" id="proximitySettingsCard" data-advanced="1" data-collapse-default="closed-new" style="display:none;">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -416,7 +459,7 @@
                 </div>
 
                 <!-- Recording Layout -->
-                <div class="card" data-tab="capture">
+                <div class="card" data-tab="capture" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -470,7 +513,7 @@
                      Surveillance.html exposes the matching surveillance
                      toggles. The custom Nominatim URL is shared between
                      both surfaces (advanced sub-section). -->
-                <div class="card" data-tab="capture">
+                <div class="card" data-tab="capture" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -518,7 +561,7 @@
                 </div>
 
                 <!-- Recordings list (#1656): only once the car has dashcam clips. Advanced, so the Simple interface hides it. -->
-                <div class="card" data-tab="capture" id="recordingsListCard" data-advanced="1" style="display:none">
+                <div class="card" data-tab="capture" id="recordingsListCard" data-advanced="1" data-collapse-default="closed-new" style="display:none">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -545,7 +588,7 @@
                 </div>
 
                 <!-- Storage (location, limit, BYD CDR cleanup) lives on its own page. -->
-                <a class="card r-link-card" href="storage.html" data-tab="capture"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.storage_location_desc">Choose where to save recordings</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+                <a class="card r-link-card rec-classic" href="storage.html" data-tab="capture"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.storage_location_desc">Choose where to save recordings</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
 
                 <!-- OEM Dashcam — recording-mode picker.
                      Off | Continuous | Smart. Smart = follow whatever the
@@ -553,7 +596,7 @@
                      Proximity Guard). Identical card to the surveillance
                      page; only the explanatory text differs because each
                      page binds to a different pano flow. -->
-                <div class="card" data-tab="oem" id="oemDashcamCard">
+                <div class="card" data-tab="oem" id="oemDashcamCard" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -695,7 +738,7 @@
                      the OEM dashcam app at all). RecSettings.loadNativeDvr()
                      hits /api/oem-dashcam/native-dvr/status on init and
                      toggles #nativeDvrCard.style.display accordingly. -->
-                <div class="card" data-tab="oem" id="nativeDvrCard" style="display:none;">
+                <div class="card" data-tab="oem" id="nativeDvrCard" data-advanced="1" data-collapse-default="closed-new" style="display:none;">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -718,10 +761,10 @@
                         </div>
                     </div>
                 </div>
-                <a class="card r-link-card" href="storage.html" data-tab="oem"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.cdr_reserved">Reserved Space for Overdrive</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
+                <a class="card r-link-card rec-classic" href="storage.html" data-tab="oem"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M6 16h.01M10 16h.01"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="recording.tab_storage">Storage</span><span class="r-link-desc" data-i18n="recording.cdr_reserved">Reserved Space for Overdrive</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></a>
 
                 <!-- Video Quality -->
-                <div class="card" data-tab="quality">
+                <div class="card" data-tab="quality" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg>
@@ -873,7 +916,7 @@
                      Hidden on dilink4 cars: those receive a clean 2x2 mosaic
                      from the HAL natively and the legacy-mode rectify shader
                      branch is not exercised. -->
-                <div class="card" data-tab="quality" id="rectifyCard">
+                <div class="card" data-tab="quality" id="rectifyCard" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -917,7 +960,7 @@
                      Saved live (no Apply needed); the recorder, surveillance and live
                      view all pick it up. The legacy card above is hidden on DiLink 5,
                      where that shader branch never runs. -->
-                <div class="card" data-tab="quality" id="dl5FisheyeCard" style="display:none;">
+                <div class="card" data-tab="quality" id="dl5FisheyeCard" data-advanced="1" data-collapse-default="closed-new" style="display:none;">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -950,7 +993,7 @@
                 </div>
 
                 <!-- Telemetry Overlay -->
-                <div class="card" data-tab="quality">
+                <div class="card" data-tab="quality" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -988,7 +1031,7 @@
                 </div>
 
                 <!-- Cabin Audio -->
-                <div class="card" data-tab="quality">
+                <div class="card" data-tab="quality" data-advanced="1" data-collapse-default="closed-new">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1001,14 +1044,14 @@
                         </div>
                     </div>
                     <div class="card-body">
-                        <div class="setting-row" style="border-bottom:none;">
+                        <div class="setting-row rec-classic" style="border-bottom:none;">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="recording.audio_label">Record Cabin Audio</div>
                                 <div class="setting-desc" data-i18n="recording.audio_desc">Captures the cabin microphone alongside video. Active only while the car is on (Continuous, Drive, Proximity Guard); never during Sentry.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
-                                    <input type="checkbox" id="audioRecordingEnabled" onchange="RecSettings.toggleAudioRecording()">
+                                    <input type="checkbox" id="audioRecordingEnabled" onchange="RecSettings.toggleAudioRecording(this)">
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
@@ -1053,7 +1096,7 @@
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1-parkhold1-byddash1-carpower1"></script>
+    <script src="../shared/recording.js?v=codecavailability5-cdrstorage2-configread1-oemshared1-dvrfps1-reverse1-fpsnote1-fpsunit1-recsize1-engine1-listadv1-parkhold1-byddash1-carpower1-simple1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

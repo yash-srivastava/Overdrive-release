@@ -78,12 +78,15 @@ public final class BydCameraViewWatch {
         });
     }
 
-    /** Camera daemon start, once the app context exists. Returns at once; never throws. Not on DiLink 5 (com.ts.avm). */
+    /**
+     * Camera daemon start, once the app context exists. Returns at once; never throws. Not on DiLink 5, whose camera
+     * view is another app (com.byd.avm, CameraApps).
+     */
     public static synchronized void start() {
         if (instance != null) return;
         try {
             if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
-                log.info("BYD camera view watch off: DiLink 5's camera app is com.ts.avm");
+                log.info("BYD camera view watch off: it reads com.byd.avc; DiLink 5's camera view is com.byd.avm");
                 return;
             }
             HandlerThread t = com.overdrive.app.daemon.DaemonThreads.handlerThread("BydViewWatch",
