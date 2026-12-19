@@ -339,6 +339,19 @@
                                 </label>
                             </div>
                         </div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" id="safetyClusterAppWindowName" data-i18n="automation.safety_cluster_app_window">App window on the cluster</div>
+                                <div class="setting-desc" id="safetyClusterAppWindowDesc" data-i18n="automation.safety_cluster_app_window_desc">Block automations from opening an app window on the driver cluster. The head-unit screen remains available.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" role="switch" id="safetyClusterAppWindow" data-safety-key="clusterAppWindow" checked aria-labelledby="safetyClusterAppWindowName" aria-describedby="safetyClusterAppWindowDesc" onchange="AutomationSettings.saveSafetySetting(this)">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
                         <div class="setting-desc" style="padding-top:12px;" data-i18n="automation.safety_always_on">Vehicle power on/off and head unit restart always require the car to be parked. These guards cannot be turned off.</div>
                         </div>
                     </div>

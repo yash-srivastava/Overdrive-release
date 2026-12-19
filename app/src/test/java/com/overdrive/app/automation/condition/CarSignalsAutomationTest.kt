@@ -20,7 +20,9 @@ class CarSignalsAutomationTest {
 
     /** Advertised conditions that are no vehicle reading: the calendar, a rule's own variables and MQTT, SafeKeep, boot. */
     private val notReadings = setOf("time", "day", "dayOfMonth", "month", "boot", "variable", "mqttTrigger",
-        "safeKeepState", "safeKeepBacklog", "safeKeepLastError", "safeKeepClipSaved")
+        "safeKeepState", "safeKeepBacklog", "safeKeepLastError", "safeKeepClipSaved",
+        // Read live from Android and other apps, not from the car.
+        "appWindow", "audioMode")
 
     @Suppress("UNCHECKED_CAST")
     private fun advertised(): List<EventCondition> {

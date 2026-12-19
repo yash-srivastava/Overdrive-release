@@ -58,6 +58,9 @@ public class AutomationSignalContractTest {
                 (Map<String, EventCondition>) field.get(conditions);
         for (String type : registered.keySet()) {
             if (!conditions.isAdvertised(type)) continue;
+            // Condition-only types (app window, audio mode) are read live when a rule is
+            // evaluated (Automations.getStateValue); they never fire, so nothing publishes them.
+            if (!registered.get(type).canTrigger()) continue;
             assertTrue("Condition is advertised without a publisher: " + type,
                     publishedTypes.contains(type));
         }

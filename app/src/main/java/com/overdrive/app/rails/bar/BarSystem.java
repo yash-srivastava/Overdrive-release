@@ -620,7 +620,7 @@ public final class BarSystem {
      * .startActivityAsUser} with no caller (the daemon's own Context has no Instrumentation to start through). Returns
      * the activity manager's result code (>= 0 started or brought forward; negative refused).
      */
-    static int startActivity(android.content.Intent intent, @Nullable Bundle options, int userId) throws Exception {
+    public static int startActivity(android.content.Intent intent, @Nullable Bundle options, int userId) throws Exception {
         bypassHiddenApi();
         Method m = startAsUser;
         Object atm = taskManager;

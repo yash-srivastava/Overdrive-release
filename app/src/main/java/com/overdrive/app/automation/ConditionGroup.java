@@ -115,7 +115,7 @@ public final class ConditionGroup {
                 for (JSONObject cj : Automation.migrateStaleOptions(condsJson)) {
                     String key = cj.getString("type");
                     EventCondition ec = Automations.getCondition(key);
-                    if (ec == null) return null;
+                    if (ec == null || !ec.canCondition()) return null;
                     AutomationCondition ac = ec.automationCondition(cj);
                     if (ac == null) return null;
                     conds.add(ac);
