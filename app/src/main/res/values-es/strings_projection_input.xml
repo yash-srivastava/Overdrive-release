@@ -4,5 +4,5 @@
     <string name="projection_cluster_home">Inicio</string>
     <string name="projection_cluster_volume_down">Volumen −</string>
     <string name="projection_cluster_volume_up">Volumen +</string>
-    <string name="projection_cluster_control_unavailable">Control del panel no disponible. Comprueba la proyección activa y reinicia el daemon después de actualizar.</string>
+    <string name="projection_cluster_control_unavailable">Control del cuadro no disponible. Comprueba la proyección activa y reinicia el servicio después de actualizar.</string>
 </resources>
