@@ -444,6 +444,25 @@ public class CameraDaemonRestartSafetyContractTest {
         assertFalse(body.contains(", 1000, interrupted"));
     }
 
+    @Test
+    public void parkedWatchdogOmitsOnlyFirstAttemptOffSuccessLogs()
+            throws IOException {
+        String source = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/daemon/CameraDaemon.java");
+        int start = source.indexOf("private static AccProbeResult probeAccStateWithBackoff(");
+        int end = source.indexOf("/**", start);
+        assertTrue(start >= 0 && end > start);
+        String body = source.substring(start, end);
+
+        assertOrdered(body,
+                "if (!\"disarm-watchdog\".equals(tag) || !reading || attempt > 0) {",
+                "log(\"ACC HW probe (",
+                "}",
+                "return new AccProbeResult(reading, true, sourceElapsedMs.get());",
+                "returned no clean power level; retrying",
+                "remained untrustworthy");
+    }
+
     private static void assertOrdered(String source, String... needles) {
         int previous = -1;
         for (String needle : needles) {
