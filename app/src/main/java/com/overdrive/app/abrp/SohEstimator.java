@@ -41,7 +41,12 @@ public class SohEstimator {
     private static final DaemonLogger logger = DaemonLogger.getInstance(TAG);
 
     private double nominalCapacityKwh = 0;
-    private String nominalSource = "unset"; // "user" | "auto" | "unset"
+    // "user" | "user_model" | "user_model_variant" | "auto" | "unset"
+    private String nominalSource = "unset";
+
+    // A picked model's manifest default, or one of its listed pack sizes chosen from the car.
+    private static final String SOURCE_USER_MODEL = "user_model";
+    private static final String SOURCE_USER_MODEL_VARIANT = "user_model_variant";
 
     private static final String SOH_FILE = com.overdrive.app.util.ScratchRoot.path("abrp_soh_estimate.properties");
     private final File sohFile;
@@ -226,6 +231,19 @@ public class SohEstimator {
     private static final double MIN_PLAUSIBLE_KWH_PHEV = 5.0;
     private static final double MAX_PLAUSIBLE_KWH = 120.0;
 
+    // A listed pack size S takes a capacity reading R when S×0.925 ≤ R ≤ S×1.02. remainKwh/SOC is
+    // usable energy, 1-3% under the nameplate (an 82.56 kWh pack reads ~81), and wear takes a few %
+    // more; nothing holds more than its nameplate, so above it only rounding counts. 82.56 takes
+    // 76.4-84.2, 91.3 takes 84.5-93.1; a reading in neither decides nothing.
+    private static final double MODEL_PACK_BELOW = 0.075;
+    private static final double MODEL_PACK_ABOVE = 0.02;
+    // From 50% SOC a whole-percent SOC moves remainKwh/SOC by at most 1%.
+    private static final double MODEL_PACK_MIN_SOC = 50.0;
+    private static final long MODEL_PACK_RETRY_NANOS = 5L * 60_000_000_000L;
+    // A multi-size model still on its default until a reading picks its size; guarded by autoDetectLock.
+    private boolean modelPackPending = false;
+    private long modelPackRetryAtNanos = 0;
+
     // PHEV-only peak-charge frame anchor. Tracks max remainKwh observed at
     // SOC≥99% across N samples. peakRemainKwhAtFull / nominalCapacityKwh × 100
     // yields a frame-aware SOH that survives the "user enters nameplate but
@@ -309,10 +327,12 @@ public class SohEstimator {
 
         String normalizedSource =
             source == null || source.isEmpty() ? "auto" : source;
-        boolean identityChanged =
-            !sameNominal(nominalCapacityKwh, capacityKwh)
-                || !normalizedSource.equals(nominalSource);
-        if (!identityChanged) return true;
+        if (sameNominal(nominalCapacityKwh, capacityKwh)) {
+            // Same pack under another label (auto 82.56 → user_model 82.56): the estimate still
+            // holds, so only the label changes. No clear, no new reset epoch.
+            return normalizedSource.equals(nominalSource)
+                || relabelNominalSourceLocked(normalizedSource);
+        }
 
         long replacementEpoch =
             nextResetModelEpoch(resetModelEpoch);
@@ -349,6 +369,28 @@ public class SohEstimator {
         }
         logger.info("Nominal capacity set to " + capacityKwh
             + " KWh (source=" + nominalSource + ")");
+        return true;
+    }
+
+    /** Persist a new source label for the unchanged nominal, keeping every estimate and the epoch. */
+    private boolean relabelNominalSourceLocked(String source) {
+        RestoredState relabeled = captureRestoredStateLocked();
+        relabeled.nominalSource = source;
+        try {
+            PersistenceOutcome outcome =
+                publishPropertiesWithDurabilityRetries(
+                    completePersistenceProperties(relabeled, false),
+                    "relabel nominal source");
+            if (!outcome.wasCommitted()) return false;
+        } catch (IOException writeFailure) {
+            logger.error("Nominal source relabel failed; keeping " + nominalSource
+                + ": " + writeFailure.getMessage());
+            return false;
+        }
+        logger.info("Nominal " + nominalCapacityKwh + " kWh source " + nominalSource
+            + " → " + source + " (estimate kept)");
+        nominalSource = source;
+        estimatorGeneration++;
         return true;
     }
 
@@ -886,7 +928,9 @@ public class SohEstimator {
         try {
             UnifiedConfigManager.runUnderConfigLock(() -> {
                 double modelKwh = readModelNominalFromManifest();
-                autoDetectCarModelFromConfigSnapshot(context, modelKwh);
+                double[] modelPackKwh =
+                    com.overdrive.app.server.ModelsApiHandler.packKwhForSelectedModel();
+                autoDetectCarModelFromConfigSnapshot(context, modelKwh, modelPackKwh);
                 return null;
             });
         } catch (com.overdrive.app.server.ModelsApiHandler
@@ -897,23 +941,24 @@ public class SohEstimator {
     }
 
     /**
-     * Run detection from a model nominal captured while the caller held the
-     * stable config lock. This method never reads UnifiedConfig.
+     * Run detection from a model nominal and pack sizes captured while the
+     * caller held the stable config lock. This method never reads UnifiedConfig.
      */
     public void autoDetectCarModelFromConfigSnapshot(
-            android.content.Context context, double modelKwh) {
+            android.content.Context context, double modelKwh, double[] modelPackKwh) {
         synchronized (autoDetectLock) {
             if (initializationState != InitializationState.READY) {
                 logger.warn("autoDetectCarModel deferred while SOH initialization is "
                     + initializationState);
                 return;
             }
-            autoDetectCarModelInternal(context, modelKwh);
+            autoDetectCarModelInternal(context, modelKwh, modelPackKwh);
         }
     }
 
     private void autoDetectCarModelInternal(
-            android.content.Context context, double modelKwh) {
+            android.content.Context context, double modelKwh, double[] modelPackKwh) {
+        modelPackPending = false;
         // User override always wins — never let auto-detect demote it.
         if ("user".equals(nominalSource) && nominalCapacityKwh > 0) {
             logger.info("autoDetectCarModel skipped — user override active ("
@@ -926,11 +971,17 @@ public class SohEstimator {
         // explicit user kWh override (above) and the SOC heuristic (below)
         // — it's stronger than heuristics because the user told us which
         // car they have, but weaker than an explicit kWh value because
-        // model variants exist (Seal Standard 61.4 kWh vs Premium 82.5 kWh).
+        // model variants exist (Seal 61.44 kWh vs 82.5 kWh). A model the
+        // manifest lists with several pack sizes picks one from the car.
         try {
             if (modelKwh >= MIN_PLAUSIBLE_KWH && modelKwh <= MAX_PLAUSIBLE_KWH) {
-                if (setAutoNominalCapacityKwhLocked(
-                        modelKwh, "user_model")) {
+                double[] packSizes = modelPackSizes(modelKwh, modelPackKwh);
+                if (packSizes.length > 1) {
+                    if (applyModelPackSizeLocked(context, modelKwh, packSizes)) {
+                        return;
+                    }
+                } else if (setAutoNominalCapacityKwhLocked(
+                        modelKwh, SOURCE_USER_MODEL)) {
                     logger.info("autoDetectCarModel: nominal " + modelKwh
                         + " kWh from user-selected model");
                     return;
@@ -970,16 +1021,8 @@ public class SohEstimator {
             BatterySocData socData = vdm.getBatterySoc();
             if (remainingKwh > 1.5 && socData != null && socData.socPercent >= 10) {
                 double estimatedCapacity = remainingKwh / (socData.socPercent / 100.0);
-                boolean likelyPhevKwhBug = !fuelSignalsLookBev
-                        && Math.abs(remainingKwh - socData.socPercent) < 5.0;
-                if (!fuelSignalsLookBev && !likelyPhevKwhBug
-                        && remainingKwh > 40 && estimatedCapacity > 40
-                        && nominalCapacityKwh <= 0) {
-                    double socKwhRatio = remainingKwh / socData.socPercent;
-                    if (socKwhRatio > 0.85 && socKwhRatio < 1.15) {
-                        likelyPhevKwhBug = true;
-                    }
-                }
+                boolean likelyPhevKwhBug =
+                    likelySocAsKwhBug(remainingKwh, socData.socPercent);
                 if (likelyPhevKwhBug) {
                     logger.info("SOC heuristic skipped: remainKwh (" +
                         String.format("%.1f", remainingKwh) + ") ≈ socPercent (" +
@@ -1093,6 +1136,159 @@ public class SohEstimator {
      */
     private double readModelNominalFromManifest() {
         return com.overdrive.app.server.ModelsApiHandler.nominalKwhForSelectedModel();
+    }
+
+    /**
+     * Nominal for a model sold with several pack sizes. A size chosen from this car stays until
+     * the model, the kWh setting or the model's list changes. Otherwise the car's BMS capacity,
+     * else its remainKwh/SOC, picks one; with neither, the manifest default (or a listed value
+     * already in use) applies and the choice is retried.
+     */
+    private boolean applyModelPackSizeLocked(
+            android.content.Context context, double defaultKwh, double[] packSizes) {
+        if (SOURCE_USER_MODEL_VARIANT.equals(nominalSource)
+                && isListedPackSize(nominalCapacityKwh, packSizes)) {
+            return true;
+        }
+        double chosen = modelPackSizeFromCarLocked(context, packSizes);
+        if (chosen > 0
+                && setAutoNominalCapacityKwhLocked(chosen, SOURCE_USER_MODEL_VARIANT)) {
+            return true;
+        }
+        modelPackPending = true;
+        modelPackRetryAtNanos = System.nanoTime() + MODEL_PACK_RETRY_NANOS;
+        if (chosen > 0) return false;
+        if (SOURCE_USER_MODEL.equals(nominalSource)
+                && isListedPackSize(nominalCapacityKwh, packSizes)) {
+            return true;
+        }
+        if (!setAutoNominalCapacityKwhLocked(defaultKwh, SOURCE_USER_MODEL)) return false;
+        logger.info("autoDetectCarModel: nominal " + defaultKwh
+            + " kWh from user-selected model until a reading picks one of "
+            + java.util.Arrays.toString(packSizes) + " kWh");
+        return true;
+    }
+
+    /** The listed size the BMS capacity names, else remainKwh/SOC; 0 when neither can tell. */
+    private double modelPackSizeFromCarLocked(
+            android.content.Context context, double[] packSizes) {
+        if (context == null) {
+            try {
+                context = com.overdrive.app.daemon.CameraDaemon.getAppContext();
+            } catch (Throwable ignored) { /* no BMS probe */ }
+        }
+        double previous = nominalCapacityKwh;
+        if (context != null) {
+            // A nameplate figure must name a listed size: the Ah table maps the 150 Ah cell of
+            // several packs to one value, so a band snap could pick the wrong one.
+            double bmsKwh = tryBmsExactCapacity(context);
+            double size = bmsKwh > 0 && !contradictedBySocRatio(bmsKwh)
+                ? listedPackSizeNamed(bmsKwh, packSizes) : 0;
+            if (size > 0) {
+                logger.info("Model pack size " + size + " kWh from BMS capacity "
+                    + bmsKwh + " kWh (listed " + java.util.Arrays.toString(packSizes)
+                    + ", was " + previous + ")");
+                return size;
+            }
+        }
+        double socKwh = modelPackSocReadingLocked();
+        double size = nearestListedPackSize(socKwh, packSizes);
+        if (size > 0) {
+            logger.info("Model pack size " + size + " kWh from remainKwh/SOC "
+                + String.format(Locale.ROOT, "%.1f", socKwh) + " kWh (listed "
+                + java.util.Arrays.toString(packSizes) + ", was " + previous + ")");
+        }
+        return size;
+    }
+
+    /** remainKwh/SOC from the raw readings at a usable SOC, or -1. */
+    private double modelPackSocReadingLocked() {
+        try {
+            VehicleDataMonitor vdm = VehicleDataMonitor.getInstance();
+            BydVehicleData vd = vdm != null ? vdm.getVd() : null;
+            if (vd == null) return -1;
+            // Raw, never getBatteryRemainPowerKwh(): that can be synthesized from the nominal itself.
+            double remainKwh = vd.remainKwh;
+            double soc = vd.socPercent;
+            if (Double.isNaN(remainKwh) || Double.isNaN(soc)
+                    || remainKwh <= 1.5 || soc < MODEL_PACK_MIN_SOC || soc > 100
+                    || likelySocAsKwhBug(remainKwh, soc)) {
+                return -1;
+            }
+            return remainKwh / (soc / 100.0);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** The SOC heuristic's guard: a remainKwh that tracks SOC% is the PHEV SOC-as-kWh bug. */
+    private boolean likelySocAsKwhBug(double remainingKwh, double socPercent) {
+        if (fuelSignalsLookBev) return false;
+        if (Math.abs(remainingKwh - socPercent) < 5.0) return true;
+        double estimatedCapacity = remainingKwh / (socPercent / 100.0);
+        if (remainingKwh > 40 && estimatedCapacity > 40 && nominalCapacityKwh <= 0) {
+            double socKwhRatio = remainingKwh / socPercent;
+            return socKwhRatio > 0.85 && socKwhRatio < 1.15;
+        }
+        return false;
+    }
+
+    /** True while a multi-size model waits for a reading and its retry time has come. */
+    public boolean isModelPackDecisionDue() {
+        synchronized (autoDetectLock) {
+            return modelPackPending
+                && initializationState == InitializationState.READY
+                && !"user".equals(nominalSource)
+                && System.nanoTime() - modelPackRetryAtNanos >= 0;
+        }
+    }
+
+    /** The model's pack sizes, ascending and with the default; one entry for a single-size model. */
+    static double[] modelPackSizes(double defaultKwh, double[] listedKwh) {
+        java.util.TreeSet<Double> sizes = new java.util.TreeSet<>();
+        sizes.add(defaultKwh);
+        if (listedKwh != null) {
+            for (double kwh : listedKwh) {
+                if (kwh >= MIN_PLAUSIBLE_KWH && kwh <= MAX_PLAUSIBLE_KWH) sizes.add(kwh);
+            }
+        }
+        double[] out = new double[sizes.size()];
+        int i = 0;
+        for (double kwh : sizes) out[i++] = kwh;
+        return out;
+    }
+
+    /** The listed size whose tolerance band takes {@code kwh}, nearest first; 0 when none does. */
+    static double nearestListedPackSize(double kwh, double[] packSizes) {
+        if (!(kwh > 0) || packSizes == null) return 0;
+        double best = 0;
+        double bestGap = Double.MAX_VALUE;
+        for (double size : packSizes) {
+            if (kwh < size * (1 - MODEL_PACK_BELOW) || kwh > size * (1 + MODEL_PACK_ABOVE)) {
+                continue;
+            }
+            double gap = Math.abs(kwh - size) / size;
+            if (gap < bestGap) {
+                bestGap = gap;
+                best = size;
+            }
+        }
+        return best;
+    }
+
+    /** The listed size a nameplate figure names (same pack to 0.5 kWh); 0 when none. */
+    static double listedPackSizeNamed(double kwh, double[] packSizes) {
+        for (double size : packSizes) {
+            if (matches(kwh, size)) return size;
+        }
+        return 0;
+    }
+
+    private static boolean isListedPackSize(double kwh, double[] packSizes) {
+        for (double size : packSizes) {
+            if (sameNominal(size, kwh)) return true;
+        }
+        return false;
     }
 
     private boolean contradictedBySocRatio(double bmsKwh) {

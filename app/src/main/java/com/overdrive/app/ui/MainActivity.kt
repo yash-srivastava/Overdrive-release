@@ -4759,6 +4759,8 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
                     val badgeText = when (finalNominalSource) {
                         "user" -> getString(R.string.soh_dialog_source_user)
                         "auto" -> getString(R.string.soh_dialog_source_auto)
+                        "user_model" -> getString(R.string.soh_dialog_source_model)
+                        "user_model_variant" -> getString(R.string.soh_dialog_source_car)
                         else -> null
                     }
                     if (badgeText != null) {

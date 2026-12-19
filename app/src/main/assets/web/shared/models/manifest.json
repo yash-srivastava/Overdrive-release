@@ -1,5 +1,5 @@
 {
-  "version": 19,
+  "version": 20,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -54,7 +54,8 @@
         "sourceUrl": "https://media.byd.com/byd-seal-arrives-in-europe-setting-the-standard-in-breakthrough-technology-and-stunning-design/?lang=eng",
         "verifiedOn": "2026-08-02"
       },
-      "nominalKwh": 82.5
+      "nominalKwh": 82.5,
+      "packKwh": [61.44, 82.5]
     },
     {
       "id": "sealion7",
@@ -74,7 +75,8 @@
         "sourceUrl": "https://www.byd.com/uk/electric-cars/sealion-7",
         "verifiedOn": "2026-09-01"
       },
-      "nominalKwh": 91.3
+      "nominalKwh": 91.3,
+      "packKwh": [82.56, 91.3]
     },
     {
       "id": "shark",

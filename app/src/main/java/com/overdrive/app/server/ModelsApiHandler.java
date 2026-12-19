@@ -446,6 +446,10 @@ public class ModelsApiHandler {
         }
         boolean nominalChangeRequested =
             incoming.has("nominalKwh") && !incoming.isNull("nominalKwh");
+        // A model pick with "nominalKwh": null saves no typed kWh (an earlier one is cleared), so
+        // the car picks among the model's pack sizes.
+        boolean nominalClearRequested = modelSelectionChanged
+            && incoming.has("nominalKwh") && incoming.isNull("nominalKwh");
         double requestedNominalKwh = Double.NaN;
         if (nominalChangeRequested) {
             if (!modelSelectionChanged) {
@@ -469,6 +473,7 @@ public class ModelsApiHandler {
             }
             patch.put("nominalKwh", requestedNominalKwh);
         }
+        if (nominalClearRequested) patch.put("nominalKwh", JSONObject.NULL);
         if (incoming.has("color")) {
             String color = incoming.optString("color", "");
             // Sanity-check: must be a 7-char hex color (#RRGGBB). Anything else gets rejected
@@ -512,13 +517,17 @@ public class ModelsApiHandler {
         // Sealion 7 on DiLink 5) only makes it the owner's: no capacity lookup, no battery-health reset or re-seed.
         // Sent with a capacity, it stays a model change.
         final boolean confirmsModel = incoming.has("modelId") && !nominalChangeRequested
+            && !nominalClearRequested
             && patch.optString("modelId", "").equals(displayFallback(storedModelIdStrict(), readManifest(), null));
         final boolean changesModelSelection = modelSelectionChanged && !confirmsModel;
-        final boolean changesNominal = nominalChangeRequested;
-        final double replacementNominal = requestedNominalKwh;
+        final boolean changesNominal = nominalChangeRequested || nominalClearRequested;
+        final double replacementNominal = nominalClearRequested ? 0 : requestedNominalKwh;
         final double selectedModelNominal = changesModelSelection
             ? nominalKwhForModelId(patch.optString("modelId", ""))
             : 0;
+        final double[] selectedModelPacks = changesModelSelection
+            ? packKwhForModelId(patch.optString("modelId", ""))
+            : new double[0];
         synchronized (MODEL_SELECTION_LOCK) {
             com.overdrive.app.abrp.SohEstimator modelChangeEstimator = null;
             if (changesModelSelection) {
@@ -578,7 +587,7 @@ public class ModelsApiHandler {
                             android.content.Context appCtx =
                                 com.overdrive.app.daemon.CameraDaemon.getAppContext();
                             estimator.autoDetectCarModelFromConfigSnapshot(
-                                appCtx, selectedModelNominal);
+                                appCtx, selectedModelNominal, selectedModelPacks);
                             estimator.seedInitialEstimate();
                         } catch (Throwable t) {
                             logger.warn(TAG + ": SOH re-seed after model change deferred: "
@@ -771,6 +780,35 @@ public class ModelsApiHandler {
      */
     public static double grossNameplateKwhForSelectedModel() {
         return nominalKwhForSelectedModel();
+    }
+
+    /**
+     * Pack sizes (kWh) the selected model is sold with ({@code packKwh}); empty when the manifest
+     * lists none. {@code nominalKwh} stays the default. Same strict read as the nominal lookup.
+     */
+    public static double[] packKwhForSelectedModel() {
+        final String modelId;
+        try {
+            modelId = UnifiedConfigManager.getSelectedVehicleModelIdStrict();
+        } catch (Exception unavailable) {
+            throw new SelectedModelConfigUnavailableException(unavailable);
+        }
+        return packKwhForModelId(modelId);
+    }
+
+    private static double[] packKwhForModelId(String modelId) {
+        if (modelId == null || modelId.isEmpty()) return new double[0];
+        JSONObject manifest = readManifest();
+        JSONObject m = manifest != null ? findModel(manifest, modelId) : null;
+        JSONArray listed = m != null ? m.optJSONArray("packKwh") : null;
+        if (listed == null) return new double[0];
+        double[] out = new double[listed.length()];
+        int n = 0;
+        for (int i = 0; i < listed.length(); i++) {
+            double kwh = listed.optDouble(i, Double.NaN);
+            if (Double.isFinite(kwh) && kwh > 0) out[n++] = kwh;
+        }
+        return java.util.Arrays.copyOf(out, n);
     }
 
     /**
