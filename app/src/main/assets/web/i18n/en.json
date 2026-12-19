@@ -3046,6 +3046,8 @@
     "player_fullscreen": "Fullscreen",
     "player_fullscreen_video_only": "Fullscreen, video only",
     "player_speed": "Playback speed",
+    "player_speed_slower": "Decrease playback speed",
+    "player_speed_faster": "Increase playback speed",
     "thumbnail_alt": "Thumbnail",
     "videos_count_initial": "0 videos",
     "selected_count_initial": "0 selected",
