@@ -58,6 +58,8 @@ object DiLink5ClusterCast {
     private val logger = DaemonLogger.getInstance("DiLink5ClusterCast")
 
     private const val OPERATION_TIMEOUT_MS = 20_000L
+    /** A window session's move to the hosted path: its display, two launch checks and the commits; a stop ends it sooner. */
+    private const val HOSTED_MOVE_WAIT_MS = 40_000L
     private const val VERIFY_ATTEMPTS = 2
     private const val VERIFY_POLL_MS = 300L
     private const val START_FOREGROUND_POLL_MS = 500L
@@ -79,6 +81,7 @@ object DiLink5ClusterCast {
     private const val TASK_GUARD_MAX_FOREGROUND_TAKEOVERS = 5
     private const val LIFECYCLE_GUARD_POLL_MS = 5_000L
     private const val LIFECYCLE_GUARD_FAILURES = 2
+    private const val SEALION7_BAD_READS = 3
     private const val MARKER_PENDING = "di5ClusterProjectionPending"
     private const val MARKER_POWERED = "di5ClusterProjectionPowered"
     private const val MARKER_APP_MOVED = "di5ClusterProjectionAppMoved"
@@ -166,6 +169,10 @@ object DiLink5ClusterCast {
         val customOwner: Long = 0L,
         val previousCustomGeneration: Long = 0L,
         val automatic: Boolean = false,
+        /** aaos_hdmi Custom Layouts draws its own window on the panel: no hosted display and no activity here. */
+        val directWindow: Boolean = false,
+        /** aaos_hdmi Custom Layouts retry: the instrument open waits for Park, read again under the task lock. */
+        val parkOnly: Boolean = false,
     )
 
     private data class StartTicket(
@@ -244,6 +251,7 @@ object DiLink5ClusterCast {
         val sealion7Hdmi: Boolean = false,
     ) {
         val usesHdmiPanel: Boolean get() = aaosMapArea || sealion7Hdmi
+        val directWindow: Boolean get() = projectionTransport == "window"
         val requestedCustomMiniMapBounds = if (factoryMiniMap && kind == SessionKind.CUSTOM) {
             persistedBounds(pkg, displayWidth, displayHeight) ?: factoryMiniMapDefaultBounds(displayWidth, displayHeight)
         } else null
@@ -259,6 +267,8 @@ object DiLink5ClusterCast {
         val resourceGeneration: Long,
         val pendingOwner: DiLink5ProjectionOwnership?,
         val cleanupClaimed: AtomicBoolean = AtomicBoolean(false),
+        /** Sealion 7: what ended the window, for the failure text; empty elsewhere. */
+        val trigger: String = "",
     )
 
     private data class ProjectionTarget(
@@ -451,6 +461,25 @@ object DiLink5ClusterCast {
                 com.overdrive.app.customlayouts.daemon.projection.ClusterActivityLauncher.COMPONENT,
                 SessionKind.CUSTOM,
                 customOwner = owner,
+            )
+        )?.generation ?: 0L
+    }
+
+    /**
+     * aaos_hdmi Custom Layouts: [directWindow] shows the stage in its own window on the panel (this session keeps the
+     * instrument size); [parkOnly] (a retry) sends the instrument open only in Park.
+     */
+    @JvmStatic
+    fun startCustomLayoutsOnHdmi(owner: Long, directWindow: Boolean, parkOnly: Boolean): Long {
+        if (owner <= 0L || !ClusterTransport.isAaosHdmi() || !supportsCustomLayouts()) return 0L
+        return startTarget(
+            LaunchTarget(
+                DI5_MAP_PACKAGE,
+                com.overdrive.app.customlayouts.daemon.projection.ClusterActivityLauncher.COMPONENT,
+                SessionKind.CUSTOM,
+                customOwner = owner,
+                directWindow = directWindow,
+                parkOnly = parkOnly,
             )
         )?.generation ?: 0L
     }
@@ -737,11 +766,37 @@ object DiLink5ClusterCast {
     /** Watchdog relaunch inside the live Custom Layouts session; false when none is live. */
     @JvmStatic
     fun relaunchCustomLayouts(expectedGeneration: Long): Boolean {
-        val live = session?.takeIf { it.kind == SessionKind.CUSTOM && it.generation == expectedGeneration }
+        val live = session?.takeIf { it.kind == SessionKind.CUSTOM && it.generation == expectedGeneration && !it.directWindow }
             ?: return false
         val target = LaunchTarget(live.pkg, live.component, live.kind)
         return withLiveTaskMutation(live, false) {
             launchTarget(target, live.targetDisplayId, live.generation)
+        }
+    }
+
+    /**
+     * aaos_hdmi Custom Layouts: the live window session [expectedGeneration], whose own window this firmware does not
+     * show, goes on hosted: a hosted display on the same panel and the activity in it. It keeps its generation and what
+     * its start did (BYD's size request, the instrument open, the CarPlay watch), so none of that is sent again. True
+     * once the activity holds the hosted display; a failure ends the session as a failed start does.
+     */
+    @JvmStatic
+    fun hostCustomLayoutsOnHdmi(expectedGeneration: Long): Boolean {
+        if (expectedGeneration <= 0L || !ClusterTransport.isAaosHdmi()) return false
+        // On the projection worker, as a start is: a stop's cleanup runs after it, never alongside.
+        val move = try {
+            operations.submit<Boolean> { hostWindowSession(expectedGeneration) }
+        } catch (_: Throwable) {
+            return false
+        }
+        return try {
+            move.get(HOSTED_MOVE_WAIT_MS, TimeUnit.MILLISECONDS)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: Throwable) {
+            // Still running past the wait: the owner's stop ends it at its next check.
+            false
         }
     }
 
@@ -752,6 +807,9 @@ object DiLink5ClusterCast {
         val panel = live.customLayoutsPanel()
         return com.overdrive.app.customlayouts.daemon.projection.ClusterActivityLauncher.extras(
             panel.mode, panel.w, panel.h, launchGeneration,
+        ) + listOf(
+            // The stage draws on a thread of its own: the app's main-thread stalls never freeze the cluster.
+            "--ez", com.overdrive.app.customlayouts.daemon.projection.ClusterActivityLauncher.EXTRA_HUD_THREAD, "true",
         )
     }
 
@@ -845,15 +903,18 @@ object DiLink5ClusterCast {
     fun currentProjectionTransport(): String =
         session?.takeIf { it.generation == generation }?.projectionTransport ?: "none"
 
-    /** Called by the app-overlay owner after an unexpected Surface/service teardown. */
+    /** Called by the app-overlay owner after an unexpected Surface/service teardown; [trigger] names it on Sealion 7. */
     @JvmStatic
-    fun onHostedSurfaceLost(resourceGeneration: Long) {
+    @JvmOverloads
+    fun onHostedSurfaceLost(resourceGeneration: Long, trigger: String = "") {
         // Resize records its possible task movement before dispatch. Surface loss must reclaim
         // that pending replacement even while the old host is still the published Session.
         val pendingOwner = try {
             DiLink5ProjectionOwnership.load(resourceGeneration)
         } catch (_: Throwable) { null }
-        val loss = HostedSurfaceLoss(resourceGeneration, pendingOwner)
+        // A caller without a trigger (the lifecycle guardian) reports the one a withdraw already recorded.
+        val loss = HostedSurfaceLoss(resourceGeneration, pendingOwner,
+            trigger = trigger.ifEmpty { DiLink5HostedProjectionBridge.withdrawTrigger(resourceGeneration) })
         val lost = synchronized(stateLock) {
             hostedSurfaceLossScopeLocked(loss)
         } ?: return
@@ -876,7 +937,8 @@ object DiLink5ClusterCast {
                 },
             )
             if (lost.second == SessionKind.CUSTOM && ClusterTransport.isAaosHdmi() && loss.cleanupClaimed.get()) {
-                notifyCustomLayoutsEnded(lost.first, userReason("sealion7_window_withdrawn"))
+                notifyCustomLayoutsEnded(lost.first, if (loss.trigger.isEmpty()) userReason("sealion7_window_withdrawn")
+                    else userReason("sealion7_window_withdrawn_trigger", loss.trigger), loss.trigger)
             }
         }, "DiLink5HostedSurfaceCleanup").apply {
             isDaemon = true
@@ -2435,7 +2497,7 @@ object DiLink5ClusterCast {
             val factoryMiniMap = !ClusterTransport.isAaosHdmi() &&
                 config.transport == DiLink5ProjectionConfig.Transport.FACTORY_MINI
             val projectionTarget = enableAndAwaitProjectionDisplay(
-                context, expectedGeneration, pkg, target.kind, config, factoryMiniMap
+                context, expectedGeneration, pkg, target.kind, config, factoryMiniMap, target.directWindow
             )
             if (projectionTarget.width <= 1 || projectionTarget.height <= 1) {
                 throw ProjectionFailure("internal_state_failed", "invalid projection display size")
@@ -2487,7 +2549,8 @@ object DiLink5ClusterCast {
                 ClusterFreeformWindow.beginDirectPlacementAttempt()
             }
 
-            var launch = launchAndVerify(
+            // Custom Layouts' own window on the HDMI panel: no activity is launched here.
+            var launch = if (live.directWindow) LaunchVerification(true) else launchAndVerify(
                 target, targetDisplayId, expectedGeneration
             )
             if (shouldFallbackToHostedAfterDirectFailure(
@@ -2625,23 +2688,7 @@ object DiLink5ClusterCast {
                 throw ProjectionFailure(
                     "internal_state_failed", "compositor enable failed after verified direct placement")
             }
-            if (activeTarget.transport == "hosted") {
-                val location = ClusterFreeformWindow.findTaskLocation(pkg, activeTarget.contentDisplayId)
-                val currentOwner = DiLink5ProjectionOwnership.load(
-                    activeTarget.hostedResourceGeneration
-                ) ?: throw ProjectionFailure("internal_state_failed", "hosted ownership record is missing")
-                if (currentOwner.generation != activeTarget.hostedResourceGeneration ||
-                    !DiLink5ProjectionOwnership.persist(currentOwner.copy(
-                        packageName = pkg,
-                        taskId = location.taskId,
-                        taskMayBeMoved = location.known && location.taskId > 0,
-                        compositorOwned = poweredGeneration == expectedGeneration ||
-                            enableIndeterminateGeneration == expectedGeneration,
-                        uncertain = !location.known
-                    ))) {
-                    throw ProjectionFailure("internal_state_failed", "hosted ownership commit could not be persisted")
-                }
-            }
+            if (activeTarget.transport == "hosted") commitHostedTask(activeTarget, pkg, expectedGeneration)
             if (!factoryMiniMap && !live.usesHdmiPanel) try {
                 rememberStableSharedDisplay(
                     context.getSystemService(Context.DISPLAY_SERVICE)
@@ -2660,27 +2707,21 @@ object DiLink5ClusterCast {
                     throw ProjectionFailure("mini_map_position_unverified")
                 }
             }
-            if (activeTarget.transport == "hosted") {
-                val owner = DiLink5ProjectionOwnership.load(
-                    activeTarget.hostedResourceGeneration,
-                ) ?: throw ProjectionFailure("internal_state_failed", "hosted ownership disappeared after placement")
-                if (!DiLink5ProjectionOwnership.persist(owner.copy(
-                        densityOwned = ClusterAppDensity.hasLease("di5:$expectedGeneration"),
-                        densityOwner = if (ClusterAppDensity.hasLease("di5:$expectedGeneration"))
-                            "di5:$expectedGeneration" else "",
-                        freeformOwned = ClusterFreeformWindow.hasFreeformSupportOwnership(),
-                    ))
-                ) {
-                    throw ProjectionFailure(
-                        "internal_state_failed", "hosted post-placement ownership could not be persisted")
-                }
+            if (activeTarget.transport == "hosted") commitHostedLeases(activeTarget, expectedGeneration)
+            // Outside the task lock: BYD's own size request must read back Full before the session goes active.
+            if (live.sealion7Hdmi && !DiLink5InstrumentFullSession.raiseSize(context) { isCurrent(expectedGeneration, pkg) }) {
+                throw ProjectionFailure("sealion7_activation_failed")
             }
             // The panel can remain Off until the hosted task has a verified foreground and journal.
             if (live.sealion7Hdmi) {
                 synchronized(taskMutationLock.lock) {
                     if (!isCurrent(expectedGeneration, pkg)) return
+                    // A retry re-sends the direct open and map focus only in Park, read right before it.
+                    if (target.parkOnly && !DiLink5InstrumentFullSession.retryOpenAllowed()) {
+                        throw ProjectionFailure("instrument_park_only")
+                    }
                     if (!(Sealion7HdmiProjection.isEnabled(context) &&
-                        DiLink5HostedProjectionBridge.isSurfaceAlive(live.hostedResourceGeneration) &&
+                        (live.directWindow || DiLink5HostedProjectionBridge.isSurfaceAlive(live.hostedResourceGeneration)) &&
                         DiLink5InstrumentFullSession.start(context, expectedGeneration, readCurrentBootId()) {
                             isCurrent(expectedGeneration, pkg)
                         })
@@ -2745,7 +2786,8 @@ object DiLink5ClusterCast {
             )
             if (live.sealion7Hdmi) Di5HdmiExperimentDiagnostics.state(context, "active generation=$expectedGeneration " +
                 "pkg=$pkg targetDisplay=${live.targetDisplayId} contentDisplay=${activeTarget.contentDisplayId}")
-            startTaskGuardian(live, target)
+            // Custom Layouts proves its own window on the panel; there is no task to guard.
+            if (!live.directWindow) startTaskGuardian(live, target)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             if (isCurrent(expectedGeneration, pkg)) {
@@ -2759,6 +2801,127 @@ object DiLink5ClusterCast {
             if (isCurrent(expectedGeneration, pkg)) {
                 failCurrent(expectedGeneration, pkg, (t as? ProjectionFailure)?.localized ?: reason)
             }
+        }
+    }
+
+    /**
+     * [hostCustomLayoutsOnHdmi] on the projection worker: [startSession]'s hosted steps for a published window session,
+     * whose size request and instrument open already ran. The hosted copy is published before its launch (the launch
+     * reads its display), the activity is verified, its ownership committed and the active marker written again.
+     */
+    private fun hostWindowSession(expectedGeneration: Long): Boolean {
+        val window = session?.takeIf {
+            it.kind == SessionKind.CUSTOM && it.generation == expectedGeneration && it.directWindow && it.sealion7Hdmi &&
+                isLiveSession(it)
+        } ?: return false
+        val pkg = window.pkg
+        try {
+            val context = CameraDaemon.getAppContext()
+                ?: throw ProjectionFailure("internal_state_failed", "daemon context unavailable")
+            // The panel the window was tried on, resolved as the hosted start resolves it.
+            val panel = Sealion7HdmiProjection.findDisplay(context)?.takeIf { it.displayId == window.physicalDisplayId }
+                ?: throw ProjectionFailure("sealion7_display_unavailable")
+            val size = displaySize(panel)
+            val hosted = configureHostedProjectionTarget(
+                context, ProjectionTarget(panel.displayId, panel.name, size.x, size.y, sealion7Hdmi = true),
+                expectedGeneration, readProjectionConfig(),
+            ) ?: throw ProjectionFailure("sealion7_window_failed")
+            val live = window.copy(
+                targetDisplayId = hosted.contentDisplayId,
+                targetDisplayName = hosted.name,
+                displayWidth = hosted.width,
+                displayHeight = hosted.height,
+                projectionTransport = hosted.transport,
+                hostedResourceGeneration = hosted.hostedResourceGeneration,
+                hostedGeometry = hosted.hostedGeometry,
+            )
+            synchronized(stateLock) {
+                // Stopped meanwhile: that stop's cleanup, queued behind this, releases what was registered.
+                if (!isLiveSession(window)) return false
+                session = live
+            }
+            watchHdmiPanel(context, live)
+            ClusterFreeformWindow.invalidateTaskCache()
+            val target = LaunchTarget(pkg, window.component, SessionKind.CUSTOM)
+            val launch = launchAndVerify(target, live.targetDisplayId, expectedGeneration)
+            if (!launch.succeeded) throw IllegalStateException(launch.reason)
+            if (!ClusterAppDensity.restoreForSessionExceptDisplay("di5:$expectedGeneration", live.targetDisplayId) {
+                    isCurrent(expectedGeneration, pkg)
+                }) {
+                throw ProjectionFailure(
+                    "density_not_restored", "previous display density could not be restored after task placement")
+            }
+            commitHostedTask(hosted, pkg, expectedGeneration)
+            commitHostedLeases(hosted, expectedGeneration)
+            synchronized(stateLock) {
+                if (!isLiveSession(live)) return false
+                val enableIndeterminate = enableIndeterminateGeneration == expectedGeneration
+                val published = DiLink5HostedProjectionBridge.withLiveSurfaceGeneration(live.hostedResourceGeneration) {
+                    writeMarker(
+                        pending = false,
+                        powered = poweredGeneration == expectedGeneration,
+                        appMoved = true,
+                        enableIndeterminate = enableIndeterminate,
+                        enableBootId = if (enableIndeterminate) readCurrentBootId() else "",
+                        pkg = pkg
+                    ) || throw ProjectionFailure("internal_state_failed", "active-state marker could not be persisted")
+                }
+                if (published != true) {
+                    throw ProjectionFailure("surface_lost", "hosted projection surface was lost before publication")
+                }
+            }
+            logger.info("DI5 cluster cast: $pkg hosted on OEM display ${live.targetDisplayId} via ${panel.name} " +
+                "after its window was not shown on display ${window.physicalDisplayId}")
+            Di5HdmiExperimentDiagnostics.state(context, "hosted generation=$expectedGeneration after its window " +
+                "targetDisplay=${live.targetDisplayId}")
+            startTaskGuardian(live, target)
+            return true
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            if (isCurrent(expectedGeneration, pkg)) failCurrent(expectedGeneration, pkg, userReason("start_interrupted"))
+        } catch (t: Throwable) {
+            val reason = t.message ?: t.javaClass.simpleName
+            logger.warn("DI5 cluster cast: hosted take-over failed: $reason")
+            if (isCurrent(expectedGeneration, pkg)) {
+                failCurrent(expectedGeneration, pkg, (t as? ProjectionFailure)?.localized ?: reason)
+            }
+        }
+        return false
+    }
+
+    /** A verified hosted placement's task in its ownership record, for recovery to move back. */
+    private fun commitHostedTask(activeTarget: ProjectionTarget, pkg: String, expectedGeneration: Long) {
+        val location = ClusterFreeformWindow.findTaskLocation(pkg, activeTarget.contentDisplayId)
+        val currentOwner = DiLink5ProjectionOwnership.load(
+            activeTarget.hostedResourceGeneration
+        ) ?: throw ProjectionFailure("internal_state_failed", "hosted ownership record is missing")
+        if (currentOwner.generation != activeTarget.hostedResourceGeneration ||
+            !DiLink5ProjectionOwnership.persist(currentOwner.copy(
+                packageName = pkg,
+                taskId = location.taskId,
+                taskMayBeMoved = location.known && location.taskId > 0,
+                compositorOwned = poweredGeneration == expectedGeneration ||
+                    enableIndeterminateGeneration == expectedGeneration,
+                uncertain = !location.known
+            ))) {
+            throw ProjectionFailure("internal_state_failed", "hosted ownership commit could not be persisted")
+        }
+    }
+
+    /** A hosted placement's density and freeform leases in its ownership record, for recovery to restore. */
+    private fun commitHostedLeases(activeTarget: ProjectionTarget, expectedGeneration: Long) {
+        val owner = DiLink5ProjectionOwnership.load(
+            activeTarget.hostedResourceGeneration,
+        ) ?: throw ProjectionFailure("internal_state_failed", "hosted ownership disappeared after placement")
+        if (!DiLink5ProjectionOwnership.persist(owner.copy(
+                densityOwned = ClusterAppDensity.hasLease("di5:$expectedGeneration"),
+                densityOwner = if (ClusterAppDensity.hasLease("di5:$expectedGeneration"))
+                    "di5:$expectedGeneration" else "",
+                freeformOwned = ClusterFreeformWindow.hasFreeformSupportOwnership(),
+            ))
+        ) {
+            throw ProjectionFailure(
+                "internal_state_failed", "hosted post-placement ownership could not be persisted")
         }
     }
 
@@ -3417,25 +3580,63 @@ object DiLink5ClusterCast {
     }
 
     private fun hdmiPanelReady(context: Context, live: Session): Boolean {
-        if (live.sealion7Hdmi) {
-            if (!AccMonitor.isAccStateAuthoritative() || !AccMonitor.isAccOn() ||
-                Sealion7HdmiProjection.findDisplay(context)?.displayId != live.physicalDisplayId
-            ) return false
-            return if (phase == SessionPhase.ACTIVE) {
-                DiLink5InstrumentFullSession.isSelectionCurrent(context, live.generation) { mode ->
-                    CarPlayClusterArbiter.observeSavedMode(live.generation, mode)
-                }
-            } else {
-                DiLink5InstrumentFullSession.isSupportedSelection()
-            }
-        }
+        if (live.sealion7Hdmi) return sealion7PanelProblem(context, live) == null
         val area = live.hostedGeometry?.overlay ?: return false
         return AaosNavigationPresentation.isOpen(context, live.physicalDisplayId) &&
             DiLink5HostedProjectionBridge.probeAppDisplay(context, live.physicalDisplayId, aaosMapArea = true)
                 ?.confirmedMapBounds == area
     }
 
+    /** Sealion 7: null when the panel is ready, [Sealion7HdmiProjection.UNREAD] when nothing could be read, else what failed. */
+    private fun sealion7PanelProblem(context: Context, live: Session): String? {
+        if (!AccMonitor.isAccStateAuthoritative()) return Sealion7HdmiProjection.UNREAD
+        if (!AccMonitor.isAccOn()) return "acc_off"
+        Sealion7HdmiProjection.windowProblem(context, live.physicalDisplayId)?.let { return it }
+        val active = phase == SessionPhase.ACTIVE
+        return when (DiLink5InstrumentFullSession.selectionEvidence(context, live.generation, active) { mode ->
+            if (active) CarPlayClusterArbiter.observeSavedMode(live.generation, mode)
+        }) {
+            true -> null
+            false -> "instrument_mode"
+            null -> Sealion7HdmiProjection.UNREAD
+        }
+    }
+
+    /** Sealion 7: [SEALION7_BAD_READS] definite bad reads in a row end the window; an unreadable one is no evidence. */
+    private fun watchSealion7Panel(context: Context, live: Session) {
+        Thread({
+            var bad = 0
+            while (isCurrent(live.generation, live.pkg) && session === live) {
+                val problem = sealion7PanelProblem(context, live)
+                if (problem == null) bad = 0
+                else if (problem != Sealion7HdmiProjection.UNREAD && ++bad >= SEALION7_BAD_READS &&
+                    isCurrent(live.generation, live.pkg) && session === live
+                ) {
+                    logger.warn("Sealion 7 panel check failed $bad times in a row: $problem")
+                    if (!live.directWindow) {
+                        DiLink5HostedProjectionBridge.withdrawMapArea(live.hostedResourceGeneration, true, problem)
+                        return@Thread
+                    }
+                    if (isLiveSession(live)) {
+                        failGuardedSession(live, userReason("sealion7_window_withdrawn_trigger", problem), trigger = problem)
+                        return@Thread
+                    }
+                }
+                try {
+                    Thread.sleep(TASK_GUARD_POLL_MS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return@Thread
+                }
+            }
+        }, "AaosClusterMapArea-${live.generation}").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     private fun watchHdmiPanel(context: Context, live: Session) {
+        if (live.sealion7Hdmi) return watchSealion7Panel(context, live)
         Thread({
             while (isCurrent(live.generation, live.pkg) && session === live) {
                 if (!hdmiPanelReady(context, live)) {
@@ -3576,7 +3777,8 @@ object DiLink5ClusterCast {
         live: Session,
         reason: String,
         foreignPackage: String? = null,
-        target: LaunchTarget? = null
+        target: LaunchTarget? = null,
+        trigger: String = "",
     ) {
         if (!isLiveSession(live)) return
         logger.warn("DI5 task guardian failed: $reason")
@@ -3664,13 +3866,14 @@ object DiLink5ClusterCast {
             com.overdrive.app.navmap.ClusterMapProjector
                 .onDiLink5ProjectionFailed()
         } else if (live.kind == SessionKind.CUSTOM) {
-            notifyCustomLayoutsEnded(live.generation, if (stopped) reason else userReason("cleanup_incomplete_suffix", reason))
+            notifyCustomLayoutsEnded(live.generation, if (stopped) reason else userReason("cleanup_incomplete_suffix", reason), trigger)
         }
     }
 
-    private fun notifyCustomLayoutsEnded(generation: Long, reason: String) {
+    /** [trigger]: Sealion 7's machine code for what ended the window (the text is translated); empty elsewhere. */
+    private fun notifyCustomLayoutsEnded(generation: Long, reason: String, trigger: String = "") {
         try {
-            com.overdrive.app.customlayouts.daemon.CustomLayoutsController.onDi5SessionEnded(generation, reason)
+            com.overdrive.app.customlayouts.daemon.CustomLayoutsController.onDi5SessionEnded(generation, reason, trigger)
         } catch (t: Throwable) {
             logger.warn("DI5 cluster cast: Custom Layouts end notice failed: ${t.message}")
         }
@@ -3896,7 +4099,8 @@ object DiLink5ClusterCast {
                     current = { hostedSurfaceLossScopeLocked(hostedSurfaceLoss) != null },
                     claim = {
                         hostedSurfaceLoss.cleanupClaimed.set(true)
-                        lastFailureReason = userReason("surface_lost")
+                        lastFailureReason = if (hostedSurfaceLoss.trigger.isEmpty()) userReason("surface_lost")
+                            else userReason("surface_lost_trigger", hostedSurfaceLoss.trigger)
                     },
                 )
             ) return true
@@ -4424,6 +4628,7 @@ object DiLink5ClusterCast {
         kind: SessionKind,
         config: DiLink5ProjectionConfig,
         factoryMiniMap: Boolean,
+        directWindow: Boolean = false,
     ): ProjectionTarget {
         val manager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
         if (ClusterTransport.isAaosHdmi()) {
@@ -4434,8 +4639,11 @@ object DiLink5ClusterCast {
                 if (!DiLink5InstrumentFullSession.isSupportedSelection(expectedGeneration)) {
                     throw ProjectionFailure("select_instrument_mode")
                 }
+                // Outside the measured builds the size changes through BYD's own request, in Park only.
+                if (!DiLink5InstrumentFullSession.mayOpenNow()) throw ProjectionFailure("instrument_park_only")
                 val size = displaySize(panel)
                 val target = ProjectionTarget(panel.displayId, panel.name, size.x, size.y, sealion7Hdmi = true)
+                if (directWindow) return target.copy(transport = "window")
                 return configureHostedProjectionTarget(context, target, expectedGeneration, config)
                     ?: throw ProjectionFailure("sealion7_window_failed")
             }
@@ -5669,6 +5877,10 @@ object DiLink5ClusterCast {
     fun onInstrumentAccOn() {
         operations.execute {
             if (!recoverInstrumentModeIfIdle()) logger.warn("Sealion 7 instrument restoration remains pending")
+            // Outside the measured builds a size left at Full by the last drive goes back while idle.
+            if (synchronized(stateLock) { activePackage == null }) {
+                CameraDaemon.getAppContext()?.let(DiLink5InstrumentFullSession::putBackSize)
+            }
         }
     }
 

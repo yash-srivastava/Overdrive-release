@@ -1391,6 +1391,34 @@ open class RoadSenseMapActivity : AppCompatActivity() {
      *  and re-arm guidance instead of staying on the stale route. Identity compare. */
     private var clusterNavRoute: NavRoute? = null
 
+    // ---- One trip, one lead (NavSession.Guide) --------------------------------
+    // OverDrive Map in a pane and the full-screen map are two activities of this process, each guiding on its own
+    // screen. The cluster shows one of them, the trip's lead: a map that restored the trip another one guides follows
+    // it (it guides here and publishes nothing), and takes the lead when the driver starts or changes the trip here.
+    // The trip ends on both at once, and closing one hands its trip to the other instead of wiping the cluster's.
+    private val guide = object : NavSession.Guide {
+        override fun onTripEnded() {
+            // (the map that ended it saved or dropped the trip already)
+            if (!isDestroyed && navigating && !clusterMode) endTrip(keepSaved = true)
+        }
+
+        override fun onLeadOffered(): Boolean {
+            if (isFinishing || isDestroyed || !navigating || clusterMode) return false
+            val route = currentGuidanceRoute() ?: return false
+            return publishTrip(route, previewDestLabel, takes = true)
+        }
+    }
+
+    /** [route] of this map's trip to the cluster when this map leads it, or [takes] it (the driver's act here). */
+    private fun publishTrip(route: NavRoute, destLabel: String, takes: Boolean): Boolean {
+        if (clusterMode) return false
+        val dest = guidedDest?.let { com.overdrive.app.navmap.nav.GeoPoint(it.lat, it.lng) } ?: tripDest()
+        return NavSession.publishRoute(route, destLabel, guide, dest, takes)
+    }
+
+    /** This map's turns, traffic and voice are the trip's: no other map leads it. */
+    private val leadsTrip: Boolean get() = !clusterMode && NavSession.leads(guide)
+
     /**
      * On the cluster, watch for our own display being removed (the OEM projection
      * torn down on ACC-off / disable / stop) and finish() this Activity so its GL
@@ -4596,14 +4624,15 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                     tripStops.routeInstalled(viaStops(stopsSnapshot), lastFix?.lat ?: Double.NaN, lastFix?.lng ?: Double.NaN)
                     resetRouteTrim()
                     lastSpokenInstruction = null
-                    NavSession.publishRoute(routes[0], destLabel)
+                    publishTrip(routes[0], destLabel, takes = true)
                     onGuidanceRouteChanged(routes[0])
                     loadHazardCountsForRoutes(routes)
                 } else if (autoStart) {
                     // Restoring an active nav trip → resume turn-by-turn straight
                     // into the immersive view (no route-options sheet).
                     loadHazardCountsForRoutes(routes)
-                    startGuidance(routes[0], destLabel)
+                    // (a restored trip another map guides stays its: a Trip Briefing yes is the driver's)
+                    startGuidance(routes[0], destLabel, takes = briefingStart)
                     if (briefingStart && !clusterMode) offerClusterMap()
                 } else {
                     showRouteOptionsSheet(routes, destLabel)
@@ -5124,7 +5153,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         hideRouteSheet()
         // Keep alternates dimmed + tappable during nav; draw the chosen bright.
         drawRoutePreview(routes, previewSelectedIdx)
-        startGuidance(chosen, label)
+        startGuidance(chosen, label, takes = true)
     }
 
     /** Hide just the options sheet (keeps previewRoutes for in-nav switching). */
@@ -5212,7 +5241,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         lastSpokenInstruction = null
         drawRoutePreview(previewRoutes, idx)
         // Mirror the driver's mid-nav route switch to the cluster too.
-        if (!clusterMode) NavSession.publishRoute(chosen, previewDestLabel)
+        publishTrip(chosen, previewDestLabel, takes = true)
         onGuidanceRouteChanged(chosen)
         showSnackbar(getString(R.string.roadsense_map_route_switched))
     }
@@ -5238,8 +5267,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
     }
 
-    /** Begin turn-by-turn: arm the engine, enter immersive view, start tick + voice. */
-    private fun startGuidance(route: NavRoute, destLabel: String) {
+    /** Begin turn-by-turn: arm the engine, enter immersive view, start tick + voice. [takes]: the driver's act here. */
+    private fun startGuidance(route: NavRoute, destLabel: String, takes: Boolean) {
         // a restored trip still routing must not switch this guidance to its own route
         cancelRouteRetry()
         briefingStartAt = 0L
@@ -5280,8 +5309,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         persistTrip()
         // The infotainment (control) instance publishes the active route so the
         // view-only cluster mirror renders it in real time. The cluster instance
-        // itself never publishes (it's the consumer).
-        if (!clusterMode) NavSession.publishRoute(route, destLabel)
+        // itself never publishes (it's the consumer), nor a map guiding a trip another one leads.
+        publishTrip(route, destLabel, takes)
         onGuidanceRouteChanged(route)   // live-traffic refresh for a Google route
         if (navVoice == null) navVoice = NavVoice(applicationContext)
         enterImmersive()
@@ -5890,7 +5919,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 // its maybeReroute would be a no-op anyway, and a self-arrival would race
                 // the head-unit (the round-7 clusterArrived latch that guarded that race
                 // then mis-suppressed genuinely-new trips). Instead the cluster just keeps
-                // displaying; when the head-unit arrives it calls NavSession.clear(), which
+                // displaying; when the head-unit arrives it calls NavSession.endTrip(), which
                 // tears the cluster down cleanly via the route==null branch. So gate both
                 // lifecycle blocks to the head-unit; the cluster falls through to the
                 // banner-display update below.
@@ -5904,7 +5933,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                         return@post
                     }
                     if (state.offRoute) {
-                        com.overdrive.app.navmap.cluster.ClusterGuidanceClient.clear("roadsense")
+                        if (leadsTrip) com.overdrive.app.navmap.cluster.ClusterGuidanceClient.clear("roadsense")
                         // Driver diverged → auto-recompute a route to the LOCKED
                         // destination from the current fix, then keep navigating. Pass
                         // the heading only when genuinely moving (a stationary GPS
@@ -5917,7 +5946,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 // (a hidden pane's HUD and banner wait: the tick as it shows brings them up to date)
                 val drawUi = !paneShown.hidden
                 if (drawUi) bindHudGuidance(state)
-                if (!clusterMode) {
+                // (one publisher: a map following the trip another one leads sends no turns)
+                if (leadsTrip) {
                     com.overdrive.app.navmap.cluster.ClusterGuidanceClient.publishRoadSense(
                         state, displayEtaSeconds(state.etaSeconds))
                 }
@@ -5940,7 +5970,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                     // Prefer Valhalla's verbal_pre phrasing (purpose-built for TTS)
                     // over the on-screen text when present. (Single-shot — unchanged
                     // behaviour; no staging.)
-                    if (state.distanceToManeuverM <= MANEUVER_ANNOUNCE_M && m.instruction != lastSpokenInstruction) {
+                    // (one voice: the lead's)
+                    if (state.distanceToManeuverM <= MANEUVER_ANNOUNCE_M && m.instruction != lastSpokenInstruction &&
+                        (clusterMode || leadsTrip)) {
                         speakOnce(m.verbalPre.ifBlank { m.instruction })
                         lastSpokenInstruction = m.instruction
                     }
@@ -6518,8 +6550,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 drawRoutePreview(routes, 0)
                 // Propagate the NEW best route to the cluster mirror. Without this
                 // the cluster keeps guiding on the STALE pre-divergence route after
-                // the head unit reroutes (NavSession was only published at nav start).
-                if (!clusterMode) NavSession.publishRoute(routes[0], previewDestLabel)
+                // the head unit reroutes (NavSession was only published at nav start). Only the lead's reroute.
+                publishTrip(routes[0], previewDestLabel, takes = false)
                 onGuidanceRouteChanged(routes[0])
             }
         }
@@ -6944,7 +6976,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         if (isFinishing || isDestroyed || clusterMode || route !== currentGuidanceRoute()) return
         showTraffic(route, spans)
         setTrafficEta(route, etaS)
-        NavSession.publishTraffic(route, spans, etaS)
+        if (leadsTrip) NavSession.publishTraffic(route, spans, etaS)
     }
 
     /** Cluster: applies a head-unit refresh for the route shown here; a replayed refresh keeps its first ETA stamp. */
@@ -6994,7 +7026,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         resetRouteTrim()
         lastSpokenInstruction = null
         drawRoutePreview(previewRoutes, 0)
-        NavSession.publishRoute(candidate, previewDestLabel)
+        publishTrip(candidate, previewDestLabel, takes = true)
         onGuidanceRouteChanged(candidate)
     }
 
@@ -7017,7 +7049,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // SINGLE puck writer. The head unit hands back to its idle follow below.
         stopMotionFollow()
         motionEstimator.reset()
-        if (!clusterMode) NavSession.clear()   // tell the cluster mirror nav ended
+        if (!clusterMode) NavSession.endTrip(guide)   // tell the cluster mirror (and a map guiding it too) nav ended
         lastSpokenInstruction = null
         motionModel.reset()             // next trip seeds the shown pose fresh
         cameraRig.reset()
@@ -7617,9 +7649,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // stopGuidance never runs, so NavSession is never cleared and the cluster
         // mirror keeps navigating with a STUCK turn-by-turn banner + a live tick.
         // Clear it here so the cluster ends too. Guarded !clusterMode: the cluster
-        // instance is a pure consumer and must never publish/clear (and clear() is a
-        // no-op when already idle, so this is safe even when not navigating).
-        if (!clusterMode) NavSession.clear()
+        // instance is a pure consumer and must never publish/clear. Only the trip's lead
+        // clears, and only when no other map still guides it (that one leads then): a
+        // map closed while OverDrive Map in a pane guides must not wipe the pane's trip.
+        if (!clusterMode) NavSession.release(guide)
         NavSession.removeListener(navSessionListener)
         navSessionListener = null
         NavSession.removeTrafficListener(clusterTrafficListener)

@@ -85,15 +85,16 @@ public class DiLink5AssistOffPlanTest {
         assertEquals(Action.ALREADY_OFF, cpd.nextAction(0L, 2, false));
         assertEquals(0, cpd.attempts());
 
-        // Lane and SLW zero is ambiguous before readiness: write; trusted after readiness: already off.
+        // Lane zero is ambiguous before readiness: write; trusted after readiness: already off.
         DiLink5AssistOffPlan ldaCold = new DiLink5AssistOffPlan(Control.LDA);
         assertEquals(Action.WRITE, ldaCold.nextAction(0L, 0, false));
         DiLink5AssistOffPlan ldaReady = new DiLink5AssistOffPlan(Control.LDA);
         assertEquals(Action.ALREADY_OFF, ldaReady.nextAction(0L, 0, true));
+        // SLW is written every pass, whatever it reads first.
         DiLink5AssistOffPlan slwCold = new DiLink5AssistOffPlan(Control.SLW);
         assertEquals(Action.WRITE, slwCold.nextAction(0L, 0, false));
         DiLink5AssistOffPlan slwReady = new DiLink5AssistOffPlan(Control.SLW);
-        assertEquals(Action.ALREADY_OFF, slwReady.nextAction(0L, 0, true));
+        assertEquals(Action.WRITE, slwReady.nextAction(0L, 0, true));
     }
 
     @Test

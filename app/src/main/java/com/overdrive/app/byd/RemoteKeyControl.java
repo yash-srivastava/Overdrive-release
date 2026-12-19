@@ -255,7 +255,8 @@ public final class RemoteKeyControl {
         try {
             Object rc = setBuffer.invoke(manager, DEVICE_REMOTE_KEY, FID_REMOTE_KEY_COMMAND, frame);
             boolean accepted = rc instanceof Integer && ((Integer) rc).intValue() == 0;
-            logger.info("code=" + code + " rc=" + rc + " accepted=" + accepted);
+            logger.info("code=" + code + " rc=" + rc + " accepted=" + accepted + " format="
+                    + (frame.length == FRAME_TEMPLATE.length ? FRAME_FORMAT_FIXED : FRAME_FORMAT_DYNAMIC));
             if (!accepted) LAST_FAILURE.set("code=" + code + " rc=" + rc);
             return accepted;
         } catch (Throwable failure) {

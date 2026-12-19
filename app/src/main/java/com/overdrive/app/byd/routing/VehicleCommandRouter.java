@@ -708,6 +708,20 @@ public final class VehicleCommandRouter {
         }
     }
 
+    /**
+     * climate-parity: the cabin climate on with the car's last settings (its setpoint, fan and modes as it left them), as
+     * BYD's own power key does: nothing but the power is written. Local only: the cloud's OPENAIR always sends a
+     * temperature, so it can't keep the car's own.
+     */
+    public static final class ClimateResumeCommand extends VehicleCommand
+            implements CabinClimateCommand {
+        public String name() { return "climate-resume"; }
+        public Capability cloudCapability() { return Capability.NONE; }
+        public Capability sdkCapability() { return Capability.AVAILABLE; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setAcPower(true); }
+    }
+
     public static final class ClimateOffCommand extends VehicleCommand
             implements CabinClimateCommand {
         public String name() { return "climate-off"; }
@@ -1650,6 +1664,16 @@ public final class VehicleCommandRouter {
         public int explicitSteeringWheelHeatWireState() { return on ? 1 : 3; }
     }
 
+    /** DiLink 5 heated wheel on at strength 1 low, 2 medium or 3 high; on/off stays the command above. */
+    public static final class SteeringWheelHeatLevelCommand extends VehicleCommand {
+        public final int level;
+        public SteeringWheelHeatLevelCommand(int level) { this.level = level; }
+        public String name() { return "steering-heat-level"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setSteeringWheelHeatingLevel(level); }
+    }
+
     /** Smart welcome-light on/off (setting HAL, on=1/off=2). SDK-only. */
     public static final class WelcomeLightCommand extends VehicleCommand {
         public final boolean on;
@@ -1736,6 +1760,18 @@ public final class VehicleCommandRouter {
         public boolean executeViaSdk(BydDataCollector c) {
             return c.setHudBrightness(percent);
         }
+    }
+
+    /** DiLink 5 head-up display height, BYD's raw 1-21 (its screen shows raw - 11); parked only. */
+    public static final class HudHeightCommand extends VehicleCommand {
+        public final int raw;
+        public HudHeightCommand(int raw) { this.raw = raw; }
+        public String name() { return "hud-height"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public MotionSafety motionSafety() { return MotionSafety.BLOCK_WHILE_MOVING; }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_HUD_HEIGHT; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setHudHeight(raw); }
     }
 
     /** Driver-cluster brightness; routed only on DiLink 5, whose daemon has no car adapter. */
@@ -2235,7 +2271,11 @@ public final class VehicleCommandRouter {
         public final int level;
         public EnergyFeedbackCommand(int level) { this.level = level; }
         public String name() { return "energy-feedback"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
+        // DiLink 5 has standard (0) and high (1) only.
+        public Capability sdkCapability() {
+            return DiLink5Platform.isSelected() && level != 0 && level != 1
+                    ? Capability.NONE : Capability.REQUIRED;
+        }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setEnergyFeedback(level); }
     }
@@ -2245,9 +2285,19 @@ public final class VehicleCommandRouter {
         public final int mode;
         public SteerAssistCommand(int mode) { this.mode = mode; }
         public String name() { return "steer-assist"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
+        // DiLink 5 has comfort (1) and sport (2) only.
+        public Capability sdkCapability() {
+            return DiLink5Platform.isSelected() && mode != 1 && mode != 2
+                    ? Capability.NONE : Capability.REQUIRED;
+        }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setSteerAssist(mode); }
+        // DiLink 5: never while moving.
+        public MotionSafety motionSafety() {
+            return DiLink5Platform.isSelected()
+                    ? MotionSafety.BLOCK_WHILE_MOVING : MotionSafety.UNRESTRICTED;
+        }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_DILINK5_DRIVING_FEEL; }
     }
 
     /**
@@ -2262,6 +2312,12 @@ public final class VehicleCommandRouter {
         public Capability sdkCapability() { return Capability.REQUIRED; }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setBrakeFootSense(level); }
+        // DiLink 5: never while moving (the collector also requires Park and standing still).
+        public MotionSafety motionSafety() {
+            return DiLink5Platform.isSelected()
+                    ? MotionSafety.BLOCK_WHILE_MOVING : MotionSafety.UNRESTRICTED;
+        }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_DILINK5_DRIVING_FEEL; }
     }
 
     // ── Routing ─────────────────────────────────────────────────────────
@@ -2784,9 +2840,28 @@ public final class VehicleCommandRouter {
 
     /** A climate write just after a switch-off is a power-off rule or an occupant, not a wake. */
     private static boolean isRecentPowerOff() {
+        return recentPowerOffRemainingMs() > 0L;
+    }
+
+    private static long recentPowerOffRemainingMs() {
         long offAt = com.overdrive.app.monitor.AccMonitor.lastAccOffEdgeElapsedMs();
-        return offAt > 0L
-                && android.os.SystemClock.elapsedRealtime() - offAt < CLIMATE_WAKE_AFTER_OFF_MS;
+        if (offAt <= 0L) return 0L;
+        long left = CLIMATE_WAKE_AFTER_OFF_MS - (android.os.SystemClock.elapsedRealtime() - offAt);
+        return left > 0L ? left : 0L;
+    }
+
+    /**
+     * How long until {@link #runWithVehicleWake} may wake this off car for {@code cmd}, when only
+     * the recent switch-off stops it; 0 otherwise. Read-only.
+     */
+    public long climateWakeHoldOffMs(VehicleCommand cmd) {
+        long left = recentPowerOffRemainingMs();
+        if (left <= 0L || !cmd.wakeVehicleIfOff()
+                || com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                || !DrivingSafetyGuard.isAccConfirmedOff() || isRemoteClimateActive()) {
+            return 0L;
+        }
+        return BydDataCollector.getInstance().readPowerLevelNow() == POWER_LEVEL_OFF ? left : 0L;
     }
 
     private Wake powerOnAndAwaitOn(VehicleCommand cmd, BydDataCollector collector) {
@@ -2808,7 +2883,9 @@ public final class VehicleCommandRouter {
             while (collector.readPowerLevelNow() < POWER_LEVEL_ON) {
                 if (android.os.SystemClock.elapsedRealtime() >= deadline) {
                     logger.warn("'" + cmd.name() + "': vehicle not on within "
-                            + CLIMATE_WAKE_TIMEOUT_MS + " ms of power-on");
+                            + CLIMATE_WAKE_TIMEOUT_MS + " ms of power-on; car reports "
+                            + collector.readPowerOnRefusal() + ", frame "
+                            + com.overdrive.app.byd.RemoteKeyControl.frameFormat());
                     return Wake.NOT_ON;
                 }
                 Thread.sleep(CLIMATE_WAKE_POLL_MS);

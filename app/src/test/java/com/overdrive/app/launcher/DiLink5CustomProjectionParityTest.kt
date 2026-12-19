@@ -102,6 +102,42 @@ class DiLink5CustomProjectionParityTest {
         assertTrue(method("recoverAtBootAttempt").contains("recoverInstrumentModeIfIdle()"))
     }
 
+    @Test fun aWindowSessionGoesHostedWithoutASecondSizeRequestOpenOrParkCheck() {
+        // Sealion 7: the stage's own window was not composed; the same session moves to the hosted path.
+        val entry = cast.substringAfter("fun hostCustomLayoutsOnHdmi(expectedGeneration: Long): Boolean {")
+            .substringBefore("\n    }")
+        // On the projection worker, so a stop's cleanup (also there) runs after it, never alongside.
+        assertTrue(entry.contains("operations.submit<Boolean> { hostWindowSession(expectedGeneration) }"))
+        val move = method("hostWindowSession")
+        for (never in listOf("raiseSize(", "DiLink5InstrumentFullSession.start(", "mayOpenNow()", "retryOpenAllowed()",
+                "isSupportedSelection(", "CarPlayClusterArbiter.start(", "startTarget(", "stopInternal(")) {
+            assertFalse("the hosted take-over must not call $never", move.contains(never))
+        }
+        assertOrdered(move, "it.directWindow && it.sealion7Hdmi", "isLiveSession(it)",
+            "configureHostedProjectionTarget(", "if (!isLiveSession(window)) return false", "session = live",
+            "watchHdmiPanel(context, live)", "launchAndVerify(target, live.targetDisplayId, expectedGeneration)",
+            "restoreForSessionExceptDisplay(", "commitHostedTask(hosted", "commitHostedLeases(hosted",
+            "if (!isLiveSession(live)) return false", "withLiveSurfaceGeneration(live.hostedResourceGeneration)",
+            "pending = false", "startTaskGuardian(live, target)", "return true")
+        // A failure ends the session as a failed start does: instrument restored, hosted display released.
+        assertOrdered(move, "catch (t: Throwable)", "if (isCurrent(expectedGeneration, pkg))", "failCurrent(")
+        // The hosted placement commits the same ownership as a hosted start.
+        val start = method("startSession")
+        assertTrue(start.contains("if (activeTarget.transport == \"hosted\") commitHostedTask(activeTarget, pkg, expectedGeneration)"))
+        assertTrue(start.contains("if (activeTarget.transport == \"hosted\") commitHostedLeases(activeTarget, expectedGeneration)"))
+        // Relaunches are refused only while the session is still the window.
+        assertTrue(cast.substringAfter("fun relaunchCustomLayouts(").substringBefore("\n    }").contains("!it.directWindow"))
+    }
+
+    private fun assertOrdered(source: String, vararg events: String) {
+        var at = -1
+        for (event in events) {
+            val next = source.indexOf(event, at + 1)
+            assertTrue("Expected $event after index $at", next > at)
+            at = next
+        }
+    }
+
     private fun method(name: String): String {
         val signature = "private fun $name("
         assertTrue("Missing $signature", cast.contains(signature))

@@ -106,6 +106,9 @@ public final class PaneHost {
     private boolean watching;
     private long fastUntil;
     private int lastIme;
+    /** panehealth: BYD's camera view is up (its app in front on the head unit, or R), as the watchdog last saw it. */
+    private boolean viewUp;
+    private long viewSince;
 
     /** panezoom: Android's task-moved notices, while panes exist (host thread). */
     @Nullable private PaneTaskMoves moves;
@@ -279,6 +282,11 @@ public final class PaneHost {
             if (!RailsExtensions.callerAllowed("panes.focusHome")) return;
             post(() -> {
                 if (task > 0) launcherTask = task;
+                // panecam: focusing the home's task brings it in front: never over BYD's camera view
+                if (cameraInFront(PaneTasks.roots())) {
+                    logger.info("Panes: the home's focus asked for with BYD's camera view in front; it stays in front");
+                    return;
+                }
                 PaneTasks.focusTask(task > 0 ? task : launcherTask);
                 watchSoon();
             });
@@ -751,6 +759,7 @@ public final class PaneHost {
         public void run() {
             if (ended || panes.size() == 0) {
                 watching = false;
+                viewUp = false; // panehealth: the next pane hears the view from its first look
                 return;
             }
             long now = SystemClock.uptimeMillis();
@@ -759,6 +768,7 @@ public final class PaneHost {
             boolean paneFocused = isPaneDisplay(focused);
             int ime = paneFocused ? Math.max(0, PaneTasks.imeHeight()) : 0;
             for (int i = 0; i < panes.size(); i++) panes.valueAt(i).watch(roots, focused, ime, now);
+            followView(roots, now); // panehealth
             fidelity(now);
             park(now);
             // While a pane has the IME (or something just changed), look often.
@@ -767,6 +777,62 @@ public final class PaneHost {
             handler.postDelayed(this, next);
         }
     };
+
+    /**
+     * panehealth: BYD's camera view (R, the 360 view; CameraApps: com.byd.avc, DiLink 5's com.byd.avm) in front on the
+     * head unit, as the task list the watchdog reads anyway shows it, or R as reverse priority hears it (a view that is
+     * no task): when it closes, every pane that shows looks at what it draws and asks a held start at once, a pane apart
+     * ({@link #VIEW_CLOSED_GAP_MS}). The hidden ones look when they show. Nothing runs for it between the watchdog's
+     * looks. Host thread.
+     */
+    private void followView(@Nullable List<PaneTasks.Root> roots, long now) {
+        boolean front = viewUp; // the last look's, while the task list can't be read
+        if (roots != null) {
+            PaneTasks.Root f = PaneTasks.rawFront(roots, android.view.Display.DEFAULT_DISPLAY);
+            front = f != null && f.top != null
+                    && com.overdrive.app.priority.ReversePriority.isCameraApp(f.top.getPackageName());
+        }
+        boolean up = front || com.overdrive.app.priority.ReversePriority.reverse();
+        if (up == viewUp) return;
+        viewUp = up;
+        if (up) {
+            viewSince = now;
+            int shown = 0;
+            for (int i = 0; i < panes.size(); i++) {
+                Pane p = panes.valueAt(i);
+                if (p.shown) shown++;
+                else p.viewWhileHidden = true;
+            }
+            logger.info("Panes: BYD's camera view up (" + panes.size() + " pane(s), " + shown + " shown)");
+            return;
+        }
+        long ms = now - viewSince;
+        int n = 0;
+        for (int i = 0; i < panes.size(); i++) {
+            Pane p = panes.valueAt(i);
+            if (!p.shown) continue;
+            handler.postDelayed(() -> {
+                if (p.alive()) p.onViewClosed(ms);
+            }, n++ * VIEW_CLOSED_GAP_MS);
+        }
+        logger.info("Panes: BYD's camera view closed after " + ms / 1000 + " s; " + n + " shown pane(s) look at what"
+                + " they draw");
+        watchSoon();
+    }
+
+    /** panecam: BYD's camera view ({@link com.overdrive.rails.CameraApps}) is the head unit's front task. */
+    private static boolean cameraInFront(@Nullable List<PaneTasks.Root> roots) {
+        PaneTasks.Root f = PaneTasks.rawFront(roots, android.view.Display.DEFAULT_DISPLAY);
+        return f != null && f.top != null && com.overdrive.rails.CameraApps.isCameraApp(f.top.getPackageName());
+    }
+
+    /** panehealth: shown panes look one after another this far apart as BYD's camera view closes. */
+    private static final long VIEW_CLOSED_GAP_MS = 250L;
+
+    /** panehealth: BYD's camera view is up, as the watchdog last saw it. Host thread. */
+    boolean cameraViewUp() {
+        return viewUp;
+    }
 
     private void fidelity(long now) {
         if (now - thermalAt >= THERMAL_MS) {

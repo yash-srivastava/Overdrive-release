@@ -127,6 +127,7 @@ class OverdriveApplication : Application() {
             if (com.overdrive.app.camera.DiLink100Platform.isByd100f()) try { com.overdrive.app.shell.HiddenApiBypass.bypass() } catch (ignored: Throwable) { }
             com.overdrive.app.remoteaccess.SharedBluetoothKeepAliveController.resume(this)
             com.overdrive.app.remoteaccess.KeyFobAccessMonitor.resumeIfEnabled(this)
+            com.overdrive.app.remoteaccess.KeyFobDi5Probe.resumeIfEnabled(this)
             com.overdrive.app.remoteaccess.BluetoothAccessMonitor.resumeIfEnabled(this)
             // A crash or kill while parked must not leave call audio refused on the next drive.
             com.overdrive.app.remoteaccess.BluetoothAccessMonitor.restoreParkedPhoneAudioOnStartup(this)

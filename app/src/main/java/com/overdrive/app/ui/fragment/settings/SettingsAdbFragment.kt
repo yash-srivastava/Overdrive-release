@@ -17,8 +17,10 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.overdrive.app.R
+import com.overdrive.app.camera.DiLink100Platform
 import com.overdrive.app.launcher.AdbShellExecutor
 import com.overdrive.app.launcher.DiLink5OemAdbEnableClient
+import com.overdrive.app.launcher.adb.AdbRecoveryAuthority
 import com.overdrive.app.launcher.adb.AdbRecoveryManager
 import com.overdrive.app.launcher.adb.DiLink5ClassicAdbRestart
 import com.overdrive.app.launcher.adb.DiLink5AdbRecoveryCoordinator
@@ -46,6 +48,8 @@ class SettingsAdbFragment : Fragment() {
     private var manualAdbCapabilities = BydManualAdbCapabilities.NONE
     private var manualAdbModeAvailable = false
     private var manualAdbModeAuthority: String? = null
+    // The automatic restore and Recover ADB now; on BYD100F it may be local-only (#2309).
+    private var adbRecoveryAuthority: String? = null
     private var tlsRecoveryAvailable = false
     private var classicRestartAvailable = false
     private lateinit var groupDiLink5AdbClassic: View
@@ -208,6 +212,7 @@ class SettingsAdbFragment : Fragment() {
         adbOperationControls = emptyList()
         manualAdbUiGeneration++
         manualAdbModeAuthority = null
+        adbRecoveryAuthority = null
         manualAdbModeAvailable = false
         manualAdbCapabilities = BydManualAdbCapabilities.NONE
         tlsRecoveryAvailable = false
@@ -242,34 +247,37 @@ class SettingsAdbFragment : Fragment() {
         val refresh = ++manualAdbUiGeneration
         val app = requireContext().applicationContext
         executor().execute {
-            val scope = BydManualAdbModeAuthority.currentScope()
-            val modeAvailable = scope?.authority() != null
             val capabilities = BydManualAdbCapabilities.forContext(app)
-            val tlsAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                BydManualAdbModeAuthority.committedDiLink5RecoveryAvailable()
+            val committedDiLink5 = BydManualAdbModeAuthority.committedDiLink5RecoveryAvailable()
+            val availability = AdbSettingsAvailability.of(
+                manualAuthority = BydManualAdbModeAuthority.currentScope()?.authority(),
+                byd100f = DiLink100Platform.isByd100f(),
+                tls = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && committedDiLink5,
+                classic = committedDiLink5 && DiLink5OemAdbEnableClient.isClassicAdbServiceAvailable(app),
+                manualTools = capabilities.available,
+                recoveryOwned = AdbRecoveryManager.get(app).hasManualRecoveryOwner(),
+            )
             val recovery = DiLink5AdbRecoveryCoordinator.get(app).recoverySettingsSnapshot()
-            val recoveryOwned = AdbRecoveryManager.get(app).hasManualRecoveryOwner()
             val settingsPermission = app.checkSelfPermission(
                 android.Manifest.permission.WRITE_SECURE_SETTINGS,
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-            val dialogEnabledHere = tlsAvailable && DiLink5AdbRecoveryCoordinator.get(app)
+            val dialogEnabledHere = availability.tls && DiLink5AdbRecoveryCoordinator.get(app)
                 .isDialogAutoConfirmEnabledForCurrentNetwork()
-            val classicAvailable = BydManualAdbModeAuthority.committedDiLink5RecoveryAvailable() &&
-                DiLink5OemAdbEnableClient.isClassicAdbServiceAvailable(app)
             mainHandler.post {
                 if (!isAdded || view == null || refresh != manualAdbUiGeneration) return@post
                 manualAdbCapabilities = capabilities
-                manualAdbModeAvailable = modeAvailable
-                manualAdbModeAuthority = scope?.authority()
-                tlsRecoveryAvailable = tlsAvailable
+                manualAdbModeAvailable = availability.manualAuthority != null
+                manualAdbModeAuthority = availability.manualAuthority
+                adbRecoveryAuthority = availability.recoveryAuthority
+                tlsRecoveryAvailable = availability.tls
                 groupDiLink5AdbEnablement.visibility =
-                    if (modeAvailable || tlsAvailable || recoveryOwned) View.VISIBLE else View.GONE
+                    if (availability.enablementVisible) View.VISIBLE else View.GONE
                 groupAdbRecovery.visibility =
-                    if (modeAvailable || recoveryOwned) View.VISIBLE else View.GONE
-                groupDiLink5AdbTlsAdvanced.visibility = if (tlsAvailable) View.VISIBLE else View.GONE
-                classicRestartAvailable = classicAvailable
-                groupDiLink5AdbClassic.visibility = if (classicAvailable) View.VISIBLE else View.GONE
-                val manualAvailable = modeAvailable && capabilities.available
+                    if (availability.recoveryVisible) View.VISIBLE else View.GONE
+                groupDiLink5AdbTlsAdvanced.visibility = if (availability.tls) View.VISIBLE else View.GONE
+                classicRestartAvailable = availability.classic
+                groupDiLink5AdbClassic.visibility = if (availability.classic) View.VISIBLE else View.GONE
+                val manualAvailable = availability.manualToolsVisible
                 groupAdbManualTools.visibility = if (manualAvailable) View.VISIBLE else View.GONE
                 groupAdbManualAdvanced.visibility = if (manualAvailable) View.VISIBLE else View.GONE
                 tvAdbRecoveryAvailability.visibility = if (settingsPermission) View.GONE else View.VISIBLE
@@ -277,9 +285,9 @@ class SettingsAdbFragment : Fragment() {
                 swAdbAutomaticRestore.isChecked = recovery?.automaticRestore == true
                 swDiLink5AdbDialogAutoConfirm.isChecked = dialogEnabledHere
                 updatingRecoverySwitches = false
-                swAdbAutomaticRestore.isEnabled = recovery != null &&
-                    (modeAvailable || recovery.automaticRestore)
-                swDiLink5AdbDialogAutoConfirm.isEnabled = tlsAvailable
+                swAdbAutomaticRestore.isEnabled =
+                    availability.automaticSwitchEnabled(recovery?.automaticRestore)
+                swDiLink5AdbDialogAutoConfirm.isEnabled = availability.tls
                 tvDiLink5AdbStatus.setText(
                     when {
                         AdbShellExecutor.isConnected() -> R.string.settings_dilink5_adb_status_authorized
@@ -332,7 +340,7 @@ class SettingsAdbFragment : Fragment() {
             }
             return
         }
-        val authority = manualAdbModeAuthority ?: return
+        val authority = adbRecoveryAuthority ?: return
         updatingRecoverySwitches = true
         swAdbAutomaticRestore.isChecked = false
         updatingRecoverySwitches = false
@@ -342,7 +350,7 @@ class SettingsAdbFragment : Fragment() {
             .setNegativeButton(R.string.action_cancel, null)
             .setPositiveButton(R.string.settings_adb_automatic_restore) { _, _ ->
                 executor().execute {
-                    val saved = BydManualAdbModeAuthority.isCurrent(authority) &&
+                    val saved = AdbRecoveryAuthority.isCurrent(authority) &&
                         client.setAutomaticRestore(true)
                     mainHandler.post {
                         if (!isAdded || view == null) return@post
@@ -357,7 +365,7 @@ class SettingsAdbFragment : Fragment() {
     }
 
     private fun confirmAdbRecovery() {
-        val authority = manualAdbModeAuthority ?: return
+        val authority = adbRecoveryAuthority ?: return
         val client = localRecoveryManager()
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.settings_dilink5_adb_recover_confirm_title)
@@ -523,7 +531,7 @@ class SettingsAdbFragment : Fragment() {
         val localBusy = localRecoveryManager().hasLocalManualRequest()
         adbOperationControls.forEach {
             val compatible = when (it.id) {
-                R.id.btnAdbRecover -> manualAdbModeAvailable
+                R.id.btnAdbRecover -> adbRecoveryAuthority != null
                 R.id.btnDiLink5AdbEnable -> manualAdbModeAvailable && manualAdbCapabilities.canEnable
                 R.id.btnDiLink5AdbPage -> manualAdbModeAvailable && manualAdbCapabilities.developerPage
                 R.id.btnDiLink5AdbExport -> manualAdbModeAvailable && manualAdbCapabilities.developerToolsExport

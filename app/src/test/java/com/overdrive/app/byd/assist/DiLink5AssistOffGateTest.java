@@ -12,7 +12,7 @@ import org.junit.Test;
 public class DiLink5AssistOffGateTest {
 
     private static final DiLink5AssistOffProfile ALL_ON =
-            new DiLink5AssistOffProfile(true, true, true, true, true);
+            new DiLink5AssistOffProfile(true, true, true, true, true, true, false);
 
     @Test
     public void offDiLink5NothingIsAllowed() {

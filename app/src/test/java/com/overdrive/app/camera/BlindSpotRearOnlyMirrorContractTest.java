@@ -1,5 +1,6 @@
 package com.overdrive.app.camera;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -28,6 +29,16 @@ public class BlindSpotRearOnlyMirrorContractTest {
         assertTrue(legacyStart >= 0 && legacyEnd > legacyStart);
         assertTrue(scaler.substring(legacyStart, legacyEnd)
                 .contains("\"                rc.x = 1.0 - rc.x;\\n\" +"));
+    }
+
+    @Test
+    public void idleBlindSpotWindowsDoNotReportRenderFaults() {
+        assertFalse(PanoramicCameraGpu.hasVisibleBsRenderFault(0, 0, 0, 0, false));
+        assertFalse(PanoramicCameraGpu.hasVisibleBsRenderFault(100, 0, 0, 1, true));
+        assertTrue(PanoramicCameraGpu.hasVisibleBsRenderFault(0, 100, 0, 1, true));
+        assertTrue(PanoramicCameraGpu.hasVisibleBsRenderFault(0, 0, 100, 1, true));
+        assertTrue(PanoramicCameraGpu.hasVisibleBsRenderFault(100, 0, 0, 0, true));
+        assertTrue(PanoramicCameraGpu.hasVisibleBsRenderFault(100, 0, 0, 1, false));
     }
 
     private static String readRepositoryFile(String relativePath) throws IOException {

@@ -80,7 +80,8 @@ public final class BarState implements Parcelable {
      * From {@link BarContract#VERSION_BAR_FIT}: while our bar is shown over BYD's camera view in a band taller than
      * BYD's own bar, the height in px the bar itself is drawn at, along the band's bottom (BYD's bar's own); the band
      * above it, which reaches up to where BYD's view ends so that nothing of BYD's bar shows, is the bar's own ground.
-     * 0: the bar fills its band as ever (and from older cores).
+     * 0: the bar fills its band as ever (and from older cores). Core says 0 again since lv2-reverseband: over BYD's
+     * view the band runs from where the view ends, and the bar fills it, with no strip of bare ground above it.
      */
     public int fitPx;
 

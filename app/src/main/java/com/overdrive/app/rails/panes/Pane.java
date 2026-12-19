@@ -15,6 +15,7 @@ import android.view.SurfaceControl;
 import androidx.annotation.Nullable;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.rails.CameraApps;
 import com.overdrive.rails.ProjectionApps;
 import com.overdrive.rails.panes.PaneApp;
 import com.overdrive.rails.panes.PaneFit;
@@ -49,10 +50,6 @@ final class Pane implements PaneLayers.ProbeListener {
     private static final long LAUNCH_TIMEOUT_MS = 10_000L;
     /** A moved or promoted app is looked for this long before the pane calls it gone. */
     private static final long LOOK_GRACE_MS = 1_500L;
-    /** panenav: a start Android held back is asked again after this (its app switch hold is 5 s). */
-    private static final long HELD_MS = 5_500L;
-    /** panenav: and at most this many times (about half a minute: a reverse manoeuvre, a few HOME presses). */
-    private static final int HELD_TRIES = 6;
     /** panenav: a root that didn't move off the display is tried again after this. */
     private static final long OUT_RETRY_MS = 10_000L;
     /**
@@ -178,6 +175,31 @@ final class Pane implements PaneLayers.ProbeListener {
     private int heldTries;
     /** A held-back start that waits for the pane to show ({@link #setShown}); null when none. Host thread. */
     @Nullable private Runnable heldForShown;
+    /** panehealth: a held start's next ask, posted; BYD's camera view closing asks it at once. Null when none. */
+    @Nullable private Runnable heldRetry;
+    /** panehealth: how the pane's app was started here (asked again to bring it back); null for a moved-in app. */
+    @Nullable private Intent startIntent;
+    /** panehealth: brings the app's picture back while the shown pane draws nothing of it ({@link PaneHeal}). */
+    private final PaneHeal heal = new PaneHeal();
+    private final Runnable healStep = this::healStep;
+    /** panehealth: the display's second half of a re-wake: on again, into a new output. */
+    private final Runnable rewakeOn = this::rewakeOn;
+    /** panehealth: the next showing looks at what the pane draws, however briefly it was hidden. */
+    private boolean checkOnShow;
+    /** panehealth: when the last look began (uptime ms; -1: none), and why, for its settled line. */
+    private long checkedAt = -1L;
+    @Nullable private String checkWhy;
+    /** panehealth: a look asked while another probe looked: taken when that one settles without the app's picture. */
+    @Nullable private String lookAfter;
+    /** panehealth: a pane that shows again, watched without touching its picture ({@link PaneWatch}); null when none. */
+    @Nullable private PaneWatch watch;
+    @Nullable private String watchWhy;
+    /** panehealth: the watch says so in the log also when all is well (BYD's camera view came and went). */
+    private boolean watchTell;
+    /** panehealth: "no watch here" was said (once per core). */
+    private static volatile boolean noWatchSaid;
+    /** panehealth: BYD's camera view was up while this pane was hidden (for the log; the host sets it too). */
+    boolean viewWhileHidden;
     /** panenav: roots moved (or tried) off the display from under the pane's app, by root id, with the time. */
     private final java.util.HashMap<Integer, Long> outTried = new java.util.HashMap<>(4);
     /**
@@ -252,7 +274,8 @@ final class Pane implements PaneLayers.ProbeListener {
             }
         };
         String name = "OverDrive pane " + key;
-        int[] candidates = Build.VERSION.SDK_INT >= 30 ? new int[] {FLAGS | FLAG_TRUSTED, FLAGS} : new int[] {FLAGS};
+        int[] candidates = Build.VERSION.SDK_INT >= 30 && !untrustedOnly() ? new int[] {FLAGS | FLAG_TRUSTED, FLAGS}
+                : new int[] {FLAGS};
         for (int flags : candidates) {
             try {
                 vd = displays.createVirtualDisplay(name, width, height, density, output.surface, flags, cb, handler);
@@ -294,6 +317,20 @@ final class Pane implements PaneLayers.ProbeListener {
         return "OverDrive pane " + key;
     }
 
+    /**
+     * paneime: {@code setprop debug.od.panes.untrusted 1} makes new panes untrusted, as on head units whose shell can't
+     * make trusted displays (DiLink 5), where a pane app's IME shows on the head unit; for emulators, whose shell can.
+     */
+    private static boolean untrustedOnly() {
+        try {
+            Object v = Class.forName("android.os.SystemProperties").getMethod("get", String.class, String.class)
+                    .invoke(null, "debug.od.panes.untrusted", "");
+            return "1".equals(v);
+        } catch (Throwable unavailable) {
+            return false;
+        }
+    }
+
     PaneSurface surface() {
         PaneLayers.Output o = output;
         PaneSurface s = new PaneSurface();
@@ -328,6 +365,11 @@ final class Pane implements PaneLayers.ProbeListener {
     /** Starts {@code a} here, or moves its running task here. */
     void launch(PaneApp a) {
         if (vd == null) return;
+        // panecam: BYD's camera view is the head unit's: never started, moved or taken back here
+        if (CameraApps.isCameraApp(a.packageName)) {
+            refuseCamera(a);
+            return;
+        }
         // panefit: the owner's fit for this app, before its size is decided (standDown)
         if (PaneFit.choosable(a.fit) && a.packageName != null) {
             fitPkg = a.packageName;
@@ -390,6 +432,7 @@ final class Pane implements PaneLayers.ProbeListener {
             moveOthersOut(before, a.packageName);
             return;
         }
+        startIntent = intent; // panehealth: asked again to bring the app back
         ActivityInfo info = PaneTasks.activityInfo(shell, c);
         state.flags = PaneTasks.resizeable(info) ? state.flags & ~PanesContract.STATE_UNRESIZEABLE
                 : state.flags | PanesContract.STATE_UNRESIZEABLE;
@@ -436,6 +479,48 @@ final class Pane implements PaneLayers.ProbeListener {
     }
 
     /**
+     * panecam: BYD's camera app ({@link CameraApps}) is never this pane's. Its view is the head unit's (BYD's own rules
+     * open it there: R, the 360 key, a turn signal, the radar), and on DiLink 5 it draws on a hardware plane a pane's
+     * display never shows: put in a pane on a Sealion 7 it drew nothing, ended by itself, and was started here again
+     * each time the pane showed. Nothing starts or moves here; the pane says why ({@link
+     * PanesContract#REASON_CAMERA_VIEW}) and whatever ran here leaves, as for any start refused here.
+     */
+    private void refuseCamera(PaneApp a) {
+        if (state.phase == PanesContract.PHASE_REFUSED && state.reason == PanesContract.REASON_CAMERA_VIEW
+                && a.packageName.equals(state.packageName)) {
+            publish(); // asked again (a take-back, a launcher's retry): said already
+            return;
+        }
+        List<PaneTasks.Root> before = rootsHere(PaneTasks.roots());
+        app = a;
+        newApp();
+        state.packageName = a.packageName;
+        state.className = a.className;
+        set(PanesContract.PHASE_REFUSED, PanesContract.REASON_CAMERA_VIEW);
+        logger.info("Pane " + key + ": " + a.packageName + " is BYD's camera view; never started in a pane");
+        moveOthersOut(before, null); // its own view too, should one be here: nothing of it stays in a pane
+    }
+
+    /** panecam: a root whose screen is BYD's camera view ({@link CameraApps}) stays where it is. */
+    private static boolean cameraOnTop(PaneTasks.Root r) {
+        return r.top != null && CameraApps.isCameraApp(r.top.getPackageName());
+    }
+
+    /**
+     * panecam: BYD's camera view opened on this display (the pane's app started it here) is never this pane's app: it
+     * goes to the head unit, in front, where the car shows it. Tried again {@link #OUT_RETRY_MS} apart.
+     */
+    private void evictCamera(PaneTasks.Root r, long now) {
+        Long tried = outTried.get(r.id);
+        if (tried != null && now - tried < OUT_RETRY_MS) return;
+        outTried.put(r.id, now);
+        boolean moved = PaneTasks.moveRoot(r.id, Display.DEFAULT_DISPLAY);
+        logger.info("Pane " + key + ": " + r.top.getPackageName() + " (BYD's camera view) opened here; "
+                + (moved ? "moved to the head unit" : "it did not move to the head unit"));
+        host.watchSoon();
+    }
+
+    /**
      * projpane: the receiver's own video screen ({@link ProjectionApps#isScreen}), in a root of its own on the head
      * unit, comes here: one already running there (the pane then starts nothing), or the one its service opened there
      * for this pane's start (CarPlay's starts it with no display, and Android puts a new task on the head unit). It
@@ -470,6 +555,11 @@ final class Pane implements PaneLayers.ProbeListener {
         heldUntil = 0L;
         heldTries = 0;
         heldForShown = null;
+        if (heldRetry != null) handler.removeCallbacks(heldRetry); // panehealth
+        heldRetry = null;
+        startIntent = null;
+        healGone();
+        heal.forget();
         outTried.clear();
         openedUntil = 0L; // paneapps
         openedTakes = 0;
@@ -611,7 +701,7 @@ final class Pane implements PaneLayers.ProbeListener {
         for (PaneTasks.Root r : roots) {
             int task = r.topTask();
             if (!PaneTasks.openedForStart(r.displayId, r.tasks.length, r.standard(), r.holdsPackage(pkg), task, taskId,
-                    headUnitBefore)) {
+                    headUnitBefore) || cameraOnTop(r)) { // panecam
                 continue;
             }
             openedTakes++;
@@ -653,12 +743,12 @@ final class Pane implements PaneLayers.ProbeListener {
     private boolean takeBack(@Nullable List<PaneTasks.Root> roots) {
         String pkg = state.packageName;
         if (roots == null || !shown || state.phase != PanesContract.PHASE_MOVED || projection || pkg == null
-                || ProjectionApps.isProjection(pkg)) {
+                || ProjectionApps.isProjection(pkg) || CameraApps.isCameraApp(pkg)) { // panecam
             backUntil = 0L;
             return false;
         }
         PaneTasks.Root r = where(roots);
-        if (r == null || r.displayId == displayId || !r.holdsPackage(pkg)) return false;
+        if (r == null || r.displayId == displayId || !r.holdsPackage(pkg) || cameraOnTop(r)) return false;
         boolean onPane = host.isPaneDisplay(r.displayId);
         String stay = PaneTasks.staysAway(r.displayId, r.visible, r.tasks.length, r.standard(), onPane,
                 onPane && host.paneShows(r.displayId));
@@ -686,22 +776,36 @@ final class Pane implements PaneLayers.ProbeListener {
      * panenav: Android held this start back ({@link PaneTasks#START_SWITCHES_CANCELED}): HOME was just pressed, or
      * BYD's reverse camera is up. The pane waits on as starting (not "opened elsewhere" while the app's own task waits
      * on the head unit) and asks again once starts are let through, until the app is here or another one is put here.
+     * panehealth: ever further apart while it shows ({@link PaneHeal#heldDelayMs}), up to {@link PaneHeal#HELD_TRIES}
+     * times (six in five-second steps ran out under a camera view that stayed up half a minute), and at once when BYD's
+     * camera view closes ({@link #onViewClosed}).
      */
     private void holdStart(Intent intent, int seq) {
         heldTries++;
-        heldUntil = SystemClock.uptimeMillis() + HELD_MS;
+        long delay = PaneHeal.heldDelayMs(heldTries);
+        heldUntil = SystemClock.uptimeMillis() + delay;
         launchAt = heldUntil; // its start time counts from when Android lets starts through
+        // panehealth: covered while held: the frames here are the replaced app's, then the backdrop alone (the launch's
+        // probe settled on the old app's last frame, and the pane showed its bare backdrop for the whole hold)
+        covered(true);
+        publish();
         logger.info("Pane " + key + ": Android held the start back (app switches stopped: HOME or the reverse camera); "
-                + "asking again in " + HELD_MS + " ms (" + heldTries + "/" + HELD_TRIES + ")");
-        handler.postDelayed(() -> retryHeldStart(intent, seq), HELD_MS);
+                + "asking again in " + delay + " ms (" + heldTries + "/" + PaneHeal.HELD_TRIES
+                + "), covered meanwhile");
+        if (heldRetry != null) handler.removeCallbacks(heldRetry);
+        Runnable retry = () -> retryHeldStart(intent, seq);
+        heldRetry = retry;
+        handler.postDelayed(retry, delay);
     }
 
     private void retryHeldStart(Intent intent, int seq) {
+        heldRetry = null;
         if (vd == null || seq != launchSeq || state.phase != PanesContract.PHASE_LAUNCHING) return;
         String pkg = app == null ? null : app.packageName;
         for (PaneTasks.Root here : rootsHere(PaneTasks.roots())) {
             if (here.holdsPackage(pkg)) {
                 heldUntil = 0L; // Android ran the held start after all
+                watchFirstFrame("Android ran its held start"); // panehealth
                 return;
             }
         }
@@ -721,15 +825,33 @@ final class Pane implements PaneLayers.ProbeListener {
             heldUntil = 0L;
             stopProbe(true);
             set(PanesContract.PHASE_REFUSED, PanesContract.REASON_START_FAILED);
-        } else if (PaneTasks.heldBack(r) && heldTries < HELD_TRIES) {
+        } else if (PaneTasks.heldBack(r) && PaneHeal.heldAgain(heldTries)) {
             holdStart(intent, seq);
         } else {
             heldUntil = 0L;
             launchAt = SystemClock.uptimeMillis();
-            if (!projection && !PaneTasks.heldBack(r)) openedUntil = launchAt + OPENED_WAIT_MS; // paneapps
+            if (PaneTasks.heldBack(r)) {
+                // panehealth: still held after every ask: it ends as a start that never came (Open again)
+                logger.info("Pane " + key + ": held start of " + pkg + " still held back after " + heldTries
+                        + " asks; it ends unless Android runs it");
+            } else {
+                if (!projection) openedUntil = launchAt + OPENED_WAIT_MS; // paneapps
+                watchFirstFrame("its held start went through"); // panehealth
+            }
         }
         host.refocusHeadUnit();
         host.watchSoon();
+    }
+
+    /**
+     * panehealth: a start that went through after a hold: its first frame is looked for, so the pane's picture is its
+     * app's and not the backdrop the launch's probe settled on meanwhile (its wait ran out while the start was held).
+     */
+    private void watchFirstFrame(String why) {
+        if (vd == null || probe != null || parked || away || !covered()) return;
+        if (!renderAnew(PaneLayers.PROBE_LAUNCH)) startProbe(PaneLayers.PROBE_LAUNCH, output);
+        logger.info("Pane " + key + ": waits for the first frame of " + (app == null ? state.packageName
+                : app.packageName) + " (" + why + ")");
     }
 
     /**
@@ -793,6 +915,11 @@ final class Pane implements PaneLayers.ProbeListener {
         }
         // Only a root holding just that one task moves: another app is never dragged along.
         if (r == null || r.tasks.length != 1 || r.displayId == displayId) return;
+        if (cameraOnTop(r)) {
+            // panecam: BYD's camera view stays on the head unit; the pane keeps what it had
+            logger.info("Pane " + key + ": " + r.top.getPackageName() + " is BYD's camera view; not moved here");
+            return;
+        }
         boolean receiver = r.top != null && ProjectionApps.isProjection(r.top.getPackageName());
         if (receiver) {
             // carplay: a phone projection app stays where it is (see launch); the pane keeps what it had. projpane: but
@@ -834,7 +961,9 @@ final class Pane implements PaneLayers.ProbeListener {
         // panezoom: the size it gets here first (see launch). panefit: its fit's plan.
         standDown(shapeOf(r.top));
         wake();
-        if (!renderAnew(PaneLayers.PROBE_RESIZE)) startProbe(PaneLayers.PROBE_RESIZE, output); // paneapps
+        // paneapps; panehealth: shown once it drew here (Android relaunches it for this display), not on the first
+        // frame, which was often the backdrop alone while it did
+        if (!renderAnew(PaneLayers.PROBE_MOVE)) startProbe(PaneLayers.PROBE_MOVE, output);
         boolean moved = PaneTasks.moveRoot(r.id, displayId);
         if (moved) {
             taskId = moving;
@@ -875,8 +1004,10 @@ final class Pane implements PaneLayers.ProbeListener {
         // paneedit: a screen the driver opened (editing, searching) has a cap of its own
         String cause = PaneTasks.refusedCause(touchedAt, imeAt, now, USER_ACTION_MS);
         boolean byUser = cause != null;
-        String stay = PaneTasks.refusedStays(projection, state.phase, pkg != null, own,
-                byUser ? refusedUserTakes : refusedTakes, byUser ? REFUSED_USER_TAKES : REFUSED_TAKES);
+        // panecam: BYD's camera view opened from the pane's app is where it belongs
+        String stay = top != null && CameraApps.isCameraApp(top.getPackageName()) ? "BYD's camera view"
+                : PaneTasks.refusedStays(projection, state.phase, pkg != null, own,
+                        byUser ? refusedUserTakes : refusedTakes, byUser ? REFUSED_USER_TAKES : REFUSED_TAKES);
         String why = " (not embeddable there" + (byUser ? ", " + cause : ", the app opened it by itself") + ")";
         refusedWaitUntil = 0L;
         if (stay != null) {
@@ -894,6 +1025,13 @@ final class Pane implements PaneLayers.ProbeListener {
             logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId + "; task " + task
                     + " stays on display " + r.displayId + (r.tasks.length != 1 ? " (" + r.tasks.length
                     + " tasks in its root)" : ""));
+            host.watchSoon();
+            return;
+        }
+        if (cameraOnTop(r)) {
+            // panecam: BYD's camera view is on top of it now: where it belongs
+            logger.info("Pane " + key + ": Android refused " + screen + " on display " + displayId + "; task " + task
+                    + " stays on the head unit (BYD's camera view)");
             host.watchSoon();
             return;
         }
@@ -1206,9 +1344,9 @@ final class Pane implements PaneLayers.ProbeListener {
     /**
      * panezoom: the roots of other apps that were on this display before {@code pkg} was started here (the app it
      * replaces) go to the head unit's background, as they do when the pane is released. Left under it, the old app
-     * showed in the tile again as soon as the new one went full screen.
+     * showed in the tile again as soon as the new one went full screen. panecam: null moves every root.
      */
-    private void moveOthersOut(List<PaneTasks.Root> before, String pkg) {
+    private void moveOthersOut(List<PaneTasks.Root> before, @Nullable String pkg) {
         for (PaneTasks.Root r : before) {
             if (r.holdsPackage(pkg)) continue;
             if (r.holdsPackage(ProjectionApps.CARPLAY)) host.handOverCarPlay("replaced in pane " + key); // projpane
@@ -1282,31 +1420,363 @@ final class Pane implements PaneLayers.ProbeListener {
         // The display switches surfaces asynchronously: SurfaceFlinger may compose one more frame into the reader.
         handler.postDelayed(p::release, 250L);
         int gen = output.generation;
+        // panehealth: the backdrop alone after the longest wait: the pane stays covered until a frame of its app. A
+        // resize says nothing of what the app draws: it leaves the cover as it is.
+        boolean resize = p.kind == PaneLayers.PROBE_RESIZE;
+        boolean blank = !resize && !content && p.bare;
+        boolean shows = resize ? p.frames > 0 && !p.bare : !blank; // something of its app is on the display
         // SurfaceFlinger composes the new output on its next frame; name it a little after. Older outputs are no
         // longer rendered into; the launcher's own copies keep their last frames until it lets them go.
         handler.postDelayed(() -> {
             if (output == null || output.generation != gen) return;
             state.frameGeneration = gen;
+            // panehealth: in the state naming the frame, so it never shows uncovered; a start still held stays covered
+            if (blank || shows) covered(blank || startHeld());
             publish();
             host.sendFrame(this, gen);
             retireBefore(gen);
             updateMirror("the display settled"); // panesecuremirror
+            // panehealth: covered with nothing looking (or a look waited for this probe, which saw nothing of the
+            // app): the shown pane's running app is looked at, and brought back
+            String after = lookAfter;
+            lookAfter = null;
+            if ((blank || (after != null && !shows)) && shown && !away && state.phase == PanesContract.PHASE_RUNNING) {
+                check(blank ? "its picture was empty" : after);
+            }
         }, 32L);
         String waited = !p.waited ? "" : p.bare ? ", still its backdrop alone after the longest wait" : ", once it drew";
-        logger.info("Pane " + key + ": settled " + kindName(p.kind) + " in " + p.ageMs() + " ms after " + p.frames
-                + " frame(s)" + (content ? "" : " (no content yet)") + waited + ", output gen " + gen);
+        String why = p.kind == PaneLayers.PROBE_CHECK && checkWhy != null ? " (" + checkWhy + ")" : "";
+        logger.info("Pane " + key + ": settled " + kindName(p.kind) + why + " in " + p.ageMs() + " ms after " + p.frames
+                + " frame(s)" + (content ? "" : " (no content yet)") + waited + ", output gen " + gen
+                + (blank ? "; covered until " + state.packageName + " draws" : ""));
+        if (shows && !startHeld()) healed(); // panehealth
+    }
+
+    /** panehealth: the pane's start waits for Android to let it through (its picture is no frame of its app yet). */
+    private boolean startHeld() {
+        return state.phase == PanesContract.PHASE_LAUNCHING && heldUntil > SystemClock.uptimeMillis();
     }
 
     /**
      * panewake: the display still shows nothing but its backdrop at the probe's deadline: the launcher keeps its cover
-     * until the app draws ({@link PaneLayers#verdict}). Revealed, that frame was a black pane.
+     * until the app draws ({@link PaneLayers#verdict}). Revealed, that frame was a black pane. panehealth: and while
+     * the pane shows its running app, that app is brought back ({@link #beginHeal}), the probe waiting as long as that
+     * takes.
      */
     @Override
     public void onAwaiting(PaneLayers.Probe p) {
         if (p != probe) return;
+        covered(true);
+        publish();
+        if (shown && !away && state.phase == PanesContract.PHASE_RUNNING) {
+            beginHeal(p);
+            return;
+        }
         logger.info("Pane " + key + ": " + state.packageName + " drew nothing in " + p.ageMs() + " ms of a "
                 + kindName(p.kind) + " (" + p.frames + " frame(s), the backdrop alone); covered until it draws, "
                 + "at most " + PaneLayers.AWAIT_MS / 1000 + " s");
+    }
+
+    // ── panehealth: a shown pane that draws nothing of its app gets it back ──────────────────────────────────────
+
+    /** panehealth: the launcher's cover over a pane whose display draws its backdrop alone, on or off (no publish). */
+    private void covered(boolean on) {
+        state.flags = on ? state.flags | PanesContract.STATE_HEALING : state.flags & ~PanesContract.STATE_HEALING;
+    }
+
+    private boolean covered() {
+        return (state.flags & PanesContract.STATE_HEALING) != 0;
+    }
+
+    /**
+     * panehealth: the shown pane's running app draws nothing here (probe {@code p} sees the backdrop alone past its
+     * deadline): covered, the probe waits as long as it takes, and the steps of {@link PaneHeal} follow while nothing
+     * comes. The app's window state, read once, says why and how long the first wait is.
+     */
+    private void beginHeal(PaneLayers.Probe p) {
+        p.awaitUntil(Long.MAX_VALUE);
+        if (heal.active()) return;
+        int win = windowState();
+        long now = SystemClock.uptimeMillis();
+        long at = heal.begin(now, win == PaneWindows.WINDOW_DRAWN, !projection);
+        logger.info("Pane " + key + ": " + state.packageName + " shows nothing here (" + p.frames + " frame(s) of the"
+                + " backdrop alone in " + p.ageMs() + " ms of a " + kindName(p.kind) + "; " + PaneWindows.stateName(win)
+                + "); covered while it is brought back, first step in " + (at - now) + " ms");
+        scheduleHeal();
+    }
+
+    /** panehealth: the app's window on this display ({@link PaneWindows#stateOn}); one in-process dump. */
+    private int windowState() {
+        String pkg = PaneMap.processOf(state.packageName);
+        return pkg == null ? PaneWindows.WINDOW_UNKNOWN : PaneWindows.stateOn(PaneWindows.windowsOf(pkg), displayId);
+    }
+
+    private void scheduleHeal() {
+        handler.removeCallbacks(healStep);
+        long at = heal.nextAt();
+        if (at >= 0L) handler.postAtTime(healStep, at);
+    }
+
+    /** panehealth: the next step, while the shown pane still draws nothing of its running app. Host thread. */
+    private void healStep() {
+        if (vd == null || !heal.active()) return;
+        if (!shown || away || state.phase != PanesContract.PHASE_RUNNING) {
+            heal.end();
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        int step = heal.due(now);
+        if (step == PaneHeal.NONE) {
+            scheduleHeal();
+            return;
+        }
+        int win = windowState();
+        String still = state.packageName + " still shows nothing " + (now - heal.since()) / 1000 + " s on ("
+                + PaneWindows.stateName(win) + ")";
+        switch (step) {
+            case PaneHeal.REWAKE:
+                rewake(still);
+                break;
+            case PaneHeal.RESTART:
+            case PaneHeal.RELAUNCH:
+                startAgain(still, step == PaneHeal.RELAUNCH);
+                break;
+            default:
+                logger.info("Pane " + key + ": " + still + "; nothing more is tried: covered until it draws, and looked"
+                        + " at again when the pane shows again");
+                break;
+        }
+        // A probe watches for its first frame throughout (a re-wake's own, else the one that saw nothing)
+        if (probe == null && !parked) check("a heal step");
+        scheduleHeal();
+    }
+
+    /**
+     * panehealth: its display off ({@link PaneHeal#REWAKE_OFF_MS}) and on again: Android stops the app (the display's
+     * off token), then starts and resumes it into a fresh output, as parking and waking do. No app switch hold stops
+     * that, unlike a start; a woken app draws anew.
+     */
+    private void rewake(String still) {
+        logger.info("Pane " + key + ": " + still
+                + "; its display turns off and on again, so Android stops and starts it");
+        stopWatch();
+        if (probe != null) stopProbe(false);
+        if (next != null && next != output) {
+            retired.add(next);
+            next = null;
+        }
+        mirrorOff("a re-wake", false); // panesecuremirror
+        parked = true;
+        try {
+            vd.setSurface(null);
+        } catch (Throwable ignored) {
+            // It renders on; the start that follows still brings the app back.
+        }
+        handler.removeCallbacks(rewakeOn);
+        handler.postDelayed(rewakeOn, PaneHeal.REWAKE_OFF_MS);
+    }
+
+    private void rewakeOn() {
+        // Hidden meanwhile: it stays off, as a parked pane, and wakes when it shows
+        if (vd == null || !parked || !shown) return;
+        wake();
+        PaneLayers.Probe p = probe;
+        if (p != null && heal.active()) p.awaitUntil(Long.MAX_VALUE);
+    }
+
+    /**
+     * panehealth: the app's start again on this display: its task to the front and resumed (an app that waits for an
+     * intent gets one), or with {@code relaunch} its task cleared and its entry started anew. A start Android holds
+     * back is not asked again here: the next step comes anyway.
+     */
+    private void startAgain(String still, boolean relaunch) {
+        Intent i = startIntent();
+        if (i == null) {
+            logger.info("Pane " + key + ": " + still + "; nothing to start it with");
+            return;
+        }
+        if (relaunch) i = new Intent(i).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        int r = PaneTasks.start(i, displayId, ownerUid / 100_000);
+        logger.info("Pane " + key + ": " + still + "; " + (relaunch ? "relaunched here (its task cleared, started anew)"
+                : "started again here (its task to the front)") + " -> " + r
+                + (PaneTasks.heldBack(r) ? " (held back: app switches stopped)" : ""));
+        host.refocusHeadUnit();
+        host.watchSoon();
+    }
+
+    /** panehealth: the intent the pane's app was started with, else its entry's (an app moved here); null when none. */
+    @Nullable
+    private Intent startIntent() {
+        if (startIntent != null) return startIntent;
+        String pkg = state.packageName;
+        if (pkg == null || CameraApps.isCameraApp(pkg)) return null; // panecam
+        ComponentName c = PaneMap.named(pkg, null) ? PaneMap.component() : PaneTasks.launcherEntry(shell, pkg);
+        if (c == null) return null;
+        return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(c)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION
+                        | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+    }
+
+    /**
+     * panehealth: a pane that shows again (or stayed shown as BYD's camera view closed): watched without touching its
+     * picture ({@link PaneWatch}). A frame of its app within {@link PaneHeal#WATCH_MS} leaves everything as it is; the
+     * backdrop alone all through sends it to its look ({@link #check}), which brings the app back. Where no watch can
+     * be made, its app's window decides, as invisibly ({@link #byWindow}). {@code tell}: the log says so also when all
+     * is well.
+     */
+    private void look(String why, boolean tell) {
+        if (vd == null || !shown || parked || away || state.phase != PanesContract.PHASE_RUNNING) return;
+        if (mirror.on() || secureSeen) return; // as check(): a secure window draws through the mirror
+        if (probe != null) {
+            lookAfter = why; // the probe in flight answers first (a resize's, a launch's)
+            return;
+        }
+        if (watch != null) return;
+        checkedAt = SystemClock.uptimeMillis();
+        PaneWatch w = PaneWatch.start(layerName(), displayId, width, height, backdropArgb, handler, this::onWatched);
+        if (w == null) {
+            if (!noWatchSaid) {
+                noWatchSaid = true;
+                logger.info("Panes: no watching display here (" + PaneWatch.unavailable() + "); a pane that shows again"
+                        + " is judged by its app's window");
+            }
+            byWindow(why, tell);
+            return;
+        }
+        watch = w;
+        watchWhy = why;
+        watchTell = tell;
+    }
+
+    /** panehealth: the watch's answer ({@link PaneHeal}{@code .WATCH_*}). Host thread. */
+    private void onWatched(PaneWatch w, int verdict) {
+        if (w != watch) return;
+        watch = null;
+        String why = watchWhy;
+        if (vd == null || !shown || parked || away || state.phase != PanesContract.PHASE_RUNNING) return;
+        long ms = w.ageMs();
+        if (verdict == PaneHeal.WATCH_PICTURE) {
+            if (covered()) {
+                // its picture came meanwhile, into the layer the launcher has: the cover goes, nothing else
+                logger.info("Pane " + key + ": " + state.packageName + " draws (" + why + "): its picture in " + ms
+                        + " ms; the cover goes");
+                healed();
+                covered(false);
+                publish();
+            } else if (watchTell) {
+                logger.info("Pane " + key + ": " + state.packageName + " draws (" + why + "): its picture in " + ms
+                        + " ms after " + w.frames + " frame(s), nothing to do");
+            }
+            return;
+        }
+        if (verdict == PaneHeal.WATCH_BARE) {
+            logger.info("Pane " + key + ": " + state.packageName + " draws nothing (" + why + "): " + w.frames
+                    + " frame(s) of the backdrop alone in " + ms + " ms; it is looked at");
+            // the backdrop alone all through: covered at once, not only once the look's own deadline passes (and only
+            // with a probe looking, which uncovers it on the app's first frame)
+            if (check(why) || probe != null) {
+                covered(true);
+                publish();
+            }
+            return;
+        }
+        byWindow(why + "; no frame watched in " + ms + " ms", true);
+    }
+
+    /**
+     * panehealth: a showing pane judged by its app's window alone (no watch here, or it saw no frame): one whose
+     * window isn't shown, or a pane still covered, is looked at; a shown window is trusted.
+     */
+    private void byWindow(String why, boolean tell) {
+        int win = windowState();
+        if (covered() || win == PaneWindows.WINDOW_NONE || win == PaneWindows.WINDOW_HIDDEN) {
+            logger.info("Pane " + key + ": " + state.packageName + " (" + why + "): " + PaneWindows.stateName(win)
+                    + "; it is looked at");
+            check(why);
+        } else if (tell) {
+            logger.info("Pane " + key + ": " + state.packageName + " (" + why + "): " + PaneWindows.stateName(win)
+                    + "; trusted, nothing to do");
+        }
+    }
+
+    private void stopWatch() {
+        PaneWatch w = watch;
+        watch = null;
+        if (w != null) w.stop();
+    }
+
+    /**
+     * panehealth: a look at what the shown pane draws now ({@link PaneLayers#PROBE_CHECK}): its app's picture settles
+     * at once into a fresh output (the launcher keeps the old one up until then); the backdrop alone brings the app
+     * back ({@link #beginHeal}). Not over a secure window's mirror, which a probe would black out a moment. Only where
+     * something is wrong already (a watch saw the backdrop alone, a probe settled empty, a heal step): a healthy pane
+     * is only watched ({@link #look}). True when a look began.
+     */
+    private boolean check(String why) {
+        if (vd == null || !shown || parked || away || state.phase != PanesContract.PHASE_RUNNING) return false;
+        if (probe != null) {
+            lookAfter = why; // the probe in flight answers first (a resize's, a launch's)
+            return false;
+        }
+        if (mirror.on() || secureSeen) return false;
+        if (!renderAnew(PaneLayers.PROBE_CHECK)) return false;
+        checkedAt = SystemClock.uptimeMillis();
+        checkWhy = why;
+        return true;
+    }
+
+    /**
+     * panehealth: a frame of the app came: an episode that ran ends and says what brought it back. The cover goes with
+     * the state that names that frame ({@link #onSettled}), so the launcher never shows the empty one meanwhile.
+     */
+    private void healed() {
+        long now = SystemClock.uptimeMillis();
+        int step = heal.step();
+        long ran = heal.drew(now);
+        handler.removeCallbacks(healStep);
+        if (ran >= 0L) {
+            logger.info("Pane " + key + ": " + state.packageName + " draws again " + ran + " ms after it showed"
+                    + " nothing (" + (step == PaneHeal.NONE ? "by itself" : "after its " + PaneHeal.name(step)) + ")");
+        }
+    }
+
+    /** panehealth: the pane's app changed or left it: no episode, no cover of ours (the launcher's says why). */
+    private void healGone() {
+        stopWatch();
+        lookAfter = null;
+        heal.end();
+        handler.removeCallbacks(healStep);
+        handler.removeCallbacks(rewakeOn);
+        covered(false);
+        checkOnShow = false;
+    }
+
+    /**
+     * panehealth: BYD's camera view (R, the 360 view) closed after {@code viewMs}: a held start asks at once, and a
+     * shown pane looks at what it draws (one that stayed shown under a view the home stayed up under, too).
+     */
+    void onViewClosed(long viewMs) {
+        if (vd == null || !shown) return;
+        Runnable retry = heldRetry;
+        if (retry != null) {
+            handler.removeCallbacks(retry);
+            handler.post(retry);
+            logger.info("Pane " + key + ": BYD's camera view closed; its held start asks again now");
+        }
+        long now = SystemClock.uptimeMillis();
+        PaneLayers.Probe p = probe;
+        if (heal.active() && heal.step() == PaneHeal.GIVE_UP && p != null && p.awaiting()) {
+            // what the view held back may come now: the steps once more
+            heal.end();
+            beginHeal(p);
+        } else if (state.phase == PanesContract.PHASE_RUNNING && PaneHeal.checkAgain(checkedAt, now)) {
+            look("BYD's camera view closed after " + viewMs / 1000 + " s", true);
+        } else if (state.phase == PanesContract.PHASE_MOVED && backUntil == 0L) {
+            // paneapps: its app asked back as the pane showed may have stayed in front a moment longer: once more
+            backUntil = now + BACK_WAIT_MS;
+            stayLogged = null;
+            host.watchSoon();
+        }
     }
 
     private void adopt(PaneLayers.Output target) {
@@ -1335,7 +1805,13 @@ final class Pane implements PaneLayers.ProbeListener {
     }
 
     private static String kindName(int kind) {
-        return kind == PaneLayers.PROBE_LAUNCH ? "launch" : kind == PaneLayers.PROBE_RESIZE ? "resize" : "wake";
+        switch (kind) {
+            case PaneLayers.PROBE_LAUNCH: return "launch";
+            case PaneLayers.PROBE_RESIZE: return "resize";
+            case PaneLayers.PROBE_MOVE: return "move";
+            case PaneLayers.PROBE_CHECK: return "check";
+            default: return "wake";
+        }
     }
 
     // ── Visibility, parking, fidelity ────────────────────────────────────────────────────────────────────────────
@@ -1344,24 +1820,61 @@ final class Pane implements PaneLayers.ProbeListener {
         if (s == shown) return;
         shown = s;
         tellMap(); // odmap: before a wake, so the map hears it shows as its display comes back
+        long now = SystemClock.uptimeMillis();
         if (!s) {
-            hiddenSince = SystemClock.uptimeMillis();
+            hiddenSince = now;
+            viewWhileHidden = host.cameraViewUp(); // panehealth: for the log
             backUntil = 0L; // paneapps: a hidden pane takes nothing back
             synchronized (inputLock) {
                 input.cancel();
             }
+            pauseHeal();
             return;
         }
+        long hidden = now - hiddenSince;
+        boolean wasParked = parked;
         wake();
         Runnable held = heldForShown;
         if (held != null) {
             // The start that waited for the pane to show asks now (Android may still hold it a moment: it waits again).
             heldForShown = null;
-            heldUntil = SystemClock.uptimeMillis() + HELD_MS;
+            heldUntil = now + PaneHeal.HELD_MS;
             handler.post(held);
         }
         // Showing a promoted pane brings its app home from full screen.
         if (state.phase == PanesContract.PHASE_PROMOTED && promotedTask > 0) demote(-2, null);
+        // panehealth: back after a while away (BYD's camera view, another app): a look at what it draws, unless a
+        // wake's probe looks already. A woken app that draws nothing is brought back from there, as is one whose probe
+        // still waits from while the pane was hidden.
+        PaneLayers.Probe p = probe;
+        if (p != null && p.awaiting() && !away && state.phase == PanesContract.PHASE_RUNNING) {
+            beginHeal(p);
+        } else if (!wasParked && PaneHeal.checkOnShow(hidden, checkOnShow || covered())) {
+            boolean view = viewWhileHidden || host.cameraViewUp();
+            look("shown again after " + hidden / 1000 + " s hidden" + (view ? ", BYD's camera view up meanwhile" : ""),
+                    view);
+        }
+        checkOnShow = false;
+    }
+
+    /**
+     * panehealth: the pane hides: an episode waits for the next showing, which looks again. A probe waiting for its
+     * app as long as that takes waits as before while hidden ({@link PaneLayers#AWAIT_MS}), so the pane can still park.
+     */
+    private void pauseHeal() {
+        stopWatch();
+        handler.removeCallbacks(healStep);
+        if (heal.active()) {
+            logger.info("Pane " + key + ": hidden while " + state.packageName + " was brought back (last step: "
+                    + PaneHeal.name(heal.step()) + "); it is looked at again when it shows");
+            heal.end();
+            checkOnShow = true;
+        }
+        PaneLayers.Probe p = probe;
+        if (p != null && p.awaitsLong()) {
+            p.awaitUntil(SystemClock.uptimeMillis() + PaneLayers.AWAIT_MS);
+            checkOnShow = true;
+        }
     }
 
     /** Hidden too long for the current fidelity: the display stops rendering and the app stops. */
@@ -1475,7 +1988,10 @@ final class Pane implements PaneLayers.ProbeListener {
         int flags = state.flags & ~(PanesContract.STATE_FOCUSED);
         boolean focused = focusedDisplay == displayId;
         if (focused) flags |= PanesContract.STATE_FOCUSED;
+        int imeWas = state.imeHeight;
         state.imeHeight = focused && !trusted && imeHeight > 0 ? imeHeight : 0;
+        String ime = PaneTasks.imeChange(imeWas, state.imeHeight); // paneime: the car check's line
+        if (ime != null) logger.info("Pane " + key + ": " + ime);
         if (focused && imeHeight > 0) imeAt = now; // paneedit: the driver types into this pane's app
         state.flags = flags;
         if (roots == null) {
@@ -1501,6 +2017,11 @@ final class Pane implements PaneLayers.ProbeListener {
         // projpane: held parked while upright, it wakes once the head unit is landscape again
         if (uprightHold && shown && !host.upright()) wake();
         PaneTasks.Root top = topRoot(roots);
+        if (top != null && cameraOnTop(top)) {
+            evictCamera(top, now);
+            publish();
+            return;
+        }
         if (top != null && away) {
             // panezoom: something runs on a display standing in for the head unit. The pane's own app back by itself
             // gets the pane's size again; anything else (a task the app opened here) goes to the head unit's
@@ -1529,6 +2050,7 @@ final class Pane implements PaneLayers.ProbeListener {
             }
         }
         if (top != null) {
+            boolean arrived = state.phase != PanesContract.PHASE_RUNNING;
             taskId = top.topTask();
             missingSince = 0L;
             if (top.top != null) {
@@ -1541,6 +2063,12 @@ final class Pane implements PaneLayers.ProbeListener {
             leftLogged = null; // paneleft: a later end or move is logged again
             watchSecure(); // panesecure
             publish();
+            // panehealth: the app came (a start Android ran late) while the pane is covered: its first frame is waited
+            // for as a launch's is, from now
+            if (arrived && shown && covered() && !heal.active()) {
+                if (probe == null) watchFirstFrame("its app came here");
+                else if (probe.awaiting()) probe.awaitUntil(now + PaneLayers.AWAIT_MS);
+            }
             return;
         }
         // Nothing runs here.
@@ -1587,6 +2115,7 @@ final class Pane implements PaneLayers.ProbeListener {
             publish();
             return;
         }
+        if (elsewhere != null || phase == PanesContract.PHASE_LAUNCHING || now - missingSince >= 250L) healGone();
         if (elsewhere != null) {
             state.taskId = elsewhere.topTask();
             state.phase = PanesContract.PHASE_MOVED;
@@ -1684,6 +2213,8 @@ final class Pane implements PaneLayers.ProbeListener {
         state.phase = phase;
         state.reason = reason;
         if (phase != PanesContract.PHASE_RUNNING) forgetSecure(); // panesecure
+        // panehealth: refused, failed, full screen or empty: the launcher's own cover says so
+        if (phase != PanesContract.PHASE_RUNNING && phase != PanesContract.PHASE_LAUNCHING) healGone();
         if (phase != PanesContract.PHASE_RUNNING && phase != PanesContract.PHASE_PROMOTED
                 && phase != PanesContract.PHASE_LAUNCHING) {
             state.taskId = -1;
@@ -1721,6 +2252,8 @@ final class Pane implements PaneLayers.ProbeListener {
         output = fresh;
         retireBefore(generation);
         if (probe == null && !parked && state.frameGeneration > 0) state.frameGeneration = fresh.generation;
+        // panehealth: that frame is the first SurfaceFlinger composes into it: the next showing looks at what it is
+        checkOnShow = true;
         publish();
         updateMirror("a fresh output"); // panesecuremirror
     }
@@ -1782,6 +2315,11 @@ final class Pane implements PaneLayers.ProbeListener {
 
     void destroy() {
         handler.removeCallbacks(turnCheck); // panefit
+        stopWatch(); // panehealth
+        handler.removeCallbacks(healStep);
+        handler.removeCallbacks(rewakeOn);
+        if (heldRetry != null) handler.removeCallbacks(heldRetry);
+        heldRetry = null;
         if (mirror.on()) mirror.stop(null, null, handler); // panesecuremirror: the display goes with the pane
         if (probe != null) {
             probe.release();
@@ -1825,7 +2363,9 @@ final class Pane implements PaneLayers.ProbeListener {
                 + (plan != null ? " fit " + PaneFit.modeName(mode()) + "/" + PaneFit.kindName(plan.kind) : "")
                 + (away ? " standing in" : "") + (fixedSize ? " fixed-size" : "") + (projection ? " projection" : "")
                 + (uprightHold ? " upright-hold" : "")
-                + (parked ? " parked" : "") + (mirror.on() ? " secure-mirror" : "") + (shown ? " shown" : " hidden") + " "
+                + (parked ? " parked" : "") + (mirror.on() ? " secure-mirror" : "") + (shown ? " shown" : " hidden")
+                + (heal.active() ? " healing (" + PaneHeal.name(heal.step()) + ")" : covered() ? " covered" : "")
+                + (watch != null ? " watched" : "") + " "
                 + state;
     }
 }

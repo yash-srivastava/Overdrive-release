@@ -72,7 +72,7 @@ import com.overdrive.app.byd.TrafficMonitorPolicy
  * `invoke*Action` thin wrappers that the new SettingsFragment / Diagnostics
  * fragment call.
  */
-open class MainActivity : AppCompatActivity() {
+open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGuideDialog.Host {
 
     private lateinit var navController: NavController
     private lateinit var appBarConfiguration: AppBarConfiguration
@@ -138,6 +138,14 @@ open class MainActivity : AppCompatActivity() {
     // each task completed; repeated visits accumulated idle threads.
     private val actionIoExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "MainActivity-ActionIO").apply { isDaemon = true }
+    }
+    // DiLink 5: the RoadSense overlay's config reads, alone, so a contended config lock (up to 10 s) holds up no
+    // other work. Its one thread ends when idle.
+    private val roadSenseSyncExecutor by lazy {
+        java.util.concurrent.ThreadPoolExecutor(1, 1, 10L, java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.LinkedBlockingQueue()) { runnable ->
+            Thread(runnable, "MainActivity-RoadSenseSync").apply { isDaemon = true }
+        }.apply { allowCoreThreadTimeOut(true) }
     }
     private var updateCheckRunnable: Runnable? = null
 
@@ -530,6 +538,9 @@ open class MainActivity : AppCompatActivity() {
             maybeStartOnboarding(if (guideShown) 1500L else 0L)
         }, 2000)
     }
+
+    /** A setup guide that waited on the automatic re-apply doesn't open over the running tour. */
+    override fun isGuideHeldOff(): Boolean = onboardingHost?.isRunning == true
 
     private fun maybeStartOnboarding(delayMs: Long) {
         val runner = Runnable {
@@ -1081,6 +1092,32 @@ open class MainActivity : AppCompatActivity() {
      * daemon isn't producing hazards simply shows the idle "scanning" pill.
      */
     private fun syncRoadSenseOverlay() {
+        // DiLink 5: this config read (disk and parse) moves off the main thread the cluster HUD may share; the
+        // service's own start check still reads there. The start or stop stays on the UI thread.
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
+            val app = applicationContext
+            try {
+                roadSenseSyncExecutor.execute {
+                    val shouldShow = try {
+                        com.overdrive.app.roadsense.config.RoadSenseConfig.snapshot(forceReload = true).overlayShouldShow()
+                    } catch (t: Throwable) {
+                        // As syncWithConfig(context): an unreadable config stops the overlay.
+                        android.util.Log.w("MainActivity", "RoadSense visibility config unavailable - stopping: ${t.message}")
+                        false
+                    }
+                    runOnUiThread {
+                        try {
+                            com.overdrive.app.roadsense.overlay.RoadSenseOverlayService.syncWithConfig(app, shouldShow)
+                        } catch (t: Throwable) {
+                            android.util.Log.w("MainActivity", "syncRoadSenseOverlay failed: ${t.message}")
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                android.util.Log.w("MainActivity", "syncRoadSenseOverlay failed: ${t.message}")
+            }
+            return
+        }
         try {
             // One policy owns both the RoadSense master gate and the user's
             // display-only overlay preference.

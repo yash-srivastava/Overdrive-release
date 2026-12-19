@@ -53,6 +53,8 @@
 -keepclassmembers class * extends android.hardware.bydauto.collectdata.AbsBYDAutoCollectDataListener { *; }
 -keepclassmembers class * extends android.hardware.bydauto.setting.AbsBYDAutoSettingListener { *; }
 -keepclassmembers class * extends android.hardware.bydauto.radar.AbsBYDAutoRadarListener { *; }
+-keepclassmembers class * extends android.hardware.bydauto.ota.AbsBYDAutoOtaListener { *; }
+-keepclassmembers class * extends android.hardware.bydauto.light.AbsBYDAutoLightListener { *; }
 # The vendor base class calls these device methods by name; the stub does not declare them.
 -keep class com.overdrive.app.byd.FourDoorUnlockWriter { *; }
 

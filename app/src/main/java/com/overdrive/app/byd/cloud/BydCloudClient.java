@@ -1415,7 +1415,8 @@ public final class BydCloudClient {
             }
         }
         // China results are looked up by the serial the trigger sent.
-        if (cn && (requestSerial == null || requestSerial.isEmpty())) requestSerial = cnSerial;
+        boolean ownSerial = cn && (requestSerial == null || requestSerial.isEmpty());
+        if (ownSerial) requestSerial = cnSerial;
 
         if (waitForResult) {
             int triggerState = remoteControlTerminalState(triggerResult);
@@ -1427,7 +1428,7 @@ public final class BydCloudClient {
                         + " did not provide a terminal result or requestSerial");
                 return new CloudCommandResult(false, "0", "missing requestSerial");
             }
-            boolean ok = pollRemoteControlResult(vin, requestSerial, commandType, s);
+            boolean ok = pollRemoteControlResult(vin, requestSerial, ownSerial, commandType, s);
             return new CloudCommandResult(ok, "0", "");
         }
 
@@ -1538,13 +1539,19 @@ public final class BydCloudClient {
         return 0;
     }
 
-    private boolean pollRemoteControlResult(String vin, String requestSerial,
+    private boolean pollRemoteControlResult(String vin, String requestSerial, boolean ownSerial,
                                             String commandType, BydCloudSession s) throws IOException {
+        String lastReply = "none";
+        String lastError = null;
         for (int attempt = 1; attempt <= 10; attempt++) {
             try {
                 Thread.sleep(1500L);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                if (attempt > 1) {
+                    logger.warn("Remote command polling cancelled without terminal success ("
+                            + pollContext(ownSerial, attempt - 1, lastReply, lastError) + ")");
+                }
                 return false;
             }
 
@@ -1583,16 +1590,23 @@ public final class BydCloudClient {
 
             String userType = userTypeFor(s, vin);
             TokenEnvelope env = buildTokenOuterEnvelope(nowMs, s, inner, userType);
+            String rd = "";
             try {
                 JSONObject response = transport.postSecure(resultEndpoint, env.outer);
                 response = withUserTypeCorrected(resultEndpoint, s, vin, inner,
                         userType, response, 0L, null);
                 String code = response.optString("code", "");
-                
-                if (!"0".equals(code)) continue;
 
-                String rd = response.optString("respondData", "");
-                if (rd.isEmpty()) continue;
+                if (!"0".equals(code)) {
+                    lastReply = "code=" + code + " message=" + response.optString("message", "");
+                    continue;
+                }
+
+                rd = response.optString("respondData", "");
+                if (rd.isEmpty()) {
+                    lastReply = "code=0 without respondData";
+                    continue;
+                }
 
                 JSONObject result = BydCloudTransport.decryptRespondData(rd, env.contentKey);
                 int terminalState = remoteControlTerminalState(result);
@@ -1600,17 +1614,32 @@ public final class BydCloudClient {
                     logger.info("Remote command succeeded (attempt " + attempt + ")");
                     return true;
                 } else if (terminalState == 2) {
-                    logger.warn("Remote command failed with terminal result");
+                    logger.warn("Remote command failed with terminal result: "
+                            + clipForLog(redactVin(result).toString()));
                     return false;
                 }
-                // Pending/unknown → continue polling.
+                lastReply = "pending " + clipForLog(redactVin(result).toString());
             } catch (Exception e) {
+                String text = rd.isEmpty() ? null : bareRespondDataText(rd, env.contentKey);
+                if (text != null) lastReply = "text=" + clipForLog(text);
+                else lastError = e.getClass().getSimpleName() + " " + e.getMessage();
                 logger.debug("Poll attempt " + attempt + " failed: " + e.getMessage());
             }
         }
 
-        logger.warn("Remote command polling timed out without terminal success");
+        logger.warn("Remote command polling timed out without terminal success ("
+                + pollContext(ownSerial, 10, lastReply, lastError) + ")");
         return false;
+    }
+
+    private String pollContext(boolean ownSerial, int attempts, String lastReply, String lastError) {
+        return (config.isChinaRegion() ? "China, " : "") + (ownSerial ? "own" : "returned")
+                + " serial, " + attempts + " polls, last reply: " + lastReply
+                + (lastError != null ? ", last error: " + lastError : "");
+    }
+
+    private static String clipForLog(String text) {
+        return text.length() <= 300 ? text : text.substring(0, 300) + "…";
     }
 
     /** Cancel a timed-out router worker's active transport call, if any. */

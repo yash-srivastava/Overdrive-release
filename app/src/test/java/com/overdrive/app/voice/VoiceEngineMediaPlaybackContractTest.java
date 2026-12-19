@@ -210,6 +210,78 @@ public class VoiceEngineMediaPlaybackContractTest {
     }
 
     @Test
+    public void newMediaStartingInCloudIsPolledHeldAndUndoneOnRefusal() throws Exception {
+        String src = readProjectFile(ENGINE);
+        // The state is asked in phase CLOUD through submitMedia, on its own poll (never two at once).
+        String tick = block(src, "    private void tick(long now) {");
+        assertTrue(tick.contains("if (phase == CLOUD && session != null && dry == null && !newMediaRefused"));
+        // Only on cars the daemon can turn down (the cabin duck or the media volume).
+        assertTrue(tick.contains("(volumeLowerAvailable || Boolean.TRUE.equals(cabinDuckAvailable))"));
+        assertTrue(tick.contains("!cabinDucked && !volumeLowered"));
+        assertTrue(tick.contains("!mediaPausePending && mediaHoldPhase == MEDIA_HOLD_NONE"));
+        assertTrue(tick.contains("now - newMediaPolledAt >= MEDIA_POLL_MS && !newMediaPollBusy && !mediaPollBusy) {"));
+        assertTrue(tick.contains("pollNewMediaState();"));
+        String poll = block(src, "    private void pollNewMediaState() {");
+        assertTrue(poll.contains("newMediaPollBusy = true;"));
+        assertTrue(poll.contains("MediaSessionClient.state(true)"));
+        assertTrue(poll.contains("submitMedia("));
+        // The answer counts only for the same session object, and only in phase CLOUD.
+        String onState = block(src, "    private void onNewMediaState(MediaSessionClient.State state, VoiceSessionClient asked) {");
+        assertTrue(onState.contains("newMediaPollBusy = false;"));
+        assertTrue(onState.contains("if (session != asked || phase != CLOUD) return;"));
+        assertTrue(onState.contains("MediaTurnPolicy.holdsNewMedia(state.source, state.playing, cabinDucked || volumeLowered)"));
+        // The hold uses the request with an id and the existing fields, so the renewal and unduck() do the rest.
+        assertTrue(onState.contains("volumeLowered = true;"));
+        assertTrue(onState.contains("volumeLowerTurn = true;"));
+        assertTrue(onState.contains("volumeHoldId = SystemClock.elapsedRealtime();"));
+        assertTrue(onState.contains("cabinDuckRenewedAt = volumeHoldId;"));
+        assertTrue(onState.contains("mediaHeld = true;"));
+        assertTrue(onState.contains("turnMedia = true;"));
+        assertTrue(onState.contains("turnHoldWhy = MediaTurnPolicy.NEW_MEDIA_HOLD_REASON;"));
+        // The channel that stays audible: the cabin duck's when the daemon has it, else the lowered-volume one.
+        assertTrue(onState.contains("Boolean.TRUE.equals(cabinDuckAvailable)"));
+        assertTrue(onState.contains("duckedChannel()"));
+        assertTrue(onState.contains("MediaTurnPolicy.duckedChannel(config.audioChannel, true, true)"));
+        assertTrue(onState.contains("held.setAudioChannel(turnChannel);"));
+        // A pause the engine asked for is still owed a resume unless another package replaced it.
+        assertTrue(onState.contains("MediaTurnPolicy.replacesPausedMedia(mediaPkg, state.pkg)"));
+        assertTrue(onState.contains("mediaPaused = false;"));
+        assertTrue(onState.contains("mediaPkg = null;"));
+        assertTrue(onState.contains("mediaPauseMethod = null;"));
+        assertTrue(onState.contains("MediaSessionClient.duck(CABIN_DUCK_LEASE_MS, hold)"));
+        // A refused hold undoes the hold and stops trying in this turn; the conversation goes on.
+        String onDuck = block(src, "    private void onNewMediaDuck(MediaSessionClient.Duck reply, long hold, VoiceSessionClient held, String token) {");
+        assertTrue(onDuck.contains("reply.supported == null || !reply.ducked"));
+        assertTrue(onDuck.contains("volumeHoldId != hold"));
+        assertTrue(onDuck.contains("volumeLowered = false;"));
+        assertTrue(onDuck.contains("volumeHoldId = 0;"));
+        assertTrue(onDuck.contains("volumeLowerTurn = false;"));
+        assertTrue(onDuck.contains("turnChannel = null;"));
+        assertTrue(onDuck.contains("held.setAudioChannel(config.audioChannel);"));
+        assertTrue(onDuck.contains("newMediaRefused = true;"));
+        assertTrue(onDuck.contains("MediaSessionClient.releaseDuck(hold)"));
+        // The refusal does not end the conversation: no closeSession tied to it.
+        assertFalse(onDuck.contains("closeSession"));
+        assertFalse(block(src, "    private void tickCloud(long now) {").contains("newMediaRefused"));
+        assertFalse(block(src, "    private void startFollowUp() {").contains("newMediaRefused"));
+        // The flag is reset where the other per-turn fields are reset.
+        String begin = block(src, "    private void beginTurn(boolean manual, float gain) {");
+        assertTrue(begin.contains("turnMedia = false;"));
+        assertTrue(begin.contains("newMediaRefused = false;"));
+    }
+
+    @Test
+    public void unduckReleasesTheNewMediaHoldByVolumeHoldId() throws Exception {
+        String body = block(readProjectFile(ENGINE), "    private void unduck() {");
+        // The new-media hold sets volumeLowered, so it is released by the existing volumeHoldId path.
+        int lowered = body.indexOf("if (volumeLowered) {");
+        int hold = body.indexOf("final long hold = volumeHoldId;");
+        int release = body.indexOf("submitMedia(() -> MediaSessionClient.releaseDuck(hold));");
+        assertTrue(lowered >= 0 && hold > lowered && release > hold);
+        assertTrue(body.contains("volumeHoldId = 0;"));
+    }
+
+    @Test
     public void checksAndTurnsCarryTheMediaDiagnostics() throws Exception {
         String src = readProjectFile(ENGINE);
         String check = block(src, "    private void noteCheck(boolean heard, String by, float level, float gain, int ms, String text,");

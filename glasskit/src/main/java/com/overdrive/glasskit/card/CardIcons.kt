@@ -277,6 +277,17 @@ object CardIcons {
     val thermo by i { p("M10 14.5V5a2 2 0 0 1 4 0v9.5a3.8 3.8 0 1 1-4 0z") }
     val pin by i { p("M12 21s6.5-6.1 6.5-11A6.5 6.5 0 0 0 5.5 10c0 4.9 6.5 11 6.5 11z"); circle(12f, 10f, 2.4f) }
     val note by i { p("M9 18.5V6l10-2v12.5"); circle(6.5f, 18.5f, 2.5f); circle(16.5f, 16.5f, 2.5f) }
+    // audiosrc: the car's own audio sources, for the Music card's source chip
+    /** FM and AM: a radio with its aerial. */
+    val radio by i { rect(3.5f, 9.5f, 17f, 11f, 2.5f); p("M7.5 9.5 17 4.5"); circle(9f, 15f, 2.4f); p("M14 13.2h3.2M14 16.8h3.2") }
+    /** DAB: a broadcast mast. */
+    val dab by i { circle(12f, 10.5f, 1.7f, fill = true); p("M12 12.5v8.5"); p("M8.6 7.1a4.8 4.8 0 0 0 0 6.8M15.4 7.1a4.8 4.8 0 0 1 0 6.8"); p("M5.8 4.3a8.8 8.8 0 0 0 0 12.4M18.2 4.3a8.8 8.8 0 0 1 0 12.4") }
+    /** A USB drive: the USB mark. */
+    val usb by i { p("M12 20V4"); p("M10 6.5 12 3.5l2 3"); p("M12 14.5 7.5 12V9.5"); rect(6.2f, 7f, 2.6f, 2.6f, .6f); p("M12 17l4.5-2.5v-3.3"); circle(16.5f, 9.8f, 1.4f); circle(12f, 20f, 1.4f, fill = true) }
+    /** Music stored on the head unit. */
+    val local by i { rect(4.5f, 4.5f, 15f, 15f, 3.2f); p("M11 15.3V9.2l4.6-1v5.8"); circle(9.7f, 15.3f, 1.4f); circle(14.3f, 14f, 1.4f) }
+    /** A phone's own screen on the car's (CarPlay, Android Auto). */
+    val projection by i { rect(3f, 5f, 18f, 12f, 2.6f); p("M9 20.5h6M12 17v3.5"); rect(6.2f, 8.4f, 3f, 3f, .8f); rect(10.5f, 8.4f, 3f, 3f, .8f); rect(14.8f, 8.4f, 3f, 3f, .8f) }
     val phone by i { p("M6.5 3.5h2.8l1.4 4.3-2 1.4a12 12 0 0 0 6 6l1.4-2 4.3 1.4v2.8a2 2 0 0 1-2.2 2C10.8 18.8 5.2 13.2 4.5 5.7a2 2 0 0 1 2-2.2z") }
     val callIn by i { p("M17.5 6.5 7 17"); p("M7 9.5V17h7.5") }
     val callOut by i { p("M6.5 17.5 17 7"); p("M9.5 7H17v7.5") }
