@@ -60,15 +60,64 @@ public final class VoiceTalkPolicy {
         void send(T to) throws Exception;
     }
 
-    /** The one launcher that watches, forgotten when a send to it fails (its process died). Any thread. */
+    /**
+     * The one launcher that watches. Its death is linked as it starts ([Links]) and the link undone as it stops (an
+     * UNWATCH, a failed send, another one replacing it), so a home shown and hidden all day keeps one link at most; a
+     * watcher that died is forgotten ([clear]) with its link gone already. [start], [stop] and [send] come from the
+     * link's own thread, [clear] from a binder thread, [get] from any.
+     */
     public static final class Watch<T> {
-        @Nullable private T held;
+        /** Links a watcher's death to its clearing, and undoes that. */
+        public interface Links<T> {
+            /** Links [to]'s death: false when it is dead already. */
+            boolean link(T to);
 
-        public synchronized void set(@Nullable T to) {
-            held = to;
+            /** Undoes [to]'s link; [to] may have died meanwhile. */
+            void unlink(T to);
         }
 
-        /** [to] stops watching; another watcher stays. */
+        private final Links<T> links;
+        @Nullable private T held;
+
+        public Watch() {
+            this(new Links<T>() {
+                @Override public boolean link(T to) {
+                    return true;
+                }
+
+                @Override public void unlink(T to) {
+                }
+            });
+        }
+
+        public Watch(Links<T> links) {
+            this.links = links;
+        }
+
+        /** [to] watches now: true when it is new. The one before it lets go; one dead already never watches. */
+        public boolean start(T to) {
+            T before;
+            synchronized (this) {
+                if (to.equals(held)) return false;
+                before = held;
+                held = to;
+            }
+            if (before != null) links.unlink(before);
+            if (links.link(to)) return true;
+            clear(to);
+            return false;
+        }
+
+        /** [to] stops watching, its link undone; another watcher stays. */
+        public void stop(@Nullable T to) {
+            synchronized (this) {
+                if (to == null || !to.equals(held)) return;
+                held = null;
+            }
+            links.unlink(to);
+        }
+
+        /** [to] died: forgotten, its link gone with it; another watcher stays. */
         public synchronized void clear(@Nullable T to) {
             if (to != null && to.equals(held)) held = null;
         }
@@ -78,7 +127,7 @@ public final class VoiceTalkPolicy {
             return held;
         }
 
-        /** Sends to the watcher through [sender]: false when none watches, or the send failed (then none does). */
+        /** Sends to the watcher through [sender]: false when none watches, or the send failed (then it stops). */
         public boolean send(Sender<T> sender) {
             T to = get();
             if (to == null) return false;
@@ -86,9 +135,53 @@ public final class VoiceTalkPolicy {
                 sender.send(to);
                 return true;
             } catch (Exception gone) {
-                clear(to);
+                stop(to);
                 return false;
             }
         }
+    }
+
+    /**
+     * Who may press and watch: a caller [Check] allows (signed like this app, or the official launcher), asked again on
+     * each call, so an app reinstalled under a reused uid is judged afresh; an allowed one is kept [KEEP_MS] (a stream of
+     * presses doesn't read the package manager each time), as the rails' caller verifier does. Each refused caller is
+     * logged once, [MAX_LOGGED] at most. Any thread.
+     */
+    public static final class Callers {
+        static final long KEEP_MS = 5_000L;
+        static final int MAX_LOGGED = 64;
+
+        /** Whether [uid] may use the link: may read the package manager. */
+        public interface Check {
+            boolean allowed(int uid);
+        }
+
+        /** A caller refused for the first time. */
+        public interface Refused {
+            void log(int uid);
+        }
+
+        private final java.util.HashSet<Integer> logged = new java.util.HashSet<>();
+        private int keptUid = -1;
+        private long keptAt;
+
+        /** Whether [uid] may use the link at [nowMs] (elapsed); no caller (below 0) never may. */
+        public synchronized boolean allowed(int uid, long nowMs, Check check, Refused refused) {
+            if (uid < 0) return false;
+            if (uid == keptUid && nowMs - keptAt < KEEP_MS) return true;
+            if (check.allowed(uid)) {
+                keptUid = uid;
+                keptAt = nowMs;
+                return true;
+            }
+            if (uid == keptUid) keptUid = -1;
+            if (logged.size() < MAX_LOGGED && logged.add(uid)) refused.log(uid);
+            return false;
+        }
+    }
+
+    /** A message the link's own thread posted (no sending uid); every one over the link carries its caller's. */
+    public static boolean fromInside(int sendingUid) {
+        return sendingUid < 0;
     }
 }

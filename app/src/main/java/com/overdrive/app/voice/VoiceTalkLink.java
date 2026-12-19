@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.IBinder;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.Process;
@@ -25,7 +26,8 @@ import com.overdrive.rails.bar.VoiceTalk;
  * on this link's own thread (it may wait on the engine's lock, never the main thread), answered with
  * {@link VoiceTalk#MSG_TALK_RESULT}. While a launcher watches ({@link VoiceTalk#MSG_WATCH}: a talk button shows) it gets
  * the microphone's level as a turn listens, paced by {@link VoiceTalkPolicy.LevelGate}, and nothing else. Only a caller
- * signed like this app, or the official launcher, is heard. Made on the first chips that carry a talk state, so a car
+ * signed like this app, or the official launcher, is heard ({@link VoiceTalkPolicy.Callers}: asked on each call, an
+ * allowed one kept 5 s, each refused one logged once). Made on the first chips that carry a talk state, so a car
  * without the launcher never has the thread.
  */
 public final class VoiceTalkLink {
@@ -37,10 +39,12 @@ public final class VoiceTalkLink {
     @Nullable private static Messenger messenger;
     @Nullable private static volatile Handler handler;
     @Nullable private static volatile Context app;
-    private static final VoiceTalkPolicy.Watch<Messenger> watch = new VoiceTalkPolicy.Watch<>();
+    private static final DeathLinks links = new DeathLinks();
+    private static final VoiceTalkPolicy.Watch<Messenger> watch = new VoiceTalkPolicy.Watch<>(links);
     private static final VoiceTalkPolicy.LevelGate gate = new VoiceTalkPolicy.LevelGate();
-    /** The last caller found signed like us: one package manager read per launcher process. */
-    private static volatile int allowedUid = -1;
+    private static final VoiceTalkPolicy.Callers callers = new VoiceTalkPolicy.Callers();
+    /** The last watcher logged (the link's thread): one line per launcher process, not per home shown. */
+    @Nullable private static IBinder announced;
 
     /** Debug builds: a press runs this instead of the engine (StatusOverlayDemoReceiver's scripted turn); else null. */
     @Nullable public static volatile Runnable debugPress;
@@ -77,6 +81,11 @@ public final class VoiceTalkLink {
                 watch(m.replyTo, m.sendingUid, false);
                 return true;
             case SEND_LEVEL:
+                // the link's own: one over the link is refused, its caller checked (a stranger logged once)
+                if (!VoiceTalkPolicy.fromInside(m.sendingUid)) {
+                    allowed(m.sendingUid);
+                    return true;
+                }
                 int code = m.arg1;
                 watch.send(to -> to.send(Message.obtain(null, VoiceTalk.MSG_LEVEL, code, 0)));
                 return true;
@@ -112,19 +121,70 @@ public final class VoiceTalkLink {
     private static void watch(@Nullable Messenger to, int uid, boolean on) {
         if (to == null || !allowed(uid)) return;
         if (!on) {
-            watch.clear(to);
+            watch.stop(to);
             return;
         }
-        if (to.equals(watch.get())) return;
-        watch.set(to);
+        if (!watch.start(to)) return; // watching already, or dead before it could
         gate.reset();
-        try {
-            to.getBinder().linkToDeath(() -> watch.clear(to), 0);
-        } catch (RemoteException dead) {
-            watch.clear(to);
-            return;
-        }
+        IBinder b = to.getBinder();
+        if (b == announced) return;
+        announced = b;
         Log.i(TAG, "a launcher watches the talk buttons' level");
+    }
+
+    /**
+     * The watcher's death forgets it: one link, made as it starts watching and undone as it stops or another replaces
+     * it, so a home shown and hidden all day never piles them up. Linked and undone on the link's thread; a death
+     * arrives on a binder thread.
+     */
+    private static final class DeathLinks implements VoiceTalkPolicy.Watch.Links<Messenger> {
+        @Nullable private IBinder binder;
+        @Nullable private IBinder.DeathRecipient recipient;
+
+        @Override
+        public boolean link(Messenger to) {
+            IBinder b = to.getBinder();
+            IBinder.DeathRecipient r = new IBinder.DeathRecipient() {
+                @Override
+                public void binderDied() {
+                    synchronized (DeathLinks.this) {
+                        if (recipient == this) {
+                            recipient = null;
+                            binder = null;
+                        }
+                    }
+                    watch.clear(to);
+                }
+            };
+            try {
+                b.linkToDeath(r, 0);
+            } catch (RemoteException dead) {
+                return false;
+            }
+            synchronized (this) {
+                binder = b;
+                recipient = r;
+            }
+            return true;
+        }
+
+        @Override
+        public void unlink(Messenger to) {
+            IBinder b;
+            IBinder.DeathRecipient r;
+            synchronized (this) {
+                if (binder == null || recipient == null || binder != to.getBinder()) return;
+                b = binder;
+                r = recipient;
+                binder = null;
+                recipient = null;
+            }
+            try {
+                b.unlinkToDeath(r, 0);
+            } catch (RuntimeException gone) {
+                // it died meanwhile: its link went with it
+            }
+        }
     }
 
     /** The level sink: the engine's thread while a turn listens. Paced here, sent on the link's thread. */
@@ -135,24 +195,24 @@ public final class VoiceTalkLink {
         if (code >= 0) h.obtainMessage(SEND_LEVEL, code, 0).sendToTarget();
     }
 
-    /** A caller signed like this app (the rails' signature permission's rule), or the official launcher. */
+    /** Whether [uid] may use the link now ({@link VoiceTalkPolicy.Callers}). */
     private static boolean allowed(int uid) {
-        if (uid < 0) return false;
-        if (uid == allowedUid) return true;
+        return callers.allowed(uid, SystemClock.elapsedRealtime(), VoiceTalkLink::signedLikeUs,
+                refused -> Log.w(TAG, "a caller with uid " + refused + " refused"));
+    }
+
+    /** A caller signed like this app (the rails' signature permission's rule), or the official launcher. */
+    private static boolean signedLikeUs(int uid) {
         Context c = app;
         if (c == null) return false;
-        boolean ok;
         try {
             PackageManager pm = c.getPackageManager();
-            ok = uid == Process.myUid()
+            return uid == Process.myUid()
                     || pm.checkSignatures(Process.myUid(), uid) == PackageManager.SIGNATURE_MATCH
                     || OfficialLauncher.isCaller(pm, uid);
         } catch (RuntimeException unavailable) {
-            ok = false;
+            return false;
         }
-        if (ok) allowedUid = uid;
-        else Log.w(TAG, "a press from uid " + uid + " refused");
-        return ok;
     }
 
     private static String result(int r) {
