@@ -1534,11 +1534,13 @@ class DaemonStartupManager(
     private fun diLink5AccessibilityNeeded(): Boolean = try {
         val root = com.overdrive.app.config.UnifiedConfigManager.readDurableConfigStrict()
         val widgets = root.optJSONObject("glassWidgets")
-        val adb = root.optJSONObject("adbRecovery")
         root.optJSONObject("keymap")?.optBoolean("enabled", false) == true ||
             (widgets != null && widgets.optBoolean("enabled", false) && widgets.optString("mode") != "global") ||
-            adb?.optBoolean("dialogAutoConfirm", false) == true ||
-            adb?.optBoolean("automaticRestore", false) == true ||
+            // DiLink 5 keeps the ADB recovery state in the app's store; this UI-thread hint reads its
+            // last committed value without the store lock.
+            com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore.peekDialogAutoConfirm(
+                context, root.optJSONObject("adbRecovery"),
+            ) ||
             seatCaptureTargetsPresent() ||
             hasCapturedSeatPosition()
     } catch (_: Throwable) {

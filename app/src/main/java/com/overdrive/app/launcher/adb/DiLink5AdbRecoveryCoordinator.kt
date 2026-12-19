@@ -13,7 +13,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/** Process-wide owner for manual and opted-in automatic TLS recovery. */
+/**
+ * Process-wide owner for manual and automatic TLS recovery. Automatic recovery is on by default
+ * on DiLink 5; until the owner chooses, its setting write runs once per network per boot, parked.
+ */
 class DiLink5AdbRecoveryCoordinator internal constructor(
     private val gateway: Gateway,
     private val store: AdbRecoveryStateStore,
@@ -77,6 +80,8 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         fun startHelpers(): Boolean
         fun helpersHealthy(): Boolean
         fun enableAccessibilityHelper(isCurrent: () -> Boolean): Boolean
+        /** DiLink 5 Park + stationary, for a write that can raise Android's dialog. Unknown is false. */
+        fun parkedForWirelessPrompt(): Boolean = false
     }
 
     enum class WriteResult { CONFIRMED, REJECTED, UNCERTAIN }
@@ -99,6 +104,8 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         @Volatile var admittedModeGeneration: String? = null,
         @Volatile var wroteSetting: Boolean = false,
         @Volatile var waitingForDialog: Boolean = false,
+        /** This run's write was skipped (cooldown or default-on limits): no new TLS result. */
+        @Volatile var writeSuppressed: Boolean = false,
     )
 
     private data class HelperBootstrap(
@@ -134,6 +141,12 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     // UI observation only. Unknown state keeps explicit cleanup available; admission always
     // reads the durable journal independently. Never wait for storage or ownerLock on the UI.
     @Volatile private var observedJournalMayBeOwned = true
+    // Why automatic TLS could not restore ADB in this process; read by the classic-mode fallback.
+    @Volatile private var automaticTlsFailure: Outcome? = null
+    // The network whose automatic write the default-on limits held back; also a fallback input.
+    @Volatile private var automaticTlsHeldBackOn: String? = null
+    private val defaultOnWrittenNetworks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var notParkedUntilMs = 0L
     private val manualRequestIds = AtomicLong(0L)
     private val unscopedManualCaller: () -> Boolean = { true }
 
@@ -153,6 +166,24 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     }
 
     fun snapshot(): ActiveSession? = active?.let { ActiveSession(it.owner, it.generation, it.networkId) }
+
+    /** The latest automatic TLS result in this process when it was a failure; a later result clears it. */
+    internal fun automaticTlsFailure(): Outcome? = automaticTlsFailure
+
+    /** The default-on limits held back the automatic write on [networkId] (driving, or its one write used). */
+    internal fun automaticTlsHeldBack(networkId: String): Boolean = automaticTlsHeldBackOn == networkId
+
+    /**
+     * Live TLS work, for the automatic classic fallback (which never touches the TLS setting): a
+     * manual request or owner, or a session still running. A cancelled owner kept as a fence (once
+     * it has finished unwinding), a waiting session, or a saved journal alone is not.
+     */
+    internal fun liveRecoveryActive(): Boolean {
+        if (pendingManual != null) return true
+        val current = active ?: return false
+        if (current.cancelled.get()) return current.finished.count > 0L
+        return current.owner == Owner.MANUAL || !current.waitingForDialog
+    }
 
     internal fun pendingAutomaticScopes(): Set<String> =
         synchronized(automaticPendingLock) { automaticPendingScopes.toSet() }
@@ -459,6 +490,8 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
 
     fun setAutomaticRestore(enabled: Boolean): Boolean {
         val saved = try { store.setAutomaticRestore(enabled) } catch (_: Exception) { false }
+        // An owner choice ends the default-on limits.
+        if (saved) automaticTlsHeldBackOn = null
         if (enabled && saved) {
             try { store.clearExhaustion() } catch (_: Exception) {}
         }
@@ -668,7 +701,18 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
                 if (session.cancelled.get()) Result(Outcome.CANCELLED)
                 else Result(Outcome.TRANSPORT_FAILURE)
             }
-            finalizeSession(session, result)
+            val final = finalizeSession(session, result)
+            if (session.owner == Owner.AUTOMATIC) {
+                // Only the latest real result counts. A skipped write (cooldown, limits) is no result,
+                // otherwise every failure would be cleared again a trigger later.
+                if (final.outcome in AUTOMATIC_TLS_FAILURES) {
+                    automaticTlsFailure = final.outcome
+                } else if (!(final.outcome == Outcome.NEEDS_DIALOG && session.writeSuppressed)) {
+                    automaticTlsFailure = null
+                }
+                if (final.outcome == Outcome.RESTORED) automaticTlsHeldBackOn = null
+            }
+            final
         } finally {
             session.finished.countDown()
             if (canDrainAutomaticNow()) scheduleAutomaticDrain()
@@ -795,15 +839,23 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             val lastWrite = state.networkWriteTimes[network]
             val cooldownSuppressed = session.owner == Owner.AUTOMATIC && lastWrite != null &&
                 clock.wallTimeMs() - lastWrite in 0 until COOLDOWN_MS
-            if (cooldownSuppressed) {
+            // On only by default: this write can raise Android's dialog, so once per network per
+            // boot, parked, and no retry wave. An owner who turned the switch on keeps the cooldown.
+            val onByDefault = session.owner == Owner.AUTOMATIC && state.automaticRestoreByDefault
+            if (cooldownSuppressed || (onByDefault && !defaultOnWriteAllowed(network, lastWrite))) {
+                session.writeSuppressed = true
+                if (onByDefault) automaticTlsHeldBackOn = network
                 return Result(Outcome.NEEDS_DIALOG, retryVerdict = state.retryVerdict)
             }
+            // The one default-on write is going ahead: TLS isn't held back while it runs.
+            if (onByDefault) automaticTlsHeldBackOn = null
             synchronized(session.mutationLock) {
                 if (!fresh(session, admittedGeneration, network)) return Result(Outcome.CANCELLED)
                 if (!store.recordWrite(network, clock.wallTimeMs(), session.generation, setting)) {
                     return Result(Outcome.TRANSPORT_FAILURE, rollbackPartial = true)
                 }
                 session.wroteSetting = true
+                if (onByDefault) defaultOnWrittenNetworks.add(network)
                 if (!fresh(session, admittedGeneration, network)) return Result(Outcome.CANCELLED)
                 when (gateway.writeWirelessSetting(1)) {
                     WriteResult.REJECTED -> {
@@ -829,9 +881,10 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
                     settingOwned = session.wroteSetting,
                     retryVerdict = state.retryVerdict,
                 )
-                val result = if (allowRetryWave && state.exhaustedNetwork != network) {
+                val result = if (allowRetryWave && !onByDefault && state.exhaustedNetwork != network) {
                     retryWave(session, admittedGeneration, network, needsDialog)
                 } else {
+                    if (onByDefault) automaticTlsHeldBackOn = network
                     needsDialog
                 }
                 return result.copy(
@@ -846,6 +899,20 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             settingOwned = session.wroteSetting,
             retryVerdict = loadState().retryVerdict,
         )
+    }
+
+    /** Default-on limits: no earlier write on [network] this boot, and Park + stationary now. */
+    private fun defaultOnWriteAllowed(network: String, lastWrite: Long?): Boolean {
+        val bootStartedWallMs = clock.wallTimeMs() - clock.elapsedTimeMs()
+        if (network in defaultOnWrittenNetworks || (lastWrite != null && lastWrite >= bootStartedWallMs)) {
+            return false
+        }
+        // A "not parked" answer holds briefly, so a drive doesn't probe the car on every trigger.
+        val now = clock.elapsedTimeMs()
+        if (now < notParkedUntilMs) return false
+        val parked = try { gateway.parkedForWirelessPrompt() } catch (_: Exception) { false }
+        if (!parked) notParkedUntilMs = now + PARKED_RECHECK_MS
+        return parked
     }
 
     private fun attemptTransport(session: Session): Result {
@@ -1202,6 +1269,13 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             false
         }
 
+        // The DiLink 5 producer runs in this process, so this needs no ADB; unknown reads false.
+        override fun parkedForWirelessPrompt(): Boolean = try {
+            com.overdrive.app.byd.routing.DrivingSafetyGuard.isDiLink5AccOnAndParked()
+        } catch (_: Throwable) {
+            false
+        }
+
         override fun helpersHealthy(): Boolean = try {
             val result = executor.executeSync("pidof byd_cam_daemon", 3_000)
             result.exitCode == 0 && result.output.trim().split(Regex("\\s+"))
@@ -1361,10 +1435,17 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         private const val HELPER_HEALTH_ATTEMPTS = 4
         private const val HELPER_HEALTH_POLL_MS = 250L
         private const val COOLDOWN_MS = 10L * 60 * 1000
+        private const val PARKED_RECHECK_MS = 15_000L
         private const val RETRY_WRITE_SPACING_MS = 15_000L
         private const val RETRY_BUDGET_MS = 5L * 60 * 1000
         private const val TRANSPORT_QUIESCE_TIMEOUT_MS = 35_000L
         private val RETRY_INITIAL_DELAYS_MS = longArrayOf(2_000, 5_000, 10_000, 15_000)
+        // Not NO_VALIDATED_WIFI (the fallback checks Wi-Fi live), NEEDS_DIALOG, CANCELLED or BUSY.
+        private val AUTOMATIC_TLS_FAILURES = setOf(
+            Outcome.UNSUPPORTED_API, Outcome.MISSING_PERMISSION, Outcome.TRUST_LOST,
+            Outcome.NO_LISTENER, Outcome.TLS_FAILURE, Outcome.AUTHORIZATION_REJECTED,
+            Outcome.TRANSPORT_FAILURE,
+        )
         private val accessibilityAttempted = AtomicBoolean(false)
         private val executor = Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "AdbRecovery").apply { isDaemon = true }
@@ -1376,7 +1457,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             ?: synchronized(this) {
                 instance ?: DiLink5AdbRecoveryCoordinator(
                     AndroidGateway(context.applicationContext),
-                    DiLink5AdbRecoveryStateStore(),
+                    DiLink5AdbRecoveryStateStore(context.applicationContext),
                 ).also { instance = it }
             }
     }
@@ -1410,10 +1491,64 @@ internal object AccessibilityServiceList {
 }
 
 internal object DiLink5AdbAutomaticRecoveryGate {
+    private const val PREFS = "adb_recovery_gate"
+    private const val UNKNOWN_BOOT = "unknown-boot"
+
+    /** Boot id and mtime of the park marker present when this boot started (BootReceiver's record). */
+    @Volatile private var bootMarker: Pair<String, Long>? = null
+
     fun allowed(): Boolean = try {
-        !java.io.File(com.overdrive.app.ui.model.ParkedShutdown.MARKER_PATH).exists() ||
-            com.overdrive.app.ui.daemon.DaemonStartupManager.recoveryInProgress
+        val marker = java.io.File(com.overdrive.app.ui.model.ParkedShutdown.MARKER_PATH)
+        !marker.exists() ||
+            com.overdrive.app.ui.daemon.DaemonStartupManager.recoveryInProgress ||
+            // DiLink 5: the marker this boot started with is a boot recovery (as BootReceiver treats
+            // it). Its erase needs ADB, so the gate stays open after that erase times out.
+            (DiLink5Platform.isSelected() && isBootMarker(marker.lastModified()))
     } catch (_: Throwable) {
         false
     }
+
+    /**
+     * BootReceiver, on a boot broadcast: records the park marker present as this boot (or quick
+     * boot, which BootReceiver also treats as a recovery) starts. A later park writes a new marker.
+     */
+    fun noteBootMarker(context: Context) {
+        if (!DiLink5Platform.isSelected()) return
+        try {
+            val bootId = com.overdrive.app.power.AdbRecoveryLease.currentBootId()
+            val mtime = java.io.File(com.overdrive.app.ui.model.ParkedShutdown.MARKER_PATH).lastModified()
+            if (bootId == UNKNOWN_BOOT || mtime <= 0L) return
+            bootMarker = bootId to mtime
+            prefs(context).edit().putString("bootId", bootId).putLong("markerMtime", mtime).commit()
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Main-process start: an app restart later in the boot keeps BootReceiver's record. */
+    fun load(context: Context) {
+        if (!DiLink5Platform.isSelected()) return
+        try {
+            val prefs = prefs(context)
+            val bootId = prefs.getString("bootId", null) ?: return
+            if (bootMarker == null) bootMarker = bootId to prefs.getLong("markerMtime", 0L)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Compared by equality, so a clock step can't make a marker from this boot look older. */
+    private fun isBootMarker(mtime: Long): Boolean {
+        val bootId = com.overdrive.app.power.AdbRecoveryLease.currentBootId()
+        if (bootId == UNKNOWN_BOOT) return markerPredatesBoot(mtime)
+        val recorded = bootMarker ?: return false
+        return mtime > 0L && recorded.first == bootId && recorded.second == mtime
+    }
+
+    private fun prefs(context: Context) = context.createDeviceProtectedStorageContext()
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    internal fun markerPredatesBoot(
+        lastModifiedMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        elapsedMs: Long = android.os.SystemClock.elapsedRealtime(),
+    ): Boolean = lastModifiedMs > 0L && lastModifiedMs < nowMs - elapsedMs
 }
