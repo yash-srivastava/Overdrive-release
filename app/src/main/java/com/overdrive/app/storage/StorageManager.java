@@ -12095,9 +12095,11 @@ public class StorageManager {
         asyncCleanupExecutor.execute(() -> {
             synchronized (cleanupLock) {
                 try {
-                    // Measure the active volume and its effective cap, including internal fallback.
-                    long currentSize = scopedSizeForCategory(category);
+                    // A zero limit means no category retention; avoid an unnecessary volume scan.
                     long limitBytes = scopedLimitBytesForCategory(category);
+                    if (limitBytes == 0) return;
+                    // Measure the active volume only when retention is enabled.
+                    long currentSize = scopedSizeForCategory(category);
                     if (currentSize > limitBytes) {
                         logInfo(eventName + " file saved - triggering cleanup (current=" +
                             formatSize(currentSize) + ", limit=" + formatSize(limitBytes) + ")");
