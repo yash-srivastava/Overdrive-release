@@ -392,20 +392,26 @@ public final class KeyFobDi5Probe {
                 return;
             }
             String table;
+            boolean refused = false;
             if (!marker.set()) {
                 table = "marker_unwritable";
             } else {
                 try {
                     int rc = sdk.sendTable(device, ADD);
                     added = rc == 0;
+                    refused = !added;
                     table = added ? "ok" : "rc=" + rc;
                 } catch (Throwable failure) {
                     table = "exc:" + code(failure);
                 }
             }
             if (!added) {
-                // A refused or lost ADD may still have landed: remove it now, keeping the marker while that fails.
-                String removal = marker.pending() ? remove() : "none";
+                // #2370 (Sealion 7): an ADD the service answered with an error code added nothing, so there is
+                // nothing to remove (that firmware refuses the REMOVE too, which kept the marker forever). Only
+                // a lost ADD (an exception) may have landed: remove it now, keeping the marker while that fails.
+                String removal;
+                if (refused) removal = marker.clear() ? "none_needed" : "marker_kept";
+                else removal = marker.pending() ? remove() : "none";
                 closeListeners(next);
                 fail(now, sub, "step=table" + steps + " table=" + table + " remove=" + removal);
                 return;
@@ -427,12 +433,21 @@ public final class KeyFobDi5Probe {
                         + " frames=" + (current == null ? 0 : current.frames.total()));
         }
 
-        /** The switch is off: only an entry a crashed run left is removed. */
+        /**
+         * The switch is off: only an entry a crashed run left is removed. A removal the service answers with an
+         * error code also ends it (#2370): that service holds no entry of ours to remove, and retrying at every
+         * start would never succeed. Only an exception keeps the marker for the next start.
+         */
         void reconcile() {
             if (!marker.pending()) return;
             String result = removeOpening();
-            log(REMOVED.equals(result) ? "stale table entry removed (test off)"
-                    : "stale table entry not removed: " + result + " (retried at the next start)");
+            if (REMOVED.equals(result)) {
+                log("stale table entry removed (test off)");
+            } else if (result.startsWith("rc=") && marker.clear()) {
+                log("stale table entry: removal refused (" + result + "), nothing left to remove (test off)");
+            } else {
+                log("stale table entry not removed: " + result + " (retried at the next start)");
+            }
         }
 
         private void fail(long now, long sub, String text) {
