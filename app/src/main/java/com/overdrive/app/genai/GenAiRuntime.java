@@ -993,6 +993,24 @@ public final class GenAiRuntime implements Closeable {
                 MAX_SPEECH_REPLY_BYTES, false);
     }
 
+    /**
+     * POST one chat-completions turn to the main text provider and return its reply. Refuses
+     * with the not-configured failure unless cloud voice is set up.
+     */
+    public JSONObject postChat(JSONObject body, Cancellation cancellation)
+            throws GenAiException {
+        return postChat(requireCloudVoiceConfig(), body, cancellation);
+    }
+
+    /** The chat call, testable without stored settings; it always goes to the main provider. */
+    JSONObject postChat(GenAiConfig base, JSONObject body, Cancellation cancellation)
+            throws GenAiException {
+        JSONObject payload = body == null ? new JSONObject() : body;
+        return execute(base, new ProviderRequest(
+                        endpoint(base.baseUrl, "/v1/chat/completions"), payload),
+                generation.get(), cancellation, 45_000L);
+    }
+
     /** Cloud voice must be ready before a speech call; the same not-configured failure as text. */
     private static GenAiConfig requireCloudVoiceConfig() throws GenAiException {
         GenAiConfig config = GenAiConfig.fromUnifiedConfig();
