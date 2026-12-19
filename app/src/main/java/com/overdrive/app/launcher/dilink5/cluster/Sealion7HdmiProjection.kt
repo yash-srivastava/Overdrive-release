@@ -97,6 +97,25 @@ object Sealion7HdmiProjection {
     @JvmStatic
     fun mayOpenInstrumentMode(): Boolean = isTestedFirmware() || isExperimentActive()
 
+    /**
+     * An unmeasured Android 11 build of the family with an owner-picked Sealion 7, whose instrument BYD's size request
+     * opens: its CarPlay reclaim asks for map focus alone. False when the durable config cannot be read.
+     */
+    @JvmStatic
+    fun isUnmeasuredSealion7(): Boolean = try {
+        isUnmeasuredSealion7(Build.PRODUCT, Build.VERSION.SDK_INT, Build.VERSION.INCREMENTAL, Build.MODEL) {
+            UnifiedConfigManager.readDurableConfigStrict()
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    /** [config] is read only for an unmeasured Android 11 build of the family. */
+    internal fun isUnmeasuredSealion7(
+        product: String?, sdk: Int, incremental: String?, model: String?, config: () -> JSONObject,
+    ): Boolean = sdk == Build.VERSION_CODES.R && isExperimentHeadUnit(product, sdk, incremental, model) &&
+        config().optJSONObject("vehicle").let { isUserSelected(it?.opt("modelId"), it?.opt("modelSource")) }
+
     private fun isVehicleConfigured(requireOptIn: Boolean): Boolean = try {
         admissionRejection(
             isTestedFirmware(), isExperimentHeadUnit(), UnifiedConfigManager.readDurableConfigStrict(), requireOptIn,

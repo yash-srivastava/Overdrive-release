@@ -1,5 +1,7 @@
 package com.overdrive.app.navmap.cluster
 
+import android.os.Bundle
+import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
 import com.overdrive.app.monitor.BoundedShell
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_EXPIRED
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_INSTRUMENT_ALREADY_FULL
@@ -8,17 +10,22 @@ import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_INSTRUMENT_MO
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_SENT
 import com.overdrive.app.navmap.cluster.ClusterCommDispatcher.Reply
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Lifecycle
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MAP_FOCUS_ONLY
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Owner
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Reclaim
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.SIMPLE_MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.WAKE_MARKER
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.commandBuilders
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.loadOwner
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.ownerJournalValues
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.readDaemonSavedMode
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.reclaimKind
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,6 +67,111 @@ class DiLink5InstrumentFullSessionTest {
         io.acc = true
         assertTrue(lifecycle.release(owner.generation, owner.bootId))
         assertFalse("released", lifecycle.reassert(owner.generation))
+    }
+
+    /** The reclaim's gate: the measured builds re-send the open as before; BYD's size request gets map focus alone. */
+    @Test
+    fun reclaimGateResendsTheOpenOnMeasuredBuildsAndOnlyItsMapFocusOnAnUnmeasuredSealion7() {
+        val unasked: () -> Boolean = { throw AssertionError("not asked") }
+        // Measured builds: the open; whether this is an unmeasured Sealion 7 is never read.
+        assertEquals(Reclaim.OPEN, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked) { true })
+        // D50F and head units outside the HDMI family: nothing.
+        assertEquals(Reclaim.NONE, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked) { false })
+        // BYD's size request: map focus alone on a Sealion 7, nothing on another head unit; no direct open is asked.
+        assertEquals(Reclaim.MAP_FOCUS, reclaimKind(naviSize = true, unmeasuredSealion7 = { true }, mayOpen = unasked))
+        assertEquals(Reclaim.NONE, reclaimKind(naviSize = true, unmeasuredSealion7 = { false }, mayOpen = unasked))
+
+        val logs = mutableListOf<String>()
+        val measured = FakeIo()
+        val lifecycle = Lifecycle(measured) { logs += it }
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertTrue(lifecycle.reclaim(Reclaim.OPEN, owner.generation, openGeneration = 0L))
+        assertFalse(lifecycle.reclaim(Reclaim.NONE, owner.generation, openGeneration = owner.generation))
+        assertEquals(listOf(owner, owner), measured.commands)
+        assertTrue(measured.sends.isEmpty())
+        assertTrue(logs.isEmpty())
+
+        val unmeasured = FakeIo()
+        assertTrue(Lifecycle(unmeasured) { logs += it }.reclaim(Reclaim.MAP_FOCUS, 7L, openGeneration = 7L))
+        assertEquals(listOf(MAP_FOCUS_ONLY), unmeasured.sends)
+        assertTrue("no owner open, nothing journaled", unmeasured.commands.isEmpty() && unmeasured.writes.isEmpty())
+        assertEquals(listOf("Instrument map focus request on an unmeasured build generation=7 sent=true result=sent"), logs)
+    }
+
+    /** [Lifecycle.reassert]'s rules for the map focus alone: this session's live open, no restore pending, ACC on. */
+    @Test
+    fun mapFocusReclaimNeedsTheSessionsLiveOpenNoPendingRestoreAndAccOn() {
+        val logs = mutableListOf<String>()
+        val io = FakeIo()
+        val lifecycle = Lifecycle(io) { logs += it }
+        // Another session's open, a closed one (0), or no session.
+        for ((generation, open) in listOf(7L to 8L, 7L to 0L, 0L to 0L, -1L to -1L)) {
+            assertFalse(lifecycle.reassertMapFocus(generation, open))
+        }
+        // An owner in the journal is an older direct open whose restore is still pending, in any phase.
+        for (pending in listOf(
+            owner, owner.copy(closing = true), owner.copy(closing = true, savedOffPending = true),
+            owner.copy(closing = true, closeNotSent = true),
+            owner.copy(savedFullWake = true, closing = true, savedFullPending = true),
+        )) {
+            io.marker = pending
+            assertFalse(lifecycle.reassertMapFocus(7L, 7L))
+        }
+        io.marker = null
+        io.acc = false
+        assertFalse("ACC off", lifecycle.reassertMapFocus(7L, 7L))
+        assertTrue(io.sends.isEmpty())
+        assertEquals(List(4) { "no_open" } + List(5) { "restore_pending" } + "acc_off",
+            logs.map { it.substringAfter(" sent=false result=") })
+        // Not sent, or sent without the app confirming it: false.
+        io.acc = true
+        for (reply in listOf(
+            Reply(true, false, -1, "", 0, "app_unavailable"), Reply(false, false, -1, "", 0, "broadcast_denied"),
+            answered(RESULT_EXPIRED), answered(RESULT_SENT, 0),
+        )) {
+            io.nextReply = reply
+            assertFalse(lifecycle.reassertMapFocus(7L, 7L))
+        }
+        assertEquals(List(4) { MAP_FOCUS_ONLY }, io.sends)
+        assertEquals(listOf("app_unavailable", "broadcast_denied", "expired", "sent"),
+            logs.takeLast(4).map { it.substringAfter(" generation=7 sent=false result=") })
+        assertTrue(io.commands.isEmpty() && io.writes.isEmpty())
+    }
+
+    /** The map focus sent alone is the measured open's own last message (its content: DiLink5InstrumentFullCommandsTest). */
+    @Test
+    fun mapFocusReclaimSendsTheMeasuredOpensOwnMapFocusMessageAndNothingElse() {
+        for (open in listOf(owner, owner.copy(savedFullWake = true), owner.copy(savedSimple = true))) {
+            val builders = commandBuilders(open)
+            assertEquals(open.expectedCommandCount, builders.size)
+            assertSame(builders.last(), MAP_FOCUS_ONLY.single())
+        }
+    }
+
+    /** Where BYD's size request opens the instrument, only an unmeasured Android 11 build with a picked Sealion 7 asks. */
+    @Test
+    fun onlyAnUnmeasuredAndroid11BuildWithAnOwnerPickedSealion7AsksForTheMapFocus() {
+        fun vehicle(modelId: String, source: String) =
+            JSONObject().put("vehicle", JSONObject().put("modelId", modelId).put("modelSource", source))
+        val unmeasured = "eng.scm.20261101.120000"
+        fun sealion7(model: String, config: JSONObject) =
+            Sealion7HdmiProjection.isUnmeasuredSealion7("DX_BYD_AUTO", 30, unmeasured, model) { config }
+        assertTrue(sealion7("SL7", vehicle("sealion7", "user")))
+        // Not an owner-picked Sealion 7, e.g. another car of the family under the #1827 test mode.
+        assertFalse(sealion7("BYD Shark 6", vehicle("shark6", "user")))
+        assertFalse(sealion7("SL7", vehicle("sealion7", "auto")))
+        assertFalse(sealion7("SL7", JSONObject()))
+        // The measured builds keep the open; Android 12/13, D50F and other head units ask nothing, unread.
+        val unread: () -> JSONObject = { throw AssertionError("config read") }
+        fun headUnit(product: String, sdk: Int, incremental: String, model: String) =
+            Sealion7HdmiProjection.isUnmeasuredSealion7(product, sdk, incremental, model, unread)
+        assertFalse(headUnit("DX_BYD_AUTO", 30, "eng.scm.20260603.212028", "SL7"))
+        assertFalse(headUnit("DX_BYD_AUTO", 30, "eng.scm.20260920.214554", "SL7"))
+        for (sdk in 31..33) assertFalse(headUnit("DX_BYD_AUTO", sdk, unmeasured, "SL7"))
+        assertFalse(headUnit("DX_BYD_AUTO", 30, unmeasured, "D50F_LC"))
+        assertFalse(headUnit("sx328", 29, "eng.20250101", "BYD Atto 3"))
+        // Off the car the Build fields are null.
+        assertFalse(Sealion7HdmiProjection.isUnmeasuredSealion7())
     }
 
     @Test
@@ -824,6 +936,8 @@ class DiLink5InstrumentFullSessionTest {
         var nextReply: Reply? = null
         val writes = mutableListOf<Owner?>()
         val commands = mutableListOf<Owner>()
+        // Owner-less sends, never built here: a Bundle needs the framework.
+        val sends = mutableListOf<List<() -> Bundle>>()
 
         override fun readOwner() = marker
 
@@ -886,6 +1000,11 @@ class DiLink5InstrumentFullSessionTest {
             if (!reply.dispatched) return reply
             val declined = DiLink5InstrumentFullSession.savedModeDisposition(mode, owner)
             return if (declined != null) answered(declined) else reply
+        }
+
+        override fun dispatch(commands: List<() -> Bundle>): Reply {
+            sends += commands
+            return nextReply ?: answered(RESULT_SENT, commands.size)
         }
     }
 

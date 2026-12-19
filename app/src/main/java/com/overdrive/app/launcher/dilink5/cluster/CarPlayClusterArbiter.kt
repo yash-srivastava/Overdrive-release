@@ -15,7 +15,8 @@ import java.util.concurrent.TimeUnit
  * and CarPlay's own surface takes the HDMI cluster (`local:3`) above OverDrive's hosted window.
  * OverDrive then **yields**: it stops re-asserting its own map focus, so it never fights CarPlay
  * (or Android Auto, focus 3). It **reclaims** (re-sends its Instrument Full open, which asks QNX for
- * map focus 1) when the setting leaves 2, in Park only. The user can also request reclaim if the setting gets stuck at 2. In saved
+ * map focus 1; where BYD's size request opened the instrument, that map focus alone) when the setting
+ * leaves 2, in Park only. The user can also request reclaim if the setting gets stuck at 2. In saved
  * Full mode a CarPlay window can sit above OverDrive's overlay even after a reclaim is sent.
  */
 internal object CarPlayClusterArbiter {
