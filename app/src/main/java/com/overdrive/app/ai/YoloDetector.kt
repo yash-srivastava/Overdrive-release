@@ -592,7 +592,7 @@ class YoloDetector(private val context: Context) {
         letterboxProcessor = ImageProcessor.Builder()
             .add(ResizeOp(geom.contentH, geom.contentW, ResizeOp.ResizeMethod.BILINEAR))
             .build()
-        letterboxBytes = ByteArray(inputWidth * inputHeight * 3).also { it.fill(LETTERBOX_PAD) }
+        letterboxBytes = null
         if (inputIsQuantized) {
             letterboxBuffer = TensorBuffer.createFixedSize(intArrayOf(inputHeight, inputWidth, 3), DataType.UINT8)
             letterboxImage = TensorImage(DataType.UINT8)
@@ -607,7 +607,15 @@ class YoloDetector(private val context: Context) {
     private fun letterbox(src: TensorImage, geom: LetterboxGeometry): ByteBuffer {
         val resized = letterboxProcessor!!.process(src).buffer
         resized.rewind()
-        val canvas = letterboxBytes!!
+        val elements = inputWidth * inputHeight * 3
+        if (geom.canReuseResizedArray(inputWidth, inputHeight, inputIsQuantized, resized)) {
+            return floatInput().prepare(resized.array())
+        }
+        // A new geometry needs new padding. Full FP32 frames with an exact RGB array skip the canvas.
+        val canvas = letterboxBytes ?: ByteArray(elements).also {
+            it.fill(LETTERBOX_PAD)
+            letterboxBytes = it
+        }
         val rowBytes = geom.contentW * 3
         val padX = geom.padX.toInt()
         val padY = geom.padY.toInt()
@@ -1273,6 +1281,13 @@ class YoloDetector(private val context: Context) {
  * a live TFLite asset, this does not.
  */
 internal class LetterboxGeometry(val padX: Float, val padY: Float, val contentW: Int, val contentH: Int) {
+    fun canReuseResizedArray(canvasW: Int, canvasH: Int, quantized: Boolean, resized: ByteBuffer): Boolean {
+        val elements = canvasW * canvasH * 3
+        return !quantized && padX == 0f && padY == 0f && contentW == canvasW && contentH == canvasH &&
+            resized.remaining() == elements && resized.hasArray() && resized.arrayOffset() == 0 &&
+            resized.array().size == elements
+    }
+
     companion object {
         fun fit(srcW: Int, srcH: Int, dstW: Int, dstH: Int): LetterboxGeometry {
             val scale = minOf(dstW.toFloat() / srcW, dstH.toFloat() / srcH)
