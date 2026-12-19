@@ -145,7 +145,7 @@ public class KeyFobDi5ProbeTest {
         assertEquals("no listener, no entry", 0, sdk.count("add"));
     }
 
-    @Test public void aRefusedAddIsRemovedAndItsListenersClosed() {
+    @Test public void aRefusedAddAddedNothingSoItIsNotRemovedAndItsListenersClose() {
         FakeSdk sdk = new FakeSdk();
         sdk.addResult = -2147482648;
         FakeMarker marker = new FakeMarker();
@@ -153,13 +153,62 @@ public class KeyFobDi5ProbeTest {
         KeyFobDi5Probe.Session session = session(sdk, marker, lines);
         session.tick(0L);
         assertFalse(session.subscribed());
-        assertEquals(Arrays.asList("open", "typed:2387", "generic", "add", "remove", "typed-close", "generic-close"),
+        assertEquals(Arrays.asList("open", "typed:2387", "generic", "add", "typed-close", "generic-close"),
                 sdk.calls);
         assertFalse(marker.pending);
         assertEquals("subscribe failed sub=1 step=table service=bound ids=2387/2404 typed=ok generic=ok"
-                + " table=rc=-2147482648 remove=removed retryInS=10", body(lines.get(0)));
+                + " table=rc=-2147482648 remove=none_needed retryInS=10", body(lines.get(0)));
         sdk.typedSink.frame("typed", DETECTED);
         assertEquals("a closed attempt's listener logs nothing", 1, lines.size());
+    }
+
+    @Test public void aServiceThatRefusesBothRecordsIsRetriedWithoutAStaleEntryLoop() {
+        // #2370, Sealion 7: ADD and REMOVE both answered rc=-1. The marker must not survive, or every
+        // later attempt (and every start with the switch off) would retry a REMOVE that never succeeds.
+        FakeSdk sdk = new FakeSdk();
+        sdk.addResult = -1;
+        sdk.removeResult = -1;
+        FakeMarker marker = new FakeMarker();
+        List<String> lines = new ArrayList<>();
+        KeyFobDi5Probe.Session session = session(sdk, marker, lines);
+        session.tick(0L);
+        assertFalse(marker.pending);
+        assertTrue(body(lines.get(0)), body(lines.get(0)).endsWith(" table=rc=-1 remove=none_needed retryInS=10"));
+        sdk.calls.clear();
+        session.tick(10_000L);
+        assertEquals("the retry adds again, no stale-entry removal first",
+                Arrays.asList("typed:2387", "generic", "add", "typed-close", "generic-close"), sdk.calls);
+        assertEquals(0, sdk.count("remove"));
+    }
+
+    @Test public void aLostAddMayHaveLandedSoItIsRemoved() {
+        FakeSdk sdk = new FakeSdk();
+        sdk.addFailure = new IllegalStateException("binder_died");
+        FakeMarker marker = new FakeMarker();
+        List<String> lines = new ArrayList<>();
+        KeyFobDi5Probe.Session session = session(sdk, marker, lines);
+        session.tick(0L);
+        assertEquals(Arrays.asList("open", "typed:2387", "generic", "add", "remove", "typed-close", "generic-close"),
+                sdk.calls);
+        assertFalse(marker.pending);
+        assertTrue(body(lines.get(0)), body(lines.get(0)).endsWith(
+                " table=exc:IllegalStateException:binder_died remove=removed retryInS=10"));
+    }
+
+    @Test public void reconcileEndsWhenTheServiceRefusesTheRemoval() {
+        // A marker left by an earlier build on a service that refuses REMOVE: cleared once, not retried forever.
+        FakeSdk sdk = new FakeSdk();
+        sdk.removeResult = -1;
+        FakeMarker marker = new FakeMarker();
+        marker.pending = true;
+        List<String> lines = new ArrayList<>();
+        session(sdk, marker, lines).reconcile();
+        assertFalse(marker.pending);
+        assertEquals(Collections.singletonList(
+                "stale table entry: removal refused (rc=-1), nothing left to remove (test off)"), bodies(lines));
+        FakeSdk idle = new FakeSdk();
+        session(idle, marker, lines).reconcile();
+        assertTrue(idle.calls.isEmpty());
     }
 
     @Test public void aStaleEntryFromACrashIsRemovedBeforeTheNextAdd() {
@@ -489,6 +538,7 @@ public class KeyFobDi5ProbeTest {
         final List<String> calls = new ArrayList<>();
         final List<byte[]> records = new ArrayList<>();
         Exception openFailure, typedFailure, genericFailure;
+        RuntimeException addFailure;
         Boolean bound = Boolean.TRUE;
         int addResult, removeResult;
         KeyFobDi5Probe.Sink typedSink, genericSink;
@@ -523,6 +573,7 @@ public class KeyFobDi5ProbeTest {
             records.add(record.clone());
             boolean add = Arrays.equals(record, KeyFobDi5Probe.ADD);
             calls.add(add ? "add" : Arrays.equals(record, KeyFobDi5Probe.REMOVE) ? "remove" : "other");
+            if (add && addFailure != null) throw addFailure;
             return add ? addResult : removeResult;
         }
     }
