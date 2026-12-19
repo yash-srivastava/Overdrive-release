@@ -183,6 +183,23 @@ public class VoiceSessionClientContractTest {
     }
 
     @Test
+    public void aCloudVoiceSessionEndsTurnsLocallyAndWaitsForTheEngine() throws Exception {
+        String src = readProjectFile(CLIENT);
+        String onText = block(src, "    private void onText(String text) {");
+        assertTrue(onText.contains("startHeld = isCloudVoice();"));
+        String onLive = block(src, "    private void onLiveLocked(JSONObject m) {");
+        int held = onLive.indexOf("if (startHeld) {");
+        int setLive = onLive.indexOf("pump.setLive(inputRate);");
+        assertTrue(held >= 0 && setLive > held);
+        String endOfSpeech = block(src, "    public void endOfUserSpeech() {");
+        assertTrue(endOfSpeech.contains("!endsTurnLocally()"));
+        String onState = block(src, "    private void onStateLocked(String state, String reason, boolean afterClear) {");
+        int noSpeech = onState.indexOf("post(listener::onNoSpeech)");
+        int owed = onState.indexOf("turnCompleteOwed = true;");
+        assertTrue(noSpeech >= 0 && owed > noSpeech);
+    }
+
+    @Test
     public void replyAudioPlaysOnTheReplyChannelAndReplacesADrainedPlayer() throws Exception {
         String src = readProjectFile(CLIENT);
         String audio = block(src, "    private void onAudio(ByteString bytes) {");

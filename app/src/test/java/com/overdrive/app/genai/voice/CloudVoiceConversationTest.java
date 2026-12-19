@@ -473,6 +473,22 @@ public class CloudVoiceConversationTest {
         }
     }
 
+    // ── asksQuestion() ──────────────────────────────────────────────────────────
+
+    @Test
+    public void asksQuestionLooksAtTheLastMeaningfulCharacter() {
+        assertTrue(CloudVoiceConversation.asksQuestion("Which one?"));
+        assertTrue(CloudVoiceConversation.asksQuestion("Which one? "));
+        assertTrue(CloudVoiceConversation.asksQuestion("(Which one?)"));
+        assertTrue(CloudVoiceConversation.asksQuestion("x" + (char) 0xFF1F));
+        assertTrue(CloudVoiceConversation.asksQuestion("x" + (char) 0x061F));
+        assertTrue(CloudVoiceConversation.asksQuestion("x" + (char) 0x037E));
+        assertFalse(CloudVoiceConversation.asksQuestion(null));
+        assertFalse(CloudVoiceConversation.asksQuestion(""));
+        assertFalse(CloudVoiceConversation.asksQuestion("Done."));
+        assertFalse(CloudVoiceConversation.asksQuestion("Why? Because."));
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────
 
     private static CloudVoiceConversation newConversation(Recording recording, Steps steps) {

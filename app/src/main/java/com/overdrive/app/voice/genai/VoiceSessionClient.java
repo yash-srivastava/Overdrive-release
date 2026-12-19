@@ -73,6 +73,18 @@ public final class VoiceSessionClient {
         /** The live provider sent nothing for 6 s after the end of speech (overloaded, the 2026-11-28 field case). */
         default void onProviderSilent() {
         }
+
+        /** The turn had no words: nothing was answered. */
+        default void onNoSpeech() {
+        }
+
+        /** The command is finished and the reply asks nothing: close after the reply. */
+        default void onJobDone() {
+        }
+
+        /** The reply has no audio; its text, possibly empty. */
+        default void onReplyNotSpoken(String reply) {
+        }
     }
 
     private static final String TAG = "VoiceSession";
@@ -80,6 +92,8 @@ public final class VoiceSessionClient {
     private static final String KIND_SUNSHADE = "sunshade";
     private static final String KIND_AUTOMATION = "run_automation";
     private static final String KIND_UNKNOWN = "unknown";
+    /** The provider name of a session that transcribes, chats and speaks in separate cloud calls. */
+    public static final String PROVIDER_CLOUD_VOICE = "openai_compatible";
     private static final String STOP_REASON = "Voice turn ended";
     private static final long LIVE_TIMEOUT_MS = 8_000;
     // The daemon may re-dial the same route, then direct: each earns one more live window.
@@ -150,6 +164,9 @@ public final class VoiceSessionClient {
     private String mutedItemId = "";
     private boolean mutedTurn;
     private int resultsInFlight;
+    private boolean startHeld;
+    private boolean startPending;
+    private String lastReplyText = "";
     /** The channel reply audio plays on; starts as the configured one. */
     private String replyChannel;
     /** A playing player must finish before the next reply opens a fresh one on {@link #replyChannel}. */
@@ -244,14 +261,14 @@ public final class VoiceSessionClient {
     }
 
     /**
-     * The local endpointer heard the user finish. Gemini gets {@code audioStreamEnd} once per user
-     * turn, after every sample already written, and the mic is held until reply audio or turn end
-     * (more audio would reopen the stream). OpenAI: no-op, semantic_vad ends turns itself.
+     * The local endpointer heard the user finish. Gemini and cloud voice get {@code audioStreamEnd}
+     * once per user turn, after every sample already written, and the mic is held until reply audio
+     * or turn end (more audio would reopen the stream). OpenAI: no-op, semantic_vad ends turns itself.
      */
     public void endOfUserSpeech() {
         synchronized (stateLock) {
             if (ended.get() || streamEndSent) return;
-            if (!provider.isEmpty() && !isGemini()) return;
+            if (!provider.isEmpty() && !endsTurnLocally()) return;
             streamEndSent = true;
             uplinkHeldUntil = SystemClock.elapsedRealtime() + STREAM_END_HOLD_MS;
         }
@@ -265,6 +282,19 @@ public final class VoiceSessionClient {
     public void userSpeechResumed() {
         synchronized (stateLock) {
             if (streamEndSent) newUserTurnLocked();
+        }
+    }
+
+    /** Cloud voice only: ends the hold that "connected" set. {@code dropBuffered} throws away the audio buffered so far. */
+    public void releaseStart(boolean dropBuffered) {
+        if (ended.get()) return;
+        if (dropBuffered) pump.markGap();
+        synchronized (stateLock) {
+            startHeld = false;
+            if (startPending) {
+                startPending = false;
+                pump.setLive(inputRate);
+            }
         }
     }
 
@@ -549,6 +579,8 @@ public final class VoiceSessionClient {
             switch (type) {
                 case "connected":
                     provider = m.optString("provider", "");
+                    // The engine decides first whether the buffered audio is the driver's command or the wake word's tail.
+                    startHeld = isCloudVoice();
                     inputRate = saneRate(m.optInt("inputSampleRate", 0), defaultInputRate());
                     outputRate = saneRate(m.optInt("outputSampleRate", OUTPUT_RATE), OUTPUT_RATE);
                     final String named = provider;
@@ -588,6 +620,17 @@ public final class VoiceSessionClient {
                     post(() -> listener.onInputTranscript(heard, done));
                     break;
                 }
+                case "transcript_done":
+                    if (isCloudVoice()) {
+                        lastReplyText = m.optString("text", "");
+                        if (m.optBoolean("jobDone", false)) post(listener::onJobDone);
+                    }
+                    break;
+                case "speech_unavailable": {
+                    final String unspoken = lastReplyText;
+                    post(() -> listener.onReplyNotSpoken(unspoken));
+                    break;
+                }
                 case "action_proposal":
                     onProposalLocked(m);
                     break;
@@ -625,6 +668,10 @@ public final class VoiceSessionClient {
         inputRate = saneRate(m.optInt("inputSampleRate", fallback), fallback);
         outputRate = saneRate(m.optInt("outputSampleRate", outputRate), outputRate);
         live = true;
+        if (startHeld) {
+            startPending = true;
+            return;
+        }
         pump.setLive(inputRate);
     }
 
@@ -643,6 +690,15 @@ public final class VoiceSessionClient {
             return;
         }
         if (!"listening".equals(state)) return;
+        if (isCloudVoice() && "no_speech".equals(reason)) {
+            // Not a completed turn, but the microphone hold must end.
+            newUserTurnLocked();
+            providerBusy = false;
+            mutedTurn = false;
+            flushDeferredLocked();
+            post(listener::onNoSpeech);
+            return;
+        }
         // OpenAI speech_started arrives as clear + listening; that is the user's turn, not ours.
         if (afterClear && !isGemini()) {
             newUserTurnLocked();
@@ -902,8 +958,16 @@ public final class VoiceSessionClient {
         return "gemini".equals(provider);
     }
 
+    private boolean isCloudVoice() {
+        return PROVIDER_CLOUD_VOICE.equals(provider);
+    }
+
+    private boolean endsTurnLocally() {
+        return isGemini() || isCloudVoice();
+    }
+
     private int defaultInputRate() {
-        return isGemini() ? 16_000 : 24_000;
+        return endsTurnLocally() ? 16_000 : 24_000;
     }
 
     private String failureReasonLocked() {
@@ -1072,13 +1136,13 @@ public final class VoiceSessionClient {
 
         @Override
         public void onStreamEnd() {
-            boolean gemini;
+            boolean sendEnd;
             synchronized (stateLock) {
-                gemini = isGemini();
+                sendEnd = endsTurnLocally();
             }
             WebSocket s = socket;
             // Same thread as the audio frames, so it lands after every sample written before it.
-            if (s != null && !ended.get() && gemini) s.send("{\"type\":\"audio_stream_end\"}");
+            if (s != null && !ended.get() && sendEnd) s.send("{\"type\":\"audio_stream_end\"}");
         }
     }
 
