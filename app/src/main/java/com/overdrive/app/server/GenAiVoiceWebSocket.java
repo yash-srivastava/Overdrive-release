@@ -231,6 +231,13 @@ public final class GenAiVoiceWebSocket {
                 logger.info("Realtime voice: replaced a far-field session still in setup after "
                         + (System.currentTimeMillis() - current.startedAt) + " ms");
             }
+            // Looked at after ACTIVE is set, as CloudVoiceWebSocket does: two sessions that start
+            // together can both be refused, but can never both run.
+            if (CloudVoiceWebSocket.isActive()) {
+                session.failAndCloseText("voice_busy",
+                        "Another AI voice session is already active", 1013, "busy");
+                return;
+            }
             session.run();
         } catch (Throwable error) {
             logger.warn("Realtime voice failed: " + error.getMessage());
