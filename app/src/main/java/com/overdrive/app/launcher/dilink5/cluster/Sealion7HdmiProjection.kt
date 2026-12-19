@@ -29,6 +29,10 @@ object Sealion7HdmiProjection {
     private val SUPPORTED_FIRMWARE = setOf("eng.scm.20260603.212028", "eng.scm.20260920.214554")
     /** [windowProblem]'s answer when the durable config could not be read: no evidence either way. */
     internal const val UNREAD = "unread"
+    // The admission texts [notReadyReason] names; the other two are the untested-firmware ones.
+    private const val UNSUPPORTED_FIRMWARE = "unsupported firmware"
+    private const val MODEL_NOT_USER_SET = "vehicle model is not explicitly set to Sealion 7"
+    private const val OPT_IN_OFF = "Full HDMI opt-in is disabled"
 
     /** The Sealion 7 switch, for an owner-picked Sealion 7 with the panel (unmeasured builds: Android 11); the #1827 test mode is separate. */
     @JvmStatic
@@ -110,11 +114,11 @@ object Sealion7HdmiProjection {
         android11: Boolean = Build.VERSION.SDK_INT == Build.VERSION_CODES.R,
     ): String? = when {
         testedFirmware -> configRejection(config, requireOptIn)
-        !experimentHeadUnit -> "unsupported firmware"
+        !experimentHeadUnit -> UNSUPPORTED_FIRMWARE
         // Another Android 11 build of the family: a picked Sealion 7 with either switch on; the panel and placement decide.
         android11 && config.optJSONObject("vehicle").let { isUserSelected(it?.opt("modelId"), it?.opt("modelSource")) } ->
             config.optJSONObject("projection").let { projection ->
-                if (!requireOptIn || isOptedIn(projection) || isExperimentOn(projection)) null else "Full HDMI opt-in is disabled"
+                if (!requireOptIn || isOptedIn(projection) || isExperimentOn(projection)) null else OPT_IN_OFF
             }
         !requireOptIn -> "untested firmware"
         isExperimentOn(config.optJSONObject("projection")) -> null
@@ -128,9 +132,9 @@ object Sealion7HdmiProjection {
     private fun configRejection(config: JSONObject, requireOptIn: Boolean): String? {
         val vehicle = config.optJSONObject("vehicle")
         if (!isUserSelected(vehicle?.opt("modelId"), vehicle?.opt("modelSource"))) {
-            return "vehicle model is not explicitly set to Sealion 7"
+            return MODEL_NOT_USER_SET
         }
-        if (requireOptIn && !isOptedIn(config.optJSONObject("projection"))) return "Full HDMI opt-in is disabled"
+        if (requireOptIn && !isOptedIn(config.optJSONObject("projection"))) return OPT_IN_OFF
         return null
     }
 
@@ -141,7 +145,7 @@ object Sealion7HdmiProjection {
         experimentHeadUnit: Boolean = isExperimentHeadUnit(),
         read: (Long) -> JSONObject? = UnifiedConfigManager::readDurableConfigBefore,
     ): String? {
-        if (!testedFirmware && !experimentHeadUnit) return "unsupported firmware"
+        if (!testedFirmware && !experimentHeadUnit) return UNSUPPORTED_FIRMWARE
         return try {
             val config = read(deadlineMs) ?: return "durable config lock busy"
             admissionRejection(testedFirmware, experimentHeadUnit, config, requireOptIn = true)
@@ -164,6 +168,45 @@ object Sealion7HdmiProjection {
             rejection != null -> "opt_in"
             findPhysicalDisplay(context)?.displayId != displayId -> "display"
             else -> null
+        }
+    }
+
+    /**
+     * Why [isEnabled] is false, as a fixed code: config_unread, unsupported_firmware, untested_firmware,
+     * model_not_user_set, opt_in_off, or panel:<check> ([panelReason]). Null when admitted and the panel is found.
+     */
+    @JvmStatic
+    fun notReadyReason(context: Context): String? {
+        val rejection = try {
+            admissionRejection(isTestedFirmware(), isExperimentHeadUnit(), UnifiedConfigManager.readDurableConfigStrict(), true)
+        } catch (_: Exception) {
+            return "config_unread"
+        }
+        return when (rejection) {
+            null -> panelReason(context)
+            UNSUPPORTED_FIRMWARE -> "unsupported_firmware"
+            MODEL_NOT_USER_SET -> "model_not_user_set"
+            OPT_IN_OFF -> "opt_in_off"
+            else -> "untested_firmware"
+        }
+    }
+
+    /**
+     * Null when exactly one display is the panel, as for [findPhysicalDisplay]; else "panel:" and the first
+     * [AaosMapAreaCheck.mismatch] of the non-default display that passes the most checks, "none" without one.
+     */
+    private fun panelReason(context: Context): String? {
+        val checks = try {
+            context.getSystemService(DisplayManager::class.java)?.displays.orEmpty()
+                .filter { it.displayId > 0 }.map { AaosMapAreaCheck.mismatch(context, it) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val failed = checks.filterNotNull()
+        return when (checks.size - failed.size) {
+            1 -> null
+            0 -> "panel:" + (failed.maxByOrNull { AaosMapAreaCheck.CHECKS.indexOf(it) } ?: "none")
+            else -> "panel:none" // two displays match, so none is the single panel
         }
     }
 
