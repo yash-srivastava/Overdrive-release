@@ -1,5 +1,6 @@
 package com.overdrive.app.ui;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -8,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.regex.Pattern;
 import org.junit.Test;
 
 /**
@@ -38,6 +40,9 @@ public class SkeletonFirstLoadAssetTest {
             "app/src/main/res/layout/fragment_recording_library.xml",
             "app/src/main/res/layout-land/fragment_recording_library.xml",
     };
+
+    private static final String LIBRARY_FRAGMENT =
+            "app/src/main/java/com/overdrive/app/ui/fragment/RecordingLibraryFragment.kt";
 
     private static final String[] PROJECTION_LAYOUTS = {
             "app/src/main/res/layout/fragment_projection.xml",
@@ -150,13 +155,68 @@ public class SkeletonFirstLoadAssetTest {
         assertTrue(recordings.contains("markLoaded(R.id.tvRecordingsSummarySkeleton)"));
         assertTrue(recordings.contains("skeleton?.cancel()"));
 
-        String library = readRepositoryFile(
-                "app/src/main/java/com/overdrive/app/ui/fragment/RecordingLibraryFragment.kt");
-        assertTrue(library.contains("follow(R.id.initialLoadingContainer)"));
-        assertTrue(library.contains("skeleton?.cancel()"));
+        String library = readRepositoryFile(LIBRARY_FRAGMENT);
         // The real empty states and the refresh bar stay: they are answers, not loading.
         assertTrue(library.contains("emptyStateContainer?.visibility = View.VISIBLE"));
         assertTrue(library.contains("R.string.recording_library_refreshing"));
+    }
+
+    @Test
+    public void recordingLibraryStartsIdleInBothOrientations() throws IOException {
+        Pattern placeholder = Pattern.compile("<[^<>]+android:id=\"@\\+id/initialLoadingContainer\"[^<>]*>");
+        for (String path : LIBRARY_LAYOUTS) {
+            var openingTag = placeholder.matcher(readRepositoryFile(path));
+            assertTrue(path, openingTag.find());
+            assertTrue(path, openingTag.group().contains("android:visibility=\"gone\""));
+        }
+
+        String fragment = readRepositoryFile(LIBRARY_FRAGMENT);
+        String creation = kotlinMethod(fragment, "override fun onViewCreated(");
+        assertTrue(creation.contains("skeleton = Skeleton(view)"));
+        assertFalse(creation.contains("follow("));
+        assertFalse(creation.contains("setInitialLoadingVisible(true)"));
+    }
+
+    @Test
+    public void recordingLibraryPulseFollowsEveryVisibilityTransition() throws IOException {
+        String fragment = readRepositoryFile(LIBRARY_FRAGMENT);
+        String show = "setInitialLoadingVisible(true)";
+        String hide = "setInitialLoadingVisible(false)";
+        assertEquals(1, count(fragment, show));
+        assertEquals(5, count(fragment, hide));
+        assertFalse(Pattern.compile("initialLoadingContainer\\s*\\??\\.\\s*visibility")
+                .matcher(fragment).find());
+
+        String firstPage = kotlinMethod(fragment, "private fun showFirstPageLoading(");
+        assertInOrder(firstPage, "if (currentList.isEmpty())", show,
+                "} else {", "R.string.recording_library_refreshing");
+        for (String method : new String[]{"showIndexDownState", "showWarmingState", "showFatalLoadState"}) {
+            assertTrue(method, kotlinMethod(fragment, "private fun " + method + "(").contains(hide));
+        }
+        String render = kotlinMethod(fragment, "private fun renderRecordings(");
+        assertInOrder(render, "if (recordings.isEmpty())", "recyclerRecordings.visibility = View.GONE", hide,
+                "recyclerRecordings.visibility = View.VISIBLE", hide);
+
+        String transition = kotlinMethod(fragment, "private fun setInitialLoadingVisible(");
+        assertInOrder(transition, "initialLoadingContainer ?: return",
+                "if (visible) View.VISIBLE else View.GONE",
+                "if (block.visibility == visibility) return", "block.visibility = visibility",
+                "if (visible) {", "skeleton?.follow(R.id.initialLoadingContainer)",
+                "} else {", "skeleton?.cancel()");
+        assertEquals(1, count(fragment, "follow(R.id.initialLoadingContainer)"));
+    }
+
+    @Test
+    public void recordingLibraryCanRestartPulseAfterHideAndReleasesItOnDestroy() throws IOException {
+        String skeleton = readRepositoryFile("app/src/main/java/com/overdrive/app/ui/widget/Skeleton.kt");
+        assertInOrder(kotlinMethod(skeleton, "fun follow("), "followed.add(block)", "startPulse()");
+        assertInOrder(kotlinMethod(skeleton, "fun cancel("), "stopPulse()", "followed.clear()");
+        assertInOrder(kotlinMethod(skeleton, "private fun stopPulse("), "pulse?.cancel()",
+                "pulse = null", "for (block in followed) block.alpha = 1f");
+
+        String fragment = readRepositoryFile(LIBRARY_FRAGMENT);
+        assertInOrder(kotlinMethod(fragment, "override fun onDestroyView("), "skeleton?.cancel()",
+                "skeleton = null", "initialLoadingContainer = null", "super.onDestroyView()");
     }
 
     @Test
@@ -253,5 +313,27 @@ public class SkeletonFirstLoadAssetTest {
             current = current.getParent();
         }
         throw new AssertionError("Could not locate repository file: " + relativePath);
+    }
+
+    private static String kotlinMethod(String source, String signature) {
+        String normalized = source.replace("\r", "");
+        int start = normalized.indexOf("\n    " + signature);
+        assertTrue(signature, start >= 0);
+        int end = normalized.indexOf("\n    }", start);
+        assertTrue(signature, end > start);
+        return normalized.substring(start, end);
+    }
+
+    private static long count(String text, String literal) {
+        return Pattern.compile(Pattern.quote(literal)).matcher(text).results().count();
+    }
+
+    private static void assertInOrder(String text, String... steps) {
+        int offset = 0;
+        for (String step : steps) {
+            int position = text.indexOf(step, offset);
+            assertTrue("Missing or out-of-order step: " + step, position >= 0);
+            offset = position + step.length();
+        }
     }
 }
