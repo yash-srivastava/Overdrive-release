@@ -63,6 +63,8 @@ public final class VoiceAssistantRuntime {
     private static volatile Runnable micListener;
     /** The settings the last poll would have started the engine with while OverDrive held it back (LOCK). */
     private static VoiceAssistantConfig heldBack;
+    /** {@link #heldBack} is set: a press may start the engine (read without the lock, for the talk buttons). */
+    private static volatile boolean heldBackReady;
 
     private static final Object REPORT_LOCK = new Object();
     private static ScheduledExecutorService reporter;
@@ -89,6 +91,16 @@ public final class VoiceAssistantRuntime {
     public static boolean hearing() {
         VoiceEngine e = engine;
         return e != null && e.hearing();
+    }
+
+    /**
+     * What the launcher's talk buttons show ({@link com.overdrive.rails.bar.VoiceTalk}): off, unavailable (no engine
+     * running and none a press may start), or the turn's phase. Takes no lock: any thread, the main one included.
+     */
+    public static int talkState() {
+        VoiceEngine e = engine;
+        boolean ready = (e != null && e.alive()) || heldBackReady;
+        return VoiceTalkState.of(enabledSeen, ready, VoiceTalkState.phase());
     }
 
     /**
@@ -139,6 +151,7 @@ public final class VoiceAssistantRuntime {
                 if (held) {
                     // ACC-on start-up or BYD's camera view: the models load once that is over (a press: now).
                     heldBack = cfg;
+                    heldBackReady = true;
                     return;
                 }
                 startLocked(cfg, false);
@@ -159,6 +172,7 @@ public final class VoiceAssistantRuntime {
 
     private static void startLocked(VoiceAssistantConfig cfg, boolean paused) {
         heldBack = null;
+        heldBackReady = false;
         if (wakeModelPresent == null) {
             wakeModelPresent = WakeWordDetector.isModelPresent(
                     appContext, WakeWordDetector.DEFAULT_ASSET_BASE);
@@ -187,10 +201,11 @@ public final class VoiceAssistantRuntime {
     }
 
     /**
-     * Push-to-talk from a mapped key; ignored when the assistant is not running. Held back at ACC-on or for BYD's
-     * camera view, a press is the driver asking: the engine starts for it (its turn waits for the models).
+     * Push-to-talk from a mapped key or the launcher's talk buttons; ignored when the assistant is not running. Held
+     * back at ACC-on or for BYD's camera view, a press is the driver asking: the engine starts for it (its turn waits
+     * for the models). True when the press reached an engine. May wait on the engine's lock: never the main thread.
      */
-    public static void pushToTalk() {
+    public static boolean pushToTalk() {
         VoiceEngine e;
         synchronized (LOCK) {
             e = engine;
@@ -199,7 +214,9 @@ public final class VoiceAssistantRuntime {
                 e = engine;
             }
         }
-        if (e != null) e.pushToTalk();
+        if (e == null) return false;
+        e.pushToTalk();
+        return true;
     }
 
     /**
@@ -235,7 +252,7 @@ public final class VoiceAssistantRuntime {
     }
 
     /** A phone call (or its ringing) owns the cabin audio. */
-    private static boolean callActive(Context context) {
+    static boolean callActive(Context context) {
         if (context == null) return false;
         try {
             AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
@@ -342,6 +359,7 @@ public final class VoiceAssistantRuntime {
     private static void stopLocked(String state) {
         endPendingBrief();
         heldBack = null;
+        heldBackReady = false;
         VoiceEngine e = engine;
         engine = null;
         if (e != null) {
