@@ -693,7 +693,9 @@ public class VehicleControlApiHandler {
             boolean known = sample != null && com.overdrive.app.monitor.GearMonitor.isValidGearMode(sample.gear);
             state.put("gearKnown", known)
                     .put("parked", known && sample.gear == com.overdrive.app.monitor.GearMonitor.GEAR_P)
-                    .put("observedAtElapsedMs", known ? sample.observedAtElapsedMs : 0L);
+                    .put("observedAtElapsedMs", known ? sample.observedAtElapsedMs : 0L)
+                    // The window GearMonitor trusts this sample's source for.
+                    .put("maxAgeMs", known ? sample.maxAgeMs : 0L);
             HttpResponse.sendJson(out, state.toString());
             return true;
         }
