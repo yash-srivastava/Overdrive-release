@@ -406,6 +406,20 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
                 Log.d(TAG, "onKeyEvent keyCode=" + event.getKeyCode()
                         + " down=" + down + " repeat=" + event.getRepeatCount());
             }
+            // Exclusive capture: the daemon has grabbed the wheel-key device and already
+            // ran these keys through KeyMapDispatcher (via KeyGrabBridge). What reaches us
+            // from that device now is only what it forwarded on purpose, so pass it. Except
+            // while the Key mapping page waits for a key to capture: the daemon passes unbound
+            // keys without asking, so the capture box has to see them here.
+            if (com.overdrive.app.keygrab.KeyGrabBridge.isForwardedEvent(event)
+                    && !com.overdrive.app.ui.fragment.WebViewFragment.getCaptureArmed()) {
+                // The hidden Service Mode exit combo must see every wheel key once: the ones the
+                // bridge did not run through the dispatcher (unbound, or the app away or late).
+                if (!com.overdrive.app.keygrab.KeyGrabBridge.seenByBridge(event)) {
+                    ServiceVisitExit.INSTANCE.watch(event.getKeyCode(), down, event.getRepeatCount());
+                }
+                return false;
+            }
             return KeyMapDispatcher.INSTANCE.onKey(
                     event.getKeyCode(), down, event.getRepeatCount());
         } catch (Throwable t) {

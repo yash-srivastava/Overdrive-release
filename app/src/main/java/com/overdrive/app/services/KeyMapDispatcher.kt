@@ -794,6 +794,11 @@ object KeyMapDispatcher {
                                 // Arm the guard BEFORE injecting so the round-tripped event
                                 // (which may arrive before the injecting call even returns)
                                 // is recognised and passed through, not re-processed.
+                                // Always, also under exclusive capture: the daemon replays through
+                                // its clone when it can (that event never comes back, and
+                                // injectNativeKey clears the guard), but a keycode the clone can't
+                                // send goes through `input keyevent` and does come back here.
+                                // Unguarded, it would re-arm the double and loop.
                                 injectGuard.add(keyCode)
                                 injectGuardUntilMs[keyCode] = System.currentTimeMillis() + INJECT_GUARD_TTL_MS
                                 true
@@ -899,6 +904,11 @@ object KeyMapDispatcher {
             // down. refresh() runs off the input thread, so registering/unhooking
             // the observer here never touches the input path.
             if (enabled) startWatching() else stopWatching()
+            // The exclusive-capture bridge listens only while that setting is on. Enabling it
+            // with keymap already on reaches us through the watcher at once; enabling both at
+            // the same time through the re-enable poll. Until then keys pass unchanged.
+            com.overdrive.app.keygrab.KeyGrabBridge.setListening(
+                enabled && keymap.optBoolean("exclusiveCapture", false))
             // Self-clean transient gesture state against the NEW snapshot. If a
             // config edit disabled keymap or removed/disabled the "long" for a
             // keycode mid-gesture, its suppressLongUntilUp entry would otherwise be
@@ -993,8 +1003,13 @@ object KeyMapDispatcher {
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.outputStream.use { it.write(payload.toString().toByteArray()) }
                 val code = conn.responseCode
-                Log.i(TAG, "keymap inject native keycode=$keyCode -> HTTP $code")
+                val via = try {
+                    JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optString("via", "")
+                } catch (_: Throwable) { "" }
+                Log.i(TAG, "keymap inject native keycode=$keyCode via=$via -> HTTP $code")
                 conn.disconnect()
+                // Replayed through the clone: nothing comes back to consume the guard.
+                if (via == "clone") synchronized(this) { injectGuard.remove(keyCode); injectGuardUntilMs.remove(keyCode) }
             } catch (t: Throwable) {
                 // Injection failed — clear the guard we optimistically armed so a later
                 // real press of this key isn't swallowed waiting for an event that will
