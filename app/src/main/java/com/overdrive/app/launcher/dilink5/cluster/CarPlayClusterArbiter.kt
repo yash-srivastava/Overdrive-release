@@ -73,6 +73,14 @@ internal object CarPlayClusterArbiter {
             candidate = null
             streak = 0
         }
+
+        /**
+         * The phone map stayed on top after a manual reclaim (or one that could not be sent): yielded again, so the
+         * automatic reclaim follows once the setting leaves 2/3 (in Park). The value it stayed at raises no second yield.
+         */
+        fun onKept() {
+            yielded = true
+        }
     }
 
     private class Watch(
@@ -133,6 +141,21 @@ internal object CarPlayClusterArbiter {
             }
             ReclaimResult(observation, sent)
         }
+    }
+
+    /**
+     * Custom Layouts' own window stayed under the phone map after the owner asked for the cluster ([Decider.onKept]).
+     * Under the command lock, like [reclaimNow]: a poll never acts on a sample taken before this.
+     */
+    fun phoneMapKept(generation: Long) {
+        val current = synchronized(lock) { watch?.takeIf { it.generation == generation } } ?: return
+        synchronized(current.commandLock) {
+            synchronized(lock) {
+                if (!isCurrentLocked(current) || current.decider.yielded) return
+                current.decider.onKept()
+            }
+        }
+        logger.info("Phone map kept the cluster after the reclaim; yielding generation=$generation")
     }
 
     fun status(generation: Long): Status? = synchronized(lock) {
