@@ -950,7 +950,8 @@ public final class BarHost {
         long now = SystemClock.uptimeMillis();
         cover.byd(byd != null && byd.shownInBand(), now);
         boolean plain = held && byd != null && cover.bydShows(now);
-        if (plain) windowBand = BarNativeScreens.shownBand(0, byd.bandInForce, windowBand);
+        // (lv2-cambar: BYD's bar whole at the screen's bottom as it stands, though it turned with the view up)
+        if (plain) windowBand = BarNativeScreens.shownBand(0, bottomBand(true), windowBand, bandTurned());
         boolean keep = coverOnly;
         coverOnly = false;
         coverOnlyWhy = null;
@@ -1328,16 +1329,19 @@ public final class BarHost {
         if (edge) {
             windowBand = 0;
         } else if (covering) {
-            windowBand = byd.bandInForce;
+            windowBand = bottomBand(true); // (lv2-cambar: as the screen stands; the band in force while not turned)
         } else if (over && fitsBleeding()) {
             // lv2-reverseband: from where BYD's view ends to the band's bottom, BYD's bar under it whole, the window
             // manager's frames taken where read; our bar laid out to fill it, no strip of bare ground above it
-            int shown = BarNativeScreens.shownBand(windowBand, byd.bandInForce, bandFor(apps.foreground));
+            // (lv2-cambar: the band at the bottom as the screen stands, BYD's bar's alone once it turned with the view up)
+            int bottom = bottomBand(cover.bydShows(SystemClock.uptimeMillis()));
+            int shown = BarNativeScreens.shownBand(windowBand, bottom, bandFor(apps.foreground), bandTurned());
             windowBand = BarNativeScreens.viewBand(shown, bandBottom(), edgeBydTop, edgeViewBottom, bydNavPx());
         } else if (over) {
             // lv2-reversefit (a launcher older than VERSION_BAR_FIT): shown, BYD's bar's own height
-            windowBand = BarNativeScreens.overBand(nativeMode, windowBand, byd.bandInForce, bandFor(apps.foreground),
-                    bydNavPx(), spec.compactBand);
+            windowBand = BarNativeScreens.overBand(nativeMode, windowBand,
+                    bottomBand(cover.bydShows(SystemClock.uptimeMillis())), bandFor(apps.foreground), bydNavPx(),
+                    spec.compactBand);
         } else {
             windowBand = bandFor(apps.foreground);
         }
@@ -1437,6 +1441,25 @@ public final class BarHost {
 
     private final Runnable edgeRead = this::readEdge;
 
+    /**
+     * lv2-cambar: the screen turned with BYD's screen up, its writes waiting, so our overscan stays on the edge that was
+     * the bottom: what lies at the bottom now (BYD's bar alone, a band ours still keeps, or nothing) decides what our bar
+     * does there and how tall its band is ({@link #layoutBar}), and BYD's bar and the view are read again where they lie
+     * now. Nothing written to display 0. State thread.
+     */
+    private void turnedInHold() {
+        updateAutoHide();
+        boolean over = nativeMode == BarNativeScreens.MODE_SHOWN || nativeMode == BarNativeScreens.MODE_COVER;
+        log.info("Bar: turned with BYD's screen up: at the bottom " + (cover.bydShows(SystemClock.uptimeMillis())
+                ? "BYD's bar (" + bydNavPx() + " px)" : "no BYD bar") + " and " + reservedAtBottom()
+                + " px of our band; ours " + BarNativeScreens.modeName(nativeMode)
+                + (over ? ", " + windowBand + " px" : ""));
+        if (over) {
+            state.removeCallbacks(edgeRead);
+            state.post(edgeRead);
+        }
+    }
+
     /** lv2-reverseseam: a new hold (or its end): what the last one read says nothing of this one. */
     private void forgetEdge() {
         state.removeCallbacks(edgeRead);
@@ -1472,6 +1495,25 @@ public final class BarHost {
     private int bydNavPx() {
         BydBar b = byd;
         return b != null && b.kind == BarContract.BYD_NAVIGATION_BAR ? b.heightPx : 0;
+    }
+
+    /**
+     * lv2-cambar: our overscan along the screen's bottom as it stands ({@link BarOverscan#bandAtBottom}), from what was
+     * last written: the band's own part, none once a turn has put it on a side. 0 with nothing of ours in force.
+     */
+    private int reservedAtBottom() {
+        if (!journal.held || !journal.overscanTouched) return 0;
+        return BarOverscan.bandAtBottom(journal.overscanApplied, journal.overscanOriginal, rotation);
+    }
+
+    /** lv2-cambar: the band at the screen's bottom as it stands over BYD's screen ({@link BarNativeScreens#bottomBand}). */
+    private int bottomBand(boolean bydInBand) {
+        return BarNativeScreens.bottomBand(reservedAtBottom(), bydInBand, bydNavPx());
+    }
+
+    /** lv2-cambar: the screen has turned since the band in force was written (its write waiting for BYD's screen). */
+    private boolean bandTurned() {
+        return byd != null && byd.bandRotation >= 0 && byd.bandRotation != rotation;
     }
 
     /** Re-reads the margins setting; returns whether it changed. Cheap (one settings call). */
@@ -1827,7 +1869,9 @@ public final class BarHost {
     private int decideMode(long now) {
         cover.byd(byd != null && byd.shownInBand(), now);
         boolean draws = phase == BarContract.PHASE_UP && renderer != null && !systemDied && !coverOnly;
-        int mode = bandWindow() ? BarNativeScreens.mode(nativeHold.held(), cover.bydShows(now), draws)
+        // lv2-cambar: a band our overscan still keeps at the screen's bottom, BYD's bar hidden: ours stays shown in it
+        boolean reserved = BarNativeScreens.reserved(reservedAtBottom(), spec.bandPx);
+        int mode = bandWindow() ? BarNativeScreens.mode(nativeHold.held(), cover.bydShows(now), reserved, draws)
                 : BarNativeScreens.MODE_NONE;
         if (mode == nativeMode) return mode;
         int was = nativeMode;
@@ -1860,15 +1904,20 @@ public final class BarHost {
     private String modeWhy(int mode) {
         switch (mode) {
             case BarNativeScreens.MODE_SHOWN:
-                return "BYD's bar is in our band, its writes waiting: ours stays drawn over it"
+                return (cover.bydShows(SystemClock.uptimeMillis())
+                        ? "BYD's bar is in our band, its writes waiting: ours stays drawn over it"
+                        : "BYD's bar is hidden but our band is still kept at the bottom (" + reservedAtBottom()
+                                + " px), its writes waiting: ours stays drawn in it")
                         + (reverseFresh ? "; taps held off in R" : "");
             case BarNativeScreens.MODE_COVER:
                 return "BYD's bar is in our band and the launcher can't draw ours: a plain cover over it ("
                         + (coverOnly ? coverOnlyWhy : "its first frame is still to come") + ")";
             default:
-                return "our bar steps aside: " + ((sysUiVisibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0
+                return "our bar steps aside: " + (byd != null && byd.shownInBand()
+                        && (sysUiVisibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0
                         ? apps.foreground + " hides the navigation bar itself"
                         : byd == null || byd.bandInForce <= 0 ? "no band in force"
+                        : bandTurned() ? "BYD's bar is hidden and the band is along a side since the screen turned"
                         : "BYD's bar is hidden, not in our band");
         }
     }
@@ -2698,7 +2747,12 @@ public final class BarHost {
                     // lv2-portrait2: the band's overscan goes to the edge that is the screen's bottom now (Android
                     // turned it to a side with the screen), then the windows are laid out from it
                     if (turned) applyByd("screen turned");
+                    // lv2-cambar: with BYD's screen up that write waits: the reads of BYD's bar and the view were of
+                    // the screen as it stood, and what our bar does at the bottom now follows what is there
+                    boolean inHold = turned && nativeHold.held();
+                    if (inHold) forgetEdge();
                     layoutBar();
+                    if (inHold) turnedInHold();
                 } else if (turned && phase == BarContract.PHASE_STARTING) {
                     // lv2-portrait2: turned while the bar comes up: its window follows now; the band goes on with its
                     // first frame, on the screen's bottom as it stands then

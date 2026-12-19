@@ -15,8 +15,11 @@ import com.overdrive.rails.bar.BarContract;
  *   (lv2-reverseshown; before, it slid away over a plain black cover). In R it takes no taps. A band taller than
  *   BYD's bar (our medium and large sizes) is fitted to BYD's bar's own height meanwhile ({@link #overBand}).</li>
  *   <li>away: where nothing of BYD's shows in the band (the view hides the navigation bar itself, full screen with its
- *   picture reaching the bottom; or our policy hides BYD's bar) our bar slides away and its band window, left empty,
- *   takes no touches, so nothing of ours lies over the view.</li>
+ *   picture reaching the bottom; or our policy hides BYD's bar) and our overscan keeps no band at the screen's bottom
+ *   either, our bar slides away and its band window, left empty, takes no touches, so nothing of ours lies over the
+ *   view. lv2-cambar: a band our overscan still keeps there (BYD's bar hidden by our policy when the view came up) is
+ *   no app's, so ours stays shown in it rather than leave it empty; and on a screen turned with the view up (every
+ *   write waiting, the overscan on the edge that was the bottom) what lies at the bottom as it stands decides.</li>
  *   <li>cover: the fallback, BYD's bar in the band while the launcher can't draw ours (dead, hung, gone, or before its
  *   first frame): a plain cover ({@link Cover}).</li>
  * </ul>
@@ -164,9 +167,41 @@ final class BarNativeScreens {
      * ({@link Cover#bydShows}); {@code barDraws}, the launcher draws our bar there.
      */
     static int mode(boolean held, boolean bydInBand, boolean barDraws) {
+        return mode(held, bydInBand, false, barDraws);
+    }
+
+    /**
+     * lv2-cambar: {@link #mode(boolean, boolean, boolean)} where our overscan alone keeps a band at the screen's bottom
+     * ({@code reserved}, {@link #reserved}): BYD's bar hidden by our policy when BYD's screen came up, the band still in
+     * force (its writes wait). No app lays out in it, so away would leave it empty under the view (the owner's photos,
+     * 2026-12-19): ours stays shown in it instead, over nothing of the view. With no frame of the launcher's to show
+     * there is nothing of BYD's to cover either: away, as before.
+     */
+    static int mode(boolean held, boolean bydInBand, boolean reserved, boolean barDraws) {
         if (!held) return MODE_NONE;
-        if (!bydInBand) return MODE_AWAY;
-        return barDraws ? MODE_SHOWN : MODE_COVER;
+        if (bydInBand) return barDraws ? MODE_SHOWN : MODE_COVER;
+        return reserved && barDraws ? MODE_SHOWN : MODE_AWAY;
+    }
+
+    /**
+     * lv2-cambar: whether our overscan alone ({@code reservedPx}, {@link BarOverscan#bandAtBottom}) keeps enough of the
+     * band ({@code bandPx}) at the screen's bottom for our bar to be drawn in it: at least {@link #LEAST_SHARE}, the
+     * least the launcher fits its bar into. BYD's bar parked under ours leaves only the band less BYD's bar there (14 px
+     * at medium over the Seal's 90 px bar), and a screen turned since the band was written none.
+     */
+    static boolean reserved(int reservedPx, int bandPx) {
+        return bandPx > 0 && reservedPx >= (int) Math.ceil(bandPx * LEAST_SHARE);
+    }
+
+    /**
+     * lv2-cambar: the band at the screen's bottom over BYD's screen as it stands: our overscan there ({@code
+     * reservedPx}, {@link BarOverscan#bandAtBottom}) and BYD's bar where it shows in our band ({@code bydInBand},
+     * {@code bydBarPx} tall, laid out right above that overscan). For the screen as it stood when BYD's screen came up
+     * that is the band in force; turned since (every write waiting, our overscan along a side) only BYD's bar is left at
+     * the bottom, or nothing.
+     */
+    static int bottomBand(int reservedPx, boolean bydInBand, int bydBarPx) {
+        return Math.max(0, reservedPx) + (bydInBand ? Math.max(0, bydBarPx) : 0);
     }
 
     /** The mode in a word, for the log. */
@@ -231,6 +266,17 @@ final class BarNativeScreens {
     }
 
     /**
+     * lv2-cambar: {@link #shownBand(int, int, int)} with the band at the bottom as it stands ({@code bottomBand},
+     * {@link #bottomBand}), on a screen that may have turned since the band in force was written ({@code turned}, that
+     * write waiting for BYD's screen). The window's band (and the app's) then belong to the edge that was the bottom:
+     * kept, ours went on covering the band less BYD's bar of the view's bottom row, above BYD's bar, which is all there
+     * is at the bottom now (44 px on the emulator, 14 to 42 on the Seal). So a turned screen takes the bottom's alone.
+     */
+    static int shownBand(int windowBand, int bottomBand, int appBand, boolean turned) {
+        return turned ? Math.max(0, bottomBand) : shownBand(windowBand, bottomBand, appBand);
+    }
+
+    /**
      * lv2-reversefit: how much taller than BYD's bar the shown band may stay before it is fitted to it: a size that
      * already fits (the bar's small size over a 90 px BYD bar is 92 px) is left as it is, with no resize.
      */
@@ -270,15 +316,19 @@ final class BarNativeScreens {
      * the view that BYD's bar doesn't, and reaches higher where the window manager says (display px, -1 for not read):
      * the top of BYD's bar's own frame ({@code bydTop}: taller than its inset on some head units) or the bottom of the
      * view's visible frame ({@code viewBottom}: a gap under the view). Our band's bottom edge is {@code bottom}. A
-     * read below the band's top, or more than half of BYD's bar ({@code bydBarPx}) above it, is not taken: no frame nor
-     * gap is that tall, and a BYD bar our policy hides is laid out a whole bar above the band. Nothing written to
-     * display 0.
+     * read below the band's top is not taken, nor a gap more than half of BYD's bar ({@code bydBarPx}) above it, nor
+     * BYD's bar's frame more than its whole height: no frame nor gap is that tall. Nothing written to display 0.
+     *
+     * <p>lv2-cambar: BYD's bar's own frame, shown, may lie up to a whole bar above our band: laid out above our band
+     * still in force, BYD's bar hidden by our policy when the view came up yet shown over it (the owner's photo,
+     * 2026-12-19: BYD's bar over the view's bottom above an empty band). Ours then covers it whole, as it covers a parked
+     * one. A bar our policy hides is never read ({@link #bydBarTop}: no surface shown), so none is reached for.
      */
     static int meetBand(int shownBand, int bottom, int bydTop, int viewBottom, int bydBarPx) {
         int band = Math.max(0, shownBand);
         int top = bottom - band;
-        int most = Math.max(0, bydBarPx) / 2;
-        int reach = Math.min(reached(bydTop, top, most), reached(viewBottom, top, most));
+        int bar = Math.max(0, bydBarPx);
+        int reach = Math.min(reached(bydTop, top, bar), reached(viewBottom, top, bar / 2));
         return band + (top - reach);
     }
 
