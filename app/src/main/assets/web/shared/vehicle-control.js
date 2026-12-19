@@ -4379,6 +4379,8 @@ var VC = {
                 self.vehicleState.lights = data.lights;
             }
             if (data.adas) self.vehicleState.adas = data.adas;
+            // Only DiLink 5 leaves out a speed-limit warning the car did not report clearly.
+            self._slwCanBeUnknown = data.dilink5 === true;
             if (data.setting) self.vehicleState.setting = data.setting;
 
             if (seatCommandRevision === self._seatCommandRevision && !self._seatPending) {
@@ -6408,6 +6410,10 @@ var VC = {
         var btnSLW = document.getElementById('btnSLW');
         var on = !!(this.vehicleState.adas && this.vehicleState.adas.speedLimitWarning);
         if (btnSLW) { if (on) btnSLW.classList.add('on'); else btnSLW.classList.remove('on'); }
+        // An unread state shows a dash, not "off".
+        var slwUnknown = this._slwCanBeUnknown === true
+            && typeof (this.vehicleState.adas || {}).speedLimitWarning !== 'boolean';
+        if (btnSLW) btnSLW.classList.toggle('unknown', slwUnknown);
         var btnCPD = document.getElementById('btnCPD');
         var cpdOn = !!(this.vehicleState.setting && this.vehicleState.setting.childPresenceDetection);
         if (btnCPD) { if (cpdOn) btnCPD.classList.add('on'); else btnCPD.classList.remove('on'); }

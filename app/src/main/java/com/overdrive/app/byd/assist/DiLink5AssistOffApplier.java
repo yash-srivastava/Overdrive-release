@@ -73,9 +73,11 @@ import org.json.JSONObject;
  *       apart, each polled for six seconds. DMS is read back through the settings callback
  *       ({@link DiLink5DmsSettingsClient#apply}): {@code verified} only when it reports the three
  *       switches at the owner's choice; when the service never answers, a sent request stays
- *       {@code request_sent} (partial delivery: {@code partial: ...}), never {@code applied}.</li>
- *   <li>After the pass, {@link #watch} keeps the verified DMS, SLW and chime off for a few minutes
- *       with the same rules, re-applying a capped number of times when the car turns one back on.</li>
+ *       {@code request_sent} (partial delivery: {@code partial: ...}), never {@code applied}.
+ *       SLW is written every pass and is {@code request_sent} when no clean off reads back.</li>
+ *   <li>After the pass, {@link #watch} keeps the verified DMS, SLW and chime off (SLW also when
+ *       {@code request_sent}) for a few minutes with the same rules, re-applying a capped number
+ *       of times when the car turns one back on.</li>
  *   <li>Nothing here feeds the legacy lane-assist vocabulary, MQTT, the keymap or the quick panel;
  *       the status surface is additive ({@link DiLink5AssistOffStatus}).</li>
  * </ul>
@@ -402,7 +404,9 @@ public final class DiLink5AssistOffApplier {
         DiLink5AssistOffControls.Spec spec = DiLink5AssistOffControls.spec(control);
         DiLink5AssistOffPlan plan = new DiLink5AssistOffPlan(control);
         int writeValue = spec.offWriteValue;
-        int lastRead = readProfileState(dp, spec);
+        int[] frames = control == Control.SLW ? new int[2] : null;   // newest raw SLW frames
+        int lastRead = readProfileState(dp, spec, frames);
+        String firstFrames = describeFrames(frames);
         int before = lastRead;          // readback immediately before the latest write
         int unloggedAttempt = 0;        // attempt whose outcome line has not been logged yet
         while (true) {
@@ -470,6 +474,7 @@ public final class DiLink5AssistOffApplier {
                         int carSvc = collector.readDiLink5DiPilotCpdStatusForAssistOff();
                         if (carSvc != UNAVAILABLE) detail += "; car_service=" + carSvc;
                     }
+                    detail += slwFrames(firstFrames, frames);
                     status.update(control, State.VERIFIED, plan.attempts(),
                             System.currentTimeMillis(), before, lastRead, detail);
                     if (action == Action.ALREADY_OFF) {
@@ -482,13 +487,24 @@ public final class DiLink5AssistOffApplier {
                     publish(statusFile, status);
                     return true;
                 }
+                case REQUEST_SENT: {
+                    // SLW: the off write went out, but the readback was neither off nor on.
+                    String detail = "request sent; no clean off readback"
+                            + slwFrames(firstFrames, frames);
+                    status.update(control, State.REQUEST_SENT, plan.attempts(),
+                            System.currentTimeMillis(), before, lastRead, detail);
+                    logAttempt(control, unloggedAttempt, writeValue, before, lastRead, false,
+                            detail);
+                    publish(statusFile, status);
+                    return true;
+                }
                 case GIVE_UP:
                 case FAILED:
                 default: {
-                    String detail = action == Action.FAILED
+                    String detail = (action == Action.FAILED
                             ? plan.failure()
                             : "no off readback after " + plan.attempts() + " attempt(s); last read="
-                                    + describe(lastRead);
+                                    + describe(lastRead)) + slwFrames(firstFrames, frames);
                     status.update(control, State.FAILED, plan.attempts(),
                             System.currentTimeMillis(), before, lastRead, detail);
                     if (unloggedAttempt > 0) {
@@ -501,7 +517,7 @@ public final class DiLink5AssistOffApplier {
                     return true;
                 }
             }
-            lastRead = readProfileState(dp, spec);
+            lastRead = readProfileState(dp, spec, frames);
         }
     }
 
@@ -684,8 +700,7 @@ public final class DiLink5AssistOffApplier {
             File statusFile) throws InterruptedException {
         EnumSet<Control> watched = EnumSet.noneOf(Control.class);
         for (Control control : WATCHED) {
-            if (status.stateOf(control) == State.VERIFIED
-                    && (control != Control.DMS || dms != null)) {
+            if (keptOff(status, control) && (control != Control.DMS || dms != null)) {
                 watched.add(control);
             }
         }
@@ -771,7 +786,7 @@ public final class DiLink5AssistOffApplier {
                     DiLink5AssistOffStatus.ControlStatus cs = status.control(control);
                     cs.detail = "turned back on (" + reapplied[i] + "/" + MAX_REAPPLY + "); "
                             + cs.detail;
-                    if (status.stateOf(control) == State.VERIFIED) backOn.remove(control);
+                    if (keptOff(status, control)) backOn.remove(control);
                     if (status.stateOf(control) == State.DISABLED) {
                         watched.remove(control);
                         backOn.remove(control);
@@ -794,9 +809,15 @@ public final class DiLink5AssistOffApplier {
         }
     }
 
+    /** Watched after the pass: verified, or an SLW off request sent without a clean readback. */
+    private static boolean keptOff(DiLink5AssistOffStatus status, Control control) {
+        State state = status.stateOf(control);
+        return state == State.VERIFIED || (control == Control.SLW && state == State.REQUEST_SENT);
+    }
+
     /** A watched control seen back on and left on is no longer reported verified. */
     private static void notReapplied(DiLink5AssistOffStatus status, Control control, String reason) {
-        if (status.stateOf(control) != State.VERIFIED) return;
+        if (!keptOff(status, control)) return;
         DiLink5AssistOffStatus.ControlStatus cs = status.control(control);
         status.update(control, State.SKIPPED, cs.attempts, cs.lastAttemptAtMs, cs.before, cs.after,
                 "back on; not re-applied (" + reason + ")");
@@ -810,7 +831,7 @@ public final class DiLink5AssistOffApplier {
                 && DiLink5AssistOffControls.isSealion7ReadinessRead(
                         readInt(dp, DiLink5AssistOffControls.CPD.getter))
                 && BydDeviceHelper.isDiLink5AdapterReady(context, dp, ASSIST_ADAPTER_GETTER)
-                && DiLink5AssistOffControls.isOn(control, readProfileState(dp, spec));
+                && DiLink5AssistOffControls.isOn(control, readProfileState(dp, spec, null));
     }
 
     private static String keys(EnumSet<Control> controls) {
@@ -939,18 +960,40 @@ public final class DiLink5AssistOffApplier {
         return readInt(dp, spec.getter);
     }
 
-    /** Sealion 7 profile read: ELKA on its two buses, SLW with 2B4's 2 = off. Parked: above. */
-    private static int readProfileState(Object dp, DiLink5AssistOffControls.Spec spec) {
+    /**
+     * Sealion 7 profile read: ELKA on its two buses, SLW on its two frames ({@code frames}, when
+     * given, receives the raw 2B4 and 2D5 reads). Parked: above.
+     */
+    private static int readProfileState(Object dp, DiLink5AssistOffControls.Spec spec,
+            int[] frames) {
         if (spec == DiLink5AssistOffControls.ELKA) {
             return DiLink5AssistOffControls.combineElkaRead(readInt(dp, spec.getter),
                     readInt(dp, spec.fallbackGetter),
                     BydDataCollector.getInstance().hasDiLink5CanMessage(143));
         }
         if (spec == DiLink5AssistOffControls.SLW) {
-            return DiLink5AssistOffControls.combineSealion7SlwRead(
-                    readInt(dp, spec.getter), readInt(dp, spec.fallbackGetter));
+            int bus2b4 = readInt(dp, spec.getter);
+            int bus2d5 = readInt(dp, spec.fallbackGetter);
+            if (frames != null) {
+                frames[0] = bus2b4;
+                frames[1] = bus2d5;
+            }
+            return DiLink5AssistOffControls.combineSlwRead(bus2b4, bus2d5,
+                    () -> BydDataCollector.getInstance().diLink5CanMessage(141));
         }
         return readControlState(dp, spec);
+    }
+
+    /** SLW raw frames, first read of the pass -> newest, for the outcome line and status. */
+    private static String slwFrames(String first, int[] frames) {
+        if (frames == null) return "";
+        Boolean has2d5 = BydDataCollector.getInstance().diLink5CanMessage(141);
+        return "; 2B4/2D5 " + first + " -> " + describeFrames(frames) + ", 0x2D5 frame "
+                + (has2d5 == null ? "unknown" : has2d5 ? "yes" : "no");
+    }
+
+    private static String describeFrames(int[] frames) {
+        return frames == null ? "" : describe(frames[0]) + "/" + describe(frames[1]);
     }
 
     private static int readInt(Object device, String getter) {
