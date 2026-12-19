@@ -119,6 +119,8 @@ internal object DiLink5InstrumentFullSession {
         fun restoreSavedFullIfOff(): Boolean
         fun accOn(): Boolean
         fun dispatch(owner: Owner): Reply
+        /** Sends [commands] with no owner, as BYD's size request goes: the app checks no journal for them. */
+        fun dispatch(commands: List<() -> Bundle>): Reply
     }
 
     internal class Lifecycle(private val io: Io, private val log: (String) -> Unit = {}) {
@@ -153,6 +155,32 @@ internal object DiLink5InstrumentFullSession {
             ) return false
             val reply = io.dispatch(owner)
             return reply.ok() && reply.sent == owner.expectedCommandCount
+        }
+
+        /** [Reclaim.OPEN] is [reassert], [Reclaim.MAP_FOCUS] is [reassertMapFocus]; [Reclaim.NONE] sends nothing. */
+        fun reclaim(kind: Reclaim, generation: Long, openGeneration: Long): Boolean = when (kind) {
+            Reclaim.OPEN -> reassert(generation)
+            Reclaim.MAP_FOCUS -> reassertMapFocus(generation, openGeneration)
+            Reclaim.NONE -> false
+        }
+
+        /**
+         * The CarPlay reclaim where BYD's size request opened the instrument ([NaviSize]): only the open's map focus
+         * ([MAP_FOCUS_ONLY]), for the session [generation] whose open is live ([openGeneration]), on [reassert]'s
+         * rules. Such an open records no owner, so one in the journal is an older direct open still to be restored.
+         */
+        fun reassertMapFocus(generation: Long, openGeneration: Long): Boolean {
+            val skipped = when {
+                generation <= 0 || openGeneration != generation -> "no_open"
+                io.readOwner() != null -> "restore_pending"
+                !io.accOn() -> "acc_off"
+                else -> null
+            }
+            val reply = if (skipped == null) io.dispatch(MAP_FOCUS_ONLY) else null
+            val sent = reply != null && reply.ok() && reply.sent == MAP_FOCUS_ONLY.size
+            log("Instrument map focus request on an unmeasured build generation=$generation sent=$sent " +
+                "result=${reply?.name() ?: skipped}")
+            return sent
         }
 
         /**
@@ -382,7 +410,10 @@ internal object DiLink5InstrumentFullSession {
     }
 
     fun start(context: Context, generation: Long, bootId: String, current: () -> Boolean = { true }): Boolean {
-        if (NaviSize.applies()) return NaviSize.raised && current()
+        // BYD's request opened the instrument for this session; its close forgets it.
+        if (NaviSize.applies()) {
+            return (NaviSize.raised && current()).also { if (it) NaviSize.openGeneration = generation }
+        }
         if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
         return synchronized(lock) {
             attempt { Lifecycle(RuntimeIo(context)).start(generation, bootId, current) }
@@ -397,12 +428,31 @@ internal object DiLink5InstrumentFullSession {
         if (NaviSize.applies()) NaviSize.close(context)
     }
 
-    /** CarPlay reclaim (#1687): re-send the live session's open; false without one. */
+    /** What the CarPlay reclaim (#1687) sends on this head unit. */
+    internal enum class Reclaim { NONE, OPEN, MAP_FOCUS }
+
+    /**
+     * The measured builds re-send the direct open ([mayOpen]). Where BYD's size request opens the instrument
+     * ([naviSize]) there is no open to re-send: an unmeasured Android 11 Sealion 7 asks for its map focus alone, any
+     * other head unit for nothing.
+     */
+    internal fun reclaimKind(naviSize: Boolean, unmeasuredSealion7: () -> Boolean, mayOpen: () -> Boolean): Reclaim =
+        when {
+            naviSize -> if (unmeasuredSealion7()) Reclaim.MAP_FOCUS else Reclaim.NONE
+            mayOpen() -> Reclaim.OPEN
+            else -> Reclaim.NONE
+        }
+
+    /** CarPlay reclaim (#1687): re-send the live session's open or its map focus ([reclaimKind]); false without one. */
     fun reassert(context: Context, generation: Long): Boolean {
-        // BYD's own request has no map focus to re-send; the direct messages stay on the measured builds.
-        if (NaviSize.applies()) return false
-        if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
-        return synchronized(lock) { attempt { Lifecycle(RuntimeIo(context)).reassert(generation) } }
+        // BYD's own request has no map focus to re-send; the rest of the direct open stays on the measured builds.
+        val kind = reclaimKind(NaviSize.applies(), { Sealion7HdmiProjection.isUnmeasuredSealion7() }) {
+            Sealion7HdmiProjection.mayOpenInstrumentMode()
+        }
+        if (kind == Reclaim.NONE) return false
+        return synchronized(lock) {
+            attempt { Lifecycle(RuntimeIo(context), logger::info).reclaim(kind, generation, NaviSize.openGeneration) }
+        }
     }
 
     fun recover(context: Context, bootId: String): Boolean = restore(context, null, bootId)
@@ -500,6 +550,9 @@ internal object DiLink5InstrumentFullSession {
                     it.code != RESULT_INSTRUMENT_MODE_CHANGED
                 ) logger.warn("Instrument Full ${if (owner.closing) "restore" else "open"}: ${it.name()}")
             }
+
+        override fun dispatch(commands: List<() -> Bundle>): Reply =
+            ClusterCommDispatcher.dispatch(context, commands.map { it() }, REQUEST_MS, null)
     }
 
     private val JOURNAL_KEYS = listOf(MARKER, WAKE_MARKER, SIMPLE_MARKER)
@@ -591,11 +644,15 @@ internal object DiLink5InstrumentFullSession {
     @JvmStatic
     fun commands(owner: Owner): List<Bundle> = commandBuilders(owner).map { it() }
 
+    // The open's map focus; alone, the whole reclaim where BYD's size request opened the instrument.
+    private val mapFocus: () -> Bundle = { mapFocusDirect(1) }
+    internal val MAP_FOCUS_ONLY: List<() -> Bundle> = listOf(mapFocus)
+
     // The close sends nothing on the car navigation's behalf; finishSavedOff / finishSavedFull restore the mode.
-    private fun commandBuilders(owner: Owner): List<() -> Bundle> = if (owner.closing) {
+    internal fun commandBuilders(owner: Owner): List<() -> Bundle> = if (owner.closing) {
         listOfNotNull(if (owner.legacyMapFocus) ::abandonMapFocus else null)
     } else {
-        listOf({ displayModeDirect(FULL) }, { presentation(6) }, { naviState(0) }, { mapFocusDirect(1) })
+        listOf({ displayModeDirect(FULL) }, { presentation(6) }, { naviState(0) }, mapFocus)
     }
 
     /**
@@ -619,6 +676,8 @@ internal object DiLink5InstrumentFullSession {
         /** The last raise read Full back. */
         @Volatile var raised = false
             private set
+        /** The session that raise opened the instrument for ([start]); 0 once closed. */
+        @Volatile var openGeneration = 0L
 
         fun applies(): Boolean = Sealion7HdmiProjection.isExperimentHeadUnit()
 
@@ -645,6 +704,7 @@ internal object DiLink5InstrumentFullSession {
         fun close(context: Context) {
             wanted = false
             raised = false
+            openGeneration = 0L
             // ACC-off does no shell work; the next ACC-on puts the size back while idle.
             if (accOn()) worker.execute { putBack(context) }
         }
