@@ -6,6 +6,7 @@ import com.overdrive.app.launcher.adb.AdbIdentityProvider
 import com.overdrive.app.launcher.adb.DiLink5AdbAutomaticRecoveryGate
 import com.overdrive.app.launcher.adb.AdbRecoveryManager
 import com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore
+import com.overdrive.app.launcher.adb.DiLink5ClassicAdbFallback
 import dadb.AdbKeyPair
 import dadb.Dadb
 import java.net.Socket
@@ -931,7 +932,7 @@ class AdbShellExecutor @JvmOverloads constructor(
             false
         }
         val optedIn = try {
-            DiLink5AdbRecoveryStateStore().load().automaticRestore
+            DiLink5AdbRecoveryStateStore(context.applicationContext ?: context).load().automaticRestore
         } catch (_: Exception) {
             false
         }
@@ -979,8 +980,9 @@ class AdbShellExecutor @JvmOverloads constructor(
 
     /**
      * The escalation hooks called from this loop are O(1) and never block: the escalator runs any
-     * OEM fallback on its own "Di5AdbRecoveryEscalation" thread, off [sharedDadbLock]. Every
-     * setting write, watcher iteration, and escalation remains behind the explicit automatic opt-in.
+     * OEM fallback on its own "Di5AdbRecoveryEscalation" thread, off [sharedDadbLock], and the
+     * classic-mode fallback on "Di5ClassicAdbFallback". Every setting write, watcher iteration,
+     * and escalation remains behind the automatic restore switch (on by default on DiLink 5).
      */
     private fun runDiLink5PortWatch() {
         val fastUntil = android.os.SystemClock.elapsedRealtime() + DI5_PORT_WATCH_FAST_MS
@@ -988,6 +990,7 @@ class AdbShellExecutor @JvmOverloads constructor(
         var slowLogged = false
         var openLogged = false
         var nextSleepMs = DI5_PORT_WATCH_POLL_MS
+        DiLink5ClassicAdbFallback.onPortWatchStarted()
         try {
             while (true) {
                 Thread.sleep(nextSleepMs)
@@ -1005,15 +1008,18 @@ class AdbShellExecutor @JvmOverloads constructor(
                 if (isAuthPending.get()) {
                     nextSleepMs = DI5_PORT_WATCH_SLOW_POLL_MS
                     if (!isAdbPortOpen()) requestDiLink5AdbReenable()
+                    else DiLink5ClassicAdbFallback.onPortOpenObservation()
                     continue
                 }
                 if (!isAdbPortOpen()) {
                     requestDiLink5AdbReenable()
                     DiLink5AdbRecoveryEscalator.onPortClosedObservation(
                         appContext, lastDi5AdbSettingsAppliedMs.get(), isAuthPending.get(), sharedConn != null)
+                    DiLink5ClassicAdbFallback.onPortClosedObservation(appContext)
                     continue
                 }
                 DiLink5AdbRecoveryEscalator.onPortOpenObservation()
+                DiLink5ClassicAdbFallback.onPortOpenObservation()
                 if (!openLogged) {
                     openLogged = true
                     val applied = lastDi5AdbSettingsAppliedMs.get()

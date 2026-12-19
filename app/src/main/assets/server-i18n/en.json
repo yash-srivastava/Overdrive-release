@@ -2046,6 +2046,7 @@
     "backup_warn_trips_imported": "Imported {0} trip(s) into your history (detailed route and chart data for each trip is not included in backups).",
     "backup_warn_trips_unavailable": "Trip history could not be restored — the trips service wasn't ready. Restart the camera service and import again.",
     "backup_warn_trips_failed": "Trip history could not be restored ({0}).",
+    "backup_warn_adb_restore_off": "Automatic ADB restore was turned off, as in the backup. The other ADB recovery settings stay as they are on this car.",
     "backup_credential_byd_cloud": "BYD Cloud login",
     "backup_credential_nav_map": "navigation API key",
     "backup_credential_telegram": "Telegram bot token",

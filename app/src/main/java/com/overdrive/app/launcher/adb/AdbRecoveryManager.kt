@@ -444,7 +444,7 @@ class AdbRecoveryManager internal constructor(
     }
 
     private class AndroidGateway(private val context: Context) : Gateway {
-        private val store = DiLink5AdbRecoveryStateStore()
+        private val store = DiLink5AdbRecoveryStateStore(context)
         private val shell = AdbShellExecutor(context, automaticRecoveryRequestsAllowed = false)
         private val byd100fLog = AdbRestoreDiagnostics(
             send = ::sendToDaemonLog,
@@ -573,6 +573,7 @@ class AdbRecoveryManager internal constructor(
         @JvmStatic
         fun start(context: Context) {
             if (Application.getProcessName() != context.packageName) return
+            DiLink5AdbAutomaticRecoveryGate.load(context)
             val manager = get(context)
             synchronized(this) {
                 if (lifecycleInstalled) return
