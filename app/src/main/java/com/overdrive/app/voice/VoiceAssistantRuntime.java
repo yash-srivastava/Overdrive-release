@@ -98,6 +98,11 @@ public final class VoiceAssistantRuntime {
      * running and none a press may start), or the turn's phase. Takes no lock: any thread, the main one included.
      */
     public static int talkState() {
+        int fake = com.overdrive.app.BuildConfig.DEBUG ? VoiceTalkState.debugAvailability() : -1;
+        if (fake >= 0) {
+            return VoiceTalkState.of(fake != com.overdrive.rails.bar.VoiceTalk.OFF,
+                    fake != com.overdrive.rails.bar.VoiceTalk.UNAVAILABLE, VoiceTalkState.phase());
+        }
         VoiceEngine e = engine;
         boolean ready = (e != null && e.alive()) || heldBackReady;
         return VoiceTalkState.of(enabledSeen, ready, VoiceTalkState.phase());

@@ -17,6 +17,15 @@ public final class VoiceOverlayDemoReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         PendingResult pending = goAsync();
+        play(context, pending::finish);
+    }
+
+    /**
+     * The demo turn on the main thread: listening (with a spoken level), thinking, speaking, done; then a second turn
+     * that is refused. [done] runs when the overlay is gone. The launcher's talk buttons follow it (VoiceTalkState): a
+     * scripted turn with no audio and no intent.
+     */
+    public static void play(Context context, Runnable done) {
         VoiceOverlay overlay = new VoiceOverlay(context);
         Handler main = new Handler(Looper.getMainLooper());
         long t0 = SystemClock.uptimeMillis();
@@ -45,7 +54,7 @@ public final class VoiceOverlayDemoReceiver extends BroadcastReceiver {
                 overlay.text(R.string.voice_overlay_blocked_moving), 1500), 9100);
         main.postDelayed(() -> {
             overlay.release();
-            pending.finish();
+            done.run();
         }, 11500);
     }
 }

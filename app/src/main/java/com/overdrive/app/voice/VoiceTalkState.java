@@ -23,6 +23,8 @@ public final class VoiceTalkState {
     private static volatile float level;
     @Nullable private static volatile Runnable listener;
     @Nullable private static volatile LevelSink sink;
+    /** Debug builds' scripted status: OFF, UNAVAILABLE or IDLE stands in for the engine's; -1 the real one. */
+    private static volatile int debugAvailability = -1;
 
     private VoiceTalkState() {
     }
@@ -83,6 +85,19 @@ public final class VoiceTalkState {
         if (!enabled) return VoiceTalk.OFF;
         if (!ready) return VoiceTalk.UNAVAILABLE;
         return phase;
+    }
+
+    /**
+     * Debug builds only (StatusOverlayDemoReceiver on an emulator, which has no car): [availability] OFF, UNAVAILABLE
+     * or IDLE (ready) stands in for the engine's, the phase still the overlay's; -1 the real one again.
+     */
+    public static void debugAvailability(int availability) {
+        debugAvailability = availability;
+    }
+
+    /** The scripted availability, or -1. */
+    static int debugAvailability() {
+        return debugAvailability;
     }
 
     /** Tests: the idle phase, no level. */
