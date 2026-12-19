@@ -432,7 +432,7 @@ public class ServiceVisitDaemonGatesTest {
                 count(withoutComments(voice), "startLocked("));
         // A press starts it only for what reconcile held back with the assistant seen on: never during a visit, as
         // the gate turns it off there and the off stop drops what was held back.
-        String press = body(voice, "public static void pushToTalk() {");
+        String press = body(voice, "public static boolean pushToTalk() {");
         assertTrue(press, press.contains("if (e == null && heldBack != null && enabledSeen && accOnSeen"));
         assertTrue(body(voice, "private static void stopLocked(String state) {").contains("heldBack = null;"));
         int off = reconcile.indexOf("if (!enabled) {");
