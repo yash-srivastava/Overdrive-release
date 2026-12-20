@@ -19,22 +19,22 @@ public class SeatThirdLevelCatalogTest {
 
     @Test
     public void maxIsTheThirdLevelOnlyWhereTheSeatHasOne() {
-        assertEquals(3, VehicleControlCatalog.seatLevel("max", 3));
-        assertEquals(3, VehicleControlCatalog.seatLevel(" MAX ", 3));
-        assertEquals(-1, VehicleControlCatalog.seatLevel("max", 2));
+        assertEquals(3, VehicleControlCatalog.seatLevel("max", () -> 3));
+        assertEquals(3, VehicleControlCatalog.seatLevel(" MAX ", () -> 3));
+        assertEquals(-1, VehicleControlCatalog.seatLevel("max", () -> 2));
     }
 
     @Test
     public void theUsualWordsAreUnchanged() {
-        for (int top = 2; top <= 3; top++) {
-            assertEquals(0, VehicleControlCatalog.seatLevel("off", top));
-            assertEquals(1, VehicleControlCatalog.seatLevel("low", top));
-            assertEquals(2, VehicleControlCatalog.seatLevel("high", top));
-            assertEquals(2, VehicleControlCatalog.seatLevel("medium", top));
-            assertEquals(-1, VehicleControlCatalog.seatLevel("hot", top));
-            assertEquals(-1, VehicleControlCatalog.seatLevel("", top));
-        }
-        assertEquals(-1, VehicleControlCatalog.seatLevel(null, 3));
+        // the usual words never ask for the seat's top level
+        java.util.function.IntSupplier never = () -> { throw new AssertionError("top asked"); };
+        assertEquals(0, VehicleControlCatalog.seatLevel("off", never));
+        assertEquals(1, VehicleControlCatalog.seatLevel("low", never));
+        assertEquals(2, VehicleControlCatalog.seatLevel("high", never));
+        assertEquals(2, VehicleControlCatalog.seatLevel("medium", never));
+        assertEquals(-1, VehicleControlCatalog.seatLevel("hot", never));
+        assertEquals(-1, VehicleControlCatalog.seatLevel("", never));
+        assertEquals(-1, VehicleControlCatalog.seatLevel(null, never));
     }
 
     @Test

@@ -52,7 +52,11 @@ object CarSignals {
     }
 
     /** One of an [Type.ENUM]'s values: its wire [value] (the automation's word, or a number) and its label. */
-    class Option(val value: String, @StringRes val labelRes: Int) {
+    /**
+     * One word of a [Type.ENUM] reading and its label. seat-levels: [homeOnly] for a word only the launcher's own
+     * reading says ([Source.HOME]) and core's automations don't (a seat's third level, which they call high).
+     */
+    class Option(val value: String, @StringRes val labelRes: Int, val homeOnly: Boolean = false) {
         override fun toString() = value
     }
 
@@ -140,8 +144,11 @@ object CarSignals {
 
     // shared option lists
     private val OFF_LOW_HIGH = arrayOf(o("off", R.string.cv_w_off), o("low", R.string.cv_w_low), o("high", R.string.cv_w_high))
-    /** seat-levels: a seat's heating or ventilation: off, low, high, and max on a seat with a third level. */
-    private val SEAT_LEVELS = arrayOf(*OFF_LOW_HIGH, o("max", R.string.cv_w_max))
+    /**
+     * seat-levels: a seat's heating or ventilation: off, low, high, and max on a seat with a third level (the launcher's
+     * word; the automations call it high).
+     */
+    private val SEAT_LEVELS = arrayOf(*OFF_LOW_HIGH, Option("max", R.string.cv_w_max, homeOnly = true))
     private val LOW_NORMAL = arrayOf(o("low", R.string.cv_w_low), o("normal", R.string.cv_w_normal))
     private val NEAR_AWAY = arrayOf(o("near", R.string.cv_w_near), o("away", R.string.cv_w_away), o("unknown", R.string.cv_w_unknown))
 

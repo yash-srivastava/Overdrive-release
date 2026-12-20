@@ -854,11 +854,14 @@ public final class VehicleControlCatalog {
      * off/low/high, so a car with two levels never offers a third.
      */
     static final String SEAT_THIRD = "max";
-    /** The level {@code payload} asks for (0..3), or -1 for none this seat takes ({@code top}: 2 or 3). */
-    static int seatLevel(String payload, int top) {
+    /**
+     * The level {@code payload} asks for (0..3), or -1 for none this seat takes. {@code top} (2 or 3) is asked only
+     * for "max", so the usual words never touch the seat's proof.
+     */
+    static int seatLevel(String payload, java.util.function.IntSupplier top) {
         String p = payload == null ? "" : payload.trim().toLowerCase(java.util.Locale.ROOT);
         if ("medium".equals(p)) return 2;
-        if (SEAT_THIRD.equals(p)) return top >= 3 ? 3 : -1;
+        if (SEAT_THIRD.equals(p)) return top.getAsInt() >= 3 ? 3 : -1;
         return SEAT_LEVELS.indexOf(p);
     }
     /** The select's state for {@code level}: a third level reads high, as the automations' word for it. */
@@ -1051,7 +1054,7 @@ public final class VehicleControlCatalog {
         // ── Seat heating (driver/passenger) — select off/low/high ───────
         register(withAvailable(select("seat_heat_driver", "Driver Seat Heating", "mdi:car-seat-heater", null,
                 "seat_heat_driver", SEAT_LEVELS, (sub, payload, snap) -> {
-            int lvl = seatLevel(payload, BydDataCollector.getInstance().getSeatHeatingTopLevel(1));
+            int lvl = seatLevel(payload, () -> BydDataCollector.getInstance().getSeatHeatingTopLevel(1));
             if (lvl < 0) return null;
             boolean fresh = hasCurrentCompleteSeatState(snap);
             VehicleCommand c = new VehicleCommandRouter.SeatHeatCommand(1, lvl,
@@ -1062,7 +1065,7 @@ public final class VehicleControlCatalog {
                 BydDataCollector.getInstance().getSeatHeatingSupport(1))));
         register(withAvailable(select("seat_heat_passenger", "Passenger Seat Heating", "mdi:car-seat-heater", null,
                 "seat_heat_passenger", SEAT_LEVELS, (sub, payload, snap) -> {
-            int lvl = seatLevel(payload, BydDataCollector.getInstance().getSeatHeatingTopLevel(2));
+            int lvl = seatLevel(payload, () -> BydDataCollector.getInstance().getSeatHeatingTopLevel(2));
             if (lvl < 0) return null;
             boolean fresh = hasCurrentCompleteSeatState(snap);
             VehicleCommand c = new VehicleCommandRouter.SeatHeatCommand(2, lvl,
@@ -1075,7 +1078,7 @@ public final class VehicleControlCatalog {
         // ── Seat ventilation (driver/passenger) — select ────────────────
         register(select("seat_vent_driver", "Driver Seat Ventilation", "mdi:car-seat-cooler", null,
                 "seat_vent_driver", SEAT_LEVELS, (sub, payload, snap) -> {
-            int lvl = seatLevel(payload, BydDataCollector.getInstance().getSeatCoolingTopLevel(1));
+            int lvl = seatLevel(payload, () -> BydDataCollector.getInstance().getSeatCoolingTopLevel(1));
             if (lvl < 0) return null;
             boolean fresh = hasCurrentCompleteSeatState(snap);
             VehicleCommand c = new VehicleCommandRouter.SeatVentCommand(1, lvl,
@@ -1085,7 +1088,7 @@ public final class VehicleControlCatalog {
         }));
         register(select("seat_vent_passenger", "Passenger Seat Ventilation", "mdi:car-seat-cooler", null,
                 "seat_vent_passenger", SEAT_LEVELS, (sub, payload, snap) -> {
-            int lvl = seatLevel(payload, BydDataCollector.getInstance().getSeatCoolingTopLevel(2));
+            int lvl = seatLevel(payload, () -> BydDataCollector.getInstance().getSeatCoolingTopLevel(2));
             if (lvl < 0) return null;
             boolean fresh = hasCurrentCompleteSeatState(snap);
             VehicleCommand c = new VehicleCommandRouter.SeatVentCommand(2, lvl,
