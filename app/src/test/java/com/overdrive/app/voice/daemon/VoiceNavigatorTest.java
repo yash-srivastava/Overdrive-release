@@ -422,8 +422,9 @@ public class VoiceNavigatorTest {
     @Test
     public void usedInsteadForDoneSaysWhereItOpenedAndToTellTheDriver() {
         VoiceNavigator.Result done = new VoiceNavigator.Result(VoiceIntentExecutor.DONE,
-                "The destination Big C was sent to Waze, which works out the route and starts "
-                        + "by itself. Say it is being set up, not that guidance has started.");
+                "The destination Big C was sent to Waze. It starts by itself. Say in one short "
+                        + "sentence that the route is being set up, with the place, the map and "
+                        + "the distance when given, not that guidance has started.");
         VoiceNavigator.Result r = VoiceNavigator.usedInstead("Waze is not on the car.", done);
         assertEquals(VoiceIntentExecutor.DONE, r.code);
         assertNull(r.confirmToken);
@@ -496,8 +497,9 @@ public class VoiceNavigatorTest {
     @Test
     public void insteadMessageCarriesTheReasonTheLabelAndTheOriginalMessage() {
         String m = VoiceNavigator.insteadMessage("OverDrive's map did not open.", "Waze",
-                "The destination Big C was sent to Waze, which works out the route and starts "
-                        + "by itself. Say it is being set up, not that guidance has started.");
+                "The destination Big C was sent to Waze. It starts by itself. Say in one short "
+                        + "sentence that the route is being set up, with the place, the map and "
+                        + "the distance when given, not that guidance has started.");
         assertTrue(m, m.contains("OverDrive's map did not open."));
         // The preferred app can be any of them, so the message names only the app used.
         assertTrue(m, m.contains("Waze is used instead."));

@@ -535,6 +535,147 @@ public class VoiceChatTest {
         assertFalse(hasRole(messages, "assistant"));
     }
 
+    // ── the end call ────────────────────────────────────────────────────────────
+
+    @Test
+    public void theEndToolIsOfferedAfterTheCarCommandTool() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(answer("Hello."));
+        chat(transport, new FakeCommands()).reply("hi", null);
+        JSONArray tools = transport.body(0).getJSONArray("tools");
+        assertEquals(2, tools.length());
+        assertEquals(TOOL, tools.getJSONObject(0).getJSONObject("function").getString("name"));
+        assertEquals(VoiceChat.END_TOOL_NAME,
+                tools.getJSONObject(1).getJSONObject("function").getString("name"));
+    }
+
+    @Test
+    public void aLoneEndCallIsSpokenAndStoredAsTheAnswer() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", VoiceChat.END_TOOL_NAME,
+                "{\"goodbye\":\"Goodbye.\"}"));
+        FakeCommands commands = new FakeCommands();
+        VoiceChat chat = chat(transport, commands);
+        assertEquals("Goodbye.", chat.reply("thanks", null));
+        assertEquals("one request only", 1, transport.bodies.size());
+        assertTrue(commands.calls.isEmpty());
+        assertTrue(chat.jobDone());
+
+        transport.reset();
+        transport.responses.add(answer("Hello."));
+        assertEquals("Hello.", chat.reply("hello", null));
+        JSONArray messages = transport.body(0).getJSONArray("messages");
+        assertEquals("system, the goodbye turn and this one", 4, messages.length());
+        JSONObject goodbye = messages.getJSONObject(2);
+        assertEquals("assistant", goodbye.getString("role"));
+        assertEquals("Goodbye.", goodbye.getString("content"));
+        assertFalse("an end call leaves no tool message", hasRole(messages, "tool"));
+        assertFalse("the next plain answer is not done", chat.jobDone());
+    }
+
+    @Test
+    public void aBlankGoodbyeAndBadJsonDoNotEnd() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", VoiceChat.END_TOOL_NAME,
+                "{\"goodbye\":\"   \"}"));
+        transport.responses.add(answer("Sorry."));
+        chat(transport, new FakeCommands()).reply("go", null);
+        assertEquals("the call is answered with a second request", 2, transport.bodies.size());
+        assertEquals("refused", lastToolStatus(transport.body(1)));
+
+        transport.reset();
+        transport.responses.add(toolCall("call_2", VoiceChat.END_TOOL_NAME, "not json"));
+        transport.responses.add(answer("Sorry."));
+        chat(transport, new FakeCommands()).reply("go", null);
+        assertEquals(2, transport.bodies.size());
+        assertEquals("refused", lastToolStatus(transport.body(1)));
+    }
+
+    @Test
+    public void anEndCallBesideACommandDoesNotStopIt() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        JSONArray calls = new JSONArray();
+        calls.put(call("call_1", TOOL, "{\"intent\":\"climate.power\"}"));
+        calls.put(call("call_2", VoiceChat.END_TOOL_NAME, "{\"goodbye\":\"Goodbye.\"}"));
+        transport.responses.add(new JSONObject().put("choices",
+                new JSONArray().put(new JSONObject().put("message",
+                        new JSONObject().put("content", JSONObject.NULL)
+                                .put("tool_calls", calls)))));
+        transport.responses.add(answer("Done."));
+        FakeCommands commands = new FakeCommands();
+        VoiceChat chat = chat(transport, commands);
+        assertEquals("Done.", chat.reply("turn it on and thanks", null));
+        assertEquals(1, commands.calls.size());
+        assertTrue(chat.jobDone());
+    }
+
+    @Test
+    public void anEndCallAfterAnUnconfirmedCommandIsNotDone() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", TOOL, "{\"intent\":\"climate.power\"}"));
+        transport.responses.add(toolCall("call_2", VoiceChat.END_TOOL_NAME,
+                "{\"goodbye\":\"Goodbye.\"}"));
+        transport.responses.add(answer("Shall I turn it on?"));
+        FakeCommands commands = new FakeCommands();
+        commands.status = GenAiVoiceCommand.STATUS_NEEDS_CONFIRMATION;
+        VoiceChat chat = chat(transport, commands);
+        assertEquals("the result is said, not the goodbye",
+                "Shall I turn it on?", chat.reply("go", null));
+        assertEquals("the end call is answered with a second request", 3, transport.bodies.size());
+        assertEquals("refused", lastToolStatus(transport.body(2)));
+        assertEquals("the unfinished command is named as the reason",
+                "Not ended: a command this turn did not complete. Tell the driver its result "
+                        + "first.",
+                lastToolDetail(transport.body(2)));
+        assertFalse("a command waiting for a yes keeps the microphone open", chat.jobDone());
+    }
+
+    @Test
+    public void anEndCallAfterAFailedCommandIsNotDone() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", TOOL, "{\"intent\":\"climate.power\"}"));
+        transport.responses.add(toolCall("call_2", VoiceChat.END_TOOL_NAME,
+                "{\"goodbye\":\"Goodbye.\"}"));
+        transport.responses.add(answer("It did not work."));
+        FakeCommands commands = new FakeCommands();
+        commands.status = GenAiVoiceCommand.STATUS_FAILED;
+        VoiceChat chat = chat(transport, commands);
+        assertEquals("the result is said, not the goodbye",
+                "It did not work.", chat.reply("go", null));
+        assertEquals("the end call is answered with a second request", 3, transport.bodies.size());
+        assertEquals("refused", lastToolStatus(transport.body(2)));
+        assertFalse("a failed command keeps the microphone open", chat.jobDone());
+    }
+
+    @Test
+    public void aBlankGoodbyeAfterNoCommandGetsTheAloneCallNote() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", VoiceChat.END_TOOL_NAME,
+                "{\"goodbye\":\"   \"}"));
+        transport.responses.add(answer("Sorry."));
+        FakeCommands commands = new FakeCommands();
+        VoiceChat chat = chat(transport, commands);
+        assertEquals("Sorry.", chat.reply("go", null));
+        assertTrue("no command ran", commands.calls.isEmpty());
+        assertEquals("refused", lastToolStatus(transport.body(1)));
+        assertEquals("no command ran, so the note says to call it alone",
+                "Call this alone, with a short goodbye, after everything else is finished.",
+                lastToolDetail(transport.body(1)));
+    }
+
+    @Test
+    public void anEndCallAfterACompletedCommandIsTheGoodbye() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", TOOL, "{\"intent\":\"climate.power\"}"));
+        transport.responses.add(toolCall("call_2", VoiceChat.END_TOOL_NAME,
+                "{\"goodbye\":\"Goodbye.\"}"));
+        FakeCommands commands = new FakeCommands();
+        VoiceChat chat = chat(transport, commands);
+        assertEquals("Goodbye.", chat.reply("turn it on and thanks", null));
+        assertEquals(1, commands.calls.size());
+        assertTrue(chat.jobDone());
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────
 
     private static VoiceChat chat(FakeTransport transport, VoiceChat.Commands commands) {
@@ -566,6 +707,12 @@ public class VoiceChatTest {
         JSONArray messages = body.getJSONArray("messages");
         return new JSONObject(messages.getJSONObject(messages.length() - 1)
                 .getString("content")).getString("status");
+    }
+
+    private static String lastToolDetail(JSONObject body) throws JSONException {
+        JSONArray messages = body.getJSONArray("messages");
+        return new JSONObject(messages.getJSONObject(messages.length() - 1)
+                .getString("content")).getString("detail");
     }
 
     private static boolean hasRole(JSONArray messages, String role) {

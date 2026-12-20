@@ -44,9 +44,49 @@ final class CloudVoiceWebSocket {
             + "mistakes, and your reply is read out loud. Write plain sentences without lists, "
             + "symbols or markup. When a command is unclear, ask instead of guessing. "
             + "End every question with a question mark, in any language. "
+            + "Never give two forms of a word side by side, such as a masculine and a feminine "
+            + "ending joined by a slash: use one form only, in the whole conversation, the "
+            + "masculine one where the language makes you choose, unless the driver asks for "
+            + "the other. "
+            + "Where the language has gendered or polite words for yourself, use the ones that "
+            + "match that form. "
             + GenAiVoiceCommand.TOOL_NAME
-            + " is your only tool here: there is no web search, no vehicle data tool and no "
+            + " is your only tool for the car here, and end_conversation ends the talk: "
+            + "there is no web search, no vehicle data tool and no "
             + "saved-automation tool, so say briefly that you cannot do those here.";
+
+    /** How long a spoken reply is, by kind of question; it stands above the general wording in the base instructions. */
+    private static final String REPLY_LENGTH_NOTE =
+            "LENGTH OF REPLIES in this session, above any other wording about being complete: "
+            + "start with the answer itself. "
+            + "A command that was carried out: a few words. "
+            + "A confirmation: one short question. "
+            + "A fact: one sentence. "
+            + "An explanation: two or three short sentences with only the main points. "
+            + "Advice: the one best suggestion and its reason, in one or two sentences; "
+            + "name a second one only when the choice depends on something only the driver knows. "
+            + "Go longer only when the driver asks for detail. "
+            + "Do not repeat the question, do not announce what you are about to do, and do not "
+            + "end by offering more help. "
+            + "Always say it, however short, when something failed or was not done, or when there "
+            + "is a safety warning.";
+
+    /** Rules for what a spoken turn may contain: numbers as words, stray words, and how to end. */
+    private static final String SPOKEN_TURN_NOTE =
+            "NUMBERS: write every number, time, unit and percent sign in your reply as words of "
+            + "the language you are speaking, the way a person says them, never as digits or "
+            + "symbols. Keep a digit only inside a name that has one. Numbers in a tool call "
+            + "stay digits. "
+            + "STRAY WORDS: the cabin is noisy, and a lone word or a fragment may be music, "
+            + "another passenger or a mishearing. A command needs both what to do and what to do "
+            + "it to. When all you heard is an action with no object, such as only the word for "
+            + "lock, open, close or stop in any language, run no command, even when you can "
+            + "guess the object: ask in a few words what the driver wants. Short speech that "
+            + "names both, such as lock the car, runs at once. This does not apply to an answer "
+            + "to the question you just asked, nor to simple music control such as pause or next. "
+            + "ENDING: when the driver is clearly finished, do not write a reply: call "
+            + "end_conversation alone and put the very short goodbye in it. The call is what "
+            + "stops the microphone; a goodbye written as a reply leaves it open.";
 
     private static final AtomicReference<Session> ACTIVE = new AtomicReference<>();
 
@@ -390,6 +430,8 @@ final class CloudVoiceWebSocket {
                     runtime.realtimeInstructions(true)
                             + "\n\n" + GenAiAction.realtimeInstructions(true)
                             + "\n\n" + CLOUD_NOTE
+                            + "\n\n" + REPLY_LENGTH_NOTE
+                            + "\n\n" + SPOKEN_TURN_NOTE
                             + "\n\n" + snapshot,
                     language);
 
