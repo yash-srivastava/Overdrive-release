@@ -4332,8 +4332,9 @@ public class VehicleControlApiHandler {
      * (exists, readable, under an allowed media root) and plays asynchronously, so
      * this returns as soon as playback is queued.
      */
-    /** Any caller off the car screen: remote cabin audio needs the lock's approval. */
+    /** Any caller off the car screen, or an agent's automation run: remote cabin audio needs the lock's approval. */
     static boolean isRemoteCaller() {
+        if (AutomationApiHandler.onAgentRun()) return true;
         HttpServer.CallerFacts f = HttpServer.callerFacts();
         return f != null && !StepUpGate.fromCarScreen(f);
     }

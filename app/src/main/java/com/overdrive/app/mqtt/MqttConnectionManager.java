@@ -74,6 +74,8 @@ public class MqttConnectionManager {
     private volatile long lastCollectionTimeMs = 0;
     private volatile long lastCachedCabinExpiresAtMs = 0;
     private static final long TELEMETRY_CACHE_TTL_MS = 2000; // 2 seconds
+    // getAgentTelemetry() serves a snapshot up to this old instead of collecting again.
+    private static final long AGENT_TELEMETRY_MAX_AGE_MS = 10_000L;
     // Link-down cadence: only the cheap ensureAlive() check runs, no telemetry collection.
     private static final long OFFLINE_PROBE_MS = 5000;
 
@@ -102,6 +104,8 @@ public class MqttConnectionManager {
     private boolean doorSampled = false;
     private long lastDoorReadNanos = 0L;
     private Object lastDoorOpen = JSONObject.NULL;
+    // The per-door read behind lastDoorOpen, for getAgentTelemetry(); null when unread.
+    private int[] lastDoorStates = null;
     // A definite OTA lock read survives transient invalid reads for this long.
     private static final long LOCK_HOLD_NANOS = 60_000_000_000L;
     private int lockUnlockStreak = 0;
@@ -562,6 +566,44 @@ public class MqttConnectionManager {
      */
     public JSONObject getLatestTelemetry() {
         return collectTelemetry().payload;
+    }
+
+    /** {@link #getLatestTelemetry()} with what an on-demand reader (the agent tools) also needs. */
+    public static final class AgentTelemetry {
+        public final JSONObject payload;
+        /** [lf, rf, lr, rr, hood, trunk, fuelCap]: 1 open, 0 closed, -1 unknown; null when unread. */
+        public final int[] doorStates;
+        /**
+         * The lock rail read UNLOCK once after a LOCK. {@code locked} keeps the old 1 until a second
+         * read confirms it, and a caller asking minutes apart may see only that one read.
+         */
+        public final boolean lockUnconfirmed;
+
+        AgentTelemetry(JSONObject payload, int[] doorStates, boolean lockUnconfirmed) {
+            this.payload = payload;
+            this.doorStates = doorStates;
+            this.lockUnconfirmed = lockUnconfirmed;
+        }
+    }
+
+    /**
+     * One snapshot plus its door and lock read state, under the collection lock. A snapshot up to
+     * {@link #AGENT_TELEMETRY_MAX_AGE_MS} old is served as is (live GPS on top), so agent calls
+     * between publish cycles don't add reads to the lock debounce or steps to the odometer hold.
+     */
+    public synchronized AgentTelemetry getAgentTelemetry() {
+        long now = System.currentTimeMillis();
+        long age = now - lastCollectionTimeMs;
+        JSONObject payload;
+        if (lastCachedTelemetry != null && age >= 0L && age < AGENT_TELEMETRY_MAX_AGE_MS
+                && (lastCachedCabinExpiresAtMs <= 0L || now < lastCachedCabinExpiresAtMs)) {
+            payload = withLiveGps(lastCachedTelemetry);
+        } else {
+            payload = collectTelemetry().payload;
+        }
+        return new AgentTelemetry(payload,
+                lastDoorStates == null ? null : lastDoorStates.clone(),
+                lockUnlockStreak == 1 && lastOtaLock == 1);
     }
 
     // ==================== TELEMETRY COLLECTION ====================
@@ -1573,8 +1615,11 @@ public class MqttConnectionManager {
         doorSampled = true;
         lastDoorReadNanos = now;
         try {
-            lastDoorOpen = anyDoorOpen(collector.readAllDoorOpenStates());
+            int[] states = collector.readAllDoorOpenStates();
+            lastDoorStates = states == null ? null : states.clone();
+            lastDoorOpen = anyDoorOpen(states);
         } catch (Throwable t) {
+            lastDoorStates = null;
             lastDoorOpen = JSONObject.NULL;
         }
         return lastDoorOpen;

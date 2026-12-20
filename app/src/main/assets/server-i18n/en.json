@@ -613,7 +613,13 @@
     "service_visit_car_on_body": "The car was switched on during the service visit.",
     "service_visit_driving_title": "Car is being driven",
     "service_visit_driving_body": "The car started moving during the service visit.",
-    "service_visit_location": "Last known location: {0}"
+    "service_visit_location": "Last known location: {0}",
+    "agent_action_title": "Muse ({0})",
+    "agent_action_title_unnamed": "Muse",
+    "agent_action_body": "{0} — {1}",
+    "agent_action_unnamed": "A car control",
+    "agent_auth_failed_title": "Invalid agent token",
+    "agent_auth_failed_body": "Someone tried to use an invalid agent token {0} times"
   },
   "parking": {
     "notify": {
@@ -2661,7 +2667,10 @@
     "turn_on_cabin_listener": "Turn on the cabin listener",
     "turn_off_sentry": "Turn off Sentry",
     "unlock_car": "Unlock the car",
-    "a_quick_control": "a quick control"
+    "a_quick_control": "a quick control",
+    "turn_on_agent_access": "Turn on agent access",
+    "allow_agent_control": "Let agents control the car",
+    "create_an_agent_token": "Create an agent token"
   },
   "module_faults": {
     "notice": "This shows live warnings only, not stored fault codes. OverDrive sends no diagnostic commands and changes nothing in the car.",
@@ -3014,5 +3023,32 @@
   "screen_deterrent": {
     "default_headline": "YOU ARE ON CAMERA",
     "subtitle": "Sentry recording in progress"
+  },
+  "mcp": {
+    "invalid_request": "Invalid request.",
+    "method_not_allowed": "Method not allowed",
+    "invalid_scope": "Choose read-only or vehicle control.",
+    "invalid_expiry": "Choose when the token expires: never, or after 7, 30, 90 or 365 days.",
+    "token_limit": "You already have {0} agent tokens. Revoke one first.",
+    "token_unavailable": "Couldn't create an agent token. Try again.",
+    "clock_behind": "The car's clock is behind a time it already saw, so a token that expires can't be made now. Check the car's date and time, or choose Never.",
+    "token_not_found": "That agent token isn't listed any more.",
+    "revoke_not_saved": "Signed out for now, but the change couldn't be saved, so it may come back after a restart. Try again.",
+    "save_failed": "Couldn't save the agent settings. Try again.",
+    "storage_unavailable": "The car can't read its agent settings right now, so this sign-out isn't confirmed yet. Try again in a moment.",
+    "tools_unavailable": "The tool list isn't available right now.",
+    "audit_clear_failed": "Couldn't clear the activity log. Try again.",
+    "link_note_tailnet": "Tailnet only: Muse must join your tailnet; allow it only port 443 of this car",
+    "link_note_quick_tunnel": "Quick tunnel: the address changes every time it restarts. Use a named Cloudflare tunnel instead.",
+    "link_note_zrok_public": "Public zrok share: the address changes every time it restarts. Use a reserved share instead.",
+    "link_note_tailscale_http": "Turn on HTTPS in Tailscale to get an https://….ts.net address.",
+    "link_note_not_https": "Not an HTTPS address.",
+    "link_note_checking": "Checking whether this address stays the same. Reload in a moment.",
+    "link_note_waiting": "Waiting for the public address…",
+    "link_note_reconnecting": "Reconnecting…",
+    "link_note_hidden": "Address hidden while public streaming is on",
+    "endpoint_note_no_tunnel": "No tunnel is running. Muse needs a link that keeps its address: a reserved zrok share, a named Cloudflare tunnel, or Tailscale with HTTPS.",
+    "endpoint_note_no_stable": "None of your links keeps its address after a restart. Muse needs a reserved zrok share, a named Cloudflare tunnel, or Tailscale with HTTPS.",
+    "endpoint_note_checking": "Checking your links. Reload in a moment."
   }
 }

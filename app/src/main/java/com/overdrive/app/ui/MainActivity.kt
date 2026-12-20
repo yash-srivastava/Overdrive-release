@@ -2099,6 +2099,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
                     R.id.mqttFragment,
                     R.id.bydCloudFragment,
                     R.id.safeKeepFragment,
+                    R.id.museFragment,
                 )),
             RailItem(NavigationRailCatalog.NOTIFICATIONS, R.id.railDestNotifications,
                 R.id.notificationsFragment,

@@ -600,6 +600,12 @@ public class HttpServer {
                 String method = parts[0];
                 String path = parts[1];
                 String pathOnly = path.contains("?") ? path.substring(0, path.indexOf("?")) : path;
+                // An agent's /mcp is served before any body is admitted (serveMcp): its body is at most 64 KB,
+                // and no session tier speaks for an agent.
+                if (McpHttpHandler.PATH.equals(pathOnly)) {
+                    HttpResponse.sendError(out, 413, "Payload too large");
+                    return REFUSED;
+                }
                 if (isWebSocketUpgrade(pathOnly, websocketKey, upgradeHeader)) {
                     String wsAuthHeader;
                     try {
@@ -696,6 +702,10 @@ public class HttpServer {
         // The one-time listen ticket on /ws/cabin-audio.
         if (out.indexOf("ticket=") >= 0) {
             out = out.replaceAll("([?&]ticket=)[^& ]*", "$1<redacted>");
+        }
+        // An agent token belongs in the Authorization header only; one put in a URL anyway is not logged.
+        if (out.indexOf("odm_") >= 0) {
+            out = out.replaceAll("odm_[A-Za-z0-9_-]{16,}", "odm_<redacted>");
         }
         return out;
     }
@@ -916,6 +926,9 @@ public class HttpServer {
             String secFetchSiteHeader = null;
             String stepUpHeader = null;
             String statusViewHeader = null;
+            // /mcp only: the agent's negotiated protocol, and whether Cloudflare relayed it (activity log only).
+            String mcpProtocolVersion = null;
+            boolean cloudflareRelayed = false;
 
             while (!(line = head.readHeaderLine()).isEmpty()) {
                 framing.accept(line);
@@ -958,6 +971,8 @@ public class HttpServer {
                     stepUpHeader = line.substring(12).trim();
                 } else if (lower.startsWith("x-od-status-view:")) {
                     statusViewHeader = line.substring("x-od-status-view:".length()).trim();
+                } else if (lower.startsWith("mcp-protocol-version:")) {
+                    mcpProtocolVersion = line.substring("mcp-protocol-version:".length()).trim();
                 } else if (lower.startsWith("x-forwarded-for:")) {
                     hasTunnelHeaders = true;
                     forwardedFor = forwardedForValue(
@@ -983,9 +998,19 @@ public class HttpServer {
                         || lower.startsWith("tailscale-user-profile-pic:")
                         || lower.startsWith("tailscale-headers-info:")) {
                     hasTunnelHeaders = true;
+                    if (lower.startsWith("cf-ray:") || lower.startsWith("cf-connecting-ip:")) {
+                        cloudflareRelayed = true;
+                    }
                 }
             }
-            
+
+            // An agent's MCP endpoint: its own bearer token and checks (McpHttpHandler), never the session tiers below.
+            if (McpHttpHandler.isMcpRequestLine(requestLine)) {
+                serveMcp(client, input, out, requestLine, framing, authHeader, originHeader, hostHeader,
+                        forwardedHostHeader, mcpProtocolVersion, hasProxyProtocol, cloudflareRelayed, peerUid);
+                return;
+            }
+
             int contentLength = framing.contentLength();
             // Validate the requested allocation before consuming any body bytes.
             // The decoder reads at most Content-Length raw bytes and handles
@@ -1247,7 +1272,9 @@ public class HttpServer {
             boolean sessionsRequest = pathOnly.equals("/api/auth/sessions") || pathOnly.startsWith("/api/auth/sessions/")
                     // #1483: managing Shortcut tokens needs a real browser session too.
                     || pathOnly.equals("/api/auth/shortcut-tokens")
-                    || pathOnly.startsWith("/api/auth/shortcut-tokens/");
+                    || pathOnly.startsWith("/api/auth/shortcut-tokens/")
+                    // Agent (Muse) access: switches, tokens and the activity log. /mcp itself never gets here.
+                    || pathOnly.equals("/api/mcp") || pathOnly.startsWith("/api/mcp/");
             if (sessionsRequest && !method.equals("GET") && !method.equals("OPTIONS")
                     && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
                 HttpResponse.sendError(out, 403, "Forbidden origin");
@@ -1512,6 +1539,10 @@ public class HttpServer {
                 if (!serveStaticFile(out, "local/sessions.html")) {
                     HttpResponse.sendError(out, 404, "sessions.html not found");
                 }
+            } else if (path.equals("/muse.html") || path.equals("/muse")) {
+                if (!serveStaticFile(out, "local/muse.html")) {
+                    HttpResponse.sendError(out, 404, "muse.html not found");
+                }
             } else if (path.equals("/about.html") || path.equals("/about")) {
                 if (!serveStaticFile(out, "local/about.html")) {
                     HttpResponse.sendError(out, 404, "about.html not found");
@@ -1668,6 +1699,8 @@ public class HttpServer {
         final InetAddress remoteAddress;
         final String body;
         final java.util.function.IntSupplier peerUid;
+        /** An agent's /mcp request (serveMcp): remote whatever the socket, no session, can't answer the lock. */
+        boolean agent;
         private CallerFacts facts;
 
         CallerContext(boolean tunnelRelayed, String cookieHeader, String authHeader, boolean loopback,
@@ -1880,6 +1913,128 @@ public class HttpServer {
         return out.toString();
     }
 
+    /**
+     * {@code /mcp}, ahead of every session tier: the agent's own token (McpHttpHandler), never a JWT, a cookie or
+     * the loopback tier. The caller is bound once the token is verified and before any tool runs: always remote,
+     * with no session, unable to answer the lock, so each route a tool reaches applies its own StepUpGate checks.
+     */
+    private void serveMcp(Socket client, InputStream input, OutputStream out, String requestLine,
+                          HttpRequestHead.Framing framing, String authHeader, String originHeader,
+                          String hostHeader, String forwardedHostHeader, String protocolVersion,
+                          boolean viaProxyProtocol, boolean cloudflareRelayed,
+                          java.util.function.IntSupplier peerUid) throws Exception {
+        String method = requestLine.substring(0, requestLine.indexOf(' '));
+        String target = McpHttpHandler.requestTarget(requestLine);
+        int q = target.indexOf('?');
+        String mcpPath = q >= 0 ? target.substring(0, q) : target;
+        String mcpQuery = q >= 0 ? target.substring(q + 1) : null;
+        InetAddress peerAddress = client.getInetAddress();
+        boolean loopback = peerAddress != null && peerAddress.isLoopbackAddress();
+        String agentHost = DaemonsApiHandler.bareHost(forwardedHostHeader != null ? forwardedHostHeader : hostHeader);
+        McpHttpHandler.Request request = new McpHttpHandler.Request(method, loopback,
+                framing.isChunked() ? -1 : framing.contentLength(), authHeader, originHeader, hostHeader,
+                forwardedHostHeader, protocolVersion, viaProxyProtocol, cloudflareRelayed);
+        McpHttpHandler.live().handle(request,
+                max -> framing.isChunked()
+                        ? HttpRequestHead.readChunkedUtf8Body(input, max)
+                        : HttpRequestHead.readUtf8Body(input, framing.contentLength()),
+                out,
+                body -> {
+                    // No cookie, bearer or step-up header: an agent's token is not a session.
+                    CallerContext agentCaller = new CallerContext(true, null, null, loopback, agentHost, null,
+                            method, mcpPath, mcpQuery, viaProxyProtocol, peerAddress, body, peerUid);
+                    agentCaller.agent = true;
+                    CALLER.set(agentCaller);
+                });
+    }
+
+    /** This thread serves an agent's /mcp request (bound by serveMcp). */
+    static boolean mcpCallerBound() {
+        CallerContext c = CALLER.get();
+        return c != null && c.agent;
+    }
+
+    /** Set while an agent tool's route runs on this thread: a route that calls back in is refused. */
+    private static final ThreadLocal<Boolean> MCP_ROUTE_ACTIVE = new ThreadLocal<>();
+
+    /**
+     * An agent tool's call to an existing route (McpInternalApi.call has checked the tool's allowlist):
+     * routeToHandlers on this thread, so the route sees the agent as its caller and applies its own StepUpGate
+     * checks. Only on an agent's /mcp request thread, never nested, never past the hard denylist.
+     */
+    public McpInternalApi.Response mcpRoute(String method, String path, String body) {
+        String route = McpInternalApi.printable(method) + " "
+                + McpInternalApi.printable(McpInternalApi.pathOnly(path));
+        if (!mcpCallerBound()) {
+            CameraDaemon.log("MCP: route refused off an agent's request thread: " + route);
+            return McpInternalApi.Response.error(403, "No agent request on this thread");
+        }
+        String refusal = McpInternalApi.hardRefusal(method, path);
+        if (refusal != null) {
+            CameraDaemon.log("MCP: route refused (" + refusal + "): " + route);
+            return McpInternalApi.Response.error(403, "This route is not open to agents");
+        }
+        if (Boolean.TRUE.equals(MCP_ROUTE_ACTIVE.get())) {
+            CameraDaemon.log("MCP: nested route refused: " + route);
+            return McpInternalApi.Response.error(508, "A route can't call back into the agent routes");
+        }
+        MCP_ROUTE_ACTIVE.set(Boolean.TRUE);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            if (!routeToHandlers(method, path, body, null, null, out) && out.size() == 0) {
+                return McpInternalApi.Response.error(404, "No such route");
+            }
+        } catch (Exception e) {
+            CameraDaemon.log("MCP: route " + route + " failed: " + e.getClass().getName());
+            return McpInternalApi.Response.error(500, "The route failed");
+        } finally {
+            MCP_ROUTE_ACTIVE.remove();
+        }
+        return McpInternalApi.Response.parse(out.toByteArray());
+    }
+
+    /**
+     * A route no agent tool reaches (McpInternalApi and mcpRoute refuse it): what handleClient serves only to a real
+     * session (its checkJwtOnly list), only to this site's own pages or only on this head unit, and GET or HEAD
+     * writes. It repeats handleClient's tests group by group; McpInternalApiTest fails when that list changes, so
+     * keep the two in step.
+     */
+    static boolean agentRouteRefused(String method, String path) {
+        String pathOnly = path.indexOf('?') >= 0 ? path.substring(0, path.indexOf('?')) : path;
+        boolean write = !method.equals("GET") && !method.equals("OPTIONS");
+        boolean remoteDev = pathOnly.equals("/remote-dev-view") || pathOnly.equals("/remote-dev-view.html")
+                || pathOnly.startsWith("/api/dev-view/");
+        boolean wireGuard = pathOnly.equals("/wireguard") || pathOnly.equals("/wireguard.html")
+                || pathOnly.equals("/api/wireguard") || pathOnly.startsWith("/api/wireguard/");
+        boolean serviceMode = pathOnly.equals("/service-mode") || pathOnly.equals("/service-mode.html")
+                || pathOnly.startsWith("/api/service-mode/");
+        // The local-only signal relay and the same-site BLE probe are under it too.
+        boolean remoteAccess = pathOnly.equals("/remote-access") || pathOnly.equals("/remote-access.html")
+                || pathOnly.startsWith("/api/remote-access/");
+        boolean briefing = pathOnly.equals("/api/briefing") || pathOnly.startsWith("/api/briefing/");
+        boolean secret = pathOnly.equals("/api/auth/handoff") || pathOnly.equals("/api/auth/regenerate");
+        boolean sessions = pathOnly.equals("/api/auth/sessions") || pathOnly.startsWith("/api/auth/sessions/")
+                || pathOnly.equals("/api/auth/shortcut-tokens") || pathOnly.startsWith("/api/auth/shortcut-tokens/")
+                || pathOnly.equals("/api/mcp") || pathOnly.startsWith("/api/mcp/");
+        boolean storageFormat = pathOnly.equals("/api/storage/external/format")
+                || pathOnly.equals("/api/storage/external/format/target")
+                || pathOnly.equals("/api/storage/external/format/status");
+        boolean factoryDvr = pathOnly.equals("/factory-dvr") || pathOnly.equals("/factory-dvr.html")
+                || pathOnly.equals("/api/factory-dvr") || pathOnly.startsWith("/api/factory-dvr/");
+        boolean widgetWrite = !method.equals("GET")
+                && (isCustomWidgetsPath(pathOnly) || isCommunityWidgetsPath(pathOnly));
+        // Custom Layouts is local only and its dashboards session only (the stand-in build matches no dashboard).
+        boolean customLayouts = pathOnly.startsWith("/api/custom-layouts/")
+                || com.overdrive.app.customlayouts.daemon.DashboardApi.matches(pathOnly)
+                || pathOnly.startsWith(com.overdrive.app.customlayouts.daemon.DashboardApi.COMMUNITY);
+        return remoteDev || GenAiRequestSecurity.isGenAiPath(pathOnly) || wireGuard || remoteAccess || widgetWrite
+                || customLayouts || briefing || secret || sessions || factoryDvr
+                || (write && pathOnly.equals("/api/trips/range/calibration")) || serviceMode || storageFormat
+                || (write && pathOnly.equals(AdasDebugApiHandler.CAN_CAPTURE_PATH))
+                || FeatureControls.matches(pathOnly) || WifiClientApiHandler.isManualPath(pathOnly)
+                || isNavigableWrite(method, path, null);
+    }
+
     private static void logProximitySaveFailure(String method, String path, int status, Exception failure) {
         if (!"POST".equals(method) || !"/api/remote-access/config".equals(path.split("\\?", 2)[0])) return;
         String reason = status == 403 ? "authorization_refused"
@@ -1926,6 +2081,10 @@ public class HttpServer {
         if (path.equals("/api/auth/shortcut-tokens") || path.startsWith("/api/auth/shortcut-tokens/")) {
             AuthApiHandler.handleShortcutTokens(method, path, body, out);
             return true;
+        }
+        // Agent (Muse) access settings: a session only, changes from this site's own pages (see the auth check).
+        if (path.equals("/api/mcp") || path.startsWith("/api/mcp/") || path.startsWith("/api/mcp?")) {
+            return McpSettingsApiHandler.handle(method, path, body, out);
         }
         if (path.equals("/api/auth/sessions") || path.startsWith("/api/auth/sessions/")) {
             CallerContext caller = CALLER.get();

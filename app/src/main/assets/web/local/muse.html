@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title data-i18n="muse.doc_title">Muse - OverDrive</title>
+    <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
+    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/app-shell.js?v=42"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
+    <style>
+        /* [hidden] must beat the component display rules (.r-hero-stats is a grid). */
+        .muse-page [hidden] { display: none !important; }
+        /* Margins, not flex gap: the car's WebView is Chrome 74. */
+        .muse-actions { display: flex; flex-wrap: wrap; align-items: center; margin: 4px -8px 0 0; }
+        .muse-actions > * { margin: 8px 8px 0 0; }
+        [dir="rtl"] .muse-actions { margin: 4px 0 0 -8px; }
+        [dir="rtl"] .muse-actions > * { margin: 8px 0 0 8px; }
+        .muse-state { padding: 12px 0 4px; }
+        .muse-hint { margin-top: 6px; }
+        .muse-sub { margin: 18px 0 8px; }
+        .muse-link { color: var(--primary); font-weight: 600; text-decoration: underline; }
+        .muse-mono { font-family: var(--family-mono); }
+        .card-body > .info-box-note:first-child, .card-body > .info-box-warning:first-child { margin-top: 0; }
+        .info-box-warning .btn { margin-top: 10px; }
+
+        /* Wide screens: Access beside Link, Read beside Control. */
+        @media (min-width: 1100px) {
+            .muse-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-gap: var(--card-gap); gap: var(--card-gap); align-items: start; }
+            .muse-pair > .card + .card { margin-top: 0; }
+        }
+        .muse-pair + .card, .card + .muse-pair { margin-top: var(--card-gap); }
+
+        .muse-endpoint { margin-top: 12px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--well); color: var(--on-surface); font-size: var(--fs-label); line-height: 1.45; word-break: break-all; }
+
+        /* New token form and the shown-once panel. */
+        .muse-scope { margin-bottom: 4px; }
+        .muse-created { margin-top: 16px; }
+        .muse-created-title { margin: 0 0 4px; font-size: var(--fs-title); }
+        /* Focus lands on the heading for screen readers; it isn't in the tab order. */
+        .muse-created-title:focus { outline: none; }
+        .muse-created-grid { display: grid; grid-template-columns: minmax(0, 1fr); grid-gap: 16px; gap: 16px; margin-top: 12px; }
+        @media (min-width: 720px) {
+            .muse-created-grid { grid-template-columns: auto minmax(0, 1fr); }
+        }
+        .muse-qr { width: 216px; height: 216px; border-radius: var(--radius-md); background: #fff; overflow: hidden; }
+        .muse-qr svg { display: block; width: 216px; height: 216px; }
+        .muse-qr-caption { max-width: 216px; margin-top: 8px; }
+        :root[data-android-embed="1"] .muse-qr, :root[data-android-embed="1"] .muse-qr svg { width: 264px; height: 264px; }
+        :root[data-android-embed="1"] .muse-qr-caption { max-width: 264px; }
+        .muse-secret { margin-top: 8px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--tile); color: var(--on-surface); font-size: var(--fs-body); line-height: 1.5; word-break: break-all; -webkit-user-select: all; user-select: all; }
+        .muse-prompt { margin: 8px 0 0; padding: 12px 14px; max-height: 280px; overflow: auto; border-radius: var(--radius-md); background: var(--tile); color: var(--on-surface); font-family: inherit; font-size: var(--fs-label); line-height: 1.5; white-space: pre-wrap; word-wrap: break-word; overflow-wrap: break-word; }
+        .muse-created-main > .setting-name + .setting-desc { margin-top: 2px; }
+        .muse-created-main > .setting-name { margin-top: 16px; }
+        .muse-created-main > .setting-name:first-child { margin-top: 0; }
+        .muse-token-row .setting-name { flex-wrap: wrap; }
+        .muse-token-label { min-width: 0; overflow-wrap: break-word; }
+
+        /* What Muse can do. */
+        .muse-tool-columns { display: grid; grid-template-columns: minmax(0, 1fr); grid-gap: 8px 24px; gap: 8px 24px; }
+        @media (min-width: 900px) {
+            .muse-tool-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+        }
+        .muse-group-title { margin: 8px 0 2px; color: var(--on-surface-variant); font-size: var(--fs-label); font-weight: 700; }
+        .muse-tools { margin: 0; padding: 0; list-style: none; }
+        .muse-tool { display: block; padding: 10px 0; border-bottom: 1px solid var(--hairline); }
+        .muse-tool:last-child { border-bottom: 0; }
+        .muse-tool-name { display: block; color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; }
+        .muse-tool-desc { display: block; margin-top: 2px; color: var(--on-surface-variant); font-size: var(--fs-label); line-height: 1.45; }
+        .muse-tool-group.is-off .muse-tools { opacity: 0.5; }
+        .muse-limits { margin-top: 12px; }
+        .muse-never { margin-top: 8px; }
+
+        /* Activity. */
+        .muse-audit-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin: -4px 0 4px; }
+        .muse-audit-bar > * { margin: 4px 0; }
+        .muse-log-row { padding: 12px 0; border-bottom: 1px solid var(--hairline); }
+        .muse-log-row:last-child { border-bottom: 0; }
+        .muse-log-head { display: flex; align-items: center; justify-content: space-between; }
+        .muse-log-title { flex: 1 1 auto; min-width: 0; margin-right: 12px; color: var(--on-surface); font-size: var(--fs-body); font-weight: 600; overflow-wrap: break-word; }
+        [dir="rtl"] .muse-log-title { margin-right: 0; margin-left: 12px; }
+        .muse-log-head > .status-badge { flex-shrink: 0; }
+        .muse-log-summary { margin-top: 4px; color: var(--on-surface); font-size: var(--fs-label); line-height: 1.45; overflow-wrap: break-word; }
+        .muse-log-meta { margin-top: 4px; color: var(--on-surface-variant); font-size: var(--fs-caption); overflow-wrap: break-word; }
+    </style>
+</head>
+<body class="r-settings muse-page">
+    <div class="app-layout">
+        <div id="app-shell-mount"></div>
+        <main class="main-content">
+            <div class="mobile-header">
+                <button class="menu-toggle" onclick="toggleSidebar()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
+                </button>
+                <span style="font-weight:600;" data-i18n="muse.page_title">Muse</span>
+                <div style="width:40px;"></div>
+            </div>
+            <header class="page-header">
+                <h1 class="page-title" data-i18n="muse.page_title">Muse</h1>
+            </header>
+
+            <!-- Summary tile; app-shell keeps .is-off in step with the badge. -->
+            <div class="r-hero is-off" id="museHero" data-hero-badge="museBadge" aria-live="polite">
+                <span class="r-hero-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/></svg>
+                </span>
+                <div class="r-hero-text">
+                    <div class="r-hero-title" id="museHeroTitle">Checking Muse…</div>
+                    <div class="r-hero-sub" data-i18n="muse.subtitle">Let your Muse agent check and control this car.</div>
+                </div>
+                <span class="status-badge inactive r-hero-ctl" id="museBadge">—</span>
+                <div class="r-hero-stats" id="museStats" hidden>
+                    <div class="r-hero-stat">
+                        <span class="r-hero-stat-label" data-i18n="muse.stat_tokens">Tokens</span>
+                        <span class="r-hero-stat-value num" id="museStatTokens">—</span>
+                    </div>
+                    <div class="r-hero-stat">
+                        <span class="r-hero-stat-label" data-i18n="muse.stat_control">Vehicle control</span>
+                        <span class="r-hero-stat-value" id="museStatControl">—</span>
+                    </div>
+                    <div class="r-hero-stat">
+                        <span class="r-hero-stat-label" data-i18n="muse.stat_last">Last used</span>
+                        <span class="r-hero-stat-value" id="museStatLast">—</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="page-body">
+                <div class="muse-pair">
+                    <div class="card" id="museAccessCard">
+                        <div class="card-header">
+                            <div class="card-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+                                <span data-i18n="muse.access_title">Access</span>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" id="museEnabledLabel" data-i18n="muse.enabled_name">Allow Muse to connect</div>
+                                    <div class="setting-desc" id="museEnabledDesc" data-i18n="muse.enabled_desc">Off turns Muse away at once, whatever the token. Your tokens are kept.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="museEnabled" aria-labelledby="museEnabledLabel" aria-describedby="museEnabledDesc" disabled>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" id="museControlLabel" data-i18n="muse.control_name">Allow vehicle control</div>
+                                    <div class="setting-desc" id="museControlDesc" data-i18n="muse.control_desc">Lets a Read + control token run the controls listed below, such as climate, Sentry and locking. Muse can never unlock or open the car.</div>
+                                    <div class="setting-desc muse-hint" id="museControlOffHint" hidden data-i18n="muse.control_off_hint">To turn this on, first turn on Allow Muse to connect.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="museControl" aria-labelledby="museControlLabel" aria-describedby="museControlDesc" disabled>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="info-box-note" id="museLockNote" role="note" hidden>
+                                <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                                <div class="info-note" data-i18n="muse.lock_note">Your Face ID / fingerprint lock is on. Muse can't answer it, so any action the lock covers is refused to Muse.</div>
+                            </div>
+                            <div class="info-box-warning" id="museStatusError" role="alert" hidden>
+                                <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <div>
+                                    <div class="info-note" data-i18n="muse.load_failed">Couldn't load the Muse settings.</div>
+                                    <button class="btn btn-secondary" id="museStatusRetry" type="button" data-i18n="common.retry">Retry</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card" id="museLinkCard">
+                        <div class="card-header">
+                            <div class="card-title">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                                <span data-i18n="muse.link_title">Car link</span>
+                            </div>
+                            <span class="status-badge inactive" id="museLinkKind" hidden></span>
+                        </div>
+                        <div class="card-body">
+                            <div class="setting-desc" data-i18n="muse.link_desc">Muse reaches the car over HTTPS through this link.</div>
+                            <div class="setting-desc muse-state" id="museLinkLoading" data-i18n="common.loading">Loading...</div>
+                            <div id="museLinkRow" hidden>
+                                <div class="muse-endpoint muse-mono" id="museEndpoint" data-screenshot-private></div>
+                                <div class="muse-actions">
+                                    <button class="btn btn-secondary" id="museEndpointCopy" type="button" data-i18n="muse.copy_link">Copy link</button>
+                                    <button class="btn btn-secondary" id="museSetupCopy" type="button" data-i18n="muse.copy_setup">Copy setup text</button>
+                                </div>
+                                <div class="info-box-note" id="museLinkNoteBox" role="note" hidden>
+                                    <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                                    <div class="info-note" id="museLinkNote"></div>
+                                </div>
+                            </div>
+                            <div class="info-box-warning" id="museLinkUnstable" role="note" hidden>
+                                <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <div>
+                                    <div class="info-note"><span data-i18n="muse.link_unstable">Your tunnel's link changes when it restarts, and Muse would lose the car. Use a reserved zrok share or a named Cloudflare tunnel.</span> <a class="muse-link" href="daemons.html" id="museDaemonsLink" data-i18n="muse.open_daemons">Open Background services</a></div>
+                                    <div class="info-note muse-hint" id="museLinkUnstableNote" hidden></div>
+                                </div>
+                            </div>
+                            <div class="info-box-warning" id="museLinkNone" role="note" hidden>
+                                <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <div class="info-note"><span data-i18n="muse.link_none">No link for Muse yet. Muse needs a stable HTTPS link to the car: a reserved zrok share, a named Cloudflare tunnel or Tailscale.</span> <a class="muse-link" href="daemons.html" id="museDaemonsLink2" data-i18n="muse.open_daemons">Open Background services</a></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card" id="museTokensCard">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/></svg>
+                            <span data-i18n="muse.tokens_title">Tokens</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-desc" data-i18n="muse.tokens_desc">A token lets Muse sign in to this car. Make one for each Muse account, and revoke it when you stop using it.</div>
+
+                        <div class="setting-name muse-sub" data-i18n="muse.create_title">New token</div>
+                        <div class="md-field">
+                            <div class="md-field-box">
+                                <input type="text" class="md-input" id="museLabel" maxlength="40" placeholder=" " autocomplete="off" spellcheck="false" autocapitalize="off">
+                                <label class="md-label" for="museLabel" data-i18n="muse.label_field">Name</label>
+                            </div>
+                            <span class="md-supporting" data-i18n="muse.label_hint">Helps you tell your tokens apart, for example "Muse on my phone".</span>
+                        </div>
+                        <div class="setting-name muse-sub" id="museScopeLabel" data-i18n="muse.scope_label">What the token may do</div>
+                        <div class="mode-selector muse-scope" role="radiogroup" aria-labelledby="museScopeLabel">
+                            <label class="mode-option">
+                                <input type="radio" name="museScope" value="read" checked aria-describedby="museScopeReadDesc">
+                                <div class="mode-card">
+                                    <span class="mode-icon" aria-hidden="true">
+                                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                                    </span>
+                                    <span class="mode-body">
+                                        <span class="mode-name" data-i18n="muse.scope_read">Read-only</span>
+                                        <span class="mode-desc" id="museScopeReadDesc" data-i18n="muse.scope_read_desc">Muse can check the car: status, location, Sentry, cameras, trips and more. It can't change anything.</span>
+                                    </span>
+                                    <span class="mode-radio" aria-hidden="true"></span>
+                                </div>
+                            </label>
+                            <label class="mode-option">
+                                <input type="radio" name="museScope" value="control" aria-describedby="museScopeControlDesc">
+                                <div class="mode-card">
+                                    <span class="mode-icon" aria-hidden="true">
+                                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+                                    </span>
+                                    <span class="mode-body">
+                                        <span class="mode-name" data-i18n="muse.scope_control">Read + control</span>
+                                        <span class="mode-desc" id="museScopeControlDesc" data-i18n="muse.scope_control_desc">Muse can also run the controls listed below, while Allow vehicle control is on.</span>
+                                    </span>
+                                    <span class="mode-radio" aria-hidden="true"></span>
+                                </div>
+                            </label>
+                        </div>
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <label class="setting-name" for="museExpiry" data-i18n="muse.expiry_name">Expires</label>
+                                <div class="setting-desc" data-i18n="muse.expiry_desc">Muse is signed out when the token expires.</div>
+                            </div>
+                            <div class="setting-control">
+                                <select class="select-input" id="museExpiry">
+                                    <option value="0" data-i18n="muse.expiry_never">Never</option>
+                                    <option value="7" data-i18n="muse.expiry_7">In 7 days</option>
+                                    <option value="30" data-i18n="muse.expiry_30">In 30 days</option>
+                                    <option value="90" selected data-i18n="muse.expiry_90">In 90 days</option>
+                                    <option value="365" data-i18n="muse.expiry_365">In a year</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="muse-actions">
+                            <button class="btn btn-primary" id="museCreateBtn" type="button" disabled data-i18n="muse.create">Create token</button>
+                        </div>
+                        <div class="setting-desc muse-hint" id="museTokensFull" role="status" hidden></div>
+
+                        <!-- Shown once, right after Create. muse.js empties it on Done and on page hide. -->
+                        <div class="info-box muse-created" id="museCreated" hidden>
+                            <h3 class="setting-name muse-created-title" id="museCreatedTitle" tabindex="-1"></h3>
+                            <div class="info-box-warning" role="note">
+                                <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <div class="info-note" data-i18n="muse.shown_once">Copy it now: the token is shown only once. Anyone with it has this access to your car until you revoke it.</div>
+                            </div>
+                            <div class="muse-created-grid">
+                                <div id="museQrBox" hidden>
+                                    <div class="muse-qr" id="museQr" data-screenshot-private></div>
+                                    <div class="setting-desc muse-qr-caption" data-i18n="muse.qr_caption">Scan it with your phone's camera to get the token there.</div>
+                                </div>
+                                <div class="muse-created-main">
+                                    <div class="setting-name" data-i18n="muse.token_title">Token</div>
+                                    <div class="muse-secret muse-mono" id="museToken" data-screenshot-private></div>
+                                    <div class="muse-actions">
+                                        <button class="btn btn-primary" id="museTokenCopy" type="button" data-i18n="muse.copy_token">Copy token</button>
+                                    </div>
+                                    <div class="setting-name" id="musePromptTitle" data-i18n="muse.setup_title">Setup text for Muse</div>
+                                    <div id="musePromptBox" hidden>
+                                        <div class="setting-desc" data-i18n="muse.setup_desc">Paste this in a chat with Muse. When Muse asks for the token, paste the token in its secure entry, never in the chat.</div>
+                                        <pre class="muse-prompt" id="musePrompt" data-screenshot-private></pre>
+                                        <div class="muse-actions">
+                                            <button class="btn btn-secondary" id="musePromptCopy" type="button" data-i18n="muse.copy_setup">Copy setup text</button>
+                                        </div>
+                                    </div>
+                                    <div class="info-box-warning" id="museCreatedUnstable" role="note" hidden>
+                                        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                        <div class="info-note" data-i18n="muse.link_unstable">Your tunnel's link changes when it restarts, and Muse would lose the car. Use a reserved zrok share or a named Cloudflare tunnel.</div>
+                                    </div>
+                                    <div class="info-box-warning" id="musePromptNoLink" role="note" hidden>
+                                        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                        <div class="info-note" data-i18n="muse.setup_no_link">The car has no stable link yet, so there's no setup text. Set one up, then copy the setup text from Car link. This token keeps working.</div>
+                                    </div>
+                                    <div class="info-box-note" id="museCreatedOff" role="note" hidden>
+                                        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                                        <div class="info-note" data-i18n="muse.created_off">Muse can't connect until you turn on Allow Muse to connect.</div>
+                                    </div>
+                                    <div class="info-box-note" id="museCreatedReadOnly" role="note" hidden>
+                                        <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                                        <div class="info-note" data-i18n="muse.created_read_only">Vehicle control is off, so this token can only read until you allow it.</div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="muse-actions">
+                                <button class="btn btn-secondary" id="museDoneBtn" type="button" data-i18n="common.done">Done</button>
+                            </div>
+                        </div>
+
+                        <div class="setting-name muse-sub" data-i18n="muse.tokens_list_title">Your tokens</div>
+                        <div id="museTokenList"></div>
+                        <div class="setting-desc muse-state" id="museTokensLoading" data-i18n="common.loading">Loading...</div>
+                        <div class="setting-desc muse-state" id="museTokensEmpty" hidden data-i18n="muse.tokens_empty">No tokens yet.</div>
+                        <div class="setting-desc muse-state" id="museTokensError" hidden data-i18n="muse.tokens_load_failed">Couldn't load the tokens.</div>
+                        <div class="setting-row" id="museRevokeAllRow" hidden>
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="muse.revoke_all_name">Revoke all tokens</div>
+                                <div class="setting-desc" data-i18n="muse.revoke_all_desc">Signs Muse out of this car everywhere.</div>
+                            </div>
+                            <div class="setting-control">
+                                <button class="btn btn-danger-ghost" id="museRevokeAllBtn" type="button" data-i18n="muse.revoke_all">Revoke all</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card" id="museToolsCard">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></svg>
+                            <span data-i18n="muse.tools_title">What Muse can do</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-desc" id="museToolsOffHint" hidden data-i18n="muse.tools_off_hint">While Allow Muse to connect is off, Muse can't use any of these.</div>
+                        <div class="setting-desc muse-state" id="museToolsLoading" data-i18n="common.loading">Loading...</div>
+                        <div class="info-box-warning" id="museToolsError" role="alert" hidden>
+                            <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                            <div>
+                                <div class="info-note" data-i18n="muse.tools_load_failed">Couldn't load what Muse can do.</div>
+                                <button class="btn btn-secondary" id="museToolsRetry" type="button" data-i18n="common.retry">Retry</button>
+                            </div>
+                        </div>
+                        <div class="muse-tool-columns" id="museToolsLists" hidden>
+                            <div class="muse-tool-group">
+                                <h3 class="muse-group-title" data-i18n="muse.tools_read">Read</h3>
+                                <ul class="muse-tools" id="museToolsRead"></ul>
+                            </div>
+                            <div class="muse-tool-group" id="museToolsControlGroup">
+                                <h3 class="muse-group-title" data-i18n="muse.tools_control">Control</h3>
+                                <div class="setting-desc" id="museToolsControlHint" hidden data-i18n="muse.tools_control_hint">Off. These need Allow vehicle control and a Read + control token.</div>
+                                <ul class="muse-tools" id="museToolsControl"></ul>
+                            </div>
+                        </div>
+                        <div class="setting-desc muse-limits" id="museLimits" hidden></div>
+                        <div class="setting-desc muse-never" data-i18n="muse.never_list">Never available to Muse: unlocking, doors, windows, tailgate and sunroof, driving and safety settings, deleting recordings, updates, backups, tunnels, passwords and tokens, and other settings.</div>
+                    </div>
+                </div>
+
+                <div class="card" id="museActivityCard">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                            <span data-i18n="muse.audit_title">Activity</span>
+                        </div>
+                        <button class="btn btn-icon" id="museAuditRefresh" type="button" title="Refresh" aria-label="Refresh" data-i18n-attr="title:common.refresh;aria-label:common.refresh">
+                            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
+                        </button>
+                    </div>
+                    <div class="card-body">
+                        <div class="muse-audit-bar">
+                            <label class="checkbox-item" id="museAuditFilterChip"><input type="checkbox" id="museAuditFilter"><span data-i18n="muse.audit_control_only">Control only</span></label>
+                            <button class="btn btn-danger-ghost" id="museAuditClear" type="button" disabled data-i18n="common.clear">Clear</button>
+                        </div>
+                        <div id="museAuditList"></div>
+                        <div class="setting-desc muse-state" id="museAuditLoading" data-i18n="common.loading">Loading...</div>
+                        <div class="setting-desc muse-state" id="museAuditEmpty" hidden></div>
+                        <div class="info-box-warning" id="museAuditError" role="alert" hidden>
+                            <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                            <div>
+                                <div class="info-note" data-i18n="muse.audit_load_failed">Couldn't load the activity.</div>
+                                <button class="btn btn-secondary" id="museAuditRetry" type="button" data-i18n="common.retry">Retry</button>
+                            </div>
+                        </div>
+                        <div class="muse-actions">
+                            <button class="btn btn-secondary" id="museAuditMore" type="button" hidden data-i18n="muse.audit_more">Show more</button>
+                        </div>
+                    </div>
+                </div>
+
+                <a class="card r-link-card" id="museGuideLink" href="https://overdrive-5lc.pages.dev/guide/muse/" target="_blank" rel="noopener noreferrer"><span class="r-link-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M6.5 17A2.5 2.5 0 0 0 4 19.5 2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></span><span class="r-link-text"><span class="r-link-title" data-i18n="muse.guide_title">Muse setup guide</span><span class="r-link-desc" data-i18n="muse.guide_desc">How to connect Muse, what it can do, and what to do when a call is refused.</span></span><svg class="r-link-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a>
+            </div>
+        </main>
+    </div>
+    <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+    <div id="toastContainer" class="toast-container"></div>
+    <script src="../shared/auth.js?v=20"></script>
+    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
+    <script src="../shared/muse.js?v=2"></script>
+    <script>
+        function toggleSidebar() {
+            document.getElementById('sidebar').classList.toggle('open');
+            document.getElementById('sidebarOverlay').classList.toggle('show');
+        }
+        document.addEventListener('DOMContentLoaded', function () {
+            if (!window.BYD || !BYD.core || !BYD.i18n || !BYD.muse) return;
+            var started = false;
+            function start() {
+                if (started) return;
+                started = true;
+                BYD.core.init();
+                BYD.muse.init();
+            }
+            BYD.i18n.init().then(start, start);
+        });
+    </script>
+</body>
+</html>

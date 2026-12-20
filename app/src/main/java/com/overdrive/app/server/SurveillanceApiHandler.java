@@ -3715,6 +3715,30 @@ public class SurveillanceApiHandler {
         out.flush();
     }
 
+    // ==================== Camera-preview helpers for the agent camera tool ====================
+    // Pass-throughs so mcp/tools/CameraLive reuses this preview's single-flight cold start and idle lease
+    // instead of starting cameras its own way. No route calls them.
+
+    /** Refreshes the preview idle lease, as each camera-preview request does. */
+    public static void keepCameraPreviewLease() {
+        noteCameraPreviewRequest();
+    }
+
+    /** {@code requestColdStartAsync}: true when a start is in flight (or already was), false when none can start. */
+    public static boolean requestCameraPreviewColdStart(GpuSurveillancePipeline pipeline) {
+        return requestColdStartAsync(pipeline);
+    }
+
+    /** True while a preview cold start is running. */
+    public static boolean isCameraPreviewColdStartInProgress() {
+        return coldStartInProgress.get();
+    }
+
+    /** True once prepare-restart has latched this daemon for its restart. */
+    public static boolean isCameraPreviewShutdownLatched() {
+        return shutdownInProgress;
+    }
+
     private static String getQueryParam(String path, String key) {
         if (path == null) return null;
         int queryStart = path.indexOf('?');

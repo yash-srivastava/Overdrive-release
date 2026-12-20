@@ -3437,6 +3437,13 @@ public class RecordingModeManager {
     private static final long DILINK5_IDLE_SOURCE_RELEASE_MS = 5L * 60_000L;
     private long diLink5IdleSinceElapsedMs = 0L;   // guarded by reconcileLock
     private long diLink5IdleLifecycleGeneration = Long.MIN_VALUE;
+    // Whether a camera consumer held the DiLink 5 source at the last reconcile (read by the agent camera tool).
+    private volatile boolean diLink5ConsumerHeld = false;
+
+    /** True when a camera consumer held the DiLink 5 camera source at the last profile reconcile. */
+    public boolean isDiLink5CameraConsumerHeld() {
+        return diLink5ConsumerHeld;
+    }
 
     private static boolean diLink5CameraEnabled() {
         try {
@@ -3452,10 +3459,12 @@ public class RecordingModeManager {
         // An on-screen view counts as a consumer even if the ladder did not rank it.
         if (!want.idle || accIsOn || pipeline.isCamViewActive()
                 || pipeline.isBlindSpotLayerVisible()) {
+            diLink5ConsumerHeld = true;
             diLink5IdleSinceElapsedMs = 0L;
             pipeline.resumeIdleCameraSource(want.why);
             return;
         }
+        diLink5ConsumerHeld = false;
         long now = android.os.SystemClock.elapsedRealtime();
         long generation = pipeline.getLifecycleGeneration();
         if (diLink5IdleSinceElapsedMs == 0L || generation != diLink5IdleLifecycleGeneration) {
