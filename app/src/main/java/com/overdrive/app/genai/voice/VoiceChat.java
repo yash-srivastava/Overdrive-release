@@ -103,7 +103,9 @@ final class VoiceChat {
                     break;
                 }
                 String goodbye = endCallGoodbye(toolCalls);
-                if (!goodbye.isEmpty()) {
+                // A lone end call ends the turn only when every command ran this turn completed;
+                // otherwise it is answered like any other call, so the result is still said.
+                if (!goodbye.isEmpty() && allCommandsCompleted()) {
                     // An end call is spoken, not answered: no call or result goes in the history.
                     endedThisTurn = true;
                     answer = goodbye;
@@ -194,6 +196,14 @@ final class VoiceChat {
         return true;
     }
 
+    /** True when no command ran this turn, or every one of them completed. */
+    private boolean allCommandsCompleted() {
+        for (String status : turnStatuses) {
+            if (!GenAiVoiceCommand.STATUS_COMPLETED.equals(status)) return false;
+        }
+        return true;
+    }
+
     /** True when at least one car command ran in the current reply(). */
     boolean commandRan() {
         return commandRanThisTurn;
@@ -231,9 +241,12 @@ final class VoiceChat {
         }
         if (!providerId.isEmpty()) answeredIds.add(providerId);
         if (END_TOOL_NAME.equals(name)) {
-            return new ToolOutcome(refused(
-                    "Call this alone, with a short goodbye, after everything else is finished."),
-                    false);
+            // The end call reached here, so it was not accepted: say why, by the reason.
+            String detail = allCommandsCompleted()
+                    ? "Call this alone, with a short goodbye, after everything else is finished."
+                    : "Not ended: a command this turn did not complete. Tell the driver its "
+                            + "result first.";
+            return new ToolOutcome(refused(detail), false);
         }
         if (!GenAiVoiceCommand.TOOL_NAME.equals(name)) {
             return new ToolOutcome(refused("Unknown tool."), false);

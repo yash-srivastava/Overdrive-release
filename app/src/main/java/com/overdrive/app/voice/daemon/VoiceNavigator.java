@@ -266,7 +266,7 @@ final class VoiceNavigator {
     }
 
     // What the assistant says after a route was handed over; it never claims guidance is running.
-    private static final String ROUTE_SENT_NOTE = " It starts by itself. Say in one short sentence that the route is being set up, with the place and the map, not that guidance has started.";
+    private static final String ROUTE_SENT_NOTE = " It starts by itself. Say in one short sentence that the route is being set up, with the place, the map and the distance when given, not that guidance has started.";
 
     // The success message never claims guidance is running.
     static String sentMessage(String label, Place place) {
