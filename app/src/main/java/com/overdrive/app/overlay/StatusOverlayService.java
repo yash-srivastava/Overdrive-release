@@ -605,6 +605,8 @@ public class StatusOverlayService extends Service {
         // The MIC segment follows the microphone as it opens, closes and hears (idempotent across restarts).
         com.overdrive.app.audio.AppAudioCaptureController.setMicListener(micChanged);
         com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(micChanged);
+        // A turn's phase reaches the launcher's talk buttons at once, as the MIC segment does (idempotent).
+        com.overdrive.app.voice.VoiceTalkState.setListener(micChanged);
         // OverDrive steps back for BYD's camera view and the ACC-on start-up: the daemon's word (idempotent).
         com.overdrive.app.priority.PriorityClient.register(this, handler);
         com.overdrive.app.priority.PriorityClient.addListener(priorityChanged);
@@ -859,6 +861,11 @@ public class StatusOverlayService extends Service {
                     .setPackage(com.overdrive.rails.bar.BarContract.LAUNCHER_PACKAGE)
                     .putExtra(com.overdrive.rails.bar.HomeStatus.EXTRA_ALIVE, homeStatusAlive);
             chips.writeTo(i);
+            // the launcher's talk buttons press and watch through this link (made the first time a state goes out)
+            if (chips.voice() != com.overdrive.rails.bar.VoiceTalk.NONE) {
+                i.putExtra(com.overdrive.rails.bar.VoiceTalk.EXTRA_VOICE_LINK,
+                        com.overdrive.app.voice.VoiceTalkLink.messenger(this));
+            }
             sendBroadcast(i, com.overdrive.rails.RailsContract.PERMISSION);
         } catch (Throwable t) {
             Log.w(TAG, "home status not sent: " + t.getMessage());
@@ -1173,6 +1180,7 @@ public class StatusOverlayService extends Service {
         com.overdrive.app.config.ServiceVisit.removeListener(serviceVisitListener);
         com.overdrive.app.audio.AppAudioCaptureController.setMicListener(null);
         com.overdrive.app.voice.VoiceAssistantRuntime.setMicListener(null);
+        com.overdrive.app.voice.VoiceTalkState.setListener(null);
         // (the word's receiver stays for the process: OverDrive Map in a pane follows it too)
         com.overdrive.app.priority.PriorityClient.removeListener(priorityChanged);
         handler.removeCallbacksAndMessages(null);
@@ -2714,6 +2722,7 @@ public class StatusOverlayService extends Service {
         in.listenerCapturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_LISTENER) != 0;
         in.voiceCapturing = (mic & com.overdrive.app.audio.AppAudioCaptureController.MIC_VOICE) != 0;
         in.voiceHearing = scripted ? debugHearing : com.overdrive.app.voice.VoiceAssistantRuntime.hearing();
+        in.voiceTalk = com.overdrive.app.voice.VoiceAssistantRuntime.talkState();
         long now = android.os.SystemClock.elapsedRealtime();
         in.audioFailedRecently = lastAudioStartFailureMs > 0
                 && (now - lastAudioStartFailureMs) < AUDIO_FAILURE_HINT_WINDOW_MS;
