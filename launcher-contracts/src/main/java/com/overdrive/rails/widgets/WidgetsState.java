@@ -14,7 +14,8 @@ import java.util.Objects;
  * trip, the charging session, the next departure, the learned range, destinations, the shortcut keys, the seat
  * positions, the weather, the dashcam recording, the Widget Builder readings the launcher asked for, the head unit's
  * connections (the radios core switches, the joined Wi-Fi network while the Connections dropdown is open) and the car's
- * audio sources (audiosrc: what can play and which one plays, while a Music card is in sight). Core sends only
+ * audio sources (audiosrc: what can play and which one plays, while a Music card is in sight), and the newer OverDrive
+ * release core offers for the home's update notice with its install's progress (updnotice). Core sends only
  * the sections that changed ({@link #changed}), a few times a minute at most (the readings: once a second at most,
  * while asked for); a client merges them with {@link #copyFrom}.
  *
@@ -76,7 +77,15 @@ public final class WidgetsState implements Parcelable {
      * picker, the card as before); an older launcher skips it by its size prefix.
      */
     public static final int SECTION_AUDIO = 1 << 12;
-    public static final int SECTION_COUNT = 13;
+    /**
+     * updnotice: the newer OverDrive release core offers for the home's update notice (WidgetsContract.VERSION 10): its
+     * version, up to {@link #UPDATE_LINES} lines of what's new and their hash, while core may offer it (an official
+     * Braveheart core with automatic updates off, not in public mode or a hidden Service Mode visit); and, with it, the
+     * install's progress while one runs or has just failed (WidgetsContract.ACTION_UPDATE). An older core never sends it,
+     * so a newer launcher keeps {@link #updateVersion} null (no notice); an older launcher skips it by its size prefix.
+     */
+    public static final int SECTION_UPDATE = 1 << 13;
+    public static final int SECTION_COUNT = 14;
     public static final int SECTIONS_ALL = (1 << SECTION_COUNT) - 1;
 
     public static final int SPARK_MAX = 32;
@@ -128,6 +137,15 @@ public final class WidgetsState implements Parcelable {
     public static final int VALUE_TEXT_MAX = 64;
     /** audiosrc: the sources one AUDIO section holds at most. */
     public static final int AUDIO_MAX = AudioSources.MAX;
+    /** updnotice: the lines of what's new one UPDATE section holds at most. */
+    public static final int UPDATE_LINES = 3;
+    /**
+     * updnotice: updatePhase. IDLE: no install runs; QUEUED, DOWNLOADING, VERIFYING: on its way; INSTALLING: core stops
+     * its services and installs (it goes away, and comes back as the new version); FAILED: it stopped, and
+     * {@link #updateMessage} says why.
+     */
+    public static final int UPDATE_IDLE = 0, UPDATE_QUEUED = 1, UPDATE_DOWNLOADING = 2, UPDATE_VERIFYING = 3,
+            UPDATE_INSTALLING = 4, UPDATE_FAILED = 5;
 
     // ── Header ───────────────────────────────────────────────────────────────────────────────────────────────────
     public long seq;
@@ -339,6 +357,22 @@ public final class WidgetsState implements Parcelable {
     /** AudioSources.FLAG_*. */
     public int audioFlags;
 
+    // ── UPDATE (updnotice, version 10): the newer OverDrive release core offers, and its install ──────────────────
+    /** The version offered ("73.1"; WidgetsContract.validUpdateVersion), or null: nothing to offer. */
+    @Nullable public String updateVersion;
+    /** A hash of {@link #updateLines} (the release notes' highlights); 0 with none. */
+    public int updateNotes;
+    /** The lines sent: [0, updateLineCount) of {@link #updateLines}. */
+    public int updateLineCount;
+    /** What's new, one plain line each (at most WidgetsContract.UPDATE_LINE_MAX characters). */
+    public final String[] updateLines = new String[UPDATE_LINES];
+    /** The install's UPDATE_* phase. */
+    public int updatePhase;
+    /** While downloading: 0..100; UNKNOWN otherwise. */
+    public int updatePercent;
+    /** Core's words for the phase (its updater's messages, in OverDrive's language), or why it failed; null for none. */
+    @Nullable public String updateMessage;
+
     public WidgetsState() {
         reset(SECTIONS_ALL);
     }
@@ -418,6 +452,10 @@ public final class WidgetsState implements Parcelable {
             Arrays.fill(audioId, null); Arrays.fill(audioKind, null); Arrays.fill(audioLabel, null);
             Arrays.fill(audioPkg, null); Arrays.fill(audioReady, AudioSources.READY);
             audioCurrent = null; audioPlaying = UNKNOWN; audioDetail = null; audioFlags = 0;
+        }
+        if ((sections & SECTION_UPDATE) != 0) {
+            updateVersion = null; updateNotes = 0; updateLineCount = 0; Arrays.fill(updateLines, null);
+            updatePhase = UPDATE_IDLE; updatePercent = UNKNOWN; updateMessage = null;
         }
     }
 
@@ -527,6 +565,11 @@ public final class WidgetsState implements Parcelable {
             audioCurrent = o.audioCurrent; audioPlaying = o.audioPlaying; audioDetail = o.audioDetail;
             audioFlags = o.audioFlags;
         }
+        if ((sections & SECTION_UPDATE) != 0) {
+            updateVersion = o.updateVersion; updateNotes = o.updateNotes; updateLineCount = o.updateLineCount;
+            System.arraycopy(o.updateLines, 0, updateLines, 0, UPDATE_LINES);
+            updatePhase = o.updatePhase; updatePercent = o.updatePercent; updateMessage = o.updateMessage;
+        }
     }
 
     /** The sections whose fields differ from {@code o}. */
@@ -587,6 +630,12 @@ public final class WidgetsState implements Parcelable {
                 || !Arrays.equals(audioReady, o.audioReady) || !Objects.equals(audioCurrent, o.audioCurrent)
                 || audioPlaying != o.audioPlaying || !Objects.equals(audioDetail, o.audioDetail) || audioFlags != o.audioFlags) {
             mask |= SECTION_AUDIO;
+        }
+        if (!Objects.equals(updateVersion, o.updateVersion) || updateNotes != o.updateNotes
+                || updateLineCount != o.updateLineCount || !Arrays.equals(updateLines, o.updateLines)
+                || updatePhase != o.updatePhase || updatePercent != o.updatePercent
+                || !Objects.equals(updateMessage, o.updateMessage)) {
+            mask |= SECTION_UPDATE;
         }
         return mask;
     }
@@ -909,6 +958,15 @@ public final class WidgetsState implements Parcelable {
                 p.writeString(audioCurrent); p.writeInt(audioPlaying); p.writeString(audioDetail); p.writeInt(audioFlags);
                 break;
             }
+            case SECTION_UPDATE: {
+                // updnotice. The lines are a count and that many strings; new fields go at the section's end.
+                p.writeString(updateVersion); p.writeInt(updateNotes);
+                int n = Math.max(0, Math.min(updateLineCount, UPDATE_LINES));
+                p.writeInt(n);
+                for (int i = 0; i < n; i++) p.writeString(updateLines[i]);
+                p.writeInt(updatePhase); p.writeInt(updatePercent); p.writeString(updateMessage);
+                break;
+            }
             default:
                 break;
         }
@@ -1028,6 +1086,9 @@ public final class WidgetsState implements Parcelable {
             case SECTION_AUDIO:
                 readAudio(p, end);
                 break;
+            case SECTION_UPDATE:
+                readUpdate(p, end);
+                break;
             default:
                 break;
         }
@@ -1054,6 +1115,27 @@ public final class WidgetsState implements Parcelable {
         audioPlaying = WidgetParcels.readInt(p, end, UNKNOWN);
         audioDetail = AudioSources.text(WidgetParcels.readString(p, end));
         audioFlags = WidgetParcels.readInt(p, end, 0);
+    }
+
+    /**
+     * updnotice: what [writeSection] wrote, cleaned as the contract says (a version that isn't one is none; lines and the
+     * message are one plain line, cut to size); a count the section can't hold is bounded by its bytes.
+     */
+    private void readUpdate(Parcel p, int end) {
+        reset(SECTION_UPDATE);
+        String version = WidgetParcels.readString(p, end);
+        updateVersion = WidgetsContract.validUpdateVersion(version) ? version : null;
+        updateNotes = WidgetParcels.readInt(p, end, 0);
+        int count = WidgetParcels.readInt(p, end, 0);
+        for (int i = 0; i < count && p.dataPosition() + 4 <= end; i++) {
+            String line = WidgetsContract.updateText(WidgetParcels.readString(p, end), WidgetsContract.UPDATE_LINE_MAX);
+            if (line != null && updateLineCount < UPDATE_LINES) updateLines[updateLineCount++] = line;
+        }
+        int phase = WidgetParcels.readInt(p, end, UPDATE_IDLE);
+        updatePhase = phase >= UPDATE_IDLE && phase <= UPDATE_FAILED ? phase : UPDATE_IDLE;
+        int percent = WidgetParcels.readInt(p, end, UNKNOWN);
+        updatePercent = percent >= 0 && percent <= 100 ? percent : UNKNOWN;
+        updateMessage = WidgetsContract.updateText(WidgetParcels.readString(p, end), WidgetsContract.UPDATE_MESSAGE_MAX);
     }
 
     /** Car values: what [writeSection] wrote; a count the section can't hold is bounded by its bytes. */
@@ -1183,6 +1265,7 @@ public final class WidgetsState implements Parcelable {
         return "WidgetsState{seq=" + seq + " changed=0x" + Integer.toHexString(changed) + " trip=" + tripKm + "km live="
                 + tripLive + " charge=" + chargeActive + " " + chargeAddedKwh + "kWh depart=" + departAtMs + " range="
                 + calibratedKm + " places=" + placeCount + " seats=" + seatCount + " weather=" + weatherStatus + "/"
-                + weatherCode + " rec=" + recMode + "/" + recStatus + " signals=" + signalCount + " radios=" + connRadios + " values=" + valueCount + " audio=" + audioCount + "}";
+                + weatherCode + " rec=" + recMode + "/" + recStatus + " signals=" + signalCount + " radios=" + connRadios + " values=" + valueCount + " audio=" + audioCount
+                + " update=" + updateVersion + "/" + updatePhase + "}";
     }
 }
