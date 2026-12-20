@@ -1583,6 +1583,13 @@ class DashboardFragment : Fragment() {
             .setOrdering(TransitionSet.ORDERING_TOGETHER)
             .setDuration(expandDurationMs())
             .setInterpolator(EXPAND_INTERPOLATOR)
+        // The QR rows change visibility again when the code is encoded off-thread. A
+        // fade that ends after that would set them back to its end state (gone), so
+        // they are left out of the transition (an excluded view's children too) and only
+        // show or hide.
+        qrRow?.let { transition.excludeTarget(it, true) }
+        transition.excludeTarget(tvQrPlaceholder, true)
+        transition.excludeTarget(tvUrl, true)
         TransitionManager.beginDelayedTransition(column, transition)
     }
 
