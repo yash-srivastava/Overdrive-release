@@ -198,8 +198,10 @@ public class DataUsageMonitor {
         isRunning = true;
         // First tick after one interval — start() only seeds the baseline (the
         // first sampleTick with a fresh/stale baseline records a zero delta).
-        scheduler.scheduleWithFixedDelay(this::safeSampleTick,
-                SAMPLE_INTERVAL_MS, SAMPLE_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        // (a tick while OverDrive steps back is skipped: the counters are cumulative, the next one covers it)
+        scheduler.scheduleWithFixedDelay(() -> {
+                    if (!com.overdrive.app.priority.ReversePriority.held()) safeSampleTick();
+                }, SAMPLE_INTERVAL_MS, SAMPLE_INTERVAL_MS, TimeUnit.MILLISECONDS);
         // Seed immediately so the very first real delta is anchored to now, not to
         // a possibly-stale persisted baseline from a previous enable session.
         safeSampleTick();

@@ -119,5 +119,50 @@ class NavFrameLoop(
         }
 
         private val FULL_RATE_SOCS = listOf("8155", "8195", "8255", "8295", "8775", "SM8150", "SM8250", "SM8350")
+
+        /** Below this width (px) a head-unit map is a small pane: 15 fps instead of 20 below the 8155 class. */
+        const val SMALL_PANE_PX = 600
+
+        /**
+         * The head-unit map's rate cap as a vsync divisor (60/d fps), parked or driving: none on 8155-class SoCs, else
+         * 20 fps (d = 3), 15 (d = 4) in a pane narrower than [SMALL_PANE_PX]. 0 means no cap (a width of 0 is unknown).
+         */
+        @JvmStatic
+        fun headUnitDivisor(fullRate: Boolean, widthPx: Int): Int = when {
+            fullRate -> 0
+            widthPx in 1 until SMALL_PANE_PX -> 4
+            else -> 3
+        }
+
+        /** Metres one physical pixel spans at [zoom] (512-px tiles) and [latDeg], on a display of [density]. */
+        @JvmStatic
+        fun metersPerPixel(latDeg: Double, zoom: Double, density: Float): Double =
+            40_075_016.686 * kotlin.math.cos(Math.toRadians(latDeg)) / (512.0 * Math.pow(2.0, zoom)) /
+                density.coerceAtLeast(0.5f)
+
+        /**
+         * The smallest camera turn (degrees) that moves something on a [widthPx] × [heightPx] map by a pixel: the
+         * camera turns about the puck at [pivotYPx] from the top, so the corner furthest from it moves the most
+         * (about 0.05° on a 1920 × 720 head unit, where a flat 0.5° stepped its corners some 9 px a frame).
+         */
+        @JvmStatic
+        fun minVisibleTurnDeg(widthPx: Int, heightPx: Int, pivotYPx: Double): Double {
+            if (widthPx <= 0 || heightPx <= 0) return MAX_TURN_STEP_DEG
+            val y = pivotYPx.coerceIn(0.0, heightPx.toDouble())
+            val r = kotlin.math.hypot(widthPx / 2.0, kotlin.math.max(y, heightPx - y))
+            return Math.toDegrees(1.0 / r).coerceIn(MIN_TURN_STEP_DEG, MAX_TURN_STEP_DEG)
+        }
+
+        private const val MIN_TURN_STEP_DEG = 0.02
+        private const val MAX_TURN_STEP_DEG = 0.5
+
+        /**
+         * True when a camera change would show: [movedPx] of travel at least [minPx], a bearing turn of [minDeg], or a
+         * zoom, tilt or top-padding change big enough for a frame. Smaller changes add up until they show.
+         */
+        @JvmStatic
+        fun cameraMoveVisible(movedPx: Double, dBearingDeg: Double, dZoom: Double, dTiltDeg: Double, dPaddingPx: Double,
+                              minPx: Double = 1.0, minDeg: Double = 0.5): Boolean =
+            movedPx >= minPx || dBearingDeg >= minDeg || dZoom >= 0.005 || dTiltDeg >= 0.1 || dPaddingPx >= 0.5
     }
 }

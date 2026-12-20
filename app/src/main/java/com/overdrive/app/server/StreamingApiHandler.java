@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.surveillance.GpuPipelineConfig;
 import com.overdrive.app.surveillance.GpuSurveillancePipeline;
@@ -875,6 +876,12 @@ public class StreamingApiHandler {
             return true;
         }
         if (clean.equals("/api/camview/show")) {
+            // A hidden Service Mode visit shows nothing on the car's screens: refused before any session, config
+            // write or camera warm-up, and the caller is told why.
+            if (ServiceVisit.isHidden()) {
+                HttpResponse.sendJsonError(out, Messages.get("service_mode.paused_hidden"));
+                return true;
+            }
             java.util.Map<String, String> p = parseQuery(query);
             int mode = parseCamMode(p.get("cam"));
             String target = "cluster".equals(p.get("target")) ? "cluster" : "head_unit";
@@ -1300,7 +1307,25 @@ public class StreamingApiHandler {
         JSONObject response = new JSONObject();
         response.put("success", true);
         response.put("target", t);
+        putBsEffectiveTarget(response, pipeline);
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** Sealion 7 HDMI: where the card really goes (a Custom Layouts slot on the cluster, else the head unit). */
+    private static void putBsEffectiveTarget(JSONObject response, GpuSurveillancePipeline pipeline)
+            throws Exception {
+        if (!com.overdrive.app.camera.dilink5.ClusterTransport.isAaosHdmi()) return;
+        String effective = pipeline != null ? pipeline.getBsTargetString() : "head_unit";
+        response.put("effectiveTarget", effective);
+        response.put("clusterAvailable", "cluster".equals(effective));
+    }
+
+    /** Whether a live geometry apply edits the card's current target; Sealion 7 HDMI uses the effective one. */
+    private static boolean isBsLiveCluster(GpuSurveillancePipeline pipeline) {
+        if (com.overdrive.app.camera.dilink5.ClusterTransport.isAaosHdmi()) {
+            return pipeline != null && "cluster".equals(pipeline.getBsTargetString());
+        }
+        return com.overdrive.app.config.UnifiedConfigManager.isBlindSpotCluster();
     }
 
     private static final java.util.regex.Pattern BS_LIVE_FRAMING_KEY = java.util.regex.Pattern.compile(
@@ -1829,6 +1854,7 @@ public class StreamingApiHandler {
         // forceReload honors cross-UID freshness (web/app write, daemon reads).
         com.overdrive.app.config.UnifiedConfigManager.forceReload();
         response.put("target", com.overdrive.app.config.UnifiedConfigManager.getBlindSpotTarget());
+        putBsEffectiveTarget(response, pipeline);
         // Conditional-display gate (speed window / reverse). "gateAllowed" is the live
         // verdict as of the last turn tick; "gateReason" names the blocking condition so
         // the settings page can explain a card that legitimately isn't appearing.
@@ -1944,7 +1970,7 @@ public class StreamingApiHandler {
                 com.overdrive.app.config.UnifiedConfigManager.updateSection("blindspot",
                     new org.json.JSONObject().put(geomKey, g));
                 // Apply live only when editing the active target.
-                if (pipeline != null && cluster == com.overdrive.app.config.UnifiedConfigManager.isBlindSpotCluster()) {
+                if (pipeline != null && cluster == isBsLiveCluster(pipeline)) {
                     pipeline.setBsGeometry(x, y, w, h);
                 }
             } catch (Exception e) {
@@ -2538,7 +2564,7 @@ public class StreamingApiHandler {
             JSONObject pending = new JSONObject();
             pending.put("success", false); pending.put("viewMode", 9);
             pending.put("starting", true); pending.put("errorCode", "pano_starting");
-            pending.put("error", "AVM pipeline starting");
+            pending.put("error", "360 camera starting — try again in a few seconds");
             HttpResponse.sendJson(out, pending.toString());
             return;
         }
@@ -2570,7 +2596,7 @@ public class StreamingApiHandler {
                 HttpResponse.sendJson(out, response.toString());
             } else {
                 sendDvrViewPending(out, 9, "oem_starting",
-                        "OEM Dashcam waiting for its first frame — try again in a few seconds");
+                        "Windshield camera waiting for video — try again in a few seconds");
             }
             return;
         }
@@ -2580,7 +2606,7 @@ public class StreamingApiHandler {
         // worker brings the DVR up while the current feed stays on screen.
         kickOemLifecycleForDvrView(previousDesiredView);
         sendDvrViewPending(out, 9, "oem_starting",
-                "OEM Dashcam starting — try again in a few seconds");
+                "Windshield camera starting — try again in a few seconds");
     }
 
     /**
@@ -2647,7 +2673,7 @@ public class StreamingApiHandler {
             }
             if (!dvrLive && sendOemTerminalErrorIfAny(out, 9)) return;
             sendDvrViewPending(out, 9, "oem_starting",
-                    "OEM Dashcam starting - try again in a few seconds");
+                    "Windshield camera starting - try again in a few seconds");
             return;
         }
         if (viewMode != 6) {
@@ -2684,11 +2710,11 @@ public class StreamingApiHandler {
             CameraDaemon.getOemDashcamPipeline();
         if (oem == null || !oem.isRouteReady() || !pano.isOemStreamSourceActive()) {
             sendOemViewPending(out, "oem_starting",
-                    "OEM Dashcam starting - try again in a few seconds");
+                    "Windshield camera starting - try again in a few seconds");
             return;
         }
         sendOemViewPending(out, "oem_starting",
-                "OEM Dashcam waiting for its first frame - try again in a few seconds");
+                "Windshield camera waiting for video - try again in a few seconds");
     }
 
     /**
@@ -2804,7 +2830,7 @@ public class StreamingApiHandler {
             pending.put("viewMode", 6);
             pending.put("starting", true);
             pending.put("errorCode", "oem_starting");
-            pending.put("error", "OEM Dashcam starting — try again in a few seconds");
+            pending.put("error", "Windshield camera starting — try again in a few seconds");
             HttpResponse.sendJson(out, pending.toString());
             return;
         }
@@ -2841,8 +2867,8 @@ public class StreamingApiHandler {
             response.put("starting", true);
             response.put("errorCode", "oem_starting");
             response.put("error", routed
-                ? "OEM Dashcam waiting for its first frame — try again in a few seconds"
-                : "OEM Dashcam starting — try again in a few seconds");
+                ? "Windshield camera waiting for video — try again in a few seconds"
+                : "Windshield camera starting — try again in a few seconds");
             HttpResponse.sendJson(out, response.toString());
             return;
         }
@@ -2891,7 +2917,7 @@ public class StreamingApiHandler {
             err.put("success", false);
             err.put("viewMode", viewMode);
             err.put("errorCode", "oem_disabled");
-            err.put("error", "OEM Dashcam disabled on this vehicle");
+            err.put("error", "Windshield camera disabled on this vehicle");
             HttpResponse.sendJson(out, err.toString());
             return true;
         }
@@ -2909,7 +2935,7 @@ public class StreamingApiHandler {
                     err.put("success", false);
                     err.put("viewMode", viewMode);
                     err.put("errorCode", "oem_unsupported");
-                    err.put("error", "OEM Dashcam unavailable: " + reason);
+                    err.put("error", "Windshield camera unavailable: " + reason);
                     HttpResponse.sendJson(out, err.toString());
                     return true;
                 }

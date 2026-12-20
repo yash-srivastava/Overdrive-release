@@ -1951,6 +1951,33 @@ public class SurveillanceEngineGpu {
     private final Object segmentMetadataDrainLock = new Object();
     
     /**
+     * DiLink 5: YOLO runs only in a smart-mode arm, which reloads a detector closed for the drive
+     * (preloadYoloForArm / ensureYoloForArm). Without a smart sentry, start in that closed state
+     * instead of loading the model at every daemon start and closing it 5 minutes later.
+     */
+    private boolean deferYoloToArmOnDiLink5(android.content.Context context,
+                                            android.content.res.AssetManager assetManager) {
+        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                || (context == null && assetManager == null)) {
+            return false;
+        }
+        try {
+            org.json.JSONObject surv = com.overdrive.app.config.UnifiedConfigManager.getSurveillance();
+            if (surv.optBoolean("surveillanceEnabled", false)
+                    && !"continuous".equals(surv.optString("accOffMode", "smart"))) {
+                return false;
+            }
+        } catch (Throwable t) {
+            return false;
+        }
+        synchronized (yoloLifecycleLock) {
+            if (yoloReleased || yoloDetector != null) return false;
+            yoloClosedForDrive = true;
+        }
+        return true;
+    }
+
+    /**
      * Initializes the surveillance engine.
      *
      * @param eventDir Directory for saving event recordings
@@ -1978,6 +2005,9 @@ public class SurveillanceEngineGpu {
         currentFrame.order(ByteOrder.nativeOrder());
         
         // Detect available features
+        if (deferYoloToArmOnDiLink5(context, assetManager)) {
+            logger.info("YOLO load deferred to the first smart-mode arm (DiLink 5, no smart sentry)");
+        } else
         try {
             // Initialize Java TFLite YOLO detector
             // Note: We don't have a full Context in daemon mode, but we can create one from AssetManager
@@ -8224,6 +8254,10 @@ public class SurveillanceEngineGpu {
             // pre-existing TTL/heartbeat lifecycle.
         }
 
+        // DiLink 5: a detector closed until the next arm stays closed while disarmed; that arm reloads it.
+        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected() && !active && yoloNeedsArmReload()) {
+            return;
+        }
         // Lazily reload YOLO if it was previously closed and we now need it again
         if (aiEnabled && yoloDetector == null) {
             reloadYoloDetectorIfPossible();
@@ -9031,22 +9065,6 @@ public class SurveillanceEngineGpu {
         return Actor.suppressFromSummary(a);
     }
 
-    /** Severity a parked impact guarantees the persisted clip (sidecar peakSeverity); null without an impact. */
-    private Actor.Severity impactSeverityFloor(java.util.List<Actor> actors, java.util.Set<Long> sceneryIds) {
-        return eventTriggerWasImpact
-                ? com.overdrive.app.surveillance.impact.ImpactClipSeverity.apply(
-                        Actor.Severity.NOTICE, true, actors, eventCloseEvidence, sceneryIds)
-                : null;
-    }
-
-    /**
-     * Severity floor frozen at the moment a segment flush is scheduled: the flush runs
-     * on the finalizer executor while the AI thread keeps mutating the per-event
-     * evidence for a successor segment, so computing the floor from the live latch
-     * there can mix a stale actor snapshot with a newer counter (false CRITICAL in the
-     * sidecar that matched neither moment). The caller captures this together with its
-     * actor copy.
-     */
     /** The finalizer's coherent capture: the actor list and the frozen evidence from
      *  the same instant, taken under the lock the AI thread publishes both under, so a
      *  closed segment's sidecar never mixes a stale actor list with a newer mover
@@ -9060,17 +9078,6 @@ public class SurveillanceEngineGpu {
         }
     }
 
-    private com.overdrive.app.surveillance.impact.ImpactClipSeverity.FrozenEvidence
-    freezeImpactEvidence() {
-        // Under the same lock as the AI thread's observe/latch writes, so the frozen
-        // copy is a coherent instant of the latch the caller's captured actors came
-        // from (never half of a concurrent update).
-        synchronized (impactEvidenceLock) {
-            return eventTriggerWasImpact ? eventCloseEvidence.freeze() : null;
-        }
-    }
-
-    /** Severity floor computed from a snapshot of the evidence taken when the flush was scheduled. */
     /** Impact-triggered clip floor; independent of the strong-threat floor. */
     private Actor.Severity applyImpactSeverity(Actor.Severity peakSev, java.util.List<Actor> actors,
                                                java.util.Set<Long> sceneryIds, String site) {

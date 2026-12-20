@@ -35,10 +35,10 @@
             window.OT_setActiveTab = function (tab) { window.VC_PENDING_TAB = String(tab || ''); return true; };
         })();
     </script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=42"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/vehicle-control.css?v=60">
+    <link rel="stylesheet" href="../shared/vehicle-control.css?v=62">
 </head>
 <body>
     <div class="app-layout">
@@ -396,14 +396,14 @@
                              independently rejected server-side unless the vehicle is parked. -->
                         <div class="vc-panel-row" id="panelSystem" style="display:none;">
                             <button class="vc-tile" id="btnIviReboot"
-                                    title="Reboot IVI (parked only)" data-i18n-attr="title:vehicle.ivi_reboot_title"
+                                    title="Restart head unit (parked only)" data-i18n-attr="title:vehicle.ivi_reboot_title"
                                     style="color:var(--status-danger);border-color:var(--status-danger);">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                                      stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M20 11a8.1 8.1 0 1 1-2.3-5.7"/>
                                     <path d="M20 4v7h-7"/>
                                 </svg>
-                                <span data-i18n="vehicle.ivi_reboot">Reboot IVI</span>
+                                <span data-i18n="vehicle.ivi_reboot">Restart head unit</span>
                             </button>
                         </div>
                         <!-- Seats controls -->
@@ -550,11 +550,11 @@
                         <div class="vc-panel-row" id="panelAdas" style="display:none;">
                             <button class="vc-tile" id="btnSLW" title="Speed limit warning" data-i18n-attr="title:vehicle.btn_slw_title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 17.5a8.5 8.5 0 1 1 15-5.5m-15 5.5 2-1m-4-4.5h2m0-5.5L7 8m4.5-4v2m6 .5L16 8m4.5 4h-2"/><path d="m13 12 3-4" stroke-width="1"/><circle cx="12" cy="14" r="1"/><path d="m12.9 16-2 1.6H9.3V20h1.6l2 1.6zm2 1.6 2.4 2.4m0-2.4L14.9 20" stroke-width="1"/></svg>
-                                <span data-i18n="vehicle.btn_slw">SLW</span>
+                                <span data-i18n="vehicle.btn_slw">Speed limit warning</span>
                             </button>
                             <button class="vc-tile" id="btnCPD" title="Child presence detection" data-i18n-attr="title:vehicle.btn_cpd_title">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16c.5.3 1.2.5 2 .5s1.5-.2 2-.5"/><path d="M15 12h.01"/><path d="M19.38 6.813A9 9 0 0 1 20.8 10.2a2 2 0 0 1 0 3.6 9 9 0 0 1-17.6 0 2 2 0 0 1 0-3.6A9 9 0 0 1 12 3c2 0 3.5 1.1 3.5 2.5s-.9 2.5-2 2.5c-.8 0-1.5-.4-1.5-1"/><path d="M9 12h.01"/></svg>
-                                <span data-i18n="vehicle.btn_cpd">CPD</span>
+                                <span data-i18n="vehicle.btn_cpd">Child presence</span>
                             </button>
                         </div>
                         <div class="vc-panel-row vc-schedule" id="panelCharging" style="display:none;">
@@ -633,7 +633,7 @@
                              each switch covers its action from every command source. The list
                              stays hidden until the daemon's values are verified. -->
                         <div class="vc-panel-row" id="panelSafety" style="display:none;">
-                            <div class="vc-safety-note" data-i18n="automation.safety_warning">These guards apply to matching vehicle actions started through OverDrive's Automations, Action Groups, Key Mapping, Quick Controls, MQTT, Vehicle Controls, and saved seat positions. Turning one off lets OverDrive attempt that action while the car is moving or its state is unknown. Advanced raw shell, CAN, and diagnostic actions are outside these guards.</div>
+                            <div class="vc-safety-note" data-i18n="automation.safety_warning">These guards apply to matching vehicle actions started through OverDrive's Automations, Action Groups, Key Mapping, Quick Controls, MQTT, Vehicle Controls, and saved seat positions. Turning one off lets OverDrive attempt that action while the car is moving or its state is unknown. Advanced actions (shell commands, raw vehicle commands and diagnostics) are outside these guards.</div>
                             <div class="vc-safety-status" id="vcSafetyStatus" role="status" data-i18n="automation.safety_loading">Loading safety settings…</div>
                             <div class="vc-safety-list" id="vcSafetyList" style="display:none;">
                                 <div class="vc-safety-row">
@@ -726,7 +726,17 @@
                                         <span class="toggle-slider"></span>
                                     </label>
                                 </div>
-                                <div class="vc-safety-fixed" data-i18n="automation.safety_always_on">Vehicle power on/off and IVI reboot always require the car to be parked. These guards cannot be turned off.</div>
+                                <div class="vc-safety-row">
+                                    <div class="vc-safety-info">
+                                        <span class="vc-safety-name" id="vcSafetyClusterAppWindowName" data-i18n="automation.safety_cluster_app_window">App window on the cluster</span>
+                                        <span class="vc-safety-desc" id="vcSafetyClusterAppWindowDesc" data-i18n="automation.safety_cluster_app_window_desc">Block automations from opening an app window on the driver cluster. The head-unit screen remains available.</span>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" role="switch" data-vc-safety-key="clusterAppWindow" checked aria-labelledby="vcSafetyClusterAppWindowName" aria-describedby="vcSafetyClusterAppWindowDesc">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="vc-safety-fixed" data-i18n="automation.safety_always_on">Vehicle power on/off and head unit restart always require the car to be parked. These guards cannot be turned off.</div>
                             </div>
                             <!-- Face ID / fingerprint lock. Stays hidden until /api/stepup/status answers. -->
                             <div class="vc-stepup" id="vcStepUp" style="display:none;">
@@ -901,7 +911,7 @@
                         <button class="vc-tab" data-panel="panelAdas" onclick="VC.togglePanel('panelAdas', this)" data-advanced="1">
                             <span class="tab-dot"></span>
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
-                            <span data-i18n="vehicle.tab_adas">ADAS</span>
+                            <span data-i18n="vehicle.tab_adas">Driver assistance</span>
                         </button>
                         <button class="vc-tab" data-panel="panelCharging" onclick="VC.togglePanel('panelCharging', this)">
                             <span class="tab-dot"></span>
@@ -956,7 +966,7 @@
     <!-- auth.js MUST load before any other script that calls fetch(), so it can
          install its global fetch override that auto-attaches the JWT bearer
          token (works through tunnels where cookies are stripped). -->
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <!-- core.js polls /status every 5s and populates the sidebar status card
          (12V, ACC, SOC, range, SOH, fuel, network). Without it those values
@@ -983,7 +993,7 @@
                 '../shared/vendor/gsap.min.js?v=12'
             ];
             var chain = window.VC_LITE ? [] : window.VC_VENDOR_CHAIN.slice();
-            chain.push('../shared/vehicle-control.js?v=vclite67');
+            chain.push('../shared/vehicle-control.js?v=vclite71');
             for (var i = 0; i < chain.length; i++) {
                 var s = document.createElement('script');
                 s.src = chain[i];

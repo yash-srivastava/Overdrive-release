@@ -114,10 +114,12 @@ class ClipSpecLoader {
         private const val FALLBACK_TTL_MS = 60_000L
         private const val PROVIDER_WAIT_MS = 1_200L
         private const val TYPE_OEM = "oemDashcam"
+        // One 360 camera saved alone ("Save as one video"): plays whole, like windshield footage.
+        private const val LAYOUT_CAMERA = "camera"
 
         /** Spec before the sidecar arrives: the index's layout tag, no lens. */
         fun fallback(seg: TlSegment): ClipSpec {
-            val single = seg.type == TYPE_OEM || seg.layout == "single"
+            val single = seg.type == TYPE_OEM || seg.layout == "single" || seg.layout == LAYOUT_CAMERA
             val layout = when {
                 single -> null
                 seg.layout == "dashcam" -> ZoomableVideoView.Layout.DASHCAM
@@ -126,13 +128,13 @@ class ClipSpecLoader {
             return ClipSpec(layout, null, single)
         }
 
-        /** A lens-tagged clip is always the 2x2 mosaic; dvr_ clips are one camera. */
+        /** A lens-tagged clip is always the 2x2 mosaic; dvr_ clips and saved one-camera videos are one camera. */
         fun build(seg: TlSegment, json: JSONObject?): ClipSpec {
             if (json == null) return fallback(seg)
-            val single = seg.type == TYPE_OEM
             val tag = json.optJSONObject("lens")
             val lensTagged = tag != null && tag.optBoolean("raw", false) && tag.optString("model") == "divide"
             val layoutName = if (json.isNull("layout")) null else json.optString("layout", "")
+            val single = seg.type == TYPE_OEM || (!lensTagged && layoutName == LAYOUT_CAMERA)
             val layout = when {
                 single -> null
                 lensTagged -> ZoomableVideoView.Layout.STANDARD

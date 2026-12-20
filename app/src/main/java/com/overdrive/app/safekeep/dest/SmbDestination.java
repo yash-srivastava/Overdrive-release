@@ -13,6 +13,7 @@ import com.hierynomus.smbj.SMBClient;
 import com.hierynomus.smbj.SmbConfig;
 import com.hierynomus.smbj.auth.AuthenticationContext;
 import com.hierynomus.smbj.connection.Connection;
+import com.hierynomus.smbj.session.Session;
 import com.hierynomus.smbj.share.DiskShare;
 import com.hierynomus.smbj.share.File;
 import com.overdrive.app.safekeep.SafeKeepSecrets;
@@ -37,8 +38,15 @@ public final class SmbDestination implements Destination {
     private final int port;
     private final ConcurrentHashMap<Long, Conn> transfers = new ConcurrentHashMap<>();
 
+    private final JSONObject cleanupSecrets;
+
     public SmbDestination(String id, JSONObject params) {
+        this(id, params, null);
+    }
+
+    SmbDestination(String id, JSONObject params, JSONObject cleanupSecrets) {
         this.id = id;
+        this.cleanupSecrets = cleanupSecrets;
         host = params.optString("host", "").trim();
         port = params.optInt("port", 445);
         share = params.optString("share", "").trim();
@@ -87,23 +95,33 @@ public final class SmbDestination implements Destination {
     }
 
     private Conn open() throws DestError {
-        JSONObject secret = SafeKeepSecrets.get(id);
+        JSONObject secret = cleanupSecrets != null ? cleanupSecrets : SafeKeepSecrets.get(id);
         String user = secret.optString("username", "");
         if (user.isEmpty()) throw new DestError(DestError.Kind.AUTH_EXPIRED, "SMB username required");
-        SMBClient client = new SMBClient(SmbConfig.builder().withSigningRequired(true)
-                .withTimeout(15, TimeUnit.SECONDS).withSoTimeout(15, TimeUnit.SECONDS).build());
+        SMBClient client = null;
+        String stage = "initialize client";
         try {
+            boolean cleanup = cleanupSecrets != null;
+            // A transfer's socket timeout outlasts the 30 s recorder wait: smbj drops a connection whose read times out.
+            client = new SMBClient(SmbConfig.builder().withSigningRequired(true)
+                    .withTimeout(cleanup ? 2 : 15, TimeUnit.SECONDS)
+                    .withSoTimeout(cleanup ? 2 : 60, TimeUnit.SECONDS).build());
+            stage = "connect/negotiate";
             Connection connection = client.connect(host, port);
-            DiskShare disk = (DiskShare) connection.authenticate(new AuthenticationContext(user,
-                    secret.optString("password", "").toCharArray(), secret.optString("domain", "")))
-                    .connectShare(share);
+            stage = "authenticate";
+            Session session = connection.authenticate(new AuthenticationContext(user,
+                    secret.optString("password", "").toCharArray(), secret.optString("domain", "")));
+            stage = "connect share";
+            DiskShare disk = (DiskShare) session.connectShare(share);
             return new Conn(client, disk);
         } catch (Exception e) {
-            try {
-                client.close();
-            } catch (Exception ignored) {
+            if (client != null) {
+                try {
+                    client.close();
+                } catch (Exception ignored) {
+                }
             }
-            throw map(e);
+            throw map(stage, e);
         }
     }
 
@@ -122,29 +140,41 @@ public final class SmbDestination implements Destination {
     }
 
     private static DestError map(Exception e) {
+        return map("file operation", e);
+    }
+
+    static DestError map(String stage, Exception e) {
         if (e instanceof DestError) return (DestError) e;
+        String prefix = "SMB " + stage + " failed: ";
         if (e instanceof IllegalArgumentException || e instanceof ClassCastException) {
-            return new DestError(DestError.Kind.PERMANENT, "Invalid SMB share or path");
+            return new DestError(DestError.Kind.PERMANENT, prefix + "Invalid SMB share or path");
         }
-        if (e instanceof SMBApiException) {
-            NtStatus status = ((SMBApiException) e).getStatus();
-            switch (status) {
-                case STATUS_LOGON_FAILURE:
-                case STATUS_PASSWORD_EXPIRED:
-                case STATUS_ACCOUNT_DISABLED:
-                    return new DestError(DestError.Kind.AUTH_EXPIRED, "SMB: " + status);
-                case STATUS_DISK_FULL:
-                    return new DestError(DestError.Kind.QUOTA_FULL, "SMB: " + status);
-                case STATUS_ACCESS_DENIED:
-                case STATUS_BAD_NETWORK_NAME:
-                case STATUS_OBJECT_NAME_INVALID:
-                    return new DestError(DestError.Kind.PERMANENT, "SMB: " + status);
-                default:
-                    return new DestError(DestError.Kind.NETWORK, "SMB: " + status);
+        // SMBJ can wrap a protocol or transport failure. Never copy exception messages.
+        Throwable cause = e;
+        StringBuilder types = new StringBuilder();
+        for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
+            if (cause instanceof SMBApiException) {
+                NtStatus status = ((SMBApiException) cause).getStatus();
+                String message = prefix + status;
+                switch (status) {
+                    case STATUS_LOGON_FAILURE:
+                    case STATUS_PASSWORD_EXPIRED:
+                    case STATUS_ACCOUNT_DISABLED:
+                        return new DestError(DestError.Kind.AUTH_EXPIRED, message);
+                    case STATUS_DISK_FULL:
+                        return new DestError(DestError.Kind.QUOTA_FULL, message);
+                    case STATUS_ACCESS_DENIED:
+                    case STATUS_BAD_NETWORK_NAME:
+                    case STATUS_OBJECT_NAME_INVALID:
+                        return new DestError(DestError.Kind.PERMANENT, message);
+                    default:
+                        return new DestError(DestError.Kind.NETWORK, message);
+                }
             }
+            if (depth > 0) types.append(" -> ");
+            types.append(cause.getClass().getSimpleName());
         }
-        // Do not expose library exception messages that might contain connection details.
-        return new DestError(DestError.Kind.NETWORK, "SMB connection or I/O failed");
+        return new DestError(DestError.Kind.NETWORK, prefix + types);
     }
 
     private static long size(DiskShare disk, String name) {
@@ -289,22 +319,37 @@ public final class SmbDestination implements Destination {
         }
     }
 
+    static AutoCloseable probeCleanup(Runnable delete) {
+        return () -> {
+            try {
+                delete.run();
+            } catch (Exception e) {
+                throw map("delete test file", e);
+            }
+        };
+    }
+
     @Override public JSONObject test() throws DestError {
         long start = System.currentTimeMillis();
+        String stage = "create test directory";
         try (Conn c = open()) {
             String dir = path("OverDrive");
             mkdirs(c.disk, dir);
             String probe = dir + "\\.overdrive-probe-" + UUID.randomUUID();
+            stage = "create test file";
             File probeFile = file(c.disk, probe, AccessMask.GENERIC_WRITE, SMB2CreateDisposition.FILE_CREATE);
-            try (File f = probeFile) {
+            // Close the file before deleting it; cleanup must not replace a write/close failure.
+            try (AutoCloseable cleanup = probeCleanup(() -> c.disk.rm(probe));
+                 File f = probeFile) {
+                stage = "write test file";
                 byte[] bytes = "OverDrive SafeKeep test".getBytes(StandardCharsets.UTF_8);
                 if (f.write(bytes, 0) != bytes.length) throw new IOException("Short SMB probe write");
-            } finally {
-                c.disk.rm(probe);
+                stage = "close test file";
             }
+            stage = "report test result";
             return new JSONObject().put("latencyMs", System.currentTimeMillis() - start);
         } catch (Exception e) {
-            throw map(e);
+            throw map(stage, e);
         }
     }
 

@@ -202,7 +202,7 @@ public class WebSettingsToggleReliabilityContractTest {
 
         assertTrue(html.contains(
                 "id=\"safeLocEnabled\" disabled onchange=\"SafeLocations.toggleFeature()\""));
-        assertTrue(html.contains("safe-locations.js?v=7"));
+        assertTrue(html.contains("safe-locations.js?v=8"));
         assertOrdered(script);
         assertTrue(script.contains("this.ready = await this.loadData();"));
         assertTrue(script.contains("if (!this.ready) {"));

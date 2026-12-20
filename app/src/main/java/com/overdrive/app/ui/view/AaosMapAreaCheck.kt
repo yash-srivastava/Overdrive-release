@@ -38,6 +38,7 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
     private var enabled = true
     private var generation = 0L
     private var lastParkSample = 0L
+    private var lastParkMaxAge = 0L
     private var lastMapRequest = 0L
     private var mapDeadline = 0L
     private var ownerConfirmed = false
@@ -157,7 +158,8 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
                         return@post
                     }
                     val now = SystemClock.elapsedRealtime()
-                    val decision = parkDecision(state.gear, now, lastParkSample, ownerConfirmed, marker != null)
+                    val decision = parkDecision(state.gear, now, lastParkSample, ownerConfirmed, marker != null,
+                        state.maxAgeMs, lastParkMaxAge)
                     if (decision == ParkDecision.STOP) {
                         stopWithMessage(R.string.aaos_map_area_park)
                         return@post
@@ -181,8 +183,9 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
                     }
                     if (decision == ParkDecision.AUTOMATIC) {
                         lastParkSample = requireNotNull(state.gear)
+                        lastParkMaxAge = state.maxAgeMs
                         main.removeCallbacks(parkExpired)
-                        main.postDelayed(parkExpired, lastParkSample + MAX_GEAR_AGE_MS - now)
+                        main.postDelayed(parkExpired, lastParkSample + lastParkMaxAge - now)
                     }
                     if (checkMap && state.mapOpen == true) {
                         main.removeCallbacks(mapExpired)
@@ -201,7 +204,7 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
         poll(true)
     }
 
-    private data class Sample(val gear: Long?, val mapOpen: Boolean?)
+    private data class Sample(val gear: Long?, val mapOpen: Boolean?, val maxAgeMs: Long = MAX_GEAR_AGE_MS)
 
     private fun readSample(checkMap: Boolean, beforeMarker: Boolean): Sample {
         val data = readDaemonSample(checkMap, beforeMarker)
@@ -216,8 +219,13 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
         } catch (_: LinkageError) {
             null
         }
+        // A daemon without maxAgeMs gets the standard window.
+        val daemonMaxAge = data?.optLong("maxAgeMs", 0L)?.takeIf { it > 0L }
+            ?.coerceAtMost(MAX_DAEMON_GEAR_AGE_MS) ?: MAX_GEAR_AGE_MS
         // Either source can veto Park even when the other source says P.
-        return Sample(combineGear(standard, daemonGear), data?.opt("factoryMapOpen") as? Boolean)
+        val gear = combineGear(standard, daemonGear)
+        return Sample(gear, data?.opt("factoryMapOpen") as? Boolean,
+            if (gear != null && gear == daemonGear) daemonMaxAge else MAX_GEAR_AGE_MS)
     }
 
     private val parkExpired = Runnable { stopWithMessage(R.string.aaos_map_area_park) }
@@ -228,7 +236,7 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
             stopWithMessage(R.string.aaos_map_area_map_required)
             return@Runnable
         }
-        if ((lastParkSample > 0L || !ownerConfirmed) && !parkSampleIsFresh(lastParkSample, now)) {
+        if ((lastParkSample > 0L || !ownerConfirmed) && !parkSampleIsFresh(lastParkSample, now, lastParkMaxAge)) {
             stopWithMessage(R.string.aaos_map_area_park)
             return@Runnable
         }
@@ -298,6 +306,7 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
     private fun cancel() {
         generation++
         lastParkSample = 0L
+        lastParkMaxAge = 0L
         lastMapRequest = 0L
         mapDeadline = 0L
         ownerConfirmed = false
@@ -334,6 +343,8 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
 
     companion object {
         private const val MAX_GEAR_AGE_MS = 1_000L
+        // Upper bound on the daemon's own gear window (bridged 5 s, car_service 3 s).
+        private const val MAX_DAEMON_GEAR_AGE_MS = 5_000L
         private const val MAP_RECHECK_MS = 650L
         private const val MAP_RECHECK_DEADLINE_MS = 1_800L
         private fun preferences(context: Context) =
@@ -367,16 +378,30 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
             }
         }
 
-        @JvmStatic fun isTarget(context: Context, display: Display): Boolean {
-            if (!isCapturedVehicle(context) || !display.isValid || display.state != Display.STATE_ON || display.displayId <= 0 ||
-                display.flags and Display.FLAG_PRESENTATION == 0 || display.flags and Display.FLAG_PRIVATE != 0
-            ) return false
+        @JvmStatic fun isTarget(context: Context, display: Display): Boolean = mismatch(context, display) == null
+
+        /** The first check [display] fails as the HDMI map panel ([CHECKS]; "none" is the default display), null for the panel. */
+        @JvmStatic fun mismatch(context: Context, display: Display): String? {
+            if (!isCapturedVehicle(context)) return "no_automotive"
+            if (!display.isValid || display.state != Display.STATE_ON) return "state_off"
+            if (display.displayId <= 0) return "none"
+            if (display.flags and Display.FLAG_PRESENTATION == 0) return "not_presentation"
+            if (display.flags and Display.FLAG_PRIVATE != 0) return "private"
             val size = Point()
             @Suppress("DEPRECATION")
             display.getRealSize(size)
             val (type, uniqueId) = panelIdentity(display)
-            return matchesMapPanel(type, uniqueId, size.x, size.y)
+            return when {
+                matchesMapPanel(type, uniqueId, size.x, size.y) -> null
+                size.x != 1920 || size.y != 720 -> "size"
+                type != DISPLAY_TYPE_EXTERNAL -> "type"
+                else -> "unique_id"
+            }
         }
+
+        /** [mismatch]'s codes in the order it checks them. */
+        internal val CHECKS =
+            listOf("no_automotive", "state_off", "none", "not_presentation", "private", "size", "type", "unique_id")
 
         internal fun matchesMapPanel(type: Int?, uniqueId: String?, width: Int, height: Int) =
             width == 1920 && height == 720 && type == DISPLAY_TYPE_EXTERNAL && uniqueId == "local:3"
@@ -407,8 +432,8 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
         @JvmStatic fun confirmedFor(context: Context, display: Display): Boolean =
             confirmedBounds(context, display) != null
 
-        internal fun parkSampleIsFresh(observed: Long, now: Long) =
-            observed > 0 && now >= observed && now - observed < MAX_GEAR_AGE_MS
+        internal fun parkSampleIsFresh(observed: Long, now: Long, maxAgeMs: Long = MAX_GEAR_AGE_MS) =
+            observed > 0 && now >= observed && now - observed < maxAgeMs
 
         internal fun combineGear(standard: Long?, daemon: Long?): Long? =
             when {
@@ -418,10 +443,16 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
                 else -> maxOf(standard, daemon)
             }
 
-        internal fun parkDecision(gear: Long?, now: Long, priorPark: Long, ownerConfirmed: Boolean, visible: Boolean): ParkDecision =
+        /** [maxAgeMs] is [gear]'s window, [priorMaxAgeMs] the window of [priorPark] (0 = none). */
+        internal fun parkDecision(
+            gear: Long?, now: Long, priorPark: Long, ownerConfirmed: Boolean, visible: Boolean,
+            maxAgeMs: Long = MAX_GEAR_AGE_MS, priorMaxAgeMs: Long = 0L
+        ): ParkDecision =
             when {
                 gear == 0L -> ParkDecision.STOP
-                gear != null && parkSampleIsFresh(gear, now) -> ParkDecision.AUTOMATIC
+                gear != null && parkSampleIsFresh(gear, now, maxAgeMs) -> ParkDecision.AUTOMATIC
+                // An unreadable gear neither renews nor ends a Park sample still inside its window.
+                gear == null && parkSampleIsFresh(priorPark, now, priorMaxAgeMs) -> ParkDecision.HOLD
                 priorPark > 0L || gear != null -> ParkDecision.STOP
                 ownerConfirmed -> ParkDecision.MANUAL
                 !visible -> ParkDecision.ASK_OWNER
@@ -451,5 +482,5 @@ class AaosMapAreaCheck(private val button: View) : DisplayManager.DisplayListene
         fun proofKey(scope: String) = "$scope.$id"
     }
 
-    internal enum class ParkDecision { AUTOMATIC, ASK_OWNER, MANUAL, STOP }
+    internal enum class ParkDecision { AUTOMATIC, HOLD, ASK_OWNER, MANUAL, STOP }
 }

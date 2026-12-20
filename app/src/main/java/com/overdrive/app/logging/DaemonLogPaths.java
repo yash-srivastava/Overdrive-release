@@ -40,8 +40,8 @@ public final class DaemonLogPaths {
     static {
         DESCRIPTIONS.put("camera", new LogDescription(
                 "Camera",
-                "Core OverDrive service — WebUI, HTTP/API, camera feeds and streaming, plus shared vehicle/app integrations.",
-                "the WebUI or API fails, camera/video feeds fail, vehicle data is missing, or no other daemon clearly matches."
+                "Core OverDrive service — the web interface, camera feeds and streaming, plus shared vehicle and app integrations.",
+                "the web interface fails, camera/video feeds fail, vehicle data is missing, or no other service clearly matches."
         ));
         DESCRIPTIONS.put("accsentry", new LogDescription(
                 "Car power monitor",
@@ -55,7 +55,7 @@ public final class DaemonLogPaths {
         ));
         DESCRIPTIONS.put("telegram", new LogDescription(
                 "Telegram Bot",
-                "Telegram bot service — command polling, command execution and bot replies/notifications.",
+                "Telegram bot — receives your commands, runs them, and sends replies and notifications.",
                 "the bot does not respond, commands fail, or Telegram notifications are missing."
         ));
         DESCRIPTIONS.put("cloudflared", new LogDescription(

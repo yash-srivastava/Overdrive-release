@@ -12,6 +12,8 @@ import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
+import com.overdrive.rails.panes.PanesContract;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -462,6 +464,20 @@ final class PaneTasks {
     }
 
     /**
+     * panehealth: debug builds only, for the emulator: while the scratch file {@code lv2_pane_hold} exists, a pane's
+     * start reads as held back, as BYD's head units answer while their camera view is up. The emulator's shell holds
+     * STOP_APP_SWITCHES, so Android never holds its starts there. Read only when a start is made.
+     */
+    private static boolean debugHeld() {
+        if (!com.overdrive.app.BuildConfig.DEBUG) return false;
+        try {
+            return new java.io.File(com.overdrive.app.util.ScratchRoot.path("lv2_pane_hold")).isFile();
+        } catch (Throwable unreadable) {
+            return false;
+        }
+    }
+
+    /**
      * panenav: of a display's roots, top first, the ones under the first that holds the pane's app ({@code isApp}) and
      * are not the app's: an app it replaced, or one a held-back start brought in under it. Left there, it showed in
      * the tile as the pane's app as soon as the app went full screen or ended. None while the app isn't there.
@@ -499,9 +515,77 @@ final class PaneTasks {
      */
     static boolean takesBack(int rootDisplay, boolean visible, int tasks, boolean standard, boolean onPane,
             boolean paneShows) {
-        if (tasks != 1 || !standard) return false;
-        if (rootDisplay == android.view.Display.DEFAULT_DISPLAY) return !visible;
-        return onPane && !paneShows;
+        return staysAway(rootDisplay, visible, tasks, standard, onPane, paneShows) == null;
+    }
+
+    /**
+     * paneleft: why a pane that shows does not take its app back from that root ({@link #takesBack}), for the log; null
+     * when it does.
+     */
+    @Nullable
+    static String staysAway(int rootDisplay, boolean visible, int tasks, boolean standard, boolean onPane,
+            boolean paneShows) {
+        if (tasks != 1) return tasks + " tasks in its root";
+        if (!standard) return "not an ordinary app's task";
+        if (rootDisplay == android.view.Display.DEFAULT_DISPLAY) return visible ? "it shows on the head unit" : null;
+        if (onPane) return paneShows ? "another pane shows it" : null;
+        return "on a display that is not a pane";
+    }
+
+    /**
+     * panestay: whether the task Android refused on a pane's display ({@code ITaskStackListener
+     * .onActivityLaunchOnSecondaryDisplayFailed}) is the pane's own app: its task, or a task whose base or top screen is
+     * the pane's package. Another app opened from it (a browser for a link, a share target) is not.
+     */
+    static boolean refusedOwn(int task, int paneTask, @Nullable String panePkg, @Nullable String topPkg,
+            @Nullable String basePkg) {
+        if (task > 0 && task == paneTask) return true;
+        return panePkg != null && (panePkg.equals(topPkg) || panePkg.equals(basePkg));
+    }
+
+    /**
+     * paneedit: what made a screen of the pane's app open on the head unit, for the log and the bring-back cap: the
+     * driver's tap in the pane or typing (its keyboard up) within {@code windowMs} before {@code now}, named as the log
+     * says it ("after a tap in the pane 420 ms before", "while its keyboard was up"); null when neither, the app opened
+     * it by itself. {@code touchedAt} and {@code imeAt} are uptime ms, 0 for never.
+     */
+    @Nullable
+    static String refusedCause(long touchedAt, long imeAt, long now, long windowMs) {
+        long sinceTouch = touchedAt > 0 ? now - touchedAt : -1L;
+        if (sinceTouch >= 0 && sinceTouch <= windowMs) return "after a tap in the pane " + sinceTouch + " ms before";
+        long sinceIme = imeAt > 0 ? now - imeAt : -1L;
+        if (sinceIme >= 0 && sinceIme <= windowMs) return "while its keyboard was up";
+        return null;
+    }
+
+    /**
+     * panestay: why a screen Android refused on a pane's display and opened on the head unit stays there, for the log;
+     * null when it comes back to the pane. It comes back for the pane's own app ({@link #refusedOwn}) while the pane runs
+     * it, opens it, or (a moment before the notice) saw it leave; never for a phone projection receiver (its screens move
+     * through takeScreen), never after Full screen was asked, and at most {@code maxTakes} times a minute.
+     */
+    @Nullable
+    static String refusedStays(boolean projection, int phase, boolean hasApp, boolean own, int takes, int maxTakes) {
+        if (projection) return "a phone projection app";
+        if (!hasApp) return "the pane holds no app";
+        if (phase == PanesContract.PHASE_PROMOTED) return "Full screen was asked";
+        if (phase != PanesContract.PHASE_RUNNING
+                && phase != PanesContract.PHASE_LAUNCHING
+                && phase != PanesContract.PHASE_MOVED) {
+            return "the pane's app is not running here";
+        }
+        if (!own) return "another app";
+        if (takes >= maxTakes) return "it came back " + takes + " times this minute";
+        return null;
+    }
+
+    /** paneleft: the display a pane's app went to, for the log. */
+    static String whereName(int display, boolean visible, boolean onPane, boolean paneShows) {
+        if (display == android.view.Display.DEFAULT_DISPLAY) {
+            return visible ? "the head unit (in front)" : "the head unit's background";
+        }
+        if (onPane) return "another pane (display " + display + (paneShows ? ", shown)" : ", hidden)");
+        return "display " + display;
     }
 
     /**
@@ -510,6 +594,7 @@ final class PaneTasks {
      * {@link #START_SWITCHES_CANCELED} held back, negative refused, {@link Integer#MIN_VALUE} when neither path ran.
      */
     static int start(Intent intent, int displayId, int userId) {
+        if (debugHeld()) return START_SWITCHES_CANCELED; // panehealth: the emulator stands in for a BYD hold
         resolve();
         ActivityOptions o = ActivityOptions.makeBasic();
         o.setLaunchDisplayId(displayId);
@@ -544,6 +629,16 @@ final class PaneTasks {
         } catch (Throwable t) {
             return -1;
         }
+    }
+
+    /**
+     * paneime: the line for a pane's keyboard on the head unit coming up ({@code now} px high) or going, from the
+     * height the watchdog last published ({@code was}); null while it stays as it was.
+     */
+    @Nullable
+    static String imeChange(int was, int now) {
+        if ((was > 0) == (now > 0)) return null;
+        return now > 0 ? "keyboard up on the head unit (" + now + " px)" : "keyboard down";
     }
 
     /** Lets the IME show on a trusted pane display (Android 11+); false where Android refuses. */

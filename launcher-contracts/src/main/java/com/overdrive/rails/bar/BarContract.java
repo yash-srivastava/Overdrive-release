@@ -19,9 +19,11 @@ public final class BarContract {
      * key) and says in {@link BarState#seatMemory} whether this car has seat memory. 7: the top band
      * ({@link #SURFACE_TOP}) over BYD's status bar on every app, {@link BarSpec#topBar}, the top fields of
      * {@link BarState} and {@link IRailsBar#openPullDown}. 8: {@link BarState#nativeMode}, what our bar does over BYD's
-     * camera view, and {@link BarState#heldTaps}, the taps core holds off on it in R.
+     * camera view, and {@link BarState#heldTaps}, the taps core holds off on it in R. 9: {@link BarState#fitPx}, the
+     * bar drawn at BYD's own bar's height at the bottom of a band that reaches up to BYD's camera view. 10:
+     * {@link IRailsBar#setLayer}, a surface's layer made opaque while every pixel the launcher draws into it is.
      */
-    public static final int VERSION = 8;
+    public static final int VERSION = 10;
 
     /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
     public static final int VERSION_ROTATE_SCREEN = 5;
@@ -37,6 +39,20 @@ public final class BarContract {
      * and counts the taps it holds off there in R ({@link BarState#heldTaps}).
      */
     public static final int VERSION_HELD_TAPS = 8;
+
+    /**
+     * The first {@link #VERSION} whose core keeps our band over BYD's camera view up to where that view ends, all of
+     * BYD's own bar under it, and says in {@link BarState#fitPx} how tall the bar itself is drawn at the band's bottom;
+     * a launcher this new draws it there, its own ground filling the band above it. Core keeps the older fit (the band
+     * itself at BYD's bar's height) for a launcher that doesn't say it is this new.
+     */
+    public static final int VERSION_BAR_FIT = 9;
+
+    /**
+     * The first {@link #VERSION} whose core takes {@link IRailsBar#setLayer}: a band whose every pixel is opaque gets an
+     * opaque layer, so SurfaceFlinger leaves out what lies under it (BYD's status and navigation bars).
+     */
+    public static final int VERSION_LAYER = 10;
 
     // ── Our bar over BYD's own screens (BarState.nativeMode, from VERSION_HELD_TAPS) ──────────────────────────────
     /** No BYD screen holds the bar (or an older core): our bar as ever. */
@@ -74,14 +90,24 @@ public final class BarContract {
 
     /**
      * The launcher's home tells the main app when it comes to the front and leaves it (an explicit broadcast to
-     * {@link com.overdrive.rails.RailsContract#CORE_PACKAGE}, both ends holding the rails' signature permission), so the
-     * main app's floating status chip steps aside instead of covering the home's clock and cards. {@link #EXTRA_HOME_FRONT}
-     * is a boolean; {@link #EXTRA_HOME_ALIVE} a Messenger whose binder dies with the launcher's process, so a home that
-     * dies in front never leaves the chip hidden.
+     * {@link com.overdrive.rails.RailsContract#CORE_PACKAGE}, both ends holding the rails' signature permission, or on
+     * a contributor's build {@link #EXTRA_HOME_SENDER}), so the main app's floating status chip steps aside instead of
+     * covering the home's clock and cards. {@link #EXTRA_HOME_FRONT} is a boolean; {@link #EXTRA_HOME_ALIVE} a Messenger
+     * whose binder dies with the launcher's process, so a home that dies in front never leaves the chip hidden.
      */
     public static final String ACTION_HOME_FRONT = "com.overdrive.app.action.HOME_FRONT";
     public static final String EXTRA_HOME_FRONT = "com.overdrive.app.extra.HOME_FRONT";
     public static final String EXTRA_HOME_ALIVE = "com.overdrive.app.extra.HOME_ALIVE";
+    /**
+     * lv2-contribaudit: on {@link #ACTION_HOME_FRONT}, the launcher's own immutable PendingIntent (a broadcast of
+     * {@link #ACTION_HOME_SENDER} to itself, which nothing hears), so the main app can tell who sent it: the system
+     * vouches for a PendingIntent's creator. A main app that carries no launcher (a contributor's build, signed with
+     * another key) can't give the official launcher the rails' signature permission, and takes the broadcast from it
+     * only with this. The launcher adds it on such a core alone; an older launcher never does.
+     */
+    public static final String EXTRA_HOME_SENDER = "com.overdrive.app.extra.HOME_SENDER";
+    /** {@link #EXTRA_HOME_SENDER}'s intent: an action nothing listens for, so sending it does nothing. */
+    public static final String ACTION_HOME_SENDER = "com.overdrive.launcher.action.HOME_SENDER";
     /** The main app asks again (its overlay service started while the home may be in front): sent to the launcher. */
     public static final String ACTION_HOME_FRONT_QUERY = "com.overdrive.launcher.action.HOME_FRONT_QUERY";
     /**
@@ -112,6 +138,14 @@ public final class BarContract {
      */
     public static final String EXTRA_TOP_SHOWS_STATUS = "com.overdrive.app.extra.TOP_SHOWS_STATUS";
     /**
+     * On {@link #ACTION_HOME_FRONT}: OverDrive's layouts on the driver's cluster follow the launcher's day or night (its
+     * "Cluster follows day / night", on unless the owner switches it off): true night, false day, by the launcher's
+     * Day / night setting (Glass Day's look stays light, its day or night still switches). Said in front and away, on
+     * every change. Left out while the setting is off, and by an older launcher: the cluster decides itself, as it does
+     * once the broadcast's binder dies.
+     */
+    public static final String EXTRA_CLUSTER_NIGHT = "com.overdrive.app.extra.CLUSTER_NIGHT";
+    /**
      * On {@link #ACTION_HOME_FRONT}: the launcher's look, {@link #THEME_LOOK_GLASS}, {@link #THEME_LOOK_GLASS_DAY} or
      * {@link #THEME_LOOK_CLEAR}, so the main app's floating glass widgets over other apps draw in the launcher's theme
      * (its day or night is {@link #EXTRA_HOME_NIGHT}: Glass Day says day at night too). Said in front and away, on every
@@ -135,8 +169,9 @@ public final class BarContract {
     /**
      * The main app tells the home its status chips ({@link HomeStatus}): what its floating pill shows over other apps
      * (recording, microphone, instant replay, trip), an explicit broadcast to {@link #LAUNCHER_PACKAGE}, both ends
-     * holding the rails' signature permission. Sent on every change while the home is in front and when it comes to
-     * the front; no chips clears them, and so does the main app's process dying ({@link HomeStatus#EXTRA_ALIVE}).
+     * holding the rails' signature permission (a contributor's build sends it to the official launcher without asking
+     * it to hold the permission, which it can't there). Sent on every change while the home is in front and when it
+     * comes to the front; no chips clears them, and so does the main app's process dying ({@link HomeStatus#EXTRA_ALIVE}).
      */
     public static final String ACTION_HOME_STATUS = "com.overdrive.launcher.action.HOME_STATUS";
     public static final String OPEN_HOME = "home";
@@ -168,6 +203,14 @@ public final class BarContract {
      * the home. BYD's status bar stays shown under it; nothing about the display changes.
      */
     public static final int SURFACE_TOP = 2;
+
+    // ── A surface's layer ({@link IRailsBar#setLayer}, from {@link #VERSION_LAYER}) ──────────────────────────────────
+    /** As core made it: blended over whatever lies under it. */
+    public static final int LAYER_TRANSLUCENT = 0;
+    /** Every pixel opaque: SurfaceFlinger leaves out what the surface covers. */
+    public static final int LAYER_OPAQUE = 1;
+    /** {@link IBarCallback#onLayer}'s epoch when this core can't change layers on this head unit: don't ask again. */
+    public static final int LAYER_EPOCH_NONE = -1;
 
     // ── Keys ───────────────────────────────────────────────────────────────────────────────────────────────────────
     public static final int KEY_BACK = 1;

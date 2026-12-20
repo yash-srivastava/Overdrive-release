@@ -447,7 +447,20 @@
     "charging_tariff_latitude_range": "Latitudine fuori intervallo",
     "charging_tariff_longitude_range": "Longitudine fuori intervallo",
     "charging_tariff_label_too_long": "L'etichetta è troppo lunga",
-    "charging_tariff_reprice_queue_failed": "La tariffa è stata salvata, ma non è stato possibile mettere in coda il ricalcolo dei prezzi della cronologia"
+    "charging_tariff_reprice_queue_failed": "La tariffa è stata salvata, ma non è stato possibile mettere in coda il ricalcolo dei prezzi della cronologia",
+    "vehicle_seat_level_range": "Il livello deve essere un numero intero da 0 a {0}",
+    "bydcloud_login_pin_step_refused": "Login riuscito ma il cloud BYD ha rifiutato la verifica del PIN di controllo (codice {0}).",
+    "bydcloud_login_pin_step_refused_with_detail": "Login riuscito ma il cloud BYD ha rifiutato la verifica del PIN di controllo (codice {0}: {1}).",
+    "post_required": "Questa azione richiede una richiesta POST.",
+    "safekeep_connection_invalid_host_port": "Host o porta non validi",
+    "safekeep_connection_invalid_smb": "SMB richiede host, porta, condivisione e cartella validi",
+    "safekeep_connection_bucket_required": "Inserisci il nome del bucket",
+    "safekeep_connection_invalid_url": "Inserisci un indirizzo server HTTP o HTTPS valido",
+    "safekeep_connection_keys_required": "Inserisci entrambe le chiavi di accesso",
+    "safekeep_connection_username_required": "Inserisci il nome utente",
+    "safekeep_connection_sftp_credentials_required": "Inserisci una password o una chiave privata",
+    "safekeep_connection_needs_trust": "Conferma l'impronta del server prima di salvare la connessione.",
+    "safekeep_use_link_flow": "Usa la procedura di accesso per questo tipo di archiviazione."
   },
   "notifications": {
     "charging_started": "Ricarica avviata",
@@ -566,7 +579,9 @@
       "close_up_view": "vista ravvicinata",
       "deterrent_triggered": "Deterrente attivato: {0}",
       "deterrent_screen": "Schermo",
-      "deterrent_cloud": "Cloud"
+      "deterrent_cloud": "Cloud",
+      "title_impact": "Impatto da parcheggiata",
+      "body_impact": "Urto o colpo registrato — tocca per rivedere"
     },
     "remote_access_lock_confirmed_title": "Blocco per prossimità confermato",
     "remote_access_unlock_confirmed_title": "Sblocco per prossimità confermato",
@@ -582,7 +597,23 @@
     "remote_access_unlock_failed_body": "Il comando di sblocco del veicolo non è riuscito.",
     "remote_access_device_key_suffix": "Chiave: {0}.",
     "remote_access_key_fob_name": "Chiave fisica",
-    "remote_access_device_phone_suffix": "Telefono: {0}."
+    "remote_access_device_phone_suffix": "Telefono: {0}.",
+    "service_visit_started_title": "Visita in officina iniziata",
+    "service_visit_started_body": "OverDrive è nascosto sull'auto fino a {0}. Continua a sorvegliare e invia le segnalazioni qui.",
+    "service_visit_ended_title": "Visita in officina terminata",
+    "service_visit_ended_phone": "L'hai terminata dal telefono. OverDrive è di nuovo sull'auto, con tutto com'era.",
+    "service_visit_ended_telegram": "L'hai terminata da Telegram. OverDrive è di nuovo sull'auto, con tutto com'era.",
+    "service_visit_ended_combo": "È stata terminata con la combinazione di tasti sull'auto. OverDrive è tornato, con tutto com'era.",
+    "service_visit_ended_manual": "OverDrive è di nuovo sull'auto, con tutto com'era.",
+    "service_visit_expired_title": "Visita in officina conclusa",
+    "service_visit_expired_body": "La data di fine è trascorsa. OverDrive è di nuovo sull'auto, con tutto com'era.",
+    "service_visit_restore_failed_title": "Visita in officina: non tutto è stato ancora ripristinato",
+    "service_visit_restore_failed_body": "La chiusura della visita è bloccata: {0}. OverDrive continua a riprovare.",
+    "service_visit_car_on_title": "Auto accesa",
+    "service_visit_car_on_body": "L'auto è stata accesa durante la visita in officina.",
+    "service_visit_driving_title": "Auto in marcia",
+    "service_visit_driving_body": "L'auto ha iniziato a muoversi durante la visita in officina.",
+    "service_visit_location": "Ultima posizione nota: {0}"
   },
   "telegram": {
     "deterrent_triggered": "Deterrente attivato: {0}",
@@ -628,10 +659,13 @@
       "verification_failed": "Verifica del pacchetto fallita.",
       "install_failed": "Installazione fallita.",
       "unknown_daemon": "Il demone richiesto è sconosciuto.",
-      "generic": "Vedere i registri del dispositivo per i dettagli."
+      "generic": "Vedere i registri del dispositivo per i dettagli.",
+      "caller_refused": "OverDrive ha rifiutato questa richiesta del bot. Riavvia OverDrive e riprova."
     },
     "router": {
-      "unknown_command": "Comando sconosciuto. Usa /help per i comandi disponibili."
+      "unknown_command": "Comando sconosciuto. Usa /help per i comandi disponibili.",
+      "feature_unavailable": "Comando sconosciuto, oppure l'auto non risponde in questo momento. Usa /help per i comandi disponibili.",
+      "feature_failed": "Non ha funzionato. Riprova tra un momento."
     },
     "daemon_names": {
       "camera": "Fotocamera",
@@ -852,7 +886,8 @@
         "actor_camera": "{0} *{1} a {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Moto alla {1}*",
-        "detected": "{0} *Rilevato movimento*"
+        "detected": "{0} *Rilevato movimento*",
+        "impact": "{0} *Impatto da parcheggiata*"
       },
       "proximity": {
         "very_close": "Molto vicino",
@@ -872,7 +907,10 @@
       },
       "recording_in_progress": "_Registrazione in corso_",
       "detected_at": "🕒 _Rilevato {0}_",
-      "cleared_no_event": "✅ Motion cleared — nessun evento registrato (filtrato come un falso avviso non-actor)."
+      "cleared_no_event": "✅ Motion cleared — nessun evento registrato (filtrato come un falso avviso non-actor).",
+      "body": {
+        "impact": "Urto o colpo registrato — tocca per rivedere"
+      }
     },
     "media": {
       "video_too_large": "📹 *Clip troppo grande per inviare*\n`{0}` ({1} MB)\nView it on the device — it exceeds the 50 MB Telegram limit.",
@@ -912,7 +950,39 @@
         "gps_stale": "Il rilevamento GPS non è aggiornato — probabilmente un garage al chiuso; la posizione mostrata è l'ingresso",
         "gps_unknown": "Nessuna posizione GPS"
       }
-    }
+    },
+    "service_help": "🔧 *Modalità servizio*\n`/service status` - Cosa sta facendo la Modalità servizio\n`/service on [days]` - Avvia una visita con le scelte salvate nella pagina Modalità servizio, da 1 a 30 giorni (7 se omesso)\n`/service off` - Termina la visita e ripristina tutto",
+    "service_usage": "Invia `/service on [days]` per avviare una visita, oppure `/service off` per terminarla.",
+    "service_state_off": "🔧 *La Modalità servizio è disattivata.*",
+    "service_state_on": "🔧 *La Modalità servizio è attiva* fino a {0}.",
+    "service_state_on_hidden": "🔧 *La Modalità servizio è attiva* fino a {0}. OverDrive è nascosto sull'auto.",
+    "service_state_restoring": "🔧 *La Modalità servizio sta terminando.* Ripristino di tutto in corso…",
+    "service_icon_hidden": "Icona di OverDrive: nascosta (verificato).",
+    "service_icon_pending": "Icona di OverDrive: non ancora nascosta, nuovo tentativo.",
+    "service_apps": "App nascoste: {0}",
+    "service_features": "Funzioni in pausa: {0}",
+    "service_error": "Ultimo problema: {0}",
+    "service_already_off": "La Modalità servizio è già disattivata.",
+    "service_ending": "⏳ Chiusura della Modalità servizio… Invia `/service status` per vedere quando tutto è stato ripristinato.",
+    "service_days_invalid": "I giorni devono essere un numero intero da {0} a {1}.",
+    "service_already_on": "La Modalità servizio è già attiva. Invia `/service off` per terminarla.",
+    "service_still_restoring": "L'ultima visita sta ancora ripristinando tutto. Riprova tra un minuto.",
+    "service_nothing_set": "Non è ancora stato impostato nulla per una visita. Attiva Nascondi OverDrive o scegli le app nella pagina Modalità servizio.",
+    "service_started": "✅ *La Modalità servizio è attiva* fino a {0}.",
+    "service_started_hidden": "✅ *La Modalità servizio è attiva* fino a {0}. OverDrive è nascosto sull'auto.",
+    "service_starting": "⏳ Avvio della Modalità servizio… Invia `/service status` tra un minuto per verificare.",
+    "service_start_failed": "❌ La Modalità servizio non è partita: {0}",
+    "service_failed": "❌ Non ha funzionato: {0}",
+    "service_icon_back": "Icona di OverDrive: ripristinata.",
+    "service_icon_not_back": "Icona di OverDrive: non ancora ripristinata, nuovo tentativo.",
+    "service_home_byd": "Schermata Home: la schermata Home di BYD.",
+    "service_home_handing": "Schermata Home: OverDrive Launcher, non ancora ceduto, nuovo tentativo.",
+    "service_home_kept": "Schermata Home: OverDrive Launcher. Questa auto non ha un'altra schermata Home, quindi resta per tutta la visita.",
+    "service_home_restoring": "Schermata Home: OverDrive Launcher è in ripristino, nuovo tentativo.",
+    "service_cluster_stock": "Quadro strumenti: quello originale BYD.",
+    "service_cluster_overdrive": "Quadro strumenti: quello di OverDrive, ancora in chiusura.",
+    "service_home_deferred": "Schermata Home: OverDrive Launcher è disattivato. Torna quando viene riattivato.",
+    "service_home_launcher": "Schermata Home: OverDrive Launcher."
   },
   "vehicle_control": {
     "blocked_driving": "Questa azione non è disponibile mentre il veicolo è in movimento",
@@ -1862,7 +1932,26 @@
     "vent_vertical": "Verticale (gradi)",
     "unnamed_name": "Automazione {0}",
     "insights_schedule_daily": "Approfondimenti IA · Giornaliero {0}",
-    "insights_schedule_weekly": "Approfondimenti IA · Settimanale {0}"
+    "insights_schedule_weekly": "Approfondimenti IA · Settimanale {0}",
+    "hard_brake": "Frenata brusca",
+    "hard_brake_description": "Si attiva una volta ogni volta che l'auto frena bruscamente: rallenta di almeno 0,45 g per almeno 0,3 secondi, calcolato dalla velocità. Il valore è la frenata più intensa, in centesimi di g (57 = 0,57 g), e torna a 0 un minuto dopo. Aggiungi una condizione come \"almeno 60\" per attivarlo solo con frenate più decise.",
+    "hard_accel": "Accelerazione brusca",
+    "hard_accel_description": "Si attiva una volta ogni volta che l'auto accelera bruscamente: di almeno 0,35 g per almeno 0,3 secondi, calcolato dalla velocità. Il valore è l'accelerazione più intensa, in centesimi di g (40 = 0,40 g), e torna a 0 un minuto dopo. Aggiungi una condizione come \"almeno 50\" per attivarlo solo con accelerazioni più decise.",
+    "hundredths_g": "Centesimi di g",
+    "key_fob_proximity": "Prossimità telecomando",
+    "key_fob_proximity_description": "Indica se il telecomando fisico è stato rilevato di recente vicino all'auto, tramite il rilevamento di prossimità (non in modalità Apprendimento). Vicino può restare valido brevemente dopo lo sblocco per l'ingresso (fino a 15 secondi dal rilevamento). Lontano richiede un rapporto recente dall'auto che la chiave non c'è più; le letture vecchie vengono ignorate (la condizione smette di corrispondere) e non attivano un nuovo trigger. Non usare questa condizione da sola per spegnere o bloccare il veicolo.",
+    "launcher_accent": "Accento Launcher",
+    "launcher_accent_description": "Imposta il colore di accento di OverDrive Launcher, oppure fagli seguire di nuovo la luce ambiente dell'auto. Mentre segue la luce ambiente, un'automazione che cambia il colore ambiente ricolora anche la home.",
+    "launcher_accent_colour": "Accento",
+    "launcher_accent_ambient": "Abbina la luce ambiente",
+    "launcher_accent_mint": "Menta",
+    "launcher_accent_sky": "Blu",
+    "launcher_accent_amber": "Ambra",
+    "launcher_accent_coral": "Corallo",
+    "launcher_accent_violet": "Viola",
+    "launcher_accent_silver": "Argento",
+    "launcher_accent_paint": "Abbina vernice auto",
+    "launcher_accent_car_colours": "I colori ambiente dell'auto"
   },
   "messages": {
     "logged_out": "Disconnesso",
@@ -2324,7 +2413,15 @@
     "draft_forbidden_action": "La bozza validata contiene un'azione vietata.",
     "draft_incomplete_signal": "Il passaggio \"{0}\" della bozza usa il segnale incompleto \"{1}\". Ogni variabile dell'evento è obbligatoria, ad es. variable:name=MyFlag o speed:units=kmph.",
     "automation_missing_or_forbidden": "L'automazione è mancante o contiene un'azione vietata.",
-    "automation_schema_mismatch": "L'automazione non corrisponde allo schema di OverDrive."
+    "automation_schema_mismatch": "L'automazione non corrisponde allo schema di OverDrive.",
+    "config_headers_invalid": "Le intestazioni aggiuntive devono essere un oggetto JSON di nomi e valori.",
+    "config_headers_too_many": "Troppe intestazioni aggiuntive (massimo 16).",
+    "config_header_name_invalid": "I nomi delle intestazioni possono contenere solo lettere, cifre e trattini.",
+    "config_header_reserved": "Authorization, Content-Type e altre intestazioni di trasporto vengono impostate automaticamente.",
+    "config_header_value_too_long": "Il valore di un'intestazione è troppo lungo.",
+    "config_header_value_invalid": "Il valore di un'intestazione contiene caratteri non supportati.",
+    "config_headers_unprotected": "Impossibile proteggere i valori delle intestazioni su questo dispositivo.",
+    "config_headers_too_large": "Le intestazioni aggiuntive sono troppo lunghe."
   },
   "remote_access": {
     "server": {
@@ -2524,7 +2621,18 @@
     "speak_in_the_car": "Parlare nell'auto",
     "switch_v2l": "Attivare o disattivare V2L",
     "unlock_car": "Sbloccare l'auto",
-    "a_quick_control": "un controllo rapido"
+    "a_quick_control": "un controllo rapido",
+    "change_safekeep_uploads": "Modifica i caricamenti SafeKeep",
+    "create_a_share_link": "Crea un link di condivisione",
+    "delete_old_dashcam_files": "Elimina i vecchi file della dashcam BYD",
+    "delete_recordings": "Elimina registrazioni",
+    "format_the_sd_card": "Formatta la scheda SD",
+    "listen_to_the_cabin": "Ascolta il microfono dell'abitacolo",
+    "record_cabin_audio": "Registra l'audio dell'abitacolo nelle clip",
+    "stop_sentry_sooner": "Interrompi Sentry prima con batteria scarica",
+    "turn_off_emergency_disable": "Disattiva Disattivazione di emergenza",
+    "turn_on_cabin_listener": "Attiva l'ascoltatore dell'abitacolo",
+    "turn_off_sentry": "Disattiva Sentry"
   },
   "module_faults": {
     "notice": "Questa è una panoramica parziale degli avvisi in tempo reale, non una scansione DTC delle ECU. Non vengono inviati comandi diagnostici e non viene modificato alcuno stato del veicolo.",
@@ -2857,7 +2965,19 @@
     "invalid_request": "Richiesta di Modalità servizio non valida.",
     "start_failed": "Impossibile avviare la Modalità servizio.",
     "end_failed": "Non è stato ancora possibile ripristinare la Modalità servizio.",
-    "unknown_route": "Percorso della Modalità servizio sconosciuto."
+    "unknown_route": "Percorso della Modalità servizio sconosciuto.",
+    "blocked": "La modalità Service non può partire ora: {0}",
+    "update_held": "Termina la Modalità servizio prima di aggiornare OverDrive.",
+    "invalid_option": "Opzione della Modalità servizio non supportata: {0}",
+    "invalid_end_reason": "Modo non supportato per terminare la Modalità servizio: {0}",
+    "invalid_preset": "Valore predefinito della Modalità servizio non valido: {0}",
+    "snapshot_failed": "Impossibile leggere le impostazioni attuali della head unit, quindi non è stato modificato nulla: {0}",
+    "entry_hide_failed": "L'icona di OverDrive non è ancora nascosta: {0}",
+    "entry_tasks_failed": "OverDrive è ancora in Recenti: {0}",
+    "entry_restore_failed": "L'icona di OverDrive non è ancora ripristinata: {0}",
+    "icon_setting_failed": "L'impostazione dell'icona nelle info app non è ancora stata modificata: {0}",
+    "icon_setting_restore_failed": "L'impostazione dell'icona nelle info app non è ancora stata ripristinata: {0}",
+    "paused_hidden": "In pausa mentre OverDrive è nascosto dalla Modalità servizio."
   },
   "screen_deterrent": {
     "default_headline": "SEI RIPRESO",

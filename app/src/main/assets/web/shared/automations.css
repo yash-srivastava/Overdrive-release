@@ -608,6 +608,130 @@
     }
 }
 
+/* ===== LAST RUN + RUN HISTORY =====
+   The card's last run (status, time, what started it, the failing action and why) and the
+   History dialog, which reuses the same entry rows. Sibling margins, no flex gap. */
+#automationList .automation-last-run {
+    margin: 0 20px 16px;
+    padding: 10px 12px;
+    border-left: 3px solid transparent;
+    border-radius: var(--radius-md);
+    background: var(--well);
+    font-size: var(--fs-label);
+    line-height: 1.45;
+    color: var(--on-surface-variant);
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+}
+#automationList .automation-last-run.is-error { border-left-color: var(--status-danger); }
+#automationList .automation-last-run.is-warn { border-left-color: var(--status-warning); }
+.last-run-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 2px;
+}
+.last-run-top > * + * { margin-left: 8px; }
+.last-run-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+}
+#automationList .last-run-history {
+    min-height: 32px;
+    padding: 4px 12px;
+    font-size: var(--fs-label);
+    color: var(--primary);
+}
+.last-run-since { margin-top: 4px; }
+.run-entry-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.run-entry-head > * { margin: 2px 8px 2px 0; }
+.run-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: var(--radius-full);
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.5;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.run-badge-ok { background: var(--status-success-container); color: var(--status-success); }
+.run-badge-error { background: var(--status-danger-container); color: var(--status-danger); }
+.run-badge-warn { background: var(--status-warning-container); color: var(--status-warning); }
+.run-badge-info { background: var(--status-info-container); color: var(--status-info); }
+.run-badge-muted { background: var(--well-2); color: var(--on-surface-variant); }
+.run-entry-source { color: var(--on-surface); }
+.run-entry-reason { margin-top: 2px; color: var(--status-danger); }
+.run-entry-reason.is-stop { color: var(--status-warning); }
+.run-steps {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+}
+.run-step {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    padding: 6px 0;
+    border-top: 1px solid var(--border-subtle);
+}
+.run-step > * + * { margin-left: 8px; }
+.run-step-label { flex: 1 1 auto; min-width: 0; color: var(--on-surface); }
+.run-step-status {
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.run-step-ok .run-step-status { color: var(--status-success); }
+.run-step-failed .run-step-status { color: var(--status-danger); }
+.run-step-aborted .run-step-status { color: var(--status-warning); }
+.run-step > .run-step-reason { flex: 1 1 100%; margin-left: 0; color: var(--status-danger); }
+.run-step-aborted > .run-step-reason { color: var(--status-warning); }
+.run-step-skipped .run-step-label,
+.run-step-pending .run-step-label { color: var(--on-surface-variant); }
+.automation-history-card { max-width: 560px; }
+.automation-history-name {
+    margin: -10px 0 12px;
+    font-weight: 600;
+    color: var(--on-surface-variant);
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+}
+.automation-history-list {
+    font-size: var(--fs-label);
+    line-height: 1.45;
+    color: var(--on-surface-variant);
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+}
+.automation-history-list > .run-entry + .run-entry {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+}
+/* Car: ≥15px text and a 48px History target. */
+:root[data-android-embed="1"] #automationList .automation-last-run,
+:root[data-android-embed="1"] .automation-history-list { font-size: 15px; }
+:root[data-android-embed="1"] #automationList .last-run-history { min-height: 48px; font-size: 15px; }
+:root[data-android-embed="1"] .run-badge,
+:root[data-android-embed="1"] .run-step-status { font-size: 13px; }
+[dir="rtl"] #automationList .automation-last-run { border-left: 0; border-right: 3px solid transparent; }
+[dir="rtl"] #automationList .automation-last-run.is-error { border-right-color: var(--status-danger); }
+[dir="rtl"] #automationList .automation-last-run.is-warn { border-right-color: var(--status-warning); }
+[dir="rtl"] .last-run-top > * + *,
+[dir="rtl"] .run-step > * + * { margin-left: 0; margin-right: 8px; }
+[dir="rtl"] .run-entry-head > * { margin: 2px 0 2px 8px; }
+[dir="rtl"] .run-step > .run-step-reason { margin-right: 0; }
+
 /* Nested condition groups — a bordered card per group so the (A AND B) OR (…)
    structure reads visually. Purely presentational; the flat conditions above are
    unaffected. */

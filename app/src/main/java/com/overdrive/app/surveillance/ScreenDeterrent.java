@@ -17,6 +17,7 @@ import android.view.Surface;
 import android.view.WindowManager;
 
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
+import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.DaemonBootstrap;
 import com.overdrive.app.logging.DaemonLogger;
@@ -102,6 +103,8 @@ public final class ScreenDeterrent {
     private static final int FALLBACK_DISPLAY_H = 1080;
 
     private static final long HOT_CACHE_TTL_MS = 1_000;
+    /** Poll period while the feature is off outside DiLink 5: nothing reads the cache then. */
+    static final long HOT_CACHE_IDLE_POLL_MS = 10_000;
     private static final long GATE_REFRESH_INTERVAL_MS = 1_000;
     private static final long INPUT_READY_TIMEOUT_MS = 4_000;
     private static final long INPUT_READY_POLL_MS = 50;
@@ -111,6 +114,15 @@ public final class ScreenDeterrent {
     private static final long PREVIEW_CONFIRM_TIMEOUT_MS = INPUT_READY_TIMEOUT_MS + 3_000;
 
     private static volatile ScreenDeterrent instance;
+
+    static {
+        // A hidden Service Mode visit lights no warning (requestSession refuses), and one on screen ends when the
+        // visit starts. Sentry keeps recording; the owner's manual preview stays available.
+        ServiceVisit.addListener(hidden -> {
+            ScreenDeterrent current = instance;
+            if (hidden && current != null) current.cancel();
+        });
+    }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor(
             com.overdrive.app.daemon.DaemonThreads.factory("ScreenDeterrent", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
@@ -124,6 +136,8 @@ public final class ScreenDeterrent {
     private final java.util.concurrent.ScheduledExecutorService cacheScheduler =
         java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
             com.overdrive.app.daemon.DaemonThreads.factory("ScreenDeterrentCache", com.overdrive.app.daemon.DaemonThreads.Work.HOUSEKEEPING));
+    private final Object cachePollLock = new Object();
+    private java.util.concurrent.ScheduledFuture<?> cachePoll;
 
     /** Local lifetime uses a monotonic clock; the wall-clock UCM gate is derived from it. */
     private final AtomicLong extendDeadlineElapsedMs = new AtomicLong(0);
@@ -143,7 +157,7 @@ public final class ScreenDeterrent {
 
     /**
      * Hot-path cache: read on the GL frame thread (volatile-only, no I/O).
-     * Refreshed by cacheScheduler at HOT_CACHE_TTL_MS intervals.
+     * Refreshed by cacheScheduler every HOT_CACHE_TTL_MS, or HOT_CACHE_IDLE_POLL_MS while off.
      */
     private volatile boolean hotCacheEnabled = false;
     private volatile int hotCacheDurationSec = DEFAULT_DURATION_SEC;
@@ -195,15 +209,38 @@ public final class ScreenDeterrent {
     private boolean restorePanelAfterSession = false;
 
     private ScreenDeterrent() {
-        // Refresh hot cache from disk every second on a dedicated background
-        // thread. Bootstraps with one immediate read so first-motion isn't
-        // forced to wait a full second.
-        cacheScheduler.scheduleWithFixedDelay(
-            this::refreshHotCacheFromDisk, 0, HOT_CACHE_TTL_MS,
-            java.util.concurrent.TimeUnit.MILLISECONDS);
+        // Refresh hot cache from disk on a dedicated background thread
+        // (pollHotCache). Bootstraps with one immediate read so first-motion
+        // isn't forced to wait for the first period.
+        scheduleCachePoll(0);
         if (com.overdrive.app.camera.dilink5.DiLink5Platform.isEnabled()) {
             com.overdrive.app.byd.BydDataCollector.getInstance()
                     .addDoorStateListener(diLink5DoorListener);
+        }
+    }
+
+    /** Refresh and reschedule under one lock, so a late poll cannot undo a newer reset(). */
+    private void pollHotCache() {
+        synchronized (cachePollLock) {
+            try {
+                refreshHotCacheFromDisk();
+            } finally {
+                scheduleCachePoll(cachePollDelayMs(hotCacheEnabled,
+                        com.overdrive.app.camera.dilink5.DiLink5Platform.isEnabled()));
+            }
+        }
+    }
+
+    /** 1 s while the feature is on, and always on DiLink 5 (its preview gate reads the poll). */
+    static long cachePollDelayMs(boolean enabled, boolean diLink5) {
+        return enabled || diLink5 ? HOT_CACHE_TTL_MS : HOT_CACHE_IDLE_POLL_MS;
+    }
+
+    private void scheduleCachePoll(long delayMs) {
+        synchronized (cachePollLock) {
+            if (cachePoll != null) cachePoll.cancel(false);
+            cachePoll = cacheScheduler.schedule(this::pollHotCache, delayMs,
+                    java.util.concurrent.TimeUnit.MILLISECONDS);
         }
     }
 
@@ -456,6 +493,8 @@ public final class ScreenDeterrent {
 
     private int requestSession() {
         if (!hotCacheEnabled) return ScreenDeterrentSession.OFF;
+        // A hidden Service Mode visit: the event still records, but nothing lights the screen.
+        if (ServiceVisit.isHidden()) return ScreenDeterrentSession.OFF;
         // DI5 owner present: surveillance keeps running there, so stay quiet (logged on the edge).
         if (diLink5CarAwake) return ScreenDeterrentSession.OFF;
         if (diLink5OwnerAtCar) return ScreenDeterrentSession.OFF;
@@ -719,9 +758,9 @@ public final class ScreenDeterrent {
         }
         session.clearCapBlock();
         cancelled.set(false);
-        // Force the cache scheduler to refresh on its next tick by writing
-        // through the same code path (idempotent).
-        refreshHotCacheFromDisk();
+        // Refresh now through the poll's own path, which also moves it back to 1 s at once
+        // after a UI enable instead of waiting out the idle period.
+        pollHotCache();
     }
 
     // ── fire() — the executor-thread render loop ───────────────────────────

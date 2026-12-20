@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title data-i18n="daemons.page_title">Daemons — OverDrive</title>
+    <title data-i18n="daemons.page_title">Background services — OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=42"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="stylesheet" href="../shared/daemons.css?v=2">
@@ -19,16 +19,16 @@
                 <button class="menu-toggle" onclick="toggleSidebar()">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/></svg>
                 </button>
-                <span style="font-weight:600;" data-i18n="daemons.nav">Daemons</span>
+                <span style="font-weight:600;" data-i18n="daemons.nav">Background services</span>
                 <div style="width:40px;"></div>
             </div>
             <header class="page-header">
-                <h1 class="page-title" data-i18n="daemons.page_title">Daemons</h1>
+                <h1 class="page-title" data-i18n="daemons.page_title">Background services</h1>
             </header>
             <div class="page-body">
                 <div class="card">
                     <div class="card-header">
-                        <div class="card-title"><span data-i18n="daemons.nav">Daemons</span></div>
+                        <div class="card-title"><span data-i18n="daemons.nav">Background services</span></div>
                         <span class="status-badge inactive" id="summaryBadge">—</span>
                     </div>
                     <div class="card-body">
@@ -47,7 +47,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" id="wifiAutoEnableLabel" data-i18n="daemons.wifi_auto_enable_title">Wi-Fi</div>
-                                <div class="setting-desc" id="wifiAutoEnableDesc" data-i18n="daemons.wifi_auto_enable_desc">Turns Wi-Fi on or off now. When off, OverDrive's Sentry daemons will not turn it back on.</div>
+                                <div class="setting-desc" id="wifiAutoEnableDesc" data-i18n="daemons.wifi_auto_enable_desc">Turns Wi-Fi on or off now. While it is off, OverDrive will not turn it back on by itself.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -64,7 +64,8 @@
                     </div>
                     <div class="card-body">
                         <div id="tunnelList"><p class="pr-note">—</p></div>
-                        <p class="pr-note" data-i18n="daemons.service_setup_note">Service start, stop and setup remain in Settings → Daemons in the OverDrive app in the car.</p>
+                        <p class="pr-note" data-i18n="daemons.service_setup_note">Service start, stop and setup remain in Settings → Background services in the OverDrive app in the car.</p>
+                        <p class="pr-note" style="margin-top:8px;"><span data-i18n="muse.daemons_tunnel_note">Muse reaches the car through this link.</span> <a href="muse.html" style="color:var(--brand-primary);text-decoration:underline;" data-i18n="muse.set_up">Set up Muse</a></p>
                     </div>
                 </div>
                 <!-- #1670: paste the Cloudflared token here instead of typing it on the car keyboard. -->
@@ -95,6 +96,7 @@
                         </div>
                         <p class="pr-note" id="cfStatus" role="status" hidden></p>
                         <p class="pr-note" data-i18n="daemons.cf_note">Changes apply the next time Cloudflared starts. A wrong token can cut off remote access through Cloudflare until it is fixed from the car.</p>
+                        <p class="pr-note" style="margin-top:8px;"><span data-i18n="muse.daemons_cf_note">A named tunnel gives Muse a link that doesn't change.</span> <a href="muse.html" style="color:var(--brand-primary);text-decoration:underline;" data-i18n="muse.set_up">Set up Muse</a></p>
                     </div>
                 </div>
             </div>
@@ -102,7 +104,7 @@
     </div>
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/daemons.js?v=4"></script>

@@ -129,6 +129,11 @@ class WireGuardLauncher(
             val first = addresses?.optString(0, "").orEmpty()
             return first.takeIf { it.isNotEmpty() }
         }
+
+        /** [isRunning]'s verdict from a shared [ProcessSnapshot]. */
+        @JvmStatic
+        fun isRunningIn(snapshot: ProcessSnapshot): Boolean =
+            snapshot.pidofOrPs(WireGuardPaths.PROCESS_NAME).isNotEmpty()
     }
 
     interface WireGuardCallback {

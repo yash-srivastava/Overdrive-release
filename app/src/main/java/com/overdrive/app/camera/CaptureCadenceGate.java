@@ -48,6 +48,11 @@ final class CaptureCadenceGate {
     private long dropped;
     private long caughtUp;
 
+    /** Rate to ask the HAL for at a target of {@code fps}: native while even cadence applies to a target this gate handles (the switch off). */
+    static int halFps(boolean evenNow, int fps) {
+        return evenNow && handles(fps) ? NATIVE_FPS : fps;
+    }
+
     /** True when a target of {@code fps} is decimated here rather than by the HAL. */
     static boolean handles(int fps) {
         return fps >= MIN_FPS && fps < NATIVE_FPS;

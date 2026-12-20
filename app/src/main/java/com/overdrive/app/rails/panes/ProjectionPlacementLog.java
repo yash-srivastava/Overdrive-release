@@ -221,23 +221,28 @@ final class ProjectionPlacementLog {
         };
     }
 
-    /** Schedules the captures for receiver {@code pkg} in pane {@code key} (pane thread). */
-    static void schedule(Handler handler, String key, @Nullable String pkg, Dims dims, @Nullable Context ctx) {
+    /**
+     * Schedules the captures for receiver {@code pkg} in pane {@code key}, whose screen there is activity
+     * {@code screenClass} (pane thread).
+     */
+    static void schedule(Handler handler, String key, @Nullable String pkg, @Nullable String screenClass, Dims dims,
+                         @Nullable Context ctx) {
         if (!ProjectionApps.isProjection(pkg)) return;
         Device device = device(ctx);
         for (long delay : DELAYS_MS) {
             String when = (delay / 1000L) + " s in";
             handler.postDelayed(() -> {
                 Geometry g = dims.now();
-                if (g != null) RUNNER.execute(() -> capture(key, pkg, when, g, device));
+                if (g != null) RUNNER.execute(() -> capture(key, pkg, screenClass, when, g, device));
             }, delay);
         }
     }
 
-    private static void capture(String key, String pkg, String when, Geometry g, Device device) {
+    private static void capture(String key, String pkg, @Nullable String screenClass, String when, Geometry g,
+                                Device device) {
         DaemonLogger logger = PaneHost.logger;
         try {
-            for (String l : report(key, pkg, when, g, device)) logger.info(l);
+            for (String l : report(key, pkg, screenClass, when, g, device)) logger.info(l);
         } catch (Throwable t) {
             logger.warn("Pane " + key + ": placement not read: " + t);
         }
@@ -249,16 +254,28 @@ final class ProjectionPlacementLog {
      * process when its pid is known; CarPlay's panel height as before, and its own process's lines.
      */
     static List<String> report(String key, String pkg, String when, Geometry g, Device device) {
+        return report(key, pkg, null, when, g, device);
+    }
+
+    /**
+     * {@link #report}, for the screen the receiver showed in the pane ({@code screenClass}, null when not known). A
+     * receiver whose screen isn't known in advance ({@link ProjectionApps#isScreen}: DiLink 5's CarPlay) has it named,
+     * so one log tells which activity that is.
+     */
+    static List<String> report(String key, String pkg, @Nullable String screenClass, String when, Geometry g,
+                               Device device) {
         String p = "Pane " + key + ": ";
-        boolean carPlay = ProjectionApps.CARPLAY.equals(pkg);
+        boolean carPlay = ProjectionApps.isCarPlay(pkg);
         StringBuilder head = new StringBuilder(p).append(carPlay ? "CarPlay" : "Android Auto").append(" placement ")
                 .append(when).append(": display ").append(g);
-        if (carPlay) {
+        if (ProjectionApps.CARPLAY.equals(pkg)) {
             String h = device.run(1_500L, "getprop", "sys.carplay.real_height");
             head.append(", sys.carplay.real_height=").append(h == null || h.trim().isEmpty() ? "?" : h.trim());
         }
-        String screen = ProjectionApps.screenOf(pkg);
-        String window = screen == null ? null : windowSize(device.windows(pkg + "/" + screen), g.displayId);
+        String known = ProjectionApps.screenOf(pkg);
+        String screen = known != null ? known : screenClass;
+        if (known == null) head.append("; screen ").append(screenClass != null ? screenClass : "unknown");
+        String window = windowSize(device.windows(screen != null ? pkg + "/" + screen : pkg), g.displayId);
         head.append("; window ").append(window != null ? window : "unreadable");
         String byTags = carPlay ? null : device.run(LOGCAT_MS, "logcat", "-d", "-v", "time",
                 "-s", "AHU.VIDEO:V", "AAPService:V", "AAPVideoActivity:V");

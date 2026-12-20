@@ -241,11 +241,14 @@ class VehicleMotionEstimator {
             speedDelta > 3.0 -> 0.55
             else -> 0.35
         }
-        // Bearing alpha: snap on a big heading change (turn), ease otherwise.
+        // Bearing alpha: at speed the course is the receiver's own filtered velocity, so take most of it and the
+        // dead-reckoned path turns with the car (an 0.08–0.22 blend at a 1 Hz cadence trailed every turn by seconds
+        // and left a U-turn heading the old way for ten); a crawl's course is noise, so ease there. A reversal at
+        // speed is more likely a bad bearing than the car's, so it has to come back before it wins.
         val bearingAlpha = when {
-            abs(NavGeometry.shortestArc(cur.bearingDeg, bearing)) > 80.0 -> 0.10
-            speedMps < 3.0 -> 0.08
-            else -> 0.22
+            speedMps < 3.0 -> 0.35
+            abs(NavGeometry.shortestArc(cur.bearingDeg, bearing)) > 100.0 -> 0.2
+            else -> 0.8
         }
 
         val (nlat, nlng) = interpolate(pred.lat, pred.lng, lat, lng, posAlpha)
@@ -423,7 +426,7 @@ class VehicleMotionEstimator {
          *  onGyroYaw() + the per-fix health assessment still run (cheap, side-effect-free);
          *  only [estimate]'s use of the result is gated, so flipping this true re-enables
          *  the whole path with no other change. */
-        private const val GYRO_FUSION_ENABLED = false
+        internal const val GYRO_FUSION_ENABLED = false
 
         private const val GOOD_ACCURACY_M = 18.0
         private const val MAX_ACCEPTED_ACCURACY_M = 55.0

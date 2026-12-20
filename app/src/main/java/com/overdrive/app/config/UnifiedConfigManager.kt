@@ -1282,16 +1282,18 @@ object UnifiedConfigManager {
                 }
             )
         }
-        // Opt-in DiLink 5 assist-off profile: one flag per driver-assistance control
-        // (CPD, LDA/LKA mode, ELKA, DMS, SLW), all default OFF. Each turns its feature off
-        // at every ignition. Runtime eligibility additionally requires DiLink 5 mode
-        // AND an explicitly confirmed sealion7 selection (modelSource != unset) —
-        // evaluated by the applier in the app process, never here.
+        // Do not activate saved dedicated-profile choices on a different platform.
+        if (!vehicle.has("assistOffLdaParked")) vehicle.put("assistOffLdaParked", false)
+        if (!vehicle.has("assistOffCpdParked")) vehicle.put("assistOffCpdParked", false)
+        if (!vehicle.has("assistOffSlwParked")) vehicle.put("assistOffSlwParked", false)
         if (!vehicle.has("assistOffCpd")) vehicle.put("assistOffCpd", false)
         if (!vehicle.has("assistOffLda")) vehicle.put("assistOffLda", false)
         if (!vehicle.has("assistOffElka")) vehicle.put("assistOffElka", false)
         if (!vehicle.has("assistOffDms")) vehicle.put("assistOffDms", false)
         if (!vehicle.has("assistOffSlw")) vehicle.put("assistOffSlw", false)
+        if (!vehicle.has("assistOffChime")) vehicle.put("assistOffChime", false)
+        // DiLink 5 DMS choice: "all" off (default) or "distraction" alerts only.
+        if (!vehicle.has("assistOffDmsMode")) vehicle.put("assistOffDmsMode", "all")
         // Owner opt-in, default OFF: apply the selected switch-offs even when already driving.
         if (!vehicle.has("assistOffWhileDriving")) vehicle.put("assistOffWhileDriving", false)
         // Optional native vehicle writes remain unavailable until the owner explicitly selects
@@ -1424,8 +1426,9 @@ object UnifiedConfigManager {
             if (isCacheFresh(configFile)) {
                 return cached
             }
-            if (android.os.Process.myUid() == SHELL_DAEMON_UID
-                    && revalidateCacheByContent(configFile, cached)) {
+            // Both processes: the app's 10 s pollers would otherwise reparse on every tick.
+            // A pending backup promotion keeps reparsing, since only a reparse retries it.
+            if (pendingRootPromotion == null && revalidateCacheByContent(configFile, cached)) {
                 return cached
             }
         }
@@ -2819,16 +2822,6 @@ object UnifiedConfigManager {
         try {
             (loadConfig().optJSONObject("surveillance")?.optBoolean(
                 com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_OPT_IN, false)) ?: false
-        } catch (t: Throwable) { false }
-
-    /** BYD100F only (#1911): the owner's test switch that lifts the parked Sentry 4-minute
-     *  camera limit ([com.overdrive.app.camera.Byd100fParkedWindow]). Fail-CLOSED (false); has
-     *  no effect unless [isByd100fParkedSentryEnabled] is also on. */
-    @JvmStatic
-    fun isByd100fParkedNoTimeLimitEnabled(): Boolean =
-        try {
-            (loadConfig().optJSONObject("surveillance")?.optBoolean(
-                com.overdrive.app.camera.Byd100fParkedSentryGate.KEY_NO_TIME_LIMIT, false)) ?: false
         } catch (t: Throwable) { false }
 
     /** The hotspot config section — the USER'S INTENT for the WiFi hotspot:

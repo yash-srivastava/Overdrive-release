@@ -209,7 +209,7 @@ public class CameraDaemonRestartSafetyContractTest {
                 "app/src/main/assets/server-i18n/en.json");
 
         assertTrue(actions.contains("applyCurrentAccState"));
-        assertTrue(messages.contains("all OverDrive daemons after ACC turns off"));
+        assertTrue(messages.contains("shuts OverDrive down completely once the car is off"));
 
         int operatingModePost = handler.indexOf("// Operating mode:");
         int persist = handler.indexOf("UnifiedConfigManager.updateValues(", operatingModePost);
@@ -442,6 +442,25 @@ public class CameraDaemonRestartSafetyContractTest {
         // so the 1s outlier this replaced is the false-positive risk.
         assertTrue(body.contains(".joinFullDeadline(deadDrainer, 2000, interrupted)"));
         assertFalse(body.contains(", 1000, interrupted"));
+    }
+
+    @Test
+    public void parkedWatchdogOmitsOnlyFirstAttemptOffSuccessLogs()
+            throws IOException {
+        String source = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/daemon/CameraDaemon.java");
+        int start = source.indexOf("private static AccProbeResult probeAccStateWithBackoff(");
+        int end = source.indexOf("/**", start);
+        assertTrue(start >= 0 && end > start);
+        String body = source.substring(start, end);
+
+        assertOrdered(body,
+                "if (!\"disarm-watchdog\".equals(tag) || !reading || attempt > 0) {",
+                "log(\"ACC HW probe (",
+                "}",
+                "return new AccProbeResult(reading, true, sourceElapsedMs.get());",
+                "returned no clean power level; retrying",
+                "remained untrustworthy");
     }
 
     private static void assertOrdered(String source, String... needles) {

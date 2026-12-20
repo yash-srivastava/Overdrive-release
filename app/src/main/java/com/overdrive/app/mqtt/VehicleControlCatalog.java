@@ -320,6 +320,9 @@ public final class VehicleControlCatalog {
                 // cloud both have three levels, so retain "medium" as a high alias without
                 // advertising it or allowing the old raw "3" value through.
                 if (isSeatClimateControl() && "medium".equalsIgnoreCase(value)) return "high";
+                // seat-levels: a seat's third level is no advertised option; the seat's own handler takes it only
+                // where the seat proved one, and refuses it everywhere else
+                if (isSeatClimateControl() && SEAT_THIRD.equalsIgnoreCase(value)) return SEAT_THIRD;
                 if (options == null) return null;
                 for (String option : options) {
                     if (option.equalsIgnoreCase(value)) return option;
@@ -848,9 +851,25 @@ public final class VehicleControlCatalog {
         return VehicleCommandRouter.hasFreshCompleteSeatState(s);
     }
     private static final List<String> SEAT_LEVELS = java.util.Arrays.asList("off", "low", "high");
-    private static int seatLevel(String payload) {
-        if ("medium".equalsIgnoreCase(payload.trim())) return 2;
-        return SEAT_LEVELS.indexOf(payload.trim().toLowerCase());
+    /**
+     * A seat's third level, as the launcher's car control tiles ask for it: taken only where the
+     * seat proved one (its top level 3), refused elsewhere. Home Assistant's options stay
+     * off/low/high, so a car with two levels never offers a third.
+     */
+    static final String SEAT_THIRD = "max";
+    /**
+     * The level {@code payload} asks for (0..3), or -1 for none this seat takes. {@code top} (2 or 3) is asked only
+     * for "max", so the usual words never touch the seat's proof.
+     */
+    static int seatLevel(String payload, java.util.function.IntSupplier top) {
+        String p = payload == null ? "" : payload.trim().toLowerCase(java.util.Locale.ROOT);
+        if ("medium".equals(p)) return 2;
+        if (SEAT_THIRD.equals(p)) return top.getAsInt() >= 3 ? 3 : -1;
+        return SEAT_LEVELS.indexOf(p);
+    }
+    /** The select's state for {@code level}: a third level reads high, as the automations' word for it. */
+    static String seatOption(int level) {
+        return SEAT_LEVELS.get(Math.max(0, Math.min(level, SEAT_LEVELS.size() - 1)));
     }
     private static long seatSnapshotAtMs(BydVehicleData s, boolean fresh) {
         return fresh ? s.seatClimateAtMs : 0L;
@@ -965,6 +984,32 @@ public final class VehicleControlCatalog {
             }
             return null;
         }));
+        // ── Rear cabin — own keys, separate from the front-zone climate above ──
+        // Offered only where the rear capability answers (M6/eMax 7 DiLink 3.0
+        // verified; other trims stay hidden until confirmed). State comes from
+        // telemetry (collectAc publishes rear_ac_power/rear_ac_fan); the command
+        // echoes optimistically like the other switches.
+        register(withAvailable(sw("rear_ac_power", "Rear AC", "mdi:air-conditioner", null,
+                "rear_ac_power", "1", "0",
+                (sub, payload, snap) -> ControlAction.echo(
+                        new VehicleCommandRouter.RearAcPowerCommand(truthy(payload)),
+                        "rear_ac_power", truthy(payload) ? "1" : "0"),
+                snap -> {
+                    if (snap == null) return null;
+                    if (snap.rearAcPower == 1) return Boolean.TRUE;
+                    if (snap.rearAcPower == 0) return Boolean.FALSE;
+                    return null;
+                }), snap -> com.overdrive.app.byd.BydDataCollector.getInstance()
+                .isRearAcSupported()));
+        register(withAvailable(number("rear_ac_fan", "Rear Fan", "mdi:fan", null,
+                "rear_ac_fan", 1, 4, 1, null,
+                (sub, payload, snap) -> {
+                    int f = pInt(payload, 0);
+                    if (f < 1 || f > 4) return null;
+                    return ControlAction.echo(new VehicleCommandRouter.RearAcFanCommand(f),
+                            "rear_ac_fan", String.valueOf(f));
+                }), snap -> com.overdrive.app.byd.BydDataCollector.getInstance()
+                .isRearAcSupported()));
         // The normal HA climate entity keeps its standard in-car 17..33 C controls.
         // This cloud-only text entity supplies OPENAIR's exact 15..31 C / 10..30 minute
         // shape for off-car automations without repurposing a temperature write into a start.
@@ -1012,43 +1057,47 @@ public final class VehicleControlCatalog {
         // ── Seat heating (driver/passenger) — select off/low/high ───────
         register(withAvailable(select("seat_heat_driver", "Driver Seat Heating", "mdi:car-seat-heater", null,
                 "seat_heat_driver", SEAT_LEVELS, (sub, payload, snap) -> {
-            int lvl = seatLevel(payload);
+            int lvl = seatLevel(payload, () -> BydDataCollector.getInstance().getSeatHeatingTopLevel(1));
+            if (lvl < 0) return null;
             boolean fresh = hasCurrentCompleteSeatState(snap);
             VehicleCommand c = new VehicleCommandRouter.SeatHeatCommand(1, lvl,
                     lvl, seatCool(snap, 0), seatHeat(snap, 1), seatCool(snap, 1),
                     true, seatSnapshotAtMs(snap, fresh));
-            return ControlAction.echo(c, "seat_heat_driver", SEAT_LEVELS.get(lvl));
+            return ControlAction.echo(c, "seat_heat_driver", seatOption(lvl));
         }), snap -> !Boolean.FALSE.equals(
                 BydDataCollector.getInstance().getSeatHeatingSupport(1))));
         register(withAvailable(select("seat_heat_passenger", "Passenger Seat Heating", "mdi:car-seat-heater", null,
                 "seat_heat_passenger", SEAT_LEVELS, (sub, payload, snap) -> {
-            int lvl = seatLevel(payload);
+            int lvl = seatLevel(payload, () -> BydDataCollector.getInstance().getSeatHeatingTopLevel(2));
+            if (lvl < 0) return null;
             boolean fresh = hasCurrentCompleteSeatState(snap);
             VehicleCommand c = new VehicleCommandRouter.SeatHeatCommand(2, lvl,
                     seatHeat(snap, 0), seatCool(snap, 0), lvl, seatCool(snap, 1),
                     true, seatSnapshotAtMs(snap, fresh));
-            return ControlAction.echo(c, "seat_heat_passenger", SEAT_LEVELS.get(lvl));
+            return ControlAction.echo(c, "seat_heat_passenger", seatOption(lvl));
         }), snap -> !Boolean.FALSE.equals(
                 BydDataCollector.getInstance().getSeatHeatingSupport(2))));
 
         // ── Seat ventilation (driver/passenger) — select ────────────────
         register(select("seat_vent_driver", "Driver Seat Ventilation", "mdi:car-seat-cooler", null,
                 "seat_vent_driver", SEAT_LEVELS, (sub, payload, snap) -> {
-            int lvl = seatLevel(payload);
+            int lvl = seatLevel(payload, () -> BydDataCollector.getInstance().getSeatCoolingTopLevel(1));
+            if (lvl < 0) return null;
             boolean fresh = hasCurrentCompleteSeatState(snap);
             VehicleCommand c = new VehicleCommandRouter.SeatVentCommand(1, lvl,
                     seatHeat(snap, 0), lvl, seatHeat(snap, 1), seatCool(snap, 1),
                     true, seatSnapshotAtMs(snap, fresh));
-            return ControlAction.echo(c, "seat_vent_driver", SEAT_LEVELS.get(lvl));
+            return ControlAction.echo(c, "seat_vent_driver", seatOption(lvl));
         }));
         register(select("seat_vent_passenger", "Passenger Seat Ventilation", "mdi:car-seat-cooler", null,
                 "seat_vent_passenger", SEAT_LEVELS, (sub, payload, snap) -> {
-            int lvl = seatLevel(payload);
+            int lvl = seatLevel(payload, () -> BydDataCollector.getInstance().getSeatCoolingTopLevel(2));
+            if (lvl < 0) return null;
             boolean fresh = hasCurrentCompleteSeatState(snap);
             VehicleCommand c = new VehicleCommandRouter.SeatVentCommand(2, lvl,
                     seatHeat(snap, 0), seatCool(snap, 0), seatHeat(snap, 1), lvl,
                     true, seatSnapshotAtMs(snap, fresh));
-            return ControlAction.echo(c, "seat_vent_passenger", SEAT_LEVELS.get(lvl));
+            return ControlAction.echo(c, "seat_vent_passenger", seatOption(lvl));
         }));
 
         // ── Steering-wheel heating — switch (live readback where reported) ─

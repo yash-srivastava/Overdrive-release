@@ -25,6 +25,12 @@ public final class ShortcutTokens {
     /** lastUsed is kept in memory on every use and written at most this often. */
     private static final long LAST_USED_PERSIST_SEC = 10 * 60;
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** This process in temp-file names: two daemons may write the file, never through the same temp file. */
+    private static final String TMP_OWNER = processTag();
+    /** Tokens dropped by a cut but not yet written out, kept at most. */
+    private static final int MAX_DROPPED = 64;
+    /** A temp file left this long by a write that never finished is removed. */
+    private static final long STALE_TMP_MS = 60_000L;
 
     /** Writes the file owner-only; replaced in tests (the Android call isn't available there). */
     interface Chmod {
@@ -59,6 +65,20 @@ public final class ShortcutTokens {
     private static final Map<String, Entry> tokens = new LinkedHashMap<>();
     private static long loadedMtime = -1L;
     private static long persistedLastUsedSec = 0L;
+    /**
+     * Ids a cut (dropOtherSecrets) removed that the file may still hold: dropped from every read until a write
+     * without them lands, and kept in a sidecar file too, so a restart or another daemon keeps them.
+     */
+    private static final java.util.LinkedHashSet<String> dropped = new java.util.LinkedHashSet<>();
+    /** The sidecar lacks some of {@link #dropped}. */
+    private static boolean droppedDirty = false;
+    // The sidecar as this process last merged or wrote it (-1: not known); only that one may be deleted.
+    private static long droppedMtime = -1L;
+    private static long droppedLength = -1L;
+    // A sidecar that couldn't be parsed: not read again until it changes, never counted as merged.
+    private static long droppedBadMtime = -1L;
+    private static long droppedBadLength = -1L;
+    private static boolean tempsSwept = false;
 
     private ShortcutTokens() {}
 
@@ -140,6 +160,149 @@ public final class ShortcutTokens {
         return out;
     }
 
+    /**
+     * {@code secret} is now the device secret (a new access code, a restored backup): tokens made with any other
+     * are deleted now, so that secret coming back later can't revive them. True when any was. They stay deleted in
+     * memory even if this write fails; the next write carries it.
+     */
+    static boolean dropOtherSecrets(String secret) {
+        if (secret == null || secret.isEmpty()) return false;
+        String tag = keyTag(secret);
+        if (tag.isEmpty()) return false;
+        synchronized (ShortcutTokens.class) {
+            return cutLocked(tag);
+        }
+    }
+
+    // The cut is applied to what is on disk now (never to an older copy, so nothing stale is written back). The ids
+    // it removes stay dropped from every read, retried on every use, until a write without them lands.
+    private static boolean cutLocked(String tag) {
+        readDroppedLocked();
+        loadedMtime = -1L;
+        reloadLocked();
+        boolean any = false;
+        java.util.Iterator<Entry> it = tokens.values().iterator();
+        while (it.hasNext()) {
+            Entry e = it.next();
+            if (!e.keyTag.equals(tag)) {
+                it.remove();
+                dropLocked(e.id);
+                any = true;
+            }
+        }
+        if (any || !dropped.isEmpty()) {
+            writeDroppedLocked();
+            persistLocked();
+        }
+        return any;
+    }
+
+    private static void dropLocked(String id) {
+        droppedDirty = true;
+        dropped.remove(id);
+        dropped.add(id);
+        java.util.Iterator<String> it = dropped.iterator();
+        while (dropped.size() > MAX_DROPPED && it.hasNext()) {
+            it.next();
+            it.remove();
+        }
+    }
+
+    private static File droppedFile() {
+        return new File(file + ".revoked");
+    }
+
+    // Takes in the sidecar's ids when it changed. Its stamp is kept only once its ids are merged, so a sidecar this
+    // process hasn't read is never deleted.
+    private static void readDroppedLocked() {
+        File side = droppedFile();
+        boolean exists = side.exists();
+        long mtime = exists ? side.lastModified() : 0L;
+        long length = exists ? side.length() : 0L;
+        if (mtime == droppedMtime && length == droppedLength) return;
+        if (!exists) {
+            droppedMtime = 0L;
+            droppedLength = 0L;
+            return;
+        }
+        if (mtime == droppedBadMtime && length == droppedBadLength) return;
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new FileReader(side))) {
+            String line;
+            while ((line = reader.readLine()) != null) sb.append(line);
+        } catch (Exception readError) {
+            // Tried again next time.
+            return;
+        }
+        JSONArray ids;
+        try {
+            ids = new JSONObject(sb.toString()).optJSONArray("ids");
+        } catch (Exception damaged) {
+            // Adds nothing, and stays until the next sidecar write replaces it.
+            droppedBadMtime = mtime;
+            droppedBadLength = length;
+            return;
+        }
+        boolean dirty = droppedDirty;
+        for (int i = 0; ids != null && i < ids.length(); i++) {
+            Object id = ids.opt(i);
+            if (id instanceof String && validId((String) id) && !dropped.contains(id)) dropLocked((String) id);
+        }
+        droppedDirty = dirty;
+        // Changed while it was read: merged again next time, so it isn't taken for this content.
+        if (side.lastModified() == mtime && side.length() == length) {
+            droppedMtime = mtime;
+            droppedLength = length;
+        }
+    }
+
+    // Owner-only, written whole then renamed in, before the main file is written.
+    private static void writeDroppedLocked() {
+        if (!droppedDirty) return;
+        File side = droppedFile();
+        File tmp = tempFor(side);
+        try {
+            JSONArray ids = new JSONArray();
+            for (String id : dropped) ids.put(id);
+            String content = new JSONObject().put("v", 1).put("ids", ids).toString();
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                chmod.ownerOnly(tmp.getPath());
+                out.write(content.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            if (!tmp.renameTo(side)) {
+                tmp.delete();
+                return;
+            }
+            droppedDirty = false;
+            droppedMtime = side.lastModified();
+            droppedLength = side.length();
+        } catch (Exception e) {
+            tmp.delete();
+        }
+    }
+
+    // A unique temp file beside target; at this process's first write, old ones a crash left are removed.
+    private static File tempFor(File target) {
+        if (!tempsSwept) {
+            tempsSwept = true;
+            try {
+                File main = new File(file);
+                File dir = main.getAbsoluteFile().getParentFile();
+                final String prefix = main.getName() + ".";
+                File[] old = dir == null ? null
+                        : dir.listFiles((d, name) -> name.startsWith(prefix) && name.endsWith(".tmp"));
+                long cutoff = System.currentTimeMillis() - STALE_TMP_MS;
+                for (int i = 0; old != null && i < old.length; i++) {
+                    if (old[i].lastModified() < cutoff) old[i].delete();
+                }
+            } catch (Throwable ignored) {
+                // Only tidiness.
+            }
+        }
+        return new File(target.getPath() + "." + TMP_OWNER + "-" + Long.toHexString(RANDOM.nextLong()) + ".tmp");
+    }
+
     static boolean validId(String id) {
         if (id == null || id.length() != 22) return false;
         for (int i = 0; i < id.length(); i++) {
@@ -180,8 +343,19 @@ public final class ShortcutTokens {
         return sb.toString().trim();
     }
 
-    // A missing file means no tokens; an unreadable one keeps memory until it is next rewritten.
     private static void refreshLocked() {
+        readDroppedLocked();
+        reloadLocked();
+        if (!dropped.isEmpty()) {
+            // A cut's write hasn't landed: memory stays without its ids, and it is written again now.
+            tokens.keySet().removeAll(dropped);
+            writeDroppedLocked();
+            persistLocked();
+        }
+    }
+
+    // A missing file means no tokens; an unreadable one keeps memory until it is next rewritten.
+    private static void reloadLocked() {
         File f = new File(file);
         long mtime = f.exists() ? f.lastModified() : 0L;
         if (mtime == loadedMtime) return;
@@ -193,6 +367,7 @@ public final class ShortcutTokens {
         Map<String, Entry> read = readFile(f);
         loadedMtime = mtime;
         if (read == null) return;
+        read.keySet().removeAll(dropped);
         for (Entry e : read.values()) {
             Entry known = tokens.get(e.id);
             if (known != null && known.lastUsedSec > e.lastUsedSec) e.lastUsedSec = known.lastUsedSec;
@@ -229,7 +404,7 @@ public final class ShortcutTokens {
     // Owner-only (0600), written whole then renamed in.
     private static boolean persistLocked() {
         File f = new File(file);
-        File tmp = new File(file + ".tmp");
+        File tmp = tempFor(f);
         try {
             JSONArray rows = new JSONArray();
             long newestUse = 0L;
@@ -240,7 +415,6 @@ public final class ShortcutTokens {
                 newestUse = Math.max(newestUse, e.lastUsedSec);
             }
             String content = new JSONObject().put("v", 1).put("tokens", rows).toString();
-            tmp.delete();
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
                 chmod.ownerOnly(tmp.getPath());
                 out.write(content.getBytes(StandardCharsets.UTF_8));
@@ -252,10 +426,33 @@ public final class ShortcutTokens {
             }
             loadedMtime = f.lastModified();
             persistedLastUsedSec = Math.max(persistedLastUsedSec, newestUse);
+            // What was written is memory, which never holds a dropped id.
+            if (!dropped.isEmpty() || droppedMtime > 0L) {
+                dropped.clear();
+                droppedDirty = false;
+                // Deleted only while it is still the one this process merged or wrote.
+                File side = droppedFile();
+                if (!side.exists()) {
+                    droppedMtime = 0L;
+                    droppedLength = 0L;
+                } else if (side.lastModified() == droppedMtime && side.length() == droppedLength && side.delete()) {
+                    droppedMtime = 0L;
+                    droppedLength = 0L;
+                }
+            }
             return true;
         } catch (Exception e) {
             tmp.delete();
             return false;
+        }
+    }
+
+    // The pid when Android can say (it can't in a JVM test), for temp-file names.
+    private static String processTag() {
+        try {
+            return Integer.toString(android.os.Process.myPid());
+        } catch (Throwable t) {
+            return "p";
         }
     }
 
@@ -265,6 +462,13 @@ public final class ShortcutTokens {
             tokens.clear();
             loadedMtime = -1L;
             persistedLastUsedSec = 0L;
+            dropped.clear();
+            droppedDirty = false;
+            droppedMtime = -1L;
+            droppedLength = -1L;
+            droppedBadMtime = -1L;
+            droppedBadLength = -1L;
+            tempsSwept = false;
         }
     }
 }

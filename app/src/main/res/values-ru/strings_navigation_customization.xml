@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_navigation_title">Навигация</string>
+    <string name="settings_navigation_title">Меню навигации</string>
     <string name="settings_navigation_subtitle">Выберите, какие дополнительные разделы будут закреплены в левом меню.</string>
-    <string name="settings_navigation_fixed_hint">Приборная панель, настройки и сведения о приложении доступны всегда.</string>
-    <string name="settings_navigation_reset">Сброс по умолчанию</string>
+    <string name="settings_navigation_fixed_hint">Разделы «Главная», «Настройки» и «О приложении» доступны всегда.</string>
+    <string name="settings_navigation_reset">Вернуть настройки по умолчанию</string>
     <string name="settings_navigation_reset_done">Меню восстановлено</string>
     <string name="settings_navigation_shown">отображается</string>
-    <string name="settings_navigation_hidden">скрыто</string>
+    <string name="settings_navigation_hidden">не отображается</string>
     <string name="settings_navigation_option_state">%1$s, %2$s в меню</string>
 </resources>

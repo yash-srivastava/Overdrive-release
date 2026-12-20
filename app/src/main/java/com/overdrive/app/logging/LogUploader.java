@@ -212,7 +212,7 @@ public final class LogUploader {
         String s = new String(out, java.nio.charset.StandardCharsets.UTF_8);
         if (start > 0) {
             int nl = s.indexOf('\n');
-            if (nl >= 0 && nl + 1 < s.length()) s = s.substring(nl + 1);
+            s = nl >= 0 ? s.substring(nl + 1) : "";
         }
         return s;
     }
@@ -236,7 +236,7 @@ public final class LogUploader {
             String s = new String(buf, java.nio.charset.StandardCharsets.UTF_8);
             if (start > 0) {
                 int nl = s.indexOf('\n');
-                if (nl >= 0 && nl + 1 < s.length()) s = s.substring(nl + 1);
+                s = nl >= 0 ? s.substring(nl + 1) : "";
             }
             return s;
         }
@@ -275,12 +275,101 @@ public final class LogUploader {
     private static final Pattern QUERY_TOKEN_REDACTOR =
             Pattern.compile("([?&]t=)[A-Za-z0-9._~-]{20,}");
 
+    // Redact exported network locations, not the live logs or tunnel configuration.
+    private static final Pattern URL_REDACTOR = Pattern.compile(
+            // Stop before a JSON-escaped quote as well as a literal quote.
+            "(?i)\\b[a-z][a-z0-9+.-]*://(?:(?!\\\\\")[^\\s\"'<>])++");
+    private static final Pattern IPV4_REDACTOR = Pattern.compile(
+            // Go JSON logs escape '>' in socket arrows; its final hex digit is a word character.
+            "(?:(?<![\\w.])|(?<=\\\\u003[eE]))(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?!\\w|\\.[0-9])");
+    private static final Pattern IPV6_CANDIDATE = Pattern.compile(
+            "(?i)(?<![\\w:])(?:[0-9a-f]{0,4}:){2,8}"
+                    + "(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[0-9a-f]{0,4})"
+                    + "(?:%[\\w.~-]+)?(?![\\w:])");
+    private static final Pattern HOST_PORT_REDACTOR = Pattern.compile(
+            "(?i)(?<![\\w.-])(?:[a-z0-9-]+\\.){1,20}"
+                    + "(?!(?:java|kt|kts|go|cpp|c|h|js|ts|xml|json|so|py):)[a-z][a-z0-9-]*"
+                    + "(?=:[0-9]{1,5}\\b)");
+    private static final Pattern DNS_HOST_REDACTOR = Pattern.compile(
+            "(?i)(\\b(?:lookup|unable to resolve host)\\s+[\"']?)([a-z0-9-]+(?:\\.[a-z0-9-]+){1,20})");
+    private static final Pattern ZROK_HOST_REDACTOR = Pattern.compile(
+            "(?i)(?<![\\w.-])[a-z0-9-]+\\.share\\.zrok\\.io(?![\\w.-])");
+    // Cloud MQTT topics contain the account identifier; zrok JSON records can expose
+    // the reserved share name even after its URL has been masked.
+    private static final Pattern CLOUD_TOPIC_REDACTOR = Pattern.compile(
+            "(?i)(?<![\\w/])((?:oversea|dynasty)/res/)[A-Za-z0-9._-]+");
+    private static final Pattern TUNNEL_ID_REDACTOR = Pattern.compile(
+            "(?i)(\"(?:serviceName|sessionId)\"\\s*:\\s*\")"
+                    + "(?:[^\"\\\\\\r\\n]|\\\\.)*(\")");
+    // OpenZiti also writes the service name under "service" and repeats IDs in msg.
+    private static final Pattern ZITI_SERVICE_REDACTOR = Pattern.compile(
+            "(?m)^(?=[^\\r\\n]*\"func\"\\s*:\\s*\"github\\.com/openziti/)"
+                    + "([^\\r\\n]*?\"service\"\\s*:\\s*\")"
+                    + "(?:[^\"\\\\\\r\\n]|\\\\.)*(\")");
+    private static final Pattern ZITI_MESSAGE_REDACTOR = Pattern.compile(
+            "(\"msg\"\\s*:\\s*\"(?:failure creating (?:Bind|Dial) session to service "
+                    + "|failed to (?:to )?refresh session ))[A-Za-z0-9._-]+(?=\")");
+    private static final String COORDINATE = "[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?";
+    private static final Pattern GPS_PAIR_REDACTOR = Pattern.compile(
+            "(?i)(\\bGPS:\\s*)" + COORDINATE + "\\s*,\\s*" + COORDINATE);
+    private static final Pattern GPS_FIELD_REDACTOR = Pattern.compile(
+            "(?i)(\\b(?:lat(?:itude)?|lon(?:gitude)?|lng)\"?\\s*[:=]\\s*\"?)" + COORDINATE);
+
+    // Full vehicle identifiers in collector diagnostics; leave already masked VINs alone.
+    private static final Pattern VIN_REDACTOR = Pattern.compile(
+            "(?i)(\\bvin\"?\\s*[:=]\\s*\"?)[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9])");
+
+    // A 6-group MAC (aa:bb:cc:dd:ee:ff or aa-bb-…); never part of a longer hex run, so hex dumps stay whole.
+    private static final Pattern MAC_REDACTOR = Pattern.compile(
+            "(?i)(?<![0-9a-f]|[0-9a-f][:-])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f]|[:-][0-9a-f])");
+
+    /** Replaces MAC-shaped tokens with {@code [REDACTED_MAC]}. */
+    public static String redactMacs(String s) {
+        return s == null ? null : MAC_REDACTOR.matcher(s).replaceAll("[REDACTED_MAC]");
+    }
+
+    /** The upload redaction, for a log line written by code outside this package. */
+    public static String redactLine(String s) {
+        return redact(s);
+    }
+
+    // Validate colon-separated candidates without DNS or confusing timestamps/MACs with IPv6.
+    private static String redactIpv6(String text) {
+        Matcher matcher = IPV6_CANDIDATE.matcher(text);
+        StringBuffer out = new StringBuffer();
+        while (matcher.find()) {
+            String literal = matcher.group();
+            String address = literal.split("%", 2)[0];
+            boolean compressed = address.contains("::");
+            int groups = 0;
+            for (String part : address.split(":")) {
+                if (!part.isEmpty()) groups += part.contains(".") ? 2 : 1;
+            }
+            if (compressed ? groups < 8 : groups == 8) {
+                matcher.appendReplacement(out, "[REDACTED_IP]");
+            }
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
     static String redact(String s) {
         if (s == null) return null;
-        String out = s;
-        // Telegram token → mask whole match (covers both bare and bot<token> URL forms).
+        String out = URL_REDACTOR.matcher(s).replaceAll("[REDACTED_URL]");
+        // Telegram token → mask whole match outside already-redacted URLs.
         out = REDACTORS[0].matcher(out).replaceAll("[REDACTED_TOKEN]");
         out = REDACTORS[1].matcher(out).replaceAll("$1[REDACTED]");
+        out = redactIpv6(out); // before IPv4, to cover IPv4-mapped IPv6 literals
+        out = out.replace("[[REDACTED_IP]]", "[REDACTED_IP]");
+        out = redactMacs(out);
+        out = IPV4_REDACTOR.matcher(out).replaceAll("[REDACTED_IP]");
+        out = HOST_PORT_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
+        out = DNS_HOST_REDACTOR.matcher(out).replaceAll("$1[REDACTED_HOST]");
+        out = ZROK_HOST_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
+        out = CLOUD_TOPIC_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
+        out = TUNNEL_ID_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
+        out = ZITI_SERVICE_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
+        out = ZITI_MESSAGE_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         // key=value → keep the key, mask the value.
         Matcher m = REDACTORS[2].matcher(out);
         StringBuffer sb = new StringBuffer();
@@ -291,7 +380,10 @@ public final class LogUploader {
         out = sb.toString();
         out = PROSE_DEVICE_ID_REDACTOR.matcher(out).replaceAll("$1$2[REDACTED]");
         // Query-param thumb tokens → keep the key, mask the value.
-        return QUERY_TOKEN_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
+        out = QUERY_TOKEN_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
+        out = GPS_PAIR_REDACTOR.matcher(out).replaceAll("$1[REDACTED_COORDINATE]");
+        out = GPS_FIELD_REDACTOR.matcher(out).replaceAll("$1[REDACTED_COORDINATE]");
+        return VIN_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
     }
 
     /**

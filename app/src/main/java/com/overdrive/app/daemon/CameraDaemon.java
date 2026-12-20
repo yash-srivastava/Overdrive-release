@@ -675,9 +675,8 @@ public class CameraDaemon {
                     + ")");
         }
         log("PID: " + android.os.Process.myPid() + ", UID: " + android.os.Process.myUid());
-
-        // Grant all manifest permissions via shell (supplements PermissionBypassContext)
-        PermissionGranter.grantAllPermissions(APP_PACKAGE_NAME());
+        // Why the head unit last booted (background thread, logging only).
+        BootReasonLog.logAsync("camera", false, CameraDaemon::log);
 
         // Global exception handler - NEVER let the daemon die from uncaught exceptions
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
@@ -753,6 +752,22 @@ public class CameraDaemon {
         // Camera scan disabled — opening/closing all camera IDs can briefly
         // disrupt the BYD dashcam. Camera ID is auto-detected in GpuSurveillancePipeline.init()
 
+        // A Service Mode visit survives a daemon restart: its persisted gates go in here, before anything below that
+        // carries an ACC edge or starts a surface (the TCP, HTTP and IPC servers, the ACC monitor, initSurveillance,
+        // the cluster session owners, the launcher bundle). This only installs the gates and the worker; HttpServer's
+        // own start stays and changes nothing after it. The sound stop listens first, so a sound an earlier run left
+        // playing stops too.
+        try {
+            com.overdrive.app.byd.AudioPlaybackController.installServiceVisitStop();
+        } catch (Throwable error) {
+            log("Service Mode sound stop not installed: " + error.getMessage());
+        }
+        try {
+            com.overdrive.app.server.ServiceModeManager.start();
+        } catch (Throwable error) {
+            log("Service Mode startup failed: " + error.getMessage());
+        }
+
         // === RECOVERY-FIRST STARTUP ===
         // Construct + spawn the HTTP/TCP/IPC servers BEFORE any subsystem that
         // can block on external state (StorageManager mount probes,
@@ -807,6 +822,8 @@ public class CameraDaemon {
         new Thread(httpServer::start, "HttpServer").start();
         new Thread(ipcServer, "SurveillanceIPC").start();
         new Thread(aacIngestServer, "AacIngest").start();
+        // Exclusive wheel-key capture (opt-in, keymap.exclusiveCapture). Starts nothing while it is off.
+        com.overdrive.app.keygrab.KeyGrabDaemon.start(nativeLibDir);
 
         if (leavingDiLink5) {
             Thread avmCleanup = new Thread(() -> {
@@ -826,6 +843,9 @@ public class CameraDaemon {
                 sharedAppContext = createAppContext();
             } catch (Throwable ignored) {}
         }
+        // Grant all manifest permissions via shell (supplements PermissionBypassContext). After the context: its
+        // package manager says which permissions pm grant could ever change, so the rest cost no process.
+        PermissionGranter.grantAllPermissions(APP_PACKAGE_NAME(), packageManagerOf(sharedAppContext));
         // BYD SDK vehicle events on their own thread, bound before the first device is made (BydEventThread): on the
         // main thread they fell minutes behind on a drive (2026-12-05).
         if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
@@ -841,6 +861,8 @@ public class CameraDaemon {
         // Whether BYD's camera view closes by itself after R, and what OverDrive did since R when it doesn't (idle
         // between R exits).
         com.overdrive.app.camera.BydCameraViewWatch.start();
+        // OverDrive steps back while BYD's camera view is up, and non-critical work waits out the ACC-on start-up.
+        com.overdrive.app.priority.ReversePriority.start();
 
         try {
             com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
@@ -1102,7 +1124,10 @@ public class CameraDaemon {
                     if (idxOk) {
                         log("RecordingsIndex initialized in "
                                 + (System.currentTimeMillis() - t0) + "ms — kicking off async warmup");
-                        com.overdrive.app.server.RecordingsIndex.getInstance().warmupAsync();
+                        // (its full pass over every indexed file waits out the start-up and BYD's camera view; new
+                        // clips are indexed by the event queue meanwhile)
+                        com.overdrive.app.priority.ReversePriority.whenFree(
+                                com.overdrive.app.server.RecordingsIndex.getInstance()::warmupAsync);
                         try { com.overdrive.app.server.timeline.TimelineEnricher.start(); } catch (Throwable ignored) { }
                         try {
                             RecordingsIndexFileWatcher.getInstance().start();
@@ -1639,6 +1664,8 @@ public class CameraDaemon {
         com.overdrive.app.updater.AutoUpdateScheduler.start(getAppContext());
         // Library and SDK threads (H2 writers, MQTT, OkHttp, the BYD SDK's event thread) onto their tiers.
         DaemonThreads.startSweep();
+        // The BYD SDK's debug log tags quiet (again on each ACC on).
+        log(com.overdrive.app.byd.BydSdkLogQuiet.apply());
 
         // RESILIENT LOOPER: BYD framework listeners (gearbox, bodywork, etc.) can throw
         // uncaught exceptions from their internal processing (e.g., learningEPB → CarSettings
@@ -2221,8 +2248,12 @@ public class CameraDaemon {
                         + attempt + ")");
                 }
                 lastReading = reading;
-                log("ACC HW probe (" + tag + ") returned trustworthy accIsOff="
-                    + reading + " level=" + level + " on attempt " + (attempt + 1));
+                // A clean OFF is the expected result of the parked watchdog.
+                // Keep edge, retry and failure diagnostics without logging every tick.
+                if (!"disarm-watchdog".equals(tag) || !reading || attempt > 0) {
+                    log("ACC HW probe (" + tag + ") returned trustworthy accIsOff="
+                        + reading + " level=" + level + " on attempt " + (attempt + 1));
+                }
                 return new AccProbeResult(reading, true, sourceElapsedMs.get());
             }
             log("WARN: ACC HW probe (" + tag + ") attempt " + attempt
@@ -2647,8 +2678,9 @@ public class CameraDaemon {
         // reconcile cadence for the rest of the daemon's life.
         memoryLogScheduler.scheduleAtFixedRate(() -> {
             try {
-                com.overdrive.app.server.RecordingsIndex.getInstance()
-                        .requestReconcile("hourly-integrity");
+                // (not while BYD's camera view is up: it waits for it to close)
+                com.overdrive.app.priority.ReversePriority.whenFree(() -> com.overdrive.app.server.RecordingsIndex
+                        .getInstance().requestReconcile("hourly-integrity"));
             } catch (Throwable t) {
                 log("RecordingsIndex reconcile request failed: "
                     + t.getClass().getSimpleName() + ": " + t.getMessage());
@@ -2674,6 +2706,8 @@ public class CameraDaemon {
         geoBackfillScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("GeoBackfill", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
         geoBackfillScheduler.scheduleAtFixedRate(() -> {
             try {
+                // Non-critical while OverDrive steps back (BYD's camera view, the start-up): the next tick sweeps.
+                if (com.overdrive.app.priority.ReversePriority.held()) return;
                 com.overdrive.app.geo.GeoBackfillSweep.run();
             } catch (Throwable t) {
                 log("Geo backfill tick failed: "
@@ -2693,6 +2727,8 @@ public class CameraDaemon {
         // scheduleAtFixedRate cancels a recurring task on first uncaught throw.
         memoryLogScheduler.scheduleAtFixedRate(() -> {
             try {
+                // Non-critical while OverDrive steps back: the next hourly tick sends it.
+                if (com.overdrive.app.priority.ReversePriority.held()) return;
                 com.overdrive.app.analytics.AnalyticsPinger.INSTANCE.maybePing(
                     System.currentTimeMillis());
             } catch (Throwable t) {
@@ -3990,6 +4026,13 @@ public class CameraDaemon {
                     com.overdrive.app.geo.GeoCache.getInstance().flushNow();
                 } catch (Exception e) {
                     log("Shutdown hook: GeoCache flush error: " + e.getMessage());
+                }
+                // Automation run history writes are coalesced the same way; keep the runs
+                // (e.g. a car-off rule) that finished just before this shutdown.
+                try {
+                    com.overdrive.app.automation.AutomationRunHistory.flushIfLoaded();
+                } catch (Exception e) {
+                    log("Shutdown hook: automation run history flush error: " + e.getMessage());
                 }
 
                 // 1.6 Stop the OEM Dashcam pipeline outright. Pano's stop()
@@ -7832,7 +7875,7 @@ public class CameraDaemon {
                     // treat a slow mount as "slow storage", never "wedged HAL"
                     // (see ACC_STORAGE_PHASE_THREADS).
                     enterAccStoragePhase();
-                    if (storage.ensureSdCardMounted(true)) {
+                    if (storage.ensureSdCardMounted(true, true)) {
                         log("SD card force mounted (ACC OFF, async)");
                     } else {
                         log("WARNING: ACC-OFF SD force mount incomplete - using internal"
@@ -8814,8 +8857,11 @@ public class CameraDaemon {
         } catch (Throwable t) {
             log("Trip Briefing ACC edge failed: " + t.getMessage());
         }
-        // A scheduled AI insight the car slept through (or the provider kept refusing) is made at the next start.
-        if (!accIsOff) com.overdrive.app.genai.GenAiInsights.catchUpAsync();
+        // A scheduled AI insight the car slept through (or the provider kept refusing) is made at the next start, once
+        // the ACC-on start-up (and BYD's camera view) is over.
+        if (!accIsOff) {
+            com.overdrive.app.priority.ReversePriority.whenFree(com.overdrive.app.genai.GenAiInsights::catchUpAsync);
+        }
 
         if (accIsOff) {
             // DiLink 5 must retain an independent local ACC-ON recovery path
@@ -9547,6 +9593,8 @@ public class CameraDaemon {
                     false,
                     "WARN: clearing lastDispatchedAccIsOff so next ACC heartbeat re-runs full ACC ON dispatch");
             }
+            // Last, after both recording starts: BYD SDK debug log tags quiet again (no writes if already at info).
+            log(com.overdrive.app.byd.BydSdkLogQuiet.apply());
         }
     }
 
@@ -9587,6 +9635,10 @@ public class CameraDaemon {
         try {
             // After each R: does BYD's camera view close by itself (posts and returns).
             com.overdrive.app.camera.BydCameraViewWatch.onGearChanged(gear);
+        } catch (Throwable ignored) {}
+        try {
+            // R: OverDrive steps back for BYD's camera view (posts and returns).
+            com.overdrive.app.priority.ReversePriority.onGear(gear);
         } catch (Throwable ignored) {}
         try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);
@@ -10699,7 +10751,7 @@ public class CameraDaemon {
         DaemonLogger.Config cfg = DaemonLogger.Config.defaults()
             .withStdoutLog(true)  // Enable stdout for daemon processes
             .withFileLog(true)
-            .withConsoleLog(true);
+            .withConsoleLog(!com.overdrive.app.logging.DaemonLogger.QUIET_LOGS);
         // The default minLevel is INFO and withMinLevel() was never called anywhere, so every
         // logger.debug(...) in the whole daemon was discarded at runtime. That silently gutted the
         // BYD_TELEMETRY capture: the lines explaining WHY a HAL read failed (accessor-width misses,
@@ -11035,6 +11087,17 @@ public class CameraDaemon {
             e.printStackTrace();
         } catch (LinkageError e) {
             log("Failed to initialize Vehicle Data Monitor: " + e);
+        }
+    }
+
+    /** {@code context}'s package manager, or null without a context or when it has none. */
+    @androidx.annotation.Nullable
+    private static android.content.pm.PackageManager packageManagerOf(
+            @androidx.annotation.Nullable android.content.Context context) {
+        try {
+            return context != null ? context.getPackageManager() : null;
+        } catch (Throwable unavailable) {
+            return null;
         }
     }
 

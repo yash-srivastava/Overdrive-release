@@ -1,0 +1,116 @@
+package com.overdrive.app.genai.voice;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+public class EndpointerTest {
+
+    private static final int FRAME_SAMPLES = 320; // 20 ms at 16 kHz
+    private static final int FRAME_BYTES = FRAME_SAMPLES * 2;
+
+    private static byte[] frame(double amplitude) {
+        byte[] out = new byte[FRAME_BYTES];
+        short value = (short) Math.round(amplitude * 32767);
+        for (int i = 0; i < out.length; i += 2) {
+            out[i] = (byte) (value & 0xFF);
+            out[i + 1] = (byte) ((value >> 8) & 0xFF);
+        }
+        return out;
+    }
+
+    private static void feed(Endpointer e, double amplitude, int frames) {
+        byte[] pcm = frame(amplitude);
+        for (int i = 0; i < frames; i++) e.accept(pcm, 0, pcm.length);
+    }
+
+    @Test
+    public void speechStartsAfterTwoHundredMs() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        feed(e, 0.5, 9);
+        assertFalse(e.speechStarted());
+        feed(e, 0.5, 1);
+        assertTrue(e.speechStarted());
+    }
+
+    @Test
+    public void endsAfterOneSecondOfSilence() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        feed(e, 0.5, 10);
+        assertTrue(e.speechStarted());
+        feed(e, 0.0, 49);
+        assertFalse(e.endOfSpeech());
+        feed(e, 0.0, 1);
+        assertTrue(e.endOfSpeech());
+    }
+
+    @Test
+    public void shortBlipIsIgnored() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        feed(e, 0.5, 5);
+        feed(e, 0.0, 60);
+        assertFalse(e.speechStarted());
+        assertFalse(e.endOfSpeech());
+    }
+
+    @Test
+    public void thirtySecondCapStopsAccepting() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        for (int i = 0; i < 1500 && !e.capped(); i++) {
+            e.accept(frame(0.5), 0, FRAME_BYTES);
+        }
+        assertTrue(e.capped());
+        assertFalse(e.accept(frame(0.5), 0, FRAME_BYTES));
+        assertEquals(16_000 * 30, e.samples());
+    }
+
+    @Test
+    public void resetClearsTheTurn() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        feed(e, 0.5, 10);
+        feed(e, 0.0, 50);
+        assertTrue(e.endOfSpeech());
+        e.reset();
+        assertFalse(e.speechStarted());
+        assertFalse(e.endOfSpeech());
+        assertEquals(0, e.samples());
+    }
+
+    @Test
+    public void silenceLengthComesFromTheCaller() {
+        Endpointer e = new Endpointer(16_000, 3700);
+        feed(e, 0.5, 10);
+        assertTrue(e.speechStarted());
+        feed(e, 0.0, 184);
+        assertFalse(e.endOfSpeech());
+        feed(e, 0.0, 1);
+        assertTrue(e.endOfSpeech());
+    }
+
+    @Test
+    public void oddByteCountIgnoresTheTrailingByte() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        byte[] odd = new byte[FRAME_BYTES + 1];
+        System.arraycopy(frame(0.5), 0, odd, 0, FRAME_BYTES);
+        assertTrue(e.accept(odd, 0, odd.length));
+        assertEquals(FRAME_SAMPLES, e.samples());
+    }
+
+    @Test
+    public void lengthPastTheEndIsClamped() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        assertTrue(e.accept(frame(0.5), 0, FRAME_BYTES + 100));
+        assertEquals(FRAME_SAMPLES, e.samples());
+        assertFalse(e.accept(frame(0.5), FRAME_BYTES, FRAME_BYTES));
+        assertEquals(FRAME_SAMPLES, e.samples());
+    }
+
+    @Test
+    public void rmsOfSilenceIsZero() {
+        assertEquals(0.0, WavPcm.rms(new short[FRAME_SAMPLES], 0, FRAME_SAMPLES), 0.0);
+        assertEquals(0.0, WavPcm.rms(null, 0, 10), 0.0);
+        assertEquals(0.0, WavPcm.rms(new short[1], 1, 10), 0.0);
+    }
+}

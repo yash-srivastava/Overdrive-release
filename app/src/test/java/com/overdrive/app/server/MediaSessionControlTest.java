@@ -110,6 +110,31 @@ public class MediaSessionControlTest {
     }
 
     @Test
+    public void aNamedAppIsPlayingOnlyWhenItsOwnSessionPlays() {
+        List<MediaSessionControl.Session> sessions = Arrays.asList(
+                new MediaSessionControl.Session("com.spotify.music", 3, true),
+                new MediaSessionControl.Session("com.google.android.apps.youtube.music", 3, true));
+        // Any app (empty package): the first playing one, as before.
+        assertEquals("com.spotify.music", MediaSessionControl.playing(sessions, "").pkg);
+        // The named app: its own playing session.
+        assertEquals("com.spotify.music",
+                MediaSessionControl.playing(sessions, "com.spotify.music").pkg);
+        // The named app is paused while another plays: not playing.
+        List<MediaSessionControl.Session> pausedNamed = Arrays.asList(
+                new MediaSessionControl.Session("com.spotify.music", 2, true),
+                new MediaSessionControl.Session("com.google.android.apps.youtube.music", 3, true));
+        assertNull(MediaSessionControl.playing(pausedNamed, "com.spotify.music"));
+        // An inactive session of the named app never counts.
+        List<MediaSessionControl.Session> inactiveNamed = Arrays.asList(
+                new MediaSessionControl.Session("com.spotify.music", 3, false),
+                new MediaSessionControl.Session("com.google.android.apps.youtube.music", 3, true));
+        assertNull(MediaSessionControl.playing(inactiveNamed, "com.spotify.music"));
+        // No matching package at all.
+        assertNull(MediaSessionControl.playing(sessions, "com.zzz"));
+        assertNull(MediaSessionControl.playing(null, "com.spotify.music"));
+    }
+
+    @Test
     public void aPauseGoesToThePlayingSessionAndNothingIsPausedWhenNothingPlays() {
         MediaSessionControl.Session playing = new MediaSessionControl.Session("com.c", 3, true);
         assertEquals("session", MediaSessionControl.pauseAction("session", playing));
@@ -244,6 +269,82 @@ public class MediaSessionControlTest {
         assertTrue(control.contains("getActiveSessions(null)"));
         assertTrue(control.contains("catch (SecurityException denied)"));
         assertTrue(control.contains("\"dumpsys media_session\""));
+    }
+
+    /** Android 11 (DiLink 5): player lines are "AudioPlaybackConfiguration piid:…", not "  ID:". */
+    private static final String ANDROID_11_PLAYERS = String.join("\n",
+            "Audio event log:",
+            "  players:",
+            "  AudioPlaybackConfiguration piid:15 type:android.media.SoundPool u/pid:1000/816 state:idle attr:AudioAttributes: usage=USAGE_ASSISTANCE_SONIFICATION content=CONTENT_TYPE_SONIFICATION flags=0x800 tags= bundle=null",
+            "  AudioPlaybackConfiguration piid:1127 type:android.media.AudioTrack u/pid:10012/2873 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xE00 tags= bundle=null",
+            "  AudioPlaybackConfiguration piid:1175 type:android.media.AudioTrack u/pid:10048/8220 state:paused attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0xA00 tags= bundle=null",
+            "",
+            "  ducked players piids:",
+            "");
+
+    @Test
+    public void android11PlayerLinesAreFoundByUidAndState() {
+        assertEquals(Boolean.TRUE, MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, 10012));
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, 10048));
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, 1000));
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, 99999));
+    }
+
+    @Test
+    public void aPausedAndroid11PlayerDoesNotCountAsStarted() {
+        String dump = ANDROID_11_PLAYERS.replace("u/pid:10012/2873 state:started",
+                "u/pid:10012/2873 state:paused");
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(dump, 10012));
+    }
+
+    @Test
+    public void playerLinesAfterTheSectionEndAreIgnored() {
+        String dump = ANDROID_11_PLAYERS
+                + "  AudioPlaybackConfiguration piid:9 type:android.media.AudioTrack u/pid:20000/1 state:started attr:AudioAttributes: usage=USAGE_MEDIA content=CONTENT_TYPE_MUSIC flags=0x800 tags= bundle=null\n";
+        assertEquals(Boolean.FALSE, MediaSessionControl.parsePlayerStarted(dump, 20000));
+    }
+
+    @Test
+    public void theOlderIdPlayerLineFormatStillWorks() {
+        String dump = "x\n  players:\n  ID:1 -- type:android.media.AudioTrack -- u/pid:10012/2873 -- state:started -- attr:x\n\n";
+        assertEquals(Boolean.TRUE, MediaSessionControl.parsePlayerStarted(dump, 10012));
+    }
+
+    @Test
+    public void missingInputsAndPlayersSectionAreUnknown() {
+        assertNull(MediaSessionControl.parsePlayerStarted(null, 10012));
+        assertNull(MediaSessionControl.parsePlayerStarted("Audio event log:\n  other: thing\n", 10012));
+        assertNull(MediaSessionControl.parsePlayerStarted(ANDROID_11_PLAYERS, -1));
+    }
+
+    @Test
+    public void rejectedSearchCountsOnlyANewError() {
+        // A new ERROR on the searched session: the app rejected the search.
+        assertTrue(MediaSessionControl.rejectedSearch(false, MediaSessionControl.STATE_ERROR));
+        // An error from before the search says nothing about the search just sent.
+        assertFalse(MediaSessionControl.rejectedSearch(true, MediaSessionControl.STATE_ERROR));
+        assertFalse(MediaSessionControl.rejectedSearch(false, MediaSessionControl.STATE_PLAYING));
+        assertFalse(MediaSessionControl.rejectedSearch(true, MediaSessionControl.STATE_PLAYING));
+    }
+
+    @Test
+    public void aNamedPlayNeverUsesTheAudioManagerOrInputLayerKey() throws Exception {
+        String body = block(readProjectFile("src/main/java/com/overdrive/app/server/MediaSessionControl.java"),
+                "    static JSONObject play(String rawApp) throws Exception {");
+        // The dispatch step goes to the named app's own controller only, never AudioManager.
+        assertTrue(body.contains("named ? dispatchToController("));
+        // The input-layer key is gated on !named.
+        assertTrue(body.contains("!named && VehicleControlApiHandler.dispatchMediaKey(ACTION_PLAY)"));
+    }
+
+    /** Returns the text between a method's opening line and the next method at the same indent. */
+    private static String block(String src, String openingLine) {
+        int start = src.indexOf(openingLine);
+        assertTrue("missing " + openingLine, start >= 0);
+        int end = src.indexOf("\n    static ", start + openingLine.length());
+        if (end < 0) end = src.indexOf("\n    private static ", start + openingLine.length());
+        assertTrue("no end for " + openingLine, end > start);
+        return src.substring(start, end);
     }
 
     private static String readProjectFile(String relativePath) throws Exception {

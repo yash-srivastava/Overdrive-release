@@ -20,6 +20,12 @@ public final class CategoryRegistry {
     public static final String DRIVING_ALERTS = "driving_alerts";
     /** The urgent driving alerts (the cabin too hot, the car switched off): critical, delivered in quiet hours. */
     public static final String DRIVING_ALERTS_CRITICAL = "driving_alerts_critical";
+    /**
+     * A hidden Service Mode visit's phone alerts: started, ended or over, the car switched on or driven, a problem
+     * putting things back (ServiceVisitAlerts). Severity per event; delivered during quiet hours too, because the car
+     * used overnight at the dealer is when it matters most.
+     */
+    public static final String SERVICE_VISIT = com.overdrive.app.config.ServiceVisit.ALERT_CATEGORY;
 
     public static final class Entry {
         public final String id;

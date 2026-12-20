@@ -223,7 +223,7 @@ public class BydCloudApiHandler {
                 return;
             }
 
-            logger.info("Testing BYD Cloud login for: " + username.charAt(0) + "***@" + username.substring(username.indexOf('@') + 1));
+            logger.info("Testing BYD Cloud login for: " + maskAccount(username));
             logger.info("  countryCode=" + countryCode + ", language=" + language + ", region=" + region);
             logger.info("  loginKey derived: [redacted]");
             logger.info("  commandPwd derived: [redacted]");
@@ -295,11 +295,7 @@ public class BydCloudApiHandler {
             } catch (Exception e) {
                 logger.warn("  Step 3/3: FAILED to verify PIN: " + e.getMessage());
                 response.put("success", false);
-                response.put("error", e instanceof BydCloudClient.ReplyCodeException
-                        && !"1009".equals(((BydCloudClient.ReplyCodeException) e).code)
-                        ? Messages.get("errors.bydcloud_login_pin_rejected",
-                                ((BydCloudClient.ReplyCodeException) e).code)
-                        : signInErrorText(e));
+                response.put("error", pinStepErrorText(e));
                 HttpResponse.sendJson(out, response.toString());
                 return;
             }
@@ -337,6 +333,38 @@ public class BydCloudApiHandler {
         }
 
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    /** BYD's wrong or locked PIN codes: 5005/5006/5011 abroad, 3/15/16 on the China host. */
+    private static final java.util.Set<String> PIN_REJECTED_CODES = new java.util.HashSet<>(
+            java.util.Arrays.asList("5005", "5006", "5011", "3", "15", "16"));
+
+    /**
+     * What the BYD Cloud card shows when the control PIN step fails. Only a wrong or locked PIN
+     * says "check the PIN"; any other refusal (240 on the China host) shows BYD's own reason.
+     */
+    static String pinStepErrorText(Exception e) {
+        if (!(e instanceof BydCloudClient.ReplyCodeException)) return signInErrorText(e);
+        BydCloudClient.ReplyCodeException reply = (BydCloudClient.ReplyCodeException) e;
+        if ("1009".equals(reply.code)) return signInErrorText(e);
+        if (PIN_REJECTED_CODES.contains(reply.code)) {
+            return Messages.get("errors.bydcloud_login_pin_rejected", reply.code);
+        }
+        return reply.serverMessage.isEmpty()
+                ? Messages.get("errors.bydcloud_login_pin_step_refused", reply.code)
+                : Messages.get("errors.bydcloud_login_pin_step_refused_with_detail",
+                        reply.code, reply.serverMessage);
+    }
+
+    /**
+     * Login id for the log. An email keeps its first letter and domain. Anything else (China
+     * accounts sign in with a phone number) keeps only its last two characters.
+     */
+    static String maskAccount(String username) {
+        if (username == null || username.isEmpty()) return "***";
+        int at = username.indexOf('@');
+        if (at > 0) return username.charAt(0) + "***" + username.substring(at);
+        return username.length() > 4 ? "***" + username.substring(username.length() - 2) : "***";
     }
 
     /** What the BYD Cloud card shows for a failed sign-in; the English exception text stays in the log. */

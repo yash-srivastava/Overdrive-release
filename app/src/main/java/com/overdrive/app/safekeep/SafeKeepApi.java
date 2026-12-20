@@ -6,6 +6,7 @@ import com.overdrive.app.safekeep.auth.OAuthApps;
 import com.overdrive.app.safekeep.crypto.AgeCodec;
 import com.overdrive.app.safekeep.dest.DestError;
 import com.overdrive.app.safekeep.dest.Destination;
+import com.overdrive.app.safekeep.dest.DestinationFactory;
 import com.overdrive.app.safekeep.dest.SmbDestination;
 import com.overdrive.app.safekeep.net.HttpFactory;
 import com.overdrive.app.safekeep.util.QrPng;
@@ -69,6 +70,7 @@ public final class SafeKeepApi {
             if (post && op.equals("keys/generate")) return generateKey(out);
             // Editing or removing storage (and so revoking its sign-in) must not require turning uploads on.
             if (post && op.equals("dest/update")) return updateDestination(body, out);
+            if (post && op.equals("dest/reconfigure")) return reconfigureDestination(body, out);
             if (post && op.equals("dest/remove")) return removeDestination(body, out);
 
             Engine e = SafeKeep.engine();
@@ -187,6 +189,7 @@ public final class SafeKeepApi {
         switch (op) {
             case "dest/add":
             case "dest/update":
+            case "dest/reconfigure":
             case "link/start":
                 return true;
             case "enable":
@@ -279,6 +282,7 @@ public final class SafeKeepApi {
                 JSONObject sec = SafeKeepSecrets.get(d.optString("id"));
                 d.put("hasCredential", sec.length() > 0);
                 if (sec.has("username")) d.put("username", sec.optString("username"));
+                if ("smb".equals(d.optString("type")) && sec.has("domain")) d.put("domain", sec.optString("domain"));
                 if (sec.has("accessKeyId")) d.put("accessKeyHint", hint(sec.optString("accessKeyId")));
             }
         }
@@ -392,7 +396,7 @@ public final class SafeKeepApi {
         return json(out, new JSONObject().put("success", true).put("id", id));
     }
 
-    private static String defaultName(String type, JSONObject params) {
+    static String defaultName(String type, JSONObject params) {
         String host = params.optString("host", "");
         String url = params.optString("url", params.optString("endpoint", ""));
         try {
@@ -410,7 +414,7 @@ public final class SafeKeepApi {
     /**
      * dest/update keeps the destination's stored credentials, so it must not move the destination:
      * a new url, host or bucket would send the saved password or keys to that server. The page only
-     * re-pins through it; moving a destination is remove + add, which asks for the credentials again.
+     * re-pins through it; dest/reconfigure uses fresh credentials and a fresh ledger identity.
      * Null when no pin is left. Package-private for tests.
      */
     static JSONObject pinParamsOnly(JSONObject params) throws Exception {
@@ -447,6 +451,169 @@ public final class SafeKeepApi {
         return json(out, new JSONObject().put("success", ok));
     }
 
+    /** A new storage identity never inherits credentials, trust pins or remote ledger references. */
+    private static boolean reconfigureDestination(String body, OutputStream out) throws Exception {
+        JSONObject j = new JSONObject(safe(body));
+        String id = j.optString("id", "");
+        SafeKeepConfig.Destination old = SafeKeepConfig.load().destination(id);
+        if (old == null) throw new IllegalStateException("destination_unavailable");
+        JSONObject params = connectionParams(old.type, old.params, j.getJSONObject("params"));
+        JSONObject secrets = connectionSecrets(old.type, j.getJSONObject("secrets"));
+        String newId = old.type + "-" + java.util.UUID.randomUUID();
+        if (!SafeKeepSecrets.put(newId, secrets)) throw new IllegalStateException("secure_store_failed");
+        String proxy = "smb".equals(old.type) ? "direct" : j.optString("proxyMode", old.proxyMode);
+        try {
+            // An explicitly confirmed fingerprint is scoped to this candidate, not the old destination.
+            JSONObject trust = j.optJSONObject("trust");
+            if (trust != null) {
+                if ("sftp".equals(old.type)) {
+                    params.put("hostKeySha256", trust.getString("hostKeySha256"));
+                    params.put("hostKeyBlob", trust.optString("hostKeyBlob"));
+                } else if ("webdav".equals(old.type) || "s3".equals(old.type)) {
+                    params.put("certSha256", trust.getString("certSha256"));
+                }
+            }
+            SafeKeepConfig.Destination candidate = new SafeKeepConfig.Destination(new JSONObject()
+                    .put("id", newId).put("type", old.type).put("params", params).put("proxyMode", proxy));
+            Destination driver = DestinationFactory.create(candidate, new Ledger());
+            if (driver == null) throw new IllegalStateException("destination_unavailable");
+            JSONObject result;
+            try {
+                // Explicit request: works even with SafeKeep and/or the destination disabled.
+                result = driver.test();
+            } catch (DestError failure) {
+                String url = params.optString("url", params.optString("endpoint"));
+                String message = String.valueOf(failure.getMessage()).toLowerCase(Locale.ROOT);
+                if (url.startsWith("https://") && message.matches("(?s).*(sslhandshake|trust anchor|certpath|certificate|pkix|hostname).*")) {
+                    String[] leaf = HttpFactory.fetchLeafCert(url, HttpFactory.ProxyMode.parse(proxy));
+                    return json(out, err("connection_needs_trust", codeMessage("connection_needs_trust"))
+                            .put("trust", new JSONObject().put("certSha256", leaf[0]).put("subject", leaf[1])));
+                }
+                throw failure;
+            }
+            if ("sftp".equals(old.type) && !result.optBoolean("hostKeyPinned")) {
+                return json(out, err("connection_needs_trust", codeMessage("connection_needs_trust"))
+                        .put("trust", new JSONObject().put("hostKeySha256", result.getString("hostKey"))
+                                .put("hostKeyBlob", result.optString("hostKeyBlob"))
+                                .put("changed", result.optBoolean("hostKeyChanged"))));
+            }
+            if (!SafeKeep.replaceConnection(old, newId, params, proxy)) throw new IllegalStateException("save_failed");
+            SafeKeepSecrets.remove(id);
+            return json(out, ok().put("id", newId));
+        } finally {
+            if (SafeKeepConfig.load().destination(newId) == null) SafeKeepSecrets.remove(newId);
+        }
+    }
+
+    static JSONObject connectionParams(String type, JSONObject old, JSONObject input) throws Exception {
+        if ("nextcloud".equals(old.optString("mode"))) throw new IllegalStateException("use_link_flow");
+        JSONObject p = new JSONObject();
+        switch (type) {
+            case "smb":
+            case "sftp":
+                String host = input.getString("host").trim();
+                Object rawPort = input.get("port");
+                int port = input.getInt("port");
+                if (host.isEmpty() || host.contains("/") || host.contains("\\") || host.matches(".*\\s.*")
+                        || !inRange(rawPort, 1, 65535) || ((Number) rawPort).doubleValue() != port) {
+                    throw new IllegalStateException("connection_invalid_host_port");
+                }
+                p.put("host", host).put("port", port).put("rootPath", input.optString("rootPath", ""));
+                if ("smb".equals(type)) {
+                    p.put("share", input.getString("share").trim());
+                    try {
+                        new SmbDestination("validation", p);
+                    } catch (IllegalArgumentException invalid) {
+                        throw new IllegalStateException("connection_invalid_smb");
+                    }
+                }
+                break;
+            case "webdav":
+                p.put("url", connectionUrl(input.getString("url")));
+                break;
+            case "s3":
+                String bucket = input.getString("bucket").trim();
+                if (bucket.isEmpty()) throw new IllegalStateException("connection_bucket_required");
+                p.put("endpoint", connectionUrl(input.getString("endpoint"))).put("bucket", bucket)
+                        .put("region", input.optString("region", "us-east-1"))
+                        .put("prefix", input.optString("prefix", ""))
+                        .put("pathStyle", input.optBoolean("pathStyle", true))
+                        .put("writeOnly", input.optBoolean("writeOnly", false))
+                        .put("provider", input.optString("provider", "custom"));
+                break;
+            default:
+                throw new IllegalStateException("use_link_flow");
+        }
+        if ("sftp".equals(type) && p.optString("host").equalsIgnoreCase(old.optString("host"))
+                && p.optInt("port") == old.optInt("port", 22)) {
+            for (String key : new String[]{"hostKeySha256", "hostKeyBlob"}) {
+                if (old.has(key)) p.put(key, old.get(key));
+            }
+        }
+        String urlKey = "s3".equals(type) ? "endpoint" : "url";
+        if (("s3".equals(type) || "webdav".equals(type)) && old.has("certSha256")
+                && sameOrigin(old.optString(urlKey), p.optString(urlKey))) {
+            p.put("certSha256", old.get("certSha256"));
+        }
+        return p;
+    }
+
+    static boolean sameOrigin(String first, String second) {
+        try {
+            java.net.URI a = new java.net.URI(first);
+            java.net.URI b = new java.net.URI(second);
+            return a.getHost() != null && b.getHost() != null && a.getScheme() != null
+                    && a.getScheme().equalsIgnoreCase(b.getScheme()) && a.getHost().equalsIgnoreCase(b.getHost())
+                    && originPort(a) == originPort(b);
+        } catch (java.net.URISyntaxException e) {
+            return false;
+        }
+    }
+
+    private static int originPort(java.net.URI url) {
+        return url.getPort() != -1 ? url.getPort() : ("https".equalsIgnoreCase(url.getScheme()) ? 443 : 80);
+    }
+
+    private static String connectionUrl(String value) {
+        try {
+            java.net.URI url = new java.net.URI(value.trim());
+            if (url.getHost() != null && url.getUserInfo() == null && url.getFragment() == null
+                    && url.getQuery() == null && url.getPort() != 0 && url.getPort() <= 65535
+                    && ("http".equals(url.getScheme()) || "https".equals(url.getScheme()))) {
+                return value.trim();
+            }
+        } catch (java.net.URISyntaxException ignored) {
+        }
+        throw new IllegalStateException("connection_invalid_url");
+    }
+
+    static JSONObject connectionSecrets(String type, JSONObject input) throws Exception {
+        JSONObject s = new JSONObject();
+        if ("s3".equals(type)) {
+            if (input.optString("accessKeyId").trim().isEmpty() || input.optString("secretAccessKey").isEmpty()) {
+                throw new IllegalStateException("connection_keys_required");
+            }
+            return s.put("accessKeyId", input.getString("accessKeyId")).put("secretAccessKey", input.getString("secretAccessKey"));
+        }
+        if (!"smb".equals(type) && !"sftp".equals(type) && !"webdav".equals(type)) {
+            throw new IllegalStateException("use_link_flow");
+        }
+        String user = input.optString("username").trim();
+        if (user.isEmpty()) throw new IllegalStateException("connection_username_required");
+        s.put("username", user);
+        if ("sftp".equals(type)) {
+            String key = input.optString("privateKey");
+            String password = input.optString("password");
+            if (key.isEmpty() && password.isEmpty()) throw new IllegalStateException("connection_sftp_credentials_required");
+            if (!key.isEmpty()) s.put("privateKey", key).put("passphrase", input.optString("passphrase"));
+            if (!password.isEmpty()) s.put("password", password);
+        } else {
+            s.put("password", input.getString("password"));
+            if ("smb".equals(type)) s.put("domain", input.optString("domain", ""));
+        }
+        return s;
+    }
+
     private static boolean removeDestination(String body, OutputStream out) throws Exception {
         String id = new JSONObject(safe(body)).optString("id", "");
         return json(out, new JSONObject().put("success", !id.isEmpty() && SafeKeepAdmin.removeDestination(id)));
@@ -456,7 +623,7 @@ public final class SafeKeepApi {
         String id = new JSONObject(safe(body)).optString("id", "");
         Destination drv = e.dests.get(id);
         if (drv == null) {
-            e.applyConfig(SafeKeepConfig.load());
+            e.ctl.submit(() -> e.applyConfig(SafeKeepConfig.load())).get();
             drv = e.dests.get(id);
         }
         if (drv == null) throw new IllegalStateException("destination_unavailable");
@@ -580,11 +747,16 @@ public final class SafeKeepApi {
                 if (hold == null) hold = tinyBp;
                 Map<String, long[]> m = backlog.get(r.lane.id);
                 long[] pend = m == null ? null : m.get(Ledger.PENDING);
+                String destMediaBp = mediaBp;
+                Destination driver = e.dests.get(destId);
+                if (destMediaBp == null && s.eventActive && driver != null && !driver.caps().resumable) {
+                    destMediaBp = "event_recording";
+                }
                 JSONObject o = new JSONObject().put("lane", r.lane.id).put("dest", destId).put("destName", d.name)
                         .put("pendingCount", pend == null ? 0 : pend[0]).put("pendingBytes", pend == null ? 0 : pend[1])
-                        .put("mediaAllowed", hold == null && media.ok && mediaBp == null)
+                        .put("mediaAllowed", hold == null && media.ok && destMediaBp == null)
                         .put("smallAllowed", hold == null && tiny.ok);
-                String why = hold != null ? hold : (!media.ok ? media.reason : mediaBp);
+                String why = hold != null ? hold : (!media.ok ? media.reason : destMediaBp);
                 if (why != null) o.put("reason", why);
                 lanes.put(o);
             }

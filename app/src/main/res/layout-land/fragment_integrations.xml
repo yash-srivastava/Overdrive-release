@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Integrations, landscape: header (subtitle | heroStatusPill), then the five cards in a 3-column grid.
+  Integrations, landscape: header (subtitle | heroStatusPill), then the six cards in a 3-column grid.
   Each card is the touch target; Configure is visual only. Keep in sync with layout/fragment_integrations.xml.
 -->
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
@@ -637,14 +637,115 @@
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Empty grid cell. match_parent keeps the row as tall as its cards: one shorter child (a 0dp Space)
-                 makes LinearLayout size the row by that child, collapsing the cards to 0. Measures 0 itself. -->
-            <com.overdrive.app.ui.widget.FillOnlyView
+            <!-- Muse: an AI agent's access to this car (the web page). -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardMuse"
+                style="@style/Widget.Overdrive.Revamp.Card"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:layout_marginStart="@dimen/int_grid_gap_half"
-                android:importantForAccessibility="no" />
+                android:clickable="true"
+                android:focusable="true">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:baselineAligned="false"
+                        android:orientation="horizontal">
+
+                        <FrameLayout
+                            android:layout_width="@dimen/od_icon_tile"
+                            android:layout_height="@dimen/od_icon_tile"
+                            android:background="@drawable/int_icon_tile">
+
+                            <ImageView
+                                android:layout_width="@dimen/int_icon_glyph"
+                                android:layout_height="@dimen/int_icon_glyph"
+                                android:layout_gravity="center"
+                                android:contentDescription="@null"
+                                android:src="@drawable/ic_muse"
+                                app:tint="?attr/colorPrimary" />
+                        </FrameLayout>
+
+                        <FrameLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="@dimen/od_space_8"
+                            android:layout_weight="1">
+
+                            <LinearLayout
+                                android:id="@+id/pillMuse"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_gravity="end|top"
+                                android:background="@drawable/int_status_pill"
+                                android:backgroundTint="?attr/colorSurfaceContainerHigh"
+                                android:gravity="center_vertical"
+                                android:minHeight="@dimen/int_pill_height"
+                                android:orientation="horizontal"
+                                android:paddingHorizontal="@dimen/int_pill_padding_h"
+                                android:paddingVertical="@dimen/od_space_4">
+
+                                <View
+                                    android:id="@+id/dotMuse"
+                                    android:layout_width="@dimen/od_status_dot"
+                                    android:layout_height="@dimen/od_status_dot"
+                                    android:background="@drawable/od_status_dot"
+                                    android:backgroundTint="@color/status_stopped" />
+
+                                <TextView
+                                    android:id="@+id/tvMuseStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="@dimen/od_space_6"
+                                    android:ellipsize="end"
+                                    android:maxLines="2"
+                                    android:text="@string/integrations_status_unknown"
+                                    android:textAppearance="@style/TextAppearance.Overdrive.Integrations.Pill"
+                                    android:textColor="?attr/colorOnSurfaceVariant" />
+                            </LinearLayout>
+                        </FrameLayout>
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/od_space_12"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="@string/nav_page_muse"
+                        android:textAppearance="@style/TextAppearance.Overdrive.Integrations.CardTitle" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/od_space_8"
+                        android:text="@string/integrations_muse_desc"
+                        android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
+
+                    <Space
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_weight="1" />
+
+                    <com.google.android.material.button.MaterialButton
+                        style="@style/Widget.Overdrive.Integrations.Configure"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="14dp"
+                        android:clickable="false"
+                        android:duplicateParentState="true"
+                        android:focusable="false"
+                        android:text="@string/integrations_configure_button" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

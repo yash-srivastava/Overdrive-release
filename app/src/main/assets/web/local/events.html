@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=42"></script>
     <script>
         // Timeline first (deep link or remembered): the List stays hidden from the first paint; the loader at the end undoes it on failure.
         // A List-first load is never a return to the Timeline, so a playhead stashed for one (timeline-view.js) is dropped.
@@ -1577,7 +1577,7 @@
         }
         
     </style>
-    <link rel="stylesheet" href="../shared/video-player.css?v=7">
+    <link rel="stylesheet" href="../shared/video-player.css?v=9">
     <link rel="stylesheet" href="../shared/timeline-view.css?v=3">
     <style>
         /* Timeline on phones fills the screen exactly: nothing to scroll under the strip, steady under iOS toolbars. */
@@ -1676,6 +1676,7 @@
             cursor: pointer;
         }
         [dir="rtl"] .select-action-btn { margin: 0 6px 8px 0; }
+        .select-action-btn:disabled { opacity: 0.5; cursor: default; }
         .select-action-btn svg { flex-shrink: 0; margin-right: 6px; }
         [dir="rtl"] .select-action-btn svg { margin-right: 0; margin-left: 6px; }
 
@@ -2060,7 +2061,9 @@
                         <div class="select-actions">
                             <button class="select-action-btn" onclick="BYD.events.selectAll()" data-i18n="common.select_all">Select All</button>
                             <button class="select-action-btn" onclick="BYD.events.deselectAll()" data-i18n="events.deselect">Deselect</button>
+                            <button class="select-action-btn" id="selectSafeKeepBtn" style="display:none;" disabled onclick="BYD.events.batchSafeKeep()" data-i18n="safekeep.queue_selected">Add to SafeKeep queue</button>
                             <button class="select-action-btn cancel" onclick="BYD.events.exitSelectMode()" data-i18n="common.cancel">Cancel</button>
+                            <button class="select-action-btn" onclick="window.DashcamExport &amp;&amp; DashcamExport.joinSelected(Array.from(BYD.events.selectedFiles))" data-i18n="events.dv_join_selected">Save as one video</button>
                             <button class="select-action-btn danger" onclick="BYD.events.batchDelete()" data-i18n="common.delete">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <polyline points="3 6 5 6 21 6"/>
@@ -2075,7 +2078,7 @@
         </main>
     </div>
     
-    <script src="../shared/video-player.js?v=6"></script>
+    <script src="../shared/video-player.js?v=7"></script>
     <script src="../shared/lens-dewarp.js?v=5"></script>
     
     <!-- Calendar Popup -->
@@ -2106,14 +2109,14 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/safekeep-badges.js?v=9-wsvideo1"></script>
-    <script src="../shared/dashcam-export.js?v=5"></script>
+    <script src="../shared/safekeep-badges.js?v=10-wsvideo1"></script>
+    <script src="../shared/dashcam-export.js?v=10"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/events.js?v=revamp49-wsvideo1"></script>
+    <script src="../shared/events.js?v=revamp51-wsvideo3"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -2125,7 +2128,7 @@
         // ?file= first; if they fail to load, the List shows and works as before.
         (function () {
             var html = document.documentElement, root = document.getElementById('tlvRoot');
-            var SRC = ['../shared/timeline-strip.js?v=6', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=7', '../shared/timeline-view.js?v=11-wsvideo1'];
+            var SRC = ['../shared/timeline-strip.js?v=6', '../shared/dashcam-view.js?v=1', '../shared/timeline-player.js?v=7', '../shared/timeline-view.js?v=12-wsvideo1'];
             var loaded = {}, wait = null, chosen = null, first = html.classList.contains('tlv-on'), listReady = !first, waiters = [];
             function view() { return window.BYD && BYD.tlview && BYD.tlview.setMode ? BYD.tlview : null; }
             function paint(mode) {

@@ -39,8 +39,51 @@ object CardKeys {
     val TYRES = GlassCardKey<CardTyres>(14, GlassDataSource.CONTROLS, "tyres")
     /** lv2-weather: the forecast where the car is. */
     val WEATHER = GlassCardKey<CardWeather>(15, GlassDataSource.WEATHER, "weather")
+    /** Car values: the readings the Home's Car value and Car control tiles show, by catalog key. */
+    val VALUES = GlassCardKey<CardValues>(16, GlassDataSource.VALUES, "values")
+    /** Car controls: what this car's core can do. */
+    val CONTROLS = GlassCardKey<CardControls>(17, GlassDataSource.VALUES, "controls")
 
-    const val COUNT = 16
+    const val COUNT = 18
+}
+
+/**
+ * Car values: the readings of the catalog keys (com.overdrive.glasskit.car.CarSignals) the Home's tiles show, each a
+ * Double in the catalog's unit, a Boolean, an option's word or text; a key with no reading maps to null or is absent.
+ * [currency] is a cost's symbol. Immutable: the host makes a new one when a shown reading changed (equal by content).
+ */
+class CardValues(private val values: Map<String, Any?>, val currency: String = "") {
+    operator fun get(key: String): Any? = values[key]
+
+    /** Whether [key] has a reading now. */
+    fun has(key: String): Boolean = values[key] != null
+
+    val size: Int get() = values.size
+
+    override fun equals(other: Any?): Boolean = other is CardValues && other.values == values && other.currency == currency
+    override fun hashCode(): Int = values.hashCode() * 31 + currency.hashCode()
+    override fun toString(): String = "CardValues(${values.size})"
+
+    companion object {
+        @JvmField val EMPTY = CardValues(emptyMap())
+    }
+}
+
+/**
+ * Car controls: what the car's core can do: [available] false while it can't run any (an older core, core away;
+ * [older] says it is the first); [unsupported] the controls it can't do on this car (com.overdrive.glasskit.car.CarControls
+ * ids); [locked] the ones a Launcher Mode locks now; seat-levels: [more] the cycles whose choices past their usual ones
+ * this car has (CarControls.Control.usual: a seat with a third level). Immutable, equal by content.
+ */
+data class CardControls(
+    val available: Boolean = false,
+    val unsupported: Set<String> = emptySet(),
+    val locked: Set<String> = emptySet(),
+    val older: Boolean = false,
+    val more: Set<String> = emptySet(),
+) {
+    /** seat-levels: how many of [c]'s choices this car takes: all of them where it has [more], else its usual ones. */
+    fun choices(c: com.overdrive.glasskit.car.CarControls.Control): Int = if (c.id in more) c.options.size else c.usual
 }
 
 /**
@@ -262,6 +305,11 @@ data class CardClimate(
      * whose seats ventilate but don't heat, or the owner's choice) or [SEAT_KEY_NONE] (no seat key).
      */
     val seatKey: Int = SEAT_KEY_HEAT,
+    /**
+     * seat-levels: the seat key's top level: 2 (off, low, high), or 3 where the driver's seat has a third level of the
+     * key's function, as the car proved it.
+     */
+    val seatKeyTop: Int = 2,
 ) {
     companion object {
         const val SEAT_KEY_NONE = 0
@@ -289,6 +337,15 @@ data class CardMedia(
     val canNext: Boolean = true,
     /** The player's package, for opening it. */
     val pkg: String? = null,
+    /**
+     * audiosrc: what kind of source plays (AudioSources' wire words: "radio", "dab", "bluetooth", "usb", "local",
+     * "carplay", "androidauto", "app", "media"), for the source chip's glyph; null when the host doesn't say.
+     */
+    val sourceKind: String? = null,
+    /** audiosrc: what the source tunes ("FM 101.3", a DAB station), shown when there is no track title (the radio). */
+    val detail: String? = null,
+    /** audiosrc: the host has an audio source picker: the source chip opens it ([CardAction.MEDIA_SOURCE]). */
+    val sources: Boolean = false,
 )
 
 /** Sentry and its latest event. */

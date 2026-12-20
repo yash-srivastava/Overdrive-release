@@ -143,4 +143,28 @@ public class TopDumpsTest {
         assertFalse(TopDumps.overlayIn(fixture("dilink3-vrassistant-shown-synthetic.txt"), band, "com.byd.other"));
         assertFalse(TopDumps.overlayIn("", band, "com.byd.vrassistant"));
     }
+
+    // ── lv2-reverseseam: the bottom bar's readings ───────────────────────────────────────────────────────────────
+
+    @Test
+    public void aWindowIsShownWithASurfaceThePolicyDoesntHide() {
+        String car = fixture("dilink3-windows.txt");
+        // BYD's pull-down with no surface, and its status bar hidden by the policy (the car's own dump): neither.
+        assertFalse(TopDumps.block(car, TopDumps.BYD_QS_BAR).shown());
+        assertFalse(TopDumps.block(car, TopDumps.STATUS_BAR).shown());
+        assertTrue(TopDumps.block(fixture("dilink3-navbar-parked-synthetic.txt"), "NavigationBar0").shown());
+        assertFalse(TopDumps.block(fixture("dilink3-navbar-hidden-synthetic.txt"), "NavigationBar0").shown());
+        assertTrue(TopDumps.block(car, TopDumps.STATUS_BAR).onDisplay(0));
+        assertFalse(TopDumps.block(car, TopDumps.STATUS_BAR).onDisplay(4));
+    }
+
+    @Test
+    public void theVisibleFrameIsTheFramesLinesNotTheInsets() {
+        // Android 10: "content=[0,0][1920,84] visible=[0,0][1920,84]"; the insets line's "visible=[0,0][0,0]" is not it.
+        assertFrame(0, 0, 1920, 84, TopDumps.block(fixture("dilink3-windows.txt"), TopDumps.STATUS_BAR).visibleFrame());
+        assertFrame(0, 84, 1920, 976, TopDumps.block(fixture("dilink3-avc-shown-synthetic.txt"),
+                "com.byd.avc/com.byd.avc.AutoVideoActivity").visibleFrame());
+        // Android 13 has no such line.
+        for (TopDumps.Block b : TopDumps.blocks(fixture("a13-windows.txt"))) assertNull(b.visibleFrame());
+    }
 }

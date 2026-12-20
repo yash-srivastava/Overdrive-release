@@ -107,7 +107,7 @@
     <string name="overlay_mode_proximity_cd">Proximity-guard recording</string>
     <string name="overlay_recording_mode_failed">Recording mode change failed</string>
     <string name="overlay_recording_mode_failed_fmt">Recording mode change failed: %1$s</string>
-    <string name="overlay_recording_mode_no_response">the camera daemon is not responding</string>
+    <string name="overlay_recording_mode_no_response">the camera service is not responding</string>
 
     <!-- item_log_entry placeholders (timestamp/tag/message are runtime, but these are
          placeholder/preview text used at design time and visible in some empty states) -->
@@ -118,7 +118,7 @@
     <!-- item_safe_location -->
 
     <!-- item_daemon_card -->
-    <string name="daemon_card_default_name">Daemon Name</string>
+    <string name="daemon_card_default_name">Service name</string>
     <string name="daemon_card_default_status">Status message</string>
     <string name="daemon_card_subprocesses">SUBPROCESSES</string>
 
@@ -151,23 +151,23 @@
     <string name="toast_tailscale_adb_enabled">Remote ADB enabled on tailnet</string>
     <string name="toast_tailscale_adb_disabled">Remote ADB disabled</string>
     <string name="toast_tailscale_adb_save_failed">Failed to change remote ADB setting</string>
-    <string name="tailscale_proxy_warning">While enabled, MQTT to public brokers (HiveMQ, AWS IoT, etc.) will fail — Tailscale only routes to your tailnet. Saving will restart the daemon.</string>
+    <string name="tailscale_proxy_warning">While enabled, MQTT to public brokers (HiveMQ, AWS IoT, etc.) will fail — Tailscale only routes to your tailnet. Saving will restart the Tailscale tunnel.</string>
 
     <!-- Camera ingestion mode selector -->
-    <string name="camera_mode_title">Ingestion Mode</string>
-    <string name="camera_mode_subtitle">Pick the path that matches your head unit. Default fits legacy panoramic cameras; DiLink 4 uses the AVM SurfaceTexture path; DiLink 5 uses the SA8155P qcarcam_test bridge.</string>
+    <string name="camera_mode_title">Camera system</string>
+    <string name="camera_mode_subtitle">Pick the option that matches your head unit. Default works on most cars; change it if the video looks wrong or the setup guide recommends another option.</string>
     <string name="camera_mode_option_default">Default — works on Seal, Atto, Dolphin (most cars)</string>
     <string name="camera_mode_option_dilink4">DiLink 4 — newer Han / Tang variants</string>
-    <string name="camera_mode_option_dilink5">DiLink 5 — Sealion 7 / SA8155P</string>
+    <string name="camera_mode_option_dilink5">DiLink 5 — Sealion 7</string>
     <string name="camera_mode_current_default">Current: Default</string>
     <string name="camera_mode_current_dilink4">Current: DiLink 4</string>
     <string name="camera_mode_current_dilink5">Current: DiLink 5</string>
     <string name="camera_mode_option_camera2">Camera2 360 — DiLink 100</string>
     <string name="camera_mode_current_camera2">Current: Camera2 360</string>
-    <string name="camera_mode_option_surfacetexture">SurfaceTexture — Atto 2 DM-i</string>
-    <string name="camera_mode_current_surfacetexture">Current: SurfaceTexture</string>
+    <string name="camera_mode_option_surfacetexture">Atto 2 DM-i</string>
+    <string name="camera_mode_current_surfacetexture">Current: Atto 2 DM-i</string>
     <string name="camera_mode_save">Apply &amp; restart</string>
-    <string name="camera_mode_hint">Changing the mode restarts the camera daemon. If video looks wrong (squished, missing quadrants, red overlay), try the other mode.</string>
+    <string name="camera_mode_hint">Changing the mode restarts the camera service. If video looks wrong (squished, missing quadrants, red overlay), try the other mode.</string>
 
     <!-- DiLink 5 native camera order (only visible in DiLink 5 mode) -->
     <string name="camera_dilink5_mapping_title">DiLink 5 Camera Order</string>
@@ -178,7 +178,7 @@
     <string name="camera_dilink5_mapping_standard">Standard — 0,1,2,3</string>
     <string name="camera_dilink5_mapping_opposite">Swap front/rear + left/right — 2,3,0,1</string>
     <string name="camera_dilink5_mapping_shark">Shark / DMO — 8,9,5,4</string>
-    <string name="camera_dilink5_mapping_hint">The opposite-pairs option is only a candidate for the reported symptom; verify all four previews before applying. Saving restarts the camera daemon.</string>
+    <string name="camera_dilink5_mapping_hint">The opposite-pairs option is only a candidate for the reported symptom; verify all four previews before applying. Saving restarts the camera service.</string>
     <string name="camera_dilink5_mapping_unchanged">Camera order is already selected.</string>
     <string name="camera2_order_title">360 Camera Order</string>
     <string name="camera2_order_subtitle">Order of the four views in the 360 camera image. Keep Auto unless the front, rear, left and right views appear in the wrong places.</string>
@@ -187,17 +187,17 @@
     <string name="camera2_order_auto">Auto — camera default</string>
     <string name="camera2_order_standard">Standard — front, right, left, rear</string>
     <string name="camera2_order_opposite">Swap front/rear + left/right — rear, left, right, front</string>
-    <string name="camera2_order_hint">Applies to recordings, live view, detection and alerts. Saving restarts the camera daemon.</string>
+    <string name="camera2_order_hint">Applies to recordings, live view, detection and alerts. Saving restarts the camera service.</string>
 
     <!-- DiLink 4 compatibility options (only effective in DiLink 4 mode) -->
     <string name="camera_dilink4_tweaks_title">DiLink 4 Compatibility</string>
-    <string name="camera_dilink4_tweaks_subtitle">Per-vehicle adjustments for the DiLink 4 path. Only effective when DiLink 4 mode is selected above.</string>
+    <string name="camera_dilink4_tweaks_subtitle">Per-vehicle adjustments for DiLink 4. Only effective when DiLink 4 is selected above.</string>
     <string name="camera_dilink4_save">Apply</string>
-    <string name="camera_dilink4_hint">Enable only the compatibility options needed by this vehicle. Daemon restart applies the change.</string>
-    <string name="camera_dilink4_passive_apa_label">Use passive APA port 0</string>
-    <string name="camera_dilink4_passive_apa_subtitle">Leaves the OEM panorama output untouched and records preview port 0 as supplied. Use when forced panorama control opens the red calibration screen. Some models expose two views instead of four.</string>
-    <string name="camera_dilink4_red_mask_label">Suppress red calibration overlay (GL)</string>
-    <string name="camera_dilink4_red_mask_subtitle">Adds a fragment-shader pass that detects bright-red HAL "calibration failed" pixels and replaces them with a neighbour sample (or luminance gray when the banner is too large to inpaint). Cosmetic only — does not affect the underlying calibration state.</string>
+    <string name="camera_dilink4_hint">Enable only the compatibility options needed by this vehicle. The change applies when the camera service restarts.</string>
+    <string name="camera_dilink4_passive_apa_label">Read the 360 view without taking control</string>
+    <string name="camera_dilink4_passive_apa_subtitle">Leaves the car\'s own 360 view output untouched and records it exactly as the car supplies it. Use when OverDrive\'s control of the 360 view opens the red calibration screen. Some models expose two views instead of four.</string>
+    <string name="camera_dilink4_red_mask_label">Hide the red calibration overlay</string>
+    <string name="camera_dilink4_red_mask_subtitle">Removes the see-through red tint the car\'s camera system draws over the image. Cosmetic only — does not change the car\'s calibration.</string>
 
     <!-- dialog_camera_selection -->
     <string name="camera_selection_title">Camera Selection</string>
@@ -210,22 +210,22 @@
     <string name="camera_option_3">Camera 3</string>
     <string name="camera_option_4">Camera 4</string>
     <string name="camera_option_5">Camera 5</string>
-    <string name="camera_selection_hint">Auto picks the right camera for your trim on every boot. Camera 1 = BYD Seal, Camera 0 = Atto trims. Restart the daemon after changing camera ID for the setting to take effect.</string>
+    <string name="camera_selection_hint">Auto picks the right camera for your trim on every boot. Camera 1 = BYD Seal, Camera 0 = Atto trims. Restart the camera service after changing camera ID for the setting to take effect.</string>
 
     <!-- OEM Dashcam camera ID picker (Phase 5: separate forward-sensor pipeline) -->
     <string name="camera_oem_dashcam_title">Windshield camera ID</string>
-    <string name="camera_oem_dashcam_hint">Pick the AVMCamera id that points at the windshield camera. It is the OPPOSITE of pano: Seal/Han pano = 1 → windshield = 0; Atto / Tang pano = 0 → windshield = 1. Leave on Auto to let OverDrive pick.</string>
-    <string name="camera_oem_dashcam_auto_resolved">Auto — using id %1$d (pano is id %2$d)</string>
-    <string name="camera_oem_dashcam_auto_unavailable">Auto — pano id is %1$d, can\'t infer the windshield camera</string>
+    <string name="camera_oem_dashcam_hint">Pick the camera ID that points at the windshield camera. It is the OPPOSITE of the 360 camera ID: Seal/Han 360 = 1 → windshield = 0; Atto / Tang 360 = 0 → windshield = 1. Leave on Auto to let OverDrive pick.</string>
+    <string name="camera_oem_dashcam_auto_resolved">Auto — using id %1$d (360 camera is id %2$d)</string>
+    <string name="camera_oem_dashcam_auto_unavailable">Auto — 360 camera id is %1$d, can\'t infer the windshield camera</string>
     <string name="camera_oem_dashcam_save">Save</string>
     <string name="camera_concurrent_probe_label">Test dual-camera support on next boot</string>
-    <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run pano + windshield camera concurrently. Runs once on the next restart while parked. Required to verify All + Windshield in Live View, but not for separate camera views or driving recording. Leave OFF unless you need to verify dual-camera support. The check may briefly interrupt recording.</string>
-    <string name="camera_decoupled_lane_label">Decoupled encoder pipeline (reverse-camera fix)</string>
-    <string name="camera_decoupled_lane_subtitle">Copies each camera frame before encoding so a recording stall can never starve the car\'s own reverse-camera view. Legacy camera mode only; costs ~60 MB GPU memory and one extra GPU pass per frame. Takes effect on the next camera restart (ACC cycle or daemon restart).</string>
+    <string name="camera_concurrent_probe_subtitle">One-time check that opens both cameras at once to confirm this vehicle can run the 360 camera and the windshield camera together. Runs once on the next restart while parked. Required to verify All + Windshield in Live View, but not for separate camera views or driving recording. Leave OFF unless you need to verify dual-camera support. The check may briefly interrupt recording.</string>
+    <string name="camera_decoupled_lane_label">Separate recording path (reverse-camera fix)</string>
+    <string name="camera_decoupled_lane_subtitle">Copies each camera frame before it is recorded, so a recording stall can never starve the car\'s own reverse-camera view. Default camera mode only; uses about 60 MB of GPU memory and one extra GPU step per frame. Takes effect on the next camera restart (the car turned off and on again, or a camera service restart).</string>
     <string name="camera_recording_engine_title">Recording engine</string>
     <string name="camera_recording_engine_label">Record on the CPU while the car is on</string>
-    <string name="camera_recording_engine_hint">CPU: the smoothest screen while you drive.\nGPU: the best recordings. Lens correction and the speed/time overlay are always saved in the clip.</string>
-    <string name="camera_recording_engine_subtitle">On the CPU with lens correction on, clips have no speed/time overlay and are corrected only when you play them in OverDrive. Copies sent to Telegram, backed up to the cloud or downloaded stay uncorrected. When the car is off, Sentry records on the GPU so its AI keeps the CPU. On by default on DiLink 3. Changing it restarts the camera service.</string>
+    <string name="camera_recording_engine_hint">CPU: the smoothest screen while you drive.\nGPU: the best recordings. Lens correction and the car data overlay are always saved in the clip.</string>
+    <string name="camera_recording_engine_subtitle">On the CPU with lens correction on, clips have no car data overlay and are corrected only when you play them in OverDrive. Copies sent to Telegram, backed up to the cloud or downloaded stay uncorrected. When the car is off, Sentry records on the GPU so its AI keeps the CPU. On by default on DiLink 3. Changing it restarts the camera service.</string>
     <string name="camera_fast_ai_copy_title">AI frame copy</string>
     <string name="camera_fast_ai_copy_label">Fast frame copy for AI detection</string>
     <string name="camera_fast_ai_copy_hint">Passes camera frames to the AI detector about twice as fast, so Sentry uses less CPU while it watches the car. Recordings are not affected.</string>
@@ -281,7 +281,7 @@
          affect — the pano-vs-dashcam-vs-windshield mixups were the top
          confusion in this dialog. -->
     <string name="camera_ids_pano_title">360 Surround source</string>
-    <string name="camera_ids_pano_caption">The camera the 360 pipeline opens — drives the 2×2 mosaic used by recording (cam_*.mp4), Sentry and live view. Mirrored by the pairing card above.</string>
+    <string name="camera_ids_pano_caption">The camera used for the 360 view — drives the 2×2 mosaic used by recording (cam_*.mp4), Sentry and live view. Mirrored by the pairing card above.</string>
     <string name="camera_ids_oem_title">Windshield camera source</string>
     <string name="camera_ids_oem_caption">The camera OverDrive records for windshield camera clips (dvr_*.mp4). The Windshield role below is a separate setting: it only picks the top view of the Dashcam recording layout.</string>
 
@@ -293,17 +293,17 @@
     <string name="camera_role_explainer_cabin">Cabin role: optional interior feed for layouts and streaming.</string>
 
     <!-- Camera mapping dialog (multi-vehicle role-to-slice routing) -->
-    <string name="camera_mapping_title">Camera Mapping</string>
+    <string name="camera_mapping_title">Camera mapping</string>
     <string name="camera_role_label">Role mapping</string>
     <string name="camera_candidate_previous">Previous</string>
     <string name="camera_candidate_next">Next</string>
-    <string name="camera_preview_unavailable">Preview unavailable yet. Try another candidate or refresh by reopening the dialog after the daemon restarts.</string>
+    <string name="camera_preview_unavailable">Preview unavailable yet. Try another candidate or refresh by reopening the dialog after the camera service restarts.</string>
     <string name="camera_mapping_save">Save</string>
     <string name="camera_mapping_clear">Clear role</string>
     <string name="camera_mapping_saved">Camera mapping saved.</string>
     <string name="camera_mapping_cleared">Camera role mapping cleared.</string>
-    <string name="camera_mapping_summary_format">Panoramic stream: Camera %1$d · %2$dx%3$d</string>
-    <string name="camera_mapping_summary_probing">Panoramic stream: Legacy auto-detect / probing</string>
+    <string name="camera_mapping_summary_format">360 camera: Camera %1$d · %2$dx%3$d</string>
+    <string name="camera_mapping_summary_probing">360 camera: detecting automatically</string>
     <string name="camera_mapping_current_format">Current mapping: %1$s</string>
     <string name="camera_mapping_current_none">Current mapping: Auto / default</string>
     <string name="camera_role_windshield">Windshield</string>
@@ -314,7 +314,7 @@
     <string name="camera_role_pano_right">360 Right</string>
     <string name="camera_candidate_direct">Direct camera %1$d</string>
     <string name="camera_candidate_slice">Merged slice %1$d</string>
-    <string name="camera_mapping_hint">OverDrive keeps the legacy startup behavior by default, but now lets you calibrate the merged panoramic strip properly. Preview each raw merged slice, map the logical 360 roles to the slice that actually shows front/right/rear/left on your vehicle, and the daemon will reuse that layout for recording, streaming, and AI after restart.</string>
+    <string name="camera_mapping_hint">By default OverDrive detects your cameras on its own, but you can also set the layout of the 360 camera image yourself. Preview each slice of the image, pick the one that actually shows front, right, rear and left on your car, and the camera service will use that layout for recording, streaming and AI after a restart.</string>
 
     <!-- fragment_dashboard -->
     <string name="dashboard_scan_to_connect">Scan to Connect</string>
@@ -468,13 +468,13 @@
     <string name="onboarding_expert_surveillance_title">Sentry &amp; recording</string>
     <string name="onboarding_expert_surveillance_body">Fine-tune detection, quality and storage here. These open as in-app config pages served from your car — a blank screen just means the helper is still starting.</string>
 
-    <string name="onboarding_expert_camprobe_title">Camera probe — careful</string>
+    <string name="onboarding_expert_camprobe_title">Camera mapping — careful</string>
     <string name="onboarding_expert_camprobe_body">This re-maps which physical camera feeds each role and restarts the cameras. Only change it if a feed looks wrong — you set this up earlier in the guide.</string>
     <string name="onboarding_expert_traffic_title">Traffic monitor — required for remote access</string>
     <string name="onboarding_expert_traffic_body">BYD\'s built-in Traffic Monitor blocks other apps from using the car\'s built-in SIM. If you want to reach your car remotely over the BYD SIM, you must disable it here. The head unit reboots to apply the change.</string>
 
     <string name="onboarding_expert_daemons_title">Services — handle with care</string>
-    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF Camera, Sentry Daemon or Car power monitor stops recording and keeps them off until you turn them back on — even after a restart.</string>
+    <string name="onboarding_expert_daemons_body">These switches start and stop background services. Turning OFF the Camera service, the Sentry service or the Car power monitor stops recording and keeps them off until you turn them back on — even after a restart.</string>
 
     <string name="onboarding_expert_security_title">Lock with a PIN</string>
     <string name="onboarding_expert_security_body">Set a PIN to gate the app for shared vehicles. Sentry and recording keep running while the app is locked. A forgotten PIN can only be cleared from a computer over USB.</string>
@@ -532,14 +532,14 @@
     <string name="webview_daemon_no_reply">Couldn\'t reach the OverDrive service. Try again in a moment.</string>
     <!-- Same, when the reply took too long; the action may still be running. -->
     <string name="webview_daemon_slow_reply">The OverDrive service didn\'t answer in time. The action may still go through.</string>
-    <string name="webview_camera_daemon_not_running">Camera Daemon Not Running</string>
-    <string name="webview_start_camera_daemon">Start the Camera Daemon from the Daemons screen to access this page.</string>
+    <string name="webview_camera_daemon_not_running">Camera service not running</string>
+    <string name="webview_start_camera_daemon">Start the camera service from the Background services screen to open this page.</string>
 
     <!-- dialog_roi_drawing -->
 
     <!-- dialog_zrok_token -->
     <string name="zrok_enable_token_hint">Enable Token</string>
-    <string name="zrok_token_storage_note">Token is stored securely and shared between app and daemon processes.</string>
+    <string name="zrok_token_storage_note">Token is stored securely and shared between the app and its background services.</string>
     <string name="zrok_reset_environment">Reset Zrok Environment</string>
     <string name="zrok_reset_environment_desc">Removes environment and token. You will need to re-enable with your token (uses a device slot).</string>
 
@@ -549,22 +549,22 @@
     <string name="reset_warning">This cannot be undone. Recordings, trips, and battery history will be permanently deleted.</string>
     <string name="reset_cat_trips">Trips</string>
     <string name="reset_cat_trips_desc">Trip history, routes, weekly/monthly rollups</string>
-    <string name="reset_cat_soc_history">SoC &amp; 12V history</string>
-    <string name="reset_cat_soc_history_desc">SoC samples, charging sessions, voltage logs</string>
-    <string name="reset_cat_soh">SoH calibration</string>
-    <string name="reset_cat_soh_desc">Re-detects nominal capacity, re-seeds estimate from BMS</string>
+    <string name="reset_cat_soc_history">Battery level &amp; 12V history</string>
+    <string name="reset_cat_soc_history_desc">Battery level readings, charging sessions, voltage logs</string>
+    <string name="reset_cat_soh">Battery health calibration</string>
+    <string name="reset_cat_soh_desc">Re-detects the rated capacity and restarts the estimate from the car\'s battery data</string>
     <string name="reset_cat_abrp_token">ABRP token</string>
-    <string name="reset_cat_abrp_token_desc">Disables ABRP telemetry until re-paired</string>
+    <string name="reset_cat_abrp_token_desc">Disables ABRP live data until re-paired</string>
     <string name="reset_cat_byd_cloud">BYD Cloud credentials</string>
     <string name="reset_cat_byd_cloud_desc">Username, login key, VIN — re-login required</string>
     <string name="reset_cat_recordings">Recordings (videos)</string>
     <string name="reset_cat_recordings_desc">All MP4s in the recordings folder</string>
     <string name="reset_cat_sentry_events">Sentry events</string>
-    <string name="reset_cat_sentry_events_desc">Sentry event clips and JSON sidecars</string>
+    <string name="reset_cat_sentry_events_desc">Sentry event clips and their detail files</string>
     <string name="reset_cat_proximity">Proximity recordings</string>
     <string name="reset_cat_proximity_desc">Radar-triggered event MP4s</string>
-    <string name="reset_cat_trip_files">Trip telemetry files</string>
-    <string name="reset_cat_trip_files_desc">Per-trip JSON telemetry on disk</string>
+    <string name="reset_cat_trip_files">Detailed trip data</string>
+    <string name="reset_cat_trip_files_desc">Detailed data saved for each trip</string>
 
     <!-- fragment_abrp_settings -->
 
@@ -619,18 +619,18 @@
 
     <!-- v5 redesign: SOTA empty state with CTA + tile type badges -->
     <string name="recording_lib_empty_title">No recordings match</string>
-    <string name="recording_lib_empty_body">Try adjusting your date range or chip filters.</string>
+    <string name="recording_lib_empty_body">Try adjusting your date range or filters.</string>
     <string name="recording_lib_empty_clear_filters">Clear filters</string>
     <!-- Shown on the empty-state body when there are zero clips on disk
          (no filter is active). Sets a friendlier tone than "No recordings match". -->
     <string name="recording_lib_empty_disk_title">Nothing recorded yet</string>
-    <string name="recording_lib_empty_disk_body">Captures will appear here as soon as the dashcam or Sentry pipeline writes a clip.</string>
+    <string name="recording_lib_empty_disk_body">Recordings will appear here as soon as the dashcam or Sentry saves a clip.</string>
     <!-- Shown while the daemon is warming the H2 recording index on cold
          start. Includes a progress counter when the daemon reports done/total,
          otherwise a static body. The library re-polls every 1.5s and
          transitions out automatically once results land. -->
     <string name="recording_lib_building_index_title">Building library index</string>
-    <string name="recording_lib_building_index_body">One moment while the daemon scans your recordings.</string>
+    <string name="recording_lib_building_index_body">One moment while OverDrive scans your recordings.</string>
     <string name="recording_lib_building_index_progress">Indexed %1$d of %2$d clips…</string>
     <!-- Shown when the daemon reports its recordings index is down (the H2
          store closed underneath it). The clips are still on disk, so this must
@@ -700,7 +700,7 @@
     <!-- Subtitle on the Daemons hero header. %1$d running, %2$d total. -->
     <string name="daemons_count_fmt">%1$d of %2$d running</string>
     <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Turns Wi&#8209;Fi on or off now. When off, OverDrive’s Sentry daemons will not turn it back on.</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Turns Wi&#8209;Fi on or off now. While it is off, OverDrive will not turn it back on by itself.</string>
     <string name="daemons_wifi_auto_enable_save_failed">Could not change the Wi&#8209;Fi state.</string>
 
     <!-- dialog_time_window -->
@@ -711,7 +711,7 @@
 
     <!-- dialog_battery_health -->
     <string name="battery_health_title">Battery Health</string>
-    <string name="battery_health_subtitle">State of Health</string>
+    <string name="battery_health_subtitle">Capacity compared with new</string>
     <string name="battery_health_dashes">--</string>
     <string name="battery_health_waiting">Waiting for data…</string>
     <string name="battery_health_source">Source</string>
@@ -719,14 +719,16 @@
     <string name="battery_health_capacity">Capacity</string>
     <string name="battery_health_samples">Samples</string>
     <string name="battery_health_last_updated">Last Updated</string>
-    <string name="battery_health_reset">Reset SOH Estimation</string>
+    <string name="battery_health_reset">Reset battery health estimate</string>
     <string name="battery_health_reset_desc">Clears all data and re-estimates from scratch. Use if battery was replaced or reading seems incorrect.</string>
     <string name="soh_dialog_model_label">Model</string>
-    <string name="soh_dialog_pack_capacity_label">Pack capacity</string>
+    <string name="soh_dialog_pack_capacity_label">Battery capacity</string>
     <string name="soh_dialog_estimated_capacity_label">Effective capacity</string>
     <string name="soh_dialog_calibration_anchor_label">Last calibrated</string>
     <string name="soh_dialog_source_user">user-set</string>
     <string name="soh_dialog_source_auto">auto-detected</string>
+    <string name="soh_dialog_source_model">from the model</string>
+    <string name="soh_dialog_source_car">from your car</string>
     <string name="soh_dialog_display_source_oem">Vehicle</string>
     <string name="soh_dialog_display_source_frame_anchor">Observed full charge</string>
     <string name="soh_dialog_display_source_calibration">Charge calibration</string>
@@ -740,12 +742,12 @@
     <string name="soh_dialog_frame_anchor_label">Observed full-charge</string>
     <string name="soh_dialog_frame_anchor_format">%1$.2f kWh observed at full (%2$d/%3$d samples)</string>
     <string name="soh_dialog_frame_anchor_pending_format">%1$.2f kWh observed at full (collecting %2$d/%3$d samples)</string>
-    <string name="soh_dialog_frame_mismatch_title">Pack-capacity frame mismatch</string>
-    <string name="soh_dialog_frame_mismatch_format">Vehicle reports %1$.1f kWh at full charge but pack capacity is set to %2$.1f kWh. The number above may reflect a unit mismatch (nameplate vs usable), not real degradation. Consider entering %1$.1f kWh to match what the vehicle reports.</string>
+    <string name="soh_dialog_frame_mismatch_title">Battery capacity needs review</string>
+    <string name="soh_dialog_frame_mismatch_format">The car reports %1$.1f kWh at full charge, but the battery capacity is set to %2$.1f kWh. The number above may come from mixing up rated and usable capacity, not from real wear. Consider entering %1$.1f kWh to match what the car reports.</string>
     <string name="soh_dialog_use_observed_value">Use observed value</string>
     <string name="soh_dialog_use_observed_value_pending">Saving…</string>
-    <string name="toast_soh_observed_value_saved">Pack capacity updated to %1$.1f kWh.</string>
-    <string name="toast_soh_observed_value_failed">Could not update pack capacity (%1$s).</string>
+    <string name="toast_soh_observed_value_saved">Battery capacity updated to %1$.1f kWh.</string>
+    <string name="toast_soh_observed_value_failed">Could not update battery capacity (%1$s).</string>
     <string name="diagnostics_battery_needs_review">Needs review</string>
 
     <!-- ============================================================
@@ -785,8 +787,8 @@
     <string name="toast_checking_for_updates">Checking for updates…</string>
     <string name="toast_app_up_to_date">App is up to date (%1$s)</string>
     <string name="toast_update_check_failed">Update check failed: %1$s</string>
-    <string name="update_check_error_github_http">GitHub API error: HTTP %1$d</string>
-    <string name="update_check_error_no_apk">No APK found in release</string>
+    <string name="update_check_error_github_http">GitHub returned an error (HTTP %1$d)</string>
+    <string name="update_check_error_no_apk">No app file to install was found in this release</string>
     <string name="update_check_error_unreachable">Couldn\'t reach GitHub. Check the internet connection and try again.</string>
 
     <!-- Update dialog + version picker -->
@@ -808,13 +810,13 @@
     <string name="update_progress_title">Updating Overdrive</string>
     <string name="update_step_downloading">Downloading update…</string>
     <string name="update_step_verifying">Verifying download…</string>
-    <string name="update_step_stopping">Stopping daemons…</string>
+    <string name="update_step_stopping">Stopping background services…</string>
     <string name="update_step_installing">Installing update…</string>
     <string name="update_step_installed">Update installed</string>
     <string name="update_step_restarting">Restarting app…</string>
     <string name="update_step_queued">Starting update…</string>
     <string name="update_error_title">Update failed</string>
-    <string name="update_error_daemon_down">Camera daemon isn\'t running. Start it from the Daemons screen, then try updating again.</string>
+    <string name="update_error_daemon_down">The camera service isn\'t running. Start it from the Background services screen, then try updating again.</string>
     <string name="update_error_start_failed">Couldn\'t start the update: %1$s</string>
     <string name="update_error_lost_headunit">Lost contact with the head unit before the install finished. On a tunnel? Check Telegram for the new URL, or use the local IP.</string>
     <string name="update_hide">Hide</string>
@@ -822,14 +824,14 @@
     <!-- Update channel selector (Settings → About) -->
     <string name="settings_update_channel_title">Update channel</string>
     <string name="settings_auto_update_title">Install updates automatically</string>
-    <string name="settings_auto_update_desc">Off by default; Braveheart only. Checks at startup, then about every 6 hours (30 minutes while an update is pending) while the daemon runs. Requires Wi-Fi confirmed unmetered by Android (including your network Metered setting; refuses if that setting cannot be read), the car turned off for 30 minutes, Sentry off and no recording. Vehicle-ON-only mode cannot install automatically because its daemon stops when the car turns off. Requires a newer release label and versionCode, with the same APK signing key; custom builds with older labels may still be replaced. OverDrive restarts after installation.</string>
+    <string name="settings_auto_update_desc">Off by default; Braveheart only. Checks at startup, then about every 6 hours (30 minutes while an update is pending) while the camera service runs. Requires Wi-Fi confirmed unmetered by Android (including your network\'s Metered setting; nothing installs if that setting cannot be read), the car turned off for 30 minutes, Sentry off and no recording. On Only mode cannot install automatically because OverDrive\'s background services stop when the car turns off. Requires a newer release (by version name and build number) signed with the same key; custom builds with older version names may still be replaced. OverDrive restarts after installation.</string>
     <string name="settings_auto_update_save_failed">Could not save automatic update preference</string>
     <string name="settings_update_channel_alpha">Alpha</string>
     <string name="settings_update_channel_braveheart">Braveheart</string>
     <string name="settings_update_channel_alpha_desc">The stable release. Every published version is kept — pick any to install (downgrades allowed). Recommended for everyday use.</string>
-    <string name="settings_update_channel_braveheart_desc">Bleeding-edge builds, delivered the moment they\'re published. You get new features first, but they may be unstable or buggy. If something breaks, open the Daemons screen, tap a daemon\'s log, choose \"Upload &amp; get a code\", and share the code with us on the community channels.</string>
+    <string name="settings_update_channel_braveheart_desc">Bleeding-edge builds, delivered the moment they\'re published. You get new features first, but they may be unstable or buggy. If something breaks, open the Background services screen, tap a service\'s log, choose \"Upload &amp; get a code\", and share the code with us on the community channels.</string>
     <string name="settings_update_channel_save_failed">Could not save the update channel</string>
-    <string name="settings_update_channel_braveheart_toast">Switched to Braveheart. Builds may be unstable — if something breaks, send the daemon log and report it on Discord/GitHub/WhatsApp.</string>
+    <string name="settings_update_channel_braveheart_toast">Switched to Braveheart. Builds may be unstable — if something breaks, send a service log and report it on Discord/GitHub/WhatsApp.</string>
     <!-- Community / report-a-bug links -->
     <string name="community_discord_url" translatable="false">https://discord.gg/PZutk9fg4h</string>
     <string name="community_github_issues_url" translatable="false">https://github.com/yash-srivastava/Overdrive-release/issues</string>
@@ -844,13 +846,13 @@
     <string name="toast_restarting_camera_daemon">Restarting camera daemon…</string>
     <string name="toast_camera_daemon_restarting">Camera daemon restarting with full probe</string>
     <string name="toast_camera_restart_failed">Config cleared but daemon restart failed. Please restart manually.</string>
-    <string name="toast_camera_settings_saved_restarting">Camera settings saved — restarting camera daemon…</string>
-    <string name="toast_camera_settings_restart_failed">Camera settings were saved, but daemon restart failed. Please restart it manually.</string>
+    <string name="toast_camera_settings_saved_restarting">Camera settings saved — restarting camera service…</string>
+    <string name="toast_camera_settings_restart_failed">Camera settings were saved, but the camera service failed to restart. Please restart it manually.</string>
     <string name="toast_failed_with_message_x">Failed: %1$s</string>
-    <string name="toast_soh_reset_success">SOH estimation reset — will recalculate from next data</string>
+    <string name="toast_soh_reset_success">Battery health estimate reset — it will update from the next reading</string>
     <string name="toast_soh_reset_failed_no_daemon">Reset failed — daemon not responding and file not writable</string>
-    <string name="toast_soh_reset_failed_daemon_unreachable">Reset failed — the OverDrive daemon is not responding</string>
-    <string name="toast_soh_reset_slow_reply">The OverDrive daemon didn\'t answer in time — the reset may still finish</string>
+    <string name="toast_soh_reset_failed_daemon_unreachable">Reset failed — the camera service is not responding</string>
+    <string name="toast_soh_reset_slow_reply">The camera service didn\'t answer in time — the reset may still finish</string>
     <string name="toast_soh_reset_failed_with_message">Reset failed: %1$s</string>
     <string name="toast_select_at_least_one_category">Select at least one category</string>
     <string name="toast_reset_failed_with_error">Reset failed: %1$s</string>
@@ -872,8 +874,8 @@
     <string name="dialog_regenerate">Regenerate</string>
     <string name="dialog_reset_selected">Reset Selected</string>
 
-    <string name="dialog_reset_soh_title">Reset SOH Estimation?</string>
-    <string name="dialog_reset_soh_message">This will clear all SOH data and force re-estimation from scratch.\n\nUse this if:\n• Battery was replaced\n• SOH reading seems incorrect\n• You want to recalibrate\n\nThe system will re-seed from the next available data source (OEM, charge calibration, or instantaneous reading).</string>
+    <string name="dialog_reset_soh_title">Reset battery health estimate?</string>
+    <string name="dialog_reset_soh_message">This will clear all battery health data and start the estimate again from scratch.\n\nUse this if:\n• The battery was replaced\n• The battery health reading seems wrong\n• You want to recalibrate\n\nThe estimate will restart from the next available source: the car\'s own figure, a charge calibration, or a live estimate.</string>
 
     <string name="dialog_reset_following_title">Reset the following?</string>
     <string name="dialog_reset_following_message">This cannot be undone.\n\n%1$s</string>
@@ -907,14 +909,14 @@
 
     <!-- Reset categories -->
     <string name="reset_label_trips">Trips</string>
-    <string name="reset_label_soc_history">SoC + 12V history</string>
-    <string name="reset_label_soh">SoH calibration</string>
+    <string name="reset_label_soc_history">Battery level + 12V history</string>
+    <string name="reset_label_soh">Battery health calibration</string>
     <string name="reset_label_abrp_token">ABRP token</string>
     <string name="reset_label_byd_cloud">BYD Cloud credentials</string>
     <string name="reset_label_recordings">Recordings</string>
     <string name="reset_label_sentry_events">Sentry events</string>
     <string name="reset_label_proximity">Proximity recordings</string>
-    <string name="reset_label_trip_files">Trip telemetry files</string>
+    <string name="reset_label_trip_files">Detailed trip data</string>
 
     <!-- ROI dialog -->
 
@@ -927,8 +929,8 @@
     <string name="dialog_regenerate_token_title">Regenerate Token</string>
     <string name="dialog_regenerate_token_message">This will invalidate the current token. All active sessions will be logged out. Continue?</string>
     <string name="toast_token_regenerated_logged_out">New token generated. All sessions logged out.</string>
-    <string name="toast_token_regenerated_restart">Token regenerated. Daemon may need restart to apply.</string>
-    <string name="toast_token_regenerated_no_notify">Token regenerated. Could not notify daemon.</string>
+    <string name="toast_token_regenerated_restart">Token regenerated. The camera service may need a restart to apply it.</string>
+    <string name="toast_token_regenerated_no_notify">Token regenerated. Could not notify the camera service.</string>
     <string name="toast_token_regenerated">Token regenerated</string>
     <string name="toast_token_regenerate_failed">Couldn\'t change the token. Nothing changed, so try again.</string>
     <string name="dashboard_no_tunnel">No tunnel running</string>
@@ -944,8 +946,8 @@
     <string name="tunnel_label_tailscale">Tailscale</string>
 
     <!-- Daemon names — shown on the Daemons list and dashboard. -->
-    <string name="daemon_name_camera">Camera Daemon</string>
-    <string name="daemon_name_surveillance">Sentry Daemon</string>
+    <string name="daemon_name_camera">Camera service</string>
+    <string name="daemon_name_surveillance">Sentry service</string>
     <string name="daemon_name_acc_surveillance">Car power monitor</string>
     <string name="daemon_name_singbox">Sing-box Proxy</string>
     <string name="daemon_name_cloudflared">Cloudflared Tunnel</string>
@@ -968,7 +970,7 @@
     <string name="daemon_status_retry_in">%1$s • retrying in %2$d min</string>
     <string name="cloudflared_no_output">cloudflared produced no output</string>
     <string name="cloudflared_start_cancelled">Cloudflared was stopped before it started</string>
-    <string name="daemon_status_prepare_failed">Could not prepare daemon start: %1$s</string>
+    <string name="daemon_status_prepare_failed">Could not prepare the service to start: %1$s</string>
     <!-- ADB shell failures on the daemon cards; %1$s / %2$s carry raw shell output or error detail. -->
     <string name="adb_error_port_closed">ADB is not enabled (port 5555 closed)</string>
     <string name="adb_error_auth_pending">Waiting for ADB authorization: accept the Android prompt</string>
@@ -1019,11 +1021,11 @@
     <string name="daemon_err_verify_failed">Failed to verify %1$s: %2$s</string>
     <string name="daemon_err_stopped_by_user">Daemon was stopped by the user</string>
     <string name="daemon_err_stopped_by_system">Daemon was stopped by the system (%1$s)</string>
-    <string name="daemon_err_telegram_check_failed">Could not check the Telegram daemon: %1$s</string>
+    <string name="daemon_err_telegram_check_failed">Could not check the Telegram bot: %1$s</string>
     <string name="daemon_err_watchdog_write_failed">Watchdog script write failed: %1$s</string>
     <string name="daemon_err_watchdog_launch_failed">Watchdog launch failed: %1$s</string>
     <string name="daemon_err_disable_failed">Failed to disable: %1$s</string>
-    <string name="daemon_err_zrok_no_token">❌ No Zrok token configured. Please set your token in Daemons settings.</string>
+    <string name="daemon_err_zrok_no_token">❌ No Zrok token configured. Please set your token in Background services settings.</string>
     <string name="daemon_err_zrok_prepare_failed">Failed to prepare zrok</string>
     <string name="daemon_err_zrok_prepare_failed_detail">Failed to prepare zrok: %1$s</string>
     <string name="daemon_err_zrok_env_limit">❌ Zrok environment limit reached: %1$s</string>
@@ -1041,7 +1043,7 @@
     <string name="daemon_uptime_fmt">Uptime: %1$s</string>
     <string name="daemon_subprocess_pid">%1$s (PID: %2$d)</string>
     <string name="toast_cloudflared_encrypt_failed">Could not secure Cloudflared token.</string>
-    <string name="toast_cloudflared_save_failed">Could not save Cloudflared settings. Check if Camera Daemon is running.</string>
+    <string name="toast_cloudflared_save_failed">Could not save Cloudflared settings. Check if the camera service is running.</string>
     <string name="projection_temporarily_unavailable">Projection is temporarily unavailable. Please reopen the app.</string>
     <string name="clip_label_access_code">Access Code</string>
     <string name="clip_label_url">URL</string>
@@ -1060,7 +1062,7 @@
     <string name="dialog_tailscale_adb_enable_title">Allow remote ADB?</string>
     <string name="dialog_tailscale_adb_enable_message">This adds tailnet reach for ADB (port 5555) so you can debug this head unit remotely.\n\nBefore you enable it:\n• ADB grants FULL shell access — a tailnet device with an authorised key can read data, install apps and change system settings\n• This adds your tailnet as a route; it does not expose ADB to the public internet\n• ADB already accepts connections from the local network, so turning this off does not close ADB entirely\n• The connecting computer still needs an authorised ADB key\n• Turning the Wi-Fi hotspot on drops the Wi-Fi link, so remote access then depends on mobile data\n\nOnly enable this on a tailnet you control. You can turn it off anytime.</string>
     <string name="dialog_tailscale_proxy_enable_title">Enable Tailscale Proxy?</string>
-    <string name="dialog_tailscale_proxy_enable_message">This routes MQTT through Tailscale so you can reach a private broker on your tailnet without port forwarding.\n\nWhile enabled:\n• MQTT to a tailnet broker works (e.g. Mosquitto on a device on your tailnet)\n• MQTT to public brokers (HiveMQ, AWS IoT, etc.) will fail — Tailscale only routes to your tailnet\n• The Tailscale daemon will restart to apply the change\n• Other app traffic and the rest of the device are not affected\n\nYou can turn this off anytime.</string>
+    <string name="dialog_tailscale_proxy_enable_message">This routes MQTT through Tailscale so you can reach a private broker on your tailnet without port forwarding.\n\nWhile enabled:\n• MQTT to a tailnet broker works (e.g. Mosquitto on a device on your tailnet)\n• MQTT to public brokers (HiveMQ, AWS IoT, etc.) will fail — Tailscale only routes to your tailnet\n• The Tailscale tunnel will restart to apply the change\n• Other app traffic and the rest of the device are not affected\n\nYou can turn this off anytime.</string>
     <string name="dialog_zrok_reset_title">Reset Zrok Environment</string>
     <string name="dialog_zrok_reset_message">This will:\n• Stop the zrok tunnel if running\n• Remove the zrok environment from this device\n• Delete the saved token\n\nYou will need to re-enter your token and re-enable. This uses one of your 5 device slots on zrok.io.\n\nAre you sure?</string>
     <string name="dialog_tunnel_conflict_title">Another tunnel is running</string>
@@ -1087,7 +1089,7 @@
     <string name="toast_fetching_log">Fetching %1$s log…</string>
     <string name="toast_log_empty_or_missing">Log file is empty or not found</string>
     <string name="toast_log_empty">Log file is empty</string>
-    <string name="toast_daemon_manager_unavailable">Daemon manager not ready, try again in a moment</string>
+    <string name="toast_daemon_manager_unavailable">Background services aren\'t ready yet, try again in a moment</string>
     <string name="toast_log_save_failed">Failed to save log: %1$s</string>
     <string name="toast_log_not_found">Log file not found or unreadable</string>
     <string name="log_share_title">%1$s Log - %2$s</string>
@@ -1099,7 +1101,7 @@
 
     <!-- Braveheart log send (upload to Cloudflare or share-sheet) -->
     <string name="logs_send_title">Send %1$s log</string>
-    <string name="logs_send_title_plain">Send daemon log</string>
+    <string name="logs_send_title_plain">Send service log</string>
     <string name="logs_send_subtitle">%1$s · choose how to send it to us</string>
     <string name="logs_send_upload">Upload &amp; get a code</string>
     <string name="logs_send_upload_desc">Sends the log to us and gives you a short code. Easiest for support.</string>
@@ -1108,13 +1110,13 @@
     <string name="logs_section_hint">Choose the log that best matches the issue. If you\'re unsure, send Camera first; for remote-access problems, also send the tunnel you use.</string>
     <string name="logs_when_to_send_prefix">"Send this log when: "</string>
     <!-- Daemon log triage (default locale). Keep aligned with DaemonLogPaths.java; Hebrew in values-he. -->
-    <string name="logs_desc_camera_component">Core OverDrive service — WebUI, HTTP/API, camera feeds and streaming, plus shared vehicle/app integrations.</string>
-    <string name="logs_desc_camera_send_when">the WebUI or API fails, camera/video feeds fail, vehicle data is missing, or no other daemon clearly matches.</string>
+    <string name="logs_desc_camera_component">Core OverDrive service — the web interface, camera feeds and streaming, plus shared vehicle and app integrations.</string>
+    <string name="logs_desc_camera_send_when">the web interface fails, camera/video feeds fail, vehicle data is missing, or no other service clearly matches.</string>
     <string name="logs_desc_accsentry_component">Watches whether the car is on, off or parked, hands over to Sentry when you leave, and handles the screen, backlight and car wake-up.</string>
     <string name="logs_desc_accsentry_send_when">the car is not detected as on or off, parking or waking misbehaves, the screen or backlight is wrong, or Sentry does not start.</string>
     <string name="logs_desc_sentry_component">Keeps Wi-Fi on, keeps the location service running, and lets OverDrive keep working in the background.</string>
     <string name="logs_desc_sentry_send_when">Wi-Fi turns off by itself, location stops, or OverDrive stops working in the background.</string>
-    <string name="logs_desc_telegram_component">Telegram bot service — command polling, command execution and bot replies/notifications.</string>
+    <string name="logs_desc_telegram_component">Telegram bot — receives your commands, runs them, and sends replies and notifications.</string>
     <string name="logs_desc_telegram_send_when">the bot does not respond, commands fail, or Telegram notifications are missing.</string>
     <string name="logs_desc_cloudflared_component">Cloudflare remote-access tunnel.</string>
     <string name="logs_desc_cloudflared_send_when">the Cloudflare tunnel will not start, its URL is unavailable, or remote access through Cloudflare fails.</string>
@@ -1170,7 +1172,7 @@
     <string name="setup_traffic_body">The BYD Traffic Monitor blocks third-party apps from reaching the internet. Disabling it lets OverDrive and any other apps you install actually use the network. A hard reboot is required afterwards.</string>
     <string name="setup_traffic_button">Open Traffic Monitor</string>
     <string name="setup_camera_fix_title">Camera feeds black or incorrect?</string>
-    <string name="setup_camera_fix_body">Camera probe, set Camera ID to 0, tap Save, then restart the camera daemon. If the feeds are still wrong, repeat with Camera ID 1. Leave the mapping section untouched.</string>
+    <string name="setup_camera_fix_body">Open Diagnostics → Camera mapping, set Camera ID to 0, tap Save, then restart the camera service. If the feeds are still wrong, repeat with Camera ID 1. Leave the mapping section untouched.</string>
 
     <!-- Recording storage path -->
 
@@ -1328,7 +1330,7 @@
 
     <!-- Settings → Privacy pane copy -->
     <string name="settings_privacy_title">Privacy &amp; data</string>
-    <string name="settings_privacy_body">Reset clears recordings index, cached credentials, daemon state, and on-device preferences. The action cannot be undone.</string>
+    <string name="settings_privacy_body">Reset clears recordings index, cached credentials, background service state, and on-device preferences. The action cannot be undone.</string>
 
     <!-- Settings → About pane copy -->
     <string name="settings_about_title">About OverDrive</string>
@@ -1371,12 +1373,12 @@
     <string name="settings_backup_restoring">Restoring…</string>
     <string name="settings_backup_restored">Settings restored</string>
     <string name="settings_backup_restore_failed">Restore failed</string>
-    <string name="settings_backup_daemon_down">The camera service must be running to back up or restore. Start it from Daemons, then try again.</string>
+    <string name="settings_backup_daemon_down">The camera service must be running to back up or restore. Start it from Background services, then try again.</string>
     <string name="settings_backup_restore_confirm_title">Restore settings?</string>
     <string name="settings_backup_restore_confirm_msg">This replaces your current Overdrive settings with the backup and reloads services. It only works on the same head unit the backup was made on.</string>
     <string name="settings_backup_restore_confirm_btn">Restore</string>
-    <string name="settings_backup_restart_hint">Settings restored. Restart the camera daemon (Daemons → Camera → Restart) to make sure every restored setting is applied.</string>
-    <string name="settings_backup_trips_prompt">Include your trip history (distance, energy, cost, scores, start/end locations)? Detailed per-trip telemetry is not included. The file will contain your location history — keep it private.</string>
+    <string name="settings_backup_restart_hint">Settings restored. Turn the Camera service off and on again in Background services to make sure every restored setting is applied.</string>
+    <string name="settings_backup_trips_prompt">Include your trip history (distance, energy, cost, scores, start/end locations)? Detailed route and chart data for each trip is not included. The file will contain your location history — keep it private.</string>
     <string name="settings_backup_settings_only">Settings only</string>
     <string name="settings_backup_with_trips">Include trips</string>
     <!-- Support-development section: tiered options, low-cost first.
@@ -1585,11 +1587,11 @@
     <!-- Diagnostics page -->
     <string name="diagnostics_section_adb_console">ADB Console</string>
     <string name="diagnostics_section_traffic">Traffic monitor</string>
-    <string name="diagnostics_section_camera_probe">Camera probe</string>
+    <string name="diagnostics_section_camera_probe">Camera mapping</string>
     <string name="diagnostics_section_battery">Battery health</string>
     <string name="diagnostics_section_module_faults">Module faults</string>
     <string name="diagnostics_module_faults_summary">View available vehicle-reported warnings (partial coverage)</string>
-    <string name="diagnostics_section_daemon_storage">Daemon storage</string>
+    <string name="diagnostics_section_daemon_storage">Service storage</string>
 
     <!-- Diagnostics "Vehicle setup" card: read-only detected vs configured summary -->
     <string name="vehicle_setup_title">Vehicle setup</string>
@@ -1612,7 +1614,7 @@
     <string name="vehicle_setup_differs">Suggested for this head unit: %1$s</string>
     <string name="vehicle_setup_service_offline">Camera service not running</string>
     <string name="vehicle_setup_pending_hint">Setup not finished. Open this card and tap Run vehicle setup.</string>
-    <string name="vehicle_setup_shark_storage_hint">Shark 6 only: if the camera service never starts, turn on Alternate daemon storage in Daemon storage</string>
+    <string name="vehicle_setup_shark_storage_hint">Shark 6 only: if the camera service never starts, turn on Alternate storage folder in Service storage</string>
     <string name="vehicle_setup_details_title">Vehicle setup details</string>
     <string name="vehicle_setup_copy">Copy</string>
     <string name="vehicle_setup_copied">Copied</string>
@@ -1650,24 +1652,24 @@
     <string name="vehicle_setup_row_camera_unsupported">DiLink 5 is not available on this head unit</string>
     <string name="vehicle_setup_row_storage_check">Checked first. If this head unit locks the standard folder (Shark 6), alternate storage is turned on and the app restarts once; settings saved in the standard folder stay there.</string>
     <string name="vehicle_setup_row_storage_repair">Checked first. If this head unit locks the standard folder (Shark 6), the app moves to the folder the camera service already uses and restarts once.</string>
-    <string name="vehicle_setup_row_storage_split">The app and the camera service use different folders. Fix it in Diagnostics → Daemon storage.</string>
+    <string name="vehicle_setup_row_storage_split">The app and the camera service use different folders. Fix it in Diagnostics → Service storage.</string>
     <string name="vehicle_setup_resume_title">Finish setting up your car?</string>
     <string name="vehicle_setup_resume_subtitle">%1$s · %2$s</string>
     <string name="vehicle_setup_discard">Discard</string>
     <string name="vehicle_setup_continue">Continue</string>
-    <string name="vehicle_setup_step_storage_check">Check daemon storage</string>
+    <string name="vehicle_setup_step_storage_check">Check service storage</string>
     <string name="vehicle_setup_storage_not_needed">Not needed on this head unit</string>
-    <string name="vehicle_setup_storage_repair_skipped">Not changed: the standard folder works here. Fix the mismatch in Diagnostics → Daemon storage.</string>
+    <string name="vehicle_setup_storage_repair_skipped">Not changed: the standard folder works here. Fix the mismatch in Diagnostics → Service storage.</string>
     <string name="vehicle_setup_fail_restart_unverifiable">Could not confirm a camera service restart because ADB is not connected. Your choices are saved.</string>
     <string name="vehicle_setup_storage_switched">Switched to alternate storage</string>
     <string name="vehicle_setup_storage_busy">another storage switch is still running</string>
     <string name="vehicle_setup_row_camera_current">Your current choice</string>
     <string name="vehicle_setup_row_camera_default">Default for cars not listed</string>
-    <string name="vehicle_setup_fail_storage_check">Could not check daemon storage over ADB.</string>
+    <string name="vehicle_setup_fail_storage_check">Could not check service storage over ADB.</string>
     <string name="vehicle_setup_camera_choice_title">Camera system</string>
     <string name="vehicle_setup_apply_title">Setting up your car</string>
     <string name="vehicle_setup_apply_subtitle">Keep the car parked. This can take a few minutes.</string>
-    <string name="vehicle_setup_step_storage">Switch to alternate daemon storage</string>
+    <string name="vehicle_setup_step_storage">Switch to the alternate storage folder</string>
     <string name="vehicle_setup_step_service">Wait for the camera service</string>
     <string name="vehicle_setup_step_model">Set the vehicle to %1$s</string>
     <string name="vehicle_setup_step_camera">Switch the camera system to %1$s</string>
@@ -1687,17 +1689,17 @@
     <!-- Daemon storage (scratch root) dialog. Reachable without a running
          daemon: on a head unit whose shell cannot write /data/local/tmp this
          is the only way to bring the daemons up at all. -->
-    <string name="scratch_root_dialog_title">Daemon storage</string>
-    <string name="scratch_root_dialog_intro">OverDrive shares its settings, locks and logs between the app and its background daemons through a folder owned by the ADB shell. On some head units (BYD Shark 6 and other DiLink 5.0 units) the firmware locks that folder down, the shell cannot create files there, and no daemon can start.</string>
+    <string name="scratch_root_dialog_title">Service storage</string>
+    <string name="scratch_root_dialog_intro">OverDrive shares its settings, locks and logs between the app and its background services through a folder owned by the ADB shell. On some head units (BYD Shark 6 and other DiLink 5.0 units) the firmware locks that folder down, the shell cannot create files there, and no background service can start.</string>
     <string name="scratch_root_current_folder">Current folder: %1$s</string>
-    <string name="scratch_root_switch_label">Alternate daemon storage</string>
-    <string name="scratch_root_switch_summary">Only turn this on if the daemons cannot start on this head unit. Nothing is moved or deleted: the app starts with fresh settings in the other folder, and turning it back off returns to the existing ones. Changing it stops all daemons and restarts OverDrive.</string>
+    <string name="scratch_root_switch_label">Alternate storage folder</string>
+    <string name="scratch_root_switch_summary">Only turn this on if the background services cannot start on this head unit. Nothing is moved or deleted: the app starts with fresh settings in the other folder, and turning it back off returns to the existing ones. Changing it stops all background services and restarts OverDrive.</string>
     <string name="scratch_root_paths">Standard: %1$s\nAlternate: %2$s</string>
     <string name="scratch_root_confirm_title">Restart OverDrive?</string>
-    <string name="scratch_root_confirm_enable">All daemons will be stopped, storage will switch to the alternate folder and OverDrive will restart. Camera mode and other settings need to be chosen again afterwards.</string>
-    <string name="scratch_root_confirm_disable">All daemons will be stopped, storage will switch back to the standard folder and OverDrive will restart.</string>
-    <string name="scratch_root_working">Switching daemon storage…</string>
-    <string name="scratch_root_failed">Could not switch daemon storage: %1$s</string>
+    <string name="scratch_root_confirm_enable">All background services will be stopped, storage will switch to the alternate folder and OverDrive will restart. Camera mode and other settings need to be chosen again afterwards.</string>
+    <string name="scratch_root_confirm_disable">All background services will be stopped, storage will switch back to the standard folder and OverDrive will restart.</string>
+    <string name="scratch_root_working">Switching service storage…</string>
+    <string name="scratch_root_failed">Could not switch service storage: %1$s</string>
     <string name="scratch_root_failed_adb">ADB shell is not reachable. Enable USB/wireless debugging and try again.</string>
     <string name="scratch_root_failed_no_ack">the ADB shell did not confirm the change</string>
     <string name="scratch_root_failed_pref">the setting could not be saved</string>
@@ -1706,7 +1708,7 @@
 
     <!-- SOTA Diagnostics dashboard -->
     <string name="diagnostics_hero_title">System diagnostics</string>
-    <string name="diagnostics_hero_subtitle">Live health, logs, and probes for the device.</string>
+    <string name="diagnostics_hero_subtitle">Live health and logs for the device.</string>
     <string name="diagnostics_health_clear">All clear</string>
     <string name="diagnostics_health_section">Health</string>
     <string name="diagnostics_health_network">Network</string>
@@ -1738,7 +1740,7 @@
     <string name="diagnostics_traffic_subtitle">Watch live network throughput.</string>
     <string name="diagnostics_camera_probe_subtitle">Inspect connected camera streams.</string>
     <string name="diagnostics_adb_subtitle">Open the on-device terminal.</string>
-    <string name="diagnostics_battery_subtitle">Inspect cell SOH and pack stats.</string>
+    <string name="diagnostics_battery_subtitle">Check battery health and cell details.</string>
     <string name="diagnostics_settings_subtitle">App preferences, theme, and language.</string>
 
     <!-- SOTA Integrations page -->
@@ -1749,7 +1751,7 @@
     <string name="integrations_status_not_set_up">Not set up</string>
     <string name="integrations_telegram_desc">Send drive summaries, motion alerts, and SOS notifications to your private Telegram bot.</string>
     <string name="integrations_abrp_desc">Push live battery and route data to A Better Routeplanner for charging predictions.</string>
-    <string name="integrations_mqtt_desc">Publish vehicle telemetry to Home Assistant or any MQTT broker.</string>
+    <string name="integrations_mqtt_desc">Publish vehicle data to Home Assistant or any MQTT broker.</string>
     <string name="integrations_byd_cloud_desc">Connect your BYD app account to enable remote commands like door lock, flash lights, and horn.</string>
     <string name="nav_page_safekeep">SafeKeep</string>
     <string name="integrations_safekeep_desc">Keep a safe copy of Sentry clips, dashcam recordings and trips in your own Google Drive, OneDrive, NAS or S3 storage.</string>
@@ -1840,7 +1842,7 @@
     <string name="settings_quick_language_label">Language</string>
 
     <!-- Section row subtitles (portrait) -->
-    <string name="settings_section_recording_subtitle">Pre/post buffers, codec, storage limits.</string>
+    <string name="settings_section_recording_subtitle">Time recorded before and after an event, video format, storage limits.</string>
     <string name="settings_section_surveillance_subtitle">Arm mode, safe locations, deterrent.</string>
     <string name="settings_section_storage_subtitle">Where recordings go, space limits, BYD dashcam cleanup.</string>
     <string name="settings_section_daemons_subtitle">Cloudflared, Zrok, Telegram, MQTT runners.</string>
@@ -1961,6 +1963,8 @@
     <string name="home_recovery_reset_desc">Clears the launcher\'s layouts, settings and permissions, then starts it fresh.</string>
     <string name="home_recovery_reset_confirm_title">Reset OverDrive Launcher?</string>
     <string name="home_recovery_reset_confirm_text">Its home layouts, bar and dock settings and permissions are cleared, and it starts as if new. OverDrive\'s own settings and recordings aren\'t touched.</string>
+    <!-- lv2-contribaudit: this build of OverDrive carries no launcher (a contributor's own): the launcher's licence is activated only with the official app -->
+    <string name="home_recovery_reset_confirm_contributor">Its home layouts, bar and dock settings and permissions are cleared, and it starts as if new. Its Pro licence is cleared too, and only the official OverDrive app can activate it again. OverDrive\'s own settings and recordings aren\'t touched.</string>
     <string name="home_recovery_restore_byd_desc">Gives the home screen and the bar back to BYD and turns OverDrive Launcher off.</string>
     <string name="home_recovery_keep">Keep %1$s as the home screen</string>
     <string name="home_recovery_keep_unset">Don\'t put OverDrive home back</string>
@@ -2007,7 +2011,7 @@
     <!-- Privacy pane — stance + storage summary + reset               -->
     <!-- ============================================================ -->
     <string name="settings_privacy_stance_title">On-device by default</string>
-    <string name="settings_privacy_stance_body">OverDrive runs entirely on the head unit. No telemetry leaves your car except via the tunnels and integrations you explicitly configure.</string>
+    <string name="settings_privacy_stance_body">OverDrive runs entirely on the head unit. No driving data leaves your car except via the tunnels and integrations you explicitly configure.</string>
     <string name="settings_privacy_overline_storage">LOCAL STORAGE</string>
     <string name="settings_privacy_overline_reset">DATA RESET</string>
     <string name="settings_privacy_storage_clips_label">Clips on disk</string>
@@ -2015,7 +2019,7 @@
     <string name="settings_privacy_storage_unavailable">Unavailable</string>
     <string name="settings_privacy_storage_count_format">%1$d clip</string>
     <string name="settings_privacy_storage_count_format_plural">%1$d clips</string>
-    <string name="settings_privacy_reset_subtitle">Choose categories: recordings, events, daemon configs, cached telemetry…</string>
+    <string name="settings_privacy_reset_subtitle">Choose categories: recordings, events, background service settings, detailed trip data…</string>
 
     <!-- Diagnostics — log verbosity. On the Privacy pane because logs are on-device
          data and this decides how much gets written. Segment labels are single words;
@@ -2028,8 +2032,8 @@
     <string name="settings_privacy_log_level_error">Errors</string>
 
     <!-- One description per level; swapped as the selection changes. -->
-    <string name="settings_privacy_log_level_debug_desc">Traces every ADB command and daemon check. Use this while diagnosing a fault — it fills the log files quickly, so older entries are discarded sooner.</string>
-    <string name="settings_privacy_log_level_info_desc">Normal operation. Records what the app and its daemons are doing, without the per-command detail.</string>
+    <string name="settings_privacy_log_level_debug_desc">Traces every ADB command and every background service check. Use this while diagnosing a fault — it fills the log files quickly, so older entries are discarded sooner.</string>
+    <string name="settings_privacy_log_level_info_desc">Normal operation. Records what the app and its background services are doing, without the per-command detail.</string>
     <string name="settings_privacy_log_level_warn_desc">Only problems and failures are recorded.</string>
     <string name="settings_privacy_log_level_error_desc">Only failures are recorded. Everything leading up to one is discarded.</string>
 
@@ -2062,8 +2066,8 @@
     <string name="settings_security_autolock_5min">After 5 minutes</string>
     <string name="settings_security_autolock_15min">After 15 minutes</string>
     <string name="settings_security_autolock_never">Never auto-lock by time</string>
-    <string name="settings_security_recovery_title">ADB recovery</string>
-    <string name="settings_security_recovery_body">Forgotten PIN can be cleared from a host machine over USB debugging without a factory reset. Run this command, then reopen the app.</string>
+    <string name="settings_security_recovery_title">Recover from a computer</string>
+    <string name="settings_security_recovery_body">A forgotten PIN can be cleared from a computer over USB debugging, without a factory reset. Run this command, then reopen the app.</string>
     <!-- Verbatim ADB command. translatable=false so the i18n pipeline
          doesn't localize the literal path/command — translators following
          Crowdin would otherwise risk breaking the only recovery path. -->
@@ -2111,6 +2115,12 @@
         <item quantity="one">%1$d digit entered</item>
         <item quantity="other">%1$d digits entered</item>
     </plurals>
+    <!-- The PIN pad the on-car exit combo opens during a Service Mode visit that hides OverDrive. -->
+    <string name="pin_lock_service_exit_title">End Service Mode</string>
+    <string name="pin_lock_service_exit_subtitle">Enter your PIN to end the visit.</string>
+    <string name="pin_lock_service_exit_ending">Ending Service Mode…</string>
+    <!-- Shown when the on-car exit combo could not end the visit. Nothing shows on success: OverDrive comes back. -->
+    <string name="service_exit_end_failed">Couldn\'t end Service Mode. Try again.</string>
 
     <!-- Place tagging (reverse geocoding) — recording row chip fallback. -->
     <string name="recording_unknown_location">No location</string>
@@ -2279,7 +2289,7 @@
     <string name="roadsense_map_confirmed_toast">Hazard confirmed</string>
     <string name="roadsense_map_deleted_toast">Hazard removed</string>
     <string name="roadsense_map_action_failed">Could not reach RoadSense. Try again.</string>
-    <string name="roadsense_map_no_location">Waiting for GPS fix…</string>
+    <string name="roadsense_map_no_location">Waiting for GPS…</string>
     <!-- Navigation: search + routing + turn-by-turn -->
     <string name="roadsense_map_search_hint">Search destination</string>
     <string name="roadsense_map_search_action">Search</string>
@@ -2414,7 +2424,7 @@
     <string name="roadsense_map_trip_restored">Trip restored</string>
 
     <!-- Cloudflared paid-tunnel settings -->
-    <string name="cloudflared_token_storage_note">Token is stored encrypted and shared between the app and daemon processes.</string>
+    <string name="cloudflared_token_storage_note">Token is stored encrypted and shared between the app and its background services.</string>
     <string name="cloudflared_token_hint">Enter cloudflared token</string>
     <string name="cloudflare_paid_version">Cloudflare Paid Version</string>
     <string name="dialog_cloudflared_settings_title">Cloudflared Settings</string>
@@ -2436,7 +2446,7 @@
     <string name="projection_status_preview">Preview mode (reduced frame rate on this vehicle).</string>
     <string name="projection_status_none">Nothing is projected yet — choose an app and cast.</string>
     <string name="projection_status_unsupported">Live mirror isn\'t supported on this vehicle. The app is still projected on the cluster.</string>
-    <string name="projection_status_service_down">Mirror service isn\'t ready — restart the app (or the camera daemon) and try again.</string>
+    <string name="projection_status_service_down">Mirror service isn\'t ready — restart the app (or the camera service) and try again.</string>
     <string name="projection_status_connecting">Connecting to the cluster…</string>
     <string name="projection_status_mirror_unavailable">Mirror unavailable</string>
     <string name="projection_fullscreen_enter">Full screen</string>
@@ -2471,13 +2481,13 @@
     <!-- Cluster overlay switches (same settings as RoadSense → Map → Cluster projection) -->
     <string name="projection_speed_overlay_title">Show speed on cluster</string>
     <string name="projection_speed_overlay_desc">Overlay your current speed on anything projected to the cluster: apps, the map or the blind-spot camera. Same setting as in RoadSense. (Hidden while this screen\'s mirror is open.)</string>
-    <string name="projection_adas_hide_title">Hide ADAS box while projecting</string>
-    <string name="projection_adas_hide_desc">Hide the car\'s driver-assist (ADAS) box on the cluster while something is projected, on cars that support it. Same setting as in RoadSense. If you turn it off during a projection, the box comes back when that projection ends.</string>
+    <string name="projection_adas_hide_title">Hide driver assistance box while projecting</string>
+    <string name="projection_adas_hide_desc">Hide the car\'s own driver assistance box on the cluster while something is projected, on cars that support it. Same setting as in RoadSense. If you turn it off during a projection, the box comes back when that projection ends.</string>
     <string name="projection_setting_save_failed">Could not save this setting.</string>
 
     <!-- Cluster transport (which OEM protocol drives the cluster projection) -->
     <string name="projection_transport_title">Cluster transport</string>
-    <string name="projection_transport_desc">Which OEM protocol drives the cluster. Auto detects it from the firmware; change this only if casting fails.</string>
+    <string name="projection_transport_desc">Which of the car\'s own protocols drives the cluster. Auto detects it from the firmware; change this only if casting fails.</string>
     <string name="projection_transport_auto">Auto</string>
     <string name="projection_transport_legacy">Legacy</string>
     <string name="projection_transport_dilink5">DiLink 5</string>
@@ -2557,11 +2567,11 @@
     <string name="network_warn_cancel">Cancel</string>
     <!-- Hotspot state line when it is off after a failure, and failure toasts. -->
     <string name="network_hotspot_err_data_limit">data limit reached</string>
-    <string name="network_hotspot_err_keepalive">could not suppress the WiFi keep-alive</string>
+    <string name="network_hotspot_err_keepalive">couldn\'t stop OverDrive from turning WiFi back on</string>
     <string name="network_hotspot_err_start_failed">start failed</string>
     <string name="network_hotspot_err_ap_failed">access point failed</string>
     <string name="network_hotspot_toast_data_limit">data limit reached — raise or reset the limit first</string>
-    <string name="network_hotspot_toast_prepare_failed">could not prepare the radio — try again</string>
+    <string name="network_hotspot_toast_prepare_failed">couldn\'t get WiFi ready — try again</string>
     <string name="network_hotspot_toast_start_failed">could not start the hotspot</string>
     <string name="network_hotspot_toast_stop_failed">stop reported a failure</string>
     <string name="network_hotspot_limit_title">Hotspot data limit reached</string>
@@ -2743,7 +2753,7 @@
     <string name="settings_dilink5_adb_export_failed">Export failed and the pending Downloads item was removed.</string>
     <string name="settings_dilink5_adb_export_cleanup_failed">Export failed and the pending Downloads item could not be removed.</string>
     <string name="projection_path_title">DiLink 5 projection path</string>
-    <string name="projection_path_desc">Hosted uses an app overlay and a separate content display. Direct places the task on the OEM display.</string>
+    <string name="projection_path_desc">Hosted uses an app overlay and a separate content display. Direct places the app straight on the cluster display.</string>
     <string name="projection_path_auto">Auto</string>
     <string name="projection_path_hosted">Hosted</string>
     <string name="projection_path_direct">Direct</string>
@@ -2781,7 +2791,7 @@
     <string name="projection_path_factory_mini_hint">Select the factory mini-map on the cluster first. After casting, use Resize to fit the app inside the map window.</string>
     <string name="projection_target_standard">Standard panel</string>
     <string name="projection_target_full">Full panel</string>
-    <string name="projection_path_active">Active path: %1$s · panel %2$d · content %3$d. Resource and task success does not verify visible panel output.</string>
+    <string name="projection_path_active">Active path: %1$s · panel %2$d · content %3$d. A successful start does not confirm that the panel shows anything.</string>
     <string name="projection_hosted_geometry_title">Hosted panel geometry</string>
     <string name="projection_hosted_width">Hosted width</string>
     <string name="projection_hosted_height">Hosted height</string>
@@ -2815,4 +2825,11 @@
     <string name="projection_switch_app">Switch app</string>
     <!-- Translations kept from the public repository -->
     <string name="settings_overlay_chip_opacity_subtitle">Higher = more prominent. Range 10 to 100 (percent shown at right).</string>
+    <!-- Muse destination card -->
+    <string name="muse_nav_card_source">From Muse</string>
+    <!-- %1$s: straight-line distance from the car, e.g. 8.2 -->
+    <string name="muse_nav_card_distance">%1$s km away</string>
+    <!-- Muse settings entry -->
+    <string name="nav_page_muse">Muse</string>
+    <string name="integrations_muse_desc">Let your Muse agent check the car and run the controls you allow.</string>
 </resources>

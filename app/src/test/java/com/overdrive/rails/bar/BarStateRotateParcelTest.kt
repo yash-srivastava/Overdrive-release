@@ -26,6 +26,7 @@ class BarStateRotateParcelTest {
                 screenRotate = v; screenOff = BarContract.SCREEN_OFF_BACKLIGHT; sinceMs = 42L
                 seatMemory = BarContract.SEAT_MEMORY_DRIVER
                 topReason = "why"; heldTaps = 3; nativeMode = BarContract.NATIVE_SHOWN
+                fitPx = 90
             }
             val back = roundTrip { s.writeToParcel(it, 0) }
             assertEquals(v, back.screenRotate)
@@ -34,6 +35,9 @@ class BarStateRotateParcelTest {
             assertEquals(3, back.copy().heldTaps)
             assertEquals(BarContract.NATIVE_SHOWN, back.nativeMode)
             assertEquals(BarContract.NATIVE_SHOWN, back.copy().nativeMode)
+            // lv2-reverseseam: the bar drawn at BYD's bar's height along the band's bottom, last
+            assertEquals(90, back.fitPx)
+            assertEquals(90, back.copy().fitPx)
             assertEquals("why", back.topReason)
             // lv2-seatmem: whether the car has seat memory, after it
             assertEquals(BarContract.SEAT_MEMORY_DRIVER, back.seatMemory)
@@ -68,5 +72,33 @@ class BarStateRotateParcelTest {
         // lv2-reverseshown: and as no tap held off, ever (the launcher never says why a tap did nothing)
         assertEquals(0, back.heldTaps)
         assertEquals(BarContract.NATIVE_NONE, back.nativeMode)
+        // lv2-reverseseam: and as a bar that fills its band
+        assertEquals(0, back.fitPx)
+    }
+
+    @Test
+    fun aVersion8CoreReadsAsABarThatFillsItsBand() {
+        // A version 8 core's state ends at nativeMode: what our bar does over BYD's camera view, no fitPx after it.
+        val s = BarState().apply { version = 8; nativeMode = BarContract.NATIVE_SHOWN; heldTaps = 2 }
+        val back = roundTrip { p ->
+            val start = BarParcels.begin(p)
+            p.writeInt(s.version)
+            for (i in 0 until 4) p.writeInt(0) // phase, platform, bydBar, bydState
+            p.writeString(null) // bydOwner
+            for (i in 0 until 6) p.writeInt(0) // bydHeightPx, bandPx, autoHidden, revealed, expanded, journalHeld
+            for (i in 0 until 3) p.writeInt(0) // display size and density
+            p.writeString(null) // reason
+            p.writeLong(0L) // sinceMs
+            for (i in 0 until 3) p.writeInt(0) // screenOff, screenRotate, seatMemory
+            for (i in 0 until 7) p.writeInt(0) // topSupport, topPhase, topAside, top frame
+            p.writeString(null) // topReason
+            p.writeInt(s.heldTaps)
+            p.writeInt(s.nativeMode)
+            BarParcels.end(p, start)
+        }
+        assertEquals(8, back.version)
+        assertEquals(2, back.heldTaps)
+        assertEquals(BarContract.NATIVE_SHOWN, back.nativeMode)
+        assertEquals(0, back.fitPx)
     }
 }

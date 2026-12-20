@@ -493,6 +493,11 @@ public final class KeymapApiHandler {
             handleSaveConfig(out, body);
             return true;
         }
+        // Keys this car has: model gate, trigger key list, input devices, keys seen per device.
+        if (cleanPath.equals("/api/keymap/keys") && method.equals("GET")) {
+            HttpResponse.sendJson(out, com.overdrive.app.keygrab.SteeringKeys.describe().toString());
+            return true;
+        }
         if (cleanPath.equals("/api/keymap/fire") && method.equals("POST")) {
             handleFire(out, body);
             return true;
@@ -501,11 +506,41 @@ public final class KeymapApiHandler {
             handleInject(out, body);
             return true;
         }
+        if (cleanPath.equals("/api/keymap/bridge-token") && method.equals("GET")) {
+            handleBridgeToken(out);
+            return true;
+        }
         if (cleanPath.equals("/api/keymap/di5-key-source") && method.equals("POST")) {
             handleDi5KeySourceReport(out, body);
             return true;
         }
         return false;
+    }
+
+    /**
+     * The key-capture bridge token of the current grab session, for OverDrive's main app only
+     * (loopback, not tunnelled, peer UID of the main app): the app trusts the bridge listener only
+     * when it shows this token. 403 for any other caller, 404 without a grab.
+     */
+    private static void handleBridgeToken(OutputStream out) throws Exception {
+        if (!bridgeTokenCallerAllowed(HttpServer.callerFacts())) {
+            HttpResponse.sendJson(out, 403, "{\"success\":false}");
+            return;
+        }
+        String token = com.overdrive.app.keygrab.KeyGrabDaemon.bridgeToken();
+        if (token == null) {
+            HttpResponse.sendJson(out, 404, "{\"success\":false}");
+            return;
+        }
+        JSONObject resp = new JSONObject();
+        resp.put("success", true);
+        resp.put("token", token);
+        HttpResponse.sendJson(out, resp.toString());
+    }
+
+    /** Only OverDrive's main app on loopback, never a tunnelled or other local caller. */
+    static boolean bridgeTokenCallerAllowed(HttpServer.CallerFacts f) {
+        return f != null && f.loopback && !f.tunnelRelayed && OverDriveApps.isMainApp(f.peerUid());
     }
 
     /** App-process DiLink 5 key-source status: its own log is not uploadable, so record it here. */
@@ -545,11 +580,20 @@ public final class KeymapApiHandler {
                 return;
             }
             if (!StepUpGate.requireBundle("keyInject", Messages.get("stepup.send_key_to_screen"), out)) return;
+            // Under exclusive capture, replay through the uinput clone: microseconds
+            // instead of an `input` process, and the a11y filter ignores it as forwarded.
+            if (com.overdrive.app.keygrab.KeyGrabDaemon.injectAndroidKey(keycode)) {
+                resp.put("success", true);
+                resp.put("via", "clone");
+                HttpResponse.sendJson(out, resp.toString());
+                return;
+            }
             // Fire-and-forget shell, exactly like the UI-nav keyevents in
             // VehicleControlApiHandler.handleSystem. The int is range-checked above.
             Runtime.getRuntime().exec(new String[]{"sh", "-c", com.overdrive.app.util.ScratchRoot.remap("input keyevent " + keycode)});
             logger.info("Keymap inject native keyevent " + keycode);
             resp.put("success", true);
+            resp.put("via", "input");
             HttpResponse.sendJson(out, resp.toString());
         } catch (Exception e) {
             logger.warn("Keymap inject failed: " + e.getMessage());
@@ -583,6 +627,11 @@ public final class KeymapApiHandler {
         resp.put("success", true);
         resp.put("enabled", enabled);
         resp.put("allowAdvanced", section.optBoolean("allowAdvanced", false));
+        resp.put("exclusiveCapture", section.optBoolean("exclusiveCapture", false));
+        resp.put("exclusiveCaptureActive", com.overdrive.app.keygrab.KeyGrabDaemon.isActive());
+        // Exclusive capture is confirmed on the Seal (DiLink 3); elsewhere it needs a one-time
+        // acknowledgement (modelId / modelConfirmed / modelAcknowledged), like seat positions.
+        com.overdrive.app.keygrab.SteeringKeys.putGate(resp);
         resp.put("doubleTapWindowMs",
                 com.overdrive.app.config.UnifiedConfigManager.getKeymapDoubleTapWindowMs());
         resp.put("bindings", section.optJSONArray("bindings") != null
@@ -599,6 +648,13 @@ public final class KeymapApiHandler {
             }
         } catch (Throwable ignored) {
             // Capability is optional; an unknown drivetrain keeps all choices visible.
+        }
+        try {
+            // DiLink 5 wheels never reach Android input; the key-mapping page swaps its
+            // known-button list to the Dilink5KeySource synthetic codes when this is true.
+            resp.put("dilink5", com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected());
+        } catch (Throwable ignored) {
+            // Platform probe is optional; on failure the key is simply absent.
         }
         HttpResponse.sendJson(out, resp.toString());
 
@@ -695,9 +751,32 @@ public final class KeymapApiHandler {
             }
         }
 
+        // Exclusive capture on a model it was not confirmed on: allowed after one explicit
+        // acknowledgement (ack:true), the same approach as seat positions. Without it the flag
+        // is stored off and the reply says needsModelAck, so the page can explain and ask. The
+        // grab itself also checks the gate, so a hand-edited config can't bypass it.
+        boolean wantExclusive = req.optBoolean("exclusiveCapture", false);
+        boolean needsModelAck = false;
+        boolean saveModelAck = false;
+        boolean exclusiveUnsupported = false;
+        if (wantExclusive && !com.overdrive.app.keygrab.SteeringKeys.captureSupported()) {
+            // DiLink 5: the wheel keys never reach Android's input devices, nothing to grab.
+            wantExclusive = false;
+            exclusiveUnsupported = true;
+        } else if (wantExclusive && !com.overdrive.app.keygrab.SteeringKeys.modelAllowed()) {
+            if (req.optBoolean("ack", false)) {
+                // Stored only after the step-up check below has passed.
+                saveModelAck = true;
+            } else {
+                wantExclusive = false;
+                needsModelAck = true;
+            }
+        }
+
         JSONObject section = new JSONObject();
         section.put("enabled", req.optBoolean("enabled", false));
         section.put("allowAdvanced", wantAdvanced);
+        section.put("exclusiveCapture", wantExclusive);
         // Single-vs-double disambiguation window (ms). Persist only a sane value; the
         // accessor (getKeymapDoubleTapWindowMs) clamps on read too, so a hand-edited
         // config can't push it out of the 250..1500 band. Absent → the accessor's default.
@@ -728,6 +807,10 @@ public final class KeymapApiHandler {
         // consume its physical key while doing nothing.
         section.put("bindings", bindings);
         if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_key_mapping"), out)) return;
+        if (saveModelAck) {
+            com.overdrive.app.keygrab.SteeringKeys.acknowledgeModel(
+                    com.overdrive.app.keygrab.SteeringKeys.modelId());
+        }
 
         boolean ok = com.overdrive.app.config.UnifiedConfigManager.setKeymap(section);
         boolean restartRequired = false;
@@ -772,6 +855,12 @@ public final class KeymapApiHandler {
         // actually stored rather than what it asked for; this is how the page learns that
         // an untrusted caller's allowAdvanced=true was dropped.
         response.put("allowAdvanced", wantAdvanced);
+        // Start or stop the capture threads: with the setting off nothing of it runs.
+        if (ok) com.overdrive.app.keygrab.KeyGrabDaemon.refresh();
+        response.put("exclusiveCapture", wantExclusive);
+        if (needsModelAck) response.put("needsModelAck", true);
+        if (exclusiveUnsupported) response.put("exclusiveUnsupported", true);
+        com.overdrive.app.keygrab.SteeringKeys.putGate(response);
         if (advancedRefused) {
             // Wording matters: the caller may well BE on the car with a stale cookie (e.g.
             // just after a token regenerate), so don't claim they are remote.
@@ -1170,8 +1259,15 @@ public final class KeymapApiHandler {
     private static void handleFire(OutputStream out, String body) throws Exception {
         try {
             JSONObject req = new JSONObject(body == null ? "" : body);
-            // A feature may turn key mappings off on the car for now: the key does nothing mapped.
             String kind = req.optString("kind", "");
+            // Service Mode's Key Mapping pause holds this route too, not only the car's key filter (whose cached
+            // pause can lag the visit by a moment).
+            if (com.overdrive.app.config.ServiceModeFeatureGate.isPaused("keymap")) {
+                logger.info("Keymap fire refused: Key Mapping is paused by Service Mode (" + kind + ")");
+                HttpResponse.sendError(out, 423, "Paused by Service Mode");
+                return;
+            }
+            // A feature may turn key mappings off on the car for now: the key does nothing mapped.
             if (!com.overdrive.app.policy.OnCarPolicy.allows(com.overdrive.app.policy.OnCarPolicy.KEYMAP, kind)) {
                 logger.info("Keymap fire refused by the on-car policy: " + kind);
                 HttpResponse.sendError(out, 403, "Refused");
@@ -1786,7 +1882,9 @@ public final class KeymapApiHandler {
             return response;
         }
         // Enqueue with no delay — the worker checks conditions and records stats.
+        com.overdrive.app.automation.Automations.noteManualRun(id);
         com.overdrive.app.automation.AutomationQueue.addToQueue(id, 0);
+        AutomationApiHandler.stopAgentRunForOwner();
         logger.info("Keymap automation enqueued: " + id);
         response.put("success", true);
         return response;
@@ -1835,9 +1933,11 @@ public final class KeymapApiHandler {
             response.put("message", Messages.get("errors.keymap_already_running"));
             return response;
         }
+        // The owner's key wins over an agent's run (marked running first, so none starts in between).
+        AutomationApiHandler.stopAgentRunForOwner();
         Thread t = new Thread(() -> {
             try {
-                com.overdrive.app.automation.Automations.runActionList(
+                com.overdrive.app.automation.Automations.runActionListExplicitly(
                         com.overdrive.app.automation.ActionGroups.getActions(id));
             } catch (Throwable e) {
                 logger.error("Keymap action group " + id + " failed", e);
@@ -1864,6 +1964,11 @@ public final class KeymapApiHandler {
     }
 
     /** Action-group ids currently executing from a keypress — see {@link #runActionGroup}. */
+    /** Whether a key's action group is still running: an agent's run doesn't start then. */
+    static boolean actionGroupsRunning() {
+        return !GROUPS_IN_FLIGHT.isEmpty();
+    }
+
     private static final java.util.Set<String> GROUPS_IN_FLIGHT =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 

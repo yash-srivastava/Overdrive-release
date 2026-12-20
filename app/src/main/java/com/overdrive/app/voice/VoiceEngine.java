@@ -1,6 +1,8 @@
 package com.overdrive.app.voice;
 
 import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.SystemClock;
 import android.util.Log;
@@ -142,6 +144,11 @@ final class VoiceEngine implements PcmSink {
     private volatile boolean wantsCapture;
     /** A turn runs (any phase but armed): the assistant hears a command, not only its wake word. */
     private volatile boolean hearing;
+    /**
+     * OverDrive steps back (BYD's camera view, the ACC-on start-up: {@link com.overdrive.app.priority.PriorityClient}):
+     * no wake word, the microphone closed while armed, models kept; a press still starts a turn.
+     */
+    private volatile boolean paused;
 
     final AtomicInteger triggers = new AtomicInteger();
     final AtomicInteger wakes = new AtomicInteger();
@@ -197,6 +204,8 @@ final class VoiceEngine implements PcmSink {
     // Read by queued dispatches on the IO thread so a cancelled turn's commands never run.
     private volatile int turn;
     private boolean ducked;
+    /** The usage-routed duck request in force, or null when the duck used the legacy stream. */
+    private AudioFocusRequest duckRequest;
     private long mutedUntil;
     private long refractoryUntil;
     private long turnStartedAt;
@@ -252,9 +261,24 @@ final class VoiceEngine implements PcmSink {
     private boolean cabinDuckTurn;
     /** The daemon was asked to duck for this hold and is owed the release. */
     private boolean cabinDucked;
+    /** Whether the daemon can lower the car's media volume instead of the duck (DiLink 5). */
+    private boolean volumeLowerAvailable;
+    /** The current hold lowers the car's media volume (decided before the cue). */
+    private boolean volumeLowerTurn;
+    /** The daemon was asked to lower the volume for this hold and is owed the restore. */
+    private boolean volumeLowered;
+    /** This hold's id (elapsedRealtime), 0 before a lowering starts; sent on every duck and release. */
+    private long volumeHoldId;
     private long cabinDuckRenewedAt;
     /** Channel for OverDrive's own sound while the cabin duck holds media, else null (the configured one). */
     private String turnChannel;
+    // Media that starts playing during a cloud conversation is held (the daemon lowers its volume)
+    // so it does not stream into the open mic; the daemon's state is polled for it while CLOUD.
+    /** The car could not turn the media down: no further tries in this turn. */
+    private boolean newMediaRefused;
+    /** A new-media state call is on the io executor; at most one at a time. */
+    private boolean newMediaPollBusy;
+    private long newMediaPolledAt;
     // Stage-1 near misses while media plays (field diagnostics; never a wake decision).
     private static final int MAX_QUEUED_NEAR_MISSES = 4;
     private final WakeNearMiss nearMiss = new WakeNearMiss();
@@ -491,6 +515,12 @@ final class VoiceEngine implements PcmSink {
     private static final long SEGMENT_GAP_SAMPLES = 300L * RATE / 1000;
     /** Lead sent ahead of speech that resumes after an end of speech (the provider's prefix padding). */
     private static final int REOPEN_LEAD_SAMPLES = RATE / 2;
+    /** Cloud voice: audio kept from before the driver's first words. */
+    private static final int START_LEAD_SAMPLES = RATE * 3 / 10;
+    /** Cloud voice: speech must reach this far past the wake word, so the word's own tail does not count. */
+    private static final int START_TAIL_SAMPLES = RATE / 5;
+    /** Cloud voice: paused music still rings in the cabin this long after its hold ends. */
+    private static final int START_MEDIA_SETTLE_SAMPLES = RATE * 350 / 1000;
     /** Uplinked turn audio (denoised when the model is present), for the reopen lead. */
     private final short[] cloudPcm = new short[RATE * 2];
     private int cloudPcmPos;
@@ -499,6 +529,12 @@ final class VoiceEngine implements PcmSink {
     private boolean endpointSent;
     /** After it, the uplink waits for the next speech (Silero) instead of streaming music or noise. */
     private boolean uplinkGated;
+    /** Cloud voice: nothing was sent yet, the first audio waits for the driver's speech after the wake word. */
+    private boolean startGated;
+    /** Turn sample at which the current stretch of speech began. */
+    private long speechRunSample;
+    /** Cloud voice finished the command and its reply asks nothing: the session closes after the reply. */
+    private boolean closeAfterReply;
     private long gatedAtSample;
     /** Wall clock the current user segment's speech began, for the continuous-speech ceiling. */
     private long segmentStartedAt;
@@ -707,7 +743,34 @@ final class VoiceEngine implements PcmSink {
 
     /** Called from the poll tick: re-asserts the mic demand while capture is wanted. */
     void ensureCapture() {
-        if (wakeLoaded || wantsCapture) captureOn();
+        if ((wakeLoaded && !paused) || wantsCapture) captureOn();
+    }
+
+    /**
+     * Pauses or resumes the always-on listening (any thread; applied on the engine thread). A turn under way runs to
+     * its end, and the microphone closes then; resuming opens it at once.
+     */
+    void setPaused(boolean pause) {
+        if (pause == paused) return;
+        paused = pause;
+        post(this::applyPause);
+    }
+
+    /** Engine thread: the capture follows the pause while armed. */
+    private void applyPause() {
+        if (phase != ARMED) return;
+        verifyDueAt = -1;
+        if (paused) {
+            wantsCapture = false;
+            captureOff();
+            Log.i(TAG, "Wake word paused: OverDrive steps back");
+        } else if (wake != null) {
+            wake.reset();
+            refractoryUntil = SystemClock.elapsedRealtime() + REFRACTORY_MS;
+            ring.skipToLatest();
+            captureOn();
+            Log.i(TAG, "Wake word listening again");
+        }
     }
 
     void pushToTalk() {
@@ -982,7 +1045,7 @@ final class VoiceEngine implements PcmSink {
                 wakeLoaded = false;
             }
             if (wake != null) {
-                captureOn();
+                if (!paused) captureOn();
                 host.onStatus("listening", null);
             } else {
                 host.onStatus("push_to_talk", null);
@@ -1002,7 +1065,9 @@ final class VoiceEngine implements PcmSink {
                 }
                 tick(now);
                 tellHearing();
-                if (n == 0) ring.awaitData(20_000_000L);
+                // Paused and armed nothing is captured: wake for posted events (they unpark) or every 200 ms.
+                if (n == 0) ring.awaitData(paused && phase == ARMED && promptQueue.isEmpty()
+                        ? 200_000_000L : 20_000_000L);
             }
         } catch (Throwable t) {
             Log.e(TAG, "Voice engine stopped: " + t.getMessage(), t);
@@ -1186,7 +1251,7 @@ final class VoiceEngine implements PcmSink {
                 wake = null;
                 wakeLoaded = false;
             } else {
-                captureOn();
+                if (!paused) captureOn();
                 host.onStatus("listening", null);
             }
         }
@@ -1302,7 +1367,7 @@ final class VoiceEngine implements PcmSink {
                 return;
             }
             boolean fired = false;
-            if (wake != null && now >= refractoryUntil) {
+            if (wake != null && now >= refractoryUntil && !paused) {
                 fired = wake.process(chunk, 0, n);
                 noteStage1(fired, now);
             }
@@ -1411,9 +1476,17 @@ final class VoiceEngine implements PcmSink {
         rememberCloud(pcm, off, n);
         if (session == null || !sessionStreaming) return;
         if (uplinkGated) {
-            if (lastSpeechSample <= gatedAtSample) return;
+            int want = REOPEN_LEAD_SAMPLES + n;
+            if (startGated) {
+                long floor = startFloor();
+                if (floor == Long.MAX_VALUE || lastSpeechSample <= floor + START_TAIL_SAMPLES) return;
+                long from = Math.max(floor, speechRunSample - START_LEAD_SAMPLES);
+                want = (int) Math.max(n, Math.min(cloudPcm.length, turnSamples - from));
+            } else if (lastSpeechSample <= gatedAtSample) {
+                return;
+            }
             reopenUplink();
-            short[] lead = cloudTail(REOPEN_LEAD_SAMPLES + n);
+            short[] lead = cloudTail(want);
             session.sendPcm16k(lead, 0, lead.length);
             return;
         }
@@ -1466,24 +1539,39 @@ final class VoiceEngine implements PcmSink {
         }
         if (briefAsrPending && now > briefAsrDeadline) onBriefTranscript(turn, briefReplyId, utteranceLen, null, 0, true);
         if (phase == ARMED) {
-            maybeStartEnroll();
+            if (!paused) maybeStartEnroll();
         } else if (phase == ENROLL) {
             tickEnroll(now);
         }
         // Only when none of our own cues or prompts can be what is playing (the isMusicActive()
         // fallback would hear them); one daemon call at a time, on the io executor.
-        if (phase == ARMED && !ducked && now >= mutedUntil && now - mediaPolledAt >= MEDIA_POLL_MS
+        if (phase == ARMED && !paused && !ducked && now >= mutedUntil && now - mediaPolledAt >= MEDIA_POLL_MS
                 && !mediaPollBusy) {
             mediaPolledAt = now;
             pollMediaState(false);
         }
+        // Media that starts while the conversation is open is held so it does not stream into the
+        // open mic; the daemon's state is polled for it once a second (its own poll, and never two
+        // state calls at once, so an ARMED poll still in flight is waited for). Only on cars the
+        // daemon can turn down (the cabin duck or the media volume); elsewhere nothing changes.
+        if (phase == CLOUD && session != null && dry == null && !newMediaRefused
+                && (volumeLowerAvailable || Boolean.TRUE.equals(cabinDuckAvailable))
+                && !cabinDucked && !volumeLowered
+                && !mediaPausePending && mediaHoldPhase == MEDIA_HOLD_NONE
+                && now - newMediaPolledAt >= MEDIA_POLL_MS && !newMediaPollBusy && !mediaPollBusy) {
+            newMediaPolledAt = now;
+            pollNewMediaState();
+        }
         tickMediaHold(now);
-        if (cabinDuckAvailable == null && !cabinDuckProbeBusy && now >= cabinDuckProbeAt) {
+        if ((cabinDuckAvailable == null || volumeLowerProbeWanted())
+                && !cabinDuckProbeBusy && now >= cabinDuckProbeAt) {
             probeCabinDuck(now);
         }
-        if (cabinDucked && now - cabinDuckRenewedAt >= CABIN_DUCK_RENEW_MS) {
+        if ((cabinDucked || volumeLowered) && now - cabinDuckRenewedAt >= CABIN_DUCK_RENEW_MS) {
             cabinDuckRenewedAt = now;
-            submitMedia(() -> MediaSessionClient.duck(CABIN_DUCK_LEASE_MS));
+            // Only the lowering names its hold; the cabin-duck request stays as it was.
+            final long hold = volumeLowered ? volumeHoldId : 0;
+            submitMedia(() -> MediaSessionClient.duck(CABIN_DUCK_LEASE_MS, hold));
         }
         if (phase == LOCAL && !localWindowClosed) {
             long heard = turnSamples - wakeEndTurnSample;
@@ -1988,12 +2076,13 @@ final class VoiceEngine implements PcmSink {
     /**
      * Barge-in only while the canceller removes our own reply: healthy, and ERLE >= bargeInMinErleDb
      * measured with the references playing. Idle references keep the current choice.
+     * Cloud voice has no barge-in.
      */
     private void updateFullDuplex() {
         if (phase != CLOUD || session == null || !sessionStreaming) return;
         boolean on = fullDuplexTurn;
         EchoHealth h = echoLast;
-        if (!config.fullDuplex || !echoHealthy() || h == null) {
+        if (!config.fullDuplex || cloudVoice() || !echoHealthy() || h == null) {
             on = false;
         } else if (h.refActive) {
             on = h.erleDb >= config.bargeInMinErleDb;
@@ -2045,7 +2134,7 @@ final class VoiceEngine implements PcmSink {
             lastWakeAtMs = System.currentTimeMillis();
             host.onActivity();
         }
-        if (wake == null) {
+        if (wake == null || paused) {
             wantsCapture = true;
             if (!captureOn()) {
                 wantsCapture = false;
@@ -2102,6 +2191,7 @@ final class VoiceEngine implements PcmSink {
         wakeTailPossible = false;
         preWarmFailed = null;
         turnMedia = false;
+        newMediaRefused = false;
         pauseMs = MediaTurnPolicy.PAUSE_NONE;
         mediaHoldPhase = MEDIA_HOLD_NONE;
         mediaHoldUntilSample = -1;
@@ -2110,6 +2200,8 @@ final class VoiceEngine implements PcmSink {
         resetTurnDiagnostics();
         wakeIgnoreUntilSample = 0;
         lastSpeechSample = 0;
+        // Before any session opens: a new session's first "listening" would end the turn on the last turn's flag.
+        closeAfterReply = false;
         utteranceFull = false;
         turnBy = null;
         turnText = null;
@@ -2770,14 +2862,39 @@ final class VoiceEngine implements PcmSink {
             overlay.show(VoiceOrbView.STATE_THINKING, overlay.text(R.string.voice_overlay_thinking));
             // The local window already heard the end of speech: the provider gets it at once.
             endpoint(now, "replay", 0);
+        } else if (cloudVoice()) {
+            // A session opened ahead already named its provider.
+            gateUntilSpeech();
         }
     }
 
     private void resetEndpoint() {
         endpointSent = false;
         uplinkGated = false;
+        startGated = false;
         gatedAtSample = 0;
         segmentStartedAt = 0;
+    }
+
+    private boolean cloudVoice() {
+        return VoiceSessionClient.PROVIDER_CLOUD_VOICE.equals(sessionProvider);
+    }
+
+    /** Where the driver's first words can start: after the wake word and after paused music has died away. */
+    private long startFloor() {
+        if (mediaHoldUntilSample == Long.MAX_VALUE) return Long.MAX_VALUE;
+        long floor = gatedAtSample;
+        if (mediaPaused && mediaHoldUntilSample > 0) floor = Math.max(floor, mediaHoldUntilSample + START_MEDIA_SETTLE_SAMPLES);
+        return floor;
+    }
+
+    /** Cloud voice: holds the first audio until the driver speaks; false when the command is already on its way. */
+    private boolean gateUntilSpeech() {
+        if (phase != CLOUD || session == null || !sessionStreaming || endpointSent) return false;
+        gatedAtSample = Math.max(0, wakeEndTurnSample);
+        uplinkGated = true;
+        startGated = true;
+        return true;
     }
 
     /** The engine, not the provider, ends the user's turn: Gemini (and a provider not named yet). */
@@ -2831,7 +2948,7 @@ final class VoiceEngine implements PcmSink {
         gatedAtSample = turnSamples;
         if (session != null) session.endOfUserSpeech();
         deadline.userTurnEnded(now);
-        if (vad != null && "gemini".equals(sessionProvider)) uplinkGated = true;
+        if (vad != null && ("gemini".equals(sessionProvider) || cloudVoice())) uplinkGated = true;
         if (speechStartAt != 0 && speechEndAt == 0) speechEndAt = System.currentTimeMillis();
         if (!thinkingShown && !replySpeaking) {
             thinkingShown = true;
@@ -2842,6 +2959,7 @@ final class VoiceEngine implements PcmSink {
     /** Speech after the end of speech (a pause that was not the end, or a follow-up): a new user segment. */
     private void reopenUplink() {
         uplinkGated = false;
+        startGated = false;
         endpointSent = false;
         cloudSilent = false;
         // The client holds its uplink after audioStreamEnd; local speech releases it.
@@ -2861,6 +2979,7 @@ final class VoiceEngine implements PcmSink {
             if (lastSpeechAt > followUpUntil - config.followUpSeconds * 1000L) {
                 followUpUntil = 0;
                 turnComplete = false;
+                closeAfterReply = false;
                 thinkingShown = false;
                 deadline.reset();
                 endpointSent = false;
@@ -2875,7 +2994,7 @@ final class VoiceEngine implements PcmSink {
         if (engineEndpoints()) {
             // Without the uplink hold, speech after an end of speech starts the next user segment here.
             if (endpointSent && !uplinkGated && lastSpeechSample > gatedAtSample) reopenUplink();
-            if (userSpoke && !endpointSent) checkEndOfSpeech(now);
+            if (userSpoke && !endpointSent && !startGated) checkEndOfSpeech(now);
         } else if (userSpoke && !thinkingShown && now - lastSpeechAt > END_OF_SPEECH_MS) {
             thinkingShown = true;
             deadline.localSpeechEnded(now);
@@ -2912,7 +3031,7 @@ final class VoiceEngine implements PcmSink {
             }
             return;
         }
-        if (!userSpoke && utteranceLen == 0 && now - cloudStartedAt > CLOUD_NO_SPEECH_MS) {
+        if ((!userSpoke || startGated) && utteranceLen == 0 && now - cloudStartedAt > CLOUD_NO_SPEECH_MS) {
             closeSession("cloud_no_speech");
         } else if (now - (deadline.responded() ? lastCloudActivityAt : Math.max(lastCloudActivityAt, lastSpeechAt))
                 > CLOUD_STALL_MS
@@ -2924,6 +3043,11 @@ final class VoiceEngine implements PcmSink {
     private void startFollowUp() {
         int seconds = config.followUpSeconds;
         if (seconds <= 0) {
+            closeSession("cloud");
+            return;
+        }
+        if (closeAfterReply) {
+            // The reply has been played to its end.
             closeSession("cloud");
             return;
         }
@@ -3100,7 +3224,7 @@ final class VoiceEngine implements PcmSink {
         if (wake != null) wake.reset();
         if (now < promptEndsAt || !promptQueue.isEmpty()) unduckWhenQuiet = true;
         else unduck();
-        if (wake == null && wantsCapture) {
+        if ((wake == null && wantsCapture) || paused) {
             wantsCapture = false;
             captureOff();
         }
@@ -3131,7 +3255,8 @@ final class VoiceEngine implements PcmSink {
         boolean clip = ask.promptClip != null && prompts.has(ask.promptClip, locale());
         // (a follow-up nothing can say would only open a silent window: the screen asks it alone)
         boolean unsaid = ask.followUp && !ai && !sayLocally && !clip;
-        boolean busy = phase != ARMED || now < promptEndsAt || !promptQueue.isEmpty() || session != null
+        // (paused: OverDrive steps back for BYD's camera view; the card asks instead)
+        boolean busy = phase != ARMED || paused || now < promptEndsAt || !promptQueue.isEmpty() || session != null
                 || AppAudioCaptureController.fieldCaptureRunning() || (!(localEar() && localSpeaks) && !ai)
                 || deadline - now < BRIEF_LOCAL_MIN_MS || unsaid;
         if (!busy && wake == null) {
@@ -3998,7 +4123,7 @@ final class VoiceEngine implements PcmSink {
         }
         if (now < promptEndsAt || !promptQueue.isEmpty()) unduckWhenQuiet = true;
         else unduck();
-        if (wake == null && wantsCapture) {
+        if ((wake == null && wantsCapture) || paused) {
             wantsCapture = false;
             captureOff();
         }
@@ -4499,6 +4624,10 @@ final class VoiceEngine implements PcmSink {
         refractoryUntil = now + REFRACTORY_MS;
         ring.skipToLatest();
         unduck();
+        if (paused) {
+            wantsCapture = false;
+            captureOff();
+        }
         host.onActivity();
     }
 
@@ -4611,6 +4740,7 @@ final class VoiceEngine implements PcmSink {
         boolean firstSpeech = speechStartAt == 0;
         if (firstSpeech) speechStartAt = now;
         lastSpeechAt = now;
+        if (lastSpeechSample == 0 || turnSamples - lastSpeechSample > SEGMENT_GAP_SAMPLES) speechRunSample = turnSamples;
         lastSpeechSample = turnSamples + n;
         speechMs += n * 1000L / RATE;
         if (firstSpeech && !turnGainMeasured) remeasureGain();
@@ -4628,7 +4758,8 @@ final class VoiceEngine implements PcmSink {
      */
     private void duck() {
         if (dry != null) {
-            dry.wouldDo("media_hold " + (cabinDuckTurn ? "cabin_duck" : MediaTurnPolicy.forTurn(audioManager != null,
+            dry.wouldDo("media_hold " + (cabinDuckTurn ? "cabin_duck" : volumeLowerTurn ? "volume_lower"
+                    : MediaTurnPolicy.forTurn(audioManager != null,
                     turnMedia, config.pauseMediaWhileListening)) + " why=" + turnHoldWhy);
             return;
         }
@@ -4642,14 +4773,39 @@ final class VoiceEngine implements PcmSink {
                 config.pauseMediaWhileListening);
         if (focus == MediaTurnPolicy.Focus.NONE) return;
         boolean pause = focus == MediaTurnPolicy.Focus.PAUSE;
+        int gain = pause ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK;
         mediaHeld = true;
         try {
-            audioManager.requestAudioFocus(focusListener, Earcons.streamFor(config.audioChannel),
-                    pause ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
-                            : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+            AudioAttributes byUsage = ChannelAudio.attributesFor(channel());
+            if (byUsage != null) {
+                AudioFocusRequest request =
+                        ChannelAudio.focusRequest(byUsage, gain, focusListener);
+                audioManager.requestAudioFocus(request);
+                duckRequest = request;
+            } else {
+                audioManager.requestAudioFocus(focusListener,
+                        Earcons.streamFor(channel()), gain);
+            }
             ducked = true;
         } catch (Throwable t) {
             Log.w(TAG, "duck failed: " + t.getMessage());
+        }
+        if (volumeLowerTurn && !volumeLowered) {
+            volumeLowered = true;
+            volumeHoldId = SystemClock.elapsedRealtime();
+            cabinDuckRenewedAt = volumeHoldId;
+            final long hold = volumeHoldId;
+            submitMedia(() -> {
+                MediaSessionClient.Duck reply = MediaSessionClient.duck(CABIN_DUCK_LEASE_MS, hold);
+                // The car did not lower: no reply there, so it goes back to the configured channel.
+                if (reply.supported != null && !reply.lowersVolume && !reply.ducked) {
+                    post(() -> {
+                        volumeLowerAvailable = false;
+                        if (volumeHoldId == hold) turnChannel = null;
+                    });
+                }
+            });
         }
         if (pause && !mediaPaused && !mediaPausePending) requestMediaPause();
     }
@@ -4669,15 +4825,29 @@ final class VoiceEngine implements PcmSink {
         });
     }
 
-    /** Asks the daemon once whether the head unit has the assistant duck; no answer retries later. */
+    /**
+     * The car service may come up late, and the driver can turn the assistant's group down at any
+     * time, so the probe keeps asking every retry while it matters.
+     */
+    private boolean volumeLowerProbeWanted() {
+        if (config.pauseMediaWhileListening) return false;
+        if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return false;
+        if (Boolean.TRUE.equals(cabinDuckAvailable)) return false;
+        return !volumeLowerAvailable || (phase == ARMED && mediaActive);
+    }
+
+    /** Asks the daemon while needed whether the head unit has the assistant duck; no answer retries later. */
     private void probeCabinDuck(long now) {
         cabinDuckProbeBusy = true;
         cabinDuckProbeAt = now + CABIN_DUCK_PROBE_RETRY_MS;
         submitMedia(() -> {
-            Boolean available = MediaSessionClient.duckState().supported;
+            MediaSessionClient.Duck reply = MediaSessionClient.duckState();
             post(() -> {
                 cabinDuckProbeBusy = false;
-                if (available != null) cabinDuckAvailable = available;
+                if (reply.supported != null) {
+                    cabinDuckAvailable = reply.supported;
+                    volumeLowerAvailable = reply.lowersVolume;
+                }
             });
         });
     }
@@ -4691,10 +4861,14 @@ final class VoiceEngine implements PcmSink {
         turnEcho = echo;
         EchoHealth h = echoLast;
         turnErleDb = h == null ? Float.NaN : h.erleDb;
-        if (!cabinDucked) {
+        if (!cabinDucked && !volumeLowered) {
             cabinDuckTurn = MediaTurnPolicy.cabinDuck(cabinDuckAvailable,
                     c.pauseMediaWhileListening, c.resumeMediaAfterListening, turnMedia, echo);
-            turnChannel = cabinDuckTurn ? duckedChannel() : null;
+            volumeLowerTurn = !ducked && MediaTurnPolicy.lowersVolume(volumeLowerAvailable,
+                    cabinDuckTurn, turnMedia, c.pauseMediaWhileListening);
+            // The daemon checked the assistant's own group, so no legacy stream check here.
+            turnChannel = volumeLowerTurn ? MediaTurnPolicy.duckedChannel(c.audioChannel, true, true)
+                    : cabinDuckTurn ? duckedChannel() : null;
         }
         turnHoldWhy = MediaTurnPolicy.holdReason(turnMedia, c.pauseMediaWhileListening, cabinDuckTurn, echo);
     }
@@ -4829,12 +5003,22 @@ final class VoiceEngine implements PcmSink {
             cabinDucked = false;
             submitMedia(MediaSessionClient::releaseDuck);
         }
+        if (volumeLowered) {
+            volumeLowered = false;
+            final long hold = volumeHoldId;
+            volumeHoldId = 0;
+            submitMedia(() -> MediaSessionClient.releaseDuck(hold));
+        }
         cabinDuckTurn = false;
+        volumeLowerTurn = false;
         turnChannel = null;
         if (ducked && audioManager != null) {
             ducked = false;
+            AudioFocusRequest request = duckRequest;
+            duckRequest = null;
             try {
-                audioManager.abandonAudioFocus(focusListener);
+                if (request != null) audioManager.abandonAudioFocusRequest(request);
+                else audioManager.abandonAudioFocus(focusListener);
             } catch (Throwable ignored) {
             }
         }
@@ -4876,6 +5060,76 @@ final class VoiceEngine implements PcmSink {
         echoPolledAt = 0;
         pollEcho(mediaStateAt);
         applyWakeCutoff();
+    }
+
+    /**
+     * Media that starts playing while the conversation is open: one fresh daemon state call on the
+     * io executor, the answer judged on the engine thread (pollMediaState/onMediaState stay for ARMED).
+     */
+    private void pollNewMediaState() {
+        final VoiceSessionClient asked = session;
+        newMediaPollBusy = true;
+        submitMedia(() -> {
+            MediaSessionClient.State state = MediaSessionClient.state(true);
+            post(() -> onNewMediaState(state, asked));
+        });
+    }
+
+    private void onNewMediaState(MediaSessionClient.State state, VoiceSessionClient asked) {
+        newMediaPollBusy = false;
+        // The answer counts only for the session it was asked of, and only while the conversation is open.
+        if (session != asked || phase != CLOUD) return;
+        if (!MediaTurnPolicy.holdsNewMedia(state.source, state.playing, cabinDucked || volumeLowered)) return;
+        // Take the hold with the existing fields, so the existing renewal and unduck() release it.
+        volumeLowered = true;
+        volumeLowerTurn = true;
+        volumeHoldId = SystemClock.elapsedRealtime();
+        cabinDuckRenewedAt = volumeHoldId;
+        mediaHeld = true;
+        turnMedia = true;
+        turnHoldWhy = MediaTurnPolicy.NEW_MEDIA_HOLD_REASON;
+        // The channel that stays audible (the same rule as decideMediaHold); the reply moves off the
+        // held media stream so it is not turned down with the music.
+        turnChannel = Boolean.TRUE.equals(cabinDuckAvailable)
+                ? duckedChannel()
+                : MediaTurnPolicy.duckedChannel(config.audioChannel, true, true);
+        final VoiceSessionClient held = session;
+        held.setAudioChannel(turnChannel);
+        // A pause the engine asked for is still owed a resume unless another package replaced it;
+        // the same package playing again (a late pause confirmation) keeps the debt.
+        if (MediaTurnPolicy.replacesPausedMedia(mediaPkg, state.pkg)) {
+            mediaPaused = false;
+            mediaPkg = null;
+            mediaPauseMethod = null;
+        }
+        final String pkg = state.pkg;
+        final String token = MediaSessionClient.shortPackage(pkg);
+        Log.i(TAG, "media started in the conversation; holding it"
+                + (token == null ? "" : " " + token));
+        final long hold = volumeHoldId;
+        submitMedia(() -> {
+            MediaSessionClient.Duck reply = MediaSessionClient.duck(CABIN_DUCK_LEASE_MS, hold);
+            post(() -> onNewMediaDuck(reply, hold, held, token));
+        });
+    }
+
+    /** The car could not turn the media down: undo the hold and stop trying in this turn. */
+    private void onNewMediaDuck(MediaSessionClient.Duck reply, long hold, VoiceSessionClient held, String token) {
+        // A reply that is not down (or no answer at all) undoes the hold while it is still current.
+        boolean refused = reply.supported == null || !reply.ducked;
+        if (!refused || volumeHoldId != hold) return;
+        volumeLowered = false;
+        volumeHoldId = 0;
+        volumeLowerTurn = false;
+        turnChannel = null;
+        if (session == held) held.setAudioChannel(config.audioChannel);
+        newMediaRefused = true;
+        Log.i(TAG, "the car could not turn the media down"
+                + (token == null ? "" : " " + token) + "; no more tries this turn");
+        if (reply.supported == null) {
+            // No answer from the daemon: release in case the request did arrive.
+            submitMedia(() -> MediaSessionClient.releaseDuck(hold));
+        }
     }
 
     /** Media playing right now, for the turn: the daemon's fresh state, else isMusicActive() as before. */
@@ -5138,7 +5392,7 @@ final class VoiceEngine implements PcmSink {
             // Media state: playing at turn start, whether the daemon paused it for the turn, which
             // player (short package token) and how long the pause took to confirm (-1: it was not).
             if (turnMedia) t.put("media", true);
-            if (cabinDuckTurn) t.put("mediaDucked", true);
+            if (cabinDuckTurn || volumeLowerTurn) t.put("mediaDucked", true);
             if (mediaPaused) t.put("mediaPaused", true);
             String pkg = mediaPaused ? MediaSessionClient.shortPackage(mediaPkg) : null;
             if (pkg != null) t.put("mediaPkg", pkg);
@@ -5205,6 +5459,10 @@ final class VoiceEngine implements PcmSink {
             deliver(() -> {
                 sessionProvider = provider == null ? "" : provider;
                 deadline.setProviderEndpoints("openai".equals(provider));
+                if (cloudVoice() && session != null) {
+                    updateFullDuplex();
+                    session.releaseStart(gateUntilSpeech());
+                }
             });
         }
 
@@ -5285,6 +5543,47 @@ final class VoiceEngine implements PcmSink {
                 }
                 if (turnReplyHeard) turnAnswered = true;
                 if (!replySpeaking) startFollowUp();
+            });
+        }
+
+        @Override
+        public void onNoSpeech() {
+            deliver(() -> {
+                // Nothing the driver said is being waited for: the window or the reply runs on.
+                if (phase != CLOUD || followUpUntil > 0 || replySpeaking) return;
+                if (startGated || (speechStartAt == 0 && utteranceLen == 0)) return;
+                failures.incrementAndGet();
+                noteTurn("cloud_no_response");
+                finishTurn(VoiceOrbView.STATE_ERROR, R.string.voice_overlay_not_understood, Earcons.FAILURE, VoicePrompts.NOT_UNDERSTOOD);
+            });
+        }
+
+        @Override
+        public void onJobDone() {
+            // Counted like a tool call, so a command without a spoken reply gets the success cue.
+            deliver(() -> {
+                if (phase != CLOUD) return;
+                closeAfterReply = true;
+                turnToolCalls++;
+            });
+        }
+
+        @Override
+        public void onReplyNotSpoken(String reply) {
+            deliver(() -> {
+                // The speech provider failed: the reply is shown instead, and the turn ends with it.
+                if (phase != CLOUD) return;
+                boolean done = closeAfterReply;
+                long now = SystemClock.elapsedRealtime();
+                turnAnswered = true;
+                noteTurn("cloud");
+                mutedUntil = Math.max(mutedUntil, now + earcons.play(done ? Earcons.SUCCESS : Earcons.FAILURE, channel()) + 120);
+                String text = reply == null ? "" : reply.trim();
+                if (text.length() > 160) text = text.substring(0, 159) + "…";
+                overlay.finish(done ? VoiceOrbView.STATE_SUCCESS : VoiceOrbView.STATE_ERROR,
+                        text.isEmpty() ? overlay.text(done ? R.string.voice_overlay_done : R.string.voice_overlay_failed) : text,
+                        Math.min(10_000, 3_000 + 50L * text.length()));
+                endTurn();
             });
         }
 

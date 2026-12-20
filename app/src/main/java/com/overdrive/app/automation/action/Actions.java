@@ -591,14 +591,16 @@ public class Actions {
                         new Label("area", "automation.area"),
                         new Label("driver", "automation.driver"),
                         new Label("passenger", "automation.passenger")),
-                // Seat climate is 3-level hardware (off/low/high); the SDK write path collapses any
+                // Seat climate is off/low/high on most seats; the SDK write path collapses any
                 // "medium" onto high, so exposing only these three keeps the action honest and
-                // symmetric with the seatClimate condition enum.
+                // symmetric with the seatClimate condition enum. "max" is a seat's third level, sent
+                // by the launcher's car control tiles only where the seat proved one; the catalog
+                // refuses it on any other seat, and the editor never offers it.
                 new EnumType(
                         new Label("payload", "automation.state"),
                         new Label("off", "automation.off"),
                         new Label("low", "automation.low"),
-                        new Label("high", "automation.high"))));
+                        new Label("high", "automation.high")).alsoAccepts("max")));
         addAction(new ApiAction(
                 new Label("seatPosition", "automation.set_seat_position"),
                 "automation.set_seat_position_description",
@@ -784,7 +786,8 @@ public class Actions {
                         new Label("sport", "automation.brake_sport"),
                         new Label("toggle", "automation.toggle"))));
         // Media transport (play/pause/next/prev) via AudioManager.dispatchMediaKeyEvent
-        // — controls whatever media app currently holds the session (radio, BT, etc.).
+        // — controls whatever media app currently holds the session (radio, BT, etc.);
+        // source_next moves to the next audio source through core's audio-source model.
         addAction(new ApiAction(
                 new Label("mediaControl", "automation.media_control"),
                 "automation.media_control_description",
@@ -797,7 +800,9 @@ public class Actions {
                         new Label("play", "automation.media_play"),
                         new Label("pause", "automation.media_pause"),
                         new Label("next", "automation.media_next"),
-                        new Label("previous", "automation.media_previous"))));
+                        new Label("previous", "automation.media_previous"),
+                        // audiosrc: the next audio source (radio, Bluetooth, an app…) that can play now
+                        new Label("source_next", "automation.media_source_next"))));
         // Volume up / down — one relative step on a chosen channel (value carries the
         // direction: +1 up / -1 down; the daemon clamps to the stream max).
         addAction(new ApiAction(
@@ -1517,6 +1522,25 @@ public class Actions {
                 "automation.mqtt_publish_description"));
 
         // Shell command — the free-text StringType variable is defined inside
+        // Send a command (a package-limited broadcast, in-process) to an app.
+        addAction(new AppCommandAction(
+                new Label(AppCommandAction.TYPE, "automation.app_command"),
+                "automation.app_command_description"));
+        // Open an app's window on the cluster while it projects, otherwise on the head unit.
+        addAction(new OpenAppWindowAction(
+                new Label(OpenAppWindowAction.TYPE, "automation.open_app_window"),
+                "automation.open_app_window_description"));
+
+        // Send a media key to one app's media session. From a steering-key automation the
+        // key-grab fast path runs it inline on the key thread with the pressed key.
+        addAction(new MediaKeyAction(
+                new Label(MediaKeyAction.TYPE, "automation.media_key_to_app"),
+                "automation.media_key_to_app_description"));
+        // Press a steering-wheel key on the car (through the key grab's clone when active).
+        addAction(new CarKeyAction(
+                new Label(CarKeyAction.TYPE, "automation.car_key"),
+                "automation.car_key_description"));
+
         // ShellAction. Autonomous exec, so it self-gates on the dedicated
         // automation.allowShell flag (toggle on the Automations page) at fire
         // time (off → logged no-op). Registered last so curated actions lead.

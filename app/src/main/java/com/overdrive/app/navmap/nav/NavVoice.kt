@@ -3,6 +3,7 @@ package com.overdrive.app.navmap.nav
 import android.content.Context
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import com.overdrive.app.config.ServiceVisit
 import java.util.Locale
 
 /**
@@ -93,12 +94,12 @@ class NavVoice(context: Context) {
     /**
      * Speak [text] now, flushing any utterance already playing
      * (`QUEUE_FLUSH`). No-op (and never throws) if TTS is not yet ready, is
-     * muted, or [text] is blank.
+     * muted, a hidden Service Mode visit is on, or [text] is blank.
      *
      * @param text the instruction to speak (e.g. "In 200 meters, turn left")
      */
     fun speak(text: String) {
-        if (!ready || muted) return
+        if (!ready || muted || ServiceVisit.isHiddenInConfig()) return
         val msg = text.trim()
         if (msg.isEmpty()) return
         try {
@@ -108,9 +109,9 @@ class NavVoice(context: Context) {
         }
     }
 
-    /** Speak [text] after whatever is playing (a turn instruction isn't cut off for it). */
+    /** Speak [text] after whatever is playing (a turn instruction isn't cut off for it). Silent like [speak]. */
     fun speakQueued(text: String) {
-        if (!ready || muted) return
+        if (!ready || muted || ServiceVisit.isHiddenInConfig()) return
         val msg = text.trim()
         if (msg.isEmpty()) return
         try {

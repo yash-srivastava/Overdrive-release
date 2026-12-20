@@ -90,8 +90,12 @@ public final class VehicleSetupDetector {
         if (version(type, "di") == 5 || core == 5) {
             // Only the field-proven "Di5.0_" family earns a suggestion.
             boolean certain = evidence.di5CameraLibrary && type != null && type.startsWith("di5.0_");
-            String hint = certain && namesShark(evidence) ? "shark" : null;
-            boolean shared = hint == null && type != null && type.startsWith("di5.0_dxf");
+            String sharkHint = certain && namesShark(evidence) ? "shark" : null;
+            boolean shared = sharkHint == null && type != null && type.startsWith("di5.0_dxf");
+            // A generic "DiLink5.0 For BYD AUTO" build model names no car; its car-type code can
+            // (#2336). A model hint only: the camera suggestion still needs the proven family.
+            String hint = sharkHint != null ? sharkHint : BydCarTypeCodes.modelId(evidence.buildModel,
+                    evidence.buildProduct, evidence.carType, evidence.code40d);
             return new Detection(Platform.DILINK5,
                     certain ? Confidence.HIGH : Confidence.LOW,
                     certain ? MODE_DILINK5 : null, hint, shared);

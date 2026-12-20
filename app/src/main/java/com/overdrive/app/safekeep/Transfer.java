@@ -47,6 +47,8 @@ final class Transfer implements Runnable {
     private volatile double measuredBps;
     private volatile boolean metered;
     private volatile String pauseReason;
+    private boolean wholeFile;
+    private boolean resumed;
     private volatile File sourceFile;
     private final com.overdrive.app.safekeep.util.TokenBucket routeBucket =
             new com.overdrive.app.safekeep.util.TokenBucket(0);
@@ -58,6 +60,8 @@ final class Transfer implements Runnable {
         this.dest = dest;
         this.dcfg = dcfg;
         this.route = route;
+        this.resumed = item.bytesConfirmed > 0;
+        this.wholeFile = !dest.caps().resumable;
     }
 
     void cancel() {
@@ -111,9 +115,10 @@ final class Transfer implements Runnable {
         try {
             execute();
         } catch (DestError e) {
-            onError(e);
+            onError(pause && pauseReason != null ? DestError.aborted() : e);
         } catch (Throwable t) {
-            onError(new DestError(DestError.Kind.NETWORK, String.valueOf(t.getMessage())));
+            onError(pause && pauseReason != null ? DestError.aborted()
+                    : new DestError(DestError.Kind.NETWORK, String.valueOf(t.getMessage())));
         } finally {
             engine.onTransferDone(this);
         }
@@ -196,23 +201,22 @@ final class Transfer implements Runnable {
     private void runJob(UploadJob job, UploadJob.Source source, StreamDigests digests) throws Exception {
         final Ledger ledger = engine.ledger;
         // Same gate as every chunk, before any network call or rehash.
-        String first = engine.gateChunk(this);
-        if (first != null) {
-            pauseReason = first;
-            throw DestError.aborted();
-        }
+        checkGate();
         dest.begin(job);
+        wholeFile = dest.wholeFileUpload(job);
         long off = dest.confirmed(job);
         if (off < 0 || off > length) throw new DestError(DestError.Kind.SESSION_GONE, "remote offset out of range");
-        if (off > 0) rehash(source, digests, off);
+        resumed |= off > 0;
+        if (off > 0) {
+            // Persist the actual remote offset before a possible event hold on the re-read.
+            ledger.saveSession(item.id, job.state.toString(), off);
+            checkGate();
+            rehash(source, digests, off);
+        }
         confirmed = off;
 
         while (off < length) {
-            String hold = engine.gateChunk(this);
-            if (hold != null) {
-                pauseReason = hold;
-                throw DestError.aborted();
-            }
+            checkGate();
             int suggested = Governor.suggestChunk(effectiveRate());
             int n = (int) Math.min(dest.chunkSize(job, off, suggested), length - off);
             if (n <= 0) throw new DestError(DestError.Kind.PERMANENT, "driver returned an empty chunk");
@@ -232,6 +236,8 @@ final class Transfer implements Runnable {
             double secs = Math.max(0.001, (System.nanoTime() - t0) / 1e9);
             measuredBps = measuredBps <= 0 ? n / secs : (measuredBps * 0.5 + (n / secs) * 0.5);
             if (next != off + n) {
+                // Record the checkpoint before any re-read can be interrupted.
+                if (next >= 0 && next <= length) ledger.saveSession(item.id, job.state.toString(), next);
                 // Server kept a different amount than was sent: re-derive digests for what it holds.
                 if (ck == null || next < off) {
                     digests.reset();
@@ -250,6 +256,28 @@ final class Transfer implements Runnable {
         Destination.RemoteRef ref = dest.finish(job);
         verifyRef(ref, digests);
         finishDone(job, ref, digests);
+    }
+
+    private void checkGate() throws DestError {
+        if (engine.diskStopped(this, false)) throw DestError.aborted();
+        String hold = engine.gateChunk(this);
+        if (hold != null) {
+            pauseReason = hold;
+            throw DestError.aborted();
+        }
+    }
+
+    boolean eventRestricted() {
+        return resumed || wholeFile;
+    }
+
+    boolean diskCancelled(boolean reReading) {
+        return cancel || routeChanged || pause || (reReading && yield);
+    }
+
+    void pauseForRecorder(String reason) {
+        pauseReason = reason;
+        pause = true;
     }
 
     private void finishDone(UploadJob job, Destination.RemoteRef ref, StreamDigests digests) throws Exception {
@@ -275,15 +303,23 @@ final class Transfer implements Runnable {
 
             @Override
             public void pace(int bytes) throws InterruptedException {
-                java.util.function.BooleanSupplier stop = () -> cancel || routeChanged || pause;
-                engine.diskPace(bytes, stop);
+                java.util.function.BooleanSupplier stop = () -> engine.diskStopped(Transfer.this, false);
+                engine.diskPace(bytes, Transfer.this, false);
+                if (stop.getAsBoolean()) return;
                 routeBucket.acquire(bytes, stop);
+                if (stop.getAsBoolean()) return;
                 engine.governor.bucket().acquire(bytes, stop);
+                stop.getAsBoolean();
             }
 
             @Override
             public boolean cancelled() {
-                return cancel || routeChanged || pause;
+                return diskCancelled(false);
+            }
+
+            @Override
+            public boolean beforeRead() {
+                return !engine.diskStopped(Transfer.this, false);
             }
 
             @Override
@@ -361,16 +397,18 @@ final class Transfer implements Runnable {
 
     private void feed(UploadJob.Source source, StreamDigests d, long from, long to) throws Exception {
         if (to <= from) return;
+        if (engine.diskStopped(this, true)) throw DestError.aborted();
         byte[] buf = new byte[256 * 1024];
         try (InputStream in = source.open(from)) {
             long remaining = to - from;
             while (remaining > 0) {
-                if (cancel || pause || yield) throw DestError.aborted();
+                if (engine.diskStopped(this, true)) throw DestError.aborted();
                 int n = in.read(buf, 0, (int) Math.min(buf.length, remaining));
                 if (n < 0) throw new DestError(DestError.Kind.LOCAL_IO, "source ended during rehash");
                 d.update(buf, 0, n);
                 remaining -= n;
-                engine.diskPace(n, () -> cancel || pause || yield);
+                engine.diskPace(n, this, true);
+                if (diskCancelled(true)) throw DestError.aborted();
             }
         }
     }

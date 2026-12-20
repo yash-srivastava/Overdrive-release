@@ -93,6 +93,10 @@ public final class VehicleCommandRouter {
     // Serializes CabinClimateCommand: an AC-off sent during an AC-on wake must not run against
     // the still-off car and then be overridden by the wake's write.
     private final Object climateCommandLock = new Object();
+    // Serializes rear-cabin writes with each other only (not with front-zone
+    // climate): rear writes return on accept while telemetry confirms, so this
+    // lock is only ever held briefly.
+    private final Object rearClimateCommandLock = new Object();
     private long remoteClimateActiveUntilMs;
     // Guarded by cloudLock. Updated only after a terminally-confirmed cloud or SDK seat result.
     private int[] seatCompositeState;
@@ -704,6 +708,20 @@ public final class VehicleCommandRouter {
         }
     }
 
+    /**
+     * climate-parity: the cabin climate on with the car's last settings (its setpoint, fan and modes as it left them), as
+     * BYD's own power key does: nothing but the power is written. Local only: the cloud's OPENAIR always sends a
+     * temperature, so it can't keep the car's own.
+     */
+    public static final class ClimateResumeCommand extends VehicleCommand
+            implements CabinClimateCommand {
+        public String name() { return "climate-resume"; }
+        public Capability cloudCapability() { return Capability.NONE; }
+        public Capability sdkCapability() { return Capability.AVAILABLE; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setAcPower(true); }
+    }
+
     public static final class ClimateOffCommand extends VehicleCommand
             implements CabinClimateCommand {
         public String name() { return "climate-off"; }
@@ -1126,6 +1144,46 @@ public final class VehicleCommandRouter {
     }
 
     /**
+     * Rear cabin power (M6/eMax 7, DiLink 3.0; verified live with readback).
+     * SDK_ONLY: no cloud command expresses rear power. Serialized with other
+     * rear writes via {@link RearClimateCommand} on the caller's thread (off
+     * the main thread) — deliberately NOT the front-zone climate lock.
+     * Refused on cars without the rear capability via the missing-equipment path.
+     */
+    public static final class RearAcPowerCommand extends VehicleCommand
+            implements RearClimateCommand {
+        public final boolean on;
+        public RearAcPowerCommand(boolean on) { this.on = on; }
+        public String name() { return "rear-ac-power"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) {
+            if (!c.isRearAcSupported()) return false;
+            return c.setRearAcPower(on);
+        }
+    }
+
+    /**
+     * Rear fan 1..4 (rear is 4-level on the tested unit, not 7 like the front).
+     * Same SDK_ONLY / serialization notes as {@link RearAcPowerCommand}.
+     */
+    public static final class RearAcFanCommand extends VehicleCommand
+            implements RearClimateCommand {
+        public final int level;
+        public RearAcFanCommand(int l) { this.level = l; }
+        public String name() { return "rear-ac-fan"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) {
+            if (!c.isRearAcSupported()) return false;
+            return c.setRearAcWindLevel(level);
+        }
+    }
+
+    /** Rear-cabin writes. Serialized with each other, never with front climate. */
+    private interface RearClimateCommand {}
+
+    /**
      * RELATIVE fan step (±N levels) — reads the level, adds the delta, clamps to 1..7, writes.
      * SDK_ONLY like the absolute setter, for the same reason as {@link ClimateStepTempCommand}:
      * no cloud command can express "one level faster than now". The written level is published
@@ -1172,6 +1230,7 @@ public final class VehicleCommandRouter {
 
     public static final class SeatHeatCommand extends VehicleCommand implements SeatClimateCommand {
         public final int position; public final int level;
+        private final int sdkLevel;
         public final int driverHeat, driverVent, passengerHeat, passengerVent;
         private final boolean cloudFallbackSafe;
         private final long seatSnapshotAtMs;
@@ -1186,6 +1245,9 @@ public final class VehicleCommandRouter {
                                boolean allowCloudFallback, long snapshotAtMs) {
             this.position = p;
             this.level = normalizeLegacySeatLevel(l);
+            // 3 is a third level on a seat that has one; the SDK write caps it at the seat's top
+            // level. The cloud has no third level, so its composite keeps high.
+            this.sdkLevel = l;
             this.driverHeat = normalizeLegacySeatLevel(dh);
             this.driverVent = normalizeLegacySeatLevel(dv);
             this.passengerHeat = normalizeLegacySeatLevel(ph);
@@ -1202,6 +1264,8 @@ public final class VehicleCommandRouter {
         public Capability cloudCapability() {
             return cloudFallbackSafe ? Capability.AVAILABLE : Capability.NONE;
         }
+        /** The level the SDK write asks for: 0..3 (3 a seat's third level, checked against the seat first). */
+        public int sdkLevel() { return sdkLevel; }
         public Capability sdkCapability() { return Capability.AVAILABLE; }
         // SDK_FIRST (not CLOUD_FIRST): the local setSeatHeatingState(position,level) is
         // genuinely PER-SEAT, whereas the cloud VENTILATIONHEATING command is COMPOSITE —
@@ -1215,7 +1279,7 @@ public final class VehicleCommandRouter {
             // the current steering-wheel field, immediately before dispatch.
             return CloudOutcome.unsupported();
         }
-        public boolean executeViaSdk(BydDataCollector c) { return c.setSeatHeating(position, level); }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setSeatHeating(position, sdkLevel); }
         public CloudCapabilities.Feature cloudFeature() {
             return position == 1
                     ? CloudCapabilities.Feature.SEAT_DRIVER
@@ -1264,6 +1328,8 @@ public final class VehicleCommandRouter {
         public Capability cloudCapability() {
             return cloudFallbackSafe ? Capability.AVAILABLE : Capability.NONE;
         }
+        /** The level the SDK write asks for: 0..3 (3 a seat's third level, checked against the seat first). */
+        public int sdkLevel() { return sdkLevel; }
         public Capability sdkCapability() { return Capability.AVAILABLE; }
         // SDK_FIRST — same rationale as SeatHeatCommand: the local setSeatVentilation
         // (position,level) is per-seat; the cloud path is a composite that would drive
@@ -1606,6 +1672,16 @@ public final class VehicleCommandRouter {
         public int explicitSteeringWheelHeatWireState() { return on ? 1 : 3; }
     }
 
+    /** DiLink 5 heated wheel on at strength 1 low, 2 medium or 3 high; on/off stays the command above. */
+    public static final class SteeringWheelHeatLevelCommand extends VehicleCommand {
+        public final int level;
+        public SteeringWheelHeatLevelCommand(int level) { this.level = level; }
+        public String name() { return "steering-heat-level"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setSteeringWheelHeatingLevel(level); }
+    }
+
     /** Smart welcome-light on/off (setting HAL, on=1/off=2). SDK-only. */
     public static final class WelcomeLightCommand extends VehicleCommand {
         public final boolean on;
@@ -1692,6 +1768,18 @@ public final class VehicleCommandRouter {
         public boolean executeViaSdk(BydDataCollector c) {
             return c.setHudBrightness(percent);
         }
+    }
+
+    /** DiLink 5 head-up display height, BYD's raw 1-21 (its screen shows raw - 11); parked only. */
+    public static final class HudHeightCommand extends VehicleCommand {
+        public final int raw;
+        public HudHeightCommand(int raw) { this.raw = raw; }
+        public String name() { return "hud-height"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public MotionSafety motionSafety() { return MotionSafety.BLOCK_WHILE_MOVING; }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_HUD_HEIGHT; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setHudHeight(raw); }
     }
 
     /** Driver-cluster brightness; routed only on DiLink 5, whose daemon has no car adapter. */
@@ -2191,7 +2279,11 @@ public final class VehicleCommandRouter {
         public final int level;
         public EnergyFeedbackCommand(int level) { this.level = level; }
         public String name() { return "energy-feedback"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
+        // DiLink 5 has standard (0) and high (1) only.
+        public Capability sdkCapability() {
+            return DiLink5Platform.isSelected() && level != 0 && level != 1
+                    ? Capability.NONE : Capability.REQUIRED;
+        }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setEnergyFeedback(level); }
     }
@@ -2201,9 +2293,19 @@ public final class VehicleCommandRouter {
         public final int mode;
         public SteerAssistCommand(int mode) { this.mode = mode; }
         public String name() { return "steer-assist"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
+        // DiLink 5 has comfort (1) and sport (2) only.
+        public Capability sdkCapability() {
+            return DiLink5Platform.isSelected() && mode != 1 && mode != 2
+                    ? Capability.NONE : Capability.REQUIRED;
+        }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setSteerAssist(mode); }
+        // DiLink 5: never while moving.
+        public MotionSafety motionSafety() {
+            return DiLink5Platform.isSelected()
+                    ? MotionSafety.BLOCK_WHILE_MOVING : MotionSafety.UNRESTRICTED;
+        }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_DILINK5_DRIVING_FEEL; }
     }
 
     /**
@@ -2218,6 +2320,12 @@ public final class VehicleCommandRouter {
         public Capability sdkCapability() { return Capability.REQUIRED; }
         public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
         public boolean executeViaSdk(BydDataCollector c) { return c.setBrakeFootSense(level); }
+        // DiLink 5: never while moving (the collector also requires Park and standing still).
+        public MotionSafety motionSafety() {
+            return DiLink5Platform.isSelected()
+                    ? MotionSafety.BLOCK_WHILE_MOVING : MotionSafety.UNRESTRICTED;
+        }
+        public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_DILINK5_DRIVING_FEEL; }
     }
 
     // ── Routing ─────────────────────────────────────────────────────────
@@ -2467,6 +2575,8 @@ public final class VehicleCommandRouter {
                 android.content.Context ctx = collector.getRuntimeContext();
                 missing = ctx != null
                         && com.overdrive.app.byd.BodyworkSeatProbe.seatPositionUnsupported(ctx);
+            } else if (cmd instanceof RearAcPowerCommand || cmd instanceof RearAcFanCommand) {
+                missing = !collector.isRearAcSupported();
             } else {
                 return null;
             }
@@ -2476,6 +2586,21 @@ public final class VehicleCommandRouter {
         if (!missing) return null;
         logger.info("Refused " + cmd.name() + ": this car does not have it");
         return CommandResult.notSupported(msg("not_equipped"));
+    }
+
+    /**
+     * Service Mode's Seat Positions pause holds the car's own seat memory too, for every surface (the
+     * API, keys and quick controls, automations, HA): a recall moves the seat and a save rewrites its
+     * slot.
+     */
+    private static CommandResult servicePauseRefusal(VehicleCommand cmd) {
+        if (!(cmd instanceof SeatMemoryCommand)
+                || !com.overdrive.app.config.ServiceModeFeatureGate.isPaused("seat_positions")) {
+            return null;
+        }
+        logger.info("Refused " + cmd.name() + ": Seat Positions are paused by Service Mode");
+        return CommandResult.notSupported(
+                com.overdrive.app.server.Messages.get("errors.seatpos_paused_by_service_mode"));
     }
 
     /**
@@ -2511,6 +2636,8 @@ public final class VehicleCommandRouter {
         // a still-earlier message-ingress snapshot, so an already-queued open cannot overtake
         // a STOP while its per-connection worker is busy.
         long tailgateOpenStopGeneration = tailgateOpenStopGeneration(cmd);
+        CommandResult paused = servicePauseRefusal(cmd);
+        if (paused != null) return paused;
         CommandResult missing = missingEquipmentRefusal(cmd);
         if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
@@ -2523,6 +2650,11 @@ public final class VehicleCommandRouter {
         }
         if (cmd instanceof CabinClimateCommand) {
             synchronized (climateCommandLock) {
+                return executeUnserialized(cmd, tailgateOpenStopGeneration);
+            }
+        }
+        if (cmd instanceof RearClimateCommand) {
+            synchronized (rearClimateCommandLock) {
                 return executeUnserialized(cmd, tailgateOpenStopGeneration);
             }
         }
@@ -2716,9 +2848,28 @@ public final class VehicleCommandRouter {
 
     /** A climate write just after a switch-off is a power-off rule or an occupant, not a wake. */
     private static boolean isRecentPowerOff() {
+        return recentPowerOffRemainingMs() > 0L;
+    }
+
+    private static long recentPowerOffRemainingMs() {
         long offAt = com.overdrive.app.monitor.AccMonitor.lastAccOffEdgeElapsedMs();
-        return offAt > 0L
-                && android.os.SystemClock.elapsedRealtime() - offAt < CLIMATE_WAKE_AFTER_OFF_MS;
+        if (offAt <= 0L) return 0L;
+        long left = CLIMATE_WAKE_AFTER_OFF_MS - (android.os.SystemClock.elapsedRealtime() - offAt);
+        return left > 0L ? left : 0L;
+    }
+
+    /**
+     * How long until {@link #runWithVehicleWake} may wake this off car for {@code cmd}, when only
+     * the recent switch-off stops it; 0 otherwise. Read-only.
+     */
+    public long climateWakeHoldOffMs(VehicleCommand cmd) {
+        long left = recentPowerOffRemainingMs();
+        if (left <= 0L || !cmd.wakeVehicleIfOff()
+                || com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                || !DrivingSafetyGuard.isAccConfirmedOff() || isRemoteClimateActive()) {
+            return 0L;
+        }
+        return BydDataCollector.getInstance().readPowerLevelNow() == POWER_LEVEL_OFF ? left : 0L;
     }
 
     private Wake powerOnAndAwaitOn(VehicleCommand cmd, BydDataCollector collector) {
@@ -2740,7 +2891,9 @@ public final class VehicleCommandRouter {
             while (collector.readPowerLevelNow() < POWER_LEVEL_ON) {
                 if (android.os.SystemClock.elapsedRealtime() >= deadline) {
                     logger.warn("'" + cmd.name() + "': vehicle not on within "
-                            + CLIMATE_WAKE_TIMEOUT_MS + " ms of power-on");
+                            + CLIMATE_WAKE_TIMEOUT_MS + " ms of power-on; car reports "
+                            + collector.readPowerOnRefusal() + ", frame "
+                            + com.overdrive.app.byd.RemoteKeyControl.frameFormat());
                     return Wake.NOT_ON;
                 }
                 Thread.sleep(CLIMATE_WAKE_POLL_MS);
@@ -2956,6 +3109,8 @@ public final class VehicleCommandRouter {
         // See execute(): this must happen before checkDrivingSafety() in the
         // unserialized helper so STOP invalidates an already-entered request.
         long tailgateOpenStopGeneration = tailgateOpenStopGeneration(cmd);
+        CommandResult paused = servicePauseRefusal(cmd);
+        if (paused != null) return paused;
         CommandResult missing = missingEquipmentRefusal(cmd);
         if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);
@@ -3096,6 +3251,8 @@ public final class VehicleCommandRouter {
         if (cmd instanceof NativeVehicleCommand) {
             return CommandResult.notSupported("Manual native vehicle commands require owner action");
         }
+        CommandResult paused = servicePauseRefusal(cmd);
+        if (paused != null) return paused;
         CommandResult missing = missingEquipmentRefusal(cmd);
         if (missing != null) return missing;
         CommandResult stepUp = stepUpRefusal(cmd);

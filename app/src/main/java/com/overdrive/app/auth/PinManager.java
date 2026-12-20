@@ -22,7 +22,8 @@ import javax.crypto.spec.PBEKeySpec;
  * cam daemon, AccSentry, surveillance, recording, Telegram alerts, status
  * overlay, and DeterrentActivity all run independently and never read this
  * state — by design. A lock on the user UI must never disable a safety or
- * security flow.
+ * security flow. (The one exception only tells: the Service Mode page shows
+ * whether a PIN is set, {@link #hasPinIn}.)
  *
  * Persistence: PIN material lives inside {@link UnifiedConfigManager}'s
  * {@code "pinLock"} section, the same cross-UID-safe store used by
@@ -44,7 +45,7 @@ import javax.crypto.spec.PBEKeySpec;
  */
 public class PinManager {
 
-    private static final String CONFIG_SECTION = "pinLock";
+    public static final String CONFIG_SECTION = "pinLock";
     private static final String KEY_ENABLED = "enabled";
     private static final String KEY_SALT = "salt";
     private static final String KEY_HASH = "hash";
@@ -123,7 +124,14 @@ public class PinManager {
      */
     public static synchronized boolean hasPin() {
         maybeApplyRecoveryFlag();
-        JSONObject section = loadSection();
+        return hasPinIn(loadSection());
+    }
+
+    /**
+     * {@link #hasPin}'s rule on a {@link #CONFIG_SECTION} section as saved, read by nothing else and with no side
+     * effect: for the Service Mode page, which asks the owner to set a PIN for its on-car exit. Never gates a flow.
+     */
+    public static boolean hasPinIn(JSONObject section) {
         if (section == null || !pinUsable(section)) return false;
         return !section.optString(KEY_HASH, "").isEmpty() && !section.optString(KEY_SALT, "").isEmpty();
     }

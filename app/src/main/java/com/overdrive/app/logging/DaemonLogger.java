@@ -274,8 +274,9 @@ public class DaemonLogger {
         String timestamp = timestampFormat.get().format(new Date());
         String logLine = "[" + timestamp + "] [" + level.name() + "] [" + tag + "] " + message;
         
-        // Console log if enabled (standard Android Log for app context)
-        if (globalConfig.enableConsoleLog) {
+        // Console log if enabled (standard Android Log for app context). Outside debug builds only WARN and ERROR
+        // go to logcat (BYD's own logger tails logcat into its files and parses every line); daemons have none.
+        if (globalConfig.enableConsoleLog && (CONSOLE_ALL_LEVELS || level.ordinal() >= Level.WARN.ordinal())) {
             try {
                 switch (level) {
                     case DEBUG:
@@ -303,11 +304,18 @@ public class DaemonLogger {
             System.out.println(tag + ": [" + timestamp + "] " + message);
         }
         
-        // File log if enabled globally AND for this specific tag
-        if (globalConfig.enableFileLog && DaemonLogConfig.isFileLoggingEnabled(tag)) {
+        // File log if enabled globally AND for this specific tag. A daemon's stdout already is its log file
+        // (the launcher's `>> <daemon>.log` redirect), so a second copy per tag is skipped there.
+        if (globalConfig.enableFileLog && !(globalConfig.enableStdoutLog && QUIET_LOGS)
+                && DaemonLogConfig.isFileLoggingEnabled(tag)) {
             writeToFile(logLine);
         }
     }
+
+    /** setprop debug.od.opt.quiet_logcat 0: every level to logcat again, daemons too, and the per-tag file copy. */
+    public static final boolean QUIET_LOGS = com.overdrive.app.util.OptSwitch.on(com.overdrive.app.util.OptSwitch.QUIET_LOGCAT);
+    /** Debug builds (or the switch off) keep every level in logcat. */
+    public static final boolean CONSOLE_ALL_LEVELS = !QUIET_LOGS || com.overdrive.app.BuildConfig.DEBUG;
     
     /**
      * Log a debug message.
@@ -347,8 +355,11 @@ public class DaemonLogger {
         }
         log(Level.ERROR, fullMessage);
         
-        // Also log stack trace to file
-        if (throwable != null && globalConfig.enableFileLog && DaemonLogConfig.isFileLoggingEnabled(tag)) {
+        // Also log stack trace: into the daemon's own log (stdout) when the per-tag file copy is skipped
+        if (throwable != null && globalConfig.enableStdoutLog && QUIET_LOGS && globalConfig.enableFileLog
+                && DaemonLogConfig.isFileLoggingEnabled(tag)) {
+            throwable.printStackTrace(System.out);
+        } else if (throwable != null && globalConfig.enableFileLog && DaemonLogConfig.isFileLoggingEnabled(tag)) {
             synchronized (writeLock) {
                 if (writer != null) {
                     throwable.printStackTrace(writer);

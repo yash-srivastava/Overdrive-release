@@ -346,6 +346,10 @@ public class VehicleActuatorService extends Service {
         return VehicleActuatorBridge.isDiLink5CabinLightCommand(command)
                 || command instanceof VehicleCommandRouter.AcChargeCurrentLimitCommand
                 || command instanceof VehicleCommandRouter.DiLink5DiPilotCpdCommand
+                // Driving feel: the readback line shows the car-tested values landing.
+                || command instanceof VehicleCommandRouter.SteerAssistCommand
+                || command instanceof VehicleCommandRouter.BrakeFeelCommand
+                || command instanceof VehicleCommandRouter.EnergyFeedbackCommand
                 // Sealion 7 seat memory: whether the seat moved is only in this log line.
                 || (command instanceof VehicleCommandRouter.SeatMemoryCommand
                         && com.overdrive.app.byd.Sealion7SeatMemory.applies())
@@ -659,6 +663,9 @@ public class VehicleActuatorService extends Service {
         if (VehicleActuatorBridge.DILINK5_AMBIENT_COLOUR_MAX.equals(operation)) {
             requireDiLink5ModeCurrent(request);
             int count = collector.diLink5AmbientColourCount();
+            // The pages have RGB tables for 31 colours at most, so a 64/127-colour car answers as it
+            // did before its count was known; the collector's writes still take the car's own count.
+            if (count > 31) count = com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
             // An unknown count is not a 31-colour answer; each caller keeps its own default.
             boolean known = count != com.overdrive.app.byd.BydVehicleData.UNAVAILABLE;
             result.putBoolean("success", known);
@@ -1369,10 +1376,10 @@ public class VehicleActuatorService extends Service {
         if (isAppProcessActionBlocked(
                 DrivingSafetyGuard.GUARD_DISPLAY_BRIGHTNESS)) return false;
         if (DiLink5Platform.isSelected()) {
-            boolean invoked = BydDeviceHelper.invokeFirstAvailableIntMethod(
-                    device, level, "setHudBrightness", "setHUDBrightness");
-            if (!invoked) Log.w(TAG, "HUD brightness setter unavailable or failed");
-            return invoked;
+            // BYD's raw 1-11; the setter answers 0 for anything, so only the readback counts.
+            return BydDataCollector.writeDiLink5SettingConfirmed(getApplicationContext(), device,
+                    "setHudBrightness", "getHudBrightness",
+                    BydDataCollector.diLink5HudBrightnessRaw(level));
         }
         try {
             device.getClass().getMethod("setHUDBrightness", int.class).invoke(device, level);

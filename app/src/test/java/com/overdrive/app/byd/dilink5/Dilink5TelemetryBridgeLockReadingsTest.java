@@ -310,7 +310,8 @@ public class Dilink5TelemetryBridgeLockReadingsTest {
         String collector = read(
                 "app/src/main/java/com/overdrive/app/byd/BydDataCollector.java");
         assertFalse(collector.contains("acceptDiLink5LockReadings"));
-        assertEquals(3, count(collector, "isNewerDiLink5Message("));
+        // Telemetry, events, power and the DiLink 5 turn relay (its own message and numbering).
+        assertEquals(4, count(collector, "isNewerDiLink5Message("));
         // NIT-3: the producer's OTA read is enqueued from the fast loop every 8th tick, next to the
         // 4th-tick branch, and only the pure enablement predicate lets it through.
         int fourth = collector.indexOf("if ((currentTick & 0x3L) == 0L) {");

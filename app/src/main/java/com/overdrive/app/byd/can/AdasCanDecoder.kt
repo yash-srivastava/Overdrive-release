@@ -22,8 +22,9 @@ object AdasCanDecoder {
     /** A whole report: header and payload. Empty for other IDs, foreign selectors and short frames. */
     @JvmStatic
     fun decode(frame: ByteArray): List<AdasCanReading> {
-        if (frame.size < CanKey.HEADER_BYTES + PAYLOAD_BYTES || frame[5].toInt() != 0) return emptyList()
-        return decode(CanKey.idOf(frame), frame[4].toInt() and 0xff, frame.copyOfRange(CanKey.HEADER_BYTES, frame.size))
+        val data = CanKey.dataOffset(frame)
+        if (frame.size < data + PAYLOAD_BYTES || frame[5].toInt() != 0) return emptyList()
+        return decode(CanKey.idOf(frame), frame[4].toInt() and 0xff, frame.copyOfRange(data, frame.size))
     }
 
     @JvmStatic

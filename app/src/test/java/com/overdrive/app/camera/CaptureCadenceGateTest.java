@@ -308,4 +308,117 @@ public class CaptureCadenceGateTest {
         for (long t : frames) assertTrue(gate.admit(t, 5));
         assertEquals(frames.length, gate.drainCounts()[0]);
     }
+
+    @Test
+    public void theSwitchOffAsksNativeForTheGatesTargetsOnly() {
+        // debug.od.opt.hal_target 0: native for 8-29 fps targets (the gate keeps the target), the others as they are.
+        assertEquals(CaptureCadenceGate.NATIVE_FPS, CaptureCadenceGate.halFps(true, 15));
+        assertEquals(CaptureCadenceGate.NATIVE_FPS, CaptureCadenceGate.halFps(true, 8));
+        assertEquals(5, CaptureCadenceGate.halFps(true, 5));
+        assertEquals(30, CaptureCadenceGate.halFps(true, 30));
+        // Switched on: the target itself.
+        assertEquals(15, CaptureCadenceGate.halFps(false, 15));
+        assertEquals(8, CaptureCadenceGate.halFps(false, 8));
+    }
+
+    /** Feeds {@code seconds} of frames at {@code fps} from {@code startNs} with the rate {@code asked}; returns the last non-NONE verdict. */
+    private static HalRateCheck.Verdict feed(HalRateCheck check, Object camera, long[] clockNs, double fps, double seconds, int asked) {
+        HalRateCheck.Verdict last = HalRateCheck.Verdict.NONE;
+        long stepNs = (long) (1e9 / fps);
+        long endNs = clockNs[0] + (long) (seconds * 1e9);
+        while (clockNs[0] < endNs) {
+            clockNs[0] += stepNs;
+            HalRateCheck.Verdict v = check.frame(camera, clockNs[0], asked);
+            if (v != HalRateCheck.Verdict.NONE) last = v;
+        }
+        return last;
+    }
+
+    @Test
+    public void halRateJudgedByDeliveredFramesNotTheAsk() {
+        // Applied: on target, or moved toward it under load (13-23 fps at a 30 ask while driving).
+        assertEquals(HalRateCheck.Verdict.VERIFIED, HalRateCheck.judge(30, 15, 30, 15.2));
+        assertEquals(HalRateCheck.Verdict.VERIFIED, HalRateCheck.judge(30, 15, 20, 14));
+        assertEquals(HalRateCheck.Verdict.VERIFIED, HalRateCheck.judge(15, 30, 14, 19));
+        assertEquals(HalRateCheck.Verdict.VERIFIED, HalRateCheck.judge(1, 15, 1, 14));
+        // Refused: a lower rate asked, the delivered rate well off it and not down toward it.
+        assertEquals(HalRateCheck.Verdict.REFUSED, HalRateCheck.judge(30, 15, 30, 29.5));
+        assertEquals(HalRateCheck.Verdict.REFUSED, HalRateCheck.judge(30, 15, 20, 20));
+        assertEquals(HalRateCheck.Verdict.REFUSED, HalRateCheck.judge(30, 8, 26, 26));
+        assertEquals(HalRateCheck.Verdict.REFUSED, HalRateCheck.judge(30, 1, 26, 26));
+        assertEquals(HalRateCheck.Verdict.VERIFIED, HalRateCheck.judge(30, 8, 26, 9.4));
+        // Nothing to judge: no change, no frames, or no baseline for an off rate.
+        assertEquals(HalRateCheck.Verdict.NONE, HalRateCheck.judge(15, 15, 15, 15));
+        assertEquals(HalRateCheck.Verdict.NONE, HalRateCheck.judge(30, 15, 30, 0));
+        assertEquals(HalRateCheck.Verdict.NONE, HalRateCheck.judge(30, 15, 0, 30));
+        // Low rates: two frames a second of slack (6 fps delivered at a 5 ask is the HAL limiter, not a refusal).
+        assertEquals(HalRateCheck.Verdict.VERIFIED, HalRateCheck.judge(15, 5, 15, 6.5));
+    }
+
+    @Test
+    public void aBusyCameraShortOfAFasterAskIsSlowNeverRefused() {
+        // Under the car-on CPU load BYD delivers less than asked (13.9 fps at a 30 ask, 2026-12-16 drive), so a
+        // faster ask that falls short is not a refusal, and nothing a refusal does (asking native) could speed it up.
+        assertEquals(HalRateCheck.Verdict.SLOW, HalRateCheck.judge(1, 30, 2.0, 13.9));
+        assertEquals(HalRateCheck.Verdict.SLOW, HalRateCheck.judge(8, 15, 8.5, 10));
+        assertEquals(HalRateCheck.Verdict.SLOW, HalRateCheck.judge(15, 30, 15, 15));
+        assertEquals(HalRateCheck.Verdict.SLOW, HalRateCheck.judge(1, 15, 1, 1));
+        // Far enough toward the ask still counts as applied.
+        assertEquals(HalRateCheck.Verdict.VERIFIED, HalRateCheck.judge(8, 15, 8.5, 12));
+        assertEquals(HalRateCheck.Verdict.VERIFIED, HalRateCheck.judge(5, 15, 6, 13));
+    }
+
+    @Test
+    public void refusedLiveChangeHoldsForTheSession() {
+        HalRateCheck check = new HalRateCheck();
+        Object camera = new Object();
+        long[] clock = {1_000_000_000L};
+        // The camera opens at 30 (first ask: never judged), runs a while, then recording stops and 15 is asked.
+        assertEquals(HalRateCheck.Verdict.NONE, feed(check, camera, clock, 30, 3, 30));
+        // The HAL ignores it and keeps delivering 30.
+        assertEquals(HalRateCheck.Verdict.REFUSED, feed(check, camera, clock, 30, 3, 15));
+        assertTrue(check.refused());
+        assertEquals(15, check.askedFps());
+        // Refused for the session: the gate picks evenly spaced frames out of the faster delivery.
+        // A later higher ask the HAL meets (it was there all along) is verified and never clears the refusal.
+        assertEquals(HalRateCheck.Verdict.VERIFIED, feed(check, camera, clock, 30, 3, 30));
+        assertTrue(check.refused());
+        // The next camera open tries again.
+        Object reopened = new Object();
+        assertEquals(HalRateCheck.Verdict.NONE, feed(check, reopened, clock, 15, 1, 15));
+        assertFalse(check.refused());
+    }
+
+    @Test
+    public void appliedLiveChangeIsVerifiedOnceAndKeepsTheSaving() {
+        HalRateCheck check = new HalRateCheck();
+        Object camera = new Object();
+        long[] clock = {5_000_000_000L};
+        assertEquals(HalRateCheck.Verdict.NONE, feed(check, camera, clock, 30, 3, 30));
+        // Recording stops, 15 is asked and the HAL follows: one verified verdict, then nothing more.
+        assertEquals(HalRateCheck.Verdict.VERIFIED, feed(check, camera, clock, 15, 3, 15));
+        assertFalse(check.refused());
+        assertEquals(HalRateCheck.Verdict.NONE, feed(check, camera, clock, 15, 3, 15));
+        // Recording starts under load: 30 asked, only 19 delivered, but up from 15: applied.
+        assertEquals(HalRateCheck.Verdict.VERIFIED, feed(check, camera, clock, 19, 3, 30));
+        assertFalse(check.refused());
+    }
+
+    @Test
+    public void slowCameraStillGetsAVerdictAndARestartMeasuresAfresh() {
+        HalRateCheck check = new HalRateCheck();
+        Object camera = new Object();
+        long[] clock = {9_000_000_000L};
+        // Parked keep-warm at 1 fps, then the blind spot asks 15 and the HAL stays at 1: judged from the frames
+        // there are. Short of a faster ask is slow, never a refusal.
+        assertEquals(HalRateCheck.Verdict.NONE, feed(check, camera, clock, 1, 5, 1));
+        assertEquals(HalRateCheck.Verdict.SLOW, feed(check, camera, clock, 1, 10, 15));
+        assertFalse(check.refused());
+        // A stamp going backwards (camera restart underneath) drops any pending measurement without a verdict.
+        HalRateCheck fresh = new HalRateCheck();
+        long[] c2 = {2_000_000_000L};
+        feed(fresh, camera, c2, 30, 3, 30);
+        c2[0] = 1_000L;
+        assertEquals(HalRateCheck.Verdict.NONE, feed(fresh, camera, c2, 30, 1, 15));
+    }
 }

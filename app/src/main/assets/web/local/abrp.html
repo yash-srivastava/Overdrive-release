@@ -6,7 +6,7 @@
     <title data-i18n="app.abrp_title">ABRP - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=42"></script>
     <!--
       Bottom-tab manifest for ABRP. Three task-based tabs:
         Status    — Vehicle telemetry summary + service on/off + connection state
@@ -20,10 +20,10 @@
         window.OT_TABS = [
             { id: 'status',    label: 'Status',    i18n: 'abrp.tab_status',    svg: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>', readOnly: true },
             { id: 'token',     label: 'Token',     i18n: 'abrp.tab_token',     svg: '<rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>' },
-            { id: 'telemetry', label: 'Telemetry', i18n: 'abrp.tab_telemetry', svg: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', readOnly: true }
+            { id: 'telemetry', label: 'Live Data', i18n: 'abrp.tab_telemetry', svg: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', readOnly: true }
         ];
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -78,7 +78,7 @@
             </div>
 
             <header class="page-header">
-                <h1 class="page-title" data-i18n="abrp.page_title">ABRP Telemetry</h1>
+                <h1 class="page-title" data-i18n="abrp.page_title">ABRP Live Data</h1>
                 <div class="header-actions">
                     <div class="header-badge">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -101,7 +101,7 @@
                         <div style="display:flex;align-items:center;gap:16px;margin-bottom:16px;">
                             <div style="flex:1;">
                                 <div style="font-size:36px;font-weight:700;font-family:'JetBrains Mono',monospace;color:var(--text-primary);line-height:1;" id="vehicleSoc">--%</div>
-                                <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;" data-i18n="abrp.state_of_charge">State of Charge</div>
+                                <div style="font-size:12px;color:var(--text-secondary);margin-top:4px;" data-i18n="abrp.state_of_charge">Battery level</div>
                             </div>
                             <div style="display:flex;flex-direction:column;gap:6px;text-align:right;">
                                 <div style="font-size:13px;color:var(--text-secondary);">
@@ -128,7 +128,7 @@
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:12px;height:12px;vertical-align:middle;color:var(--brand-primary);" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                                 <span data-i18n="abrp.charging">Charging</span>
                             </span>
-                            <span id="vehicleSoh">SOH: --%</span>
+                            <span id="vehicleSoh">Battery health: --%</span>
                         </div>
                     </div>
                 </div>
@@ -170,7 +170,7 @@
                     <div class="card-body">
                         <div class="setting-row">
                             <div class="setting-info">
-                                <div class="setting-name" data-i18n="abrp.enable_label">Enable ABRP Telemetry</div>
+                                <div class="setting-name" data-i18n="abrp.enable_label">Enable ABRP Live Data</div>
                                 <div class="setting-desc" data-i18n="abrp.enable_desc">Send live vehicle data to A Better Route Planner</div>
                             </div>
                             <div class="setting-control">
@@ -232,7 +232,7 @@
                         <div class="setting-row">
                             <div class="setting-info">
                                 <div class="setting-name" data-i18n="abrp.gate_on_app">Only while ABRP is in use</div>
-                                <div class="setting-desc" data-i18n="abrp.gate_on_app_desc">Stream telemetry only while the ABRP app is open on this head unit — zero uploads otherwise.</div>
+                                <div class="setting-desc" data-i18n="abrp.gate_on_app_desc">Send live data only while the ABRP app is open on this head unit — zero uploads otherwise.</div>
                             </div>
                             <div class="setting-control">
                                 <label class="toggle-switch">
@@ -265,7 +265,7 @@
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-                            <span data-i18n="abrp.live_telemetry">Live Telemetry</span>
+                            <span data-i18n="abrp.live_telemetry">Live Data</span>
                         </div>
                     </div>
                     <div class="card-body" style="padding:0;">
@@ -296,7 +296,7 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
