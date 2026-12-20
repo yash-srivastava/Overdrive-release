@@ -40,7 +40,7 @@ public final class BootReasonLog {
     private static final long KMSG_DELAY_MS = 30_000;
     private static final long BOOT_COMPLETED_WAIT_MS = 180_000;
     private static final long BOOT_COMPLETED_POLL_MS = 5_000;
-    private static final String KMSG_MARKER = "/data/local/tmp/.overdrive_bootreason_kmsg";
+    private static final String KMSG_MARKER_NAME = ".overdrive_bootreason_kmsg";
 
     private static final String[] PROPS = {
             "sys.boot.reason",
@@ -275,7 +275,7 @@ public final class BootReasonLog {
 
     private static String readMarker() {
         try {
-            File f = new File(KMSG_MARKER);
+            File f = new File(com.overdrive.app.util.ScratchRoot.path(KMSG_MARKER_NAME));
             if (!f.isFile() || f.length() > 128) return null;
             return new String(Files.readAllBytes(f.toPath()), StandardCharsets.US_ASCII).trim();
         } catch (Throwable t) {
@@ -286,7 +286,7 @@ public final class BootReasonLog {
     private static void writeMarker(String bootId) {
         if (bootId == null) return;
         try {
-            Files.write(Paths.get(KMSG_MARKER), bootId.getBytes(StandardCharsets.US_ASCII));
+            Files.write(Paths.get(com.overdrive.app.util.ScratchRoot.path(KMSG_MARKER_NAME)), bootId.getBytes(StandardCharsets.US_ASCII));
         } catch (Throwable ignored) {
             // Without the marker a restart in the first 10 min reads it again: bounded.
         }
