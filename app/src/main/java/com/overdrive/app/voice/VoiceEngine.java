@@ -598,6 +598,8 @@ final class VoiceEngine implements PcmSink {
     private int turnInputChars;
     private int turnToolCalls;
     private boolean turnAnswered;
+    /** The one follow-up window reopened after a reply whose answer was not heard. */
+    private boolean followUpRetried;
     private int asrQueueMs = -1;
 
     // Trip Briefing turn (askBriefing): engine thread only.
@@ -2200,6 +2202,7 @@ final class VoiceEngine implements PcmSink {
         mediaHoldUntilSample = -1;
         holdAudioUntilSample = -1;
         turnReplyHeard = false;
+        followUpRetried = false;
         resetTurnDiagnostics();
         wakeIgnoreUntilSample = 0;
         lastSpeechSample = 0;
@@ -5561,6 +5564,33 @@ final class VoiceEngine implements PcmSink {
                 // Nothing the driver said is being waited for: the window or the reply runs on.
                 if (phase != CLOUD || followUpUntil > 0 || replySpeaking) return;
                 if (startGated || (speechStartAt == 0 && utteranceLen == 0)) return;
+                long now = SystemClock.elapsedRealtime();
+                // The reply already asked its question, so a rejected answer needs the command
+                // said again unless one listening window is reopened first.
+                if (turnReplyHeard || turnAnswered) {
+                    if (!followUpRetried) {
+                        followUpRetried = true;
+                        // The state after a finished turn: a new user segment, nothing awaited.
+                        // The uplink gate that endpoint() set is kept, so the next speech reopens it.
+                        deadline.reset();
+                        segmentStartedAt = 0;
+                        followUpUntil = 0;
+                        turnComplete = true;
+                        thinkingShown = false;
+                        lastCloudActivityAt = now;
+                        startFollowUp();
+                        // Cue the reopen only when a window really opened (startFollowUp() may close).
+                        // The mic is open again, so the input stays muted while the cue plays.
+                        if (followUpUntil > 0) {
+                            mutedUntil = Math.max(mutedUntil, now + earcons.play(Earcons.WAKE, channel()) + CUE_SETTLE_MS);
+                        }
+                        return;
+                    }
+                    // The second unheard answer ends the session; cue the failure.
+                    earcons.play(Earcons.FAILURE, channel());
+                    closeSession("cloud");
+                    return;
+                }
                 failures.incrementAndGet();
                 noteTurn("cloud_no_response");
                 finishTurn(VoiceOrbView.STATE_ERROR, R.string.voice_overlay_not_understood, Earcons.FAILURE, VoicePrompts.NOT_UNDERSTOOD);
@@ -5620,6 +5650,7 @@ final class VoiceEngine implements PcmSink {
                 if (phase != CLOUD || partial == null) return;
                 String text = partial.trim();
                 if (text.isEmpty()) return;
+                followUpRetried = false;
                 turnInputChars = Math.max(turnInputChars, text.length());
                 inputTranscript = text;
                 lastCloudActivityAt = SystemClock.elapsedRealtime();
