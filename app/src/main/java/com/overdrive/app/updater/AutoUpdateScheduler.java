@@ -50,8 +50,10 @@ public final class AutoUpdateScheduler {
             try { checkOnce(app); }
             catch (Throwable t) { logger.error("Auto-update check crashed", t); }
         }, 0, 5, TimeUnit.MINUTES);
-        // updnotice: a launcher came (it sees where the car is): its notice check, if due, without the 5-minute wait
+        // updnotice: a launcher came (it sees where the car is): its notice check, if due, without the 5-minute wait;
+        // and one now, for the launcher that attached before this listener (it is back within a second of the rails)
         com.overdrive.app.rails.host.RailsHost.setFeedOnListener(() -> kickNotice(app));
+        kickNotice(app);
     }
 
     public static synchronized void stop() {
