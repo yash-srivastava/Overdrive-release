@@ -9,7 +9,7 @@
     <script src="../shared/app-shell.js?v=41"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/remote-access.css?v=22">
+    <link rel="stylesheet" href="../shared/remote-access.css?v=23">
 </head>
 <body>
     <div class="app-layout">
@@ -103,7 +103,7 @@
                             <button type="button" class="btn btn-secondary" id="raAddPhoneBtn" data-i18n="remote_access.add" disabled>Add</button>
                         </div>
                         <p class="ra-roster-hint" data-i18n="remote_access.roster_hint">Up to 8 approved phones. Each phone has its own saved signal thresholds.</p>
-                        <button type="button" class="btn btn-secondary" id="raKeyFobOnlySetup" data-i18n="remote_access.keyfob_only_setup" aria-describedby="raKeyFobOnlyHint" disabled>Prepare keyfob-only learning mode</button>
+                        <button type="button" class="btn btn-secondary ra-keyfob-only" id="raKeyFobOnlySetup" data-i18n="remote_access.keyfob_only_setup" aria-describedby="raKeyFobOnlyHint" disabled>Prepare keyfob-only learning mode</button>
                         <p class="ra-radio-note" id="raKeyFobOnlyHint" data-i18n="remote_access.keyfob_only_setup_hint">On supported cars, disable every approved phone and use the physical keyfob instead. Save rules to apply. Learning mode will be on; shared Bluetooth and phone pairing stay unchanged.</p>
                         <div class="ra-radio-note" id="raRadioNote" data-i18n="remote_access.radio_note_initial">Pair phones in the car's Bluetooth settings first. Proximity can retry approved phones while parked and keeps existing active phone connections.</div>
                         <div class="ra-summary-line ra-advanced"><span data-i18n="remote_access.arrival_detection">Arrival detection</span><strong id="raArmedState" data-i18n="remote_access.disarmed">Disarmed</strong></div>
