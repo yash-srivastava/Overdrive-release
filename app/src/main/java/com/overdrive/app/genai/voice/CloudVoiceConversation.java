@@ -82,8 +82,8 @@ public final class CloudVoiceConversation {
     static final int SAMPLE_RATE = 16_000;
     /** The most audio one turn keeps, in samples. */
     static final int MAX_TURN_SAMPLES = 30 * SAMPLE_RATE;
-    /** Audio kept from before speech was detected, so the first word is not cut. */
-    static final int PRE_ROLL_SAMPLES = SAMPLE_RATE * 600 / 1000;
+    /** Audio kept from before speech was detected, past the turn start, so the first word is not cut. */
+    static final int PRE_ROLL_SAMPLES = SAMPLE_RATE * 1500 / 1000;
     /** One audio event's size at the output rate. */
     static final int AUDIO_CHUNK_BYTES = 4800;
     /** Input is looked at in slices this large, so one call ends within a slice. */

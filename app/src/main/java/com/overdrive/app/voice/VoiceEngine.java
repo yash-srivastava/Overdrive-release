@@ -515,8 +515,8 @@ final class VoiceEngine implements PcmSink {
     private static final long SEGMENT_GAP_SAMPLES = 300L * RATE / 1000;
     /** Lead sent ahead of speech that resumes after an end of speech (the provider's prefix padding). */
     private static final int REOPEN_LEAD_SAMPLES = RATE / 2;
-    /** Cloud voice: audio kept from before the driver's first words. */
-    private static final int START_LEAD_SAMPLES = RATE * 3 / 10;
+    /** Cloud voice: audio kept from before the driver's first words; the detector can miss a short first syllable, so the lead reaches back past it. */
+    private static final int START_LEAD_SAMPLES = RATE;
     /** Cloud voice: speech must reach this far past the wake word, so the word's own tail does not count. */
     private static final int START_TAIL_SAMPLES = RATE / 5;
     /** Cloud voice: paused music still rings in the cabin this long after its hold ends. */

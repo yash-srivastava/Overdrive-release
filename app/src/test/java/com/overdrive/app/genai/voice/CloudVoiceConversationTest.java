@@ -31,9 +31,9 @@ public class CloudVoiceConversationTest {
 
     /** Loud audio, full scale. */
     private static final short LOUD = 10_000;
-    /** 600 ms of pre-roll, in samples. */
-    private static final int PRE_ROLL = 9_600;
-    /** Loud blocks that start speech (200 ms threshold) and quiet blocks that end it (400 ms). */
+    /** 1500 ms of pre-roll, in samples. */
+    private static final int PRE_ROLL = 24_000;
+    /** Loud blocks that start speech (120 ms threshold) and quiet blocks that end it (400 ms). */
     private static final int LOUD_BLOCKS = 15;
     private static final int QUIET_BLOCKS = 25;
 
@@ -73,13 +73,13 @@ public class CloudVoiceConversationTest {
     }
 
     @Test
-    public void longSilenceThenSpeechKeepsOnlyTheLastSixHundredMs() throws Exception {
+    public void longSilenceThenSpeechKeepsOnlyTheLastPreRoll() throws Exception {
         Recording recording = new Recording();
         Steps steps = new Steps("hello", "ok", false, false, audio(100));
         CloudVoiceConversation conversation = newConversation(recording, steps);
         try {
-            // Four seconds of silence: the pre-roll must stay capped at 600 ms.
-            for (int i = 0; i < 200; i++) {
+            // Eight seconds of silence: the pre-roll must stay capped at 1500 ms.
+            for (int i = 0; i < 400; i++) {
                 conversation.accept(block(0));
             }
             // Speech, then enough quiet to end the turn.
@@ -96,7 +96,39 @@ public class CloudVoiceConversationTest {
             assertTrue("the pre-speech silence must be kept", zeros >= PRE_ROLL / 2);
             assertTrue("the long silence must not fill the buffer", zeros <= PRE_ROLL);
             assertTrue("the loud audio must be kept", steps.transcribed.length > zeros);
-            assertTrue("the 4 s of silence must not all be kept", steps.transcribed.length < 40_000);
+            assertTrue("the 8 s of silence must not all be kept", steps.transcribed.length < 41_000);
+        } finally {
+            conversation.close();
+        }
+    }
+
+    @Test
+    public void shortSyllablesAtTheStartOfATurnAreKept() throws Exception {
+        Recording recording = new Recording();
+        Steps steps = new Steps("hello", "ok", false, false, audio(100));
+        CloudVoiceConversation conversation = newConversation(recording, steps);
+        try {
+            for (int i = 0; i < 100; i++) {
+                conversation.accept(block(0)); // 2 s of silence
+            }
+            acceptBlocks(conversation, 20_000, 3); // 60 ms, its own amplitude
+            acceptBlocks(conversation, 0, 6);      // 120 ms stop between syllables
+            acceptBlocks(conversation, LOUD, 3);   // 60 ms: the start is reached here
+            acceptBlocks(conversation, 0, 6);
+            acceptBlocks(conversation, LOUD, 30);  // 600 ms
+            for (int i = 0; i < QUIET_BLOCKS; i++) {
+                conversation.accept(block(0));
+            }
+            assertTrue("the turn must run", steps.transcribeEntered.await(3, TimeUnit.SECONDS));
+            short[] pcm = steps.transcribed;
+            assertNotNull(pcm);
+            int firstBurst = 0;
+            for (short value : pcm) {
+                if (value == 20_000) firstBurst++;
+            }
+            assertEquals("the first loud burst must reach the transcriber",
+                    3 * BLOCK_SAMPLES, firstBurst);
+            waitForIdle(conversation);
         } finally {
             conversation.close();
         }
@@ -507,6 +539,12 @@ public class CloudVoiceConversationTest {
         }
         for (int i = 0; i < QUIET_BLOCKS; i++) {
             conversation.accept(block(0));
+        }
+    }
+
+    private static void acceptBlocks(CloudVoiceConversation conversation, int value, int blocks) {
+        for (int i = 0; i < blocks; i++) {
+            conversation.accept(block(value));
         }
     }
 

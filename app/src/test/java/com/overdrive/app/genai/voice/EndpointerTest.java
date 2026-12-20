@@ -27,10 +27,64 @@ public class EndpointerTest {
     }
 
     @Test
-    public void speechStartsAfterTwoHundredMs() {
+    public void speechStartsAfterOneHundredAndTwentyMs() {
         Endpointer e = new Endpointer(16_000, 1000);
-        feed(e, 0.5, 9);
+        feed(e, 0.5, 5); // 100 ms
         assertFalse(e.speechStarted());
+        feed(e, 0.5, 1); // 120 ms
+        assertTrue(e.speechStarted());
+    }
+
+    @Test
+    public void shortSyllablesWithStopsStartATurn() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        feed(e, 0.5, 3);  // 60 ms loud
+        feed(e, 0.0, 6);  // 120 ms stop between syllables
+        feed(e, 0.5, 3);  // 60 ms loud
+        assertTrue("closed stops between syllables must not restart the count", e.speechStarted());
+        assertFalse("a stop before the start is not end-of-speech silence", e.endOfSpeech());
+    }
+
+    @Test
+    public void twoShortClicksApartDoNotStartATurn() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        feed(e, 0.5, 2);  // 40 ms
+        feed(e, 0.0, 13); // 260 ms: longer than a syllable stop
+        feed(e, 0.5, 2);  // 40 ms
+        feed(e, 0.0, 40);
+        assertFalse(e.speechStarted());
+    }
+
+    @Test
+    public void aBumpEveryHalfSecondNeverStartsATurn() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        for (int i = 0; i < 10; i++) { // 5 s
+            feed(e, 0.5, 3);  // 60 ms
+            feed(e, 0.0, 22); // 440 ms
+        }
+        assertFalse(e.speechStarted());
+    }
+
+    @Test
+    public void theEndOfSpeechCountsFromTheLastLoudFrameAfterASyllableStart() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        feed(e, 0.5, 3);
+        feed(e, 0.0, 6);
+        feed(e, 0.5, 3);
+        assertTrue(e.speechStarted());
+        feed(e, 0.0, 49);
+        assertFalse(e.endOfSpeech());
+        feed(e, 0.0, 1);
+        assertTrue(e.endOfSpeech());
+    }
+
+    @Test
+    public void resetClearsAHalfFinishedCount() {
+        Endpointer e = new Endpointer(16_000, 1000);
+        feed(e, 0.5, 5); // 100 ms, below the start
+        e.reset();
+        feed(e, 0.5, 5); // 100 ms more: only 100 ms counts after the reset
+        assertFalse("the count must start again after reset", e.speechStarted());
         feed(e, 0.5, 1);
         assertTrue(e.speechStarted());
     }
