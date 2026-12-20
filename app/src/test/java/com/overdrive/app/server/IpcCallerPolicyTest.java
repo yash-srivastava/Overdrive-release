@@ -133,7 +133,7 @@ public class IpcCallerPolicyTest {
         String body = server.substring(start, server.indexOf("\n    }\n", start));
         int lookup = body.indexOf("int peerUid = PeerUid.of(client);");
         int refused = body.indexOf("if (caller == IpcCallerPolicy.Caller.REFUSED) {");
-        int firstRead = body.indexOf("in.readLine()");
+        int firstRead = body.indexOf("readClientLine(in)");
         int policy = body.indexOf("IpcCallerPolicy.refusal(");
         int dispatch = body.indexOf("handleCommand(request, diLink5Authenticated)");
         int capture = body.indexOf("handleDeterrentInputCapture(client, in, out, request)");
