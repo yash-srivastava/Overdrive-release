@@ -300,6 +300,14 @@ public final class LogUploader {
     private static final Pattern TUNNEL_ID_REDACTOR = Pattern.compile(
             "(?i)(\"(?:serviceName|sessionId)\"\\s*:\\s*\")"
                     + "(?:[^\"\\\\\\r\\n]|\\\\.)*(\")");
+    // OpenZiti also writes the service name under "service" and repeats IDs in msg.
+    private static final Pattern ZITI_SERVICE_REDACTOR = Pattern.compile(
+            "(?m)^(?=[^\\r\\n]*\"func\"\\s*:\\s*\"github\\.com/openziti/)"
+                    + "([^\\r\\n]*?\"service\"\\s*:\\s*\")"
+                    + "(?:[^\"\\\\\\r\\n]|\\\\.)*(\")");
+    private static final Pattern ZITI_MESSAGE_REDACTOR = Pattern.compile(
+            "(\"msg\"\\s*:\\s*\"(?:failure creating (?:Bind|Dial) session to service "
+                    + "|failed to (?:to )?refresh session ))[A-Za-z0-9._-]+(?=\")");
     private static final String COORDINATE = "[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?";
     private static final Pattern GPS_PAIR_REDACTOR = Pattern.compile(
             "(?i)(\\bGPS:\\s*)" + COORDINATE + "\\s*,\\s*" + COORDINATE);
@@ -355,6 +363,8 @@ public final class LogUploader {
         out = ZROK_HOST_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
         out = CLOUD_TOPIC_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         out = TUNNEL_ID_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
+        out = ZITI_SERVICE_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
+        out = ZITI_MESSAGE_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         // key=value → keep the key, mask the value.
         Matcher m = REDACTORS[2].matcher(out);
         StringBuffer sb = new StringBuffer();
