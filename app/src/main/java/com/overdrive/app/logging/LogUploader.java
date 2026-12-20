@@ -315,6 +315,10 @@ public final class LogUploader {
     private static final Pattern GPS_FIELD_REDACTOR = Pattern.compile(
             "(?i)(\\b(?:lat(?:itude)?|lon(?:gitude)?|lng)\"?\\s*[:=]\\s*\"?)" + COORDINATE);
 
+    // Full vehicle identifiers in collector diagnostics; leave already masked VINs alone.
+    private static final Pattern VIN_REDACTOR = Pattern.compile(
+            "(?i)(\\bvin\"?\\s*[:=]\\s*\"?)[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9])");
+
     // A 6-group MAC (aa:bb:cc:dd:ee:ff or aa-bb-…); never part of a longer hex run, so hex dumps stay whole.
     private static final Pattern MAC_REDACTOR = Pattern.compile(
             "(?i)(?<![0-9a-f]|[0-9a-f][:-])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f]|[:-][0-9a-f])");
@@ -378,7 +382,8 @@ public final class LogUploader {
         // Query-param thumb tokens → keep the key, mask the value.
         out = QUERY_TOKEN_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         out = GPS_PAIR_REDACTOR.matcher(out).replaceAll("$1[REDACTED_COORDINATE]");
-        return GPS_FIELD_REDACTOR.matcher(out).replaceAll("$1[REDACTED_COORDINATE]");
+        out = GPS_FIELD_REDACTOR.matcher(out).replaceAll("$1[REDACTED_COORDINATE]");
+        return VIN_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
     }
 
     /**
