@@ -17,7 +17,10 @@ public class DiLink5MirrorFoldTest {
         FakeCar car = new FakeCar(2);
         car.positionAfterPress = 1;
         assertTrue(DiLink5MirrorFold.run(car, true));
-        assertEquals(list(0, 1, 0), car.sends);
+        // The clearing release before the press goes through send; the release after the
+        // press goes through release() so it reaches the car past the deadline.
+        assertEquals(list(0, 1), car.sends);
+        assertEquals(list(0), car.releases);
         assertEquals(list(350L, 350L, 250L), car.pauses);
     }
 
@@ -26,7 +29,8 @@ public class DiLink5MirrorFoldTest {
         FakeCar car = new FakeCar(1);
         car.positionAfterPress = 2;
         assertTrue(DiLink5MirrorFold.run(car, false));
-        assertEquals(list(0, 2, 0), car.sends);
+        assertEquals(list(0, 2), car.sends);
+        assertEquals(list(0), car.releases);
     }
 
     @Test
@@ -49,11 +53,12 @@ public class DiLink5MirrorFoldTest {
     }
 
     @Test
-    public void anUnreadablePositionCountsAsSent() {
-        for (Object position : new Object[] {null, 0, -10}) {
+    public void anUnreadablePositionStopsAfterOnePollAndCountsAsSent() {
+        for (Object position : new Object[] {null, 0, -10, "no signal"}) {
             FakeCar car = new FakeCar(2);
             car.positionAfterPress = position;
             assertTrue("position " + position, DiLink5MirrorFold.run(car, true));
+            assertEquals("position " + position, 1, car.polls);
         }
     }
 
@@ -80,7 +85,8 @@ public class DiLink5MirrorFoldTest {
         car.blockAfterChecks = 0;
         car.positionAfterPress = 2;
         assertTrue(DiLink5MirrorFold.run(car, false));
-        assertEquals(list(0, 2, 0), car.sends);
+        assertEquals(list(0, 2), car.sends);
+        assertEquals(list(0), car.releases);
     }
 
     @Test
@@ -88,7 +94,8 @@ public class DiLink5MirrorFoldTest {
         FakeCar car = new FakeCar(2);
         car.throwOnValue = 1;
         assertFalse(DiLink5MirrorFold.run(car, true));
-        assertEquals(list(0, 1, 0), car.sends);
+        assertEquals(list(0, 1), car.sends);
+        assertEquals(list(0), car.releases);
     }
 
     @Test
@@ -97,7 +104,8 @@ public class DiLink5MirrorFoldTest {
         // Pause 1 is the clearing release; pause 2 is the press hold.
         car.interruptAt = 2;
         assertFalse(DiLink5MirrorFold.run(car, true));
-        assertEquals(list(0, 1, 0), car.sends);
+        assertEquals(list(0, 1), car.sends);
+        assertEquals(list(0), car.releases);
         assertTrue(Thread.interrupted());
     }
 
@@ -106,7 +114,8 @@ public class DiLink5MirrorFoldTest {
         FakeCar car = new FakeCar(2);
         car.resultForPress = 5;
         assertFalse(DiLink5MirrorFold.run(car, true));
-        assertEquals(list(0, 1, 0), car.sends);
+        assertEquals(list(0, 1), car.sends);
+        assertEquals(list(0), car.releases);
     }
 
     private static List<Integer> list(Integer... values) {
@@ -117,9 +126,10 @@ public class DiLink5MirrorFoldTest {
         return new ArrayList<>(java.util.Arrays.asList(values));
     }
 
-    /** Records every send and pause; the position is read after the press. */
+    /** Records every send, release and pause; the position is read after the press. */
     private static final class FakeCar implements DiLink5MirrorFold.Car {
         final List<Integer> sends = new ArrayList<>();
+        final List<Integer> releases = new ArrayList<>();
         final List<Long> pauses = new ArrayList<>();
         /** -1: never blocked; N: blocked from the Nth check on (0-based). */
         int blockAfterChecks = -1;
@@ -152,6 +162,12 @@ public class DiLink5MirrorFoldTest {
             sends.add(value);
             if (value == throwOnValue) throw new IllegalStateException("device gone");
             return value == 0 ? Integer.valueOf(-10) : Integer.valueOf(resultForPress);
+        }
+
+        @Override
+        public Object release() {
+            releases.add(0);
+            return Integer.valueOf(-10);
         }
 
         @Override

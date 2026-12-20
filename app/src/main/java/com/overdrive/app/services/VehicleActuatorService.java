@@ -353,6 +353,8 @@ public class VehicleActuatorService extends Service {
                 // Sealion 7 seat memory: whether the seat moved is only in this log line.
                 || (command instanceof VehicleCommandRouter.SeatMemoryCommand
                         && com.overdrive.app.byd.Sealion7SeatMemory.applies())
+                // DiLink 5 mirrors: the position line shows whether they moved.
+                || command instanceof VehicleCommandRouter.MirrorFoldCommand
                 || (proximity != null && (command instanceof VehicleCommandRouter.LockCommand
                         || command instanceof VehicleCommandRouter.UnlockCommand));
     }
@@ -1250,6 +1252,12 @@ public class VehicleActuatorService extends Service {
                     public Object send(int code) {
                         return BydDeviceHelper.callMethod(
                                 target, "setAutoExternalRearMirrorFoldState", code);
+                    }
+
+                    @Override
+                    public Object release() {
+                        return BydDeviceHelper.callMethodPastDeadline(
+                                target, "setAutoExternalRearMirrorFoldState", 0);
                     }
 
                     @Override

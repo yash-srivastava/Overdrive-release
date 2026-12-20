@@ -26688,6 +26688,12 @@ public class BydDataCollector {
             }
 
             @Override
+            public Object release() {
+                return BydDeviceHelper.callMethodPastDeadline(
+                        target, "setAutoExternalRearMirrorFoldState", 0);
+            }
+
+            @Override
             public Object position() {
                 last[0] = BydDeviceHelper.callGetter(
                         target, "getAutoExternalRearMirrorFoldActionState");

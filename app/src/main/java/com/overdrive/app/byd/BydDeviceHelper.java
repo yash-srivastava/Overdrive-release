@@ -726,9 +726,20 @@ public final class BydDeviceHelper {
     /**
      * Call a method with one int parameter.
      * Used for SDK methods like voiceCtlMoonRoof(int), voiceCtlSunshadePanel(int).
+     * Returns null without calling once the request deadline has passed.
      */
     public static Object callMethod(Object device, String methodName, int param1) {
         if (device == null || VehicleActuatorBridge.isDiLink5RequestExpired()) return null;
+        return callMethodPastDeadline(device, methodName, param1);
+    }
+
+    /**
+     * Call a method with one int parameter, skipping the request-deadline check. Only for a
+     * release that must reach the car after a press; the deadline may have passed during the
+     * press hold, and a press left held makes the next press do nothing.
+     */
+    public static Object callMethodPastDeadline(Object device, String methodName, int param1) {
+        if (device == null) return null;
         Method m = lookupPublicMethodCached(device.getClass(), methodName,
                 publicIntMethodCache, INT_PARAMS);
         if (m == null) return null;

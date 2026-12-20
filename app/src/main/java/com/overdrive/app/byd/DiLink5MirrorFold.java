@@ -3,9 +3,11 @@ package com.overdrive.app.byd;
 /**
  * The DiLink 5 exterior-mirror fold: a button press, not a level. BYD sends 1 (fold) or 2
  * (unfold), waits 350 ms, then sends 0 (release); without the release, later presses did
- * nothing on a Sealion 7. The set call always returns -10, so the position is polled instead:
+ * nothing on a Sealion 7. The release goes out even after the request deadline, so a press is
+ * never left held. The set call always returns -10, so the position is polled instead:
  * {@code getAutoExternalRearMirrorFoldActionState} is 1 folded and 2 unfolded. The rear-view
- * mirror device and the bodywork device write the same vehicle property.
+ * mirror device and the bodywork device write the same vehicle property. A position that cannot
+ * be read (null, a non-number, or -10) ends the poll at once and counts as sent.
  */
 public final class DiLink5MirrorFold {
 
@@ -23,6 +25,9 @@ public final class DiLink5MirrorFold {
         /** Presses ({@code value} 1 or 2) or releases (0); the device's own result. */
         Object send(int value);
 
+        /** Sends 0 even after the request deadline, so a press is never left held. */
+        Object release();
+
         /** 1 folded, 2 unfolded, anything else when unreadable. */
         Object position();
 
@@ -32,7 +37,10 @@ public final class DiLink5MirrorFold {
     private DiLink5MirrorFold() {
     }
 
-    /** Runs one fold or unfold; true when the press was taken and the position agrees or is unknown. */
+    /**
+     * Runs one fold or unfold; true when the press was taken and the position agrees or cannot be
+     * read (null, a non-number, or -10 ends the poll at once).
+     */
     public static boolean run(Car car, boolean fold) {
         if (fold && car.blocked()) return false;
         try {
@@ -57,10 +65,10 @@ public final class DiLink5MirrorFold {
             // The release always runs: a press left held makes the next press do nothing.
             try {
                 car.pause(PRESS_MS);
-                car.send(0);
+                car.release();
             } catch (InterruptedException e) {
                 try {
-                    car.send(0);
+                    car.release();
                 } catch (RuntimeException ignored) {
                 }
                 Thread.currentThread().interrupt();
@@ -79,11 +87,14 @@ public final class DiLink5MirrorFold {
                 return false;
             }
             last = car.position();
-            if (number(last) == want) return true;
+            int at = number(last);
+            if (at == want) return true;
+            // Unreadable (null, non-number, or -10): the position cannot be read, so stop
+            // waiting the rest of the window.
+            if (at != 1 && at != 2) return true;
         }
-        int at = number(last);
         // A readable position that stayed at the other end means the mirrors did not follow.
-        return at != 1 && at != 2;
+        return false;
     }
 
     /** The int value, or a value outside every position (Integer.MIN_VALUE) when not a Number. */

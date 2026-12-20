@@ -35,8 +35,12 @@ public class BydMirrorCommandEncodingTest {
             int method = source.indexOf("boolean setDiLink5MirrorsFolded(");
             assertTrue(path + ": method not found", method >= 0);
             int end = source.indexOf("\n    }\n", method);
+            String body = source.substring(method, end);
             assertTrue(path + ": DiLink5MirrorFold.run not used",
-                    source.substring(method, end).contains("DiLink5MirrorFold.run("));
+                    body.contains("DiLink5MirrorFold.run("));
+            // The release after the press must reach the car even past the request deadline.
+            assertTrue(path + ": release not sent past the deadline",
+                    body.contains("callMethodPastDeadline("));
         }
     }
 
