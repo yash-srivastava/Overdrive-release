@@ -101,7 +101,7 @@
 .ra-summary-line { margin: 0 24px; padding: 9px 0; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--outline-variant); font-size: 11px; --ra-space: 10px; }
 .ra-summary-line > span { color: var(--on-surface-variant); }
 .ra-summary-line strong { color: var(--on-surface); font-weight: 500; text-align: end; }
-.ra-refresh { display: flex; margin: 17px 24px; width: calc(100% - 48px); justify-content: center; font-size: 11px; }
+.ra-refresh, .ra-keyfob-only { display: flex; margin: 17px 24px; width: calc(100% - 48px); justify-content: center; font-size: 11px; }
 .ra-phone-roster { margin: 16px 24px 0; }
 .ra-roster-row { display: flex; align-items: center; --ra-space: 9px; padding: 9px 0; border-top: 1px solid var(--outline-variant); }
 .ra-roster-row.is-selected .ra-roster-name strong { color: var(--primary); }

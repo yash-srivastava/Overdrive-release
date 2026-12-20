@@ -487,7 +487,7 @@ public class KeyFobDi5ProbeTest {
         assertTrue(html.contains("<input type=\"checkbox\" id=\"raKeyFobDi5Probe\" aria-label=\"Experimental: keyfob"
                 + " detection test (DiLink 5)\" data-i18n-attr=\"aria-label:remote_access.keyfob_di5_probe\""
                 + " aria-describedby=\"raKeyFobDi5ProbeDetail\" disabled>"));
-        assertTrue(html.contains("remote-access.css?v=22"));
+        assertTrue(html.contains("remote-access.css?v=23"));
         JSONObject en = new JSONObject(read("app/src/main/assets/web/i18n/en.json")).getJSONObject("remote_access");
         assertEquals("Experimental: keyfob detection test (DiLink 5)", en.getString("keyfob_di5_probe"));
         String detail = en.getString("keyfob_di5_probe_desc");
