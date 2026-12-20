@@ -61,6 +61,19 @@ public class VoiceEngineCloudVoiceContractTest {
     }
 
     @Test
+    public void theStartLeadReachesBackPastAShortFirstSyllable() throws Exception {
+        String src = readProjectFile(ENGINE);
+        assertTrue(src.contains("private static final int START_LEAD_SAMPLES = RATE;"));
+        String uplink = block(src, "    private void uplink(short[] pcm, int off, int n) {");
+        // The floor and the previous run's end still bound it, and the lead fits in the ring kept.
+        assertTrue(uplink.contains(
+                "long from = Math.max(Math.max(floor, previousRunEndSample),"
+                        + " speechRunSample - START_LEAD_SAMPLES);"));
+        assertTrue(src.contains("previousRunEndSample = lastSpeechSample"));
+        assertTrue(src.contains("private final short[] cloudPcm = new short[RATE * 2];"));
+    }
+
+    @Test
     public void aFinishedCommandClosesAfterTheReply() throws Exception {
         String follow = block(readProjectFile(ENGINE), "    private void startFollowUp() {");
         int close = follow.indexOf("if (closeAfterReply) {");
