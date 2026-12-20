@@ -900,6 +900,15 @@ public class BydDataCollector {
     }
 
     /**
+     * DiLink 5 keeps the statistic distances (odometer, EV/HEV split) in the car's display unit:
+     * km per reported unit from car_service MILEAGE_UNIT, 1 off DiLink 5 or while the car names none.
+     */
+    public static double diLink5StatisticKmPerUnit() {
+        Boolean miles = CarSvcTelemetry.distanceUnitMilesForIngress(SystemClock.elapsedRealtime());
+        return Boolean.TRUE.equals(miles) ? MILES_TO_KM : 1.0;
+    }
+
+    /**
      * #2288: the producer's DiLink 5 statistic ranges are in the car's display unit, and car_service names that
      * unit (MILEAGE_UNIT, 2 = miles). Converts them to km once, at the ingress, and clears the mark. A range
      * from elsewhere (the cloud) carries no mark, and an unknown unit leaves the reading as it was (km).
