@@ -5570,8 +5570,15 @@ final class VoiceEngine implements PcmSink {
                         thinkingShown = false;
                         lastCloudActivityAt = now;
                         startFollowUp();
+                        // Cue the reopen only when a window really opened (startFollowUp() may close).
+                        // The mic is open again, so the input stays muted while the cue plays.
+                        if (followUpUntil > 0) {
+                            mutedUntil = Math.max(mutedUntil, now + earcons.play(Earcons.WAKE, channel()) + CUE_SETTLE_MS);
+                        }
                         return;
                     }
+                    // The second unheard answer ends the session; cue the failure.
+                    earcons.play(Earcons.FAILURE, channel());
                     closeSession("cloud");
                     return;
                 }

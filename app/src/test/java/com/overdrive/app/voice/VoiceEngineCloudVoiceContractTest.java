@@ -81,6 +81,14 @@ public class VoiceEngineCloudVoiceContractTest {
         assertTrue(retry < failure);
         assertTrue(noSpeech.contains("followUpRetried = true;"));
         assertTrue(noSpeech.contains("startFollowUp();"));
+        // The reopen is cued (input muted) only when a window really opened; the second miss is cued too.
+        int followUp = noSpeech.indexOf("startFollowUp();");
+        int wakeCue = noSpeech.indexOf(
+                "mutedUntil = Math.max(mutedUntil, now + earcons.play(Earcons.WAKE, channel()) + CUE_SETTLE_MS);");
+        assertTrue(followUp >= 0 && wakeCue > followUp);
+        assertTrue(noSpeech.contains("if (followUpUntil > 0)"));
+        int failCue = noSpeech.indexOf("earcons.play(Earcons.FAILURE");
+        assertTrue(failCue >= 0 && failCue < noSpeech.indexOf("closeSession(\"cloud\");"));
         // Only after a reply was given; a first turn with nothing heard still fails as today.
         assertTrue(noSpeech.indexOf("turnReplyHeard || turnAnswered") < retry);
         // The flag is cleared for every new turn and once the driver was heard again.

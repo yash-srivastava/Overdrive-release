@@ -498,9 +498,8 @@ public final class CloudVoiceConversation {
 
     /**
      * The turn's transcription, with one retry of the same audio for a failure that can pass by
-     * itself (provider_unreachable, or a status of 502, 503 or 504) and took at most
-     * TRANSCRIBE_RETRY_WITHIN_MS. A refusal, missing settings, a quota or an unreadable reply is
-     * final, and no retry runs after close().
+     * itself (provider_unreachable) and took at most TRANSCRIBE_RETRY_WITHIN_MS. A refusal,
+     * missing settings, a quota or an unreadable reply is final, and no retry runs after close().
      */
     private String transcribeWithRetry(int number, short[] turn)
             throws GenAiRuntime.GenAiException {
@@ -520,19 +519,12 @@ public final class CloudVoiceConversation {
         return transientTranscriptionFailure(failure) && elapsedMs <= TRANSCRIBE_RETRY_WITHIN_MS;
     }
 
-    /** Worth one more go: the provider was unreachable or failed on its side, so it may clear. */
+    /**
+     * Worth one more go only when the provider was unreachable, so it may clear. The runtime
+     * maps every other provider status to a final code, so a status alone is never retried.
+     */
     static boolean transientTranscriptionFailure(GenAiRuntime.GenAiException failure) {
-        if (failure == null) return false;
-        // A refusal, a rate limit, missing settings or a cancelled request cannot pass by itself.
-        if (failure.status >= 400 && failure.status < 500) return false;
-        // The reply itself was unreadable, or too large to be a transcript: sending it again
-        // cannot change that.
-        if ("stt_invalid_reply".equals(failure.code)
-                || "provider_response_too_large".equals(failure.code)) {
-            return false;
-        }
-        return failure.status == 503 || failure.status == 502 || failure.status == 504
-                || "provider_unreachable".equals(failure.code);
+        return failure != null && "provider_unreachable".equals(failure.code);
     }
 
     /** Waits before the retry; false (and no retry) once the conversation was closed. */

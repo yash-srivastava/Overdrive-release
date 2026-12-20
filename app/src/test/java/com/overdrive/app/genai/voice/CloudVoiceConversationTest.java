@@ -268,11 +268,16 @@ public class CloudVoiceConversationTest {
         assertTrue(CloudVoiceConversation.transientTranscriptionFailure(
                 new GenAiRuntime.GenAiException(503, "provider_unreachable", "down")));
         assertTrue(CloudVoiceConversation.transientTranscriptionFailure(
-                new GenAiRuntime.GenAiException(502, "provider_error", "down")));
-        assertTrue(CloudVoiceConversation.transientTranscriptionFailure(
-                new GenAiRuntime.GenAiException(504, "provider_error", "down")));
-        assertTrue(CloudVoiceConversation.transientTranscriptionFailure(
                 new GenAiRuntime.GenAiException(0, "provider_unreachable", "down")));
+        // A status alone is never retried: the runtime maps provider errors to a final code.
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(502, "provider_error", "down")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(503, "provider_error", "down")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(504, "provider_error", "down")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(404, "provider_error", "down")));
         assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
                 new GenAiRuntime.GenAiException(401, "unauthorized", "no")));
         assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
