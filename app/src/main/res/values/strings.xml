@@ -2024,6 +2024,28 @@
     <!-- Diagnostics — log verbosity. On the Privacy pane because logs are on-device
          data and this decides how much gets written. Segment labels are single words;
          the paragraph below carries the meaning. -->
+    <string name="debug_capture_title">Debug mode</string>
+    <string name="debug_capture_badge">● DEBUG</string>
+    <string name="debug_capture_off">Records technical data locally until you switch it off. Older sessions expire at the storage limit. Exhaustive capture uses more CPU and battery.</string>
+    <string name="debug_capture_starting">Starting local capture…</string>
+    <string name="debug_capture_local">Recording the app · Waiting for the camera daemon</string>
+    <string name="debug_capture_connected">Recording the app and camera daemon locally</string>
+    <string name="debug_capture_saving">Finishing session…</string>
+    <string name="debug_capture_saved">Session saved on this device.</string>
+    <string name="debug_capture_exporting">Writing archive…</string>
+    <string name="debug_capture_exported">Archive saved.</string>
+    <string name="debug_capture_failed">Could not complete the operation. Check free space and the save location.</string>
+    <string name="debug_capture_detail">Capture detail</string>
+    <string name="debug_capture_limit">Local storage limit</string>
+    <string name="debug_capture_mib">%1$d MiB</string>
+    <string-array name="debug_capture_levels">
+        <item>Standard</item>
+        <item>Detailed</item>
+        <item>Exhaustive</item>
+    </string-array>
+    <string name="debug_capture_export">Export session as ZIP</string>
+    <string name="debug_capture_pick">Choose a session (UTC)</string>
+    <string name="debug_capture_missing_picker">No local document picker is available.</string>
     <string name="settings_privacy_overline_diagnostics">DIAGNOSTICS</string>
     <string name="settings_privacy_log_level_label">Log detail</string>
     <string name="settings_privacy_log_level_debug">Debug</string>

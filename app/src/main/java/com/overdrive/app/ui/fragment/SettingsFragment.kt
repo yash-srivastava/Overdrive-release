@@ -56,6 +56,8 @@ import com.overdrive.app.ui.util.navigateDrillDown
  * set of views — the union of IDs would not exist in any single layout.
  */
 class SettingsFragment : Fragment() {
+    private val debugPanel = com.overdrive.app.diagnostics.DebugPanel(this)
+
     private var portraitRoadSenseSwitch: SwitchMaterial? = null
     private var remoteCommunicationBinder: RemoteCommunicationSettingsBinder? = null
     private var applyingPortraitRoadSenseConfig = false
@@ -148,6 +150,7 @@ class SettingsFragment : Fragment() {
             setupSectionShortcuts(view)
             setupOverlayToggles(view)
             remoteCommunicationBinder = RemoteCommunicationSettingsBinder(view)
+            debugPanel.bind(view, savedInstanceState)
             setupResetRow(view)
             setupFooter(view)
         }
@@ -168,6 +171,7 @@ class SettingsFragment : Fragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        debugPanel.save(outState)
         outState.putString(KEY_SECTION, currentSection.name)
     }
 
