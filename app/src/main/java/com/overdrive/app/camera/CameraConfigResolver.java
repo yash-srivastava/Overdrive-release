@@ -5,7 +5,6 @@ import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.logging.DaemonLogger;
 
 import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.EnumMap;
@@ -298,10 +297,10 @@ public final class CameraConfigResolver {
         JSONObject mappings = (existing != null)
             ? cloneShallow(existing)
             : new JSONObject();
-        putSafely(mappings, role.getKey(), sourceRef.toJson());
+        CameraJson.putSafely(mappings, role.getKey(), sourceRef.toJson());
 
         JSONObject update = new JSONObject();
-        putSafely(update, "roleMappings", mappings);
+        CameraJson.putSafely(update, "roleMappings", mappings);
         return UnifiedConfigManager.updateSection("camera", update);
     }
 
@@ -320,7 +319,7 @@ public final class CameraConfigResolver {
         mappings.remove(role.getKey());
 
         JSONObject update = new JSONObject();
-        putSafely(update, "roleMappings", mappings);
+        CameraJson.putSafely(update, "roleMappings", mappings);
         return UnifiedConfigManager.updateSection("camera", update);
     }
 
@@ -335,10 +334,10 @@ public final class CameraConfigResolver {
             return false;
         }
         JSONObject update = new JSONObject();
-        putSafely(update, "oemDashcamManualOverride", manualOverride);
-        putSafely(update, "oemDashcamCameraId",
+        CameraJson.putSafely(update, "oemDashcamManualOverride", manualOverride);
+        CameraJson.putSafely(update, "oemDashcamCameraId",
                 manualOverride ? cameraId : -1);
-        putSafely(update, "concurrentAvmProbeEnabled",
+        CameraJson.putSafely(update, "concurrentAvmProbeEnabled",
                 concurrentProbeEnabled);
         return UnifiedConfigManager.updateSection("camera", update);
     }
@@ -353,7 +352,7 @@ public final class CameraConfigResolver {
      */
     public static boolean saveDecoupledEncoderLane(boolean enabled) {
         JSONObject update = new JSONObject();
-        putSafely(update, "decoupledEncoderLane", enabled);
+        CameraJson.putSafely(update, "decoupledEncoderLane", enabled);
         return UnifiedConfigManager.updateSection("camera", update);
     }
 
@@ -369,10 +368,10 @@ public final class CameraConfigResolver {
     /** "cpu", "gpu", or anything else for the platform default. */
     public static boolean saveRecordingEngineMode(String mode) {
         JSONObject update = new JSONObject();
-        putSafely(update, com.overdrive.app.surveillance.RecordingEngine.CONFIG_KEY,
+        CameraJson.putSafely(update, com.overdrive.app.surveillance.RecordingEngine.CONFIG_KEY,
             com.overdrive.app.surveillance.RecordingEngine.normalize(mode));
         // A deliberate choice retries the CPU even after a stored failure.
-        putSafely(update, com.overdrive.app.surveillance.RecordingEngine.BLOCK_KEY, "");
+        CameraJson.putSafely(update, com.overdrive.app.surveillance.RecordingEngine.BLOCK_KEY, "");
         return UnifiedConfigManager.updateSection("camera", update);
     }
 
@@ -390,14 +389,14 @@ public final class CameraConfigResolver {
 
     public static boolean saveFastAiFrameCopy(boolean enabled) {
         JSONObject update = new JSONObject();
-        putSafely(update, FAST_AI_FRAME_COPY_KEY, enabled);
+        CameraJson.putSafely(update, FAST_AI_FRAME_COPY_KEY, enabled);
         return UnifiedConfigManager.updateSection("camera", update);
     }
 
     /** Remember a CPU-engine failure for this app build (see RecordingEngine.BLOCK_KEY). */
     public static boolean saveRecordingEngineBlock(String why) {
         JSONObject update = new JSONObject();
-        putSafely(update, com.overdrive.app.surveillance.RecordingEngine.BLOCK_KEY,
+        CameraJson.putSafely(update, com.overdrive.app.surveillance.RecordingEngine.BLOCK_KEY,
             com.overdrive.app.surveillance.RecordingEngine.blockEntry(why));
         return UnifiedConfigManager.updateSection("camera", update);
     }
@@ -411,7 +410,7 @@ public final class CameraConfigResolver {
         java.util.Iterator<String> keys = src.keys();
         while (keys.hasNext()) {
             String k = keys.next();
-            putSafely(out, k, src.opt(k));
+            CameraJson.putSafely(out, k, src.opt(k));
         }
         return out;
     }
@@ -428,14 +427,14 @@ public final class CameraConfigResolver {
         JSONObject update = new JSONObject();
         if (profileId == null || profileId.isEmpty()
                 || CameraProfiles.PROFILE_AUTO.equalsIgnoreCase(profileId)) {
-            putSafely(update, "cameraProfile", CameraProfiles.PROFILE_AUTO);
+            CameraJson.putSafely(update, "cameraProfile", CameraProfiles.PROFILE_AUTO);
         } else if (CameraProfiles.isKnownProfile(profileId)) {
             if (CameraProfiles.PROFILE_DILINK5_SEALION7
                     .equalsIgnoreCase(profileId)) {
                 logger.warn("The DiLink 5 camera profile is selected by camera mode");
                 return false;
             }
-            putSafely(update, "cameraProfile", profileId);
+            CameraJson.putSafely(update, "cameraProfile", profileId);
         } else {
             logger.warn("Ignoring unknown camera profile: " + profileId);
             return false;
@@ -500,15 +499,15 @@ public final class CameraConfigResolver {
         if (isCamera2RuntimeSelected()) return false;
         if (isDiLink5RuntimeSelected()) return false;
         JSONObject update = new JSONObject();
-        putSafely(update, "probedCameraId", cameraId);
-        putSafely(update, "probedSurfaceMode", surfaceMode);
+        CameraJson.putSafely(update, "probedCameraId", cameraId);
+        CameraJson.putSafely(update, "probedSurfaceMode", surfaceMode);
         // Deliberately NOT writing probedWidth/probedHeight — see javadoc.
         if (width > 0 && height > 0) {
             logger.info("persistPanoramicProbe: observed producer " + width + "x" + height
                 + " (diagnostic only — pipeline geometry stays profile-driven)");
         }
-        putSafely(update, "probedAndValidated", validated);
-        putSafely(update, "fallbackFromProbe", fallback);
+        CameraJson.putSafely(update, "probedAndValidated", validated);
+        CameraJson.putSafely(update, "fallbackFromProbe", fallback);
         return UnifiedConfigManager.updateSection("camera", update);
     }
 
@@ -541,10 +540,10 @@ public final class CameraConfigResolver {
             for (int cameraId = 0; cameraId <= 5; cameraId++) {
                 JSONObject item = CameraSourceRef.direct(cameraId).toJson();
                 boolean passivePano = passiveApa && cameraId == resolved.getPanoCameraId();
-                putSafely(item, "previewWidth", passivePano
+                CameraJson.putSafely(item, "previewWidth", passivePano
                         ? PassiveApaGeometry.WIDTH
                         : resolved.getProfile().getDirectPreviewWidth());
-                putSafely(item, "previewHeight", passivePano
+                CameraJson.putSafely(item, "previewHeight", passivePano
                         ? PassiveApaGeometry.HEIGHT
                         : resolved.getProfile().getDirectPreviewHeight());
                 out.put(item);
@@ -552,11 +551,11 @@ public final class CameraConfigResolver {
         }
         for (PanoramicSlice slice : PanoramicSlice.values()) {
             JSONObject item = CameraSourceRef.panoramicSlice(slice).toJson();
-            putSafely(item, "previewWidth", dilink5
+            CameraJson.putSafely(item, "previewWidth", dilink5
                     ? resolved.getPanoWidth() / 2
                     : passiveApa
                             ? PassiveApaGeometry.WIDTH : resolved.getPanoWidth() / 4);
-            putSafely(item, "previewHeight", dilink5
+            CameraJson.putSafely(item, "previewHeight", dilink5
                     ? resolved.getPanoHeight() / 2
                     : passiveApa
                             ? PassiveApaGeometry.HEIGHT : resolved.getPanoHeight());
@@ -570,8 +569,8 @@ public final class CameraConfigResolver {
         JSONArray out = new JSONArray();
         for (PanoramicSlice slice : PanoramicSlice.values()) {
             JSONObject item = CameraSourceRef.panoramicSlice(slice).toJson();
-            putSafely(item, "previewWidth", resolved.getPanoWidth() / 4);
-            putSafely(item, "previewHeight", resolved.getPanoHeight());
+            CameraJson.putSafely(item, "previewWidth", resolved.getPanoWidth() / 4);
+            CameraJson.putSafely(item, "previewHeight", resolved.getPanoHeight());
             out.put(item);
         }
         return out;
@@ -583,43 +582,35 @@ public final class CameraConfigResolver {
      */
     public static JSONObject resolvedSummaryJson(ResolvedCameraConfig resolved) {
         JSONObject out = new JSONObject();
-        putSafely(out, "cameraProfile", resolved.getSelectedProfileId());
-        putSafely(out, "resolvedCameraProfile", resolved.getProfile().getId());
-        putSafely(out, "resolvedCameraProfileLabel", resolved.getProfile().getDisplayName());
-        putSafely(out, "panoCameraId", resolved.getPanoCameraId());
-        putSafely(out, "panoSurfaceMode", resolved.getPanoSurfaceMode());
-        putSafely(out, "panoCameraIdSource", resolved.getPanoCameraIdSource());
-        putSafely(out, "panoSurfaceModeSource", resolved.getPanoSurfaceModeSource());
-        putSafely(out, "panoGeometrySource", resolved.getPanoGeometrySource());
-        putSafely(out, "panoWidth", resolved.getPanoWidth());
-        putSafely(out, "panoHeight", resolved.getPanoHeight());
+        CameraJson.putSafely(out, "cameraProfile", resolved.getSelectedProfileId());
+        CameraJson.putSafely(out, "resolvedCameraProfile", resolved.getProfile().getId());
+        CameraJson.putSafely(out, "resolvedCameraProfileLabel", resolved.getProfile().getDisplayName());
+        CameraJson.putSafely(out, "panoCameraId", resolved.getPanoCameraId());
+        CameraJson.putSafely(out, "panoSurfaceMode", resolved.getPanoSurfaceMode());
+        CameraJson.putSafely(out, "panoCameraIdSource", resolved.getPanoCameraIdSource());
+        CameraJson.putSafely(out, "panoSurfaceModeSource", resolved.getPanoSurfaceModeSource());
+        CameraJson.putSafely(out, "panoGeometrySource", resolved.getPanoGeometrySource());
+        CameraJson.putSafely(out, "panoWidth", resolved.getPanoWidth());
+        CameraJson.putSafely(out, "panoHeight", resolved.getPanoHeight());
         boolean passiveApa = isPassiveApaModeEnabled();
-        putSafely(out, "encoderWidth", passiveApa
+        CameraJson.putSafely(out, "encoderWidth", passiveApa
                 ? PassiveApaGeometry.WIDTH : resolved.getProfile().getEncoderWidth());
-        putSafely(out, "encoderHeight", passiveApa
+        CameraJson.putSafely(out, "encoderHeight", passiveApa
                 ? PassiveApaGeometry.HEIGHT : resolved.getProfile().getEncoderHeight());
-        putSafely(out, "cameraManualOverride", resolved.isManualPanoOverride());
-        putSafely(out, "cameraValidated", resolved.isValidated());
-        putSafely(out, "cameraFallbackFromProbe", resolved.isFallbackFromProbe());
-        putSafely(out, "cameraProfiles", CameraProfiles.toJsonArray());
-        putSafely(out, "cameraRoleOptions", roleOptionsJson());
-        putSafely(out, "cameraRoleMappings", resolved.roleMappingsToJson());
-        putSafely(out, "cameraPanoramicSlices", resolved.panoramicSlicesToJson());
-        putSafely(out, "cameraPreviewCandidates", buildPreviewCandidates(resolved));
+        CameraJson.putSafely(out, "cameraManualOverride", resolved.isManualPanoOverride());
+        CameraJson.putSafely(out, "cameraValidated", resolved.isValidated());
+        CameraJson.putSafely(out, "cameraFallbackFromProbe", resolved.isFallbackFromProbe());
+        CameraJson.putSafely(out, "cameraProfiles", CameraProfiles.toJsonArray());
+        CameraJson.putSafely(out, "cameraRoleOptions", roleOptionsJson());
+        CameraJson.putSafely(out, "cameraRoleMappings", resolved.roleMappingsToJson());
+        CameraJson.putSafely(out, "cameraPanoramicSlices", resolved.panoramicSlicesToJson());
+        CameraJson.putSafely(out, "cameraPreviewCandidates", buildPreviewCandidates(resolved));
         return out;
     }
 
     private static int optNonNegative(JSONObject obj, String key, int defaultValue) {
         int value = obj.optInt(key, defaultValue);
         return value >= 0 ? value : defaultValue;
-    }
-
-    private static void putSafely(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException e) {
-            throw new IllegalStateException("Failed to write JSON field '" + key + "'", e);
-        }
     }
 
     /**

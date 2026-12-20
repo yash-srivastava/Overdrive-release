@@ -1,6 +1,5 @@
 package com.overdrive.app.camera;
 
-import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.EnumMap;
@@ -258,7 +257,7 @@ public final class ResolvedCameraConfig {
         EnumMap<CameraRole, PanoramicSlice> slices = buildResolvedPanoramicSlices();
         JSONObject out = new JSONObject();
         for (Map.Entry<CameraRole, PanoramicSlice> entry : slices.entrySet()) {
-            putSafely(out, entry.getKey().getKey(), entry.getValue().toJson());
+            CameraJson.putSafely(out, entry.getKey().getKey(), entry.getValue().toJson());
         }
         return out;
     }
@@ -266,16 +265,8 @@ public final class ResolvedCameraConfig {
     public JSONObject roleMappingsToJson() {
         JSONObject out = new JSONObject();
         for (Map.Entry<CameraRole, CameraSourceRef> entry : roleMappings.entrySet()) {
-            putSafely(out, entry.getKey().getKey(), entry.getValue().toJson());
+            CameraJson.putSafely(out, entry.getKey().getKey(), entry.getValue().toJson());
         }
         return out;
-    }
-
-    private static void putSafely(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException e) {
-            throw new IllegalStateException("Failed to write JSON field '" + key + "'", e);
-        }
     }
 }

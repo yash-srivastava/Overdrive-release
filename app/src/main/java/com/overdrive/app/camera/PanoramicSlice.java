@@ -1,6 +1,5 @@
 package com.overdrive.app.camera;
 
-import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -67,10 +66,10 @@ public enum PanoramicSlice {
 
     public JSONObject toJson() {
         JSONObject out = new JSONObject();
-        putSafely(out, "id", id);
-        putSafely(out, "label", displayName);
-        putSafely(out, "index", index + 1);
-        putSafely(out, "offsetX", stripOffsetX);
+        CameraJson.putSafely(out, "id", id);
+        CameraJson.putSafely(out, "label", displayName);
+        CameraJson.putSafely(out, "index", index + 1);
+        CameraJson.putSafely(out, "offsetX", stripOffsetX);
         return out;
     }
 
@@ -92,14 +91,6 @@ public enum PanoramicSlice {
             case RIGHT: return SLICE_3;
             case FRONT:
             default:    return SLICE_4;
-        }
-    }
-
-    private static void putSafely(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException e) {
-            throw new IllegalStateException("Failed to write JSON field '" + key + "'", e);
         }
     }
 }

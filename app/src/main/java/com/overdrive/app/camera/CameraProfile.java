@@ -1,7 +1,6 @@
 package com.overdrive.app.camera;
 
 import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.EnumMap;
@@ -200,32 +199,24 @@ public final class CameraProfile {
 
     public JSONObject toJson() {
         JSONObject out = new JSONObject();
-        putSafely(out, "id", id);
-        putSafely(out, "label", displayName);
-        putSafely(out, "panoCameraId", panoCameraId);
-        putSafely(out, "panoWidth", panoWidth);
-        putSafely(out, "panoHeight", panoHeight);
-        putSafely(out, "panoSurfaceMode", panoSurfaceMode);
-        putSafely(out, "directPreviewWidth", directPreviewWidth);
-        putSafely(out, "directPreviewHeight", directPreviewHeight);
-        putSafely(out, "encoderWidth", getEncoderWidth());
-        putSafely(out, "encoderHeight", getEncoderHeight());
+        CameraJson.putSafely(out, "id", id);
+        CameraJson.putSafely(out, "label", displayName);
+        CameraJson.putSafely(out, "panoCameraId", panoCameraId);
+        CameraJson.putSafely(out, "panoWidth", panoWidth);
+        CameraJson.putSafely(out, "panoHeight", panoHeight);
+        CameraJson.putSafely(out, "panoSurfaceMode", panoSurfaceMode);
+        CameraJson.putSafely(out, "directPreviewWidth", directPreviewWidth);
+        CameraJson.putSafely(out, "directPreviewHeight", directPreviewHeight);
+        CameraJson.putSafely(out, "encoderWidth", getEncoderWidth());
+        CameraJson.putSafely(out, "encoderHeight", getEncoderHeight());
 
         JSONObject mappings = new JSONObject();
         for (Map.Entry<CameraRole, CameraSourceRef> entry : defaultRoleMappings.entrySet()) {
-            putSafely(mappings, entry.getKey().getKey(), entry.getValue().toJson());
+            CameraJson.putSafely(mappings, entry.getKey().getKey(), entry.getValue().toJson());
         }
-        putSafely(out, "defaultRoleMappings", mappings);
-        putSafely(out, "panoramicSlices", getPanoramicSlicesJson());
-        putSafely(out, "virtualViews", getVirtualViewsJson());
+        CameraJson.putSafely(out, "defaultRoleMappings", mappings);
+        CameraJson.putSafely(out, "panoramicSlices", getPanoramicSlicesJson());
+        CameraJson.putSafely(out, "virtualViews", getVirtualViewsJson());
         return out;
-    }
-
-    private static void putSafely(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException e) {
-            throw new IllegalStateException("Failed to write JSON field '" + key + "'", e);
-        }
     }
 }

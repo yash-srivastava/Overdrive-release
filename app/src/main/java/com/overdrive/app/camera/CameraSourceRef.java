@@ -1,6 +1,5 @@
 package com.overdrive.app.camera;
 
-import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -53,24 +52,16 @@ public final class CameraSourceRef {
 
     public JSONObject toJson() {
         JSONObject out = new JSONObject();
-        putSafely(out, "kind", kind.getId());
+        CameraJson.putSafely(out, "kind", kind.getId());
         if (cameraId != null) {
-            putSafely(out, "cameraId", cameraId.intValue());
+            CameraJson.putSafely(out, "cameraId", cameraId.intValue());
         }
         if (panoramicSlice != null) {
-            putSafely(out, "slice", panoramicSlice.getId());
+            CameraJson.putSafely(out, "slice", panoramicSlice.getId());
         }
-        putSafely(out, "id", getStableId());
-        putSafely(out, "label", getDisplayLabel());
+        CameraJson.putSafely(out, "id", getStableId());
+        CameraJson.putSafely(out, "label", getDisplayLabel());
         return out;
-    }
-
-    private static void putSafely(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException e) {
-            throw new IllegalStateException("Failed to write JSON field '" + key + "'", e);
-        }
     }
 
     public static CameraSourceRef fromJson(JSONObject obj) {

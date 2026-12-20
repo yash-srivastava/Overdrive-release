@@ -1,6 +1,5 @@
 package com.overdrive.app.camera;
 
-import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -32,17 +31,9 @@ public enum CameraRole {
 
     public JSONObject toJson() {
         JSONObject out = new JSONObject();
-        putSafely(out, "key", key);
-        putSafely(out, "label", displayName);
+        CameraJson.putSafely(out, "key", key);
+        CameraJson.putSafely(out, "label", displayName);
         return out;
-    }
-
-    private static void putSafely(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException e) {
-            throw new IllegalStateException("Failed to write JSON field '" + key + "'", e);
-        }
     }
 
     public static CameraRole fromKey(String key) {

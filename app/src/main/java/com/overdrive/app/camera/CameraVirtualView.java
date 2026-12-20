@@ -1,6 +1,5 @@
 package com.overdrive.app.camera;
 
-import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -42,18 +41,10 @@ public enum CameraVirtualView {
 
     public JSONObject toJson() {
         JSONObject out = new JSONObject();
-        putSafely(out, "id", id);
-        putSafely(out, "label", displayName);
-        putSafely(out, "streamViewMode", streamViewMode);
+        CameraJson.putSafely(out, "id", id);
+        CameraJson.putSafely(out, "label", displayName);
+        CameraJson.putSafely(out, "streamViewMode", streamViewMode);
         return out;
-    }
-
-    private static void putSafely(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException e) {
-            throw new IllegalStateException("Failed to write JSON field '" + key + "'", e);
-        }
     }
 
     public static CameraVirtualView fromId(String id) {

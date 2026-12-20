@@ -4,7 +4,6 @@ import com.overdrive.app.setup.VehicleSetupPlan;
 import com.overdrive.app.surveillance.RecordingEngine;
 
 import org.json.JSONArray;
-import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.EnumMap;
@@ -263,20 +262,12 @@ public final class CameraProfiles {
     public static JSONArray toJsonArray() {
         JSONArray out = new JSONArray();
         JSONObject autoOption = new JSONObject();
-        putSafely(autoOption, "id", PROFILE_AUTO);
-        putSafely(autoOption, "label", "Auto detect");
+        CameraJson.putSafely(autoOption, "id", PROFILE_AUTO);
+        CameraJson.putSafely(autoOption, "label", "Auto detect");
         out.put(autoOption);
         for (Map.Entry<String, CameraProfile> entry : PROFILES.entrySet()) {
             out.put(entry.getValue().toJson());
         }
         return out;
-    }
-
-    private static void putSafely(JSONObject object, String key, Object value) {
-        try {
-            object.put(key, value);
-        } catch (JSONException e) {
-            throw new IllegalStateException("Failed to write JSON field '" + key + "'", e);
-        }
     }
 }
