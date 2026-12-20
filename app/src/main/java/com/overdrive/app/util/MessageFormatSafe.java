@@ -86,28 +86,15 @@ public final class MessageFormatSafe {
 
         int length = template.length();
         StringBuilder out = new StringBuilder(length + 8);
-        int i = 0;
-        while (i < length) {
+        for (int i = 0; i < length; i++) {
             char c = template.charAt(i);
-            if (c != '\'') {
+            out.append(c);
+            if (c == '\'') {
                 out.append(c);
-                i++;
-                continue;
-            }
-            // Consume the whole run so pairs are counted, not re-escaped.
-            int runStart = i;
-            while (i < length && template.charAt(i) == '\'') {
-                i++;
-            }
-            int run = i - runStart;
-            // NOTE: deliberately a manual loop, not String.repeat — that API is
-            // Java 11 but only reached Android at API 34, and this ships to
-            // minSdk 25 head units.
-            for (int pair = 0; pair < run / 2; pair++) {
-                out.append("''");
-            }
-            if ((run & 1) == 1) {
-                out.append("''");
+                // An existing pair is already escaped; consume both characters.
+                if (i + 1 < length && template.charAt(i + 1) == '\'') {
+                    i++;
+                }
             }
         }
         return out.toString();

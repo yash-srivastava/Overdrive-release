@@ -96,6 +96,19 @@ public class MessageFormatSafeTest {
     }
 
     @Test
+    public void apostropheRunsAreEscapedPairwiseAndIdempotently() {
+        String[] runs = {"'", "''", "'''", "''''", "'''''", "''''''"};
+        for (String run : runs) {
+            String expectedRun = run.length() % 2 == 0 ? run : run + "'";
+            String input = run + "a{0}" + run + "b" + run;
+            String expected = expectedRun + "a{0}" + expectedRun + "b" + expectedRun;
+            String escaped = MessageFormatSafe.escapeLoneApostrophes(input);
+            assertEquals(expected, escaped);
+            assertEquals(escaped, MessageFormatSafe.escapeLoneApostrophes(escaped));
+        }
+    }
+
+    @Test
     public void textWithoutApostrophesIsUnchanged() {
         assertEquals("Recording started at 14:32",
                 MessageFormatSafe.format("Recording started at {0}", FR, "14:32"));
