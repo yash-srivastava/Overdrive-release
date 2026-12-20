@@ -746,8 +746,8 @@ public final class Ledger {
     // ── destination state ─────────────────────────────────────────────
 
     public static final class DestState {
-        public String state = "ok";
-        public long backoffUntil;
+        public volatile String state = "ok";
+        public volatile long backoffUntil;
         public long quotaUsed = -1;
         public long quotaTotal = -1;
         public long lastOkAt;

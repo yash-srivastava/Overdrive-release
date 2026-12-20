@@ -811,7 +811,7 @@ final class Engine {
         return d;
     }
 
-    void setDestState(String id, String state, String error, long backoffUntil) {
+    synchronized void setDestState(String id, String state, String error, long backoffUntil) {
         Ledger.DestState d = destState(id);
         boolean changed = !state.equals(d.state);
         d.state = state;
@@ -822,7 +822,18 @@ final class Engine {
         if (changed && "ok".equals(state)) ledger.undeferDestination(id);
     }
 
-    void noteDestOk(String id) {
+    synchronized void deferUnavailableDestination(String id, long until) {
+        Ledger.DestState d = destState(id);
+        if (extendNetworkBackoff(d, until)) ledger.saveDestState(id, d);
+    }
+
+    static boolean extendNetworkBackoff(Ledger.DestState d, long until) {
+        if (!"ok".equals(d.state) || until <= d.backoffUntil) return false;
+        d.backoffUntil = until;
+        return true;
+    }
+
+    synchronized void noteDestOk(String id) {
         Ledger.DestState d = destState(id);
         long now = System.currentTimeMillis();
         boolean wasBad = !"ok".equals(d.state);
