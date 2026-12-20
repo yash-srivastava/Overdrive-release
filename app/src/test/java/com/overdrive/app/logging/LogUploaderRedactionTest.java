@@ -71,6 +71,19 @@ public class LogUploaderRedactionTest {
     }
 
     @Test
+    public void masksUrlsWithoutBreakingJsonEscapedQuotes() throws Exception {
+        String raw = "{\"error\":\"Get \\\"https://example.invalid/path?a=1\\u0026b=2\\\": timeout\"}\n"
+                + "{\"msg\":\"sharing target: 'https://example.invalid/path'\"}\n";
+        String expected = "{\"error\":\"Get \\\"[REDACTED_URL]\\\": timeout\"}\n"
+                + "{\"msg\":\"sharing target: '[REDACTED_URL]'\"}\n";
+        String redacted = LogUploader.redact(raw);
+        assertEquals(expected, redacted);
+        assertEquals(expected, LogUploader.redact(redacted));
+        assertEquals("Get \"[REDACTED_URL]\": timeout",
+                new org.json.JSONObject(redacted.split("\n")[0]).getString("error"));
+    }
+
+    @Test
     public void masksBothEndpointsOfJsonEscapedSocketArrows() {
         String raw = "{\"error\":\"read tcp 192.0.2.10:12345-\\u003e198.51.100.20:443: EOF\"}\n"
                 + "{\"error\":\"read tcp 192.0.2.10:12345-\\u003E203.0.113.5:443: EOF\"}\n"
