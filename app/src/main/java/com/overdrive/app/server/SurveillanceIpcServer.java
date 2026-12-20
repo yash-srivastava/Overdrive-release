@@ -10,10 +10,12 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketException;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -423,7 +425,7 @@ public class SurveillanceIpcServer implements Runnable {
             // → loop ends. This converts ~10 TCP connect/teardown per second
             // (IMU) + ~1/s (GPS) into ZERO once the connection is established.
             String line;
-            while ((line = in.readLine()) != null) {
+            while ((line = readClientLine(in)) != null) {
                 // Skip blank/whitespace lines instead of feeding them to the
                 // JSON parser. A connect-then-send-empty-line probe (and the
                 // brief window between a client's connect and its first write)
@@ -520,6 +522,20 @@ public class SurveillanceIpcServer implements Runnable {
         } catch (Exception e) {
             logger.error("Error handling client", e);
             try { client.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    // A peer that resets while we wait for its next command has disconnected,
+    // just like EOF. Do not hide unrelated socket or command-handler failures.
+    static String readClientLine(BufferedReader in) throws IOException {
+        try {
+            return in.readLine();
+        } catch (SocketException e) {
+            if ("Connection reset".equals(e.getMessage())
+                    || "Connection reset by peer".equals(e.getMessage())) {
+                return null;
+            }
+            throw e;
         }
     }
 
