@@ -530,6 +530,9 @@ final class Transfer implements Runnable {
                 break;
             case NETWORK:
             default: {
+                if (e.destinationBackoffMs > 0 && !cancel && !routeChanged && !pause && !yield) {
+                    engine.deferUnavailableDestination(dcfg.id, now + e.destinationBackoffMs);
+                }
                 int n = Math.min(priorAttempts(e), 6);
                 retryCounted(e, now + Math.min(10 * 60_000L, 10_000L << n), 50);
                 break;

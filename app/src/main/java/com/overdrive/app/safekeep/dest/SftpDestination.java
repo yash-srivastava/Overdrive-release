@@ -227,7 +227,9 @@ final class SftpDestination implements Destination {
                 last = new DestError(DestError.Kind.NETWORK, "SFTP: " + msg);
             }
         }
-        throw last != null ? last : new DestError(DestError.Kind.NETWORK, "SFTP: no route");
+        // All permitted routes failed before a channel could be established.
+        // Give the queue a short destination-wide cooldown, not just a per-file retry.
+        throw DestError.destinationUnavailable(last != null ? last.getMessage() : "SFTP: no route", 30_000L);
     }
 
     private volatile String lastFingerprint;
