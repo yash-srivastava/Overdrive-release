@@ -212,6 +212,66 @@ public class McpSettingsApiTest {
         assertFalse(settings.contains("!McpStore.isControlAllowed()"));
     }
 
+    @Test
+    public void aScopeRequestNeedsAnIdAndAScope() throws Exception {
+        String id = "0123456789ab";
+        assertEquals("mcp.invalid_request", McpSettingsApiHandler.scopeRequestProblem(null));
+        assertEquals("mcp.invalid_request",
+                McpSettingsApiHandler.scopeRequestProblem(new JSONObject().put("scope", "read")));
+        assertEquals("mcp.invalid_request",
+                McpSettingsApiHandler.scopeRequestProblem(new JSONObject().put("id", 5).put("scope", "read")));
+        assertEquals("mcp.invalid_scope", McpSettingsApiHandler.scopeRequestProblem(new JSONObject().put("id", id)));
+        assertEquals("mcp.invalid_scope",
+                McpSettingsApiHandler.scopeRequestProblem(new JSONObject().put("id", id).put("scope", "admin")));
+        assertEquals("mcp.invalid_scope",
+                McpSettingsApiHandler.scopeRequestProblem(new JSONObject().put("id", id).put("scope", 1)));
+        assertNull(McpSettingsApiHandler.scopeRequestProblem(new JSONObject().put("id", id).put("scope", "read")));
+        assertNull(McpSettingsApiHandler.scopeRequestProblem(new JSONObject().put("id", id).put("scope", "control")));
+    }
+
+    @Test
+    public void scopeChangeAnswers() throws Exception {
+        assertEquals(200, McpSettingsApiHandler.scopeStatus(McpStore.ScopeChange.Outcome.OK));
+        assertEquals("unknown, expired, another secret's or signed out", 404,
+                McpSettingsApiHandler.scopeStatus(McpStore.ScopeChange.Outcome.NOT_FOUND));
+        assertEquals("read-only for now", 503,
+                McpSettingsApiHandler.scopeStatus(McpStore.ScopeChange.Outcome.PENDING));
+        assertEquals("still read-only", 503, McpSettingsApiHandler.scopeStatus(McpStore.ScopeChange.Outcome.NOT_SAVED));
+        assertEquals(503, McpSettingsApiHandler.scopeStatus(McpStore.ScopeChange.Outcome.UNAVAILABLE));
+
+        assertEquals("mcp.token_not_found",
+                McpSettingsApiHandler.scopeErrorKey(McpStore.ScopeChange.Outcome.NOT_FOUND));
+        assertEquals("mcp.scope_not_saved", McpSettingsApiHandler.scopeErrorKey(McpStore.ScopeChange.Outcome.PENDING));
+        assertEquals("mcp.scope_control_not_saved",
+                McpSettingsApiHandler.scopeErrorKey(McpStore.ScopeChange.Outcome.NOT_SAVED));
+        assertEquals("mcp.scope_unavailable",
+                McpSettingsApiHandler.scopeErrorKey(McpStore.ScopeChange.Outcome.UNAVAILABLE));
+        // Every answer and the step-up line have their English text.
+        JSONObject en = new JSONObject(read("app/src/main/assets/server-i18n/en.json"));
+        for (McpStore.ScopeChange.Outcome o : McpStore.ScopeChange.Outcome.values()) {
+            if (o == McpStore.ScopeChange.Outcome.OK) continue;
+            String key = McpSettingsApiHandler.scopeErrorKey(o);
+            assertTrue(key, en.getJSONObject("mcp").optString(key.substring("mcp.".length())).length() > 0);
+        }
+        assertTrue(en.getJSONObject("stepup").optString("allow_token_control").length() > 0);
+        assertTrue(en.getJSONObject("mcp").optString("invalid_scope").length() > 0);
+    }
+
+    @Test
+    public void givingATokenControlAsksTheLockEveryTimeMakingItReadOnlyNever() throws Exception {
+        String src = read("app/src/main/java/com/overdrive/app/server/McpSettingsApiHandler.java");
+        assertTrue(src.contains("case \"/api/mcp/tokens/scope\":\n                if (only(\"POST\", method, out)) setTokenScope(body, out);"));
+        String route = body(src, "private static void setTokenScope(String body, OutputStream out) throws Exception {");
+        int control = route.indexOf("if (scope == McpScope.CONTROL) {");
+        int ask = route.indexOf("StepUpGate.requireWhenEnabled(GATE, Messages.get(\"stepup.allow_token_control\"), out)");
+        int change = route.indexOf("McpStore.setScope(id, scope, now)");
+        assertTrue("asked inside the control branch, before the change", control > 0 && ask > control && ask < change);
+        assertEquals("never anywhere else", ask, route.lastIndexOf("StepUpGate."));
+        assertTrue("checked before asking", route.indexOf("scopeRequestProblem(req)") < control);
+        assertTrue(route.contains("McpAudit.record(change.info.id, change.info.label, \"settings\""));
+        assertTrue(route.contains("\"access set to read + control\" : \"access set to read-only\""));
+    }
+
     private static String read(String relativePath) throws Exception {
         Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath();
         for (int depth = 0; depth < 6 && current != null; depth++, current = current.getParent()) {

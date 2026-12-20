@@ -79,9 +79,13 @@ function fakeDocument(html) {
         addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
         fire(type, ev) { (this.listeners[type] || []).forEach(fn => fn.call(this, ev || { preventDefault() {} })); }
         focus() { doc.activeElement = this; }
-        scrollIntoView() {}
+        scrollIntoView() { doc.scrolledTo = this; }
         select() {}
     }
+    const attached = e => {
+        for (let n = e; n; n = n.parentNode) if (n === doc.body || byId.get(n.id) === n) return true;
+        return false;
+    };
     const flag = (attrs, name) => new RegExp('(^|\\s)' + name + '(?=[\\s>/]|$)').test(attrs);
     const tagRe = /<([a-zA-Z][a-zA-Z0-9]*)\b([^>]*)>/g;
     let m;
@@ -112,7 +116,8 @@ function fakeDocument(html) {
         El, byId, made,
         body: new El('body'),
         documentElement: { setAttribute() {}, getAttribute() { return null; } },
-        getElementById: id => byId.get(id) || null,
+        // Page elements, then attached ones the script made (a detached row no longer counts).
+        getElementById: id => byId.get(id) || made.find(e => e.id === id && attached(e)) || null,
         getElementsByName: n => named.filter(e => e.name === n),
         createElement: tag => new El(tag),
         createElementNS: (ns, tag) => new El(tag),
@@ -145,7 +150,7 @@ async function environment(opts) {
     const record = level => function () { logs.push(level + ' ' + Array.prototype.join.call(arguments, ' ')); };
     const now = Math.floor(Date.now() / 1000);
     const car = {
-        enabled: false, allowControl: !!opts.allowControl, lockOn: !!opts.lockOn, tokens: [], made: [],
+        enabled: !!opts.enabled, allowControl: !!opts.allowControl, lockOn: !!opts.lockOn, tokens: [], made: [],
         endpoint: opts.endpoint !== undefined ? opts.endpoint
             : { url: 'https://car.example.com/mcp', kind: 'cloudflared', stable: true, note: '' },
         links: opts.links || [],
@@ -191,6 +196,13 @@ async function environment(opts) {
             car.tokens = car.tokens.filter(x => x.id !== body.id);
             return [200, { success: true }];
         },
+        'POST /api/mcp/tokens/scope': body => {
+            const tok = car.tokens.find(x => x.id === body.id);
+            if (!tok) return [404, { success: false, error: 'That token isn\'t there anymore.' }];
+            if (body.scope !== 'read' && body.scope !== 'control') return [400, { success: false, error: 'Bad scope.' }];
+            tok.scope = body.scope;
+            return [200, { success: true, info: Object.assign({}, tok) }];
+        },
         'POST /api/mcp/tokens/revoke-all': () => {
             const revoked = car.tokens.length;
             car.tokens = [];
@@ -221,8 +233,10 @@ async function environment(opts) {
                 const handler = car.next[key] || routes[key];
                 delete car.next[key];
                 assert.ok(handler, 'unexpected request ' + key);
-                const [status, json] = handler(body);
-                return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(json) });
+                // A route may answer later (a Promise), to hold a request open.
+                // Replies are copies, as off the wire: the page never shares the car's objects.
+                return Promise.resolve(handler(body)).then(([status, json]) =>
+                    ({ ok: status < 400, status, json: () => Promise.resolve(JSON.parse(JSON.stringify(json))) }));
             }
         },
         setInterval: (fn, ms) => { timers.push([fn, ms]); return timers.length; },
@@ -846,6 +860,124 @@ async function main() {
         assert.strictEqual($('museTokenList').children.length, 1);
         assert.strictEqual($('museRevokeAllBtn').disabled, false);
         assert.ok(statusReads() > reads, 'read again after revoke all fails');
+    }
+
+    // "Can control the car" on each token, and the warning when control is allowed but no token may use it.
+    {
+        const env = await environment({ allowControl: true });
+        const { $, car, doc } = env;
+        env.muse.init();
+        await settle();
+        // No token yet: the warning says to pick Read + control when creating one; its link goes to that choice.
+        assert.strictEqual($('museNoControlToken').hidden, false);
+        assert.strictEqual($('museNoControlNone').hidden, false);
+        assert.strictEqual($('museNoControlSome').hidden, true);
+        $('museNoControlLink').fire('click');
+        assert.strictEqual(doc.scrolledTo, $('museScopeLabel'));
+        assert.strictEqual(doc.activeElement.value, 'control', 'focus on the Read + control choice');
+        // A read-only token: the warning names the switch; its link goes to the token list and its switch.
+        $('museCreateBtn').fire('click');
+        await settle();
+        $('museDoneBtn').fire('click');
+        assert.deepStrictEqual(env.requests.filter(r => r.url === '/api/mcp/tokens')[0].body.scope, 'read');
+        assert.strictEqual($('museNoControlSome').hidden, false);
+        assert.strictEqual($('museNoControlNone').hidden, true);
+        const row = () => $('museTokenList').children[0];
+        const chipText = () => row().children[0].children[0].children[1].textContent;
+        const line = () => row().children[0].children[3];
+        const sw = () => line().children[1].children[0];
+        assert.strictEqual(line().className, 'muse-scope-line');
+        assert.strictEqual(line().children[0].textContent, 'Can control the car');
+        assert.strictEqual(line().children[0].getAttribute('for'), sw().id);
+        assert.strictEqual(sw().type, 'checkbox');
+        assert.strictEqual(sw().checked, false);
+        assert.strictEqual(sw().disabled, false);
+        assert.strictEqual(sw().getAttribute('aria-label'), 'Can control the car: Muse');
+        assert.strictEqual(chipText(), 'Read-only');
+        $('museNoControlLink').fire('click');
+        assert.strictEqual(doc.scrolledTo, $('museTokensListTitle'));
+        assert.strictEqual(doc.activeElement, sw(), 'focus on the token\'s switch');
+        const id = car.tokens[0].id;
+        const scopeBodies = () => env.requests.filter(r => r.url === '/api/mcp/tokens/scope').map(r => r.body);
+
+        // On: the control scope goes to the car; busy while it's on its way, then the chip and the warning follow.
+        let answer;
+        car.next['POST /api/mcp/tokens/scope'] = body => new Promise(resolve => { answer = () => {
+            car.tokens[0].scope = body.scope;
+            resolve([200, { success: true, info: Object.assign({}, car.tokens[0]) }]);
+        }; });
+        sw().checked = true;
+        sw().fire('change');
+        await settle();
+        assert.deepStrictEqual(scopeBodies(), [{ id, scope: 'control' }]);
+        assert.strictEqual(sw().disabled, true, 'busy');
+        assert.strictEqual(sw().checked, true, 'shows the asked state');
+        const before = env.requests.length;
+        env.timers[0][0]();
+        await settle();
+        assert.strictEqual(env.requests.length, before, 'no refresh while it saves');
+        answer();
+        await settle();
+        assert.strictEqual(sw().disabled, false);
+        assert.strictEqual(sw().checked, true);
+        assert.strictEqual(chipText(), 'Read + control');
+        assert.deepStrictEqual(env.toasts.pop(), ['success', 'Muse can now use the controls — ask Muse to reconnect so it sees them.']);
+        assert.strictEqual($('museNoControlToken').hidden, true, 'a token can control now');
+
+        // Off: back to read-only.
+        sw().checked = false;
+        sw().fire('change');
+        await settle();
+        assert.deepStrictEqual(scopeBodies()[1], { id, scope: 'read' });
+        assert.strictEqual(sw().checked, false);
+        assert.strictEqual(chipText(), 'Read-only');
+        assert.deepStrictEqual(env.toasts.pop(), ['success', 'This token is now read-only.']);
+        assert.strictEqual($('museNoControlToken').hidden, false);
+
+        // Refused or failed: the switch goes back and the car's (or the sheet's) words show.
+        for (const [status, body] of [
+            [428, { success: false, code: 'step_up_required', error: 'Confirm with Face ID or fingerprint first.' }],
+            [403, { success: false, ok: false, code: 'step_up_cancelled', error: 'Cancelled. The action wasn\'t sent.' }],
+            [503, { success: false, error: 'The change wasn\'t saved.' }]]) {
+            car.next['POST /api/mcp/tokens/scope'] = () => [status, body];
+            sw().checked = true;
+            sw().fire('change');
+            await settle();
+            assert.strictEqual(sw().checked, false, status + ' puts it back');
+            assert.strictEqual(sw().disabled, false);
+            assert.strictEqual(chipText(), 'Read-only');
+            assert.deepStrictEqual(env.toasts.pop(), ['error', body.error], String(status));
+            assert.strictEqual(car.tokens[0].scope, 'read');
+        }
+        assert.deepStrictEqual(scopeBodies().slice(2).map(b => b.scope), ['control', 'control', 'control']);
+
+        // Gone on the car (revoked elsewhere): the list is read again and the row leaves.
+        const reads = env.requests.filter(r => r.url === '/api/mcp/status').length;
+        car.tokens = [];
+        sw().checked = true;
+        sw().fire('change');
+        await settle();
+        assert.deepStrictEqual(env.toasts.pop(), ['error', 'That token isn\'t there anymore.']);
+        assert.ok(env.requests.filter(r => r.url === '/api/mcp/status').length > reads, 'read again after a 404');
+        assert.strictEqual($('museTokenList').children.length, 0);
+        assert.strictEqual($('museNoControlNone').hidden, false);
+
+        // An expired row (by this page's clock) gets no switch, and doesn't count as able to control.
+        car.tokens = [{ id: crypto.randomBytes(6).toString('hex'), label: 'Old', scope: 'control', createdSec: env.now - 100 * 86400,
+            expiresSec: env.now - 60, lastUsedSec: 0, lastUsedLink: null }];
+        $('museAuditRefresh').fire('click');
+        await settle();
+        assert.strictEqual($('museTokenList').children.length, 1);
+        assert.strictEqual(row().children[0].children.length, 3, 'no switch on an expired token');
+        assert.strictEqual($('museNoControlToken').hidden, false);
+        assert.strictEqual($('museNoControlSome').hidden, true, 'no live token');
+
+        // Control off: no warning.
+        $('museControl').checked = false;
+        $('museControl').fire('change');
+        await settle();
+        assert.strictEqual($('museNoControlToken').hidden, true);
+        for (const tok of car.made) assert.strictEqual(JSON.stringify(env.logs).indexOf(tok), -1);
     }
 
     // Lock on, no link: the notes say so, and a new token has no setup text.

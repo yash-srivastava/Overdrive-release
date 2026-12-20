@@ -171,9 +171,28 @@ public final class McpDispatcher {
                         .put("name", "overdrive")
                         .put("title", "OverDrive")
                         .put("version", serverVersion))
-                .put("instructions", McpInstructions.TEXT);
+                .put("instructions", McpInstructions.TEXT + "\n\n" + accessNote(ctx.tokenScope, controlAllowed()));
         audit(ctx, "initialize", null, true, null, started, clientSummary(params, version));
         return result;
+    }
+
+    /**
+     * This token's own access, after the fixed setup note: an agent can't tell "read-only token" from "control
+     * switched off" by itself, and the owner may change either later on the car's Muse page.
+     */
+    static String accessNote(McpScope scope, boolean controlAllowed) {
+        String now;
+        if (scope != McpScope.CONTROL) {
+            now = "This token is read-only, so tools/list shows only the read tools. The owner can switch this same"
+                    + " token to Read + control on the car's Muse page; no new token is needed.";
+        } else if (controlAllowed) {
+            now = "This token is Read + control and vehicle control is on, so the control tools can run (the owner's"
+                    + " Face ID / fingerprint lock or a service visit can still refuse some).";
+        } else {
+            now = "This token is Read + control, but vehicle control is switched off on the car, so the control"
+                    + " tools answer control_disabled until the owner turns on \"Allow vehicle control\".";
+        }
+        return now + " If the owner changes this token's access or that switch, call tools/list again.";
     }
 
     private JSONObject listTools(McpCallContext ctx) throws JSONException {
@@ -247,8 +266,9 @@ public final class McpDispatcher {
     private McpToolResult refusal(McpTool tool, McpCallContext ctx) {
         boolean control = isControl(tool);
         if (control && ctx.tokenScope != McpScope.CONTROL) {
-            return McpToolResult.error(McpErrors.SCOPE_DENIED, "This token is read-only. Vehicle controls need a"
-                    + " token with the control scope, which only the car's owner can create.");
+            return McpToolResult.error(McpErrors.SCOPE_DENIED, "This token is read-only, so it can't run vehicle"
+                    + " controls. The owner can switch this same token to Read + control on the car's Muse page (no"
+                    + " new token needed); then call tools/list again.");
         }
         if (control && !controlAllowed()) {
             return McpToolResult.error(McpErrors.CONTROL_DISABLED, "Vehicle control is switched off for agents"

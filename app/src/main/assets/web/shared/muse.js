@@ -51,6 +51,7 @@
         not_found: ['warn', 'muse.code_not_found', 'Not found'],
         busy: ['warn', 'muse.code_busy', 'Busy'],
         failed: ['error', 'muse.code_failed', 'Car refused'],
+        not_saved: ['error', 'muse.code_not_saved', 'Not saved'],
         internal: ['error', 'muse.code_internal', 'Error']
     };
     var BADGE = { ok: 'active', refused: 'inactive', warn: 'inactive', error: 'errored' };
@@ -612,6 +613,8 @@
         controlOnly: false,
         // {label, scope, host, stable} while the shown-once panel is open; never the token.
         created: null,
+        // The first live read-only token's switch, for "Go to your tokens".
+        firstReadSwitch: '',
         busy: {},
         gen: { status: 0, tools: 0, audit: 0 },
         timer: null
@@ -801,6 +804,103 @@
         return [parts.join(' · '), use];
     }
 
+    function isLive(tok, now) {
+        var expires = positive(tok.expiresSec);
+        return !(expires && expires <= now);
+    }
+
+    // "Can control the car": ON is the control scope. While a change is on its way it shows the asked state.
+    function scopeLine(tok, index) {
+        var pending = state.busy['scope_' + tok.id];
+        var id = 'museScopeSw' + index;
+        var line = el('div', 'muse-scope-line');
+        var text = el('label', 'muse-scope-text', t('muse.scope_switch', 'Can control the car'));
+        text.setAttribute('for', id);
+        var sw = el('label', 'toggle-switch');
+        var input = el('input');
+        input.type = 'checkbox';
+        input.id = id;
+        input.checked = pending ? pending === 'control' : tok.scope === 'control';
+        input.disabled = !!pending;
+        input.setAttribute('aria-label', t('muse.scope_switch_named', 'Can control the car: {label}', { label: tokenLabel(tok) }));
+        input.addEventListener('change', function () { setScope(tok, input); });
+        sw.appendChild(input);
+        sw.appendChild(el('span', 'toggle-slider'));
+        line.appendChild(text);
+        line.appendChild(sw);
+        if (!state.firstReadSwitch && !input.checked && !pending) state.firstReadSwitch = id;
+        return line;
+    }
+
+    function updateTokenScope(id, info, scope) {
+        if (!state.status) return;
+        state.status.tokens = tokensOf(state.status).map(function (x) {
+            if (x.id !== id) return x;
+            if (info) return info;
+            x.scope = scope;
+            return x;
+        });
+    }
+
+    // Raising to control may ask for Face ID / fingerprint (auth.js); a refusal or a failure puts the switch back.
+    function setScope(tok, input) {
+        var key = 'scope_' + tok.id;
+        var want = input.checked ? 'control' : 'read';
+        if (state.busy[key] || want === (tok.scope === 'control' ? 'control' : 'read')) {
+            renderTokens();
+            return;
+        }
+        state.busy[key] = want;
+        state.gen.status++;
+        renderTokens();
+        call('/api/mcp/tokens/scope', 'POST', { id: tok.id, scope: want }).then(function (data) {
+            delete state.busy[key];
+            var info = data.info && typeof data.info === 'object' && data.info.id === tok.id ? data.info : null;
+            var scope = info && (info.scope === 'control' || info.scope === 'read') ? info.scope : want;
+            updateTokenScope(tok.id, info, scope);
+            renderAll();
+            var controlOn = !!(state.status && state.status.allowControl);
+            toast(scope !== 'control' ? t('muse.scope_now_read', 'This token is now read-only.')
+                : controlOn ? t('muse.scope_now_control', 'Muse can now use the controls — ask Muse to reconnect so it sees them.')
+                : t('muse.scope_now_control_off', 'Vehicle control is off, so this token can only read until you allow it.'), 'success');
+        }).catch(function (e) {
+            delete state.busy[key];
+            renderAll();
+            toast(errorText(e, t('muse.scope_failed', "Couldn't change what this token may do.")), 'error');
+            // 404: gone. 503: a read-only change can hold on the car although its save failed. Ask the car.
+            if (e && (e.status === 404 || e.status === 503)) refreshStatus();
+        });
+    }
+
+    // Control allowed, yet no live token may use it: Muse would still be read-only.
+    function renderControlWarning() {
+        var s = state.status, now = nowSec();
+        var live = tokensOf(s).filter(function (tok) { return isLive(tok, now); });
+        var some = live.some(function (tok) { return tok.scope === 'control'; });
+        var warn = !!s && !!s.allowControl && !some;
+        show('museNoControlToken', warn);
+        show('museNoControlSome', warn && live.length > 0);
+        show('museNoControlNone', warn && live.length === 0);
+    }
+
+    function goToTokens() {
+        var none = !tokensOf(state.status).length;
+        var title = $(none ? 'museScopeLabel' : 'museTokensListTitle');
+        try {
+            if (title && title.scrollIntoView) title.scrollIntoView({ block: 'center' });
+        } catch (e) { /* older engines */ }
+        var target = null;
+        if (none) {
+            var radios = document.getElementsByName('museScope');
+            for (var i = 0; i < radios.length; i++) if (radios[i].value === 'control') target = radios[i];
+        } else if (state.firstReadSwitch) {
+            target = $(state.firstReadSwitch);
+        }
+        try {
+            if (target) target.focus();
+        } catch (e) { /* gone */ }
+    }
+
     function renderTokens() {
         var list = $('museTokenList');
         if (!list) return;
@@ -819,7 +919,8 @@
         }
         $('museCreateBtn').disabled = !s || full || !!state.busy.create;
         $('museRevokeAllBtn').disabled = !!state.busy.revokeAll;
-        tokens.forEach(function (tok) {
+        state.firstReadSwitch = '';
+        tokens.forEach(function (tok, index) {
             var row = el('div', 'setting-row muse-token-row');
             var info = el('div', 'setting-info');
             var name = el('div', 'setting-name');
@@ -831,6 +932,7 @@
             var lines = tokenLines(tok, now);
             info.appendChild(el('div', 'setting-desc', lines[0]));
             info.appendChild(el('div', 'setting-desc', lines[1]));
+            if (isLive(tok, now)) info.appendChild(scopeLine(tok, index));
             row.appendChild(info);
             var control = el('div', 'setting-control');
             var button = el('button', 'btn btn-danger-ghost', t('muse.revoke', 'Revoke'));
@@ -1153,6 +1255,7 @@
         renderSwitches();
         renderLink();
         renderTokens();
+        renderControlWarning();
         renderCreated();
         renderTools();
         renderAudit();
@@ -1248,6 +1351,7 @@
         on('musePromptCopy', 'click', copyCreatedSetup);
         on('museDoneBtn', 'click', function () { hideCreated(false); });
         on('museRevokeAllBtn', 'click', revokeAll);
+        on('museNoControlLink', 'click', goToTokens);
         on('museToolsRetry', 'click', refreshTools);
         on('museAuditFilter', 'change', toggleControlOnly);
         on('museAuditRefresh', 'click', refreshActivity);

@@ -36,9 +36,11 @@ import java.util.function.LongSupplier;
  * expiry is judged against the latest time the store has seen too, so neither a clock set back nor an older secret
  * coming back (a restored backup) revives a token.
  *
- * <p>A change that couldn't be written (a sign-out, a switch turned off) still holds in memory and is written again
- * on every later check until it lands; the file is never read over it. A file that can't be read or parsed means
- * "off, no tokens" (fail closed) until it reads again or the next change replaces it.
+ * <p>A change that couldn't be written (a sign-out, a token made read-only, a switch turned off) still holds in memory
+ * and is written again on every later check until it lands; the file is never read over it. Sign-outs and read-only
+ * changes are also kept in a sidecar until then, so a restart doesn't undo them. Giving access (a switch turned on,
+ * vehicle control for a token) holds only once written. A file that can't be read or parsed means "off, no tokens"
+ * (fail closed) until it reads again or the next change replaces it.
  */
 public final class McpStore {
 
@@ -150,11 +152,40 @@ public final class McpStore {
         }
     }
 
+    /** What {@link #setScope} did. */
+    public static final class ScopeChange {
+        public enum Outcome {
+            /** Changed and saved (or already so). */
+            OK,
+            /**
+             * Made read-only, and that holds at once, but it isn't written yet: it is written again on every check
+             * and kept in the sidecar meanwhile (a restart keeps it if that could be written). Only a lowering waits.
+             */
+            PENDING,
+            /** Vehicle control couldn't be written, so it wasn't given: the token is still read-only. */
+            NOT_SAVED,
+            /** Not a live token: unknown, expired, another secret's, or signed out. Nothing changed. */
+            NOT_FOUND,
+            /** The file can't be read (or there is no device secret yet). Nothing changed. */
+            UNAVAILABLE
+        }
+
+        public final Outcome outcome;
+        /** The token's listing with its scope now; null for NOT_FOUND and UNAVAILABLE. */
+        public final TokenInfo info;
+
+        ScopeChange(Outcome outcome, TokenInfo info) {
+            this.outcome = outcome;
+            this.info = info;
+        }
+    }
+
     private static final class Entry {
         final String id;
         final byte[] hash;
         final String label;
-        final McpScope scope;
+        /** Changed in place by setScope and by a kept lowering (guarded by McpStore.class). */
+        McpScope scope;
         final long createdSec;
         final long expiresSec;
         final String keyTag;
@@ -226,7 +257,13 @@ public final class McpStore {
      * read until a write without them lands. Kept in a sidecar file too, so a restart or another daemon keeps them.
      */
     private static final java.util.LinkedHashSet<String> tombstones = new java.util.LinkedHashSet<>();
-    /** The sidecar lacks some of {@link #tombstones}. */
+    /**
+     * Ids made read-only that the file may still hold with vehicle control: every read lowers them, until a write
+     * lands. Kept in the sidecar with the tombstones, so a restart doesn't undo them. Only a lowering ever waits
+     * (vehicle control is given only by a write that landed), so nothing kept here can raise a token.
+     */
+    private static final java.util.LinkedHashSet<String> pendingReadOnly = new java.util.LinkedHashSet<>();
+    /** The sidecar lacks some of {@link #tombstones} or {@link #pendingReadOnly}. */
     private static boolean tombstonesDirty;
     // The sidecar as this process last merged or wrote it (only that one may be deleted).
     private static boolean sideExists;
@@ -445,6 +482,52 @@ public final class McpStore {
         }
     }
 
+    /**
+     * Sets a live token's scope in place: its id, hash, label, created and expiry times, secret tag and last use stay.
+     * {@code nowSec} judges expiry, as for {@link #list}. As for the switches: vehicle control is given only once it
+     * is written (NOT_SAVED: still read-only); read-only holds at once, and when it can't be written yet (PENDING)
+     * it is kept in the sidecar and written again on every check until it lands.
+     */
+    public static ScopeChange setScope(String id, McpScope scope, long nowSec) {
+        if (scope == null) throw new IllegalArgumentException("scope required");
+        String tag = currentTag();
+        if (tag == null) return new ScopeChange(ScopeChange.Outcome.UNAVAILABLE, null);
+        synchronized (McpStore.class) {
+            refreshLocked(true, tag, nowSec);
+            if (readFailed) return new ScopeChange(ScopeChange.Outcome.UNAVAILABLE, null);
+            // The refresh deleted every row that can't work again (expired, another secret's, signed out).
+            Entry e = validId(id) ? tokens.get(id) : null;
+            if (e == null) return new ScopeChange(ScopeChange.Outcome.NOT_FOUND, null);
+            if (e.scope == scope) {
+                // Already so, and on disk unless its lowering waits (which the refresh just tried to write).
+                return new ScopeChange(pendingReadOnly.contains(id) ? ScopeChange.Outcome.PENDING
+                        : ScopeChange.Outcome.OK, e.info());
+            }
+            if (scope != McpScope.READ) {
+                // Raised: only once written, like a switch turned on. The sidecar isn't touched, so a failure
+                // leaves any earlier lowering of it kept there.
+                boolean waited = pendingReadOnly.remove(id);
+                McpScope before = e.scope;
+                e.scope = scope;
+                if (persistLocked()) {
+                    log("Agent token access set to " + scope.wire);
+                    return new ScopeChange(ScopeChange.Outcome.OK, e.info());
+                }
+                e.scope = before;
+                if (waited) pendingReadOnly.add(id);
+                log("Agent token access not set to " + scope.wire + " (not saved)");
+                return new ScopeChange(ScopeChange.Outcome.NOT_SAVED, e.info());
+            }
+            // Lowered: holds at once, like a switch turned off.
+            e.scope = McpScope.READ;
+            pendingReadOnly.add(id);
+            tombstonesDirty = true;
+            boolean saved = saveLocked();
+            log("Agent token access set to " + McpScope.READ.wire + (saved ? "" : " (not saved)"));
+            return new ScopeChange(saved ? ScopeChange.Outcome.OK : ScopeChange.Outcome.PENDING, e.info());
+        }
+    }
+
     /** Live tokens, oldest first. Never contains a token. */
     public static List<TokenInfo> list(long nowSec) {
         String tag = currentTag();
@@ -494,7 +577,7 @@ public final class McpStore {
     /** True while a change holds in memory that the file doesn't have yet (its write failed, or it can't be read). */
     public static boolean hasUnsavedChanges() {
         synchronized (McpStore.class) {
-            return unsaved || !tombstones.isEmpty();
+            return unsaved || !tombstones.isEmpty() || !pendingReadOnly.isEmpty();
         }
     }
 
@@ -641,9 +724,10 @@ public final class McpStore {
         // Memory ahead of the file is written again, never read over; else the file is read.
         boolean write = (unsaved && checkedOnce) || reloadLocked(false);
         if (tokens.keySet().removeAll(tombstones)) write = true;
+        if (lowerPendingLocked(tokens)) write = true;
         if (sweepLocked(nowSec, tag)) write = true;
-        // A sign-out kept over an unreadable file is written once the file reads again.
-        if (!tombstones.isEmpty() && !readFailed) write = true;
+        // A sign-out or lowering kept over an unreadable file is written once the file reads again.
+        if ((!tombstones.isEmpty() || !pendingReadOnly.isEmpty()) && !readFailed) write = true;
         if (write) saveLocked();
         checkedAtNanos = now;
         checkedOnce = true;
@@ -653,7 +737,7 @@ public final class McpStore {
     /**
      * Reads the file when it changed ({@code force}: always). A missing file means the defaults (off, no tokens);
      * an unreadable one is retried on every check; an unparsable one is not re-read until it changes. True when a
-     * kept sign-out was dropped from what was read, so the file must be written.
+     * kept sign-out or lowering was applied to what was read, so the file must be written.
      */
     private static boolean reloadLocked(boolean force) {
         File f = new File(file);
@@ -692,6 +776,7 @@ public final class McpStore {
                 }
             }
             dropped = p.tokens.keySet().removeAll(tombstones);
+            if (lowerPendingLocked(p.tokens)) dropped = true;
             tokens.clear();
             tokens.putAll(p.tokens);
             enabled = p.enabled;
@@ -728,6 +813,7 @@ public final class McpStore {
     }
 
     private static void tombstoneLocked(String id) {
+        pendingReadOnly.remove(id);
         tombstones.remove(id);
         tombstones.add(id);
         Iterator<String> it = tombstones.iterator();
@@ -736,6 +822,23 @@ public final class McpStore {
             it.remove();
         }
         tombstonesDirty = true;
+    }
+
+    /**
+     * Makes the rows in {@code rows} that a kept lowering names read-only; true when any changed. A lowering stays
+     * until a write lands or its token is signed out, also while its row isn't there (an unreadable file reads as
+     * none).
+     */
+    private static boolean lowerPendingLocked(Map<String, Entry> rows) {
+        boolean lowered = false;
+        for (String id : pendingReadOnly) {
+            Entry e = rows.get(id);
+            if (e != null && e.scope != McpScope.READ) {
+                e.scope = McpScope.READ;
+                lowered = true;
+            }
+        }
+        return lowered;
     }
 
     private static File sidecar() {
@@ -759,8 +862,11 @@ public final class McpStore {
         String text = readFile(side);
         if (text == null) return;
         JSONArray ids;
+        JSONArray readOnly;
         try {
-            ids = new JSONObject(text).optJSONArray("ids");
+            JSONObject root = new JSONObject(text);
+            ids = root.optJSONArray("ids");
+            readOnly = root.optJSONArray("readOnly");
         } catch (Throwable damaged) {
             // Adds nothing, and stays until the next sidecar write replaces it.
             sideBadMtime = mtime;
@@ -771,6 +877,13 @@ public final class McpStore {
             Object id = ids.opt(i);
             if (id instanceof String && validId((String) id) && !tombstones.contains(id)) {
                 tombstones.add((String) id);
+            }
+        }
+        // (a signed-out id needs no lowering)
+        for (int i = 0; readOnly != null && i < readOnly.length() && pendingReadOnly.size() < MAX_ROWS; i++) {
+            Object id = readOnly.opt(i);
+            if (id instanceof String && validId((String) id) && !tombstones.contains(id)) {
+                pendingReadOnly.add((String) id);
             }
         }
         Iterator<String> it = tombstones.iterator();
@@ -797,7 +910,10 @@ public final class McpStore {
         try {
             JSONArray ids = new JSONArray();
             for (String id : tombstones) ids.put(id);
-            byte[] content = new JSONObject().put("v", 1).put("ids", ids).toString().getBytes(StandardCharsets.UTF_8);
+            JSONArray readOnly = new JSONArray();
+            for (String id : pendingReadOnly) readOnly.put(id);
+            byte[] content = new JSONObject().put("v", 1).put("ids", ids).put("readOnly", readOnly).toString()
+                    .getBytes(StandardCharsets.UTF_8);
             try (FileOutputStream out = new FileOutputStream(tmp)) {
                 chmod.ownerOnly(tmp.getPath());
                 out.write(content);
@@ -817,10 +933,12 @@ public final class McpStore {
         }
     }
 
-    // A write of memory (which never holds a tombstoned row) landed: the tombstones go, and their sidecar if it is
-    // still the one this process merged or wrote (a newer one, another daemon's, is merged first).
+    // A write of memory (which never holds a tombstoned row, and has every kept lowering) landed: the tombstones and
+    // lowerings go, and their sidecar if it is still the one this process merged or wrote (a newer one, another
+    // daemon's, is merged first).
     private static void clearTombstonesLocked() {
         tombstones.clear();
+        pendingReadOnly.clear();
         tombstonesDirty = false;
         File side = sidecar();
         if (!side.exists()) {
@@ -1114,6 +1232,7 @@ public final class McpStore {
             seenWrittenSec = 0L;
             unsaved = false;
             tombstones.clear();
+            pendingReadOnly.clear();
             tombstonesDirty = false;
             sideChecked = false;
             sideExists = false;

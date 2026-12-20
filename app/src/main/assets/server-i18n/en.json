@@ -2670,7 +2670,8 @@
     "a_quick_control": "a quick control",
     "turn_on_agent_access": "Turn on agent access",
     "allow_agent_control": "Let agents control the car",
-    "create_an_agent_token": "Create an agent token"
+    "create_an_agent_token": "Create an agent token",
+    "allow_token_control": "Let this agent token control the car"
   },
   "module_faults": {
     "notice": "This shows live warnings only, not stored fault codes. OverDrive sends no diagnostic commands and changes nothing in the car.",
@@ -3033,6 +3034,9 @@
     "token_unavailable": "Couldn't create an agent token. Try again.",
     "clock_behind": "The car's clock is behind a time it already saw, so a token that expires can't be made now. Check the car's date and time, or choose Never.",
     "token_not_found": "That agent token isn't listed any more.",
+    "scope_not_saved": "Read-only for now, but the change couldn't be saved yet, so a restart may undo it. Try again in a moment.",
+    "scope_control_not_saved": "Couldn't save the change, so this token is still read-only. Try again.",
+    "scope_unavailable": "The car can't read its agent settings right now, so the access wasn't changed. Try again in a moment.",
     "revoke_not_saved": "Signed out for now, but the change couldn't be saved, so it may come back after a restart. Try again.",
     "save_failed": "Couldn't save the agent settings. Try again.",
     "storage_unavailable": "The car can't read its agent settings right now, so this sign-out isn't confirmed yet. Try again in a moment.",
