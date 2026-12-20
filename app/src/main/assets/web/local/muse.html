@@ -55,6 +55,12 @@
         .muse-created-main > .setting-name { margin-top: 16px; }
         .muse-created-main > .setting-name:first-child { margin-top: 0; }
         .muse-token-row .setting-name { flex-wrap: wrap; }
+        /* "Can control the car" inside a token row: the label, then the switch beside it. */
+        .muse-scope-line { display: flex; align-items: center; margin-top: 2px; }
+        .muse-scope-text { margin-right: 12px; color: var(--on-surface); font-size: var(--fs-label); font-weight: 600; cursor: pointer; }
+        [dir="rtl"] .muse-scope-text { margin-right: 0; margin-left: 12px; }
+        .muse-scope-line > .toggle-switch { flex-shrink: 0; }
+        button.muse-link { display: inline-block; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; cursor: pointer; }
         .muse-token-label { min-width: 0; overflow-wrap: break-word; }
 
         /* What Muse can do. */
@@ -159,6 +165,15 @@
                                         <input type="checkbox" id="museControl" aria-labelledby="museControlLabel" aria-describedby="museControlDesc" disabled>
                                         <span class="toggle-slider"></span>
                                     </label>
+                                </div>
+                            </div>
+                            <!-- Control is allowed but no token has the control scope: Muse would still be read-only. -->
+                            <div class="info-box-warning" id="museNoControlToken" role="note" hidden>
+                                <svg class="info-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                                <div>
+                                    <div class="info-note" id="museNoControlSome" data-i18n="muse.no_control_token">None of your tokens can control the car yet. Turn on "Can control the car" for Muse's token below — Muse keeps its token, no new one needed.</div>
+                                    <div class="info-note" id="museNoControlNone" hidden data-i18n="muse.no_control_token_none">None of your tokens can control the car yet. When you create Muse's token below, choose Read + control.</div>
+                                    <button class="muse-link muse-hint" id="museNoControlLink" type="button" data-i18n="muse.no_control_token_link">Go to your tokens</button>
                                 </div>
                             </div>
                             <div class="info-box-note" id="museLockNote" role="note" hidden>
@@ -328,7 +343,7 @@
                             </div>
                         </div>
 
-                        <div class="setting-name muse-sub" data-i18n="muse.tokens_list_title">Your tokens</div>
+                        <div class="setting-name muse-sub" id="museTokensListTitle" data-i18n="muse.tokens_list_title">Your tokens</div>
                         <div id="museTokenList"></div>
                         <div class="setting-desc muse-state" id="museTokensLoading" data-i18n="common.loading">Loading...</div>
                         <div class="setting-desc muse-state" id="museTokensEmpty" hidden data-i18n="muse.tokens_empty">No tokens yet.</div>
@@ -418,7 +433,7 @@
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/muse.js?v=2"></script>
+    <script src="../shared/muse.js?v=3"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

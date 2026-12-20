@@ -176,6 +176,24 @@ public class McpDispatcherTest {
                 McpDispatcher.PROTOCOL_VERSIONS);
     }
 
+    @Test public void initializeTellsTheAgentItsOwnAccess() throws Exception {
+        String read = send(readToken, rpc(1, "initialize", null)).body.getJSONObject("result").getString("instructions");
+        assertTrue(read.startsWith(McpInstructions.TEXT));
+        assertTrue(read, read.contains("This token is read-only"));
+        assertTrue(read, read.contains("no new token is needed"));
+        assertTrue(read, read.contains("call tools/list again"));
+        String on = send(controlToken, rpc(2, "initialize", null)).body.getJSONObject("result").getString("instructions");
+        assertTrue(on, on.contains("This token is Read + control and vehicle control is on"));
+        env.controlAllowed = false;
+        String off = send(controlToken, rpc(3, "initialize", null)).body.getJSONObject("result").getString("instructions");
+        assertTrue(off, off.contains("vehicle control is switched off on the car"));
+        assertTrue(off, off.contains("control_disabled"));
+        for (String note : new String[] {McpDispatcher.accessNote(McpScope.READ, true),
+                McpDispatcher.accessNote(McpScope.CONTROL, true), McpDispatcher.accessNote(McpScope.CONTROL, false)}) {
+            assertTrue("short enough to sit after the setup note: " + note.length(), note.length() < 400);
+        }
+    }
+
     @Test public void initializeDescribesTheServerAndIsAudited() throws Exception {
         JSONObject reply = send(controlToken, rpc(1, "initialize",
                 "{\"protocolVersion\":\"2025-06-18\",\"clientInfo\":{\"name\":\"Muse\",\"version\":\"2.1\"}}")).body;
@@ -187,7 +205,8 @@ public class McpDispatcherTest {
         assertEquals("overdrive", server.getString("name"));
         assertEquals("OverDrive", server.getString("title"));
         assertEquals("9.9-test", server.getString("version"));
-        assertEquals(McpInstructions.TEXT, result.getString("instructions"));
+        assertEquals(McpInstructions.TEXT + "\n\n" + McpDispatcher.accessNote(McpScope.CONTROL, true),
+                result.getString("instructions"));
 
         assertEquals(1, env.audits.size());
         Object[] audit = env.audits.get(0);

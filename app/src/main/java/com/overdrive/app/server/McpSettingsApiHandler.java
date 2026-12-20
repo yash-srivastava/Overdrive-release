@@ -23,12 +23,13 @@ import java.io.OutputStream;
  *   GET  /api/mcp/tools              what an agent can call
  *   POST /api/mcp/tokens             {label, scope: read|control, expiresInDays: 0|7|30|90|365}: the token, once
  *   POST /api/mcp/tokens/revoke      {id}
+ *   POST /api/mcp/tokens/scope       {id, scope: read|control}: the same token, read-only or with control
  *   POST /api/mcp/tokens/revoke-all
  *   GET  /api/mcp/audit?limit=N      newest first (1..500, default 200)
  *   POST /api/mcp/audit/clear
  * </pre>
- * Turning agent access or vehicle control on and creating a token ask for the Face ID / fingerprint step-up
- * while that lock is on; turning off and signing agents out never ask.
+ * Turning agent access or vehicle control on, creating a token and giving a token control ask for the Face ID /
+ * fingerprint step-up while that lock is on; turning off, making a token read-only and signing agents out never ask.
  */
 public final class McpSettingsApiHandler {
 
@@ -62,6 +63,9 @@ public final class McpSettingsApiHandler {
                 return true;
             case "/api/mcp/tokens/revoke":
                 if (only("POST", method, out)) revoke(body, out);
+                return true;
+            case "/api/mcp/tokens/scope":
+                if (only("POST", method, out)) setTokenScope(body, out);
                 return true;
             case "/api/mcp/tokens/revoke-all":
                 if (only("POST", method, out)) revokeAll(out);
@@ -229,6 +233,72 @@ public final class McpSettingsApiHandler {
             error(out, 503, "mcp.revoke_not_saved");
         } else {
             error(out, 404, "mcp.token_not_found");
+        }
+    }
+
+    private static void setTokenScope(String body, OutputStream out) throws Exception {
+        JSONObject req = parse(body);
+        String problem = scopeRequestProblem(req);
+        if (problem != null) {
+            error(out, 400, problem);
+            return;
+        }
+        String id = (String) req.opt("id");
+        McpScope scope = McpScope.fromWire((String) req.opt("scope"));
+        long now = System.currentTimeMillis() / 1000L;
+        if (scope == McpScope.CONTROL) {
+            // Not listed: say so before asking for Face ID / fingerprint.
+            boolean listed = false;
+            for (McpStore.TokenInfo t : McpStore.list(now)) listed |= t.id.equals(id);
+            if (!listed) {
+                McpStore.ScopeChange.Outcome why = McpStore.isUnreadable()
+                        ? McpStore.ScopeChange.Outcome.UNAVAILABLE : McpStore.ScopeChange.Outcome.NOT_FOUND;
+                error(out, scopeStatus(why), scopeErrorKey(why));
+                return;
+            }
+            // Control asks every time, like a new token; read-only never asks.
+            if (!StepUpGate.requireWhenEnabled(GATE, Messages.get("stepup.allow_token_control"), out)) return;
+        }
+        McpStore.ScopeChange change = McpStore.setScope(id, scope, now);
+        if (change.info != null) {
+            boolean saved = change.outcome == McpStore.ScopeChange.Outcome.OK;
+            McpAudit.record(change.info.id, change.info.label, "settings", null, saved, saved ? null : "not_saved",
+                    0L, null, scope == McpScope.CONTROL ? "access set to read + control" : "access set to read-only");
+        }
+        int status = scopeStatus(change.outcome);
+        if (status == 200) {
+            send(out, 200, new JSONObject().put("success", true).put("info", change.info.toJson()));
+        } else {
+            error(out, status, scopeErrorKey(change.outcome));
+        }
+    }
+
+    /** The 400 error key of a scope request, or null when it is one: {@code {id: string, scope: "read"|"control"}}. */
+    public static String scopeRequestProblem(JSONObject req) {
+        if (req == null || !(req.opt("id") instanceof String)) return "mcp.invalid_request";
+        Object scope = req.opt("scope");
+        return scope instanceof String && McpScope.fromWire((String) scope) != null ? null : "mcp.invalid_scope";
+    }
+
+    /**
+     * The HTTP status for a scope change: 200, 404 when the token isn't live, else 503 (unavailable; not saved, so
+     * read-only for now or still read-only).
+     */
+    public static int scopeStatus(McpStore.ScopeChange.Outcome outcome) {
+        switch (outcome) {
+            case OK: return 200;
+            case NOT_FOUND: return 404;
+            default: return 503;
+        }
+    }
+
+    /** The error's Messages key, saying what holds now. */
+    public static String scopeErrorKey(McpStore.ScopeChange.Outcome outcome) {
+        switch (outcome) {
+            case NOT_FOUND: return "mcp.token_not_found";
+            case PENDING: return "mcp.scope_not_saved";
+            case NOT_SAVED: return "mcp.scope_control_not_saved";
+            default: return "mcp.scope_unavailable";
         }
     }
 
