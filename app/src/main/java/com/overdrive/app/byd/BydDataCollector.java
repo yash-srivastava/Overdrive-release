@@ -172,6 +172,8 @@ public class BydDataCollector {
      */
     private volatile int pm25DualChannel = PM25_CHANNEL_UNPROBED;
     private static final int PM25_CHANNEL_UNPROBED = Integer.MIN_VALUE;
+    /** When the dual-channel config was last asked (elapsedRealtime): an unanswered ask is asked again later. */
+    private volatile long pm25DualChannelAt;
     /** Whether this init's first PM2.5 answer was logged (one line per init, for car checks). */
     private volatile boolean pm25FirstReadLogged;
     private Object lightDevice;
@@ -14942,8 +14944,9 @@ public class BydDataCollector {
      * which only fills an UNAVAILABLE field). A failed call keeps the last reading.
      *
      * <p>A car whose PM2.5 device says it measures the cabin only (dual-channel config 0)
-     * publishes no outside reading, whatever that slot answers. The first answer of each init is
-     * logged with what it published, so a car log shows what the car said.
+     * publishes no outside reading, whatever that slot answers; a config the car didn't answer is
+     * asked again later and changes nothing meanwhile. The first answer of each init is logged
+     * with what it published, so a car log shows what the car said.
      */
     private void collectPm25(BydVehicleData.Builder b) {
         Object device = pm25Device;
@@ -14953,9 +14956,12 @@ public class BydDataCollector {
             if (!(raw instanceof int[])) return;
             int[] pm = (int[]) raw;
             int dual = pm25DualChannel;
-            if (dual == PM25_CHANNEL_UNPROBED) {
+            long now = SystemClock.elapsedRealtime();
+            if (Pm25Refresh.probeChannel(dual == PM25_CHANNEL_UNPROBED,
+                    dual == FEATURE_SUPPORTED || dual == FEATURE_UNSUPPORTED, now, pm25DualChannelAt)) {
                 dual = probeFeatureState(device, "DualChannelDetect");
                 pm25DualChannel = dual;
+                pm25DualChannelAt = now;
             }
             boolean cabinOnly = dual == FEATURE_UNSUPPORTED;
             int inside = pm.length > 0 ? Pm25Refresh.slot(pm[0]) : BydVehicleData.UNAVAILABLE;

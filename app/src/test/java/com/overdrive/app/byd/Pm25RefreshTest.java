@@ -68,4 +68,14 @@ public class Pm25RefreshTest {
         assertEquals(BydVehicleData.UNAVAILABLE, Pm25Refresh.cloudInside(-1, true)); // absent key
         assertEquals(BydVehicleData.UNAVAILABLE, Pm25Refresh.cloudInside(65535, true));
     }
+
+    @Test
+    public void theDualChannelConfigIsAskedOnceUnlessTheCarDidNotAnswer() {
+        long t = 1_000_000L;
+        assertTrue(Pm25Refresh.probeChannel(true, false, t, 0L)); // first read of an init
+        assertFalse(Pm25Refresh.probeChannel(false, true, t + 3_600_000L, t)); // a definite answer stands
+        assertFalse(Pm25Refresh.probeChannel(false, false, t + Pm25Refresh.CHANNEL_REPROBE_MS - 1, t));
+        assertTrue(Pm25Refresh.probeChannel(false, false, t + Pm25Refresh.CHANNEL_REPROBE_MS, t));
+        assertTrue(Pm25Refresh.probeChannel(false, false, t - 1L, t)); // a clock that went back
+    }
 }

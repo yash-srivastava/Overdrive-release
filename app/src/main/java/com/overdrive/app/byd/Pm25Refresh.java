@@ -24,6 +24,12 @@ final class Pm25Refresh {
     static final int VALUE_MIN = 0;
     static final int VALUE_MAX = 3000;
 
+    /**
+     * How long a dual-channel probe the car didn't answer (asleep, or a firmware without it) stands before the next
+     * read asks again. A definite answer stands until the next init.
+     */
+    static final long CHANNEL_REPROBE_MS = 5L * 60_000L;
+
     private Pm25Refresh() {}
 
     /**
@@ -43,6 +49,18 @@ final class Pm25Refresh {
      */
     static int slot(int raw) {
         return raw >= VALUE_MIN && raw <= VALUE_MAX ? raw : BydVehicleData.UNAVAILABLE;
+    }
+
+    /**
+     * Whether this read asks the PM2.5 device's dual-channel config again: not yet asked this init ({@code unprobed}),
+     * or the last ask got no definite answer ({@code definite} false) at least {@link #CHANNEL_REPROBE_MS} ago (a clock
+     * that went backwards asks again).
+     */
+    static boolean probeChannel(boolean unprobed, boolean definite, long now, long askedAt) {
+        if (unprobed) return true;
+        if (definite) return false;
+        long age = now - askedAt;
+        return age < 0 || age >= CHANNEL_REPROBE_MS;
     }
 
     /**
