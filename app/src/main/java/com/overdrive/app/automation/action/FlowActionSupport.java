@@ -66,6 +66,7 @@ final class FlowActionSupport {
                 Automations.clearQueuedWait(action);
                 BaseAction.logger.info(actionName + ": timed out after " + timeoutS + "s waiting for "
                         + description.get() + " - stopping the remaining actions");
+                Automations.noteActionFailure("timed_out", null);
                 Automations.abortChain();
                 return;
             }

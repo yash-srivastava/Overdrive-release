@@ -1882,6 +1882,7 @@ public final class KeymapApiHandler {
             return response;
         }
         // Enqueue with no delay — the worker checks conditions and records stats.
+        com.overdrive.app.automation.Automations.noteManualRun(id);
         com.overdrive.app.automation.AutomationQueue.addToQueue(id, 0);
         AutomationApiHandler.stopAgentRunForOwner();
         logger.info("Keymap automation enqueued: " + id);

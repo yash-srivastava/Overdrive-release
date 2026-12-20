@@ -94,11 +94,40 @@ public class ApiAction extends DeclaredAction {
             String response = server.automationApiRequest(getMethod(), request[0], request[1]);
             boolean success = responseSucceeded(response);
             logFailure(request[0], response, success);
+            if (!success) {
+                String[] failure = failureOf(response);
+                com.overdrive.app.automation.Automations.noteActionFailure(failure[0], failure[1]);
+            }
             return success;
         } else {
             logger.error("Could not trigger API action (" + getMethod() + "," + getPath() + ")");
+            com.overdrive.app.automation.Automations.noteActionFailure("not_executed", null);
             return false;
         }
+    }
+
+    /**
+     * {reason code, message} of a response {@link #responseSucceeded} refused, for the run history.
+     * The code is the route's {@code outcome} (a router outcome such as {@code vehicle_unreachable})
+     * or {@code refused}; the message is its user-facing {@code message}, else its {@code error}
+     * (the history sanitizes it). A null response never ran: {@code not_executed}.
+     */
+    static String[] failureOf(String response) {
+        if (response == null) return new String[] {"not_executed", null};
+        String code = "";
+        String message = "";
+        int start = response.indexOf('{');
+        if (start >= 0) {
+            try {
+                org.json.JSONObject json = new org.json.JSONObject(response.substring(start));
+                code = json.optString("outcome", "");
+                message = json.optString("message", "");
+                if (message.isEmpty()) message = json.optString("error", "");
+            } catch (Exception ignored) {
+                // A non-JSON body: no code or message beyond the refusal itself.
+            }
+        }
+        return new String[] {code.isEmpty() ? "refused" : code, message.isEmpty() ? null : message};
     }
 
     /**

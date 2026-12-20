@@ -585,7 +585,8 @@ public final class GenAiApiHandler {
                 }
             }
             if (!StepUpGate.requireBundle("run", Messages.get("stepup.run_an_automation"), out)) return;
-            AutomationApiHandler.dispatchExplicitAutomation(id, false);
+            AutomationApiHandler.dispatchExplicitAutomation(id, false,
+                    com.overdrive.app.automation.AutomationRunHistory.SOURCE_ASSISTANT);
             JSONObject accepted = new JSONObject()
                     .put("success", true)
                     .put("accepted", true)

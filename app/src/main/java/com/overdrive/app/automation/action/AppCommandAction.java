@@ -52,7 +52,11 @@ public class AppCommandAction extends BaseAction {
     public boolean triggerWithResult(AutomationAction a) {
         String r = sendNow(a);
         logger.info("AppCommandAction: " + r);
-        return !r.startsWith("skipped") && !r.startsWith("failed");
+        boolean skipped = r.startsWith("skipped");
+        if (!skipped && !r.startsWith("failed")) return true;
+        // A code only: the text names the package and the action.
+        com.overdrive.app.automation.Automations.noteActionFailure(skipped ? "refused" : "failed", null);
+        return false;
     }
 
     public static String sendNow(AutomationAction a) {
