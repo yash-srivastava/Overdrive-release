@@ -866,7 +866,8 @@ public class StatusOverlayService extends Service {
                 i.putExtra(com.overdrive.rails.bar.VoiceTalk.EXTRA_VOICE_LINK,
                         com.overdrive.app.voice.VoiceTalkLink.messenger(this));
             }
-            sendBroadcast(i, com.overdrive.rails.RailsContract.PERMISSION);
+            // lv2-contribaudit: with the rails' permission, or from a build that carries no launcher to the official one
+            HomeFront.sendToLauncher(this, i);
         } catch (Throwable t) {
             Log.w(TAG, "home status not sent: " + t.getMessage());
         }
