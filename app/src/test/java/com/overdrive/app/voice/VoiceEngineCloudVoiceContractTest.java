@@ -69,6 +69,30 @@ public class VoiceEngineCloudVoiceContractTest {
     }
 
     @Test
+    public void anUnheardAnswerReopensOneWindowInsteadOfFailing() throws Exception {
+        String src = readProjectFile(ENGINE);
+        String events = src.substring(src.indexOf(
+                "    private final class SessionEvents implements VoiceSessionClient.Listener {"));
+        String noSpeech = events.substring(events.indexOf("public void onNoSpeech() {"));
+        noSpeech = noSpeech.substring(0, noSpeech.indexOf("\n        }\n"));
+        int retry = noSpeech.indexOf("if (!followUpRetried) {");
+        int failure = noSpeech.indexOf("failures.incrementAndGet();");
+        assertTrue(retry >= 0);
+        assertTrue(retry < failure);
+        assertTrue(noSpeech.contains("followUpRetried = true;"));
+        assertTrue(noSpeech.contains("startFollowUp();"));
+        // Only after a reply was given; a first turn with nothing heard still fails as today.
+        assertTrue(noSpeech.indexOf("turnReplyHeard || turnAnswered") < retry);
+        // The flag is cleared for every new turn and once the driver was heard again.
+        assertTrue(block(src, "    private void beginTurn(boolean manual, float gain) {")
+                .contains("followUpRetried = false;"));
+        String transcript = events.substring(
+                events.indexOf("public void onInputTranscript(String partial, boolean done) {"));
+        transcript = transcript.substring(0, transcript.indexOf("\n        }\n"));
+        assertTrue(transcript.contains("followUpRetried = false;"));
+    }
+
+    @Test
     public void noBargeIn() throws Exception {
         assertTrue(block(readProjectFile(ENGINE), "    private void updateFullDuplex() {")
                 .contains("cloudVoice()"));
