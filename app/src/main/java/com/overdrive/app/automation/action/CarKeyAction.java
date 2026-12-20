@@ -19,8 +19,9 @@ import java.util.List;
  *
  * <p>With the exclusive key capture active the key goes through its uinput clone (a few
  * milliseconds, and the car sees it from the same device as a real press); from a
- * steering-key automation the key-grab fast path runs it inline on the key thread. Without
- * the grab it falls back to {@code input keyevent} (about 1.5-3 s on this head unit).
+ * steering-key automation the key-grab fast path presses it inline on the key thread, through
+ * the clone only. Without the grab it falls back to {@code input keyevent} (about 1.5-3 s on this
+ * head unit, up to 5 s), which always runs on the automation runner, never on the key thread.
  *
  * <p>{@code key} is a key from this car's list ({@link SteeringKeys#keys}), stored as its
  * Android keycode; a hand-edited config may hold any keycode 1..999.
@@ -84,6 +85,22 @@ public class CarKeyAction extends BaseAction {
         } catch (Throwable t) {
             return "failed: key " + code + ": " + t;
         }
+    }
+
+    /**
+     * The key thread's part: presses the configured key through the clone only. Null when the clone
+     * can't take it; the caller then queues the action for the automation runner, where
+     * {@link #pressNow} tries the clone again and falls back to {@code input keyevent}.
+     */
+    public static String pressThroughCloneNow(AutomationAction a) {
+        Object v = a.getVariables().get("key");
+        int code = keycode(v == null ? null : v.toString());
+        if (code <= 0) return "skipped: key '" + v + "' is not a keycode";
+        long t0 = System.nanoTime();
+        if (KeyGrabDaemon.injectAndroidKey(code)) {
+            return "key " + code + " pressed through the clone " + (System.nanoTime() - t0) / 1_000_000 + "ms";
+        }
+        return null;
     }
 
     public static boolean isCarKey(AutomationAction a) {

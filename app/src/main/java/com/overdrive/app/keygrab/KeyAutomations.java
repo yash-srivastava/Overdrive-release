@@ -154,7 +154,11 @@ final class KeyAutomations {
             } else if (com.overdrive.app.automation.action.AppCommandAction.isAppCommand(a)) {
                 inline.append("; ").append(com.overdrive.app.automation.action.AppCommandAction.sendNow(a));
             } else if (com.overdrive.app.automation.action.CarKeyAction.isCarKey(a)) {
-                inline.append("; ").append(com.overdrive.app.automation.action.CarKeyAction.pressNow(a));
+                // Only the clone press runs here; its input keyevent fallback waits up to 5 s, so it goes
+                // to the automation runner with the other actions.
+                String pressed = com.overdrive.app.automation.action.CarKeyAction.pressThroughCloneNow(a);
+                if (pressed != null) inline.append("; ").append(pressed);
+                else rest.add(a);
             } else {
                 rest.add(a);
             }
