@@ -454,7 +454,7 @@ public class RecordingsIndexVolumeMutationTest {
     }
 
     private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = RecordingsIndex.class.getDeclaredField(name);
+        Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
     }
