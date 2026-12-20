@@ -1554,6 +1554,8 @@ public class AccSentryDaemon {
         log("=== ACC Sentry Daemon Starting ===");
         log("UID: " + myUid + " (expected: 2000 shell)");
         log("PID: " + android.os.Process.myPid());
+        // Why the head unit last booted (background thread, logging only).
+        BootReasonLog.logAsync("acc_sentry", true, AccSentryDaemon::log);
 
         // Initialize unified config so calls into isSurveillanceEnabled() and
         // getSurveillanceSchedule() see the on-disk config (and trigger legacy

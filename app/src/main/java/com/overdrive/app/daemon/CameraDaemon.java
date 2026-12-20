@@ -675,6 +675,8 @@ public class CameraDaemon {
                     + ")");
         }
         log("PID: " + android.os.Process.myPid() + ", UID: " + android.os.Process.myUid());
+        // Why the head unit last booted (background thread, logging only).
+        BootReasonLog.logAsync("camera", false, CameraDaemon::log);
 
         // Global exception handler - NEVER let the daemon die from uncaught exceptions
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
