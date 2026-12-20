@@ -402,8 +402,7 @@ public class SentryDaemon {
                 log("Control socket listening on port " + CONTROL_PORT);
 
                 while (running) {
-                    try {
-                        java.net.Socket client = controlSocket.accept();
+                    try (java.net.Socket client = controlSocket.accept()) {
                         client.setSoTimeout(5000);
 
                         BufferedReader reader = new BufferedReader(
@@ -447,8 +446,6 @@ public class SentryDaemon {
                                     writer.println("ERROR:UNKNOWN_COMMAND");
                             }
                         }
-
-                        client.close();
                     } catch (java.net.SocketTimeoutException e) {
                         // Ignore timeout
                     } catch (Exception e) {
@@ -794,17 +791,21 @@ public class SentryDaemon {
      */
     public static boolean isDaemonRunning() {
         try {
-            java.net.Socket socket = new java.net.Socket("127.0.0.1", CONTROL_PORT);
-            socket.setSoTimeout(2000);
-            
-            java.io.PrintWriter writer = new java.io.PrintWriter(socket.getOutputStream(), true);
-            BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-            
+            return pingControlSocket(new java.net.Socket("127.0.0.1", CONTROL_PORT));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Owns the probe socket even when the peer stalls or disconnects. */
+    static boolean pingControlSocket(java.net.Socket socket) {
+        try (java.net.Socket client = socket) {
+            client.setSoTimeout(2000);
+            java.io.PrintWriter writer = new java.io.PrintWriter(client.getOutputStream(), true);
+            BufferedReader reader = new BufferedReader(new InputStreamReader(client.getInputStream()));
             writer.println("PING");
             String response = reader.readLine();
-            
-            socket.close();
-            return response != null && response.contains("PONG");
+            return "OK:PONG".equals(response);
         } catch (Exception e) {
             return false;
         }
