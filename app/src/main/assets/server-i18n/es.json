@@ -447,9 +447,7 @@
     "charging_tariff_latitude_range": "Latitud fuera de rango",
     "charging_tariff_longitude_range": "Longitud fuera de rango",
     "charging_tariff_label_too_long": "La etiqueta es demasiado larga",
-    "charging_tariff_reprice_queue_failed": "La tarifa se guardó, pero no se pudo poner en cola la revaloración del historial",
-    "vehicle_seat_level_range": "El nivel debe ser un número entero entre 0 y {0}",
-    "post_required": "Esta acción requiere una solicitud POST."
+    "charging_tariff_reprice_queue_failed": "La tarifa se guardó, pero no se pudo poner en cola la revaloración del historial"
   },
   "notifications": {
     "charging_started": "Carga iniciada",
@@ -566,9 +564,7 @@
       "close_up_view": "vista de primer plano",
       "deterrent_triggered": "Disuasivo activado: {0}",
       "deterrent_screen": "Pantalla",
-      "deterrent_cloud": "Nube",
-      "title_impact": "Impacto con el vehículo estacionado",
-      "body_impact": "Se ha registrado un golpe. Pulsa para revisar la grabación."
+      "deterrent_cloud": "Nube"
     },
     "test_title": "Notificación de prueba",
     "test_body": "Si estás viendo esto, la entrega push funciona.",
@@ -632,13 +628,10 @@
       "verification_failed": "Falló la verificación del paquete.",
       "install_failed": "Falló la instalación.",
       "unknown_daemon": "El servicio solicitado es desconocido.",
-      "generic": "Consulta los registros del dispositivo para ver los detalles.",
-      "caller_refused": "OverDrive ha rechazado la solicitud del bot. Reinicia OverDrive y vuelve a intentarlo."
+      "generic": "Consulta los registros del dispositivo para ver los detalles."
     },
     "router": {
-      "unknown_command": "Comando desconocido. Usa /help para ver los comandos disponibles.",
-      "feature_unavailable": "Comando desconocido o vehículo sin respuesta. Usa /help para consultar los comandos disponibles.",
-      "feature_failed": "No ha funcionado. Vuelve a intentarlo en unos instantes."
+      "unknown_command": "Comando desconocido. Usa /help para ver los comandos disponibles."
     },
     "daemon_names": {
       "camera": "Cámara",
@@ -859,8 +852,7 @@
         "actor_camera": "{0} *{1} en la cámara {2}*",
         "actor": "{0} *{1}*",
         "camera": "{0} *Movimiento en la cámara {1}*",
-        "detected": "{0} *Movimiento detectado*",
-        "impact": "{0} *Impacto con el vehículo estacionado*"
+        "detected": "{0} *Movimiento detectado*"
       },
       "proximity": {
         "very_close": "Muy cerca",
@@ -880,10 +872,7 @@
       },
       "recording_in_progress": "_Grabación en curso_",
       "detected_at": "🕒 _Detectado {0}_",
-      "cleared_no_event": "✅ Movimiento cesado: no se grabó ningún evento (se filtró como falsa alerta sin actor).",
-      "body": {
-        "impact": "Se ha registrado un golpe. Pulsa para revisar la grabación."
-      }
+      "cleared_no_event": "✅ Movimiento cesado: no se grabó ningún evento (se filtró como falsa alerta sin actor)."
     },
     "media": {
       "video_too_large": "📹 *Clip demasiado grande para enviarlo*\n`{0}` ({1} MB)\nVelo en el dispositivo: supera el límite de 50 MB de Telegram.",
@@ -1873,26 +1862,7 @@
     "audio_if_playing_queue": "Poner en cola después",
     "unnamed_name": "Automatización {0}",
     "insights_schedule_daily": "AI Insights · Diario {0}",
-    "insights_schedule_weekly": "AI Insights · Semanal {0}",
-    "key_fob_proximity": "Proximidad de la llave",
-    "key_fob_proximity_description": "Indica la última detección válida de la llave física en vehículos compatibles con la detección de proximidad, fuera del modo de aprendizaje. «Cerca» puede seguir siendo válido al desbloquear para entrar (hasta 15 segundos desde la detección). «Lejos» requiere que el vehículo haya confirmado recientemente la ausencia de la llave. Los datos caducados se ocultan sin volver a activar la automatización. No uses esta señal como único criterio para apagar o bloquear el vehículo.",
-    "launcher_accent": "Color de realce del lanzador",
-    "launcher_accent_description": "Elige el color de realce de OverDrive Launcher o vuelve a sincronizarlo con la iluminación ambiental del vehículo. Si está sincronizado, las automatizaciones que cambien la iluminación también cambiarán el color de la pantalla de inicio.",
-    "launcher_accent_colour": "Color de realce",
-    "launcher_accent_ambient": "Usar el color de la iluminación ambiental",
-    "launcher_accent_mint": "Menta",
-    "launcher_accent_sky": "Azul",
-    "launcher_accent_amber": "Ámbar",
-    "launcher_accent_coral": "Coral",
-    "launcher_accent_violet": "Violeta",
-    "launcher_accent_silver": "Plata",
-    "launcher_accent_paint": "Usar el color de la carrocería",
-    "launcher_accent_car_colours": "Colores de la iluminación ambiental del vehículo",
-    "hard_brake": "Frenada brusca",
-    "hard_brake_description": "Se activa una vez por cada frenada de al menos 0,45 g durante un mínimo de 0,3 segundos. Se calcula a partir de la velocidad. El valor indica la desaceleración máxima en centésimas de g (57 = 0,57 g) y vuelve a 0 al cabo de un minuto. Añade una condición como «al menos 60» para detectar solo frenadas más intensas.",
-    "hard_accel": "Aceleración brusca",
-    "hard_accel_description": "Se activa una vez por cada aceleración de al menos 0,35 g durante un mínimo de 0,3 segundos. Se calcula a partir de la velocidad. El valor indica la aceleración máxima en centésimas de g (40 = 0,40 g) y vuelve a 0 al cabo de un minuto. Añade una condición como «al menos 50» para detectar solo aceleraciones más intensas.",
-    "hundredths_g": "Centésimas de g"
+    "insights_schedule_weekly": "AI Insights · Semanal {0}"
   },
   "messages": {
     "logged_out": "Sesión cerrada",
@@ -2354,15 +2324,7 @@
     "draft_forbidden_action": "El borrador validado contiene una acción prohibida.",
     "draft_incomplete_signal": "El paso «{0}» del borrador usa la señal incompleta «{1}». Se requiere cada variable del evento, p. ej. variable:name=MiMarca o speed:units=kmph.",
     "automation_missing_or_forbidden": "Falta la automatización o contiene una acción prohibida.",
-    "automation_schema_mismatch": "La automatización no coincide con el esquema de OverDrive.",
-    "config_headers_invalid": "Las cabeceras adicionales deben ser un objeto JSON con nombres y valores.",
-    "config_headers_too_many": "Hay demasiadas cabeceras adicionales (máximo 16).",
-    "config_header_name_invalid": "Los nombres de las cabeceras solo pueden contener letras, números y guiones.",
-    "config_header_reserved": "Authorization, Content-Type y otras cabeceras de transporte se configuran automáticamente.",
-    "config_header_value_too_long": "El valor de una cabecera es demasiado largo.",
-    "config_header_value_invalid": "El valor de una cabecera contiene caracteres no admitidos.",
-    "config_headers_unprotected": "No se han podido proteger los valores de las cabeceras en este dispositivo.",
-    "config_headers_too_large": "Las cabeceras adicionales son demasiado largas."
+    "automation_schema_mismatch": "La automatización no coincide con el esquema de OverDrive."
   },
   "remote_access": {
     "server": {
@@ -2504,9 +2466,7 @@
       "phrase_parked_no_fix": "ninguna posición GPS registrada desde que OverDrive se inició",
       "phrase_parked_no_odometer": "ninguna lectura de odómetro antes de la última posición GPS",
       "phrase_parked_odometer_unavailable": "odómetro no disponible",
-      "phrase_parked_odometer_lower": "el odómetro marca menos que en la última posición GPS",
-      "unlocked_by_key_button": "La puerta del conductor se ha desbloqueado con el botón de la llave, sin intervención de OverDrive",
-      "unlocked_by_door_handle": "La puerta del conductor se ha desbloqueado con la manilla, sin intervención de OverDrive"
+      "phrase_parked_odometer_lower": "el odómetro marca menos que en la última posición GPS"
     }
   },
   "ipc": {
@@ -2561,19 +2521,7 @@
     "speak_in_the_car": "Hablar en el vehículo",
     "switch_v2l": "Activar o desactivar V2L",
     "unlock_car": "Desbloquear el vehículo",
-    "a_quick_control": "un control rápido",
-    "change_safekeep_uploads": "Cambiar las subidas de SafeKeep",
-    "create_a_share_link": "Crear un enlace para compartir",
-    "delete_old_dashcam_files": "Eliminar archivos antiguos de la cámara de BYD",
-    "delete_recordings": "Eliminar grabaciones",
-    "export_a_backup": "Exportar una copia de seguridad",
-    "format_the_sd_card": "Formatear la tarjeta SD",
-    "listen_to_the_cabin": "Escuchar el micrófono del habitáculo",
-    "record_cabin_audio": "Grabar el audio del habitáculo en los vídeos",
-    "stop_sentry_sooner": "Detener antes el modo Centinela cuando quede poca batería",
-    "turn_off_emergency_disable": "Desactivar la opción «Desactivación de emergencia»",
-    "turn_on_cabin_listener": "Activar la escucha del habitáculo",
-    "turn_off_sentry": "Desactivar el modo Centinela"
+    "a_quick_control": "un control rápido"
   },
   "module_faults": {
     "notice": "Aquí solo se muestran los avisos actuales, sin códigos de avería guardados. OverDrive no envía órdenes de diagnóstico ni modifica nada en el vehículo.",
@@ -2906,8 +2854,7 @@
     "invalid_request": "Solicitud de modo de servicio no válida.",
     "start_failed": "No se pudo iniciar el modo de servicio.",
     "end_failed": "Aún no se pudo restaurar el modo de servicio.",
-    "unknown_route": "Ruta de modo de servicio desconocida.",
-    "blocked": "No se puede iniciar el modo de servicio en este momento ({0})"
+    "unknown_route": "Ruta de modo de servicio desconocida."
   },
   "screen_deterrent": {
     "default_headline": "ESTÁS SIENDO GRABADO",

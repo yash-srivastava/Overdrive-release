@@ -164,5 +164,4 @@
     <string name="glass_seats_not_moved">El asiento no se movió</string>
     <string name="glass_seats_confirm">Confirma en la página Posiciones de asientos</string>
     <string name="glass_seats_pick_hint">Toca una para mover el asiento</string>
-    <string name="glass_unit_rpm">rpm</string>
 </resources>
