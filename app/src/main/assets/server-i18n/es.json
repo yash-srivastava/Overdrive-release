@@ -661,12 +661,12 @@
       "storage_full": "El dispositivo no tiene suficiente espacio de almacenamiento libre.",
       "http_status": "El servicio devolvió HTTP {0}.",
       "network": "No se pudo establecer una conexión de red.",
+      "caller_refused": "OverDrive ha rechazado la solicitud del bot. Reinicia OverDrive y vuelve a intentarlo.",
       "download_failed": "Falló la descarga.",
       "verification_failed": "Falló la verificación del paquete.",
       "install_failed": "Falló la instalación.",
       "unknown_daemon": "El daemon solicitado es desconocido.",
-      "generic": "Consulta los registros del dispositivo para ver los detalles.",
-      "caller_refused": "OverDrive ha rechazado la solicitud del bot. Reinicia OverDrive y vuelve a intentarlo."
+      "generic": "Consulta los registros del dispositivo para ver los detalles."
     },
     "router": {
       "unknown_command": "Comando desconocido. Usa /help para ver los comandos disponibles.",
@@ -912,11 +912,11 @@
         "animal_many": "{0} animales"
       },
       "recording_in_progress": "_Grabación en curso_",
-      "detected_at": "🕒 _Detectado {0}_",
-      "cleared_no_event": "✅ Movimiento cesado: no se grabó ningún evento (se filtró como falsa alerta sin actor).",
       "body": {
         "impact": "Se ha registrado un golpe. Pulsa para revisar la grabación."
-      }
+      },
+      "detected_at": "🕒 _Detectado {0}_",
+      "cleared_no_event": "✅ Movimiento cesado: no se grabó ningún evento (se filtró como falsa alerta sin actor)."
     },
     "media": {
       "video_too_large": "📹 *Clip demasiado grande para enviarlo*\n`{0}` ({1} MB)\nVelo en el dispositivo: supera el límite de 50 MB de Telegram.",
@@ -2084,10 +2084,10 @@
     "trips_recover_also_rescored_one": "También se completaron las puntuaciones de conducción de {0} viaje anterior.",
     "trips_recover_also_rescored_many": "También se completaron las puntuaciones de conducción de {0} viajes anteriores.",
     "trips_recover_rescored_only_one": "No se encontraron viajes faltantes. Se completaron las puntuaciones de conducción de {0} viaje que no las tenía.",
+    "backup_warn_adb_restore_off": "Se ha desactivado la restauración automática de ADB, tal como figuraba en la copia de seguridad. Se conservan los demás ajustes de recuperación de ADB de este vehículo.",
     "trips_recover_rescored_only_many": "No se encontraron viajes faltantes. Se completaron las puntuaciones de conducción de {0} viajes que no las tenían.",
     "trips_recover_no_files": "No se encontraron archivos de telemetría en el almacenamiento de viajes.",
-    "trips_recover_nothing_missing": "No hay viajes faltantes para recuperar: tu historial ya está completo.",
-    "backup_warn_adb_restore_off": "Se ha desactivado la restauración automática de ADB, tal como figuraba en la copia de seguridad. Se conservan los demás ajustes de recuperación de ADB de este vehículo."
+    "trips_recover_nothing_missing": "No hay viajes faltantes para recuperar: tu historial ya está completo."
   },
   "units": {
     "bar": "bar",
@@ -2688,13 +2688,6 @@
     "restore_a_backup": "Restaurar una copia de seguridad",
     "run_an_automation": "Ejecutar una automatización",
     "run_named": "Ejecutar {0}",
-    "save_an_automation": "Guardar una automatización",
-    "send_key_to_screen": "Enviar una tecla a la pantalla del auto",
-    "show_app_on_cluster": "Mostrar una app en la pantalla del panel de instrumentos",
-    "speak_in_the_car": "Hablar en el auto",
-    "switch_v2l": "Activar o desactivar V2L",
-    "unlock_car": "Desbloquear el auto",
-    "a_quick_control": "un control rápido",
     "change_safekeep_uploads": "Cambiar las subidas de SafeKeep",
     "create_a_share_link": "Crear un enlace para compartir",
     "delete_old_dashcam_files": "Eliminar archivos antiguos de la cámara de BYD",
@@ -2710,7 +2703,14 @@
     "turn_on_agent_access": "Activar el acceso de agentes",
     "allow_agent_control": "Permitir que los agentes controlen el vehículo",
     "create_an_agent_token": "Crear un token de agente",
-    "allow_token_control": "Permitir que este token de agente controle el vehículo"
+    "allow_token_control": "Permitir que este token de agente controle el vehículo",
+    "save_an_automation": "Guardar una automatización",
+    "send_key_to_screen": "Enviar una tecla a la pantalla del auto",
+    "show_app_on_cluster": "Mostrar una app en la pantalla del panel de instrumentos",
+    "speak_in_the_car": "Hablar en el auto",
+    "switch_v2l": "Activar o desactivar V2L",
+    "unlock_car": "Desbloquear el auto",
+    "a_quick_control": "un control rápido"
   },
   "module_faults": {
     "notice": "Esta es una vista parcial de advertencias en vivo, no un escaneo de DTC de las ECU. No se envían comandos de diagnóstico ni se cambia ningún estado del vehículo.",
@@ -2942,6 +2942,9 @@
     "hdmi_window_failed": "No se pudo crear la ventana alojada en el área de mapa confirmada del panel",
     "open_factory_mini_map": "Abre el minimapa de fábrica en el panel. Su pantalla compartida no está disponible.",
     "overlay_permission_required": "Activa el permiso de superposición y confirma ambas comprobaciones del área de mapa estacionado antes de proyectar",
+    "surface_lost_trigger": "se ha perdido la superficie de proyección alojada ({0})",
+    "sealion7_window_withdrawn_trigger": "Se ha retirado la ventana del cuadro de instrumentos del Sealion 7 ({0})",
+    "instrument_park_only": "Pon el cambio en P para que OverDrive pueda configurar la navegación del cuadro de instrumentos a pantalla completa",
     "mini_map_position_unverified": "No se pudo verificar la posición de la tarea en la ventana del minimapa de fábrica",
     "aaos_hdmi_oem_only": "El panel HDMI AAOS de BYD expone solo la navegación OEM; la proyección de apps no está disponible en este firmware",
     "single_os_no_surface": "El panel de SO único de BYD no tiene superficie de proyección de apps de Android en este firmware",
@@ -2960,10 +2963,7 @@
     "density_display_changed": "La pantalla del panel cambió antes de la escritura de densidad",
     "density_cast_ended": "La proyección terminó durante el cambio de densidad; la restauración está pendiente",
     "density_refused": "El firmware rechazó o no confirmó el cambio de densidad del panel",
-    "cast_unresolved": "no se pudo proyectar (componente no resuelto o proyección fallida)",
-    "surface_lost_trigger": "se ha perdido la superficie de proyección alojada ({0})",
-    "sealion7_window_withdrawn_trigger": "Se ha retirado la ventana del cuadro de instrumentos del Sealion 7 ({0})",
-    "instrument_park_only": "Pon el cambio en P para que OverDrive pueda configurar la navegación del cuadro de instrumentos a pantalla completa"
+    "cast_unresolved": "no se pudo proyectar (componente no resuelto o proyección fallida)"
   },
   "communicate": {
     "settings_path": "Ajustes > Capa de estado > Comunicación remota",
@@ -3060,10 +3060,6 @@
     "icon_setting_restore_failed": "Aún no se ha restaurado el ajuste del icono de información de la aplicación: {0}",
     "paused_hidden": "En pausa mientras el modo de servicio mantenga oculto OverDrive."
   },
-  "screen_deterrent": {
-    "default_headline": "ESTÁS SIENDO GRABADO",
-    "subtitle": "Grabación de vigilancia en curso"
-  },
   "mcp": {
     "invalid_request": "Solicitud no válida.",
     "method_not_allowed": "Método no permitido",
@@ -3093,5 +3089,9 @@
     "endpoint_note_no_tunnel": "No hay ningún túnel activo. Muse necesita un enlace con una dirección estable. Puedes usar un enlace reservado de zrok, un túnel con nombre de Cloudflare o Tailscale con HTTPS.",
     "endpoint_note_no_stable": "Ninguno de tus enlaces conserva la dirección al reiniciar. Muse necesita un enlace reservado de zrok, un túnel con nombre de Cloudflare o Tailscale con HTTPS.",
     "endpoint_note_checking": "Comprobando tus enlaces. Vuelve a cargar la página en unos instantes."
+  },
+  "screen_deterrent": {
+    "default_headline": "ESTÁS SIENDO GRABADO",
+    "subtitle": "Grabación de vigilancia en curso"
   }
 }

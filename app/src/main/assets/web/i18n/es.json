@@ -406,6 +406,7 @@
     "bs_speed_max_aria": "Velocidad máxima en km/h, 0 para cualquiera",
     "bs_speed_min_aria": "Velocidad mínima en km/h, 0 para cualquiera",
     "bs_speed_not_loaded": "No se pudo leer el rango de velocidad guardado. Recarga la página antes de cambiarlo.",
+    "map_cluster_bars_foreign": "Está seleccionado el diseño de otra aplicación. Desactiva «Cuadro completo» y vuelve a activarlo para usar el de OverDrive.",
     "google_spend_estimate_amounts": "Gasto estimado este mes: {spent} de {limit}",
     "map_cluster_speed": "Mostrar velocidad en el panel de instrumentos",
     "map_cluster_speed_desc": "Superpone tu velocidad actual sobre cualquier cosa proyectada al panel de instrumentos: apps, el mapa o la cámara de punto ciego. El mismo ajuste que en la pantalla Proyección.",
@@ -424,8 +425,7 @@
     "map_cluster_icons_desc": "Oculta los íconos de testigos, asistencias y modos de BYD mientras el panel completo está en ejecución. Las advertencias de fallas y seguridad de BYD siempre permanecen visibles.",
     "map_cluster_bars_restart_hint": "Para reiniciar el panel de instrumentos, usa Diseños personalizados o Proyección en la app del vehículo estando estacionado.",
     "map_cluster_bars_restore": "Restaurar el panel de BYD",
-    "map_cluster_bars_restore_confirm": "¿Restaurar el panel de BYD? Esto elimina el archivo de panel completo. Reinicia el panel de instrumentos después para terminar.",
-    "map_cluster_bars_foreign": "Está seleccionado el diseño de otra aplicación. Desactiva «Cuadro completo» y vuelve a activarlo para usar el de OverDrive."
+    "map_cluster_bars_restore_confirm": "¿Restaurar el panel de BYD? Esto elimina el archivo de panel completo. Reinicia el panel de instrumentos después para terminar."
   },
   "status": {
     "device": "Dispositivo",
@@ -1965,9 +1965,6 @@
     "codec_capability_unknown": "soporte desconocido",
     "fps_clamp_note": "~{actual} fps (solicitados {requested})",
     "unit_fps": "{n} fps",
-    "layout_dashcam_hint": "Para una opción más liviana, graba la cuadrícula 2x2 con la dashcam de OverDrive activada. La reproducción muestra la misma vista de dashcam, y el vehículo usa mucha menos CPU y no pierde fotogramas.",
-    "values_rejected_all": "No se aplicaron cambios — valores rechazados: {fields}",
-    "kept_old_values": "{applied} — pero se conservaron los valores anteriores para: {fields}",
     "driving_resolution": "Resolución durante la conducción",
     "driving_resolution_desc": "Tamaño del mosaico que se graba con el vehículo encendido. Una resolución menor reduce la carga de la unidad central y mejora la fluidez del vídeo. El modo Centinela siempre graba a la resolución nativa. El cambio se aplicará en el próximo trayecto.",
     "driving_resolution_native": "Nativa",
@@ -1990,7 +1987,10 @@
     "simple_state_car_on": "Activado. Graba siempre que el vehículo esté encendido.",
     "simple_state_close": "Activado. Graba cuando se acerca algo.",
     "simple_sound": "Grabar sonido en el habitáculo",
-    "simple_today": "{n} hoy"
+    "simple_today": "{n} hoy",
+    "layout_dashcam_hint": "Para una opción más liviana, graba la cuadrícula 2x2 con la dashcam de OverDrive activada. La reproducción muestra la misma vista de dashcam, y el vehículo usa mucha menos CPU y no pierde fotogramas.",
+    "values_rejected_all": "No se aplicaron cambios — valores rechazados: {fields}",
+    "kept_old_values": "{applied} — pero se conservaron los valores anteriores para: {fields}"
   },
   "events": {
     "select_date": "Seleccionar fecha",
@@ -3820,11 +3820,11 @@
     "tiles_unavailable": "Mapa no disponible: comprueba la conexión a internet",
     "follow_vehicle": "Seguir vehículo",
     "zoom_in": "Acercar",
+    "osm_contributors": "Colaboradores de OpenStreetMap",
     "zoom_out": "Alejar",
     "gps_cached": "{ago} (en caché)",
     "gps_stale": "{ago} (desactualizado)",
-    "no_gps": "Sin GPS",
-    "osm_contributors": "Colaboradores de OpenStreetMap"
+    "no_gps": "Sin GPS"
   },
   "pip": {
     "select_camera": "Seleccionar cámara",
@@ -4904,8 +4904,6 @@
     "climate_preset_invalid_duration": "Elige un tiempo de ejecución compatible.",
     "climate_preset_invalid_airflow": "Elige una dirección de flujo de aire compatible.",
     "climate_preset_invalid_seat_heat": "Elige un nivel de calefacción de asiento compatible.",
-    "qc_saving": "Espera a que termine el guardado actual del botón del panel.",
-    "act_ivi_reboot": "Reiniciar el IVI",
     "exclusive_capture": "Captura exclusiva de botones",
     "exclusive_capture_desc": "Intercepta las pulsaciones de los botones del volante antes de que las reciba el vehículo. La acción asignada sustituye por completo a la original, incluidas las de Teléfono, Modo, Silencio y la pulsación larga de Voz. Los botones sin asignar funcionan como siempre.",
     "exclusive_capture_active": "Activa",
@@ -4921,7 +4919,9 @@
     "btn_wheel_down": "Girar la rueda hacia abajo",
     "btn_cluster_return": "Volver en el cuadro de instrumentos",
     "btn_right_custom": "Botón personalizable",
-    "media_source_next": "Siguiente fuente de audio"
+    "media_source_next": "Siguiente fuente de audio",
+    "qc_saving": "Espera a que termine el guardado actual del botón del panel.",
+    "act_ivi_reboot": "Reiniciar el IVI"
   },
   "voice_assistant": {
     "command_language": "Idioma de los comandos",
@@ -5040,13 +5040,13 @@
     "patience_quick": "Rápida",
     "patience_normal": "Normal",
     "patience_relaxed": "Relajada",
-    "patience_hint": "Cuánta pausa termina tu solicitud. Elige Relajada si OverDrive responde antes de que termines.",
-    "enroll_voice_rematch": "entrena de nuevo para agregar coincidencia de voz",
     "state_push_to_talk_wake_off": "Solo pulsar para hablar (palabra de activación desactivada)",
     "state_push_to_talk_plain": "Solo pulsar para hablar",
     "reason_no_cloud_voice": "Indica el modelo de transcripción, el de síntesis de voz y la voz en los ajustes del proveedor.",
     "wake_word_title": "Escuchar la palabra de activación",
-    "wake_word_desc": "Activa el asistente al decir «OverDrive». Desactiva esta opción para iniciarlo solo con un botón asignado, como el de voz del volante. En ese caso, los micrófonos del habitáculo solo funcionarán mientras hables."
+    "wake_word_desc": "Activa el asistente al decir «OverDrive». Desactiva esta opción para iniciarlo solo con un botón asignado, como el de voz del volante. En ese caso, los micrófonos del habitáculo solo funcionarán mientras hables.",
+    "patience_hint": "Cuánta pausa termina tu solicitud. Elige Relajada si OverDrive responde antes de que termines.",
+    "enroll_voice_rematch": "entrena de nuevo para agregar coincidencia de voz"
   },
   "trip_briefing": {
     "tab": "Sugerencia de viaje",
@@ -7162,6 +7162,16 @@
     "safe_zones_bluetooth_unknown_detail": "La ubicación es incierta, por lo que OverDrive mantiene el Bluetooth disponible.",
     "safe_zones_bluetooth_waiting_detail": "El alejamiento está confirmado, pero OverDrive está esperando el estado actual del vehículo y de la radio para permitir la anulación de zona segura.",
     "safe_zones_bluetooth_waiting_lock_detail": "El Bluetooth permanece disponible hasta que OverDrive confirme el alejamiento del teléfono.",
+    "sealion7_walk_away": "Exigir la señal «Lejos» antes de bloquear al perder la conexión",
+    "bluetooth_walk_away_desc": "Calibra «Cerca» y «Lejos» en el modo avanzado. Una desconexión solo cuenta para el bloqueo tras varias lecturas de señal débil. Para confirmar el bloqueo se suman el tiempo en «Lejos» y el de confirmación de la desconexión.",
+    "sealion7_walk_away_lock_detail": "Todos los teléfonos activos deben haber registrado «Lejos» recientemente. La desconexión solo permite confirmar que te has alejado si antes se detectó «Lejos».",
+    "keyfob_d50f_lock": "Bloquear el vehículo al alejarse la llave (experimental, D50F)",
+    "keyfob_d50f_lock_desc": "Permite bloquear este vehículo D50F al confirmar que la llave se ha alejado, aunque la opción anterior limite la función a la detección. Requiere «Detección de la llave», «Bloquear al alejarse la llave» y «Bloqueo automático». Se mantienen la vista previa de la monitorización y las comprobaciones de encendido, puertas y llave en el interior. Haz la primera prueba con la vista previa de la monitorización activada.",
+    "keyfob_di5_probe": "Experimental: prueba de detección de la llave física (DiLink 5)",
+    "keyfob_di5_probe_desc": "Esta prueba solo detecta la llave y sirve para que nos envíes un registro de Cámara. Mientras esté activa, OverDrive escucha la señal de la llave física y anota lo que recibe en el registro de Cámara. No bloquea ni desbloquea el vehículo ni cambia las reglas de proximidad. Funciona incluso con el acceso por proximidad desactivado. Actívala y guarda los cambios. Con la llave, aléjate del vehículo bloqueado y vuelve a acercarte. Después, envía un registro de Cámara y desactiva la prueba.",
+    "phone_disconnection_without_away": "El teléfono se ha desconectado sin que se detectara «Lejos» varias veces. El bloqueo al alejarse está en pausa.",
+    "keyfob_paused": "Detección de la llave en pausa",
+    "keyfob_reason_vehicle_on_only": "La monitorización con el vehículo estacionado está en pausa. Comprueba el modo de funcionamiento y el umbral de batería en los ajustes del modo Centinela.",
     "server": {
       "no_parked_position": "{message}; sin posición de estacionamiento ({reason})",
       "no_parked_position_driven": "{message}; sin posición de estacionamiento (el vehículo recorrió {km} km desde su última posición GPS)",
@@ -7293,6 +7303,8 @@
       "phrase_collector_no_app": "recolector no iniciado: app del vehículo no disponible",
       "phrase_collector_unpaired": "recolector no iniciado: un teléfono de confianza ya no está emparejado",
       "phrase_collector_stopping": "recolector no iniciado: el monitor anterior aún se está deteniendo",
+      "unlocked_by_key_button": "La puerta del conductor se ha desbloqueado con el botón de la llave, sin intervención de OverDrive",
+      "unlocked_by_door_handle": "La puerta del conductor se ha desbloqueado con la manilla, sin intervención de OverDrive",
       "door_front_left_open": "puerta delantera izquierda abierta",
       "door_front_left_unknown": "puerta delantera izquierda desconocida",
       "door_front_right_open": "puerta delantera derecha abierta",
@@ -7304,20 +7316,8 @@
       "door_hood_open": "capó abierto",
       "door_hood_unknown": "capó desconocido",
       "door_trunk_open": "baúl abierto",
-      "door_trunk_unknown": "baúl desconocido",
-      "unlocked_by_key_button": "La puerta del conductor se ha desbloqueado con el botón de la llave, sin intervención de OverDrive",
-      "unlocked_by_door_handle": "La puerta del conductor se ha desbloqueado con la manilla, sin intervención de OverDrive"
-    },
-    "sealion7_walk_away": "Exigir la señal «Lejos» antes de bloquear al perder la conexión",
-    "bluetooth_walk_away_desc": "Calibra «Cerca» y «Lejos» en el modo avanzado. Una desconexión solo cuenta para el bloqueo tras varias lecturas de señal débil. Para confirmar el bloqueo se suman el tiempo en «Lejos» y el de confirmación de la desconexión.",
-    "sealion7_walk_away_lock_detail": "Todos los teléfonos activos deben haber registrado «Lejos» recientemente. La desconexión solo permite confirmar que te has alejado si antes se detectó «Lejos».",
-    "keyfob_d50f_lock": "Bloquear el vehículo al alejarse la llave (experimental, D50F)",
-    "keyfob_d50f_lock_desc": "Permite bloquear este vehículo D50F al confirmar que la llave se ha alejado, aunque la opción anterior limite la función a la detección. Requiere «Detección de la llave», «Bloquear al alejarse la llave» y «Bloqueo automático». Se mantienen la vista previa de la monitorización y las comprobaciones de encendido, puertas y llave en el interior. Haz la primera prueba con la vista previa de la monitorización activada.",
-    "keyfob_di5_probe": "Experimental: prueba de detección de la llave física (DiLink 5)",
-    "keyfob_di5_probe_desc": "Esta prueba solo detecta la llave y sirve para que nos envíes un registro de Cámara. Mientras esté activa, OverDrive escucha la señal de la llave física y anota lo que recibe en el registro de Cámara. No bloquea ni desbloquea el vehículo ni cambia las reglas de proximidad. Funciona incluso con el acceso por proximidad desactivado. Actívala y guarda los cambios. Con la llave, aléjate del vehículo bloqueado y vuelve a acercarte. Después, envía un registro de Cámara y desactiva la prueba.",
-    "phone_disconnection_without_away": "El teléfono se ha desconectado sin que se detectara «Lejos» varias veces. El bloqueo al alejarse está en pausa.",
-    "keyfob_paused": "Detección de la llave en pausa",
-    "keyfob_reason_vehicle_on_only": "La monitorización con el vehículo estacionado está en pausa. Comprueba el modo de funcionamiento y el umbral de batería en los ajustes del modo Centinela."
+      "door_trunk_unknown": "baúl desconocido"
+    }
   },
   "widgetBuilder": {
     "title": "Creador de widgets",
