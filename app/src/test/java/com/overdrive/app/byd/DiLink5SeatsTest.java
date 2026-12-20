@@ -149,9 +149,13 @@ public class DiLink5SeatsTest {
                 "public boolean setSeatVentilation(int position, int level) {");
         assertTrue(heating.contains("\"setSeatHeatingState\", position, normalizedLevel"));
         assertFalse(heating.contains("Ventilat"));
+        // seat-levels: both writes cap at the seat's top as the write's process knows it (DiLink 5's app process takes
+        // the level the daemon's seat route already checked)
+        assertTrue(heating.contains("Math.min(level, seatTopForWrite(position, true)) + 1"));
         String venting = between(collector, "public boolean setSeatVentilation(int position, int level) {",
                 "private boolean confirmSeatClimateWrite(");
         assertTrue(venting.contains("getMethod(\"setSeatVentilatingState\", int.class, int.class)"));
+        assertTrue(venting.contains("Math.min(level, seatTopForWrite(position, false)) + 1"));
         assertTrue(venting.contains("readSeatClimateNow(false, position)"));
         assertFalse(venting.contains("setSeatHeatingState"));
         String readNow = between(collector, "public int readSeatClimateNow(boolean heat, int area) {",

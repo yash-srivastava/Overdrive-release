@@ -23735,7 +23735,7 @@ public class BydDataCollector {
             // SDK method: settingDevice.setSeatHeatingState(position, normalizedLevel)
             // Level normalization: coerceIn(level, 0, top) + 1 → 0→1(off), 1→2(low), 2→3(high),
             // and 3→4 (BYD's SEAT_HEATING_LEVEL3) only on a seat proven to have it.
-            int normalizedLevel = Math.min(level, getSeatHeatingTopLevel(position)) + 1;
+            int normalizedLevel = Math.min(level, seatTopForWrite(position, true)) + 1;
             Object result = BydDeviceHelper.callMethod(settingDevice, "setSeatHeatingState", position, normalizedLevel);
             boolean accepted =
                     result instanceof Integer && ((Integer) result).intValue() == 0;
@@ -23763,7 +23763,7 @@ public class BydDataCollector {
             }
             // Level normalization: coerceIn(level, 0, top) + 1 → 0→1(off), 1→2(low), 2→3(high),
             // and 3→4(max) only on a seat proven to have it.
-            int normalizedLevel = Math.min(level, getSeatCoolingTopLevel(position)) + 1;
+            int normalizedLevel = Math.min(level, seatTopForWrite(position, false)) + 1;
 
             // Capability probe via BYDAutoSettingDevice.hasFeature() — ADVISORY ONLY. A trim
             // without ventilated seats (e.g. Atto 3 base) reports NOT_HAS_THE_FEATURE, which is
@@ -24742,21 +24742,23 @@ public class BydDataCollector {
     /** Highest cooling level of seat 1/2: 3 once the seat has proven it, otherwise 2. */
     public int getSeatCoolingTopLevel(int position) {
         if (position < 1 || position > 2) return SeatTopLevels.USUAL;
-        long now = SystemClock.elapsedRealtime();
         SeatTopLevels tops = seatTops();
+        // Only BYD100F reads the car service's range (and the clock for its retry).
         if (tops.top(position, false) < SeatTopLevels.THIRD && !seatCoolRangeRead
-                && now >= seatCoolRangeRetryAtMs
                 && com.overdrive.app.camera.DiLink100Platform.isByd100f()) {
-            int max = SeatVentilationRange.readFrontMax();
-            if (max == SeatVentilationRange.NOT_READ) {
-                seatCoolRangeRetryAtMs = now + SEAT_COOL_RANGE_RETRY_MS;
-            } else {
-                seatCoolRangeRead = true;
-                if (max >= 3) {
-                    proveSeatTop(1, false, "the car service's range");
-                    proveSeatTop(2, false, "the car service's range");
+            long now = SystemClock.elapsedRealtime();
+            if (now >= seatCoolRangeRetryAtMs) {
+                int max = SeatVentilationRange.readFrontMax();
+                if (max == SeatVentilationRange.NOT_READ) {
+                    seatCoolRangeRetryAtMs = now + SEAT_COOL_RANGE_RETRY_MS;
+                } else {
+                    seatCoolRangeRead = true;
+                    if (max >= 3) {
+                        proveSeatTop(1, false, "the car service's range");
+                        proveSeatTop(2, false, "the car service's range");
+                    }
+                    logger.info("Seat cooling range from the car service: max=" + max);
                 }
-                logger.info("Seat cooling range from the car service: max=" + max);
             }
         }
         proveSeatTopFromSnapshot(position, false);
@@ -24772,6 +24774,22 @@ public class BydDataCollector {
         if (position < 1 || position > 2) return SeatTopLevels.USUAL;
         proveSeatTopFromSnapshot(position, true);
         return seatTops().top(position, true);
+    }
+
+    /**
+     * The top level a seat write is capped at. DiLink 5's writes run in the app process, whose proofs live in memory
+     * only, while the daemon's seat route already checked the level against its own (kept) proof: there the level the
+     * daemon took stands, so a reboot can't quietly turn its third level into high.
+     */
+    private int seatTopForWrite(int position, boolean heat) {
+        boolean producer;
+        try {
+            producer = isDiLink5ProducerProcess();
+        } catch (Throwable noProcess) {
+            producer = false;
+        }
+        if (producer) return SeatTopLevels.THIRD;
+        return heat ? getSeatHeatingTopLevel(position) : getSeatCoolingTopLevel(position);
     }
 
     /** SDK cooling value as a level (-1 when unknown); a 4 proves the seat's max level. */

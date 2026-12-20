@@ -1264,6 +1264,8 @@ public final class VehicleCommandRouter {
         public Capability cloudCapability() {
             return cloudFallbackSafe ? Capability.AVAILABLE : Capability.NONE;
         }
+        /** The level the SDK write asks for: 0..3 (3 a seat's third level, checked against the seat first). */
+        public int sdkLevel() { return sdkLevel; }
         public Capability sdkCapability() { return Capability.AVAILABLE; }
         // SDK_FIRST (not CLOUD_FIRST): the local setSeatHeatingState(position,level) is
         // genuinely PER-SEAT, whereas the cloud VENTILATIONHEATING command is COMPOSITE —
@@ -1326,6 +1328,8 @@ public final class VehicleCommandRouter {
         public Capability cloudCapability() {
             return cloudFallbackSafe ? Capability.AVAILABLE : Capability.NONE;
         }
+        /** The level the SDK write asks for: 0..3 (3 a seat's third level, checked against the seat first). */
+        public int sdkLevel() { return sdkLevel; }
         public Capability sdkCapability() { return Capability.AVAILABLE; }
         // SDK_FIRST — same rationale as SeatHeatCommand: the local setSeatVentilation
         // (position,level) is per-seat; the cloud path is a composite that would drive

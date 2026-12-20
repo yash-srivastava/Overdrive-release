@@ -320,6 +320,9 @@ public final class VehicleControlCatalog {
                 // cloud both have three levels, so retain "medium" as a high alias without
                 // advertising it or allowing the old raw "3" value through.
                 if (isSeatClimateControl() && "medium".equalsIgnoreCase(value)) return "high";
+                // seat-levels: a seat's third level is no advertised option; the seat's own handler takes it only
+                // where the seat proved one, and refuses it everywhere else
+                if (isSeatClimateControl() && SEAT_THIRD.equalsIgnoreCase(value)) return SEAT_THIRD;
                 if (options == null) return null;
                 for (String option : options) {
                     if (option.equalsIgnoreCase(value)) return option;
