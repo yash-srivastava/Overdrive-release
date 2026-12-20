@@ -634,6 +634,8 @@ public class Conditions {
         // Where an app's window is visible, and Android's audio mode: read live (condition-only).
         addCondition(new AppWindowCondition());
         addCondition(new AudioModeCondition());
+        // Whether an app has a live process, shown or in the background: read live from /proc (condition-only).
+        addCondition(new AppRunningCondition());
         // Steering-wheel key press (trigger-only). Never published into the state map:
         // evaluated only by the key-grab fast path, Automations.matchKeyNow.
         addCondition(new SteeringKeyTrigger());
