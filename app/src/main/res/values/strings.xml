@@ -1963,6 +1963,8 @@
     <string name="home_recovery_reset_desc">Clears the launcher\'s layouts, settings and permissions, then starts it fresh.</string>
     <string name="home_recovery_reset_confirm_title">Reset OverDrive Launcher?</string>
     <string name="home_recovery_reset_confirm_text">Its home layouts, bar and dock settings and permissions are cleared, and it starts as if new. OverDrive\'s own settings and recordings aren\'t touched.</string>
+    <!-- lv2-contribaudit: this build of OverDrive carries no launcher (a contributor's own): the launcher's licence is activated only with the official app -->
+    <string name="home_recovery_reset_confirm_contributor">Its home layouts, bar and dock settings and permissions are cleared, and it starts as if new. Its Pro licence is cleared too, and only the official OverDrive app can activate it again. OverDrive\'s own settings and recordings aren\'t touched.</string>
     <string name="home_recovery_restore_byd_desc">Gives the home screen and the bar back to BYD and turns OverDrive Launcher off.</string>
     <string name="home_recovery_keep">Keep %1$s as the home screen</string>
     <string name="home_recovery_keep_unset">Don\'t put OverDrive home back</string>
