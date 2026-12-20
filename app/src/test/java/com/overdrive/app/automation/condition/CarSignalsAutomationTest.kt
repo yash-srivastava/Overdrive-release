@@ -83,7 +83,10 @@ class CarSignalsAutomationTest {
                 CarSignals.Type.ENUM -> {
                     val words = (value as? EnumType)?.options?.map { it.id }?.toSet()
                     assertNotNull(s.key, words)
-                    for (o in s.options) assertTrue("${s.key} option ${o.value}", o.value in words!!)
+                    // seat-levels: a word only the launcher's own reading says (a seat's third level, "max", which the
+                    // automations call high) is no condition word; every other one is
+                    for (o in s.options) if (!o.homeOnly) assertTrue("${s.key} option ${o.value}", o.value in words!!)
+                    for (o in s.options) if (o.homeOnly) assertTrue("${s.key} ${o.value}", s.source == CarSignals.Source.HOME)
                 }
                 CarSignals.Type.TEXT -> assertTrue(s.key, value is StringType)
             }

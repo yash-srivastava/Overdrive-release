@@ -72,14 +72,19 @@ class CardValues(private val values: Map<String, Any?>, val currency: String = "
 /**
  * Car controls: what the car's core can do: [available] false while it can't run any (an older core, core away;
  * [older] says it is the first); [unsupported] the controls it can't do on this car (com.overdrive.glasskit.car.CarControls
- * ids); [locked] the ones a Launcher Mode locks now. Immutable, equal by content.
+ * ids); [locked] the ones a Launcher Mode locks now; seat-levels: [more] the cycles whose choices past their usual ones
+ * this car has (CarControls.Control.usual: a seat with a third level). Immutable, equal by content.
  */
 data class CardControls(
     val available: Boolean = false,
     val unsupported: Set<String> = emptySet(),
     val locked: Set<String> = emptySet(),
     val older: Boolean = false,
-)
+    val more: Set<String> = emptySet(),
+) {
+    /** seat-levels: how many of [c]'s choices this car takes: all of them where it has [more], else its usual ones. */
+    fun choices(c: com.overdrive.glasskit.car.CarControls.Control): Int = if (c.id in more) c.options.size else c.usual
+}
 
 /**
  * lv2-weather: the weather where the car is, as core last fetched it (Open-Meteo, through the widgets extension).
@@ -300,6 +305,11 @@ data class CardClimate(
      * whose seats ventilate but don't heat, or the owner's choice) or [SEAT_KEY_NONE] (no seat key).
      */
     val seatKey: Int = SEAT_KEY_HEAT,
+    /**
+     * seat-levels: the seat key's top level: 2 (off, low, high), or 3 where the driver's seat has a third level of the
+     * key's function, as the car proved it.
+     */
+    val seatKeyTop: Int = 2,
 ) {
     companion object {
         const val SEAT_KEY_NONE = 0

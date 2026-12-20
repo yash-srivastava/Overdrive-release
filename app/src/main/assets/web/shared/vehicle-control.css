@@ -807,8 +807,8 @@ html.vc-mode-immersive .vc-view-to-3d { display: none; }
 .vc-tile.active { background: var(--primary-soft); color: var(--primary); }
 .vc-tile.on svg,
 .vc-tile.active svg { background: var(--primary); color: var(--on-primary); }
-.vc-tile.heat.on1, .vc-tile.heat.on2 { background: var(--danger-soft); color: var(--danger); }
-.vc-tile.heat.on1 svg, .vc-tile.heat.on2 svg { background: var(--danger); color: var(--on-primary); }
+.vc-tile.heat.on1, .vc-tile.heat.on2, .vc-tile.heat.on3 { background: var(--danger-soft); color: var(--danger); }
+.vc-tile.heat.on1 svg, .vc-tile.heat.on2 svg, .vc-tile.heat.on3 svg { background: var(--danger); color: var(--on-primary); }
 .vc-tile.cool.on1, .vc-tile.cool.on2, .vc-tile.cool.on3 { background: var(--tertiary-soft); color: var(--tertiary); }
 .vc-tile.cool.on1 svg, .vc-tile.cool.on2 svg, .vc-tile.cool.on3 svg { background: var(--tertiary); color: var(--on-primary); }
 /* State is never colour-only: a dot marks an engaged control, two or three dots the seat level. */

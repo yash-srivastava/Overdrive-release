@@ -211,7 +211,7 @@ public final class VehicleSnapshot implements Parcelable {
     public int ventOnly;
     /** The car's raw air-direction mode. */
     public int airDirection;
-    /** 0 off, 1 low, 2 high; indexed SEAT_DRIVER, SEAT_PASSENGER. */
+    /** 0 off, 1 low, 2 high, 3 a third level on a seat that has one; indexed SEAT_DRIVER, SEAT_PASSENGER. */
     public final int[] seatHeat = new int[2];
     public final int[] seatVent = new int[2];
     public int steeringHeat;
@@ -240,6 +240,14 @@ public final class VehicleSnapshot implements Parcelable {
      * doesn't (or an older core).
      */
     public int maxCool;
+    /**
+     * seat-levels (appended on the wire): each front seat's top heating level as core decided it from the car: 2 (off,
+     * low, high) or 3 (the seat proved a third level), UNKNOWN from an older core (take 2). Indexed SEAT_DRIVER,
+     * SEAT_PASSENGER. Core's seat route refuses a level above it.
+     */
+    public final int[] seatHeatTop = new int[2];
+    /** seat-levels (appended on the wire): the same for each front seat's ventilation. */
+    public final int[] seatVentTop = new int[2];
 
     // ── ADAS ─────────────────────────────────────────────────────────────────────────────────────────────────────
     /** Adaptive cruise engaged. */
@@ -369,6 +377,7 @@ public final class VehicleSnapshot implements Parcelable {
             pm25In = UNKNOWN; pm25Out = UNKNOWN; climateZones = UNKNOWN;
             fill(seatHeatFitted, UNKNOWN); fill(seatVentFitted, UNKNOWN); // seatcaps
             maxCool = UNKNOWN; // climate-parity
+            fill(seatHeatTop, UNKNOWN); fill(seatVentTop, UNKNOWN); // seat-levels
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = UNKNOWN; accSetKmh = UNKNOWN; laneAssist = UNKNOWN; laneWarn = UNKNOWN;
@@ -434,6 +443,8 @@ public final class VehicleSnapshot implements Parcelable {
             System.arraycopy(o.seatHeatFitted, 0, seatHeatFitted, 0, 2); // seatcaps
             System.arraycopy(o.seatVentFitted, 0, seatVentFitted, 0, 2);
             maxCool = o.maxCool; // climate-parity
+            System.arraycopy(o.seatHeatTop, 0, seatHeatTop, 0, 2); // seat-levels
+            System.arraycopy(o.seatVentTop, 0, seatVentTop, 0, 2);
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = o.accActive; accSetKmh = o.accSetKmh; laneAssist = o.laneAssist; laneWarn = o.laneWarn;
@@ -509,7 +520,8 @@ public final class VehicleSnapshot implements Parcelable {
                 || !same(cabinTempC, o.cabinTempC) || !same(outsideTempC, o.outsideTempC) || pm25In != o.pm25In
                 || pm25Out != o.pm25Out || climateZones != o.climateZones
                 || !same(seatHeatFitted, o.seatHeatFitted) || !same(seatVentFitted, o.seatVentFitted) // seatcaps
-                || maxCool != o.maxCool) { // climate-parity
+                || maxCool != o.maxCool // climate-parity
+                || !same(seatHeatTop, o.seatHeatTop) || !same(seatVentTop, o.seatVentTop)) { // seat-levels
             mask |= GROUP_CLIMATE;
         }
         if (accActive != o.accActive || accSetKmh != o.accSetKmh || laneAssist != o.laneAssist
@@ -615,6 +627,7 @@ public final class VehicleSnapshot implements Parcelable {
                 p.writeInt(climateZones); // appended
                 ParcelGroups.writeInts(p, seatHeatFitted); ParcelGroups.writeInts(p, seatVentFitted); // seatcaps: appended
                 p.writeInt(maxCool); // climate-parity: appended
+                ParcelGroups.writeInts(p, seatHeatTop); ParcelGroups.writeInts(p, seatVentTop); // seat-levels: appended
                 break;
             case GROUP_ADAS:
                 p.writeInt(accActive); p.writeInt(accSetKmh); p.writeInt(laneAssist); p.writeInt(laneWarn);
@@ -695,6 +708,8 @@ public final class VehicleSnapshot implements Parcelable {
                 // seatcaps: appended; an older writer leaves them unknown
                 ParcelGroups.readInts(p, end, seatHeatFitted, u); ParcelGroups.readInts(p, end, seatVentFitted, u);
                 maxCool = ParcelGroups.readInt(p, end, u); // climate-parity: appended; an older writer leaves it unknown
+                // seat-levels: appended; an older writer leaves them unknown
+                ParcelGroups.readInts(p, end, seatHeatTop, u); ParcelGroups.readInts(p, end, seatVentTop, u);
                 break;
             case GROUP_ADAS:
                 accActive = ParcelGroups.readInt(p, end, u); accSetKmh = ParcelGroups.readInt(p, end, u);
