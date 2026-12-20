@@ -97,7 +97,7 @@ final class OneDriveDestination implements Destination {
         Request req = new Request.Builder().url(job.state.optString("uploadUrl")).get().build();
         try (Response r = job.execute(http, req)) {
             String body = Http.body(r);
-            if (r.code() == 404) return adoptIfComplete(job);
+            if (sessionUrlGone(r.code())) return adoptIfComplete(job);
             if (!r.isSuccessful()) throw Http.error("OneDrive status", r, body);
             // No ranges left: every byte arrived and only the commit is outstanding.
             return nextExpected(new JSONObject(body), job.length);
@@ -106,6 +106,17 @@ final class OneDriveDestination implements Destination {
         } catch (Exception e) {
             throw DestError.network(e);
         }
+    }
+
+    /**
+     * Whether the upload session URL says the session can't be used any more. That URL is
+     * pre-authorised and gets no account token, so a 401 there ("expiredToken") means the session's
+     * own token expired, not the sign-in: a reconnect can't fix it, a new session does. A 404 means
+     * the session is gone. Both go through {@link #adoptIfComplete}, which ends in SESSION_GONE (a
+     * new session) unless the upload had already finished. Account calls keep their 401 handling.
+     */
+    static boolean sessionUrlGone(int code) {
+        return code == 404 || code == 401;
     }
 
     /**
@@ -183,7 +194,7 @@ final class OneDriveDestination implements Destination {
                 return job.length;
             }
             if (r.code() == 202) return nextExpected(new JSONObject(body), offset + len);
-            if (r.code() == 404) return adoptIfComplete(job);
+            if (sessionUrlGone(r.code())) return adoptIfComplete(job);
             if (r.code() == 416) return confirmed(job);
             throw Http.error("OneDrive upload", r, body);
         } catch (DestError e) {
