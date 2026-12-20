@@ -12,11 +12,19 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Daemon-owned, opt-in Braveheart release checks with durable request intervals. */
+/**
+ * Daemon-owned, opt-in Braveheart release checks with durable request intervals. updnotice: with automatic updates
+ * off, the same bounds run a notify-only check for the OverDrive Launcher's update notice ({@link UpdateNotice}),
+ * and only while a launcher sees the car on and parked; it never downloads.
+ */
 public final class AutoUpdateScheduler {
     private static final DaemonLogger logger = DaemonLogger.getInstance("CameraDaemon");
     private static ScheduledExecutorService executor;
     private static final AtomicBoolean checking = new AtomicBoolean(false);
+    // updnotice: a launcher's feed came on and one notice check is due soon
+    private static final AtomicBoolean kicked = new AtomicBoolean(false);
+    /** updnotice: a launcher just started taking snapshots: the notice check looks this long after (it sees the car). */
+    private static final long KICK_DELAY_S = 20;
     private static volatile Context appContext;
     private static volatile String lastAdmissionRefusal;
 
@@ -32,6 +40,8 @@ public final class AutoUpdateScheduler {
         final Context app = application != null ? application : context;
         appContext = app;
         executor = Executors.newSingleThreadScheduledExecutor(com.overdrive.app.daemon.DaemonThreads.factory("AutoUpdateCheck", com.overdrive.app.daemon.DaemonThreads.Work.CLOUD));
+        // updnotice: the offer the last check kept for the launcher, while still newer than this build
+        executor.execute(UpdateNotice::load);
         // Probe on startup; persistent timing bounds requests to 6h/30m/backoff.
         // The five-minute local poll never forces a config reload when disabled.
         executor.scheduleWithFixedDelay(() -> {
@@ -40,12 +50,148 @@ public final class AutoUpdateScheduler {
             try { checkOnce(app); }
             catch (Throwable t) { logger.error("Auto-update check crashed", t); }
         }, 0, 5, TimeUnit.MINUTES);
+        // updnotice: a launcher came (it sees where the car is): its notice check, if due, without the 5-minute wait
+        com.overdrive.app.rails.host.RailsHost.setFeedOnListener(() -> kickNotice(app));
     }
 
     public static synchronized void stop() {
+        com.overdrive.app.rails.host.RailsHost.setFeedOnListener(null);
         if (executor != null) executor.shutdownNow();
         executor = null;
         appContext = null;
+    }
+
+    private static boolean autoInstallOn() {
+        try {
+            return UnifiedConfigManager.isAutoUpdateEnabled();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** updnotice: why the launcher's notice check may not run now, or null when it may. Pure. */
+    static String noticeRefusal(boolean autoInstall, boolean mayOffer, boolean parkedOn) {
+        if (autoInstall) return "automatic updates on";
+        if (!mayOffer) return "no update notice on this core";
+        if (!parkedOn) return "no launcher sees the car on and parked";
+        return null;
+    }
+
+    /** updnotice: one notice check {@link #KICK_DELAY_S} from now (a launcher's feed came on); never the automatic path. */
+    private static void kickNotice(Context app) {
+        ScheduledExecutorService ex;
+        synchronized (AutoUpdateScheduler.class) { ex = executor; }
+        if (ex == null || ex.isShutdown() || !kicked.compareAndSet(false, true)) return;
+        try {
+            ex.schedule(() -> {
+                kicked.set(false);
+                if (com.overdrive.app.priority.ReversePriority.held()) return;
+                try {
+                    if (AutoUpdateAttemptState.mayCheck()) checkNotice(app);
+                } catch (Throwable t) {
+                    logger.error("Update notice check crashed", t);
+                }
+            }, KICK_DELAY_S, TimeUnit.SECONDS);
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            kicked.set(false);
+        }
+    }
+
+    /**
+     * updnotice: the launcher's update notice's release check, notify only: what it finds is kept in
+     * {@link UpdateNotice} (or forgotten), with the same durable 6 h interval and failure backoff as the automatic check.
+     * Only with automatic updates off, on a core that may offer one, while a launcher sees the car on and parked.
+     */
+    private static void checkNotice(Context context) {
+        String why;
+        try {
+            why = noticeRefusal(autoInstallOn(), UpdateNotice.mayOffer(),
+                    com.overdrive.app.rails.host.RailsHost.launcherSeesParkedOn());
+        } catch (Throwable t) {
+            why = "update notice admission unavailable";
+        }
+        if (why != null) {
+            refuse(why);
+            return;
+        }
+        if (!checking.compareAndSet(false, true)) return;
+        lastAdmissionRefusal = null;
+        logger.info("Update notice: checking the Braveheart release (a launcher sees the car on and parked)");
+        final AppUpdater updater;
+        try { updater = new AppUpdater(context); }
+        catch (Throwable t) {
+            checking.set(false);
+            logger.error("Update notice: updater initialization failed", t);
+            return;
+        }
+        final AtomicBoolean resolved = new AtomicBoolean(false);
+        ScheduledExecutorService owner;
+        synchronized (AutoUpdateScheduler.class) { owner = executor; }
+        if (owner != null && !owner.isShutdown()) {
+            owner.schedule(() -> {
+                if (resolved.compareAndSet(false, true)) {
+                    logger.warn("Update notice: release check timed out");
+                    AutoUpdateAttemptState.checkFailed();
+                    updater.cancel();
+                    updater.close();
+                    checking.set(false);
+                }
+            }, 90, TimeUnit.SECONDS);
+        }
+        try {
+            updater.checkForUpdate(new AppUpdater.UpdateCallback() {
+                @Override public void onUpdateAvailable(String current, String remote, String notes) {
+                    if (!resolved.compareAndSet(false, true)) return;
+                    onWorker(() -> {
+                        UpdateNotice.found(remote, notes);
+                        AutoUpdateAttemptState.checkSucceeded(false);
+                        done();
+                    });
+                }
+                @Override public void onNoUpdate(String current) {
+                    if (!resolved.compareAndSet(false, true)) return;
+                    onWorker(() -> {
+                        UpdateNotice.forget();
+                        AutoUpdateAttemptState.checkSucceeded(false);
+                        done();
+                    });
+                }
+                @Override public void onError(String error) {
+                    if (!resolved.compareAndSet(false, true)) return;
+                    onWorker(() -> {
+                        logger.warn("Update notice: release check failed: " + error);
+                        AutoUpdateAttemptState.checkFailed();
+                        done();
+                    });
+                }
+                private void done() {
+                    updater.close();
+                    checking.set(false);
+                }
+            });
+        } catch (Throwable t) {
+            if (resolved.compareAndSet(false, true)) {
+                updater.close();
+                checking.set(false);
+            }
+            AutoUpdateAttemptState.checkFailed();
+            logger.error("Update notice: release check could not start", t);
+        }
+    }
+
+    /** Runs {@code r} on the scheduler's worker (callbacks may come on the main looper), else here. */
+    private static void onWorker(Runnable r) {
+        ScheduledExecutorService worker;
+        synchronized (AutoUpdateScheduler.class) { worker = executor; }
+        if (worker != null && !worker.isShutdown()) {
+            try {
+                worker.execute(r);
+                return;
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                // Shutting down: finish here.
+            }
+        }
+        r.run();
     }
 
     private static void refuse(String reason) {
@@ -130,8 +276,13 @@ public final class AutoUpdateScheduler {
     private static void checkOnce(Context context) {
         // The gate is durable; do not fork route/SSID probes every five minutes
         // while the next allowed metadata request is hours away.
-        if (!AutoUpdateAttemptState.mayCheck() || !mayQueryRelease()
-                || !checking.compareAndSet(false, true)) return;
+        if (!AutoUpdateAttemptState.mayCheck()) return;
+        // updnotice: with automatic updates off, the launcher's update notice is the only one that asks
+        if (!autoInstallOn()) {
+            checkNotice(context);
+            return;
+        }
+        if (!mayQueryRelease() || !checking.compareAndSet(false, true)) return;
         logger.info("Auto-update: checking Braveheart release on unmetered network (UID "
                 + android.os.Process.myUid() + ")");
         final AppUpdater updater;

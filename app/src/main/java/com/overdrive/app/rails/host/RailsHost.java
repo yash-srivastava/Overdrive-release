@@ -137,6 +137,36 @@ public final class RailsHost extends RailsServer {
         return traffic || sinceChangeMs < IDLE_AFTER_MS ? SNAPSHOT_PERIOD_MS : IDLE_PERIOD_MS;
     }
 
+    // updnotice: how old the latest sent snapshot may be to tell where the car is now (the feed sends at least every ~6 s)
+    private static final long PARKED_ON_MAX_AGE_MS = 15_000L;
+    // updnotice: told when a launcher starts taking snapshots (the feed turns on)
+    private static volatile Runnable feedOnListener;
+
+    /**
+     * updnotice: whether an attached launcher's latest snapshot, sent moments ago, says the car is on and parked (ACC on,
+     * gear P, standing): when core's own release check for the launcher's update notice may run. Any thread.
+     */
+    public static boolean launcherSeesParkedOn() {
+        RailsHost h = active;
+        if (h == null || h.ended) return false;
+        int clients = h.clientCount();
+        synchronized (h.fullLock) {
+            return parkedOn(clients, SystemClock.uptimeMillis() - h.fullAtUptime, h.full.acc, h.full.gear,
+                    h.full.speedKmh);
+        }
+    }
+
+    /** {@link #launcherSeesParkedOn}'s rule: a launcher attached, a snapshot at most 15 s old, ACC on, P and standing. */
+    static boolean parkedOn(int clients, long ageMs, int acc, int gear, float speedKmh) {
+        return clients > 0 && ageMs >= 0 && ageMs <= PARKED_ON_MAX_AGE_MS && acc == VehicleSnapshot.YES
+                && gear == VehicleSnapshot.GEAR_P && !(speedKmh >= 1f);
+    }
+
+    /** updnotice: {@code r} runs on the feed thread each time a launcher starts taking snapshots; null for none. */
+    public static void setFeedOnListener(Runnable r) {
+        feedOnListener = r;
+    }
+
     /** Whether {@code uid} may use the rails and their extensions; false while the rails are down. */
     static boolean allowsCaller(int uid, String call) {
         RailsHost h = active;
@@ -212,6 +242,7 @@ public final class RailsHost extends RailsServer {
     // ── The latest sent state, for snapshot() ────────────────────────────────────────────────────────────────────
     private final Object fullLock = new Object();
     private final VehicleSnapshot full = new VehicleSnapshot();
+    private long fullAtUptime; // updnotice: when full was last sent (guarded by fullLock)
 
     private RailsHost(Source source, RailsCommandRunner.Vehicle vehicle, Supplier<Context> context) {
         this.source = source;
@@ -414,6 +445,7 @@ public final class RailsHost extends RailsServer {
             full.copyFrom(sent, mask);
             full.seq = sent.seq;
             full.atMs = sent.atMs;
+            fullAtUptime = now;
         }
         return mask;
     }
@@ -471,6 +503,14 @@ public final class RailsHost extends RailsServer {
             reader.removeMessages(MSG_READ);
             reader.sendEmptyMessage(MSG_READ);
             logger.info("Feed on: " + snapshots + " client(s)");
+            Runnable onFeed = feedOnListener; // updnotice
+            if (onFeed != null) {
+                try {
+                    onFeed.run();
+                } catch (Throwable t) {
+                    warnOnce("feed-on", t);
+                }
+            }
         } else if (!feedOn && ticking) {
             ticking = false;
             feed.removeMessages(MSG_TICK);
