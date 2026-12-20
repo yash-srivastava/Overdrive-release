@@ -57,7 +57,8 @@ final class WidgetsSources {
         }
         com.overdrive.app.trips.TripRecord live = null;
         try {
-            live = tam.getLiveTripSnapshot();
+            // priced, as the launcher summary reads it: the plain snapshot has no cost until the trip is saved
+            live = tam.getPricedLiveTripSnapshot();
         } catch (Throwable ignored) {
             // no live trip
         }
