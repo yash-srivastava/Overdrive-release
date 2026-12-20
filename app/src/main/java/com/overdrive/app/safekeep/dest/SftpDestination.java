@@ -371,18 +371,43 @@ final class SftpDestination implements Destination {
             }
             return offset + len;
         } catch (SftpException e) {
-            DestError err = fullDiskOr(c, job, offset, map("SFTP write", e));
-            release(job);
-            throw err;
-        } catch (java.io.IOException e) {
-            if (job.cancelled()) {
+            try {
+                if (job.cancelled()) throw DestError.aborted();
+                throw writeError(c, job, offset, map("SFTP write", e), e);
+            } finally {
                 release(job);
-                throw DestError.aborted();
             }
-            DestError err = fullDiskOr(c, job, offset, DestError.network(e));
-            release(job);
-            throw err;
+        } catch (java.io.IOException e) {
+            try {
+                if (job.cancelled()) throw DestError.aborted();
+                throw writeError(c, job, offset,
+                        new DestError(DestError.Kind.NETWORK, "SFTP write: " + e.getMessage()), e);
+            } finally {
+                release(job);
+            }
         }
+    }
+
+    private DestError writeError(Conn c, UploadJob job, long offset, DestError fallback, Throwable cause) {
+        if (shouldProbeDisk(fallback, cause) && c.session.isConnected() && c.sftp.isConnected()) {
+            return fullDiskOr(c, job, offset, fallback);
+        }
+        return fallback;
+    }
+
+    /** Only an ambiguous write failure on a usable transport warrants another SFTP round trip. */
+    static boolean shouldProbeDisk(DestError fallback, Throwable cause) {
+        if (fallback.kind != DestError.Kind.NETWORK) return false;
+        // JSch sometimes exposes a closed channel as an IOException with only a message.
+        for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketException || cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.io.EOFException) return false;
+            String message = String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT);
+            if (message.contains("inputstream is closed") || message.contains("stream closed")
+                    || message.contains("channel is not opened") || message.contains("session is down")
+                    || message.contains("connection reset") || message.contains("broken pipe")) return false;
+        }
+        return true;
     }
 
     /** Servers report a full disk as a generic failure: ask how much room is left before retrying. */
