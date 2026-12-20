@@ -29,6 +29,9 @@ import java.util.regex.Pattern;
  * when a new screen shows. On Android 10 and 11 the pane then draws through a secure display of its own
  * ({@link PaneSecureMirror}), and the video shows; only where that can't be made does it tell the launcher, which
  * offers full screen. DRM video in a window without FLAG_SECURE is not seen here.
+ *
+ * <p>panehealth: the same dump says why a pane whose display draws its backdrop alone shows nothing of its app
+ * ({@link #stateOn}): no window there, a hidden one, or one drawn empty. Read only then.
  */
 final class PaneWindows {
     private PaneWindows() {}
@@ -39,8 +42,52 @@ final class PaneWindows {
     private static final Pattern IS_VISIBLE = Pattern.compile("^\\s*isVisible=(true|false)\\s*$");
     private static final Pattern VIEW_VISIBILITY = Pattern.compile("\\bmViewVisibility=0x([0-9a-f]+)");
     private static final Pattern HAS_SURFACE = Pattern.compile("\\bmHasSurface=(true|false)\\b");
+    private static final Pattern DRAW_STATE = Pattern.compile("\\bmDrawState=([A-Z_]+)\\b");
     private static final int MAX_BYTES = 256 * 1024;
     private static final long TIMEOUT_MS = 300L;
+
+    /** panehealth: the app's window on a pane's display ({@link #stateOn}). Unreadable: the dump didn't come. */
+    static final int WINDOW_UNKNOWN = 0;
+    /** No window of the app there: its activity has none (stopped and gone, or its process died). */
+    static final int WINDOW_NONE = 1;
+    /** Its windows there neither show nor have a surface: Android stopped or hid it. */
+    static final int WINDOW_HIDDEN = 2;
+    /** One shows with a surface but hasn't been drawn yet. */
+    static final int WINDOW_UNDRAWN = 3;
+    /** One shows, drawn: the app draws an empty picture (or a slow first one). */
+    static final int WINDOW_DRAWN = 4;
+
+    /**
+     * panehealth: the best state of the windows in {@code dump} ({@code dumpsys window <package>}) on display
+     * {@code displayId}: why a pane whose display composes its backdrop alone shows nothing of its app. Pure.
+     */
+    static int stateOn(@Nullable String dump, int displayId) {
+        if (dump == null || displayId <= 0) return WINDOW_UNKNOWN;
+        int best = WINDOW_NONE;
+        Block b = null;
+        for (String line : dump.split("\n")) {
+            Matcher h = HEADER.matcher(line);
+            if (h.find()) {
+                if (b != null) best = Math.max(best, b.stateOn(displayId));
+                b = new Block(h.group(1).trim());
+                continue;
+            }
+            if (b != null) b.read(line);
+        }
+        if (b != null) best = Math.max(best, b.stateOn(displayId));
+        return best;
+    }
+
+    /** panehealth: a window state in a few words, for the log (no window titles). */
+    static String stateName(int state) {
+        switch (state) {
+            case WINDOW_NONE: return "no window there";
+            case WINDOW_HIDDEN: return "its window hidden, no surface";
+            case WINDOW_UNDRAWN: return "its window shown, not drawn yet";
+            case WINDOW_DRAWN: return "its window shown and drawn, an empty picture";
+            default: return "its window unreadable";
+        }
+    }
 
     /**
      * The first window in {@code dump} ({@code dumpsys window <package>}) that is on display {@code displayId}, has a
@@ -71,9 +118,18 @@ final class PaneWindows {
         @Nullable Boolean wmVisible;
         @Nullable Integer viewVisibility;
         @Nullable Boolean surface;
+        @Nullable String drawState;
 
         Block(String title) {
             this.title = title;
+        }
+
+        /** panehealth: this window's state on {@code displayId} ({@link #WINDOW_NONE} when it is elsewhere). */
+        int stateOn(int displayId) {
+            if (display != displayId) return WINDOW_NONE;
+            boolean shows = wmVisible != null ? wmVisible : viewVisibility != null && viewVisibility == 0;
+            if (!shows || !Boolean.TRUE.equals(surface)) return WINDOW_HIDDEN;
+            return "HAS_DRAWN".equals(drawState) ? WINDOW_DRAWN : WINDOW_UNDRAWN;
         }
 
         void read(String line) {
@@ -96,6 +152,10 @@ final class PaneWindows {
             if (surface == null) {
                 Matcher s = HAS_SURFACE.matcher(line);
                 if (s.find()) surface = "true".equals(s.group(1));
+            }
+            if (drawState == null) {
+                Matcher ds = DRAW_STATE.matcher(line);
+                if (ds.find()) drawState = ds.group(1);
             }
         }
 

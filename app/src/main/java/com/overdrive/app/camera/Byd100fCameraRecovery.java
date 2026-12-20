@@ -154,15 +154,17 @@ public final class Byd100fCameraRecovery {
         if (!Byd100fParkedSentryGate.isOptedIn()) return Byd100fParkedWindow.NOT_GATED;
         long offEdge = parkedOffEdgeMs(nowMs);
         if (accCameOnSince(offEdge)) return Byd100fParkedWindow.NOT_GATED;  // ACC ON pending
-        return Byd100fParkedWindow.decision(true, accOff, true,
-                Byd100fParkedSentryGate.isNoTimeLimitOn(), offEdge, nowMs);
+        // #1911: with the MCU-only keep-awake the car kept its cameras powered for days of parks,
+        // two nights included, so the opt-in runs without the 4-min cap. The power-down hold
+        // (events 3/5) still closes the camera if the car powers them down.
+        return Byd100fParkedWindow.decision(true, accOff, true, true, offEdge, nowMs);
     }
 
     private static final Byd100fParkedSentryGate.OncePerCycle NO_LIMIT_LOG_ONCE =
             new Byd100fParkedSentryGate.OncePerCycle();
 
     /**
-     * True the first time in this parked cycle that the test switch lifts the cap; the caller
+     * True the first time in this parked cycle that the opt-in runs without the cap; the caller
      * logs {@link Byd100fParkedWindow#NO_LIMIT_LOG} then. Keyed on the camera daemon's ACC-off
      * edge (one line per process when it is unknown).
      */

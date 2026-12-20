@@ -148,6 +148,8 @@ final class BarTop {
     private boolean enabled;
     /** Debug builds: debug.od.top.cover 1, the window's plain cover shown without a launcher. */
     private boolean debugCover;
+    /** Held off ({@link BarHost#setTopHold}: a hidden Service Mode visit): off whatever the toggle says. */
+    private boolean held;
     private boolean attached;
     /** The launcher drew the band's first frame into the window as it is now. */
     private boolean drawn;
@@ -240,6 +242,18 @@ final class BarTop {
         p.log("Bar top: " + (topBar ? "on" : "off"));
         if (on()) startCheck();
         evaluate(topBar ? "turned on" : "turned off");
+    }
+
+    /**
+     * Held off or not ({@link BarHost#setTopHold}): while held the band is off, its window gone and BYD's status bar
+     * alone; lifted, it comes back as the toggle has it.
+     */
+    void setHeld(boolean held) {
+        if (this.held == held) return;
+        this.held = held;
+        p.log("Bar top: " + (held ? "held off" : "no longer held"));
+        if (on()) startCheck();
+        evaluate(held ? "held" : "hold lifted");
     }
 
     /** Debug builds: the window's plain cover without a launcher (debug.od.top.cover). */
@@ -589,7 +603,7 @@ final class BarTop {
     // ── Deciding ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     private boolean on() {
-        return enabled || debugCover;
+        return (enabled || debugCover) && !held;
     }
 
     /** The band is on and checked here (or being checked): its frame is kept read. */

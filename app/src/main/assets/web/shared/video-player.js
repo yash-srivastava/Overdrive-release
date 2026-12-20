@@ -101,7 +101,11 @@
                     <span class="video-speed">
                         <button type="button" class="video-ctrl-btn video-speed-btn" id="videoSpeedBtn" aria-haspopup="true" aria-expanded="false" data-i18n-attr="title:events.player_speed;aria-label:events.player_speed" title="Playback speed" aria-label="Playback speed"><span id="videoSpeedLabel">1.0×</span></button>
                         <span class="video-speed-panel" id="videoSpeedPanel" hidden>
-                            <input type="range" class="video-speed-slider" id="videoSpeedSlider" min="0.1" max="3" step="0.1" value="1" data-i18n-attr="aria-label:events.player_speed" aria-label="Playback speed">
+                            <span class="video-speed-adjust">
+                                <button type="button" data-speed-step="-1" data-i18n-attr="title:events.player_speed_slower;aria-label:events.player_speed_slower" title="Decrease playback speed" aria-label="Decrease playback speed">−</button>
+                                <input type="range" class="video-speed-slider" id="videoSpeedSlider" min="0.1" max="10" step="0.1" value="1" data-i18n-attr="aria-label:events.player_speed" aria-label="Playback speed">
+                                <button type="button" data-speed-step="1" data-i18n-attr="title:events.player_speed_faster;aria-label:events.player_speed_faster" title="Increase playback speed" aria-label="Increase playback speed">+</button>
+                            </span>
                             <span class="video-speed-presets">
                                 <button type="button" data-speed="0.1">0.1×</button>
                                 <button type="button" data-speed="0.5">0.5×</button>
@@ -110,6 +114,13 @@
                                 <button type="button" data-speed="2">2.0×</button>
                                 <button type="button" data-speed="2.5">2.5×</button>
                                 <button type="button" data-speed="3">3.0×</button>
+                                <button type="button" data-speed="3.5">3.5×</button>
+                                <button type="button" data-speed="4">4.0×</button>
+                                <button type="button" data-speed="4.5">4.5×</button>
+                                <button type="button" data-speed="5">5.0×</button>
+                                <button type="button" data-speed="6">6.0×</button>
+                                <button type="button" data-speed="8">8.0×</button>
+                                <button type="button" data-speed="10">10.0×</button>
                             </span>
                         </span>
                     </span>

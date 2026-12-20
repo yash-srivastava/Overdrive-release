@@ -200,6 +200,21 @@ class DashboardLayoutContractTest {
         assertTrue(!generator.contains("bitmap.setPixel("))
     }
 
+    @Test
+    fun expandTransitionLeavesTheAsyncQrViewsAlone() {
+        val dashboard = readSource(
+            "main/java/com/overdrive/app/ui/fragment/DashboardFragment.kt"
+        )
+        val expand = dashboard.substringAfter("private fun beginExpandTransition(card: View)")
+            .substringBefore("TransitionManager.beginDelayedTransition")
+
+        // A fade ending after the QR is encoded would put these back to gone.
+        assertTrue(expand.contains("transition.excludeTarget(it, true)"))
+        assertTrue(expand.contains("qrRow?.let"))
+        assertTrue(expand.contains("transition.excludeTarget(tvQrPlaceholder, true)"))
+        assertTrue(expand.contains("transition.excludeTarget(tvUrl, true)"))
+    }
+
     private fun ids(xml: String): Set<String> =
         Regex("""android:id="@\+id/([^"]+)"""")
             .findAll(xml)

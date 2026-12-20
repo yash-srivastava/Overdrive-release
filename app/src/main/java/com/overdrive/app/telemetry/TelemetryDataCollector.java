@@ -75,6 +75,7 @@ public class TelemetryDataCollector {
     private long scheduledIntervalMs = 0L;
     // A pending drop to the slow rate after overlay recording stops (see DOWNGRADE_HOLD_MS).
     private java.util.concurrent.ScheduledFuture<?> downgradeTask;
+    private long downgradeGeneration;
     private volatile TelemetrySnapshot latestSnapshot;
     private final Object pollExecutionLock = new Object();
     private long nextPollingGeneration = 0L;
@@ -468,9 +469,9 @@ public class TelemetryDataCollector {
     private void restartAtCurrentRateLocked() {
         if (executor == null || executor.isShutdown()) return;
         activePollingGeneration = 0L;
+        clearArmedLocked();
         executor.shutdown();
         executor = null;
-        clearArmedLocked();
         startExecutorLocked();
         logger.info("Telemetry polling restarted at " + (1000 / currentIntervalMs()) + " Hz");
     }
@@ -490,8 +491,11 @@ public class TelemetryDataCollector {
     private void scheduleDowngradeLocked() {
         if (executor == null || executor.isShutdown() || downgradeTask != null) return;
         if (scheduledIntervalMs == SLOW_POLL_INTERVAL_MS) return;
+        long generation = ++downgradeGeneration;
         downgradeTask = executor.schedule(() -> {
             synchronized (pollingLock) {
+                // Cancellation can leave a running callback waiting for pollingLock.
+                if (downgradeTask == null || generation != downgradeGeneration) return;
                 downgradeTask = null;
                 if (!overlayRecordingActive) rearmLocked(SLOW_POLL_INTERVAL_MS);
             }
@@ -505,10 +509,10 @@ public class TelemetryDataCollector {
         }
     }
 
-    /** Executor gone: forget its armed tasks. */
+    /** Cancel delayed work before shutdown so the executor can discard it. */
     private void clearArmedLocked() {
         pollTask = null;
-        downgradeTask = null;
+        cancelDowngradeLocked();
         scheduledIntervalMs = 0L;
     }
 
@@ -564,9 +568,9 @@ public class TelemetryDataCollector {
             }
             activePollingGeneration = 0L;
             if (executor != null) {
+                clearArmedLocked();
                 executor.shutdown();
                 executor = null;
-                clearArmedLocked();
                 logger.info("Telemetry polling stopped (refCount=0)");
             }
         }
@@ -581,9 +585,9 @@ public class TelemetryDataCollector {
             pollingRefCount.set(0);
             activePollingGeneration = 0L;
             if (executor != null) {
+                clearArmedLocked();
                 executor.shutdown();
                 executor = null;
-                clearArmedLocked();
                 logger.info("Telemetry polling force-stopped");
             }
         }
@@ -1088,6 +1092,9 @@ public class TelemetryDataCollector {
                         pollElapsedRealtimeMs;
                 pollCount++;
             }
+            // A hidden Service Mode visit tells the owner's phone the car is being driven, once per ACC cycle.
+            // One compare when the car is slow or no such visit is on; queues only.
+            com.overdrive.app.server.ServiceVisitAlerts.speed(nextSnapshot.speedValid ? nextSnapshot.speedKmh : -1);
         } else {
             synchronized (pollingLock) {
                 if (!isCurrentPollingGeneration(generation)) {

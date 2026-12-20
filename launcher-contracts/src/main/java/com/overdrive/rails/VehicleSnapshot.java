@@ -48,7 +48,10 @@ public final class VehicleSnapshot implements Parcelable {
     public static final int GROUP_SENTRY = 1 << 7;
     /** Environment: night by the sun, the car's light sensor. */
     public static final int GROUP_ENV = 1 << 8;
-    /** The selected car model, its paint and name; the car's ambient light colours (lv2-ambientaccent). */
+    /**
+     * The selected car model, its paint and name; the car's ambient light colours (lv2-ambientaccent); OverDrive's app
+     * language (applang).
+     */
     public static final int GROUP_VEHICLE = 1 << 9;
     /** Core's load: camera recording and SoC thermal level, for the launcher's fidelity gate. */
     public static final int GROUP_FIDELITY = 1 << 10;
@@ -102,6 +105,9 @@ public final class VehicleSnapshot implements Parcelable {
 
     /** lv2-drive2: energyMode, a plug-in hybrid's EV/HEV choice as the car's cluster shows it. */
     public static final int ENERGY_MODE_EV = 1, ENERGY_MODE_HEV = 2;
+
+    /** applang: {@link #appLanguage} while OverDrive follows the system's language. */
+    public static final String LANGUAGE_AUTO = "auto";
 
     // ── Header ───────────────────────────────────────────────────────────────────────────────────────────────────
     /** Core's send sequence; grows by one per parcel. */
@@ -205,7 +211,7 @@ public final class VehicleSnapshot implements Parcelable {
     public int ventOnly;
     /** The car's raw air-direction mode. */
     public int airDirection;
-    /** 0 off, 1 low, 2 high; indexed SEAT_DRIVER, SEAT_PASSENGER. */
+    /** 0 off, 1 low, 2 high, 3 a third level on a seat that has one; indexed SEAT_DRIVER, SEAT_PASSENGER. */
     public final int[] seatHeat = new int[2];
     public final int[] seatVent = new int[2];
     public int steeringHeat;
@@ -229,6 +235,19 @@ public final class VehicleSnapshot implements Parcelable {
     public final int[] seatHeatFitted = new int[2];
     /** seatcaps (appended on the wire): the same for each front seat's ventilation. */
     public final int[] seatVentFitted = new int[2];
+    /**
+     * climate-parity (appended on the wire): BYD's MAX (max cooling), YES or NO as the car reports it, UNKNOWN where it
+     * doesn't (or an older core).
+     */
+    public int maxCool;
+    /**
+     * seat-levels (appended on the wire): each front seat's top heating level as core decided it from the car: 2 (off,
+     * low, high) or 3 (the seat proved a third level), UNKNOWN from an older core (take 2). Indexed SEAT_DRIVER,
+     * SEAT_PASSENGER. Core's seat route refuses a level above it.
+     */
+    public final int[] seatHeatTop = new int[2];
+    /** seat-levels (appended on the wire): the same for each front seat's ventilation. */
+    public final int[] seatVentTop = new int[2];
 
     // ── ADAS ─────────────────────────────────────────────────────────────────────────────────────────────────────
     /** Adaptive cruise engaged. */
@@ -300,6 +319,12 @@ public final class VehicleSnapshot implements Parcelable {
      * known). Shared between snapshots: never change it, replace it.
      */
     @Nullable public int[] ambientPalette;
+    /**
+     * applang (appended on the wire): OverDrive's app language as its language pickers hold it (the app's and the web
+     * UI's): a language tag core ships ("de", "zh-TW"), or {@link #LANGUAGE_AUTO} while OverDrive follows the system;
+     * null from an older core. The launcher shows its own surfaces in it.
+     */
+    @Nullable public String appLanguage;
 
     // ── FIDELITY ─────────────────────────────────────────────────────────────────────────────────────────────────
     /** A camera recording is being written. */
@@ -351,6 +376,8 @@ public final class VehicleSnapshot implements Parcelable {
             defrostFront = UNKNOWN; defrostRear = UNKNOWN; cabinTempC = Float.NaN; outsideTempC = Float.NaN;
             pm25In = UNKNOWN; pm25Out = UNKNOWN; climateZones = UNKNOWN;
             fill(seatHeatFitted, UNKNOWN); fill(seatVentFitted, UNKNOWN); // seatcaps
+            maxCool = UNKNOWN; // climate-parity
+            fill(seatHeatTop, UNKNOWN); fill(seatVentTop, UNKNOWN); // seat-levels
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = UNKNOWN; accSetKmh = UNKNOWN; laneAssist = UNKNOWN; laneWarn = UNKNOWN;
@@ -372,6 +399,7 @@ public final class VehicleSnapshot implements Parcelable {
             modelId = null; modelName = null; paintArgb = 0; phev = UNKNOWN; rightHandDrive = UNKNOWN;
             interiorArgb = 0;
             ambientArgb = 0; ambientPalette = null; // lv2-ambientaccent
+            appLanguage = null; // applang
         }
         if ((groups & GROUP_FIDELITY) != 0) {
             recording = UNKNOWN; thermalLevel = UNKNOWN; socTempC = Float.NaN;
@@ -414,6 +442,9 @@ public final class VehicleSnapshot implements Parcelable {
             climateZones = o.climateZones;
             System.arraycopy(o.seatHeatFitted, 0, seatHeatFitted, 0, 2); // seatcaps
             System.arraycopy(o.seatVentFitted, 0, seatVentFitted, 0, 2);
+            maxCool = o.maxCool; // climate-parity
+            System.arraycopy(o.seatHeatTop, 0, seatHeatTop, 0, 2); // seat-levels
+            System.arraycopy(o.seatVentTop, 0, seatVentTop, 0, 2);
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = o.accActive; accSetKmh = o.accSetKmh; laneAssist = o.laneAssist; laneWarn = o.laneWarn;
@@ -436,6 +467,7 @@ public final class VehicleSnapshot implements Parcelable {
             modelId = o.modelId; modelName = o.modelName; paintArgb = o.paintArgb; phev = o.phev;
             rightHandDrive = o.rightHandDrive; interiorArgb = o.interiorArgb;
             ambientArgb = o.ambientArgb; ambientPalette = o.ambientPalette; // lv2-ambientaccent
+            appLanguage = o.appLanguage; // applang
         }
         if ((groups & GROUP_FIDELITY) != 0) {
             recording = o.recording; thermalLevel = o.thermalLevel; socTempC = o.socTempC;
@@ -487,7 +519,9 @@ public final class VehicleSnapshot implements Parcelable {
                 || steeringHeat != o.steeringHeat || defrostFront != o.defrostFront || defrostRear != o.defrostRear
                 || !same(cabinTempC, o.cabinTempC) || !same(outsideTempC, o.outsideTempC) || pm25In != o.pm25In
                 || pm25Out != o.pm25Out || climateZones != o.climateZones
-                || !same(seatHeatFitted, o.seatHeatFitted) || !same(seatVentFitted, o.seatVentFitted)) { // seatcaps
+                || !same(seatHeatFitted, o.seatHeatFitted) || !same(seatVentFitted, o.seatVentFitted) // seatcaps
+                || maxCool != o.maxCool // climate-parity
+                || !same(seatHeatTop, o.seatHeatTop) || !same(seatVentTop, o.seatVentTop)) { // seat-levels
             mask |= GROUP_CLIMATE;
         }
         if (accActive != o.accActive || accSetKmh != o.accSetKmh || laneAssist != o.laneAssist
@@ -511,7 +545,8 @@ public final class VehicleSnapshot implements Parcelable {
         if (!Objects.equals(modelId, o.modelId) || !Objects.equals(modelName, o.modelName)
                 || paintArgb != o.paintArgb || phev != o.phev || rightHandDrive != o.rightHandDrive
                 || interiorArgb != o.interiorArgb
-                || ambientArgb != o.ambientArgb || !Arrays.equals(ambientPalette, o.ambientPalette)) { // lv2-ambientaccent
+                || ambientArgb != o.ambientArgb || !Arrays.equals(ambientPalette, o.ambientPalette) // lv2-ambientaccent
+                || !Objects.equals(appLanguage, o.appLanguage)) { // applang
             mask |= GROUP_VEHICLE;
         }
         if (recording != o.recording || thermalLevel != o.thermalLevel || !same(socTempC, o.socTempC)) {
@@ -591,6 +626,8 @@ public final class VehicleSnapshot implements Parcelable {
                 p.writeFloat(cabinTempC); p.writeFloat(outsideTempC); p.writeInt(pm25In); p.writeInt(pm25Out);
                 p.writeInt(climateZones); // appended
                 ParcelGroups.writeInts(p, seatHeatFitted); ParcelGroups.writeInts(p, seatVentFitted); // seatcaps: appended
+                p.writeInt(maxCool); // climate-parity: appended
+                ParcelGroups.writeInts(p, seatHeatTop); ParcelGroups.writeInts(p, seatVentTop); // seat-levels: appended
                 break;
             case GROUP_ADAS:
                 p.writeInt(accActive); p.writeInt(accSetKmh); p.writeInt(laneAssist); p.writeInt(laneWarn);
@@ -612,6 +649,7 @@ public final class VehicleSnapshot implements Parcelable {
                 p.writeString(modelId); p.writeString(modelName); p.writeInt(paintArgb); p.writeInt(phev);
                 p.writeInt(rightHandDrive); p.writeInt(interiorArgb); // appended: older readers skip it
                 p.writeInt(ambientArgb); writePalette(p, ambientPalette); // lv2-ambientaccent: appended
+                p.writeString(appLanguage); // applang: appended
                 break;
             case GROUP_FIDELITY:
                 p.writeInt(recording); p.writeInt(thermalLevel); p.writeFloat(socTempC);
@@ -669,6 +707,9 @@ public final class VehicleSnapshot implements Parcelable {
                 climateZones = ParcelGroups.readInt(p, end, u);
                 // seatcaps: appended; an older writer leaves them unknown
                 ParcelGroups.readInts(p, end, seatHeatFitted, u); ParcelGroups.readInts(p, end, seatVentFitted, u);
+                maxCool = ParcelGroups.readInt(p, end, u); // climate-parity: appended; an older writer leaves it unknown
+                // seat-levels: appended; an older writer leaves them unknown
+                ParcelGroups.readInts(p, end, seatHeatTop, u); ParcelGroups.readInts(p, end, seatVentTop, u);
                 break;
             case GROUP_ADAS:
                 accActive = ParcelGroups.readInt(p, end, u); accSetKmh = ParcelGroups.readInt(p, end, u);
@@ -698,6 +739,7 @@ public final class VehicleSnapshot implements Parcelable {
                 interiorArgb = ParcelGroups.readInt(p, end, 0); // appended: an older writer leaves it 0
                 ambientArgb = ParcelGroups.readInt(p, end, 0); // lv2-ambientaccent: an older writer leaves it 0
                 ambientPalette = readPalette(p, end); // and this null
+                appLanguage = ParcelGroups.readString(p, end); // applang: an older writer leaves it null
                 break;
             case GROUP_FIDELITY:
                 recording = ParcelGroups.readInt(p, end, u); thermalLevel = ParcelGroups.readInt(p, end, u);

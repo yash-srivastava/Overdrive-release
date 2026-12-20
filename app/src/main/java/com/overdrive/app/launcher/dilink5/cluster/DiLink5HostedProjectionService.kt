@@ -29,6 +29,12 @@ class DiLink5HostedProjectionService : Service() {
         val logger by lazy { DaemonLogger.getInstance("HostedProjectionService") }
         // A release may arrive before an older CREATE, even across service instances.
         val sealionCreateFence = SealionCreateFence<IBinder>(DiLink5HostedProjectionBridge.WAIT_MS)
+        const val SEALION_READD_MS = 10_000L
+        const val SEALION_DISPLAY_SETTLE_MS = 1_000L
+        /** Re-adds that did not put the window back (no overlay permission, a placement that never matches). */
+        const val SEALION_READD_LIMIT = 3
+        /** Hides per session: a window displaced again after every re-add ends its session. */
+        const val SEALION_HIDE_LIMIT = 5
     }
 
     private data class Overlay(
@@ -38,7 +44,16 @@ class DiLink5HostedProjectionService : Service() {
         val callback: SurfaceHolder.Callback,
         val bridge: IBinder,
         val sealion7Hdmi: Boolean,
+        val sealion: SealionWindow? = null,
     )
+
+    /** Sealion 7: once its Surface reached the daemon, a lost layout or Surface hides the window until a re-add. */
+    private class SealionWindow(val physicalId: Int, val params: WindowManager.LayoutParams) {
+        var published = false
+        var hidden = false
+        var misses = 0
+        var hides = 0
+    }
 
     private data class CreateRequest(
         val generation: Long,
@@ -72,6 +87,9 @@ class DiLink5HostedProjectionService : Service() {
     private var destroyed = false
     private val owner = Binder()
     private val probes = Executors.newSingleThreadExecutor()
+    private val readd = Runnable { readdSealion() }
+    private var readdAt = 0L
+    private var panelEvents: DisplayManager.DisplayListener? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -99,6 +117,8 @@ class DiLink5HostedProjectionService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        main.removeCallbacks(readd)
+        panelEvents?.let { try { getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(it) } catch (_: Throwable) {} }
         pendingCreates.values.toList().forEach(::retirePendingCreate)
         createChecks.shutdownNow()
         // Finish already-submitted display probes, including a one-shot start with no overlays.
@@ -380,7 +400,13 @@ class DiLink5HostedProjectionService : Service() {
                 if (diagnostic != null) {
                     // A surface alone does not establish where WindowManager put the overlay.
                     view.post {
-                        if (overlays[generation]?.view !== view) return@post
+                        val overlay = overlays[generation]?.takeIf { it.view === view } ?: return@post
+                        // A re-added window hands its new Surface to the same content display.
+                        val state = overlay.sealion
+                        if (state != null && state.published) {
+                            if (!state.hidden) resumeSealion(overlay, holder, sealion7WindowMatches())
+                            return@post
+                        }
                         if (pending == null || !isCurrent(pending)) return@post
                         if (!mayAttach(pending)) {
                             rejectPendingCreate(pending, "surface arrived after deadline or daemon disconnect")
@@ -430,7 +456,10 @@ class DiLink5HostedProjectionService : Service() {
                         }
                         release(generation, bridge)
                     } else {
-                        if (pending != null) finishPendingCreate(pending)
+                        if (pending != null) {
+                            finishPendingCreate(pending)
+                            overlays[generation]?.sealion?.published = true
+                        }
                         handoffDiagnostic?.let { logger.info("$it surface Binder accepted contentDisplay=$contentDisplayId") }
                     }
                 } catch (error: Throwable) {
@@ -444,6 +473,12 @@ class DiLink5HostedProjectionService : Service() {
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
             override fun surfaceDestroyed(holder: SurfaceHolder) {
+                // Sealion 7 after its handoff: the session stays and the window comes back on the timer.
+                val overlay = overlays[generation]?.takeIf { it.view === view }
+                if (overlay?.sealion?.published == true) {
+                    hideSealion(overlay, "surface")
+                    return
+                }
                 release(generation, bridge)
             }
         }
@@ -470,7 +505,10 @@ class DiLink5HostedProjectionService : Service() {
             view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 if (!sealion7WindowMatches()) {
                     view.visibility = View.INVISIBLE
-                    view.post { if (overlays[generation]?.view === view) release(generation, bridge) }
+                    view.post {
+                        val overlay = overlays[generation]?.takeIf { it.view === view } ?: return@post
+                        if (overlay.sealion?.published == true) hideSealion(overlay, "layout") else release(generation, bridge)
+                    }
                 }
             }
         } else if (area != null) {
@@ -490,12 +528,127 @@ class DiLink5HostedProjectionService : Service() {
             rejectPendingCreate(pending, "window setup exceeded deadline or daemon disconnected")
             return
         }
-        overlays[generation] = Overlay(generation, windowManager, view, callback, bridge, sealion7Hdmi)
+        overlays[generation] = Overlay(generation, windowManager, view, callback, bridge, sealion7Hdmi,
+            if (sealion7Hdmi) SealionWindow(physicalId, params) else null)
         try {
             windowManager.addView(view, params)
         } catch (error: Throwable) {
             diagnostic?.let { logger.warn("$it addView failed ${hostedProjectionFailure(error)}") }
             release(generation, bridge)
+        }
+    }
+
+    /** Sealion 7: the window steps off the panel (BYD's map shows) but the session stays; re-added on the timer. */
+    private fun hideSealion(overlay: Overlay, trigger: String) {
+        val state = overlay.sealion ?: return
+        if (state.hidden || overlays[overlay.generation] !== overlay) return
+        if (++state.hides > SEALION_HIDE_LIMIT) {
+            logger.warn("Sealion 7 hosted window generation=${overlay.generation} hidden $SEALION_HIDE_LIMIT times; releasing")
+            release(overlay.generation, overlay.bridge)
+            return
+        }
+        state.hidden = true
+        logger.warn("Sealion 7 hosted window generation=${overlay.generation} hidden ($trigger); re-added on a timer")
+        // The content display keeps its old Surface (none would act like a screen off) until the re-add hands it one.
+        try { overlay.windowManager.removeViewImmediate(overlay.view) } catch (_: Throwable) {}
+        watchPanelEvents()
+        scheduleReadd(SEALION_READD_MS)
+    }
+
+    /** A re-added window: an exact placement hands its Surface over, anything else hides it again. */
+    private fun resumeSealion(overlay: Overlay, holder: SurfaceHolder, placed: Boolean) {
+        if (!placed || !holder.surface.isValid) {
+            hideSealion(overlay, "layout")
+        } else if (swapSurface(overlay, holder.surface)) {
+            overlay.sealion?.misses = 0
+            logger.info("Sealion 7 hosted window generation=${overlay.generation} re-added")
+        } else {
+            release(overlay.generation, overlay.bridge)
+        }
+    }
+
+    private fun scheduleReadd(delayMs: Long, sooner: Boolean = false) {
+        val now = SystemClock.uptimeMillis()
+        if (destroyed || sooner && readdAt in now..now + delayMs) return
+        main.removeCallbacks(readd)
+        readdAt = now + delayMs
+        main.postAtTime(readd, readdAt)
+    }
+
+    /** Every hidden window whose panel is eligible again goes back on it; the rest wait for the next try. */
+    private fun readdSealion() {
+        readdAt = 0L
+        var waiting = false
+        for (overlay in overlays.values.toList()) {
+            val state = overlay.sealion?.takeIf { it.hidden } ?: continue
+            // A window that keeps failing to come back ends its session instead of waiting forever.
+            if (state.misses++ >= SEALION_READD_LIMIT) {
+                logger.warn("Sealion 7 hosted window generation=${overlay.generation} not back after $SEALION_READD_LIMIT re-adds")
+                release(overlay.generation, overlay.bridge)
+                continue
+            }
+            if (!OverlayPermissionChecker.isGranted(this) ||
+                Sealion7HdmiProjection.findPhysicalDisplay(this)?.displayId != state.physicalId
+            ) {
+                waiting = true
+                continue
+            }
+            if (overlay.view.isAttachedToWindow) try { overlay.windowManager.removeViewImmediate(overlay.view) } catch (_: Throwable) {}
+            state.hidden = false
+            overlay.view.visibility = View.VISIBLE
+            try {
+                overlay.windowManager.addView(overlay.view, state.params)
+            } catch (error: Throwable) {
+                state.hidden = true
+                waiting = true
+                logger.warn("Sealion 7 hosted window generation=${overlay.generation} re-add failed ${hostedProjectionFailure(error)}")
+            }
+        }
+        if (waiting) scheduleReadd(SEALION_READD_MS)
+    }
+
+    /** A display event on a hidden window's panel brings its re-add forward. */
+    private fun watchPanelEvents() {
+        if (panelEvents != null) return
+        val listener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = onPanelEvent(displayId)
+            override fun onDisplayChanged(displayId: Int) = onPanelEvent(displayId)
+            override fun onDisplayRemoved(displayId: Int) = Unit
+        }
+        val manager = getSystemService(DisplayManager::class.java) ?: return
+        try {
+            manager.registerDisplayListener(listener, main)
+            panelEvents = listener
+        } catch (_: Throwable) {}
+    }
+
+    private fun onPanelEvent(displayId: Int) {
+        if (overlays.values.any { overlay -> overlay.sealion?.let { it.hidden && it.physicalId == displayId } == true }) {
+            scheduleReadd(SEALION_DISPLAY_SETTLE_MS, sooner = true)
+        }
+    }
+
+    /** Sealion 7: hands the content display the re-added window's Surface; false when refused (the session ended). */
+    private fun swapSurface(overlay: Overlay, surface: android.view.Surface): Boolean {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(DiLink5HostedProjectionBridge.DESCRIPTOR)
+            data.writeInt(DiLink5HostedProjectionBridge.PROTOCOL_VERSION)
+            data.writeLong(overlay.generation)
+            data.writeStrongBinder(owner)
+            data.writeInt(1)
+            surface.writeToParcel(data, 0)
+            overlay.bridge.transact(DiLink5HostedProjectionBridge.TX_SWAP_SURFACE, data, reply, 0) &&
+                run {
+                    reply.readException()
+                    reply.readInt() == 1
+                }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            data.recycle()
+            reply.recycle()
         }
     }
 

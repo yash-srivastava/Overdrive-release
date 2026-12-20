@@ -191,4 +191,51 @@ public class BootHomeTest {
         assertFalse(BootHome.holds(BootHome.RESTORING, true, false, false));
         assertFalse(BootHome.holds(BootHome.FAILED, true, false, false));
     }
+
+    // ── coldstart: the launcher and core compiled ahead of time after an install, and once per boot (LauncherAot) ──
+
+    @Test
+    public void aNewInstallIsCompiledInFullOnceParked() {
+        String key = LauncherAot.installKey(1_700_000_000_000L, 412, "/data/app/com.overdrive.launcher-a/base.apk");
+        assertEquals(LauncherAot.FULL, LauncherAot.plan(key, true, null, false, () -> false));
+        assertEquals(LauncherAot.FULL, LauncherAot.plan(key, true, "1:411:/data/app/old/base.apk", false, () -> false));
+        assertEquals("never while driving", LauncherAot.WAIT, LauncherAot.plan(key, true, null, false, () -> true));
+        assertEquals("compiled already", LauncherAot.NONE, LauncherAot.plan(key, true, key, false, () -> false));
+    }
+
+    @Test
+    public void theBootLooksOnceForAGrownProfileOnly() {
+        String key = LauncherAot.installKey(5, 412, "/a/base.apk");
+        assertEquals(LauncherAot.REFRESH, LauncherAot.plan(key, true, key, true, () -> false));
+        assertEquals(LauncherAot.WAIT, LauncherAot.plan(key, true, key, true, () -> true));
+        assertEquals(LauncherAot.NONE, LauncherAot.plan(key, true, key, false, () -> false));
+    }
+
+    @Test
+    public void aLauncherThatIsOffOrMissingIsNeverCompiled() {
+        String key = LauncherAot.installKey(5, 412, "/a/base.apk");
+        assertEquals(LauncherAot.NONE, LauncherAot.plan(key, false, null, true, () -> false));
+        assertEquals(LauncherAot.NONE, LauncherAot.plan(null, true, null, true, () -> false));
+    }
+
+    @Test
+    public void aReinstallOfTheSameVersionIsAnotherInstall() {
+        assertFalse(LauncherAot.installKey(5, 412, "/data/app/x-1/base.apk")
+                .equals(LauncherAot.installKey(5, 412, "/data/app/x-2/base.apk")));
+        assertFalse(LauncherAot.installKey(5, 412, "/a").equals(LauncherAot.installKey(6, 412, "/a")));
+    }
+
+    @Test
+    public void theBaselineProfileDecidesTheFilter() {
+        assertEquals(1, LauncherAot.profileResult("Broadcasting: Intent { act=x flg=0x400000 cmp=y }\nBroadcast completed: result=1\n"));
+        assertEquals(6, LauncherAot.profileResult("Broadcast completed: result=6"));
+        assertEquals(-1, LauncherAot.profileResult("Error: no receiver"));
+        assertEquals(-1, LauncherAot.profileResult(null));
+        assertTrue(LauncherAot.profileReady(1));
+        assertTrue("already installed", LauncherAot.profileReady(2));
+        assertFalse("no baseline profile in the APK", LauncherAot.profileReady(6));
+        assertFalse(LauncherAot.profileReady(-1));
+        assertEquals("speed-profile", LauncherAot.filter(true));
+        assertEquals("speed", LauncherAot.filter(false));
+    }
 }

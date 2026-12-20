@@ -43,8 +43,23 @@ object OptSwitch {
     /** OD map: no camera move under one pixel or half a degree, and no puck move under half a pixel (they add up). */
     const val MAP_CAM_PX = "map_cam_px"
 
-    /** Camera (legacy even cadence): the HAL at the target rate while nothing records, native only for recordings. */
+    /** Camera (legacy CPU-reader units): the HAL at the target rate in every state; 0 = native with even cadence as before. */
     const val HAL_TARGET = "hal_target"
+
+    /**
+     * Daemon status poll: only while a screen shows it, from one `ps` per tick. "0" restores the always-on poll
+     * with per-launcher commands.
+     */
+    const val DAEMONS_POLL = "daemons_poll"
+
+    /**
+     * coldstart: the launcher compiled ahead of time after each install or update and once per boot (its baseline
+     * profile, then `cmd package compile`), never while driving; "0" leaves compiling to Android's idle job.
+     */
+    const val LAUNCHER_AOT = "launcher_aot"
+
+    /** coldstart: core's own APK compiled from its profile once per boot and update, with [LAUNCHER_AOT]; "0" only core's. */
+    const val CORE_AOT = "core_aot"
 
     /** True only when [name]'s property is "1": for diagnostics that stay off unless asked for. */
     @JvmStatic

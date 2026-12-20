@@ -3,6 +3,7 @@ package com.overdrive.app.ui.daemon
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.overdrive.app.launcher.AdbDaemonLauncher
+import com.overdrive.app.launcher.ProcessSnapshot
 import com.overdrive.app.launcher.ZrokLauncher
 import com.overdrive.app.launcher.ZrokRuntimeProbe
 import com.overdrive.app.ui.model.DaemonStatus
@@ -159,7 +160,9 @@ class ZrokController(
     override fun isRunning(callback: (Boolean) -> Unit) {
         zrokLauncher.isTunnelRunning(callback)
     }
-    
+
+    override fun isRunning(snapshot: ProcessSnapshot): Boolean = ZrokLauncher.isShareRunningIn(snapshot)
+
     /**
      * Refresh the URL, retaining the cache when log rotation hides the current share.
      */

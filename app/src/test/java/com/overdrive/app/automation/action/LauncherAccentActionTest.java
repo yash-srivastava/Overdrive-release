@@ -124,8 +124,8 @@ public class LauncherAccentActionTest {
         String script = read("app/src/main/assets/web/shared/automations.js");
         assertTrue(script.contains("case 'accent': return this.createAccentInput(data, defaultValue, eventListener);"));
         String page = read("app/src/main/assets/web/local/automations.html");
-        assertTrue(page.contains("automations.js?v=av82"));
-        assertTrue(page.contains("automations.css?v=av58"));
+        assertTrue(page.contains("automations.js?v=av83"));
+        assertTrue(page.contains("automations.css?v=av59"));
     }
 
     private static String read(String relativePath) throws Exception {

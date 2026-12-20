@@ -71,6 +71,65 @@ public class LogUploaderRedactionTest {
     }
 
     @Test
+    public void masksUrlsWithoutBreakingJsonEscapedQuotes() throws Exception {
+        String raw = "{\"error\":\"Get \\\"https://example.invalid/path?a=1\\u0026b=2\\\": timeout\"}\n"
+                + "{\"msg\":\"sharing target: 'https://example.invalid/path'\"}\n";
+        String expected = "{\"error\":\"Get \\\"[REDACTED_URL]\\\": timeout\"}\n"
+                + "{\"msg\":\"sharing target: '[REDACTED_URL]'\"}\n";
+        String redacted = LogUploader.redact(raw);
+        assertEquals(expected, redacted);
+        assertEquals(expected, LogUploader.redact(redacted));
+        assertEquals("Get \"[REDACTED_URL]\": timeout",
+                new org.json.JSONObject(redacted.split("\n")[0]).getString("error"));
+    }
+
+    @Test
+    public void masksBothEndpointsOfJsonEscapedSocketArrows() {
+        String raw = "{\"error\":\"read tcp 192.0.2.10:12345-\\u003e198.51.100.20:443: EOF\"}\n"
+                + "{\"error\":\"read tcp 192.0.2.10:12345-\\u003E203.0.113.5:443: EOF\"}\n"
+                + "identifier=build192.0.2.10 version=63.4.1\n";
+        String expected = "{\"error\":\"read tcp [REDACTED_IP]:12345-\\u003e[REDACTED_IP]:443: EOF\"}\n"
+                + "{\"error\":\"read tcp [REDACTED_IP]:12345-\\u003E[REDACTED_IP]:443: EOF\"}\n"
+                + "identifier=build192.0.2.10 version=63.4.1\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
+    }
+
+    @Test
+    public void masksCloudAccountTopicsAndTunnelIdentifiers() {
+        String raw = "CloudMqttSub: Connecting topic=oversea/res/123456 proxy=false\n"
+                + "CloudMqttSub: messageArrived: topic=dynasty/res/demo-account bytes=42\n"
+                + "{\"sessionId\":\"sample-session-id\",\"error\":\"channel closed\"}\n"
+                + "{\"serviceName\":\"sample-share\",\"msg\":\"failed to close listener\"}\n"
+                + "{\"serviceName\":\"escaped\\\"name\",\"connId\":1}\n"
+                + "{\"otherServiceName\":\"keep\",\"msg\":\"ordinary log\"}\n";
+        String expected = "CloudMqttSub: Connecting topic=oversea/res/[REDACTED] proxy=false\n"
+                + "CloudMqttSub: messageArrived: topic=dynasty/res/[REDACTED] bytes=42\n"
+                + "{\"sessionId\":\"[REDACTED]\",\"error\":\"channel closed\"}\n"
+                + "{\"serviceName\":\"[REDACTED]\",\"msg\":\"failed to close listener\"}\n"
+                + "{\"serviceName\":\"[REDACTED]\",\"connId\":1}\n"
+                + "{\"otherServiceName\":\"keep\",\"msg\":\"ordinary log\"}\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
+    }
+
+    @Test
+    public void masksOpenZitiServiceAndSessionIdsInMessages() {
+        String raw = "{\"func\":\"github.com/openziti/sdk-golang/ziti.refresh\","
+                + "\"msg\":\"failed to to refresh session sample-session\",\"service\":\"sample-share\","
+                + "\"sessionId\":\"sample-session\"}\n"
+                + "{\"msg\":\"failure creating Bind session to service sample-share\"}\n"
+                + "{\"service\":\"ordinary-service\",\"msg\":\"service started\"}\n";
+        String expected = "{\"func\":\"github.com/openziti/sdk-golang/ziti.refresh\","
+                + "\"msg\":\"failed to to refresh session [REDACTED]\",\"service\":\"[REDACTED]\","
+                + "\"sessionId\":\"[REDACTED]\"}\n"
+                + "{\"msg\":\"failure creating Bind session to service [REDACTED]\"}\n"
+                + "{\"service\":\"ordinary-service\",\"msg\":\"service started\"}\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
+    }
+
+    @Test
     public void masksGpsPairsAndNamedCoordinateFields() {
         String raw = "GpsMonitor: GPS: -12.345678, 45.6789 (speed=0.0m/s, fixAge=unknown)\n"
                 + "GPS: Sending location - lat=+12.34 lng=-4.56e-2\n"
@@ -80,6 +139,20 @@ public class LogUploaderRedactionTest {
                 + "GPS: Sending location - lat=[REDACTED_COORDINATE] lng=[REDACTED_COORDINATE]\n"
                 + "{\"latitude\":\"[REDACTED_COORDINATE]\",\"longitude\":[REDACTED_COORDINATE],\"latency\":12.5}\n"
                 + "GPS: Auto-starting GPS tracking\n", LogUploader.redact(raw));
+    }
+
+    @Test
+    public void masksFullVehicleIdentificationNumbers() {
+        String raw = "BydDataCollector: VIN: ABCDEFGH123456789\n"
+                + "{\"vin\":\"abcdefgh123456789\"}\n"
+                + "Control PIN verified for VIN=***6789\n"
+                + "vin=unknown; driving=ABCDE123456789012\n";
+        String expected = "BydDataCollector: VIN: [REDACTED]\n"
+                + "{\"vin\":\"[REDACTED]\"}\n"
+                + "Control PIN verified for VIN=***6789\n"
+                + "vin=unknown; driving=ABCDE123456789012\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
     }
 
     @Test
@@ -108,5 +181,20 @@ public class LogUploaderRedactionTest {
         assertEquals("", LogUploader.readRedactedTail(log.getPath(), 8));
         Files.write(log.toPath(), (raw + "\nready\n").getBytes(StandardCharsets.UTF_8));
         assertEquals("ready\n", LogUploader.readRedactedTail(log.getPath(), 12));
+    }
+
+    @Test
+    public void masksMacsButKeepsTimestampsAndLongerHexRuns() {
+        String raw = "[2026-12-20 08:38:06.327] BT: 0A:1b:2C:3d:4E:5f connected; wlan aa-bb-cc-dd-ee-ff\n"
+                + "CAN 237/0 data=01:02:03:04:05:06:07:08 at 08:38:12\n"
+                + "uuid 12:34:56:78:9a:bc:de ok\n";
+        String r = LogUploader.redact(raw);
+        assertFalse(r, r.contains("0A:1b:2C"));
+        assertFalse(r, r.contains("aa-bb-cc"));
+        assertTrue(r, r.contains("BT: [REDACTED_MAC] connected; wlan [REDACTED_MAC]"));
+        assertTrue(r, r.contains("[2026-12-20 08:38:06.327]"));
+        assertTrue(r, r.contains("data=01:02:03:04:05:06:07:08") || r.contains("[REDACTED_IP]"));
+        assertTrue(r, r.contains("12:34:56:78:9a:bc:de"));
+        assertTrue(r, r.contains("at 08:38:12"));
     }
 }

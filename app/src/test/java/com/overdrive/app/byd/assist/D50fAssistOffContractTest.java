@@ -56,7 +56,7 @@ public class D50fAssistOffContractTest {
         assertTrue(handler.contains("assistOff must name at least one of cpd, lda, elka, dms, slw"));
         String js = read("app/src/main/assets/web/shared/surveillance.js");
         assertTrue(js.contains(
-                "_assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw', 'whileDriving'],"));
+                "_assistOffControls: ['cpd', 'lda', 'elka', 'dms', 'slw', 'chime', 'whileDriving'],"));
         String html = read("app/src/main/assets/web/local/surveillance.html");
         assertTrue(html.contains("id=\"survAssistOffSlw\""));
         assertTrue(html.contains("SurvSettings.toggleAssistOff('slw')"));

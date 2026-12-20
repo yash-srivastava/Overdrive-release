@@ -26,7 +26,9 @@ import java.util.Calendar;
  * no route for the Rotate screen key), {@code rotatefail} (its setter refuses) and {@code rotatestuck} (the screen stays
  * put); otherwise a turn turns the emulator's display. lv2-seatvent: {@code novent} is a car without ventilated seats
  * (no ventilation level, and the command not supported); seatcaps: {@code noheat} likewise for seat heating, and both
- * tell the launcher the seats lack it (VehicleSnapshot.seatHeatFitted). lv2-seatmem: {@code nomemory} is a car without seat memory,
+ * tell the launcher the seats lack it (VehicleSnapshot.seatHeatFitted); seat-levels: {@code heat3} and {@code vent3} are
+ * a car whose seats' heating or ventilation has a third level (VehicleSnapshot.seatHeatTop, seatVentTop 3; two
+ * otherwise, and the seat route refuses a level above them, as core's does). lv2-seatmem: {@code nomemory} is a car without seat memory,
  * {@code seatoff} one that is off for a recall, {@code seatmoving} one whose seat is moving; a recall within 2 s of the
  * last is "just sent". lv2-power: {@code bus} is a DiLink 3/4 battery-electric car: its power reaches the snapshot as the
  * engine device's bus power through core's own reading of it (the collector's 5 s poll), not as the scene's figure.
@@ -56,8 +58,11 @@ public final class DebugCar implements DebugCarHooks {
     // the car's own state, changed by commands (command thread) and read by the feed
     private volatile boolean climateOn = true;
     private volatile boolean auto = true;
-    private volatile float driverC = 21.5f;
-    private volatile float passengerC = 21.5f;
+    // climate-parity: whole degrees, as a car's dial reports them
+    private volatile float driverC = 22f;
+    private volatile float passengerC = 22f;
+    // climate-parity: BYD's MAX as the owner describes it: LO and the top fan level while on; a change of either ends it
+    private volatile boolean maxCool;
     private volatile int fan = 3;
     private volatile int seatHeatDriver = 2;
     private volatile int seatHeatPassenger = 0;
@@ -74,6 +79,16 @@ public final class DebugCar implements DebugCarHooks {
     private volatile int chargeTarget = 90;
     private volatile boolean sentry = true;
     private volatile boolean batteryWarm;
+    // car controls (contract 8): what the Home's control tiles change through the catalog's entities
+    private volatile String driveMode = "normal";
+    private volatile String regen = "standard";
+    private volatile String powertrain = "ev";
+    private volatile Boolean mirrors; // null: as the scene has them (folded while parked)
+    private volatile boolean hazard;
+    private volatile boolean drl = true;
+    private volatile boolean ambientOn = true;
+    private volatile boolean sunroofOpen;
+    private volatile boolean sunshadeOpen;
 
     // the latest event's wall time, kept so the 20 Hz feed allocates no calendar
     private volatile long sentryAtMs;
@@ -137,6 +152,11 @@ public final class DebugCar implements DebugCarHooks {
     }
 
     /** lv2-drive2: a modifier word after the scene ("drive phev rhd"). */
+    /** seat-levels: the seats' top heating ([heat]) or ventilation level on this scene: 3 with heat3 / vent3, else 2. */
+    private int seatTop(boolean heat) {
+        return has(heat ? "heat3" : "vent3") ? 3 : 2;
+    }
+
     private boolean has(String word) {
         String sc = scene;
         if (sc == null) return false;
@@ -191,7 +211,8 @@ public final class DebugCar implements DebugCarHooks {
         o.sunroofPct = 0;
         o.bootOpen = boot ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.chargePortOpen = charging ? VehicleSnapshot.YES : VehicleSnapshot.NO;
-        o.mirrorsFolded = drive ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+        Boolean m = mirrors;
+        o.mirrorsFolded = (m != null ? m : !drive) ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.tyreLowKpa = 234; o.tyreHighKpa = 310;
         o.climateOn = climateOn ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.climateAuto = auto ? VehicleSnapshot.YES : VehicleSnapshot.NO;
@@ -209,10 +230,13 @@ public final class DebugCar implements DebugCarHooks {
         for (int i = 0; i < 2; i++) {
             o.seatHeatFitted[i] = has("noheat") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
             o.seatVentFitted[i] = has("novent") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+            o.seatHeatTop[i] = seatTop(true); // seat-levels
+            o.seatVentTop[i] = seatTop(false);
         }
         o.steeringHeat = steering ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.maxCool = maxCool ? VehicleSnapshot.YES : VehicleSnapshot.NO; // climate-parity
         o.cabinTempC = 22.8f; o.outsideTempC = 8f; o.pm25In = 6; o.pm25Out = 14;
         o.accActive = drive ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.accSetKmh = drive ? 90 : VehicleSnapshot.UNKNOWN;
@@ -222,7 +246,9 @@ public final class DebugCar implements DebugCarHooks {
         o.bsdLeft = drive && ((int) (t / 6)) % 3 == 0 ? 1 : 0;
         o.bsdRight = 0;
         o.lampsKnown = 0xFF;
-        o.lamps = drive ? VehicleSnapshot.LAMP_LOW_BEAM : 0;
+        o.lamps = (drive ? VehicleSnapshot.LAMP_LOW_BEAM : 0) | (hazard ? VehicleSnapshot.LAMP_HAZARD : 0)
+                | (drl ? VehicleSnapshot.LAMP_DRL : 0);
+        o.sunroofPct = sunroofOpen ? 100 : 0;
         // lv2-drive2: the brakes while the speed falls
         o.brake = drive ? (Math.cos(t / 3.0) < -0.4 ? VehicleSnapshot.YES : VehicleSnapshot.NO) : VehicleSnapshot.NO;
         o.sentryArmed = sentry && !drive ? VehicleSnapshot.YES : VehicleSnapshot.NO;
@@ -311,7 +337,32 @@ public final class DebugCar implements DebugCarHooks {
         if (path.endsWith("/lock")) { later(() -> locked = true); return reply(true, "success", "Locked"); }
         if (path.endsWith("/unlock")) { later(() -> locked = false); return reply(true, "success", "Unlocked"); }
         if (path.endsWith("/trunk")) { boolean open = "open".equals(action); later(() -> boot = open); return reply(true, "success", "Boot"); }
-        if (path.endsWith("/window")) { boolean vent = "vent".equals(action); later(() -> windowPct = vent ? 10 : 0); return reply(true, "success", "Windows"); }
+        if (path.endsWith("/window")) {
+            boolean vent = "vent".equals(action);
+            // car controls: all windows open (command 1) as well as vent and close
+            boolean open = req.optInt("command", 0) == 1;
+            if (drive && open) return reply(false, "blocked_driving", "Not while driving");
+            later(() -> windowPct = vent ? 10 : open ? 100 : 0);
+            return reply(true, "success", "Windows");
+        }
+        // car controls: the catalog's entities, as the Home's control tiles run them ("catalog:<entity>")
+        if (path.startsWith("catalog:") && !path.equals("catalog:infotainment_rotation")) {
+            return catalog(path.substring("catalog:".length()), req.optString("payload", ""), drive);
+        }
+        if (path.endsWith("/media") && "ambient_power".equals(req.optString("target"))) {
+            boolean on = req.optInt("value", 0) > 0;
+            later(() -> ambientOn = on);
+            return reply(true, "success", "Ambient light");
+        }
+        if (path.endsWith("/start-charging")) {
+            return is("charging") ? reply(false, "failed", "Already charging") : reply(true, "success", "Charging requested");
+        }
+        if (path.endsWith("/charging-schedule")) return reply(true, "success", "Smart charging");
+        if (path.endsWith("/surveillance/enable") || path.endsWith("/surveillance/disable")) {
+            boolean on = path.endsWith("/enable");
+            later(() -> sentry = on);
+            return reply(true, "success", "Sentry");
+        }
         if (path.endsWith("/flash") || path.endsWith("/find-car")) return reply(true, "success", "Flashed");
         if (path.endsWith("/seat")) {
             int pos = req.optInt("position", 1);
@@ -324,6 +375,8 @@ public final class DebugCar implements DebugCarHooks {
             if (!heat && !"ventilation".equals(action)) return reply(false, "not_supported", "Not on the debug car");
             if (!heat && has("novent")) return reply(false, "not_supported", "No ventilated seats");
             if (heat && has("noheat")) return reply(false, "not_supported", "No heated seats"); // seatcaps
+            // seat-levels: core's route refuses a level above the seat's top
+            if (level < 0 || level > seatTop(heat)) return reply(false, "failed", "Seat level must be 0-" + seatTop(heat));
             // what the car was asked, for the emulator check of seats and sides
             android.util.Log.i("DebugCar", "seat " + action + " position=" + pos + " level=" + level);
             later(() -> {
@@ -339,10 +392,11 @@ public final class DebugCar implements DebugCarHooks {
         }
         if (path.endsWith("/climate")) {
             switch (action) {
-                case "power_on": later(() -> climateOn = true); break;
-                case "power_off": later(() -> climateOn = false); break;
-                case "set_temp": { float tc = (float) req.optDouble("temp", 21.5); int z = req.optInt("zone", 0);
-                    later(() -> { if (z != 2) driverC = tc; if (z != 1) passengerC = tc; }); break; }
+                // climate-parity: "resume" is the car's last settings (nothing but the power changes)
+                case "power_on": case "resume": later(() -> climateOn = true); break;
+                case "power_off": later(() -> { climateOn = false; maxCool = false; }); break;
+                case "set_temp": { float tc = (float) req.optDouble("temp", 22); int z = req.optInt("zone", 0);
+                    later(() -> { maxCool = false; if (z != 2) driverC = tc; if (z != 1) passengerC = tc; }); break; }
                 case "step_temp": {
                     if (!climateOn) return reply(false, "failed", "Climate is off");
                     int d = req.optInt("delta", 0); int z = req.optInt("zone", 0);
@@ -350,16 +404,16 @@ public final class DebugCar implements DebugCarHooks {
                     boolean f = fahrenheit();
                     float next = f ? Math.max(17.8f, Math.min(32.8f, (z == 2 ? passengerC : driverC) + d * 5f / 9f))
                             : Math.max(17f, Math.min(33f, (z == 2 ? passengerC : driverC) + d));
-                    later(() -> { if (z != 2) driverC = next; if (z != 1) passengerC = next; });
+                    later(() -> { maxCool = false; if (z != 2) driverC = next; if (z != 1) passengerC = next; });
                     JSONObject r = reply(true, "success", "Temperature");
                     try { r.put("setpoint", dial(next)); } catch (Throwable ignored) { }
                     return r;
                 }
-                case "set_fan": { int f = req.optInt("fan", 3); later(() -> fan = f); break; }
+                case "set_fan": { int f = req.optInt("fan", 3); later(() -> { maxCool = false; fan = f; }); break; }
                 case "step_fan": {
                     if (!climateOn) return reply(false, "failed", "Climate is off");
                     int next = Math.max(1, Math.min(7, fan + req.optInt("delta", 0)));
-                    later(() -> fan = next);
+                    later(() -> { maxCool = false; fan = next; });
                     JSONObject r = reply(true, "success", "Fan");
                     try { r.put("fanLevel", next); } catch (Throwable ignored) { }
                     return r;
@@ -369,7 +423,22 @@ public final class DebugCar implements DebugCarHooks {
                 case "defrost_front_on": case "defrost_front_off": { boolean on = action.endsWith("on"); later(() -> defrostFront = on); break; }
                 case "defrost_rear_on": case "defrost_rear_off": { boolean on = action.endsWith("on"); later(() -> defrostRear = on); break; }
                 case "steering_heat_on": case "steering_heat_off": { boolean on = action.endsWith("on"); later(() -> steering = on); break; }
-                case "max_cool_on": case "max_cool_off": case "purify_on": case "purify_off":
+                case "max_cool_on": case "max_cool_off": {
+                    boolean on = action.endsWith("on");
+                    if (on && !climateOn) return reply(false, "failed", "Climate is off");
+                    // climate-parity: on goes to LO and the top fan level; off leaves them where they are
+                    later(() -> {
+                        maxCool = on;
+                        if (on) {
+                            float lo = fahrenheit() ? 18f : 17f; // 64 °F on a Fahrenheit dial, 17 (LO) on a Celsius one
+                            driverC = lo;
+                            passengerC = lo;
+                            fan = 7;
+                        }
+                    });
+                    break;
+                }
+                case "purify_on": case "purify_off":
                 case "fan_only_on": case "fan_only_off": case "sync_on": case "sync_off": case "set_airflow":
                     break;
                 default:
@@ -390,6 +459,132 @@ public final class DebugCar implements DebugCarHooks {
             return reply(true, "success", "Screen");
         }
         return reply(false, "not_supported", "Not on the debug car");
+    }
+
+    /**
+     * Car controls: a catalog entity's command against the scene ({@code payload} as the automation sends it), with the
+     * driving gates the router keeps (the mirrors don't fold while driving).
+     */
+    private JSONObject catalog(String entity, String payload, boolean drive) {
+        android.util.Log.i("DebugCar", "control " + entity + " " + payload);
+        boolean on = "on".equals(payload) || "open".equals(payload);
+        int level = "max".equals(payload) ? 3 : "high".equals(payload) ? 2 : "low".equals(payload) ? 1 : 0;
+        // seat-levels: the catalog takes "max" only on a seat with a third level
+        if (level == 3 && entity.startsWith("seat_") && level > seatTop(entity.startsWith("seat_heat_"))) {
+            return reply(false, "failed", "No third level");
+        }
+        switch (entity) {
+            case "drive_mode": later(() -> driveMode = payload); return reply(true, "success", "Drive mode");
+            case "regen_level": later(() -> regen = payload); return reply(true, "success", "Regen");
+            case "powertrain_mode":
+                if (!has("phev")) return reply(false, "not_supported", "Not a hybrid");
+                later(() -> powertrain = payload);
+                return reply(true, "success", "EV/HEV");
+            case "mirror_fold":
+                if (drive && on) return reply(false, "blocked_driving", "Not while driving");
+                later(() -> mirrors = on);
+                return reply(true, "success", "Mirrors");
+            case "hazard": later(() -> hazard = on); return reply(true, "success", "Hazard");
+            case "drl": later(() -> drl = on); return reply(true, "success", "DRL");
+            case "sunroof": later(() -> sunroofOpen = on); return reply(true, "success", "Sunroof");
+            case "sunshade": later(() -> sunshadeOpen = on); return reply(true, "success", "Sunshade");
+            case "seat_heat_driver": later(() -> { seatHeatDriver = level; if (level > 0) seatVentDriver = 0; }); return reply(true, "success", "Seat");
+            case "seat_heat_passenger": later(() -> { seatHeatPassenger = level; if (level > 0) seatVentPassenger = 0; }); return reply(true, "success", "Seat");
+            case "seat_vent_driver":
+                if (has("novent")) return reply(false, "not_supported", "No ventilated seats");
+                later(() -> { seatVentDriver = level; if (level > 0) seatHeatDriver = 0; });
+                return reply(true, "success", "Seat");
+            case "seat_vent_passenger":
+                if (has("novent")) return reply(false, "not_supported", "No ventilated seats");
+                later(() -> { seatVentPassenger = level; if (level > 0) seatHeatPassenger = 0; });
+                return reply(true, "success", "Seat");
+            case "charge_cap_percent": {
+                int pct;
+                try { pct = Integer.parseInt(payload); } catch (NumberFormatException e) { return reply(false, "failed", "Bad percent"); }
+                later(() -> chargeTarget = pct);
+                return reply(true, "success", "Charge limit");
+            }
+            case "headlight_mode": case "child_lock": case "steering_mode": case "wireless_charging":
+                return reply(true, "success", entity);
+            default:
+                return reply(false, "not_supported", "Not on the debug car");
+        }
+    }
+
+    /** Car controls: what the scene's car has ("novent", "noheat", a hybrid's own). */
+    @Override
+    public boolean controlSupported(String id) {
+        if (id.startsWith("seat_vent_")) return !has("novent");
+        if (id.startsWith("seat_heat_")) return !has("noheat");
+        if ("powertrain_mode".equals(id)) return has("phev");
+        return true;
+    }
+
+    /**
+     * Car values: the scene's readings of core's own keys (the doors and windows, the belts and seats, the modes, the
+     * radar and road, Sentry's last, the phone): closed and buckled while parked, the modes as the control tiles set them.
+     */
+    @Override
+    public void values(String[] keys, java.util.Map<String, Object> out, long now) {
+        double t = (now - t0) / 1000.0;
+        boolean drive = driving();
+        boolean phev = has("phev");
+        for (String k : keys) {
+            Object v;
+            switch (k) {
+                case "aux_12v_state": case "key_battery": v = "normal"; break;
+                case "powertrain_mode": v = phev ? (drive && ((int) (t / 20)) % 2 == 1 ? "hev" : powertrain) : null; break;
+                case "soc_target": v = phev ? 30.0 : null; break;
+                // the pedals rest while parked
+                case "accel_pct": v = drive ? (double) Math.round(24 + 30 * Math.max(0, Math.cos(t / 3.0))) : 0.0; break;
+                case "brake_pct": v = drive ? (Math.cos(t / 3.0) < -0.4 ? (double) Math.round(-40 * Math.cos(t / 3.0)) : 0.0) : 0.0; break;
+                case "motor_front_rpm": case "motor_rear_rpm": v = drive ? Math.round((86 + 6 * Math.sin(t / 3.0)) * 9.2) * 10.0 : 0.0; break;
+                case "drive_mode": v = driveMode; break;
+                case "regen_level": v = regen; break;
+                case "steering_angle": v = drive ? (double) Math.round(12 * Math.sin(t / 5.0)) : 0.0; break;
+                case "hard_brake": case "hard_accel": v = 0.0; break;
+                case "seatbelt_driver": case "occupant_driver": v = true; break;
+                case "seatbelt_passenger": case "occupant_passenger": v = drive; break;
+                case "door_any": case "boot": v = boot; break;
+                case "door_driver": case "door_passenger": case "door_rear_left": case "door_rear_right":
+                case "bonnet": case "fuel_cap": v = false; break;
+                case "windows_open": case "window_fl_open": case "window_fr_open": case "window_rl_open":
+                case "window_rr_open": v = windowPct > 0; break;
+                case "sunroof_open": v = sunroofOpen; break;
+                case "sunshade_open": v = sunshadeOpen; break;
+                case "sunshade_pct": v = sunshadeOpen ? 100.0 : 0.0; break;
+                case "auto_lights": case "auto_wipers": v = true; break;
+                case "ambient_light": v = ambientOn; break;
+                case "wipers": v = false; break;
+                case "tyre_pressure_warning": case "tyre_leak_warning": v = "normal"; break;
+                case "blind_spot": case "blind_spot_left": v = drive && ((int) (t / 6)) % 3 == 0; break;
+                case "blind_spot_right": case "rear_cross_left": case "rear_cross_right":
+                case "door_warning_left": case "door_warning_right": v = false; break;
+                case "radar_nearest": v = drive ? null : 85.0; break;
+                case "speed_limit_warning": v = true; break;
+                case "child_presence": v = "on"; break;
+                case "hazard_ahead": v = drive; break;
+                case "hazard_type": v = drive ? (((int) (t / 30)) % 2 == 0 ? 0.0 : 1.0) : null; break;
+                case "hazard_m": v = drive ? (double) Math.round(340 - (t % 30) * 11) : null; break;
+                case "hazard_sev": v = drive ? 2.0 : null; break;
+                case "hazard_count": v = drive ? 1.0 : null; break;
+                case "altitude_m": v = (double) Math.round(214 + 18 * Math.sin(t / 40.0)); break;
+                case "grade_pct": v = drive ? Math.round(30 * Math.cos(t / 40.0)) / 10.0 : 0.0; break;
+                case "slope": v = drive ? (double) Math.round(1.7 * Math.cos(t / 40.0)) : 0.0; break;
+                case "sentry_threat": v = "notice"; break;
+                case "sentry_object": v = "person"; break;
+                case "unlock_source": v = "none"; break;
+                case "easy_entry": v = "idle"; break;
+                case "phone_nearby": case "key_nearby": v = "near"; break;
+                case "wifi_network": v = "Garage"; break;
+                case "bt_device": v = "Phone"; break;
+                case "call_state": v = "idle"; break;
+                case "rain_chance": v = 20.0; break;
+                case "location_zone": v = drive ? null : "Home"; break;
+                default: continue;
+            }
+            out.put(k, v);
+        }
     }
 
     // lv2-seatmem: when the debug car last sent a recall, for the Sealion 7's one recall at a time
@@ -475,6 +670,7 @@ public final class DebugCar implements DebugCarHooks {
             case VehicleCommand.CLIMATE_SET_RECIRC: return yes(recirc == (c.intArg == 1));
             case VehicleCommand.CLIMATE_SET_DEFROST: return yes((c.intArg == 0 ? defrostFront : defrostRear) == (c.intArg2 == 1));
             case VehicleCommand.CLIMATE_SET_STEERING_HEAT: return yes(steering == (c.intArg == 1));
+            case VehicleCommand.CLIMATE_SET_MAX_COOL: return yes(maxCool == (c.intArg == 1)); // climate-parity
             case VehicleCommand.SEAT_SET_HEAT: return yes((c.intArg == 0 ? seatHeatDriver : seatHeatPassenger) == c.intArg2);
             case VehicleCommand.SEAT_SET_VENT: return yes((c.intArg == 0 ? seatVentDriver : seatVentPassenger) == c.intArg2);
             default: return VehicleSnapshot.UNKNOWN;

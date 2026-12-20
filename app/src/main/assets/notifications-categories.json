@@ -201,7 +201,7 @@
       "defaultEnabled": true,
       "severity": "info",
       "defaultClickUrl": "/parking.html",
-      "note": "About 90 s after switch-off: place, GPS freshness, whether Sentry was armed, and the four-camera still. Requires Parking Intelligence to be turned on in Parking → Settings."
+      "note": "About 90 s after switch-off: place, how recent the location is, whether Sentry was armed, and the four-camera still. Requires Parking Intelligence to be turned on in Parking → Settings."
     },
     {
       "id": "parking.session.ended",
@@ -232,6 +232,16 @@
       "note": "The urgent driving alerts, such as the cabin getting too hot or the car switching off. Delivered during quiet hours too."
     },
     {
+      "id": "service_visit",
+      "label": "Service visit",
+      "group": "Security",
+      "defaultEnabled": true,
+      "severity": "auto",
+      "bypassQuietHours": true,
+      "defaultClickUrl": "/service-mode",
+      "note": "While OverDrive is hidden for a service visit: when the visit starts and ends, when the car is switched on or driven, and any problem putting everything back. Delivered during quiet hours too."
+    },
+    {
       "id": "network.hotspot.limit",
       "label": "Hotspot data limit reached",
       "group": "Network",
@@ -248,6 +258,15 @@
       "severity": "warn",
       "defaultClickUrl": "/recording.html",
       "note": "The SD card or USB drive keeps refusing to save files (failing or corrupted). Recordings, Sentry clips and trips meant for it are saved to internal storage until it works again. At most once an hour."
+    },
+    {
+      "id": "remote_agent",
+      "label": "Agent actions",
+      "group": "Security",
+      "defaultEnabled": true,
+      "severity": "auto",
+      "defaultClickUrl": "/muse.html",
+      "note": "When a connected agent such as Muse changes something on the car, and when someone keeps trying an invalid agent token (at most once every 10 minutes)."
     }
   ]
 }

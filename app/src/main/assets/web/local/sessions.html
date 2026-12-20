@@ -6,7 +6,7 @@
     <title data-i18n="sessions.page_title">Signed-in Browsers — OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=42"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -118,16 +118,38 @@
                         <div class="setting-desc ss-empty" id="shortcutLoadError" style="display:none" data-i18n="shortcuts.load_failed">Couldn't load the tokens.</div>
                     </div>
                 </div>
+
+                <!-- Muse: its tokens, limits and activity are on the Muse page. -->
+                <div class="card" id="museCard">
+                    <div class="card-header">
+                        <div class="card-title">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/></svg>
+                            <span data-i18n="muse.page_title">Muse</span>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" id="museSummary" role="status">—</div>
+                                <div class="setting-desc" data-i18n="muse.subtitle">Let your Muse agent check and control this car.</div>
+                            </div>
+                            <div class="setting-control">
+                                <a class="btn btn-secondary" href="muse.html" data-i18n="muse.set_up">Set up Muse</a>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
         </main>
     </div>
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/sessions.js?v=3"></script>
     <script src="../shared/shortcut-tokens.js?v=2"></script>
+    <script src="../shared/muse.js?v=3"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -139,13 +161,18 @@
                     BYD.core.init();
                     BYD.sessions.refresh();
                     BYD.shortcutTokens.refresh();
+                    if (BYD.muse) BYD.muse.refreshSummary();
                 });
             }
             document.getElementById('signOutOthersBtn').addEventListener('click', function () { BYD.sessions.signOutOthers(); });
             document.getElementById('shortcutCreateBtn').addEventListener('click', function () { BYD.shortcutTokens.create(); });
             document.getElementById('shortcutCopyBtn').addEventListener('click', function () { BYD.shortcutTokens.copyToken(); });
             document.getElementById('shortcutDoneBtn').addEventListener('click', function () { BYD.shortcutTokens.hideCreated(); });
-            document.addEventListener('visibilitychange', function () { if (!document.hidden) BYD.sessions.refresh(); });
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) return;
+                BYD.sessions.refresh();
+                if (BYD.muse) BYD.muse.refreshSummary();
+            });
         });
     </script>
 </body>

@@ -89,12 +89,15 @@ public final class BluetoothAccessMonitor {
             if (com.overdrive.app.config.ServiceModeFeatureGate.isPausedInConfig("proximity")) {
                 stop();
                 KeyFobAccessMonitor.stop();
+                KeyFobDi5Probe.stop("service_mode");
                 return new JSONObject().put("success", true).put("paused", true)
                         .put("runtime", runtime(context))
                         .put("keyFobRuntime", KeyFobAccessMonitor.runtime());
             }
             JSONObject settings = RemoteAccessSettings.read();
             KeyFobAccessMonitor.apply(context, settings);
+            // #2370: the DiLink 5 detection test has its own switch; it does not need the master switch.
+            KeyFobDi5Probe.apply(context, settings);
             JSONArray phones = settings.getJSONArray("phones");
             boolean hasEnabledPhone = false;
             for (int i = 0; i < phones.length(); i++)

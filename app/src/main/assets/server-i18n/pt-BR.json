@@ -408,7 +408,7 @@
       "error": "⚠️ Erro: {0}"
     },
     "help": {
-      "text": "📖 *Comandos*\n*OverDrive {0}*\n\n*Vigilância*\n`/start` - Iniciar vigilância\n`/stop` - Parar vigilância\n`/status` - Status do sistema\n\n*Eventos*\n`/events [horas] [página]` - Listar gravações\n`/download <file>` - Baixar vídeo\n\n*Daemons*\n`/daemons` - Listar todos os daemons\n`/daemon <name>  start|stop` - Iniciar/Parar daemon\n\n*Sistema*\n`/url` - URL do túnel\n`/update` - Verificar atualizações do app\n`/backup` - Exportar backup das configurações\n`/backup trips` - Backup incluindo histórico de viagens\n`/where` - Onde estacionei?\n`/help` - Esta mensagem"
+      "text": "📖 *Comandos*\n*OverDrive {0}*\n\n*Vigilância*\n`/start` - Iniciar vigilância\n`/stop` - Parar vigilância\n`/status` - Status do sistema\n\n*Eventos*\n`/events [horas] [página]` - Listar gravações\n`/download <file>` - Baixar vídeo\n\n*Daemons*\n`/daemons` - Listar todos os daemons\n`/daemon <name>  start|stop` - Iniciar/Parar daemon\n\n*Modo de Serviço*\n`/service status|on [dias]|off` - Visita à concessionária\n\n*Sistema*\n`/url` - URL do túnel\n`/update` - Verificar atualizações do app\n`/backup` - Exportar backup das configurações\n`/backup trips` - Backup incluindo histórico de viagens\n`/where` - Onde estacionei?\n`/help` - Esta mensagem"
     },
     "parking": {
       "where": {
@@ -649,7 +649,39 @@
         "saved_with_detection": "🎬 Gravação salva ({0} detectada) - {1}s",
         "saved": "🎬 Gravação salva - {0}s"
       }
-    }
+    },
+    "service_help": "🔧 *Modo de Serviço*\n`/service status` - O que o Modo de Serviço está fazendo\n`/service on [dias]` - Inicia uma visita com as escolhas salvas na página Modo de Serviço, por 1 a 30 dias (7 se omitido)\n`/service off` - Encerra a visita e restaura tudo",
+    "service_usage": "Envie `/service on [dias]` para iniciar uma visita ou `/service off` para encerrá-la.",
+    "service_state_off": "🔧 *O Modo de Serviço está desligado.*",
+    "service_state_on": "🔧 *O Modo de Serviço está ativo* até {0}.",
+    "service_state_on_hidden": "🔧 *O Modo de Serviço está ativo* até {0}. O OverDrive está oculto no carro.",
+    "service_state_restoring": "🔧 *O Modo de Serviço está terminando.* Restaurando tudo…",
+    "service_icon_hidden": "Ícone do OverDrive: oculto (verificado).",
+    "service_icon_pending": "Ícone do OverDrive: ainda não oculto, tentando de novo.",
+    "service_apps": "Apps ocultos: {0}",
+    "service_features": "Recursos pausados: {0}",
+    "service_error": "Último problema: {0}",
+    "service_already_off": "O Modo de Serviço já está desligado.",
+    "service_ending": "⏳ Encerrando o Modo de Serviço… Envie `/service status` para ver quando tudo estiver de volta.",
+    "service_days_invalid": "Os dias devem ser um número inteiro de {0} a {1}.",
+    "service_already_on": "O Modo de Serviço já está ativo. Envie `/service off` para encerrá-lo.",
+    "service_still_restoring": "A última visita ainda está restaurando tudo. Tente de novo em um minuto.",
+    "service_nothing_set": "Nada foi configurado para uma visita ainda. Ative Ocultar OverDrive ou escolha apps na página Modo de Serviço primeiro.",
+    "service_started": "✅ *O Modo de Serviço está ativo* até {0}.",
+    "service_started_hidden": "✅ *O Modo de Serviço está ativo* até {0}. O OverDrive está oculto no carro.",
+    "service_starting": "⏳ Iniciando o Modo de Serviço… Envie `/service status` daqui a um minuto para conferir.",
+    "service_start_failed": "❌ O Modo de Serviço não iniciou: {0}",
+    "service_failed": "❌ Não funcionou: {0}",
+    "service_icon_back": "Ícone do OverDrive: de volta.",
+    "service_icon_not_back": "Ícone do OverDrive: ainda não voltou, tentando de novo.",
+    "service_home_byd": "Tela inicial: a tela inicial da BYD.",
+    "service_home_handing": "Tela inicial: OverDrive Launcher, ainda não entregue, tentando de novo.",
+    "service_home_kept": "Tela inicial: OverDrive Launcher. Este carro não tem outra tela inicial, então ele continua durante a visita.",
+    "service_home_restoring": "Tela inicial: o OverDrive Launcher está voltando, tentando de novo.",
+    "service_cluster_stock": "Painel de instrumentos: o da BYD.",
+    "service_cluster_overdrive": "Painel de instrumentos: o do OverDrive, ainda fechando.",
+    "service_home_deferred": "Tela inicial: o OverDrive Launcher está desligado. Ele volta quando for ligado de novo.",
+    "service_home_launcher": "Tela inicial: OverDrive Launcher."
   },
   "vehicle_control": {
     "blocked_driving": "Esta ação não está disponível enquanto o veículo está em movimento",

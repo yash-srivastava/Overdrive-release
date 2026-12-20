@@ -70,7 +70,8 @@ public final class VehicleCommand implements Parcelable {
     public static final int CLIMATE_SET_STEERING_HEAT = 111;
     /**
      * Seat {@link #intArg} (0 driver, 1 passenger), level {@link #intArg2}: 0 off, 1 low, 2 high, as the car reports
-     * them in {@code VehicleSnapshot.seatHeat}/{@code seatVent}. Core answers any other level INVALID.
+     * them in {@code VehicleSnapshot.seatHeat}/{@code seatVent}, and 3 on a seat whose top level
+     * ({@code VehicleSnapshot.seatHeatTop}/{@code seatVentTop}) is 3. Core answers any other level INVALID.
      */
     public static final int SEAT_SET_HEAT = 112;
     public static final int SEAT_SET_VENT = 113;
@@ -120,7 +121,7 @@ public final class VehicleCommand implements Parcelable {
 
     /**
      * Seat heat or vent (SEAT_SET_HEAT, SEAT_SET_VENT) for {@code seat} (0 driver, 1 passenger) at {@code level} (0 off,
-     * 1 low, 2 high).
+     * 1 low, 2 high, 3 a third level where the seat has one).
      */
     @NonNull
     public static VehicleCommand seat(int type, int seat, int level) {

@@ -20,11 +20,14 @@ function advancedPage() {
         node({ 'data-i18n': 'c.curve' }, node({ 'data-advanced': '1' }, card), 'Charge curve'),
         node({ 'data-i18n': 'c.cells' }, advCard, 'Cell balancing'),
         // An empty value still matches the CSS rule, so it counts too.
-        node({ 'data-i18n': 'c.heat' }, node({ 'data-advanced': '' }, card), 'Battery heating')
+        node({ 'data-i18n': 'c.heat' }, node({ 'data-advanced': '' }, card), 'Battery heating'),
+        // Rows of one interface only.
+        node({ 'data-i18n': 'c.dash' }, node({ class: 'rec-new' }, card), 'Dashcam'),
+        node({ 'data-i18n': 'c.mode' }, node({ class: 'card rec-classic is-off' }, card), 'Mode')
     ];
     return { tabs: [card, advCard], names };
 }
-const flags = entries => entries.filter(e => e.type !== 'page').map(e => (e.i18n || e.tab) + ':' + ('adv' in e ? e.adv : '-'));
+const flags = entries => entries.filter(e => e.type !== 'page').map(e => (e.i18n || e.tab) + ':' + ('adv' in e ? e.adv : '-') + (e.ui ? ':' + e.ui : ''));
 
 function browser(storage, version = '1.0', nav = pages, live) {
     const requests = [];
@@ -151,9 +154,9 @@ for (const fail of [
     assert.strictEqual(storage[key], undefined);
 }
 
-// Schema 2 caches may contain partial results and schema 3 caches lack the
-// advanced-row flag; both must be rebuilt.
-for (const ver of ['2:1.0', '3:1.0']) {
+// Schema 2 caches may contain partial results, schema 3 caches lack the
+// advanced-row flag and schema 4 caches the interface flag; all must be rebuilt.
+for (const ver of ['2:1.0', '3:1.0', '4:1.0']) {
     const storage = { [key]: JSON.stringify({ ver, entries: pages }) };
     const b = browser(storage);
     b.ensure(null);
@@ -164,7 +167,7 @@ for (const ver of ['2:1.0', '3:1.0']) {
     const storage = {}, b = browser(storage);
     b.ensure(null);
     b.respond(0, 200, 'advanced-page'); b.respond(1);
-    const expected = ['general:-', 'expert:-', 'c.limit:-', 'c.curve:1', 'c.cells:1', 'c.heat:1', 'trip.example:-'];
+    const expected = ['general:-', 'expert:-', 'c.limit:-', 'c.curve:1', 'c.cells:1', 'c.heat:1', 'c.dash:-:new', 'c.mode:-:classic', 'trip.example:-'];
     assert.deepStrictEqual(flags(JSON.parse(storage[key]).entries), expected);
 }
 // The live harvest of the current page flags them the same way.
@@ -174,7 +177,7 @@ for (const ver of ['2:1.0', '3:1.0']) {
     const b = browser(storage, '1.0', pages, advancedPage());
     b.harvest();
     const trips = JSON.parse(storage[key]).entries.filter(e => e.href === 'trips.html');
-    assert.deepStrictEqual(flags(trips), ['c.limit:-', 'c.curve:1', 'c.cells:1', 'c.heat:1']);
+    assert.deepStrictEqual(flags(trips), ['c.limit:-', 'c.curve:1', 'c.cells:1', 'c.heat:1', 'c.dash:-:new', 'c.mode:-:classic']);
 }
 // A failed worker must release its slot so later pages are still crawled.
 {
@@ -193,4 +196,4 @@ for (const ver of ['2:1.0', '3:1.0']) {
     assert.strictEqual(entries.length, 11);
     assert.strictEqual(storage[key], undefined);
 }
-console.log('search_index_cache_harness: 15 scenarios passed');
+console.log('search_index_cache_harness: 16 scenarios passed');

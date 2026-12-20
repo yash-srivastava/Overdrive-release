@@ -24,13 +24,24 @@ object Sealion7HdmiProjection {
     /**
      * Builds with the HDMI cluster measured on-car: June 2026 (0603), and September 2026 "2609"
      * (0920, #1677: same DX_BYD_AUTO Android 11 product and the same local:3 1920x720 panel).
+     * They keep the direct QNX instrument messages and the ignition evidence; the window itself needs no build list.
      */
     private val SUPPORTED_FIRMWARE = setOf("eng.scm.20260603.212028", "eng.scm.20260920.214554")
+    /** [windowProblem]'s answer when the durable config could not be read: no evidence either way. */
+    internal const val UNREAD = "unread"
+    // The admission texts [notReadyReason] names; the other two are the untested-firmware ones.
+    private const val UNSUPPORTED_FIRMWARE = "unsupported firmware"
+    private const val MODEL_NOT_USER_SET = "vehicle model is not explicitly set to Sealion 7"
+    private const val OPT_IN_OFF = "Full HDMI opt-in is disabled"
 
-    /** The measured Sealion 7 switch only; the #1827 test mode is offered separately. */
+    /** The Sealion 7 switch, for an owner-picked Sealion 7 with the panel (unmeasured builds: Android 11); the #1827 test mode is separate. */
     @JvmStatic
-    fun isSupported(context: Context): Boolean =
-        isTestedFirmware() && findDisplay(context, requireOptIn = false) != null
+    fun isSupported(context: Context): Boolean = findDisplay(context, requireOptIn = false) != null
+
+    /** The Sealion 7 row's state: its own switch, or on an unmeasured Android 11 build also the test mode. */
+    @JvmStatic
+    fun isWindowSwitchOn(projection: JSONObject?): Boolean = isOptedIn(projection) ||
+        isExperimentHeadUnit() && Build.VERSION.SDK_INT == Build.VERSION_CODES.R && isExperimentOn(projection)
 
     @JvmStatic
     fun isEnabled(context: Context): Boolean = findDisplay(context) != null
@@ -86,6 +97,25 @@ object Sealion7HdmiProjection {
     @JvmStatic
     fun mayOpenInstrumentMode(): Boolean = isTestedFirmware() || isExperimentActive()
 
+    /**
+     * An unmeasured Android 11 build of the family with an owner-picked Sealion 7, whose instrument BYD's size request
+     * opens: its CarPlay reclaim asks for map focus alone. False when the durable config cannot be read.
+     */
+    @JvmStatic
+    fun isUnmeasuredSealion7(): Boolean = try {
+        isUnmeasuredSealion7(Build.PRODUCT, Build.VERSION.SDK_INT, Build.VERSION.INCREMENTAL, Build.MODEL) {
+            UnifiedConfigManager.readDurableConfigStrict()
+        }
+    } catch (_: Exception) {
+        false
+    }
+
+    /** [config] is read only for an unmeasured Android 11 build of the family. */
+    internal fun isUnmeasuredSealion7(
+        product: String?, sdk: Int, incremental: String?, model: String?, config: () -> JSONObject,
+    ): Boolean = sdk == Build.VERSION_CODES.R && isExperimentHeadUnit(product, sdk, incremental, model) &&
+        config().optJSONObject("vehicle").let { isUserSelected(it?.opt("modelId"), it?.opt("modelSource")) }
+
     private fun isVehicleConfigured(requireOptIn: Boolean): Boolean = try {
         admissionRejection(
             isTestedFirmware(), isExperimentHeadUnit(), UnifiedConfigManager.readDurableConfigStrict(), requireOptIn,
@@ -100,9 +130,15 @@ object Sealion7HdmiProjection {
         experimentHeadUnit: Boolean,
         config: JSONObject,
         requireOptIn: Boolean,
+        android11: Boolean = Build.VERSION.SDK_INT == Build.VERSION_CODES.R,
     ): String? = when {
         testedFirmware -> configRejection(config, requireOptIn)
-        !experimentHeadUnit -> "unsupported firmware"
+        !experimentHeadUnit -> UNSUPPORTED_FIRMWARE
+        // Another Android 11 build of the family: a picked Sealion 7 with either switch on; the panel and placement decide.
+        android11 && config.optJSONObject("vehicle").let { isUserSelected(it?.opt("modelId"), it?.opt("modelSource")) } ->
+            config.optJSONObject("projection").let { projection ->
+                if (!requireOptIn || isOptedIn(projection) || isExperimentOn(projection)) null else OPT_IN_OFF
+            }
         !requireOptIn -> "untested firmware"
         isExperimentOn(config.optJSONObject("projection")) -> null
         else -> "untested firmware and the HDMI cluster test mode is off"
@@ -115,9 +151,9 @@ object Sealion7HdmiProjection {
     private fun configRejection(config: JSONObject, requireOptIn: Boolean): String? {
         val vehicle = config.optJSONObject("vehicle")
         if (!isUserSelected(vehicle?.opt("modelId"), vehicle?.opt("modelSource"))) {
-            return "vehicle model is not explicitly set to Sealion 7"
+            return MODEL_NOT_USER_SET
         }
-        if (requireOptIn && !isOptedIn(config.optJSONObject("projection"))) return "Full HDMI opt-in is disabled"
+        if (requireOptIn && !isOptedIn(config.optJSONObject("projection"))) return OPT_IN_OFF
         return null
     }
 
@@ -128,7 +164,7 @@ object Sealion7HdmiProjection {
         experimentHeadUnit: Boolean = isExperimentHeadUnit(),
         read: (Long) -> JSONObject? = UnifiedConfigManager::readDurableConfigBefore,
     ): String? {
-        if (!testedFirmware && !experimentHeadUnit) return "unsupported firmware"
+        if (!testedFirmware && !experimentHeadUnit) return UNSUPPORTED_FIRMWARE
         return try {
             val config = read(deadlineMs) ?: return "durable config lock busy"
             admissionRejection(testedFirmware, experimentHeadUnit, config, requireOptIn = true)
@@ -140,6 +176,59 @@ object Sealion7HdmiProjection {
     private fun findDisplay(context: Context, requireOptIn: Boolean): Display? =
         if (isVehicleConfigured(requireOptIn)) findPhysicalDisplay(context) else null
 
+    /** The panel watchdog's [findDisplay]: null while [displayId] stays eligible, else "opt_in" or "display"; [UNREAD]. */
+    internal fun windowProblem(context: Context, displayId: Int): String? {
+        val rejection = try {
+            admissionRejection(isTestedFirmware(), isExperimentHeadUnit(), UnifiedConfigManager.readDurableConfigStrict(), true)
+        } catch (_: Exception) {
+            return UNREAD
+        }
+        return when {
+            rejection != null -> "opt_in"
+            findPhysicalDisplay(context)?.displayId != displayId -> "display"
+            else -> null
+        }
+    }
+
+    /**
+     * Why [isEnabled] is false, as a fixed code: config_unread, unsupported_firmware, untested_firmware,
+     * model_not_user_set, opt_in_off, or panel:<check> ([panelReason]). Null when admitted and the panel is found.
+     */
+    @JvmStatic
+    fun notReadyReason(context: Context): String? {
+        val rejection = try {
+            admissionRejection(isTestedFirmware(), isExperimentHeadUnit(), UnifiedConfigManager.readDurableConfigStrict(), true)
+        } catch (_: Exception) {
+            return "config_unread"
+        }
+        return when (rejection) {
+            null -> panelReason(context)
+            UNSUPPORTED_FIRMWARE -> "unsupported_firmware"
+            MODEL_NOT_USER_SET -> "model_not_user_set"
+            OPT_IN_OFF -> "opt_in_off"
+            else -> "untested_firmware"
+        }
+    }
+
+    /**
+     * Null when exactly one display is the panel, as for [findPhysicalDisplay]; else "panel:" and the first
+     * [AaosMapAreaCheck.mismatch] of the non-default display that passes the most checks, "none" without one.
+     */
+    private fun panelReason(context: Context): String? {
+        val checks = try {
+            context.getSystemService(DisplayManager::class.java)?.displays.orEmpty()
+                .filter { it.displayId > 0 }.map { AaosMapAreaCheck.mismatch(context, it) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val failed = checks.filterNotNull()
+        return when (checks.size - failed.size) {
+            1 -> null
+            0 -> "panel:" + (failed.maxByOrNull { AaosMapAreaCheck.CHECKS.indexOf(it) } ?: "none")
+            else -> "panel:none" // two displays match, so none is the single panel
+        }
+    }
+
     /** Hardware-only check; CREATE rechecks the physical HDMI target after the worker admits the config. */
     internal fun findPhysicalDisplay(context: Context): Display? = try {
         context.getSystemService(DisplayManager::class.java)?.displays
@@ -148,7 +237,7 @@ object Sealion7HdmiProjection {
         null
     }
 
-    // The opt-in full window and its ignition evidence stay pinned to the one Android 11 build measured
+    // The direct instrument messages and the ignition evidence stay pinned to the Android 11 builds measured
     // on-car, even though the HDMI cast transport now also covers Android 12-13 (#1677).
     internal fun matchesFirmware(product: String?, sdk: Int, incremental: String?): Boolean =
         sdk == Build.VERSION_CODES.R && ClusterTransport.isAaosHdmiFirmware(product, sdk) &&

@@ -101,7 +101,7 @@ public class AccSentryDaemon {
             controlledRecoveryRequested =
             new java.util.concurrent.atomic.AtomicBoolean();
     private static volatile int lastPowerLevel = -1;
-    private static int lastMcuStatus = -1;
+    private static volatile int lastMcuStatus = -1;
     // Set to true once a bodywork listener has been successfully registered
     // with the BYD HAL. The slow-retry thread spins until this flips true,
     // and the periodic ACC heartbeat is gated on it as well — there's no
@@ -1425,7 +1425,11 @@ public class AccSentryDaemon {
         if (device == null) return -1;
         
         try {
-            return device.getMcuStatus();
+            int status = device.getMcuStatus();
+            if (status != -1) {
+                lastMcuStatus = status;
+            }
+            return status;
         } catch (Exception e) {
             log("getMcuStatus error: " + e.getMessage());
             return -1;
@@ -1550,6 +1554,8 @@ public class AccSentryDaemon {
         log("=== ACC Sentry Daemon Starting ===");
         log("UID: " + myUid + " (expected: 2000 shell)");
         log("PID: " + android.os.Process.myPid());
+        // Why the head unit last booted (background thread, logging only).
+        BootReasonLog.logAsync("acc_sentry", true, AccSentryDaemon::log);
 
         // Initialize unified config so calls into isSurveillanceEnabled() and
         // getSurveillanceSchedule() see the on-disk config (and trigger legacy
@@ -5060,7 +5066,9 @@ public class AccSentryDaemon {
             boolean on,
             ShellOwnership ownership,
             boolean allowDeviceSleep) {
-        log("Setting backlight: " + (on ? "ON" : "OFF"));
+        if (logger != null) {
+            logger.debug("Setting backlight: " + (on ? "ON" : "OFF"));
+        }
 
         // Try PowerManager reflection
         if (appContext != null) {
@@ -5335,6 +5343,7 @@ public class AccSentryDaemon {
             final boolean cellularKeepAliveArmed = cellularKeepAliveEnabled
                     && isMobileDataOnAtSentryEntry(transitionGeneration);
             String cellularGate = "";
+            alwaysOnReadOneAtMs = 0L;
             MobileDataKeepAliveGate dataAtStart =
                     cellularKeepAliveArmed ? readKeepAliveDataState(transitionGeneration) : null;
             if (dataAtStart != null) {
@@ -6802,6 +6811,8 @@ public class AccSentryDaemon {
 
     // One "not on" log line, re-armed only when both reads say on at a blind tick.
     private static boolean keepAliveDataOffLogged;
+    // When always-on last read exactly 1 (elapsed ms), reused for a minute; 0 = read it next time.
+    private static volatile long alwaysOnReadOneAtMs;
     // The telephony read goes to the phone process: bounded, so a stuck phone can't stall the loop.
     private static final BoundedLatestCallLane boundedDataStateLane =
             new BoundedLatestCallLane("KeepAliveDataState");
@@ -6830,6 +6841,10 @@ public class AccSentryDaemon {
             // The shell runs anyway and rewrites always-on: no need to read it.
             return new MobileDataKeepAliveGate(telephony, "not read");
         }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (MobileDataKeepAliveGate.reuseAlwaysOn(alwaysOnReadOneAtMs, now)) {
+            return new MobileDataKeepAliveGate(telephony, "1");
+        }
         // cmd directly: the settings script would add one more sh.
         ShellResult alwaysOn = execShellResult(
                 "cmd settings get global mobile_data_always_on",
@@ -6838,8 +6853,10 @@ public class AccSentryDaemon {
         if (alwaysOn.canceled) {
             return null;
         }
-        return new MobileDataKeepAliveGate(telephony,
+        MobileDataKeepAliveGate state = new MobileDataKeepAliveGate(telephony,
                 alwaysOn.success ? alwaysOn.output.trim() : MobileDataKeepAliveGate.UNREADABLE);
+        alwaysOnReadOneAtMs = state.isAllOn() ? now : 0L;
+        return state;
     }
 
     /**
@@ -6884,6 +6901,7 @@ public class AccSentryDaemon {
                     CMD_DATA_ENABLE() + "; " + CMD_DATA_ALWAYS_ON(),
                     DEFAULT_SHELL_TIMEOUT_MS,
                     () -> isKeepAliveCommitCurrent(transitionGeneration));
+            alwaysOnReadOneAtMs = 0L;
             if (!result.success && !result.canceled) {
                 log("Mobile-data keepalive command failed: " + result.describeFailure());
             }
@@ -7192,7 +7210,9 @@ public class AccSentryDaemon {
                     if (screenStatus == 0) {
                         // Screen is OFF - userActivity may fail or be ignored
                         // Skip it - the wakeUp call in performSystemWakeUp() handles keeping CPU alive
-                        log("Screen OFF - skipping userActivity");
+                        if (logger != null) {
+                            logger.debug("Screen OFF - skipping userActivity");
+                        }
                         return true;
                     }
                     screenConfirmedOn = screenStatus == 1;
@@ -8288,6 +8308,58 @@ public class AccSentryDaemon {
         }
     }
 
+    // A hidden Service Mode visit wants the bot running while the car is on: the owner's /service and the visit's
+    // alerts ride it. Asked for through telegramReconciler, so the start path's own checks apply.
+    private static final ServiceVisitTelegramKeeper serviceVisitTelegram =
+            new ServiceVisitTelegramKeeper(new ServiceVisitTelegramKeeper.Host() {
+                @Override public ServiceVisitTelegramKeeper.Transition latest() {
+                    // One read: the car's state and its generation from the same transition.
+                    SentryTransitionState latest = latestSentryTransition;
+                    return new ServiceVisitTelegramKeeper.Transition(!latest.sentryMode, latest.generation);
+                }
+
+                @Override public org.json.JSONObject savedVisit() throws Exception {
+                    // As saved, ending included: the visit holds the bot until Service Mode clears its section.
+                    return com.overdrive.app.config.UnifiedConfigManager.readDurableConfigStrict()
+                            .optJSONObject("serviceMode");
+                }
+
+                @Override public Boolean telegramEnabled() {
+                    return isTelegramAutoStartEnabled();
+                }
+
+                @Override public Boolean parkedOnly() {
+                    // The config as cached, at every status check: no reload, no lock.
+                    try {
+                        return com.overdrive.app.telegram.config.UnifiedTelegramConfig.isAutoStartAccOff()
+                                && !com.overdrive.app.telegram.config.UnifiedTelegramConfig.isDaemonEnabled();
+                    } catch (Throwable unreadable) {
+                        return null;
+                    }
+                }
+
+                @Override public boolean visitSaved() {
+                    try {
+                        org.json.JSONObject config = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
+                        return ServiceVisitTelegramKeeper.holdsBot(config.optJSONObject("serviceMode"));
+                    } catch (Throwable unreadable) {
+                        return false;
+                    }
+                }
+
+                @Override public void request(long generation, boolean running, boolean force) {
+                    if (force) {
+                        telegramReconciler.requestReapply(generation, running);
+                    } else {
+                        telegramReconciler.request(generation, running);
+                    }
+                }
+
+                @Override public void log(String message) {
+                    AccSentryDaemon.log(message);
+                }
+            });
+
     private static final class TelegramProcessState {
         final boolean daemonRunning;
         final boolean watchdogRunning;
@@ -8750,6 +8822,11 @@ public class AccSentryDaemon {
         }
         if (!parkedOnlyMode) {
             log("Telegram not in parked-only mode, not stopping");
+            return true;
+        }
+        // A hidden Service Mode visit keeps the bot through ACC on, and starts it when it is down; the status
+        // check stops it again once the visit is over.
+        if (serviceVisitTelegram.keepInsteadOfStop(transitionGeneration)) {
             return true;
         }
         if (shouldAbortTelegramReconciliation(
@@ -10596,6 +10673,7 @@ public class AccSentryDaemon {
             public void run() {
                 try {
                     pumpFallbackReconcilerRetries();
+                    serviceVisitTelegram.tick();
                     long uptimeSeconds = (System.currentTimeMillis() - startTime) / 1000;
                     long uptimeMinutes = uptimeSeconds / 60;
                     

@@ -99,6 +99,15 @@ class AdbRecoveryLifecycleContractTest {
         assertFalse(manager.contains("recordWrite("))
     }
 
+    @Test fun byd100fLocalOnlyScopeReachesTheManagerAndTheSettingsPage() {
+        val manager = File("src/main/java/com/overdrive/app/launcher/adb/AdbRecoveryManager.kt").readText()
+        assertTrue(manager.contains("override fun modeAuthority(): String? = AdbRecoveryAuthority.current()"))
+        val settings = File("src/main/java/com/overdrive/app/ui/fragment/settings/SettingsAdbFragment.kt").readText()
+        assertTrue(settings.contains("byd100f = DiLink100Platform.isByd100f()"))
+        assertTrue(settings.contains("AdbRecoveryAuthority.isCurrent(authority)"))
+        assertFalse(settings.contains("BydManualAdbModeAuthority.isCurrent("))
+    }
+
     @Test fun recoverRemainsAvailableForAWirelessOwnerAwaitingManualApproval() {
         val source = File("src/main/java/com/overdrive/app/ui/fragment/settings/SettingsAdbFragment.kt").readText()
         val controls = source.substring(
@@ -106,7 +115,7 @@ class AdbRecoveryLifecycleContractTest {
             source.indexOf("private fun renderAdbResult"),
         )
         assertTrue(controls.contains("val localBusy = localRecoveryManager().hasLocalManualRequest()"))
-        assertTrue(controls.contains("R.id.btnAdbRecover -> manualAdbModeAvailable"))
+        assertTrue(controls.contains("R.id.btnAdbRecover -> adbRecoveryAuthority != null"))
         assertTrue(controls.contains("enabled && compatible && !localBusy"))
         assertFalse(controls.contains("!localRecoveryManager().hasManualRecoveryOwner()"))
     }

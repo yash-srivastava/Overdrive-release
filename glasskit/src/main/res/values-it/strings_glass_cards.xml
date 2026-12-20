@@ -238,4 +238,8 @@
     <string name="glass_card_wind_sw">SO</string>
     <string name="glass_card_wind_w">O</string>
     <string name="glass_card_wind_nw">NO</string>
+    <string name="glass_card_clock">Orologio</string>
+    <string name="glass_card_waiting_core">In attesa di OverDrive…</string>
+    <string name="glass_card_waiting_short">In attesa…</string>
+    <string name="glass_card_as_of">Aggiornato a %1$s</string>
 </resources>

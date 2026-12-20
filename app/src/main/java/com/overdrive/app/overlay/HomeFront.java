@@ -1,14 +1,19 @@
 package com.overdrive.app.overlay;
 
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Messenger;
+import android.os.Process;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.annotation.AnyThread;
@@ -16,15 +21,19 @@ import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.overdrive.app.BuildConfig;
 import com.overdrive.app.overlay.glass.GlassThemeSpec;
+import com.overdrive.app.rails.host.OfficialLauncher;
 import com.overdrive.rails.RailsContract;
 import com.overdrive.rails.bar.BarContract;
 
+import java.util.HashSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * OverDrive's own home in front of the main screen, as the launcher says itself ({@link BarContract#ACTION_HOME_FRONT},
- * from a process holding the rails' signature permission), with what the main app's floating windows over it need: its
+ * from a process holding the rails' signature permission, or on a build that carries no launcher from the official
+ * launcher, by the PendingIntent it carries: {@link Sender}), with what the main app's floating windows over it need: its
  * look, the room its own bar takes, and whether it shows the status chips itself. One per process, so every overlay
  * reads the same state: the first {@link #ensure} registers on the application context and asks the home once (it
  * may have come to the front first, at boot). The home's process dying while in front reads as the home leaving.
@@ -452,22 +461,115 @@ public final class HomeFront {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null || !BarContract.ACTION_HOME_FRONT.equals(intent.getAction())) return;
-            Messenger m = intent.getParcelableExtra(BarContract.EXTRA_HOME_ALIVE);
-            heard = true;
-            IBinder binder = m != null ? m.getBinder() : null;
-            apply(parse(intent), binder);
-            Boolean said = intent.hasExtra(BarContract.EXTRA_HOME_NIGHT)
-                    ? intent.getBooleanExtra(BarContract.EXTRA_HOME_NIGHT, false) : null;
-            takeLook(said, binder);
-            // an older launcher has no top band: it never says, which reads false
-            takeTop(intent.getBooleanExtra(BarContract.EXTRA_TOP_SHOWS_STATUS, false), binder);
-            // an older launcher says no theme: the widgets keep their own
-            takeTheme(ThemeState.parse(extras(intent)), binder);
-            // the setting off, or an older launcher, says no cluster night: the cluster decides itself
-            takeCluster(intent.hasExtra(BarContract.EXTRA_CLUSTER_NIGHT)
-                    ? intent.getBooleanExtra(BarContract.EXTRA_CLUSTER_NIGHT, false) : null, binder);
+            hear(intent);
         }
     };
+
+    /**
+     * lv2-contribaudit: a build that carries no launcher also hears the official launcher, which can't hold the rails'
+     * permission there: from anyone, on the sender thread, and only what {@link Sender#official} vouches for goes on to
+     * the main thread, in order.
+     */
+    private static final BroadcastReceiver fromOfficial = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || !BarContract.ACTION_HOME_FRONT.equals(intent.getAction())) return;
+            if (Sender.official(context, Sender.of(intent))) main.post(() -> hear(intent));
+        }
+    };
+
+    /** One word from the home. Main thread. */
+    @MainThread
+    private static void hear(@NonNull Intent intent) {
+        Messenger m = intent.getParcelableExtra(BarContract.EXTRA_HOME_ALIVE);
+        heard = true;
+        IBinder binder = m != null ? m.getBinder() : null;
+        apply(parse(intent), binder);
+        Boolean said = intent.hasExtra(BarContract.EXTRA_HOME_NIGHT)
+                ? intent.getBooleanExtra(BarContract.EXTRA_HOME_NIGHT, false) : null;
+        takeLook(said, binder);
+        // an older launcher has no top band: it never says, which reads false
+        takeTop(intent.getBooleanExtra(BarContract.EXTRA_TOP_SHOWS_STATUS, false), binder);
+        // an older launcher says no theme: the widgets keep their own
+        takeTheme(ThemeState.parse(extras(intent)), binder);
+        // the setting off, or an older launcher, says no cluster night: the cluster decides itself
+        takeCluster(intent.hasExtra(BarContract.EXTRA_CLUSTER_NIGHT)
+                ? intent.getBooleanExtra(BarContract.EXTRA_CLUSTER_NIGHT, false) : null, binder);
+    }
+
+    /**
+     * lv2-contribaudit: a build that carries no launcher (a contributor's, signed with another key) and the official
+     * launcher, which can't hold the rails' signature permission there. The launcher's broadcast is taken only when its
+     * PendingIntent ({@link BarContract#EXTRA_HOME_SENDER}) was made by the official launcher (the system vouches for a
+     * creator; {@link OfficialLauncher}), and broadcasts to it go without asking for the permission
+     * ({@link OfficialLauncher#launcherReceiverPermission}). The binder and package manager calls for both run on a
+     * thread of its own, made only in such a build; an allowed creator is kept {@link #KEEP_MS}, so the accent's
+     * changes (Pace) cost one call each.
+     */
+    static final class Sender {
+        static final long KEEP_MS = 5_000L;
+        private static final int MAX_LOGGED = 16;
+
+        private static Handler handler;
+        // the sender thread's
+        private static int keptUid = -1;
+        private static long keptAt;
+        private static final HashSet<Integer> logged = new HashSet<>();
+
+        private Sender() {}
+
+        static synchronized Handler handler() {
+            if (handler == null) {
+                HandlerThread t = new HandlerThread("HomeFrontSender");
+                t.start();
+                handler = new Handler(t.getLooper());
+            }
+            return handler;
+        }
+
+        /** The broadcast's PendingIntent, or null (none, or extras that can't be read). */
+        @Nullable
+        static PendingIntent of(@NonNull Intent intent) {
+            try {
+                return intent.getParcelableExtra(BarContract.EXTRA_HOME_SENDER);
+            } catch (RuntimeException unreadable) {
+                return null;
+            }
+        }
+
+        /**
+         * Sender thread: whether the official launcher made {@code token}. A launcher signed like this app is heard by
+         * {@link #receiver} with the permission instead, silently here; any other creator is logged once.
+         */
+        static boolean official(@NonNull Context context, @Nullable PendingIntent token) {
+            int uid = OfficialLauncher.creatorOf(token);
+            if (uid < 0) return false;
+            long now = SystemClock.elapsedRealtime();
+            if (uid == keptUid && now - keptAt < KEEP_MS) return true;
+            PackageManager pm = context.getPackageManager();
+            if (OfficialLauncher.isCaller(pm, uid)) {
+                if (keptUid != uid) {
+                    Log.i(TAG, "OverDrive's home is the official launcher (uid " + uid + "; this app has another key)");
+                }
+                keptUid = uid;
+                keptAt = now;
+                return true;
+            }
+            if (uid == keptUid) keptUid = -1;
+            if (!signedLikeThisApp(pm, uid) && logged.size() < MAX_LOGGED && logged.add(uid)) {
+                Log.w(TAG, "a home-front broadcast from uid " + uid + " refused: not the official launcher");
+            }
+            return false;
+        }
+
+        private static boolean signedLikeThisApp(@NonNull PackageManager pm, int uid) {
+            try {
+                return pm.checkSignatures(Process.myUid(), uid) == PackageManager.SIGNATURE_MATCH;
+            } catch (RuntimeException unavailable) {
+                return false;
+            }
+        }
+    }
 
     /** [i]'s extras for {@link ThemeState#parse}. */
     @NonNull
@@ -519,18 +621,46 @@ public final class HomeFront {
         if (registered) return;
         Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         try {
-            IntentFilter f = new IntentFilter(BarContract.ACTION_HOME_FRONT);
-            if (android.os.Build.VERSION.SDK_INT >= 33) {
-                app.registerReceiver(receiver, f, RailsContract.PERMISSION, main, Context.RECEIVER_EXPORTED);
-            } else {
-                app.registerReceiver(receiver, f, RailsContract.PERMISSION, main);
-            }
+            register(app, receiver, RailsContract.PERMISSION, main);
+            // lv2-contribaudit: a build that carries no launcher hears the official one too (Sender)
+            if (!BuildConfig.CARRIES_LAUNCHER) register(app, fromOfficial, null, Sender.handler());
             registered = true;
-            app.sendBroadcast(new Intent(BarContract.ACTION_HOME_FRONT_QUERY).setPackage(BarContract.LAUNCHER_PACKAGE),
-                    RailsContract.PERMISSION);
+            sendToLauncher(app, new Intent(BarContract.ACTION_HOME_FRONT_QUERY).setPackage(BarContract.LAUNCHER_PACKAGE));
         } catch (Throwable t) {
             Log.w(TAG, "home-front receiver unavailable: " + t.getMessage());
         }
+    }
+
+    private static void register(@NonNull Context app, @NonNull BroadcastReceiver r, @Nullable String permission,
+                                 @NonNull Handler on) {
+        IntentFilter f = new IntentFilter(BarContract.ACTION_HOME_FRONT);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            app.registerReceiver(r, f, permission, on, Context.RECEIVER_EXPORTED);
+        } else {
+            app.registerReceiver(r, f, permission, on);
+        }
+    }
+
+    /**
+     * An explicit broadcast to OverDrive's launcher (the query here; the home's chips): it must hold the rails'
+     * permission, as always, and goes out on the caller's thread. lv2-contribaudit: a build that carries no launcher
+     * sends it from {@link Sender}'s thread, to the official launcher without asking for the permission it can't hold
+     * there. Any thread.
+     */
+    @AnyThread
+    public static void sendToLauncher(@NonNull Context context, @NonNull Intent intent) {
+        if (BuildConfig.CARRIES_LAUNCHER || !BarContract.LAUNCHER_PACKAGE.equals(intent.getPackage())) {
+            context.sendBroadcast(intent, RailsContract.PERMISSION);
+            return;
+        }
+        Sender.handler().post(() -> {
+            try {
+                context.sendBroadcast(intent,
+                        OfficialLauncher.launcherReceiverPermission(context.getPackageManager(), false));
+            } catch (Throwable t) {
+                Log.w(TAG, "broadcast to the launcher not sent: " + t.getMessage());
+            }
+        });
     }
 
     /** What the home said last ({@link State#AWAY} until it said anything). Any thread. */

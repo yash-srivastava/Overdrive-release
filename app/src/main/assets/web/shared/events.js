@@ -700,6 +700,8 @@ BYD.events = {
      * ZoomableVideoView.quadrantAtPoint on the native side.
      */
     _quadrantAtFit(fx, fy, dw, dh) {
+        // A saved one-camera video has no quadrants: keep the current choice.
+        if (this._layout === 'camera') return this._quadrant;
         if (this._layout === 'dashcam') {
             if (fy < 0.70 * dh) return 'front';
             const t = dw > 0 ? fx / dw : 0;
@@ -3564,6 +3566,7 @@ BYD.events = {
         var _wrapReset = document.getElementById('videoPlayerWrap');
         if (_wrapReset) {
             _wrapReset.classList.remove('dashcam');
+            _wrapReset.classList.remove('one-camera');
             _wrapReset.classList.remove('lens-dewarp');
         }
         if (this._lensDewarp) { try { this._lensDewarp.detach(); } catch (e) {} }
@@ -3581,6 +3584,11 @@ BYD.events = {
                 this._layout = 'dashcam';
                 var _wrap = document.getElementById('videoPlayerWrap');
                 if (_wrap) _wrap.classList.add('dashcam');
+            } else if (data && data.layout === 'camera') {
+                // One camera saved alone: always shown whole, whatever quadrant is picked.
+                this._layout = 'camera';
+                var _wrapOne = document.getElementById('videoPlayerWrap');
+                if (_wrapOne) _wrapOne.classList.add('one-camera');
             }
             // Raw CPU-engine clip: dewarp at playback with the live slider.
             if (data && data.lens && data.lens.raw === true && window.BYD && window.BYD.LensDewarp) {
@@ -4265,7 +4273,6 @@ BYD.events = {
         }
 
         // Playback speed: each clip opens at 1.0×; the label always shows the element's actual rate.
-        const SPEED_PRESETS = [0.1, 0.5, 1, 1.5, 2, 2.5, 3];
         const formatRate = (rate) => {
             try {
                 return rate.toLocaleString(document.documentElement.lang || undefined,
@@ -4280,29 +4287,21 @@ BYD.events = {
             if (speedSlider) speedSlider.value = String(rate);
             if (speedPanel) {
                 Array.prototype.forEach.call(speedPanel.querySelectorAll('[data-speed]'), (b) => {
-                    b.classList.toggle('active', Math.abs(Number(b.getAttribute('data-speed')) - rate) < 0.05);
+                    const active = Math.abs(Number(b.getAttribute('data-speed')) - rate) < 0.05;
+                    b.classList.toggle('active', active);
+                    b.setAttribute('aria-pressed', String(active));
                 });
             }
         };
         const setRate = (rate) => {
-            const next = Math.max(0.1, Math.min(3, Math.round(rate * 10) / 10));
-            if (!isFinite(next)) return;
+            if (!isFinite(rate)) return;
+            const next = Math.max(1, Math.min(100, Math.round(rate * 10))) / 10;
             try { videoEl.playbackRate = next; } catch (_) {}
             refreshSpeed();
         };
         const stepRate = (direction) => {
-            const rate = videoEl.playbackRate || 1;
-            let next = rate;
-            if (direction > 0) {
-                for (let i = 0; i < SPEED_PRESETS.length; i++) {
-                    if (SPEED_PRESETS[i] > rate + 0.001) { next = SPEED_PRESETS[i]; break; }
-                }
-            } else {
-                for (let i = SPEED_PRESETS.length - 1; i >= 0; i--) {
-                    if (SPEED_PRESETS[i] < rate - 0.001) { next = SPEED_PRESETS[i]; break; }
-                }
-            }
-            setRate(next);
+            // Step in integer tenths so keyboard and buttons never jump presets.
+            setRate((Math.round((videoEl.playbackRate || 1) * 10) + direction) / 10);
         };
         const setSpeedPanel = (open) => {
             if (!speedPanel || !speedBtn) return;
@@ -4316,8 +4315,10 @@ BYD.events = {
         const onSpeedInput = () => setRate(Number(speedSlider.value));
         const onSpeedPanelClick = (e) => {
             e.stopPropagation();
-            const preset = e.target && e.target.closest ? e.target.closest('[data-speed]') : null;
-            if (preset) setRate(Number(preset.getAttribute('data-speed')));
+            const button = e.target && e.target.closest ? e.target.closest('[data-speed], [data-speed-step]') : null;
+            if (!button) return;
+            if (button.hasAttribute('data-speed-step')) stepRate(Number(button.getAttribute('data-speed-step')));
+            else setRate(Number(button.getAttribute('data-speed')));
         };
         const onSpeedOutsideClick = (e) => {
             if (!speedPanel || speedPanel.hidden) return;

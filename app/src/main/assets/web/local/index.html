@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=42"></script>
     <link rel="stylesheet" href="../shared/leaflet.css">
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
@@ -2888,11 +2888,11 @@
                             <!-- Reuse Vehicle Control's parked-only IVI reboot API and confirmation.
                                  The shortcut is shown only when the vehicle reports support. -->
                             <button class="dash-command" id="dashIviReboot" type="button"
-                                    style="display:none" title="Reboot IVI (parked only)"
+                                    style="display:none" title="Restart head unit (parked only)"
                                     data-i18n-attr="title:vehicle.ivi_reboot_title"
                                     onclick="BYD.dashboard.rebootIvi(this)">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
-                                <span data-i18n="vehicle.ivi_reboot">Reboot IVI</span>
+                                <span data-i18n="vehicle.ivi_reboot">Restart head unit</span>
                             </button>
                             <!-- User-defined buttons (GET /api/quick-controls). Rendered into its
                                  own grid so the built-in commands above are never reordered or
@@ -3064,7 +3064,7 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/module-faults-dashboard.js?v=1"></script>
@@ -3074,7 +3074,7 @@
     <!-- Load Leaflet after the dashboard markup to avoid blocking its parsing
          on slow connections; keep it ahead of the map module. -->
     <script src="../shared/leaflet.js"></script>
-    <script src="../shared/map.js?v=13"></script>
+    <script src="../shared/map.js?v=14"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
@@ -3410,9 +3410,9 @@
                     var value = BYD.i18n.t(key);
                     return value && value !== key ? value : fallback;
                 }
-                var title = translated('vehicle.ivi_reboot_confirm_title', 'Reboot IVI?');
+                var title = translated('vehicle.ivi_reboot_confirm_title', 'Restart head unit?');
                 var body = translated('vehicle.ivi_reboot_confirm_body',
-                    'The display and OverDrive will be unavailable while the IVI restarts.');
+                    'The display and OverDrive will be unavailable while the head unit restarts.');
                 btn.disabled = true;
                 BYD.dashboard.ignoreTapsBriefly();
                 var confirmation;
@@ -3421,7 +3421,7 @@
                         ? BYD.utils.confirmDialog({
                             title: title,
                             body: body,
-                            confirmLabel: translated('vehicle.ivi_reboot', 'Reboot IVI'),
+                            confirmLabel: translated('vehicle.ivi_reboot', 'Restart head unit'),
                             cancelLabel: translated('common.cancel', 'Cancel'),
                             danger: true
                         })
@@ -3443,7 +3443,7 @@
                             var message = (data && (data.message || data.error))
                                 || translated(ok ? 'vehicle.ivi_reboot_requested'
                                     : 'vehicle.ivi_reboot_failed',
-                                    ok ? 'IVI reboot requested' : 'IVI reboot failed');
+                                    ok ? 'Head unit restart requested' : 'Head unit restart failed');
                             if (BYD.utils && BYD.utils.toast) {
                                 BYD.utils.toast(message, ok ? 'success' : 'error');
                             }
@@ -3452,7 +3452,7 @@
                 }).catch(function() {
                     if (BYD.utils && BYD.utils.toast) {
                         BYD.utils.toast(translated('vehicle.ivi_reboot_failed',
-                            'IVI reboot failed'), 'error');
+                            'Head unit restart failed'), 'error');
                     }
                 }).then(done, done);
                 function done() {
@@ -5140,8 +5140,8 @@
                     var accuracy = Number(gpsFix.accuracy);
                     if (stale) {
                         setChip('dashGpsChip', fixAge > 0
-                            ? tr('dashboard.chip_gps_cached_age', 'GPS cached · {age}', { age: timeAgo(Date.now() - fixAge) })
-                            : tr('dashboard.chip_gps_cached', 'GPS cached'), 'warn', 'nav');
+                            ? tr('dashboard.chip_gps_cached_age', 'Last GPS position · {age}', { age: timeAgo(Date.now() - fixAge) })
+                            : tr('dashboard.chip_gps_cached', 'Last GPS position'), 'warn', 'nav');
                     } else if (isFinite(accuracy) && accuracy > 0) {
                         var imperial = BYD.units && BYD.units.mode === 'mi';
                         var accText = imperial
@@ -5152,7 +5152,7 @@
                         setChip('dashGpsChip', tr('dashboard.chip_gps_live', 'GPS live'), '', 'nav');
                     }
                 } else {
-                    setChip('dashGpsChip', tr('dashboard.chip_gps_none', 'No GPS fix'), '', 'nav-off');
+                    setChip('dashGpsChip', tr('dashboard.chip_gps_none', 'No GPS signal'), '', 'nav-off');
                 }
                 // Connection chip; setStatusHealth() takes it over while /status is failing.
                 var link = status.network || {};

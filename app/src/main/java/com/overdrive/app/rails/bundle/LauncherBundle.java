@@ -14,6 +14,9 @@ import android.os.RemoteCallbackList;
 import android.os.RemoteException;
 import android.os.SystemClock;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 import com.overdrive.app.rails.host.RailsExtensions;
 import com.overdrive.app.util.ScratchRoot;
 import com.overdrive.rails.RailsContract;
@@ -26,6 +29,7 @@ import com.overdrive.rails.bundle.IRailsBundle;
 import java.io.File;
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 /**
@@ -62,6 +66,9 @@ import java.util.function.Supplier;
  *   when the head unit's own home (or nobody) has it, and the bar host holds our bar until that is done
  *   ({@link BootHome} has the rules, and what it leaves to the owner).</li>
  *   <li><b>Journal.</b> Every decision goes to {@code launcher-bundle/journal.log} in core's scratch directory.</li>
+ *   <li><b>A hidden Service Mode visit.</b> HOME goes to the head unit's home and the launcher's entries off for the
+ *   visit, with homeWanted kept, and come back after it ({@link LauncherVisit}); meanwhile the HOME watch, its notices,
+ *   the restore windows and the requests here hold still, and core's bars are held.</li>
  * </ul>
  * One background thread does all the work, in order; binder threads only check the caller, read the package manager
  * for a status, and queue requests.
@@ -110,6 +117,15 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     /** An update of the launcher this recent makes a death and a missing HOME part of the update. */
     private static final long UPDATE_RECENT_MS = 60_000;
     private static final int NOTICE_MAX_TRIES = 6;
+    // Service Mode: a hidden visit ("Hide OverDrive").
+    /** This bundle's name among Service Mode's participants. */
+    static final String VISIT_PARTICIPANT = "launcher";
+    /** The hold a hidden visit puts on core's bar and top band. */
+    static final String VISIT_HOLD = "service_visit";
+    /** A visit's end heard only as core started is read again from Service Mode's saved state this often. */
+    private static final long VISIT_RECHECK_MS = 10_000;
+    private static final long VISIT_NO_CONTEXT_MS = 1_000;
+    private static final String VISIT_REFUSAL = "paused while OverDrive is hidden by Service Mode";
 
     private static LauncherBundle instance;
 
@@ -188,13 +204,38 @@ public final class LauncherBundle extends IRailsBundle.Stub {
     private boolean otherHomePicked;
 
     private final Runnable retryTask = () -> runCheck("retry", false);
+    /** coldstart: the launcher and core compiled ahead of time ({@link LauncherAot}). */
+    private final LauncherAot aot;
+    private String aotWhy = "daemon start";
+    private final Runnable aotTask = this::aotCheck;
     private final Runnable appChangedTask = () -> runCheck("main app changed", false);
     private final Runnable pollTask = this::poll;
     private final Runnable packagesSettledTask = this::packagesSettled;
 
+    // Service Mode: a hidden visit (bundle thread, but for the participant's statics).
+    private final VisitEnv visitEnv;
+    private final LauncherVisit visit;
+    private final Runnable visitTask = this::visitChanged;
+    private final Runnable visitRecheckTask = this::visitRecheck;
+    /** Service Mode's last word: a hidden visit is on or not; null before its first. */
+    private static volatile Boolean visitHidden;
+    /** Its words since the participant registered: the first says only what Service Mode had dispatched by then. */
+    private static final AtomicInteger visitCalls = new AtomicInteger();
+    /** Called on Service Mode's own thread, once at registration and then at every change. */
+    private static final com.overdrive.app.server.ServiceModeParticipants.Participant VISIT =
+            new com.overdrive.app.server.ServiceModeParticipants.Participant() {
+                @Override
+                public void onVisitChanged(boolean active, boolean hidden) {
+                    onServiceVisit(hidden);
+                }
+            };
+
     private LauncherBundle(Supplier<Context> contexts) {
         this.contexts = contexts;
         this.state = journal.load();
+        // Service Mode: a visit on record (core restarted mid-visit) holds from here on, before anything below runs.
+        visitEnv = new VisitEnv();
+        visit = new LauncherVisit(ScratchRoot.file(LauncherVisit.FILE_NAME), visitEnv);
         // lv2-fixcore: a notice from before this start may still be up; it is cleared when it no longer applies.
         noticeShown = state.homeTakenAtMs > 0 ? BundleContract.NOTICE_HOME_TAKEN : BundleContract.NOTICE_CLEAR;
         // lv2-boothome: the first start in a new boot, with the launcher wanted as the home and not seen taken, arms
@@ -202,8 +243,9 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         String boot = BootHome.bootId();
         long sinceBoot = SystemClock.elapsedRealtime();
         boolean newBoot = boot != null ? !boot.equals(state.lastBoot) : sinceBoot < BootHome.RECENT_BOOT_MS;
-        bootArmed = BootHome.arm(newBoot, sinceBoot, state.homeWanted, state.homeTakenAtMs);
+        bootArmed = !visit.mutes() && BootHome.arm(newBoot, sinceBoot, state.homeWanted, state.homeTakenAtMs);
         bootPhase = bootArmed ? BootHome.LOOKING : BootHome.NONE;
+        aot = new LauncherAot(journal, newBoot); // coldstart
         if (boot != null && !boot.equals(state.lastBoot)) {
             state.lastBoot = boot;
             journal.save(state.copy());
@@ -226,10 +268,15 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         } catch (Throwable t) {
             com.overdrive.app.logging.DaemonLogger.getInstance("LauncherBundle").warn("bundle unavailable: " + t);
         }
+        // Service Mode: told at once of a visit in progress, then of every change (even without the bundle, which
+        // leaves the bars alone to hold).
+        visitCalls.set(0);
+        com.overdrive.app.server.ServiceModeParticipants.register(VISIT_PARTICIPANT, VISIT);
     }
 
     /** Withdraws the extension and ends the thread (daemon shutdown). An install in flight finishes or is dropped. */
     public static synchronized void stop() {
+        com.overdrive.app.server.ServiceModeParticipants.unregister(VISIT_PARTICIPANT);
         LauncherBundle b = instance;
         instance = null;
         if (b == null) return;
@@ -258,6 +305,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
             handler.postDelayed(bootLookTask, BootHome.FIRST_LOOK_MS);
         }
         handler.postDelayed(() -> runCheck("daemon start", false), START_DELAY_MS);
+        handler.postDelayed(aotTask, LauncherAot.START_DELAY_MS); // coldstart: once the boot's rush is over
         handler.post(this::watchPackages); // lv2-optin: events, or the poll where there are none
         // lv2-fixcore; lv2-optin: its first round decides whether it keeps going (not while the launcher is off).
         homeWatching = true;
@@ -630,6 +678,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
                 ignoreOwnStops(); // lv2-fixcore: the update ended the launcher's process
                 settleEnabled(ctx, fresh, f.enabled, after);
                 lastInstalled = true;
+                aotSoon(fresh ? "launcher installed" : "launcher updated"); // coldstart
                 return new Outcome(BundleContract.RESULT_OK, (fresh ? "installed " : "updated to ") + b.versionName);
             }
             if (o.permanent) return refuse(f, BundleContract.RESULT_FAILED, o.how + ": " + o.detail);
@@ -713,6 +762,14 @@ public final class LauncherBundle extends IRailsBundle.Stub {
 
     private void act(int action, IBundleListener listener) {
         if (stopped) return;
+        if (action != BundleContract.ACTION_CHECK && visit.refuses()) {
+            // Service Mode: HOME and the launcher stay as a hidden visit set them until it is over (homeWanted too).
+            journal.write("request-paused", BundleContract.actionName(action) + ": " + VISIT_REFUSAL);
+            Context c = context();
+            answer(listener, action, BundleContract.RESULT_UNAVAILABLE, VISIT_REFUSAL,
+                    c == null ? unavailableStatus() : status(read(c)));
+            return;
+        }
         Context ctx = context();
         Outcome o;
         if (ctx == null) {
@@ -785,6 +842,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         boolean on = read(ctx).enabled;
         if (on) markOn("turned on in the main app");
         journal.write(on ? "enabled" : "enable-failed", how);
+        if (on) aotSoon("turned on"); // coldstart
         return on ? new Outcome(BundleContract.RESULT_OK, "turned on")
                 : new Outcome(BundleContract.RESULT_FAILED, "still off: " + how);
     }
@@ -1193,6 +1251,18 @@ public final class LauncherBundle extends IRailsBundle.Stub {
      * shows the matching notice. Returns whether the watch's state changed.
      */
     private boolean watchHomeNow(Context ctx) {
+        // Service Mode: a hidden visit keeps HOME and the launcher's entries as it set them (its own round), and this
+        // watch still: the HOME entry off would read as the owner's "Use as home" off, BYD's home as HOME taken.
+        if (visit.active()) {
+            visit.tick();
+            if (visit.mutes()) {
+                HomeDrivingYield.watch(ctx);
+                // A HOME notice still up from before the visit (or before a restart mid-visit) goes, tried again each
+                // round until the main app takes the clear: a no-op once it has, NOTICE_MAX_TRIES caps it.
+                notice(BundleContract.NOTICE_CLEAR, null);
+                return false;
+            }
+        }
         PackageManager pm = ctx.getPackageManager();
         ComponentName home = HomeRole.current(pm);
         boolean ours = home != null && LAUNCHER.equals(home.getPackageName());
@@ -1287,6 +1357,8 @@ public final class LauncherBundle extends IRailsBundle.Stub {
 
     /** Tells the main app which HOME notice to show, until it confirms; a clear is only sent after a notice. */
     private void notice(int which, String pkg) {
+        // Service Mode: no HOME notice during a hidden visit (a clear still goes: one already up is taken down).
+        if (which != BundleContract.NOTICE_CLEAR && visit.mutes()) return;
         boolean same = which == noticeWanted && java.util.Objects.equals(pkg, noticeWantedFor);
         if (!same) noticeTries = 0;
         noticeWanted = which;
@@ -1398,6 +1470,11 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         if (stopped) return;
         int was = bootPhase;
         if (was == BootHome.NONE || was == BootHome.FAILED) return;
+        if (visit.mutes()) {
+            // Service Mode: HOME stays the head unit's for a hidden visit; the launcher is put back after it.
+            setBootPhase(BootHome.NONE, "Service Mode hides OverDrive: not put back during the visit");
+            return;
+        }
         long since = SystemClock.elapsedRealtime() - windowStartedAt;
         Context ctx = context();
         if (ctx == null) {
@@ -1538,7 +1615,8 @@ public final class LauncherBundle extends IRailsBundle.Stub {
      */
     public static String homeKeyTarget() {
         LauncherBundle b = instance;
-        if (b == null || b.stopped) return null;
+        // Service Mode: during a hidden visit Home goes to whoever has HOME (the head unit's home).
+        if (b == null || b.stopped || b.visit.mutes()) return null;
         try {
             Context ctx = b.context();
             if (ctx == null) return null;
@@ -1554,6 +1632,49 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         } catch (Throwable unknown) {
             return null;
         }
+    }
+
+    /** What a hidden Service Mode visit has done with HOME, for Service Mode's status (its page and Telegram). */
+    public static final class VisitHome {
+        /** Nothing of the launcher in hand: no visit, or the launcher isn't installed or OverDrive's, or all is back. */
+        public static final String NONE = LauncherVisit.HOME_NONE;
+        /** HOME is still the launcher's: being handed to the head unit's own home, tried again each round. */
+        public static final String HANDING = LauncherVisit.HOME_HANDING;
+        /** The head unit's own home (BYD's) has HOME for the visit. */
+        public static final String HANDED = LauncherVisit.HOME_HANDED;
+        /** No other home is installed: the launcher stays the home for the visit. */
+        public static final String KEPT = LauncherVisit.HOME_KEPT;
+        /** The visit is over and the launcher's entries or HOME are not back yet: tried again each round. */
+        public static final String RESTORING = LauncherVisit.HOME_RESTORING;
+        /** The visit is over with the launcher off: its entries come back once it is on again. */
+        public static final String DEFERRED = LauncherVisit.HOME_DEFERRED;
+
+        /** One of the codes above. */
+        @NonNull public final String code;
+        /** The head unit's own home has HOME now (true), the launcher has it (false); null: nobody, or unreadable. */
+        @Nullable public final Boolean stockHome;
+
+        VisitHome(@NonNull String code, @Nullable Boolean stockHome) {
+            this.code = code;
+            this.stockHome = stockHome;
+        }
+    }
+
+    /** What a hidden Service Mode visit has done with HOME now, and whether the head unit's own home has it. Any thread. */
+    @NonNull
+    public static VisitHome visitHomeStatus() {
+        LauncherBundle b = instance;
+        Boolean stockHome = null;
+        try {
+            Context ctx = b != null ? b.context() : com.overdrive.app.daemon.CameraDaemon.getAppContext();
+            // In the visit's user, as the visit moves HOME (VisitEnv).
+            String home = ctx == null ? null : HomeRole.current(ctx, userId());
+            if (home != null) stockHome = !LauncherVisit.isLauncher(home);
+        } catch (Throwable unknown) {
+            stockHome = null;
+        }
+        if (b == null || b.stopped) return new VisitHome(VisitHome.NONE, stockHome);
+        return new VisitHome(b.visit.homeCode(stockHome), stockHome);
     }
 
     /** Our bar's Home opened the launcher while {@code who} had HOME: HOME is put back (a window). Any thread. */
@@ -1580,6 +1701,11 @@ public final class LauncherBundle extends IRailsBundle.Stub {
      */
     private void armWindow(String when, long firstLookMs) {
         if (stopped) return;
+        if (visit.mutes()) {
+            // Service Mode: HOME stays the head unit's for a hidden visit; the launcher is put back after it.
+            journal.write("home-restore", "not put back " + when + ": Service Mode hides OverDrive");
+            return;
+        }
         Boolean wanted = homeWanted();
         if (!Boolean.TRUE.equals(wanted)) return;
         long takenAt;
@@ -1711,6 +1837,303 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         return null;
     }
 
+    // ── Service Mode: a hidden visit (bundle thread unless noted) ────────────────────────────────────────────────
+
+    /**
+     * Service Mode's word (its participants' thread): core's bars are held at once for a hidden visit, whatever the
+     * bundle thread is busy with; HOME and the launcher's entries follow there, on the latest word.
+     */
+    private static void onServiceVisit(boolean hidden) {
+        visitHidden = hidden;
+        visitCalls.incrementAndGet();
+        LauncherBundle b = instance;
+        if (b == null || b.stopped) {
+            holdBars(hidden ? LauncherVisit.BAR_REASON : null); // no bundle: the bars alone
+            return;
+        }
+        if (hidden) holdBars(LauncherVisit.BAR_REASON);
+        b.handler.removeCallbacks(b.visitTask);
+        b.handler.post(b.visitTask);
+    }
+
+    /** Core's bar and top band, held for {@code reason} or released. Any thread. */
+    private static void holdBars(@Nullable String reason) {
+        com.overdrive.app.rails.bar.BarHost.setHold(VISIT_HOLD, reason);
+        com.overdrive.app.rails.bar.BarHost.setTopHold(VISIT_HOLD, reason);
+    }
+
+    private void visitChanged() {
+        if (stopped) return;
+        Boolean hidden = visitHidden;
+        if (hidden == null) return;
+        if (!hidden && !visit.active()) {
+            // Nothing in hand (no visit, as for every owner at start): only the bars released, a no-op if never held.
+            visit.onVisit(false, visitCalls.get() <= 1);
+            return;
+        }
+        if (context() == null) {
+            // The launcher's state can't be read yet; the bars already hold.
+            handler.removeCallbacks(visitTask);
+            handler.postDelayed(visitTask, VISIT_NO_CONTEXT_MS);
+            return;
+        }
+        boolean muted = visit.mutes();
+        visit.onVisit(hidden, visitCalls.get() <= 1);
+        afterVisitStep(muted);
+    }
+
+    private void visitRecheck() {
+        if (stopped) return;
+        if (context() == null) {
+            handler.postDelayed(visitRecheckTask, VISIT_RECHECK_MS);
+            return;
+        }
+        boolean muted = visit.mutes();
+        visit.recheck();
+        afterVisitStep(muted);
+    }
+
+    /**
+     * Around each step of a visit: while it mutes, the restart's restore window is closed; an end heard only as core
+     * started is read again later; and once it is over, the HOME watch looks at once, as always after.
+     */
+    private void afterVisitStep(boolean mutedBefore) {
+        handler.removeCallbacks(visitRecheckTask);
+        if (visit.unconfirmed()) handler.postDelayed(visitRecheckTask, VISIT_RECHECK_MS);
+        if (visit.mutes()) {
+            handler.removeCallbacks(bootLookTask);
+            if (bootPhase != BootHome.NONE) {
+                setBootPhase(BootHome.NONE, "Service Mode hides OverDrive: HOME stays the head unit's until the visit"
+                        + " is over");
+            }
+            return;
+        }
+        Context ctx = mutedBefore ? context() : null;
+        if (ctx == null) return;
+        watchHomeNow(ctx);
+        ensureHomeWatch(ctx);
+        publish(ctx);
+    }
+
+    // The launcher's package in the visit's user as the shell reads it (VisitEnv.launcherByShell), besides its
+    // COMPONENT_ENABLED_STATE_*:
+    /** Core's package manager answers for that user (its own, or one Android 11 makes for it): its reads stand. */
+    static final int LAUNCHER_BY_CONTEXT = -3;
+    /** Not installed for that user. */
+    static final int LAUNCHER_NOT_INSTALLED = -2;
+    /** The shell can't tell: the reads as before. */
+    static final int LAUNCHER_UNKNOWN = -1;
+    /** A shell read of it stands this long, or until a package change. */
+    private static final long VISIT_PACKAGE_READ_MS = 60_000L;
+
+    /**
+     * A shell read made at {@code atMs} (MIN_VALUE: none yet, or a package change since) still stands at
+     * {@code nowMs}, whatever it said.
+     */
+    static boolean shellReadStands(long atMs, long nowMs) {
+        return atMs != Long.MIN_VALUE && nowMs >= atMs && nowMs - atMs < VISIT_PACKAGE_READ_MS;
+    }
+
+    /** The launcher's state in [user] from `dumpsys package com.overdrive.launcher` ([PackageDump]), or a code above. */
+    static int launcherStateFromDump(String dump, int user) {
+        try {
+            return com.overdrive.app.util.PackageDump.enabledState(dump, LAUNCHER, user);
+        } catch (IllegalArgumentException notInstalled) {
+            return LAUNCHER_NOT_INSTALLED;
+        } catch (RuntimeException unreadable) {
+            return LAUNCHER_UNKNOWN;
+        }
+    }
+
+    /**
+     * {@link LauncherVisit}'s head unit: this bundle's reads and the shell, all in the user the launcher's entries
+     * change in and HOME is set for ({@link #userId()}: the driver's on a head unit whose system user runs headless,
+     * while core runs in user 0). The entries are the launcher's own answer, through its provider; who has HOME is
+     * that user's HOME role holder ({@link HomeRole#current(Context, int)}). Whether the launcher is installed and
+     * on there comes from that user's package manager where core may have it (11 on), else from the shell's dumpsys
+     * there: core keeps the launcher off for that user only, so its own user's copy says nothing. Bundle thread.
+     */
+    private final class VisitEnv implements LauncherVisit.Env {
+        // launcherByShell's last answer and when it was read (elapsed, ms; MIN_VALUE: read again).
+        private int shellState = LAUNCHER_UNKNOWN;
+        private long shellStateAtMs = Long.MIN_VALUE;
+
+        @Override
+        public boolean installed() {
+            Context ctx = context();
+            if (ctx == null) return false;
+            int byShell = launcherByShell(ctx);
+            if (byShell == LAUNCHER_NOT_INSTALLED) return false;
+            if (byShell >= 0) return true;
+            try {
+                visitPackages(ctx).getApplicationInfo(LAUNCHER, 0);
+                return true;
+            } catch (PackageManager.NameNotFoundException | RuntimeException missing) {
+                return false;
+            }
+        }
+
+        @Override
+        public boolean ours() {
+            if (signerOk()) return true;
+            Context ctx = context();
+            return ctx != null && LauncherSigner.accepted(read(ctx).signer);
+        }
+
+        @Override
+        public boolean on() {
+            Context ctx = context();
+            if (ctx == null) return false;
+            int byShell = launcherByShell(ctx);
+            if (byShell >= 0) return byShell == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+                    || byShell == PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+            if (byShell == LAUNCHER_NOT_INSTALLED) return false;
+            return installed() && launcherOn(visitPackages(ctx));
+        }
+
+        /**
+         * The launcher's package in the visit's user when core has no package manager for that user (another user
+         * below Android 11): the shell's `dumpsys package` there, read again after a minute or a package change, an
+         * answer it couldn't tell ({@link #LAUNCHER_UNKNOWN}) as well. {@link #LAUNCHER_BY_CONTEXT} when core's own
+         * reads stand.
+         */
+        private int launcherByShell(Context ctx) {
+            int user = userId();
+            if (user == myUserId() || visitsByContext(ctx)) return LAUNCHER_BY_CONTEXT;
+            long now = SystemClock.elapsedRealtime();
+            // One the shell couldn't tell stands too (core's own reads meanwhile): a dumpsys a minute at most.
+            if (shellReadStands(shellStateAtMs, now)) return shellState;
+            ShellCmd.Result dump = ShellCmd.run(15_000, "/system/bin/dumpsys", "package", LAUNCHER);
+            shellState = dump.ok() ? launcherStateFromDump(dump.out, user) : LAUNCHER_UNKNOWN;
+            shellStateAtMs = now;
+            return shellState;
+        }
+
+        /** The launcher's package changed: the next read asks the shell again. */
+        void forgetPackage() {
+            shellStateAtMs = Long.MIN_VALUE;
+        }
+
+        @Override
+        public Boolean homeWanted() {
+            return LauncherBundle.this.homeWanted();
+        }
+
+        @Override
+        public String home() {
+            Context ctx = context();
+            return ctx == null ? null : HomeRole.current(ctx, userId());
+        }
+
+        @Override
+        public String stockHome() {
+            Context ctx = context();
+            if (ctx == null) return null;
+            List<ComponentName> stock = HomeRole.stockHomes(visitPackages(ctx), previousHome());
+            return stock.isEmpty() ? null : stock.get(0).flattenToString();
+        }
+
+        @Override
+        public int homeEntryState() {
+            return entryRead(LauncherVisit.HOME_ENTRY);
+        }
+
+        @Override
+        public int iconEntryState() {
+            return entryRead(LauncherVisit.ICON_ENTRY);
+        }
+
+        /** The launcher's own answer for one of its entries, asked in the user its changes go to (as entry()). */
+        private int entryRead(String method) {
+            return LauncherVisit.entryState(ShellCmd.run(20_000, "/system/bin/content", "call", "--user",
+                    "" + userId(), "--uri", HOME_ENTRY_URI, "--method", method));
+        }
+
+        @Override
+        public long elapsedMs() {
+            return SystemClock.elapsedRealtime();
+        }
+
+        @Override
+        public boolean launcherInFront() {
+            Context ctx = context();
+            ComponentName front = ctx == null ? null : frontActivity(ctx);
+            return front != null && LAUNCHER.equals(front.getPackageName());
+        }
+
+        @Override
+        public boolean homeInFront() {
+            Context ctx = context();
+            ComponentName front = ctx == null ? null : frontActivity(ctx);
+            return front != null && BootHome.homeInFront(front.getPackageName(), front.getClassName(),
+                    homeActivities(visitPackages(ctx)));
+        }
+
+        @Override
+        public boolean driving() {
+            return LauncherBundle.driving();
+        }
+
+        @Override
+        public Boolean hiddenInConfig() {
+            try {
+                org.json.JSONObject section = com.overdrive.app.config.UnifiedConfigManager.loadConfig()
+                        .optJSONObject("serviceMode");
+                return LauncherVisit.hiddenIn(section, System.currentTimeMillis());
+            } catch (Throwable unreadable) {
+                return null;
+            }
+        }
+
+        @Override
+        public String setHome(@NonNull String component) throws Exception {
+            Context ctx = context();
+            ComponentName target = ComponentName.unflattenFromString(component);
+            if (ctx == null || target == null) throw new IllegalStateException("no context or no home " + component);
+            return HomeRole.set(ctx, userId(), target);
+        }
+
+        @Override
+        public boolean awaitHome(boolean launcher) {
+            Context ctx = context();
+            return ctx != null && awaitVisitHome(ctx, launcher);
+        }
+
+        @NonNull
+        @Override
+        public ShellCmd.Result entry(@NonNull String method, @NonNull String arg) {
+            // As setAliasEnabled: the launcher flips its own alias for core through its shell-only provider.
+            return ShellCmd.run(20_000, "/system/bin/content", "call", "--user", "" + userId(),
+                    "--uri", HOME_ENTRY_URI, "--method", method, "--arg", arg);
+        }
+
+        @NonNull
+        @Override
+        public ShellCmd.Result pressHome() {
+            return LauncherBundle.this.pressHome();
+        }
+
+        @Override
+        public void homeAtPark(@Nullable String stockHome) {
+            HomeDrivingYield.homeAtPark(context(), stockHome);
+        }
+
+        @Override
+        public void holdBars(@Nullable String reason) {
+            LauncherBundle.holdBars(reason);
+        }
+
+        @Override
+        public void clearNotice() {
+            notice(BundleContract.NOTICE_CLEAR, null);
+        }
+
+        @Override
+        public void journal(@NonNull String event, @NonNull String detail) {
+            journal.write(event, detail);
+        }
+    }
+
     // ── Package changes (bundle thread) ──────────────────────────────────────────────────────────────────────────
 
     private void poll() {
@@ -1760,6 +2183,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
 
     /** The main app or the launcher changed (an event, or the change counter where there are none). Bundle thread. */
     private void packagesChanged(Context ctx, boolean app, boolean launcher) {
+        if (launcher) visitEnv.forgetPackage();
         Facts f = read(ctx);
         if (app) {
             if (!f.appInstalled) {
@@ -1798,6 +2222,7 @@ public final class LauncherBundle extends IRailsBundle.Stub {
 
     /** Turns the launcher package on (its default, enabled) or off for the user (pm disable-user). Returns how. */
     private String setPackageEnabled(Context ctx, boolean on) {
+        visitEnv.forgetPackage();
         int user = userId();
         if (user == myUserId()) {
             try {
@@ -1853,6 +2278,28 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         }
     }
 
+    /** {@link #awaitHome} in the visit's user ({@link VisitEnv}): that user's HOME role holder. */
+    private static boolean awaitVisitHome(Context ctx, boolean launcher) {
+        long until = SystemClock.elapsedRealtime() + HOME_SETTLE_MS;
+        while (true) {
+            String home = HomeRole.current(ctx, userId());
+            boolean is = LauncherVisit.isLauncher(home);
+            if (launcher ? is : (home != null && !is)) return true;
+            if (SystemClock.elapsedRealtime() >= until) return false;
+            SystemClock.sleep(150);
+        }
+    }
+
+    /** Core's package manager for the visit's user: that user's where Android lets core have it (11 on), else core's. */
+    private static PackageManager visitPackages(Context ctx) {
+        return com.overdrive.app.util.ShellUser.context(ctx, userId()).getPackageManager();
+    }
+
+    /** Whether core has a package manager really for the visit's user (another user, Android 11's createContextAsUser). */
+    private static boolean visitsByContext(Context ctx) {
+        return com.overdrive.app.util.ShellUser.context(ctx, userId()) != ctx;
+    }
+
     /** Waits for the default HOME to become (or stop being) the launcher. */
     private boolean awaitHome(Context ctx, boolean launcher) {
         long until = SystemClock.elapsedRealtime() + HOME_SETTLE_MS;
@@ -1899,6 +2346,33 @@ public final class LauncherBundle extends IRailsBundle.Stub {
         } catch (Throwable t) {
             return 0;
         }
+    }
+
+    /** coldstart: an ahead-of-time look right after what is running now (an install, turning it on). */
+    private void aotSoon(String why) {
+        aotWhy = why;
+        handler.removeCallbacks(aotTask);
+        handler.post(aotTask);
+    }
+
+    /** coldstart: compiles what is due ({@link LauncherAot}); while the car is driven it looks again later. */
+    private void aotCheck() {
+        if (stopped) return;
+        Context ctx = context();
+        if (ctx == null) {
+            handler.postDelayed(aotTask, 10_000);
+            return;
+        }
+        long wait;
+        try {
+            // (and not while OverDrive steps back: dex2oat would land on BYD's camera view or the ACC-on start-up)
+            wait = aot.run(ctx, aotWhy, () -> driving() || com.overdrive.app.priority.ReversePriority.held(),
+                    userId());
+        } catch (Throwable t) {
+            journal.write("aot-crashed", t.toString());
+            return;
+        }
+        if (wait > 0) handler.postDelayed(aotTask, wait);
     }
 
     /**

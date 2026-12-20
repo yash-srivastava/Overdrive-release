@@ -80,7 +80,7 @@ public class StorageManager {
         }
     }
     
-    private static void logWarn(String msg) {
+    static void logWarn(String msg) {
         if (useDaemonLogger && daemonLogger != null) {
             daemonLogger.warn(msg);
         } else {
@@ -268,6 +268,11 @@ public class StorageManager {
     // refresh. Real cap comes from getEffectiveMaxLimitMb(type) below, which
     // pulls the live filesystem total minus a safety reserve.
     private static final long MAX_LIMIT_MB_FALLBACK = 100000;  // 100GB
+
+    // Clamp ceiling for a limit whose external volume is not mounted (load and setters).
+    // Must stay above any real card so an absent card never cuts the user's limit, and
+    // small enough that the MB->bytes math (x 1024 x 1024) cannot overflow a long.
+    private static final long UNMOUNTED_EXTERNAL_CEILING_MB = 1L << 30;  // 1 PB
 
     // NOTE (2026-06, per-category share removed): there used to be a
     // PER_CATEGORY_SHARE = 0.40 here that capped EACH category's slider max at
@@ -683,7 +688,10 @@ public class StorageManager {
     private static final ScanProcessStarter DEFAULT_SCAN_PROCESS_STARTER =
         command -> new ProcessBuilder(command).redirectErrorStream(true).start();
 
-    /** The two indexing calls made in-process ({@link InProcessMediaIndex}); a throw means the shell runs it. */
+    /**
+     * The two indexing calls made in-process ({@link InProcessMediaIndex}); a throw means the shell runs it, and a
+     * missing method or class means it runs for every later clip too.
+     */
     interface MediaIndexer {
         /** @return false if the broadcast was sent but did not finish within {@code timeoutMs} */
         boolean scanBroadcast(String path, long timeoutMs) throws Exception;
@@ -702,11 +710,16 @@ public class StorageManager {
 
     private void enqueueMediaScan(Runnable task) {
         if (task == null || mediaScanExecutor.isShutdown()) return;
-        try {
-            mediaScanExecutor.execute(task);
-        } catch (RejectedExecutionException ignored) {
-            // shutdown race: media indexing is best-effort
-        }
+        // Gallery indexing is non-critical: while OverDrive steps back (BYD's camera view, the ACC-on start-up) it
+        // waits, in order; the clip itself is already saved.
+        com.overdrive.app.priority.ReversePriority.whenFree(() -> {
+            if (mediaScanExecutor.isShutdown()) return;
+            try {
+                mediaScanExecutor.execute(task);
+            } catch (RejectedExecutionException ignored) {
+                // shutdown race: media indexing is best-effort
+            }
+        });
     }
 
     // Deferred-cleanup queue: when a save event fires while encoder is mid-
@@ -1033,7 +1046,7 @@ public class StorageManager {
                      recordingsStorageType == StorageType.SD_CARD ||
                      tripsStorageType == StorageType.SD_CARD)) {
                     logInfo("SD card configured but not available - attempting mount (async)...");
-                    ensureSdCardMounted(true);
+                    ensureSdCardMounted(true, true);
                 }
                 if (!usbAvailable &&
                     (surveillanceStorageType == StorageType.USB ||
@@ -1239,7 +1252,16 @@ public class StorageManager {
      * @return true if SD card is now mounted, false otherwise
      */
     public boolean ensureSdCardMounted(boolean force) {
-        return ensureVolumeMounted("SD", force);
+        return ensureVolumeMounted("SD", force, false);
+    }
+
+    /**
+     * As {@link #ensureSdCardMounted(boolean)}; with {@code retryUnreadable}
+     * it also asks vold to re-read a card it marked unmountable (back-off
+     * applies). Only for background callers: the retry takes seconds.
+     */
+    public boolean ensureSdCardMounted(boolean force, boolean retryUnreadable) {
+        return ensureVolumeMounted("SD", force, retryUnreadable);
     }
 
     /**
@@ -1251,7 +1273,7 @@ public class StorageManager {
     }
 
     public boolean ensureUsbMounted(boolean force) {
-        return ensureVolumeMounted("USB", force);
+        return ensureVolumeMounted("USB", force, false);
     }
 
     /**
@@ -1265,7 +1287,7 @@ public class StorageManager {
      * @param targetClass "SD" or "USB"
      * @param force       attempt even if already mounted (for remount cases)
      */
-    private boolean ensureVolumeMounted(String targetClass, boolean force) {
+    private boolean ensureVolumeMounted(String targetClass, boolean force, boolean retryUnreadableSd) {
         if (targetClass.equals(writeFaultRemountClass) && !mountLock.isHeldByCurrentThread()) {
             logDebug("ensureVolumeMounted(" + targetClass + "): being remounted after a write fault"
                 + " — reporting not-mounted");
@@ -1292,8 +1314,23 @@ public class StorageManager {
         // falls back to internal, the setters refuse the type change.
         boolean lockHeld = false;
         try {
-            lockHeld = mountLock.tryLock(
-                MOUNT_LOCK_ACQUIRE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            if ("SD".equals(targetClass) && !retryUnreadableSd) {
+                // An on-demand SD pass (a clip start) doesn't wait out a
+                // background retry of an unreadable card: it would find the
+                // card unmounted anyway, and if the retry lands the
+                // came-online path re-points writers to it.
+                int lock = lockUnlessSdRetryStarts(mountLock, () -> unreadableSdRetryRunning,
+                        MOUNT_LOCK_ACQUIRE_TIMEOUT_MS, 250L);
+                if (lock == LOCK_SKIPPED_FOR_RETRY) {
+                    logDebug("ensureVolumeMounted(SD): vold is re-reading an unreadable card"
+                        + " — reporting not-mounted");
+                    return false;
+                }
+                lockHeld = lock == LOCK_ACQUIRED;
+            } else {
+                lockHeld = mountLock.tryLock(
+                    MOUNT_LOCK_ACQUIRE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             logWarn("ensureVolumeMounted(" + targetClass + "): interrupted while waiting for"
@@ -1322,8 +1359,9 @@ public class StorageManager {
             usbPathBefore = usbPath;
             sdBeforeLive = sdCardAvailable && sdCardPath != null && isPathLikelyMounted(sdCardPath);
             usbBeforeLive = usbAvailable && usbPath != null && isPathLikelyMounted(usbPath);
-            result = ensureVolumeMountedLocked(targetClass, force);
+            result = ensureVolumeMountedLocked(targetClass, force, retryUnreadableSd);
         } finally {
+            unreadableSdRetryRunning = false;  // only the lock holder sets it
             mountLock.unlock();
         }
         // Centralized unavailable→mounted transition notify (audit: mount
@@ -1361,6 +1399,10 @@ public class StorageManager {
                 && sdCardPath != null && !sdCardPath.equals(sdPathBefore);
         boolean usbMoved = usbBeforeLive && usbAvailable
                 && usbPath != null && !usbPath.equals(usbPathBefore);
+        if (sdCameOnline || sdMoved) {
+            unreadableSdRetry.reset();  // a later drop starts the back-off over
+            sdUnreadableVolumeId = null;
+        }
         if (sdCameOnline || usbCameOnline || sdMoved || usbMoved) {
             if (sdCameOnline || sdMoved) onVolumeOnlineForWriteFault(StorageType.SD_CARD);
             if (usbCameOnline || usbMoved) onVolumeOnlineForWriteFault(StorageType.USB);
@@ -1980,7 +2022,186 @@ public class StorageManager {
         }
     }
 
-    private boolean ensureVolumeMountedLocked(String targetClass, boolean force) {
+    // SD volume vold marked unmountable (no filesystem UUID), for the watchdog's message.
+    private volatile String sdUnreadableVolumeId;
+    private final UnreadableSdRetry unreadableSdRetry = new UnreadableSdRetry();
+    // Set under mountLock while a retry runs; on-demand SD callers don't queue behind it.
+    private volatile boolean unreadableSdRetryRunning;
+    private static final long FRAMEWORK_VOLUME_QUERY_TIMEOUT_MS = 2_000L;
+    private final AtomicBoolean frameworkVolumeQueryInFlight = new AtomicBoolean(false);
+
+    static final int LOCK_ACQUIRED = 1;
+    static final int LOCK_TIMED_OUT = 0;
+    static final int LOCK_SKIPPED_FOR_RETRY = -1;
+
+    /**
+     * tryLock in {@code sliceMs} slices up to {@code timeoutMs}, giving up as
+     * soon as {@code retryRunning} reports a background retry (the lock holder
+     * sets it once its retry starts).
+     */
+    static int lockUnlessSdRetryStarts(java.util.concurrent.locks.ReentrantLock lock,
+            java.util.function.BooleanSupplier retryRunning, long timeoutMs, long sliceMs)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (true) {
+            if (retryRunning.getAsBoolean()) return LOCK_SKIPPED_FOR_RETRY;
+            long leftNs = deadline - System.nanoTime();
+            if (leftNs <= 0) return LOCK_TIMED_OUT;
+            if (lock.tryLock(Math.min(leftNs, TimeUnit.MILLISECONDS.toNanos(sliceMs)), TimeUnit.NANOSECONDS)) {
+                return LOCK_ACQUIRED;
+            }
+        }
+    }
+
+    /** `sm` exits 1 when it refused the command itself (no such volume, policy): vold wasn't asked. */
+    static boolean smRefusedMount(int exitCode) {
+        return exitCode == 1;
+    }
+
+    /** Back-off for asking vold to read an SD card it marked unmountable (elapsedRealtime ms). */
+    static final class UnreadableSdRetry {
+        static final long NO_CANDIDATE_QUIET_MS = 60_000L;
+        private int failures;
+        private long notBeforeMs;
+        private long quietUntilMs;
+        private boolean tryNow;
+
+        synchronized boolean mayTry(long nowMs) {
+            return tryNow || (nowMs >= notBeforeMs && nowMs >= quietUntilMs);
+        }
+
+        /** The framework named no SD card among the UUID-less rows (or didn't answer). */
+        synchronized void onNoCandidate(long nowMs) {
+            quietUntilMs = nowMs + NO_CANDIDATE_QUIET_MS;
+            tryNow = false;
+        }
+
+        /** A try starts; it consumes a {@link #requestNow()}. Returns the try's number. */
+        synchronized int startTry() {
+            tryNow = false;
+            return failures + 1;
+        }
+
+        /** The try failed. Returns the wait before the next one. */
+        synchronized long onFailure(long nowMs) {
+            failures++;
+            long delayMs = uuidlessSdRetryDelayMs(failures);
+            notBeforeMs = nowMs + delayMs;
+            return delayMs;
+        }
+
+        /** ACC ON: the next pass tries at once, whatever the back-off says. */
+        synchronized void requestNow() {
+            tryNow = true;
+        }
+
+        /** The card is mounted again, by any path. */
+        synchronized void reset() {
+            failures = 0;
+            notBeforeMs = 0;
+            quietUntilMs = 0;
+            tryNow = false;
+        }
+    }
+
+    /**
+     * Framework class ("SD"/"USB") of each public volume id, or null when the
+     * framework can't be asked. getVolumes() is an unbounded Binder call, so it
+     * runs on its own thread and this waits at most
+     * FRAMEWORK_VOLUME_QUERY_TIMEOUT_MS; while an earlier call is still stuck,
+     * this returns null at once.
+     */
+    private java.util.Map<String, String> frameworkPublicVolumeClasses() {
+        if (!frameworkVolumeQueryInFlight.compareAndSet(false, true)) return null;
+        final java.util.concurrent.atomic.AtomicReference<java.util.Map<String, String>> result =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Thread worker;
+        try {
+            worker = new Thread(() -> {
+                try {
+                    result.set(readFrameworkPublicVolumeClasses());
+                } catch (Throwable t) {
+                    logDebug("framework volume query failed: " + t.getMessage());
+                } finally {
+                    frameworkVolumeQueryInFlight.set(false);
+                }
+            }, "FwVolumeQuery");
+            worker.setDaemon(true);
+            worker.start();
+        } catch (Throwable spawnFailure) {
+            frameworkVolumeQueryInFlight.set(false);
+            return null;
+        }
+        try {
+            worker.join(FRAMEWORK_VOLUME_QUERY_TIMEOUT_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        return result.get();
+    }
+
+    private java.util.Map<String, String> readFrameworkPublicVolumeClasses() throws Exception {
+        android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
+        if (ctx == null) return null;
+        try { com.overdrive.app.shell.HiddenApiBypass.INSTANCE.bypass(); }
+        catch (Throwable ignored) {}
+        Object smSvc = ctx.getSystemService(android.content.Context.STORAGE_SERVICE);
+        if (smSvc == null) return null;
+        java.util.List<?> volumes = (java.util.List<?>)
+                smSvc.getClass().getMethod("getVolumes").invoke(smSvc);
+        if (volumes == null) return null;
+        java.util.Map<String, String> classes = new java.util.HashMap<>();
+        for (Object vi : volumes) {
+            if ((Integer) vi.getClass().getMethod("getType").invoke(vi) != 0) continue;  // TYPE_PUBLIC
+            Object disk = vi.getClass().getMethod("getDisk").invoke(vi);
+            if (disk == null) continue;
+            classes.put(String.valueOf(vi.getClass().getMethod("getId").invoke(vi)),
+                    frameworkVolumeClass((Boolean) disk.getClass().getMethod("isSd").invoke(disk),
+                            (Boolean) disk.getClass().getMethod("isUsb").invoke(disk)));
+        }
+        return classes;
+    }
+
+    /**
+     * UUID vold read for {@code volumeId} after `sm mount` of a row that had
+     * none, or null when it still can't read the card. Each look waits 1 s
+     * first: the framework learns vold's state from asynchronous callbacks,
+     * and from Android 11 `sm mount` itself returns before vold acts.
+     */
+    private String awaitUuidAfterMount(String volumeId) {
+        boolean sawChecking = false;
+        for (int look = 0; look < 4; look++) {
+            try {
+                Thread.sleep(1_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            String[] row = null;
+            boolean listingComplete = false;
+            try {
+                Process p = Runtime.getRuntime().exec(new String[]{"sm", "list-volumes", "all"});
+                ProcessLines listing = readProcessLinesBounded(
+                        p, false, 4_000, "sm list-volumes (after mounting " + volumeId + ")");
+                listingComplete = listing.complete && listing.exitCode == 0;
+                row = smVolumeRow(listing.lines, volumeId);
+            } catch (Exception e) {
+                logDebug("sm list-volumes after mounting " + volumeId + " failed: " + e.getMessage());
+            }
+            if (row != null && "checking".equals(row[0])) sawChecking = true;
+            // Android 10's `sm mount` returns after vold is done: a second
+            // unmountable look is vold's answer, not a lagging callback.
+            MountReadBack step = mountReadBack(row, listingComplete, sawChecking,
+                    Build.VERSION.SDK_INT <= 29 && look >= 1);
+            if (step == MountReadBack.MOUNTED) return row[1];
+            if (step == MountReadBack.FAILED) return null;
+        }
+        return null;
+    }
+
+    private boolean ensureVolumeMountedLocked(String targetClass, boolean force,
+                                              boolean retryUnreadableSd) {
         boolean isSd = "SD".equals(targetClass);
         String currentPath = isSd ? sdCardPath : usbPath;
         boolean currentAvailable = isSd ? sdCardAvailable : usbAvailable;
@@ -2022,9 +2243,9 @@ public class StorageManager {
                 logInfo(targetClass + " already mounted via /proc/mounts: " + sdCardPath);
                 if (isSd) initSdCardDirectories(); else initUsbDirectories();
                 updateActiveDirectories();
-                // Re-clamp any persisted limit that was inflated to the unmounted-
-                // external sentinel down to this now-mounted card's real ceiling, so
-                // the slider max and the enforced limit reflect the actual capacity.
+                // Re-clamp any persisted limit above this now-mounted card's capacity
+                // down to its real ceiling, so the slider max and the enforced limit
+                // reflect the actual capacity.
                 reclampLimitsToMountedCeilings();
                 return true;
             }
@@ -2048,6 +2269,7 @@ public class StorageManager {
         // case is critical for diagnosis. Without the dump, the daemon log
         // shows "SD card mount failed" with no clue WHICH failure mode.
         StringBuilder rawSmOutput = new StringBuilder();
+        String uuidlessSdVolume = null;  // UUID-less SD row being retried (see below)
         try {
             // Bounded drain (4s covers a healthy list-volumes many times
             // over): a hung `sm` can no longer block this thread — which
@@ -2111,6 +2333,40 @@ public class StorageManager {
                 volMinor = minor;
                 break;
             }
+
+            // A card vold could not read (blkid found no filesystem, state
+            // "unmountable") is listed with no UUID: the loop above skips it,
+            // and without a UUID it would classify as USB anyway. Only the
+            // framework's disk flags say it is the SD card. Background passes
+            // ask vold to read it again, with back-off; on-demand SD calls
+            // that arrive meanwhile don't wait for it (ensureVolumeMounted).
+            // Runs only when nothing above matched.
+            if (isSd && volumeId != null) {
+                sdUnreadableVolumeId = null;
+            } else if (isSd && retryUnreadableSd) {
+                if (uuidlessMountableRows(smList.lines).isEmpty()) {
+                    sdUnreadableVolumeId = null;
+                } else if (unreadableSdRetry.mayTry(android.os.SystemClock.elapsedRealtime())) {
+                    java.util.Map<String, String> fwClasses = frameworkPublicVolumeClasses();
+                    String[] unreadable = pickUuidlessSdVolume(smList.lines, fwClasses);
+                    if (fwClasses != null) {
+                        sdUnreadableVolumeId = unreadable != null && "unmountable".equals(unreadable[1])
+                                ? unreadable[0] : null;
+                    }
+                    if (unreadable == null) {
+                        unreadableSdRetry.onNoCandidate(android.os.SystemClock.elapsedRealtime());
+                    } else {
+                        int tryNumber = unreadableSdRetry.startTry();
+                        unreadableSdRetryRunning = true;
+                        logInfo("SD volume " + unreadable[0] + " is " + unreadable[1]
+                            + " with no filesystem UUID — asking vold to read it again (try #"
+                            + tryNumber + ")");
+                        volumeId = unreadable[0];
+                        uuidlessSdVolume = volumeId;  // volumeUuid stays null until vold reads one
+                    }
+                }
+            }
+
             if (!smList.complete && volumeId == null) {
                 // The listing was cut off before we saw a matching row —
                 // don't log the "no match" diagnostic as if the enumeration
@@ -2156,7 +2412,15 @@ public class StorageManager {
                 logInfo("sm mount " + volumeId + " exit code: " + exitCode +
                     (output.length() > 0 ? ", output: " + output.toString().trim() : ""));
 
-                if (exitCode == 0 && volumeUuid != null) {
+                if (uuidlessSdVolume != null) {
+                    // `sm mount` exits 0 even when vold fails: read back what vold found.
+                    volumeUuid = smRefusedMount(exitCode) ? null : awaitUuidAfterMount(volumeId);
+                    if (volumeUuid != null) {
+                        logInfo("SD volume " + volumeId + ": vold read filesystem UUID " + volumeUuid);
+                    }
+                }
+
+                if (volumeUuid != null && (exitCode == 0 || uuidlessSdVolume != null)) {
                     String mountPath = "/storage/" + volumeUuid;
                     // A clean remount supersedes any open probe circuit for
                     // this path (the wedge that opened it was the pre-mount
@@ -2205,7 +2469,7 @@ public class StorageManager {
                         logDebug("Waiting for " + targetClass + " mount... attempt " + (i+1) + "/20");
                     }
                     logWarn(targetClass + " mount path not accessible after mount: " + mountPath);
-                } else {
+                } else if (uuidlessSdVolume == null) {  // that path reports below
                     logWarn("sm mount " + volumeId + " failed with exit code: " + exitCode);
                 }
             } else {
@@ -2214,6 +2478,11 @@ public class StorageManager {
 
         } catch (Exception e) {
             logError("Error mounting " + targetClass + ": " + e.getMessage());
+        }
+        if (uuidlessSdVolume != null) {  // the retry above did not mount it
+            long delayMs = unreadableSdRetry.onFailure(android.os.SystemClock.elapsedRealtime());
+            logWarn("SD volume " + uuidlessSdVolume + " still can't be mounted — next try in "
+                + (delayMs / 1000) + "s");
         }
 
         // TODO: USB has no analogous kernel-level fallback. /sys/class/mmc_host
@@ -2544,7 +2813,7 @@ public class StorageManager {
         Thread remount = new Thread(() -> {
             try {
                 boolean mounted = (type == StorageType.SD_CARD)
-                        ? ensureSdCardMounted(true) : ensureUsbMounted(true);
+                        ? ensureSdCardMounted(true, true) : ensureUsbMounted(true);
                 if (!mounted) logWarn(label + " background remount failed");
             } catch (Throwable t) {
                 logWarn(label + " background remount failed: " + t.getMessage());
@@ -2844,6 +3113,96 @@ public class StorageManager {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** True when an `sm list-volumes` UUID token is a real filesystem UUID. */
+    static boolean hasFsUuid(String token) {
+        return token != null && !token.isEmpty() && !"null".equals(token);
+    }
+
+    /** {state, UUID token or ""} of {@code volumeId}'s `sm list-volumes` row, or null when absent. */
+    static String[] smVolumeRow(List<String> smLines, String volumeId) {
+        for (String line : smLines) {
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length < 2 || !parts[0].equals(volumeId)) continue;
+            return new String[]{parts[1], parts.length >= 3 ? parts[2] : ""};
+        }
+        return null;
+    }
+
+    /**
+     * {id, state} of each public row with no filesystem UUID (blkid found none,
+     * so `sm` prints nothing or "null") in a state vold mounts from.
+     */
+    static List<String[]> uuidlessMountableRows(List<String> smLines) {
+        List<String[]> rows = new ArrayList<>();
+        for (String line : smLines) {
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length < 2 || !isPublicVolumeId(parts[0])) continue;
+            if (parts.length >= 3 && hasFsUuid(parts[2])) continue;  // the UUID matcher's rows
+            if ("unmountable".equals(parts[1]) || "unmounted".equals(parts[1])) {
+                rows.add(new String[]{parts[0], parts[1]});
+            }
+        }
+        return rows;
+    }
+
+    /** The uuid-less mountable row whose disk the framework flags as SD, or null. */
+    static String[] pickUuidlessSdVolume(List<String> smLines,
+                                         java.util.Map<String, String> frameworkClassById) {
+        if (frameworkClassById == null || frameworkClassById.isEmpty()) return null;
+        for (String[] row : uuidlessMountableRows(smLines)) {
+            if ("SD".equals(frameworkClassById.get(row[0]))) return row;
+        }
+        return null;
+    }
+
+    enum MountReadBack { MOUNTED, FAILED, PENDING }
+
+    /**
+     * One look at a volume's `sm` row ({state, uuid}) after `sm mount`. The row
+     * still reads "unmountable" until vold reports back, so that is final only
+     * once vold was seen checking, or when {@code unmountableIsFinal}. A
+     * complete listing without the row means the volume is gone.
+     */
+    static MountReadBack mountReadBack(String[] row, boolean listingComplete, boolean sawChecking,
+                                       boolean unmountableIsFinal) {
+        if (row == null) return listingComplete ? MountReadBack.FAILED : MountReadBack.PENDING;
+        if (("mounted".equals(row[0]) || "checking".equals(row[0])) && hasFsUuid(row[1])) {
+            return MountReadBack.MOUNTED;
+        }
+        if ("unmountable".equals(row[0]) && (sawChecking || unmountableIsFinal)) {
+            return MountReadBack.FAILED;
+        }
+        return MountReadBack.PENDING;
+    }
+
+    /** "SD" or "USB" from the framework's disk flags; SD wins when a ROM sets both. */
+    static String frameworkVolumeClass(boolean isSd, boolean isUsb) {
+        if (isSd) return "SD";
+        return isUsb ? "USB" : null;
+    }
+
+    static final long UUIDLESS_SD_RETRY_BASE_MS = 30_000L;
+    static final long UUIDLESS_SD_RETRY_MAX_MS = 30 * 60_000L;
+
+    /** Wait before asking vold to read an unreadable SD card again: 30 s, doubling to 30 min. */
+    static long uuidlessSdRetryDelayMs(int failures) {
+        if (failures <= 0) return 0L;
+        long delay = UUIDLESS_SD_RETRY_BASE_MS;
+        for (int i = 1; i < failures && delay < UUIDLESS_SD_RETRY_MAX_MS; i++) delay *= 2;
+        return Math.min(delay, UUIDLESS_SD_RETRY_MAX_MS);
+    }
+
+    /** Watchdog line for a tick that doesn't remount a card the BYD prop reports absent. */
+    static String sdAbsentWatchdogMessage(int attempt, String unreadableVolumeId) {
+        if (unreadableVolumeId != null) {
+            return "SD card watchdog: card " + unreadableVolumeId + " is in the reader but Android can't"
+                + " read it (attempt #" + attempt + ") — asking vold to read it again with back-off;"
+                + " restarting the head unit also makes it re-read the card";
+        }
+        return "SD card watchdog: card is not on the bus (attempt #" + attempt + ") — remounting every"
+            + " ~5 min until it reappears; restarting the head unit usually brings it back";
     }
 
     /**
@@ -6574,9 +6933,9 @@ public class StorageManager {
                     // boot (not swapped), don't shrink the user's persisted limit down
                     // to internal's ceiling — that would silently lose their large
                     // external limit with no re-expansion on remount. Preserve the
-                    // persisted intent (clamp only to the absolute sentinel); runtime
-                    // enforcement is already bounded to internal capacity by
-                    // effectiveReapLimitBytes during the fallback. See loadTimeCeilingMb.
+                    // persisted intent (no cap while unmounted); runtime enforcement is
+                    // already bounded to internal capacity by effectiveReapLimitBytes
+                    // during the fallback. See loadTimeCeilingMb.
                     recordingsLimitMb = recordingsLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(recordingsStorageType),   recordingsLimitMb));
                     surveillanceLimitMb = surveillanceLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(surveillanceStorageType), surveillanceLimitMb));
                     proximityLimitMb = proximityLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(recordingsStorageType), proximityLimitMb));  // proximity follows recordings (ACC-ON) volume
@@ -8246,7 +8605,8 @@ public class StorageManager {
             // ~4s of bounded shell forks, once per real ACC-ON edge (CAS-guarded,
             // not per heartbeat), matching the equally-ungated ACC-OFF branch.
             logInfo("ACC ON: force-remounting SD card (bridged reader may have dropped across wake)...");
-            boolean sdOk = ensureSdCardMounted(true);
+            unreadableSdRetry.requestNow();
+            boolean sdOk = ensureSdCardMounted(true, true);
             if (sdOk) {
                 // Clean session: clear the anti-flap streak + one-shot recovery
                 // latch so the watchdog doesn't re-log a stale failure count and
@@ -8568,6 +8928,31 @@ public class StorageManager {
         }
     }
     
+    /** Lower-cased entry names of {@code dir}, or null when it cannot be listed. */
+    static Set<String> listLowerCaseNames(File dir) {
+        File[] entries = RemovableStorageFs.listFiles(dir);
+        if (entries == null) return null;
+        Set<String> names = new HashSet<>(entries.length * 2);
+        for (File e : entries) names.add(e.getName().toLowerCase(java.util.Locale.ROOT));
+        return names;
+    }
+
+    /**
+     * Bytes of the {@code stem + ext} siblings in {@code dir}. Names absent from
+     * {@code dirNames} are skipped without a stat; null {@code dirNames} probes every name.
+     * Lower-case matching mirrors FAT lookups, so a present sidecar is never missed.
+     */
+    static long sidecarBytes(File dir, String stem, String[] exts, Set<String> dirNames) {
+        long total = 0;
+        for (String ext : exts) {
+            if (dirNames != null
+                    && !dirNames.contains((stem + ext).toLowerCase(java.util.Locale.ROOT))) continue;
+            long length = regularFileLength(new File(dir, stem + ext));
+            if (length >= 0) total += length;
+        }
+        return total;
+    }
+
     /**
      * Build a deduplicated list of directories: active first, then alternates.
      * Skips null entries and directories that match the active one.
@@ -8699,7 +9084,7 @@ public class StorageManager {
      * Shrink-or-hold only (see {@link #reclampTargetMb}): when the persisted limit exceeds
      * the mounted card's ceiling (a larger card was swapped for a smaller one, or an
      * oversized value was persisted while the card was absent — loadConfig/the setters
-     * clamp through loadTimeCeilingMb, which returns the 100GB sentinel for an unmounted
+     * clamp through loadTimeCeilingMb, which does not cap a limit for an unmounted
      * external), this shrinks it to the real ceiling so the slider max and the enforced
      * limit match the actual capacity and the card can't fill to physical-full. A limit at
      * or below the card ceiling (the user's deliberate choice) is left untouched — reclamp
@@ -8840,23 +9225,20 @@ public class StorageManager {
     }
 
     /**
-     * Load-time clamp ceiling (MB) for a configured storage type. Same as
-     * {@link #getEffectiveMaxLimitMb} EXCEPT that an UNMOUNTED external volume yields
-     * the absolute {@link #MAX_LIMIT_MB_FALLBACK} sentinel rather than internal's
-     * ceiling — so a persisted external limit isn't silently shrunk to internal size
-     * just because the card happens to be absent at boot (there is no upward
-     * re-clamp on remount). When the external IS mounted we use the real ceiling, so
-     * a genuine card SWAP to a smaller volume is still clamped correctly. The save
-     * setters ({@link #setRecordingsLimitMb} etc.) keep using the strict
-     * {@link #getEffectiveMaxLimitMb} so a user can't PERSIST an oversized value, and
-     * runtime enforcement during a fallback stays bounded by
-     * {@link #effectiveReapLimitBytes} regardless of this persisted number.
+     * Clamp ceiling (MB) used by loadConfig and the limit setters for a configured
+     * storage type. Same as {@link #getEffectiveMaxLimitMb} EXCEPT that an UNMOUNTED
+     * external volume yields {@link #UNMOUNTED_EXTERNAL_CEILING_MB}, which is above any
+     * real card, so a persisted external limit is kept as is while the card is absent
+     * (there is no upward re-clamp on remount). When the external IS mounted we use the
+     * real ceiling, so a genuine card SWAP to a smaller volume is still clamped.
+     * Runtime enforcement stays bounded by {@link #effectiveReapLimitBytes} during a
+     * fallback and by {@link #activeExternalReapLimitBytes} on the mounted card.
      */
     private long loadTimeCeilingMb(StorageType type) {
         if (type == StorageType.INTERNAL) return getEffectiveMaxLimitMb(StorageType.INTERNAL);
         boolean mounted = (type == StorageType.SD_CARD) ? sdCardAvailable
                         : (type == StorageType.USB) ? usbAvailable : false;
-        return mounted ? getEffectiveMaxLimitMb(type) : MAX_LIMIT_MB_FALLBACK;
+        return mounted ? getEffectiveMaxLimitMb(type) : UNMOUNTED_EXTERNAL_CEILING_MB;
     }
 
     /**
@@ -8881,7 +9263,7 @@ public class StorageManager {
         if (type == StorageType.INTERNAL) return getEffectiveMaxLimitMb(StorageType.INTERNAL);
         boolean mounted = (type == StorageType.SD_CARD) ? sdCardAvailable
                         : (type == StorageType.USB) ? usbAvailable : false;
-        if (!mounted) return MAX_LIMIT_MB_FALLBACK; // unmounted: preserve persisted limit (no shrink)
+        if (!mounted) return currentLimitMb; // unmounted: capacity unknown, keep the persisted limit
         long liveTotal = liveVolumeTotalBytes(type);
         if (liveTotal <= 0) return currentLimitMb; // mounted but transient StatFs 0: don't shrink
         // Reuse the read that just passed the guard — do NOT call getEffectiveMaxLimitMb(type),
@@ -8899,8 +9281,8 @@ public class StorageManager {
      * <p>SHRINK-OR-HOLD ONLY: {@code min(reclampCeilingMb, current)}, floored at MIN. This
      * preserves a deliberately-small user limit (it's at/below the card ceiling, so {@code
      * min} keeps it) and still down-clamps an OVERSIZED persisted limit to the card's real
-     * ceiling when a smaller card is mounted, while never widening against the unmounted
-     * sentinel or a transient StatFs 0. The same {@code min(ceiling, current)} contract is
+     * ceiling when a smaller card is mounted, while holding the limit when the card is
+     * unmounted or reads a transient StatFs 0. The same {@code min(ceiling, current)} contract is
      * used by loadConfig, the limit setters, and the storage-type setters — reclamp must
      * not be the lone path that diverges.
      *
@@ -9155,9 +9537,9 @@ public class StorageManager {
         // Active EXTERNAL (SD/USB), no fallback: mirror ensureSpace's active-external
         // clamp so the periodic 90% gate / HARD escape / deferred-drain measure against
         // the SAME card-capacity-bounded limit the reaper enforces. Without this the
-        // gate would compare the real card pool against an oversized persisted limit
-        // (up to the 100 GB sentinel), never trip, and the reaper would never be
-        // invoked even though it would now reap correctly once called.
+        // gate would compare the real card pool against an oversized persisted limit,
+        // never trip, and the reaper would never be invoked even though it would now
+        // reap correctly once called.
         StorageType activeType = activeTypeForCategory(category);
         if (activeType != StorageType.INTERNAL) {
             return activeExternalReapLimitBytes(activeType, configuredMb);
@@ -11043,12 +11425,12 @@ public class StorageManager {
         } else if (activeType != StorageType.INTERNAL) {
             // Active EXTERNAL volume (SD/USB), active == configured (no fallback).
             // A limit persisted while the card was absent — or carried over from a
-            // larger card before a swap — can be up to the 100 GB MAX_LIMIT_MB_FALLBACK
-            // sentinel (loadConfig + the set*LimitMb setters both clamp through
-            // loadTimeCeilingMb, which returns that sentinel for an unmounted external).
+            // larger card before a swap — can exceed the card (loadConfig + the
+            // set*LimitMb setters both clamp through loadTimeCeilingMb, which does
+            // not cap a limit for an unmounted external).
             // reclampLimitsToMountedCeilings() only re-clamps on SOME remount paths,
             // so an oversized value can survive on a now-mounted small card. Without a
-            // clamp here the reaper target stays at that sentinel on e.g. a 32 GB card,
+            // clamp here the reaper target stays at that value on e.g. a 32 GB card,
             // currentSize never exceeds it, the reaper deletes nothing, and the card
             // fills to physical-full — the configured limit silently un-enforced.
             // Bound the enforced target to the active card's real capacity using the
@@ -11113,6 +11495,10 @@ public class StorageManager {
             // Empty directories, wrong-category files and duplicate anchors must
             // not trigger another full FUSE directory enumeration.
             java.util.Map<String, List<File>> auxIndex = null;
+            // Entry names of dir, built once on the first anchor: a missing-name stat on
+            // vfat scans the whole directory, so absent sidecars are not probed.
+            Set<String> sidecarNames = null;
+            boolean sidecarNamesBuilt = false;
             for (File f : files) {
                 String name = f.getName();
                 // Anchor gate. Use nameMatchesCategoryPrefix (primary OR auxiliary
@@ -11149,10 +11535,17 @@ public class StorageManager {
                 //   - aux-prefix siblings: <auxPrefix><stem>_a<id>*  (per-actor thumbs)
                 if (sidecarExts.length > 0 || auxPrefixes.length > 0) {
                     String stem = stemForName(name, primaryExt);
-                    for (String ext : sidecarExts) {
-                        File sidecar = new File(f.getParentFile(), stem + ext);
-                        long sidecarLength = regularFileLength(sidecar);
-                        if (sidecarLength >= 0) currentSize += sidecarLength;
+                    if (sidecarExts.length > 0) {
+                        if (!sidecarNamesBuilt) {
+                            sidecarNames = listLowerCaseNames(dir);
+                            // The anchor was just listed: a listing without it is stale or partial.
+                            if (sidecarNames != null
+                                    && !sidecarNames.contains(name.toLowerCase(java.util.Locale.ROOT))) {
+                                sidecarNames = null;
+                            }
+                            sidecarNamesBuilt = true;
+                        }
+                        currentSize += sidecarBytes(f.getParentFile(), stem, sidecarExts, sidecarNames);
                     }
                     if (auxPrefixes.length > 0) {
                         // Index lookup instead of a per-anchor directory listing.
@@ -11702,9 +12095,11 @@ public class StorageManager {
         asyncCleanupExecutor.execute(() -> {
             synchronized (cleanupLock) {
                 try {
-                    // Measure the active volume and its effective cap, including internal fallback.
-                    long currentSize = scopedSizeForCategory(category);
+                    // A zero limit means no category retention; avoid an unnecessary volume scan.
                     long limitBytes = scopedLimitBytesForCategory(category);
+                    if (limitBytes == 0) return;
+                    // Measure the active volume only when retention is enabled.
+                    long currentSize = scopedSizeForCategory(category);
                     if (currentSize > limitBytes) {
                         logInfo(eventName + " file saved - triggering cleanup (current=" +
                             formatSize(currentSize) + ", limit=" + formatSize(limitBytes) + ")");
@@ -11776,9 +12171,12 @@ public class StorageManager {
      * Both are waited for and bounded: `am broadcast` holds a system_server Binder thread
      * until the receiver returns, so unwaited bursts exhaust the pool and deadlock MediaProvider.
      * Each call is made in-process first (each command boots a Java VM); if that throws, the
-     * command runs as before.
+     * command runs as before, and one this firmware has no method or class for runs as the
+     * command from then on. In-process, the insert first waits up to MEDIA_SCAN_EXEC_TIMEOUT_MS
+     * for the broadcast's own scan to add the row, and inserts only if it has not: a row
+     * inserted mid-scan fails the scanner's own insert, and the scanner then deletes it.
      *
-     * @return false if a command timed out or could not run
+     * @return false if a command or the in-process broadcast timed out, or could not run
      */
     private boolean broadcastFile(File file) {
         return broadcastFile(file, Build.VERSION.SDK_INT, DEFAULT_SCAN_PROCESS_STARTER,
@@ -11797,7 +12195,7 @@ public class StorageManager {
         String path = file.getAbsolutePath();
         if (RemovableStorageFs.isRouted(file)) {
             // The card is mounted only for the driver's user; its MediaStore is reached
-            // through the app (the shell's am/content calls target user 0).
+            // through the app (the shell's `am` targets the current user, `content` user 0).
             RemovableStorageFs.scanMedia(file);
             return true;
         }
@@ -11818,9 +12216,22 @@ public class StorageManager {
         return true;
     }
 
+    // An in-process call this firmware has no method or class for (Android 9) never binds: later clips skip it.
+    private static volatile boolean scanBroadcastUnbound;
+    private static volatile boolean videoInsertUnbound;
+
+    static void resetInProcessIndexForTest() {
+        scanBroadcastUnbound = false;
+        videoInsertUnbound = false;
+    }
+
+    private static boolean unbound(Throwable t) {
+        return t instanceof NoSuchMethodException || t instanceof ClassNotFoundException;
+    }
+
     private static boolean sendScanBroadcast(String path, String name, ScanProcessStarter starter,
                                              MediaIndexer inProcess) {
-        if (inProcess != null) {
+        if (inProcess != null && !scanBroadcastUnbound) {
             try {
                 if (inProcess.scanBroadcast(path, MEDIA_SCAN_EXEC_TIMEOUT_MS)) return true;
                 // Sent: sending it again through `am` would not finish sooner.
@@ -11830,7 +12241,13 @@ public class StorageManager {
                 Thread.currentThread().interrupt();
                 return false;
             } catch (Throwable t) {
-                logWarn("scan-broadcast(" + name + ") in-process failed, running am: " + describeThrowable(t));
+                if (unbound(t)) {
+                    scanBroadcastUnbound = true;
+                    logWarn("scan-broadcast: no in-process call on this firmware, running am from now on: "
+                            + describeThrowable(t));
+                } else {
+                    logWarn("scan-broadcast(" + name + ") in-process failed, running am: " + describeThrowable(t));
+                }
             }
         }
         return runBoundedScanCommand(starter, new String[]{
@@ -11842,7 +12259,7 @@ public class StorageManager {
 
     private static boolean insertVideoRow(String path, String name, ScanProcessStarter starter,
                                           MediaIndexer inProcess) {
-        if (inProcess != null) {
+        if (inProcess != null && !videoInsertUnbound) {
             try {
                 inProcess.insertVideo(path, MEDIA_SCAN_EXEC_TIMEOUT_MS);
                 return true;
@@ -11850,7 +12267,13 @@ public class StorageManager {
                 Thread.currentThread().interrupt();
                 return false;
             } catch (Throwable t) {
-                logWarn("video-insert(" + name + ") in-process failed, running content: " + describeThrowable(t));
+                if (unbound(t)) {
+                    videoInsertUnbound = true;
+                    logWarn("video-insert: no in-process call on this firmware, running content from now on: "
+                            + describeThrowable(t));
+                } else {
+                    logWarn("video-insert(" + name + ") in-process failed, running content: " + describeThrowable(t));
+                }
             }
         }
         return runBoundedScanCommand(starter, new String[]{
@@ -11860,8 +12283,11 @@ public class StorageManager {
             }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "content-insert(" + name + ")");
     }
 
-    private static String describeThrowable(Throwable t) {
-        return t.getClass().getSimpleName() + ": " + t.getMessage();
+    /** Names what a reflective call threw, not its InvocationTargetException wrapper. */
+    static String describeThrowable(Throwable t) {
+        Throwable cause = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null
+                ? t.getCause() : t;
+        return cause.getClass().getSimpleName() + ": " + cause.getMessage();
     }
 
     /**
@@ -13097,11 +13523,9 @@ public class StorageManager {
                     boolean sdPhysicallyPresent = isSdCardPhysicallyPresent();
                     if (!shouldAttemptSdRemount(sdWatchdogConsecutiveFailures, sdPhysicallyPresent)) {
                         if (shouldLog) {
-                            logWarn("SD card watchdog: card is not on the bus (attempt #"
-                                + sdWatchdogConsecutiveFailures + ") — remounting every ~5 min until it"
-                                + " reappears; restarting the head unit usually brings it back");
+                            logWarn(sdAbsentWatchdogMessage(sdWatchdogConsecutiveFailures, sdUnreadableVolumeId));
                         }
-                    } else if (ensureSdCardMounted(true)) {
+                    } else if (ensureSdCardMounted(true, true)) {
                         logInfo("SD card watchdog: remounted successfully after " +
                             sdWatchdogConsecutiveFailures + " attempts");
                         publishSdMountedLease();

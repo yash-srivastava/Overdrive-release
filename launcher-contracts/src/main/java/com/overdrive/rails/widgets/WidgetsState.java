@@ -12,8 +12,9 @@ import java.util.Objects;
 /**
  * What the launcher's home widgets need beyond the vehicle snapshot, in sections ({@code SECTION_*}): the last or live
  * trip, the charging session, the next departure, the learned range, destinations, the shortcut keys, the seat
- * positions, the weather, the dashcam recording, the Widget Builder readings the launcher asked for and the head unit's
- * connections (the radios core switches, the joined Wi-Fi network while the Connections dropdown is open). Core sends only
+ * positions, the weather, the dashcam recording, the Widget Builder readings the launcher asked for, the head unit's
+ * connections (the radios core switches, the joined Wi-Fi network while the Connections dropdown is open) and the car's
+ * audio sources (audiosrc: what can play and which one plays, while a Music card is in sight). Core sends only
  * the sections that changed ({@link #changed}), a few times a minute at most (the readings: once a second at most,
  * while asked for); a client merges them with {@link #copyFrom}.
  *
@@ -59,7 +60,23 @@ public final class WidgetsState implements Parcelable {
      * prefix.
      */
     public static final int SECTION_CONNECTIONS = 1 << 10;
-    public static final int SECTION_COUNT = 11;
+    /**
+     * Car values (WidgetsContract.VERSION 8): the readings of the catalog keys the launcher asked core for
+     * (IRailsWidgets.setValueKeys), as changes: {@link #valuesFlags} {@link #VALUES_FULL} for the whole set (what isn't in
+     * it is no longer read), else only the keys whose reading changed since the last; a client applies them with
+     * {@link #valuesInto}. It also carries {@link #valuesControls}. Never kept on disk by a client. An older core never
+     * sends it; an older launcher skips it by its size prefix.
+     */
+    public static final int SECTION_VALUES = 1 << 11;
+    /**
+     * audiosrc: the car's audio sources (WidgetsContract.VERSION 9), from core's one audio-source model: every source this
+     * head unit has ({@link #audioCount} of the {@code audio*} arrays, in the order a picker lists them), whether each
+     * can play now, the one playing or last played, and what it tunes. Sent while a launcher shows a Music card
+     * (WidgetsContract.INTEREST_AUDIO). An older core never sends it, so a newer launcher keeps {@link #audioCount} 0 (no
+     * picker, the card as before); an older launcher skips it by its size prefix.
+     */
+    public static final int SECTION_AUDIO = 1 << 12;
+    public static final int SECTION_COUNT = 13;
     public static final int SECTIONS_ALL = (1 << SECTION_COUNT) - 1;
 
     public static final int SPARK_MAX = 32;
@@ -103,6 +120,14 @@ public final class WidgetsState implements Parcelable {
      * {@link #signalValue} 1 or 0; TEXT: {@link #signalText}.
      */
     public static final int SIGNAL_NONE = 0, SIGNAL_NUMBER = 1, SIGNAL_YES_NO = 2, SIGNAL_TEXT = 3;
+    /** Car values: the readings one VALUES section holds at most (every key a launcher may ask for). */
+    public static final int VALUES_MAX = WidgetsContract.VALUE_KEYS_MAX;
+    /** Car values: {@link #valuesFlags}: the section holds the whole set of asked keys, not changes. */
+    public static final int VALUES_FULL = 1;
+    /** Car values: the longest text reading sent (a network's or a place's name). */
+    public static final int VALUE_TEXT_MAX = 64;
+    /** audiosrc: the sources one AUDIO section holds at most. */
+    public static final int AUDIO_MAX = AudioSources.MAX;
 
     // ── Header ───────────────────────────────────────────────────────────────────────────────────────────────────
     public long seq;
@@ -276,6 +301,44 @@ public final class WidgetsState implements Parcelable {
     /** The joined Wi-Fi network's signal, 0..100 %, or UNKNOWN. */
     public int wifiSignalPct;
 
+    // ── VALUES (car values, version 8): the Home's Car value tiles' readings that only core has ────────────────
+    /** {@link #VALUES_FULL}, or 0 for changes only. */
+    public int valuesFlags;
+    /** Moves when this car's controls may have changed (IRailsWidgets.controlsJson): ask again. 0 from an older core. */
+    public int valuesControls;
+    /** The readings sent: [0, valueCount) of the arrays below. */
+    public int valueCount;
+    /** A catalog key ("door_driver"). */
+    public final String[] valueKey = new String[VALUES_MAX];
+    /** SIGNAL_*: NONE is no reading now (the tile shows a dash). */
+    public final int[] valueKind = new int[VALUES_MAX];
+    /** A NUMBER's value, a YES_NO's 1 or 0; NaN otherwise. */
+    public final double[] valueNumber = new double[VALUES_MAX];
+    /** A TEXT's text (an option's word, a name); null otherwise. */
+    public final String[] valueText = new String[VALUES_MAX];
+
+    // ── AUDIO (audiosrc, version 9): the car's audio sources ─────────────────────────────────────────────────────
+    /** The sources sent: [0, audioCount) of the arrays below, in the order a picker lists them. */
+    public int audioCount;
+    /** An AudioSources id ("radio", "app:<package>"). */
+    public final String[] audioId = new String[AUDIO_MAX];
+    /** Its AudioSources kind. */
+    public final String[] audioKind = new String[AUDIO_MAX];
+    /** An app's name; null for the car's own kinds, which the launcher names itself. */
+    public final String[] audioLabel = new String[AUDIO_MAX];
+    /** The app that plays it (BYD's media centre for its own kinds), or null. */
+    public final String[] audioPkg = new String[AUDIO_MAX];
+    /** AudioSources.READY, or why it can't play now (AudioSources.NO_*). */
+    public final int[] audioReady = new int[AUDIO_MAX];
+    /** The source playing, else the one that last played; null for none. */
+    @Nullable public String audioCurrent;
+    /** Whether {@link #audioCurrent} plays now: YES, NO or UNKNOWN. */
+    public int audioPlaying;
+    /** What the current source tunes or plays, as the car names it ("FM 101.3", a DAB station); null for none. */
+    @Nullable public String audioDetail;
+    /** AudioSources.FLAG_*. */
+    public int audioFlags;
+
     public WidgetsState() {
         reset(SECTIONS_ALL);
     }
@@ -344,6 +407,17 @@ public final class WidgetsState implements Parcelable {
         }
         if ((sections & SECTION_CONNECTIONS) != 0) {
             connRadios = 0; wifiSsid = null; wifiSignalPct = UNKNOWN;
+        }
+        if ((sections & SECTION_VALUES) != 0) {
+            valuesFlags = 0; valuesControls = 0; valueCount = 0;
+            Arrays.fill(valueKey, null); Arrays.fill(valueKind, SIGNAL_NONE);
+            Arrays.fill(valueNumber, Double.NaN); Arrays.fill(valueText, null);
+        }
+        if ((sections & SECTION_AUDIO) != 0) {
+            audioCount = 0;
+            Arrays.fill(audioId, null); Arrays.fill(audioKind, null); Arrays.fill(audioLabel, null);
+            Arrays.fill(audioPkg, null); Arrays.fill(audioReady, AudioSources.READY);
+            audioCurrent = null; audioPlaying = UNKNOWN; audioDetail = null; audioFlags = 0;
         }
     }
 
@@ -436,6 +510,23 @@ public final class WidgetsState implements Parcelable {
         if ((sections & SECTION_CONNECTIONS) != 0) {
             connRadios = o.connRadios; wifiSsid = o.wifiSsid; wifiSignalPct = o.wifiSignalPct;
         }
+        if ((sections & SECTION_VALUES) != 0) {
+            valuesFlags = o.valuesFlags; valuesControls = o.valuesControls; valueCount = o.valueCount;
+            System.arraycopy(o.valueKey, 0, valueKey, 0, VALUES_MAX);
+            System.arraycopy(o.valueKind, 0, valueKind, 0, VALUES_MAX);
+            System.arraycopy(o.valueNumber, 0, valueNumber, 0, VALUES_MAX);
+            System.arraycopy(o.valueText, 0, valueText, 0, VALUES_MAX);
+        }
+        if ((sections & SECTION_AUDIO) != 0) {
+            audioCount = o.audioCount;
+            System.arraycopy(o.audioId, 0, audioId, 0, AUDIO_MAX);
+            System.arraycopy(o.audioKind, 0, audioKind, 0, AUDIO_MAX);
+            System.arraycopy(o.audioLabel, 0, audioLabel, 0, AUDIO_MAX);
+            System.arraycopy(o.audioPkg, 0, audioPkg, 0, AUDIO_MAX);
+            System.arraycopy(o.audioReady, 0, audioReady, 0, AUDIO_MAX);
+            audioCurrent = o.audioCurrent; audioPlaying = o.audioPlaying; audioDetail = o.audioDetail;
+            audioFlags = o.audioFlags;
+        }
     }
 
     /** The sections whose fields differ from {@code o}. */
@@ -490,7 +581,107 @@ public final class WidgetsState implements Parcelable {
         if (connRadios != o.connRadios || !Objects.equals(wifiSsid, o.wifiSsid) || wifiSignalPct != o.wifiSignalPct) {
             mask |= SECTION_CONNECTIONS;
         }
+        if (valuesDiffer(o)) mask |= SECTION_VALUES;
+        if (audioCount != o.audioCount || !Arrays.equals(audioId, o.audioId) || !Arrays.equals(audioKind, o.audioKind)
+                || !Arrays.equals(audioLabel, o.audioLabel) || !Arrays.equals(audioPkg, o.audioPkg)
+                || !Arrays.equals(audioReady, o.audioReady) || !Objects.equals(audioCurrent, o.audioCurrent)
+                || audioPlaying != o.audioPlaying || !Objects.equals(audioDetail, o.audioDetail) || audioFlags != o.audioFlags) {
+            mask |= SECTION_AUDIO;
+        }
         return mask;
+    }
+
+    // ── AUDIO (audiosrc) ─────────────────────────────────────────────────────────────────────────────────────────
+
+    /**
+     * Core's side: appends source {@code id} of {@code kind} ({@code label} an app's name, {@code pkg} its player,
+     * {@code ready} AudioSources.READY or a NO_*), past those already put since {@code reset(SECTION_AUDIO)}. A source
+     * past {@link #AUDIO_MAX}, an invalid id, a kind that isn't the id's or one put twice is left out; returns whether it
+     * went in.
+     */
+    public boolean putAudio(@Nullable String id, @Nullable String kind, @Nullable String label, @Nullable String pkg, int ready) {
+        String k = AudioSources.kindOf(id);
+        if (audioCount >= AUDIO_MAX || k == null || !k.equals(kind) || audioIndex(id) >= 0) return false;
+        int i = audioCount++;
+        audioId[i] = id;
+        audioKind[i] = kind;
+        audioLabel[i] = AudioSources.text(label);
+        audioPkg[i] = AudioSources.validPackage(pkg) ? pkg : null;
+        audioReady[i] = ready;
+        return true;
+    }
+
+    /** Where source {@code id} is among the [0, audioCount) sent, or -1. */
+    public int audioIndex(@Nullable String id) {
+        if (id == null) return -1;
+        for (int i = 0; i < Math.min(audioCount, AUDIO_MAX); i++) if (id.equals(audioId[i])) return i;
+        return -1;
+    }
+
+    private boolean valuesDiffer(WidgetsState o) {
+        if (valuesFlags != o.valuesFlags || valuesControls != o.valuesControls || valueCount != o.valueCount) return true;
+        for (int i = 0; i < Math.min(valueCount, VALUES_MAX); i++) {
+            if (!Objects.equals(valueKey[i], o.valueKey[i]) || valueKind[i] != o.valueKind[i]
+                    || Double.doubleToLongBits(valueNumber[i]) != Double.doubleToLongBits(o.valueNumber[i])
+                    || !Objects.equals(valueText[i], o.valueText[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ── VALUES (car values): to and from a reading map ───────────────────────────────────────────────────────────
+
+    /**
+     * Core's side: the section anew with {@code values} (catalog key to reading: a Number, a Boolean, text, or null for
+     * no reading), the whole set when {@code full}, and the controls' {@code controls} counter. Keys that aren't valid
+     * ({@link WidgetsContract#validKey}) and readings past {@link #VALUES_MAX} are left out; a number that isn't finite
+     * is no reading; text is cut to {@link #VALUE_TEXT_MAX}.
+     */
+    public void putValues(@NonNull java.util.Map<String, ?> values, boolean full, int controls) {
+        reset(SECTION_VALUES);
+        valuesFlags = full ? VALUES_FULL : 0;
+        valuesControls = controls;
+        for (java.util.Map.Entry<String, ?> e : values.entrySet()) {
+            if (valueCount >= VALUES_MAX) break;
+            String k = e.getKey();
+            if (!WidgetsContract.validKey(k)) continue;
+            int i = valueCount++;
+            valueKey[i] = k;
+            Object v = e.getValue();
+            if (v instanceof Boolean) {
+                valueKind[i] = SIGNAL_YES_NO;
+                valueNumber[i] = (Boolean) v ? 1.0 : 0.0;
+            } else if (v instanceof Number) {
+                double d = ((Number) v).doubleValue();
+                if (!Double.isNaN(d) && !Double.isInfinite(d)) { valueKind[i] = SIGNAL_NUMBER; valueNumber[i] = d; }
+            } else if (v instanceof CharSequence) {
+                String t = v.toString();
+                valueKind[i] = SIGNAL_TEXT;
+                valueText[i] = t.length() > VALUE_TEXT_MAX ? t.substring(0, VALUE_TEXT_MAX) : t;
+            }
+        }
+    }
+
+    /**
+     * The launcher's side: applies this section to {@code into} (catalog key to a Double, a Boolean, text, or null for
+     * no reading): the whole set replaces what it held ({@link #VALUES_FULL}), changes are put over it. Returns the
+     * number of readings applied.
+     */
+    public int valuesInto(@NonNull java.util.Map<String, Object> into) {
+        if ((valuesFlags & VALUES_FULL) != 0) into.clear();
+        int n = Math.min(valueCount, VALUES_MAX);
+        for (int i = 0; i < n; i++) {
+            String k = valueKey[i];
+            if (k == null) continue;
+            switch (valueKind[i]) {
+                case SIGNAL_NUMBER: into.put(k, valueNumber[i]); break;
+                case SIGNAL_YES_NO: into.put(k, valueNumber[i] != 0.0); break;
+                case SIGNAL_TEXT: into.put(k, valueText[i]); break;
+                default: into.put(k, null); break;
+            }
+        }
+        return n;
     }
 
     private boolean signalsDiffer(WidgetsState o) {
@@ -696,6 +887,28 @@ public final class WidgetsState implements Parcelable {
             case SECTION_CONNECTIONS: // lv2-conn
                 p.writeInt(connRadios); p.writeString(wifiSsid); p.writeInt(wifiSignalPct);
                 break;
+            case SECTION_VALUES: {
+                // car values. A reading's fields are fixed; new fields go at the section's end, after them all.
+                p.writeInt(valuesFlags); p.writeInt(valuesControls);
+                int n = Math.max(0, Math.min(valueCount, VALUES_MAX));
+                p.writeInt(n);
+                for (int i = 0; i < n; i++) {
+                    p.writeString(valueKey[i]); p.writeInt(valueKind[i]);
+                    p.writeLong(Double.doubleToRawLongBits(valueNumber[i])); p.writeString(valueText[i]);
+                }
+                break;
+            }
+            case SECTION_AUDIO: {
+                // audiosrc. A source's fields are fixed; new fields go at the section's end, after them all.
+                int n = Math.max(0, Math.min(audioCount, AUDIO_MAX));
+                p.writeInt(n);
+                for (int i = 0; i < n; i++) {
+                    p.writeString(audioId[i]); p.writeString(audioKind[i]); p.writeString(audioLabel[i]);
+                    p.writeString(audioPkg[i]); p.writeInt(audioReady[i]);
+                }
+                p.writeString(audioCurrent); p.writeInt(audioPlaying); p.writeString(audioDetail); p.writeInt(audioFlags);
+                break;
+            }
             default:
                 break;
         }
@@ -809,8 +1022,58 @@ public final class WidgetsState implements Parcelable {
                 connRadios = WidgetParcels.readInt(p, end, 0); wifiSsid = WidgetParcels.readString(p, end);
                 wifiSignalPct = WidgetParcels.readInt(p, end, u);
                 break;
+            case SECTION_VALUES:
+                readValues(p, end);
+                break;
+            case SECTION_AUDIO:
+                readAudio(p, end);
+                break;
             default:
                 break;
+        }
+    }
+
+    // audiosrc: the least one source takes on the wire (four null strings and its readiness)
+    private static final int AUDIO_MIN_BYTES = 4 * 4 + 4;
+
+    /** audiosrc: what [writeSection] wrote; a count the section can't hold is bounded by its bytes. */
+    private void readAudio(Parcel p, int end) {
+        reset(SECTION_AUDIO);
+        int count = WidgetParcels.readInt(p, end, 0);
+        for (int i = 0; i < count && end - p.dataPosition() >= AUDIO_MIN_BYTES; i++) {
+            String id = WidgetParcels.readString(p, end);
+            String kind = WidgetParcels.readString(p, end);
+            String label = WidgetParcels.readString(p, end);
+            String pkg = WidgetParcels.readString(p, end);
+            int ready = WidgetParcels.readInt(p, end, AudioSources.READY);
+            // a kind from a later writer, or a malformed id, is left out
+            putAudio(id, kind, label, pkg, ready);
+        }
+        audioCurrent = WidgetParcels.readString(p, end);
+        if (!AudioSources.validId(audioCurrent)) audioCurrent = null;
+        audioPlaying = WidgetParcels.readInt(p, end, UNKNOWN);
+        audioDetail = AudioSources.text(WidgetParcels.readString(p, end));
+        audioFlags = WidgetParcels.readInt(p, end, 0);
+    }
+
+    /** Car values: what [writeSection] wrote; a count the section can't hold is bounded by its bytes. */
+    private void readValues(Parcel p, int end) {
+        reset(SECTION_VALUES);
+        valuesFlags = WidgetParcels.readInt(p, end, 0);
+        valuesControls = WidgetParcels.readInt(p, end, 0);
+        int count = WidgetParcels.readInt(p, end, 0);
+        for (int i = 0; i < count && end - p.dataPosition() >= SIGNAL_MIN_BYTES; i++) {
+            String key = WidgetParcels.readString(p, end);
+            int kind = WidgetParcels.readInt(p, end, SIGNAL_NONE);
+            double value = Double.longBitsToDouble(WidgetParcels.readLong(p, end, Double.doubleToRawLongBits(Double.NaN)));
+            String text = WidgetParcels.readString(p, end);
+            if (key == null || valueCount >= VALUES_MAX) continue;
+            int k = valueCount++;
+            valueKey[k] = key;
+            // a kind from a later writer is no reading here
+            valueKind[k] = kind == SIGNAL_NUMBER || kind == SIGNAL_YES_NO || kind == SIGNAL_TEXT ? kind : SIGNAL_NONE;
+            valueNumber[k] = valueKind[k] == SIGNAL_NUMBER || valueKind[k] == SIGNAL_YES_NO ? value : Double.NaN;
+            valueText[k] = valueKind[k] == SIGNAL_TEXT ? text : null;
         }
     }
 
@@ -920,6 +1183,6 @@ public final class WidgetsState implements Parcelable {
         return "WidgetsState{seq=" + seq + " changed=0x" + Integer.toHexString(changed) + " trip=" + tripKm + "km live="
                 + tripLive + " charge=" + chargeActive + " " + chargeAddedKwh + "kWh depart=" + departAtMs + " range="
                 + calibratedKm + " places=" + placeCount + " seats=" + seatCount + " weather=" + weatherStatus + "/"
-                + weatherCode + " rec=" + recMode + "/" + recStatus + " signals=" + signalCount + " radios=" + connRadios + "}";
+                + weatherCode + " rec=" + recMode + "/" + recStatus + " signals=" + signalCount + " radios=" + connRadios + " values=" + valueCount + " audio=" + audioCount + "}";
     }
 }

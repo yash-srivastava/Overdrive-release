@@ -539,8 +539,8 @@ android {
         // value (e.g. `-PoverdriveVersionName=27.4 -PoverdriveVersionCode=12`)
         // without a source edit per release; the defaults track the current
         // rolling head so a plain local build is still accurate.
-        versionCode = (project.findProperty("overdriveVersionCode") as? String)?.toIntOrNull() ?: 243
-        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "71.0"
+        versionCode = (project.findProperty("overdriveVersionCode") as? String)?.toIntOrNull() ?: 249
+        versionName = (project.findProperty("overdriveVersionName") as? String) ?: "73.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
         // Note: abiFilters removed - using splits.abi instead for size optimization
@@ -548,6 +548,9 @@ android {
         // lv2-contribcore: the rails broker's permission (AndroidManifest.xml). A build that carries no launcher leaves
         // it empty, so the official launcher, signed with another key, can bind; the broker checks each caller itself.
         manifestPlaceholders["railsBrokerPermission"] = if (carriesLauncher) "com.overdrive.permission.LAUNCHER_RAILS" else ""
+        // lv2-contribaudit: the same switch for the home's broadcasts (HomeFront), which then take the official
+        // launcher's word by its PendingIntent; an official build compiles that path out.
+        buildConfigField("boolean", "CARRIES_LAUNCHER", "$carriesLauncher")
 
         externalNativeBuild { cmake { cppFlags += "-std=c++17" } }
 

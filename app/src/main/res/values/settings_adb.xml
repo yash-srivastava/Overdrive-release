@@ -5,7 +5,7 @@
     <string name="settings_adb_connection_title">Connection</string>
     <string name="settings_adb_automatic_title">Automatic recovery</string>
     <string name="settings_adb_automatic_restore">Automatically restore ADB</string>
-    <string name="settings_adb_automatic_description">Restore the ADB setting at startup and whenever it is turned off. Works without Wi-Fi when the settings permission is already granted. DiLink 5 can also use wireless recovery on validated Wi-Fi with a previously authorized key.</string>
+    <string name="settings_adb_automatic_description">Restore the ADB setting at startup and whenever it is turned off. Works without Wi-Fi when the settings permission is already granted. DiLink 5 can also use wireless recovery on validated Wi-Fi with a previously authorized key. Without Wi-Fi, or when that fails, DiLink 5 falls back to restarting ADB in classic mode on port 5555, at most once each time the head unit starts. Port 5555 can then be reached on the car\'s network; ADB key approval is still required.</string>
     <string name="settings_adb_recover">Recover ADB now</string>
     <string name="settings_adb_cancel_recovery">Cancel recovery</string>
     <string name="settings_adb_manual_title">Manual enablement</string>

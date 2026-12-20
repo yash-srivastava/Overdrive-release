@@ -44,8 +44,13 @@ import java.util.concurrent.Executors;
  * groups a widget on screen reads ({@link WidgetsContract#INTEREST_SIGNALS}, lv2-widgetkeys). While a launcher shows the
  * car's power ({@link WidgetsContract#INTEREST_POWER}, lv2-power), the rails read it live. The joined Wi-Fi network is
  * read every couple of seconds, off this worker, only while a launcher's Connections dropdown is open
- * ({@link WidgetsContract#INTEREST_CONNECTIONS}, lv2-conn). Widget Builder docs: an index and one doc per call, so no
- * transaction grows large; a change of the store's version or of the app's language is announced.
+ * ({@link WidgetsContract#INTEREST_CONNECTIONS}, lv2-conn). Car values (contract 8): the readings only core has of
+ * the keys the Homes' Car value tiles show ({@link CarValues}), read once each, sent as changes; nothing while none
+ * are asked. Car controls run through their automation actions ({@link CarControlRunner}) on the action thread. The car's
+ * audio sources (audiosrc) come from core's one audio-source model ({@link AudioSection}), which follows the car only
+ * while a launcher shows a Music card ({@link WidgetsContract#INTEREST_AUDIO}). Widget
+ * Builder docs: an index and one doc per call, so no transaction grows large; a change of the store's version or of the
+ * app's language is announced.
  *
  * <p>Attaching also makes sure the launcher's media listener is allowed: core runs {@code cmd notification
  * allow_listener} as the shell once, and journals it under the scratch root.
@@ -116,6 +121,9 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         return t;
     });
     private final WidgetsSources sources = new WidgetsSources(logger);
+    // car values and controls (contract 8): the worker reads the values, the action thread runs the controls
+    private final CarValues values = new CarValues(CarValues.DAEMON);
+    private final CarControlRunner controls = new CarControlRunner(CarControlRunner.DAEMON);
     private volatile boolean ended;
     // lv2-conn: the joined network's read can run bounded shell probes for seconds: on its own thread, never the worker's
     private final ExecutorService netReads = Executors.newSingleThreadExecutor(r -> {
@@ -125,6 +133,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     });
     private final RadioControls.Feed links = new RadioControls.Feed(RadioControls.NETWORK, netReads,
             () -> { if (!ended) worker.post(() -> readAll(false)); });
+    // audiosrc: the car's audio sources, from core's one model; a change is read at once (not at the next tick)
+    private final AudioSection audio = new AudioSection(com.overdrive.app.audio.source.AudioSourceHub.get(), this::audioChanged);
 
     // ── worker thread ────────────────────────────────────────────────────────────────────────────────────────────
     private final ArrayList<Client> clients = new ArrayList<>();
@@ -151,6 +161,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         /** lv2-aqi: the contract version it attached with (what its interest bits can say). */
         int version;
         int interest;
+        /** Car values: the catalog keys its Home shows now that core reads (WidgetsContract.valueKeysOf). */
+        String[] valueKeys = new String[0];
 
         Client(IWidgetsCallback callback, int uid, int version, int interest) {
             this.callback = callback;
@@ -176,6 +188,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         ended = true;
         worker.post(() -> {
             for (Client c : clients.toArray(new Client[0])) drop(c, "stopping");
+            audio.stop(); // audiosrc
             ticking = false;
             worker.removeCallbacksAndMessages(null);
             thread.quitSafely();
@@ -244,6 +257,45 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         }
     }
 
+    // car values: the keys a Home shows now; core reads the union, once each
+    @Override
+    public void setValueKeys(IWidgetsCallback callback, String[] keys) {
+        if (!RailsExtensions.callerAllowed("widgets.valueKeys") || callback == null) return;
+        final String[] k = WidgetsContract.valueKeysOf(keys);
+        worker.post(() -> {
+            Client c = find(callback);
+            if (c == null) return;
+            c.valueKeys = k;
+            updateValueKeys();
+        });
+    }
+
+    // car controls: this car's, by the catalog's ids
+    @Override
+    public String controlsJson() {
+        if (!RailsExtensions.callerAllowed("widgets.controlsJson")) return null;
+        try {
+            return controls.json();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    @Override
+    public int runControl(IWidgetsCallback callback, long requestId, String id, int arg) {
+        if (!RailsExtensions.callerAllowed("widgets.runControl")) return RailsContract.STATUS_REFUSED;
+        if (callback == null || ended) return RailsContract.STATUS_INVALID;
+        if (!WidgetsContract.validKey(id) || com.overdrive.glasskit.car.CarControls.INSTANCE.of(id) == null) {
+            return RailsContract.STATUS_UNSUPPORTED;
+        }
+        try {
+            actions.execute(() -> runControlAction(callback, requestId, id, arg));
+        } catch (RuntimeException rejected) {
+            return RailsContract.STATUS_UNAVAILABLE;
+        }
+        return RailsContract.STATUS_OK;
+    }
+
     // lv2-sentry: the Sentry card's still of today's latest event, read-only; the name is checked, never a path
     @Override
     public android.os.ParcelFileDescriptor sentryStill(String eventId) {
@@ -304,6 +356,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         }
         logger.info("Widgets client " + why + ": uid " + c.uid);
         updateInterest();
+        updateValueKeys();
         if (clients.isEmpty()) {
             ticking = false;
             worker.removeCallbacks(tick);
@@ -342,8 +395,25 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             logger.info("Widgets: the home shows the car's power: the rails read it live while the car is on");
         }
         com.overdrive.app.rails.host.RailsHost.setPowerShown(power);
+        audio.interest(i); // audiosrc: the hub follows the car while a Music card is in sight
         interest = i;
     }
+
+    /** Car values: the keys every client asks for together; a new set is read and sent at once, whole. */
+    private void updateValueKeys() {
+        java.util.LinkedHashSet<String> union = new java.util.LinkedHashSet<>();
+        for (Client c : clients) java.util.Collections.addAll(union, c.valueKeys);
+        if (!values.setKeys(union.toArray(new String[0]))) return;
+        String[] k = values.keys();
+        if (k.length != valuesLogged) {
+            valuesLogged = k.length;
+            logger.info("Widgets: the Home's Car value tiles read " + k.length + " of core's readings"
+                    + (k.length > 0 ? " (builder groups 0x" + Integer.toHexString(values.builderGroups()) + ")" : ""));
+        }
+        if (primed) readAll(false);
+    }
+
+    private int valuesLogged = -1;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -389,6 +459,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // lv2-widgetkeys: the scripted car's pedals, terrain and hazards, for the groups asked (fill emptied the rest)
             int signals = interest & WidgetsContract.INTEREST_SIGNALS;
             if (signals != 0) debug.signals(scratch, signals, now);
+            audio.fill(scratch); // audiosrc: the head unit's own audio, not the scripted car's
         } else {
             boolean charging = (interest & WidgetsContract.INTEREST_CHARGING) != 0;
             if (all || due(now, tripAt, TRIP_MS)) { tripAt = now; sources.trip(scratch); }
@@ -419,19 +490,35 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // a widget on screen reads them; once more to empty them when that stops; otherwise nothing at all
             int signals = interest & WidgetsContract.INTEREST_SIGNALS;
             if (signals != 0 || scratch.signalCount != 0) sources.signals(scratch, signals);
+            audio.fill(scratch); // audiosrc: what the hub decided last, while a Music card is in sight
         }
-        int mask = primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL;
+        // car values go as changes, below, never by comparing whole sections
+        int mask = (primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL) & ~WidgetsState.SECTION_VALUES;
         primed = true;
+        java.util.Map<String, Object> changedValues = null;
+        values.setControls(controls.version());
+        if (values.active()) {
+            changedValues = values.poll(now, debug != null && debug.active() ? debug : null);
+            if (changedValues != null) mask |= WidgetsState.SECTION_VALUES;
+        }
         if (mask == 0) return;
-        sent.copyFrom(scratch, mask);
+        sent.copyFrom(scratch, mask & ~WidgetsState.SECTION_VALUES);
+        if (changedValues != null) sent.putValues(changedValues, values.takeFull(), values.controls());
         sent.seq = ++seq;
         sent.atMs = wall;
         sent.changed = mask;
         for (Client c : clients.toArray(new Client[0])) send(c, sent);
     }
 
+    /** audiosrc, the hub's thread: its state changed while a launcher asks for it: the feed reads it now. */
+    private void audioChanged() {
+        if (!ended) worker.post(() -> { if (primed) readAll(false); });
+    }
+
     private void sendFull(Client c) {
         int was = sent.changed;
+        // car values: the whole set, for a client that just attached
+        sent.putValues(values.current(), true, values.controls());
         sent.changed = WidgetsState.SECTIONS_ALL;
         send(c, sent);
         sent.changed = was;
@@ -502,6 +589,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 return RecordingControls.valid(action, arg, text);
             case WidgetsContract.ACTION_RADIO: // lv2-conn
                 return RadioControls.valid(action, arg, text);
+            case WidgetsContract.ACTION_AUDIO_SOURCE: // audiosrc
+                return AudioSection.valid(action, arg, text);
             default:
                 return false;
         }
@@ -526,6 +615,12 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             } else if (RadioControls.handles(action)) {
                 // lv2-conn: the head unit's radios, not the car's: switched for real with the debug car too
                 RecordingControls.Outcome o = RadioControls.run(RadioControls.DAEMON, action, arg, text);
+                phase = o.phase;
+                reason = o.reason;
+                why = o.why;
+            } else if (AudioSection.handles(action)) {
+                // audiosrc: the head unit's audio source, through core's one model: for real with the debug car too
+                RecordingControls.Outcome o = audio.run(text, arg);
                 phase = o.phase;
                 reason = o.reason;
                 why = o.why;
@@ -609,6 +704,18 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         result(cb, id, phase, reason, why);
         logger.info("Widgets action " + name + ": " + CommandResult.phaseName(phase) + " (" + why + ") after "
                 + (SystemClock.elapsedRealtime() - started) + " ms");
+        refreshSoon();
+    }
+
+    /** Car controls (action thread): runs control {@code id} with {@code arg} and reports its phases, as the bar's. */
+    private void runControlAction(IWidgetsCallback cb, long id, String control, int arg) {
+        long started = SystemClock.elapsedRealtime();
+        result(cb, id, CommandResult.PHASE_REQUESTED, CommandResult.REASON_OK, "requested");
+        CarControlRunner.Outcome o = controls.run(control, arg);
+        // a control's message is what its tile may say (the car's own words for a refusal, else ""); the log has why
+        result(cb, id, o.phase, o.reason, o.say);
+        logger.info("Widgets control " + control + ": " + CommandResult.phaseName(o.phase) + " reason " + o.reason
+                + (o.say.isEmpty() ? "" : " (said)") + " after " + (SystemClock.elapsedRealtime() - started) + " ms");
         refreshSoon();
     }
 

@@ -6,7 +6,7 @@
     <title data-i18n="app.automations_title">Automations - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=40"></script>
+    <script src="../shared/app-shell.js?v=42"></script>
     <!--
       Bottom-tab manifest for Automations — five task-based tabs:
         Automations — automation list (or empty-state with a CTA that switches to Add)
@@ -16,7 +16,7 @@
         Community   — shared automation browser
       No tab-bar action button: the form lives on its own tab so the Apply
       pill stays clean. List item Edit switches to Add tab with the form
-      prefilled (handled in shared/automations.js?v=av82).
+      prefilled (handled in shared/automations.js?v=av83).
     -->
     <script>
         window.OT_TABS = [
@@ -36,10 +36,10 @@
             return false;
         };
     </script>
-    <script src="../shared/app-tabs.js?v=5"></script>
+    <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/automations.css?v=av58">
+    <link rel="stylesheet" href="../shared/automations.css?v=av59">
     <link rel="stylesheet" href="../shared/community-automations.css?v=4">
 </head>
 <body>
@@ -339,7 +339,20 @@
                                 </label>
                             </div>
                         </div>
-                        <div class="setting-desc" style="padding-top:12px;" data-i18n="automation.safety_always_on">Vehicle power on/off and IVI reboot always require the car to be parked. These guards cannot be turned off.</div>
+
+                        <div class="setting-row">
+                            <div class="setting-info">
+                                <div class="setting-name" id="safetyClusterAppWindowName" data-i18n="automation.safety_cluster_app_window">App window on the cluster</div>
+                                <div class="setting-desc" id="safetyClusterAppWindowDesc" data-i18n="automation.safety_cluster_app_window_desc">Block automations from opening an app window on the driver cluster. The head-unit screen remains available.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" role="switch" id="safetyClusterAppWindow" data-safety-key="clusterAppWindow" checked aria-labelledby="safetyClusterAppWindowName" aria-describedby="safetyClusterAppWindowDesc" onchange="AutomationSettings.saveSafetySetting(this)">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="setting-desc" style="padding-top:12px;" data-i18n="automation.safety_always_on">Vehicle power on/off and head unit restart always require the car to be parked. These guards cannot be turned off.</div>
                         </div>
                     </div>
                 </div>
@@ -442,10 +455,10 @@
     <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="../shared/auth.js?v=19"></script>
+    <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/automations.js?v=av82"></script>
+    <script src="../shared/automations.js?v=av83"></script>
     <script src="../shared/audio-library.js?v=4"></script>
     <script src="../shared/community-automations.js?v=9"></script>
     <script src="../shared/cluster-projection.js?v=3"></script>

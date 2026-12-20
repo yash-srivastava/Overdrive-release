@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Muse: sparkles, the same glyph as the web menu (24px, stroke 2). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="?attr/colorOnSurfaceVariant">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M9.94,15.5 A2,2 0 0,0 8.5,14.06 L2.37,12.48 A0.5,0.5 0 0,1 2.37,11.52 L8.5,9.94 A2,2 0 0,0 9.94,8.5 L11.52,2.36 A0.5,0.5 0 0,1 12.48,2.36 L14.06,8.5 A2,2 0 0,0 15.5,9.94 L21.64,11.52 A0.5,0.5 0 0,1 21.64,12.48 L15.5,14.06 A2,2 0 0,0 14.06,15.5 L12.48,21.63 A0.5,0.5 0 0,1 11.52,21.63 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@android:color/white"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M20,3 L20,7 M22,5 L18,5 M4,17 L4,19 M5,18 L3,18" />
+</vector>

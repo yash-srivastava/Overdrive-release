@@ -362,7 +362,16 @@ class DaemonLauncher(
             // and the next run appends to it (#1911: a daemon that exits at once, e.g. on the
             // singleton lock, left one near-empty .log.gz per retry minute).
             "    if [ \"\$LOG_SZ\" -ge $LOG_ARCHIVE_MIN_BYTES ]; then",
-            *logArchiveBeforeStartLines("      ").toTypedArray(),
+            // #1911: a daemon started outside this loop (the bare `nohup … >> log` launch) can
+            // hold the singleton while this loop retries. Moving the log then sends that live
+            // daemon's writes into the archive copy, which the gzip deletes: its whole run is
+            // lost. A log another process still has open is left in place (the co-process of
+            // the live daemon's own loop bounds it).
+            "      if ls -l /proc/[0-9]*/fd 2>/dev/null | awk -v f=\"\$LOG_FILE\" '\$NF == f { o = 1 } END { exit !o }'; then",
+            "        echo \"[\$(date)] Log still open by a running daemon; not archived\" >> \"\$LOG_FILE\"",
+            "      else",
+            *logArchiveBeforeStartLines("        ").toTypedArray(),
+            "      fi",
             "    fi",
             "  fi"
         )
@@ -3005,7 +3014,29 @@ class DaemonLauncher(
             }
         )
     }
-    
+
+    /** One [ProcessSnapshot] for a whole status tick; null when the probe failed. */
+    fun processSnapshot(callback: (ProcessSnapshot?) -> Unit) {
+        adbShellExecutor.execute(
+            command = ProcessSnapshot.COMMAND,
+            callback = object : AdbShellExecutor.ShellCallback {
+                override fun onSuccess(output: String) { callback(ProcessSnapshot.parse(output)) }
+                override fun onError(error: String) { callback(null) }
+            }
+        )
+    }
+
+    /** [getProcessUptime] read from a shared snapshot. */
+    fun getProcessUptime(snapshot: ProcessSnapshot, processName: String): String? =
+        snapshot.uptimeOf(processName)?.takeIf { it.contains(":") }?.let { formatUptime(it) }
+
+    /** [getSubprocesses] read from a shared snapshot. */
+    fun getSubprocesses(snapshot: ProcessSnapshot, processPatterns: List<String>): List<ProcessInfo> =
+        if (processPatterns.isEmpty()) emptyList()
+        else snapshot.matching(processPatterns).map { row ->
+            ProcessInfo(extractProcessName(row.args, processPatterns), row.pid, formatUptime(row.etime))
+        }
+
     private fun extractProcessName(cmd: String, patterns: List<String>): String {
         // Try to match against known patterns and return friendly name
         for (pattern in patterns) {

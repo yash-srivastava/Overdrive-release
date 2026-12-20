@@ -7,7 +7,9 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.overdrive.app.BuildConfig
 import com.overdrive.app.R
+import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.rails.bar.BarAppRepair
 import com.overdrive.rails.bar.BarContract
 import com.overdrive.rails.bundle.BundleContract
@@ -38,6 +40,13 @@ class HomeRecoveryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Service Mode: nothing of OverDrive shows during a hidden visit; the notice that opened this goes too.
+        if (ServiceVisit.isHiddenInConfig()) {
+            HomeNotices.cancel(applicationContext)
+            finish()
+            overridePendingTransition(0, 0)
+            return
+        }
         setContentView(R.layout.activity_home_recovery)
         title = findViewById(R.id.tvRecoveryTitle)
         body = findViewById(R.id.tvRecoveryBody)
@@ -56,7 +65,9 @@ class HomeRecoveryActivity : AppCompatActivity() {
         reset.setOnClickListener {
             MaterialAlertDialogBuilder(this, R.style.Theme_Overdrive_M3_Dialog)
                 .setTitle(R.string.home_recovery_reset_confirm_title)
-                .setMessage(R.string.home_recovery_reset_confirm_text)
+                // lv2-contribaudit: a build that carries no launcher can't activate its licence again; it says so
+                .setMessage(if (BuildConfig.CARRIES_LAUNCHER) R.string.home_recovery_reset_confirm_text
+                    else R.string.home_recovery_reset_confirm_contributor)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.home_recovery_reset) { _, _ -> request(BundleContract.ACTION_RESET_LAUNCHER) }
                 .show()

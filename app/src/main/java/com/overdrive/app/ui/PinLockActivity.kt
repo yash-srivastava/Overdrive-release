@@ -20,6 +20,7 @@ import com.google.android.material.button.MaterialButton
 import com.overdrive.app.R
 import com.overdrive.app.auth.PinManager
 import com.overdrive.app.auth.PinSession
+import com.overdrive.app.services.ServiceVisitExit
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -50,6 +51,9 @@ import java.util.concurrent.Executors
  *    locked so the OS recents thumbnail / task-switcher snapshot of
  *    the underlying app draws blank instead of leaking live-camera or
  *    dashboard content.
+ *
+ * It is also the PIN pad of a hidden Service Mode visit's on-car exit
+ * ([serviceExit]), opened by [com.overdrive.app.services.ServiceVisitExit].
  */
 class PinLockActivity : AppCompatActivity() {
 
@@ -101,8 +105,19 @@ class PinLockActivity : AppCompatActivity() {
      */
     private var accOnReceiver: BroadcastReceiver? = null
 
+    /**
+     * Opened by a hidden Service Mode visit's on-car exit combo ([ServiceVisitExit]), with no MainActivity behind:
+     * any owner PIN is asked for, the right one ends the visit and unlocks nothing, and leaving the pad closes it.
+     */
+    private var serviceExit = false
+    @androidx.annotation.StringRes private var defaultSubtitle = R.string.pin_lock_subtitle_default
+
+    // A service exit pad nobody uses closes by itself: it shows during a visit that hides OverDrive.
+    private val closeIdle = Runnable { finish() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        serviceExit = intent?.getBooleanExtra(ServiceVisitExit.EXTRA_SERVICE_EXIT, false) == true
         WindowCompat.setDecorFitsSystemWindows(window, false)
         // Show over keyguard / wake on launch so a notification tap on a
         // dimmed panel still surfaces the lock screen rather than the
@@ -113,7 +128,9 @@ class PinLockActivity : AppCompatActivity() {
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         )
 
-        if (!PinManager.isEnabled()) {
+        // A service exit takes any owner PIN, set with the app lock or without it.
+        val pinSet = if (serviceExit) PinManager.hasPin() else PinManager.isEnabled()
+        if (!pinSet) {
             // Safety net — settings disabled the PIN while we were spawning.
             // Don't markUnlocked here: that would grant access without any
             // verification on a transient false reading from isEnabled()
@@ -123,6 +140,9 @@ class PinLockActivity : AppCompatActivity() {
             finish()
             return
         }
+
+        // The combo opens no second pad over this one ([serviceExitPadOpen]).
+        if (serviceExit) openServiceExit = java.lang.ref.WeakReference(this)
 
         setContentView(R.layout.activity_pin_lock)
 
@@ -143,6 +163,15 @@ class PinLockActivity : AppCompatActivity() {
             // alternate folder on head units that opted into it.
             PinManager.recoveryCommand()
         )
+
+        if (serviceExit) {
+            titleView.setText(R.string.pin_lock_service_exit_title)
+            defaultSubtitle = R.string.pin_lock_service_exit_subtitle
+            subtitleView.setText(defaultSubtitle)
+            // The owner can end the visit from the phone too: the pad shows no more than it must.
+            findViewById<View?>(R.id.tvPinRecoveryHint)?.visibility = View.GONE
+            mainHandler.postDelayed(closeIdle, SERVICE_EXIT_IDLE_MS)
+        }
 
         wireKeypad()
         inflated = true
@@ -182,9 +211,10 @@ class PinLockActivity : AppCompatActivity() {
                         // user is actively typing into. moveTaskToBack just sends
                         // the task behind home — the PIN gate stays armed and
                         // re-fires on the next foreground entry. NOT finish().
+                        // (A service exit pad has nothing behind it: it closes.)
                         android.util.Log.i("PinLockActivity",
                             "ACC ON broadcast ${intent.action} — minimizing keypad")
-                        moveTaskToBack(true)
+                        leave()
                     }
                 }
             }
@@ -245,6 +275,7 @@ class PinLockActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (openServiceExit?.get() === this) openServiceExit = null
         unregisterAccOnReceiver()
         lockoutTimer?.cancel()
         lockoutTimer = null
@@ -277,8 +308,20 @@ class PinLockActivity : AppCompatActivity() {
 
     override fun onBackPressed() {
         // Never dismiss — go home instead. Closes the bypass where back
-        // would just reveal MainActivity.
-        moveTaskToBack(true)
+        // would just reveal MainActivity. (A service exit pad just closes.)
+        leave()
+    }
+
+    /** Back, or ACC on: the app lock goes home with MainActivity locked behind it; a service exit pad closes. */
+    private fun leave() {
+        if (serviceExit) finish() else moveTaskToBack(true)
+    }
+
+    /** Any input keeps a service exit pad open for another [SERVICE_EXIT_IDLE_MS]. */
+    private fun keepOpen() {
+        if (!serviceExit) return
+        mainHandler.removeCallbacks(closeIdle)
+        mainHandler.postDelayed(closeIdle, SERVICE_EXIT_IDLE_MS)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -319,6 +362,7 @@ class PinLockActivity : AppCompatActivity() {
     }
 
     private fun appendDigit(digit: String) {
+        keepOpen()
         if (lockoutTimer != null) return // ignore taps while locked out
         if (verifyInFlight) return       // PBKDF2 in flight — discard input
         if (entered.length >= MAX_PIN_LEN) return
@@ -340,6 +384,7 @@ class PinLockActivity : AppCompatActivity() {
     }
 
     private fun backspace() {
+        keepOpen()
         if (lockoutTimer != null) return
         if (verifyInFlight) return
         if (entered.isEmpty()) return
@@ -406,9 +451,11 @@ class PinLockActivity : AppCompatActivity() {
                         // Clear secret material before transitioning so a
                         // heap dump on the way out doesn't capture the PIN.
                         entered.setLength(0)
-                        titleView.setText(R.string.pin_lock_title_unlocked)
+                        titleView.setText(
+                            if (serviceExit) R.string.pin_lock_service_exit_ending else R.string.pin_lock_title_unlocked
+                        )
                         subtitleView.text = ""
-                        PinSession.markUnlocked()
+                        onPinAccepted()
                         mainHandler.postDelayed({
                             setResult(RESULT_OK)
                             finish()
@@ -431,12 +478,19 @@ class PinLockActivity : AppCompatActivity() {
                     }
                     PinManager.VerifyResult.NOT_ENABLED -> {
                         verifyInFlight = false
-                        PinSession.markUnlocked()
+                        // No PIN to check any more: the app lock opens. A service exit closes without ending, and
+                        // the combo again ends a visit that has no PIN.
+                        if (!serviceExit) PinSession.markUnlocked()
                         finish()
                     }
                 }
             }
         }
+    }
+
+    /** The right PIN: a service exit ends the visit and unlocks nothing; the app lock unlocks the app. */
+    private fun onPinAccepted() {
+        if (serviceExit) ServiceVisitExit.endAfterPin() else PinSession.markUnlocked()
     }
 
     private fun shakeAndClear(@androidx.annotation.StringRes subtitleRes: Int) {
@@ -468,7 +522,7 @@ class PinLockActivity : AppCompatActivity() {
             override fun onFinish() {
                 lockoutTimer = null
                 setKeypadEnabled(true)
-                subtitleView.setText(R.string.pin_lock_subtitle_default)
+                subtitleView.setText(defaultSubtitle)
                 subtitleView.setTextColor(getColorAttr(com.google.android.material.R.attr.colorOnSurfaceVariant))
             }
         }.start()
@@ -503,7 +557,7 @@ class PinLockActivity : AppCompatActivity() {
         )
         // Reset subtitle to default on any input (clears prior error state).
         if (lockoutTimer == null && len > 0) {
-            subtitleView.setText(R.string.pin_lock_subtitle_default)
+            subtitleView.setText(defaultSubtitle)
             subtitleView.setTextColor(getColorAttr(com.google.android.material.R.attr.colorOnSurfaceVariant))
         }
     }
@@ -514,14 +568,26 @@ class PinLockActivity : AppCompatActivity() {
         return tv.data
     }
 
-    private companion object {
+    companion object {
         // Mirrored from PinManager so the activity stays aligned with the
         // verifier's hard limits — see PinManager.MIN_PIN_LEN / MAX_PIN_LEN.
-        val MAX_PIN_LEN = PinManager.MAX_PIN_LEN
-        val MIN_AUTO_SUBMIT_LEN = PinManager.MIN_PIN_LEN
-        const val AUTO_SUBMIT_DELAY_MS = 750L
+        private val MAX_PIN_LEN = PinManager.MAX_PIN_LEN
+        private val MIN_AUTO_SUBMIT_LEN = PinManager.MIN_PIN_LEN
+        private const val AUTO_SUBMIT_DELAY_MS = 750L
         // Always show at least this many dots even when nothing has been
         // typed yet — gives the user a visual hint that input is expected.
-        val MIN_VISIBLE_DOTS = PinManager.MIN_PIN_LEN
+        private val MIN_VISIBLE_DOTS = PinManager.MIN_PIN_LEN
+        // How long a service exit pad stays open without input.
+        private const val SERVICE_EXIT_IDLE_MS = 60_000L
+
+        /** The service exit pad open now, if any: set as it shows, cleared as it goes (main thread). */
+        @Volatile private var openServiceExit: java.lang.ref.WeakReference<PinLockActivity>? = null
+
+        /** Whether a service exit pad is open and not closing: the on-car combo opens at most one. Any thread. */
+        @JvmStatic
+        fun serviceExitPadOpen(): Boolean {
+            val pad = openServiceExit?.get() ?: return false
+            return !pad.isFinishing && !pad.isDestroyed
+        }
     }
 }
