@@ -58,8 +58,6 @@ object DiLink5ClusterCast {
     private val logger = DaemonLogger.getInstance("DiLink5ClusterCast")
 
     private const val OPERATION_TIMEOUT_MS = 20_000L
-    /** A window session's move to the hosted path: its display, two launch checks and the commits; a stop ends it sooner. */
-    private const val HOSTED_MOVE_WAIT_MS = 40_000L
     private const val VERIFY_ATTEMPTS = 2
     private const val VERIFY_POLL_MS = 300L
     private const val START_FOREGROUND_POLL_MS = 500L
@@ -771,32 +769,6 @@ object DiLink5ClusterCast {
         val target = LaunchTarget(live.pkg, live.component, live.kind)
         return withLiveTaskMutation(live, false) {
             launchTarget(target, live.targetDisplayId, live.generation)
-        }
-    }
-
-    /**
-     * aaos_hdmi Custom Layouts: the live window session [expectedGeneration], whose own window this firmware does not
-     * show, goes on hosted: a hosted display on the same panel and the activity in it. It keeps its generation and what
-     * its start did (BYD's size request, the instrument open, the CarPlay watch), so none of that is sent again. True
-     * once the activity holds the hosted display; a failure ends the session as a failed start does.
-     */
-    @JvmStatic
-    fun hostCustomLayoutsOnHdmi(expectedGeneration: Long): Boolean {
-        if (expectedGeneration <= 0L || !ClusterTransport.isAaosHdmi()) return false
-        // On the projection worker, as a start is: a stop's cleanup runs after it, never alongside.
-        val move = try {
-            operations.submit<Boolean> { hostWindowSession(expectedGeneration) }
-        } catch (_: Throwable) {
-            return false
-        }
-        return try {
-            move.get(HOSTED_MOVE_WAIT_MS, TimeUnit.MILLISECONDS)
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        } catch (_: Throwable) {
-            // Still running past the wait: the owner's stop ends it at its next check.
-            false
         }
     }
 
@@ -2802,91 +2774,6 @@ object DiLink5ClusterCast {
                 failCurrent(expectedGeneration, pkg, (t as? ProjectionFailure)?.localized ?: reason)
             }
         }
-    }
-
-    /**
-     * [hostCustomLayoutsOnHdmi] on the projection worker: [startSession]'s hosted steps for a published window session,
-     * whose size request and instrument open already ran. The hosted copy is published before its launch (the launch
-     * reads its display), the activity is verified, its ownership committed and the active marker written again.
-     */
-    private fun hostWindowSession(expectedGeneration: Long): Boolean {
-        val window = session?.takeIf {
-            it.kind == SessionKind.CUSTOM && it.generation == expectedGeneration && it.directWindow && it.sealion7Hdmi &&
-                isLiveSession(it)
-        } ?: return false
-        val pkg = window.pkg
-        try {
-            val context = CameraDaemon.getAppContext()
-                ?: throw ProjectionFailure("internal_state_failed", "daemon context unavailable")
-            // The panel the window was tried on, resolved as the hosted start resolves it.
-            val panel = Sealion7HdmiProjection.findDisplay(context)?.takeIf { it.displayId == window.physicalDisplayId }
-                ?: throw ProjectionFailure("sealion7_display_unavailable")
-            val size = displaySize(panel)
-            val hosted = configureHostedProjectionTarget(
-                context, ProjectionTarget(panel.displayId, panel.name, size.x, size.y, sealion7Hdmi = true),
-                expectedGeneration, readProjectionConfig(),
-            ) ?: throw ProjectionFailure("sealion7_window_failed")
-            val live = window.copy(
-                targetDisplayId = hosted.contentDisplayId,
-                targetDisplayName = hosted.name,
-                displayWidth = hosted.width,
-                displayHeight = hosted.height,
-                projectionTransport = hosted.transport,
-                hostedResourceGeneration = hosted.hostedResourceGeneration,
-                hostedGeometry = hosted.hostedGeometry,
-            )
-            synchronized(stateLock) {
-                // Stopped meanwhile: that stop's cleanup, queued behind this, releases what was registered.
-                if (!isLiveSession(window)) return false
-                session = live
-            }
-            watchHdmiPanel(context, live)
-            ClusterFreeformWindow.invalidateTaskCache()
-            val target = LaunchTarget(pkg, window.component, SessionKind.CUSTOM)
-            val launch = launchAndVerify(target, live.targetDisplayId, expectedGeneration)
-            if (!launch.succeeded) throw IllegalStateException(launch.reason)
-            if (!ClusterAppDensity.restoreForSessionExceptDisplay("di5:$expectedGeneration", live.targetDisplayId) {
-                    isCurrent(expectedGeneration, pkg)
-                }) {
-                throw ProjectionFailure(
-                    "density_not_restored", "previous display density could not be restored after task placement")
-            }
-            commitHostedTask(hosted, pkg, expectedGeneration)
-            commitHostedLeases(hosted, expectedGeneration)
-            synchronized(stateLock) {
-                if (!isLiveSession(live)) return false
-                val enableIndeterminate = enableIndeterminateGeneration == expectedGeneration
-                val published = DiLink5HostedProjectionBridge.withLiveSurfaceGeneration(live.hostedResourceGeneration) {
-                    writeMarker(
-                        pending = false,
-                        powered = poweredGeneration == expectedGeneration,
-                        appMoved = true,
-                        enableIndeterminate = enableIndeterminate,
-                        enableBootId = if (enableIndeterminate) readCurrentBootId() else "",
-                        pkg = pkg
-                    ) || throw ProjectionFailure("internal_state_failed", "active-state marker could not be persisted")
-                }
-                if (published != true) {
-                    throw ProjectionFailure("surface_lost", "hosted projection surface was lost before publication")
-                }
-            }
-            logger.info("DI5 cluster cast: $pkg hosted on OEM display ${live.targetDisplayId} via ${panel.name} " +
-                "after its window was not shown on display ${window.physicalDisplayId}")
-            Di5HdmiExperimentDiagnostics.state(context, "hosted generation=$expectedGeneration after its window " +
-                "targetDisplay=${live.targetDisplayId}")
-            startTaskGuardian(live, target)
-            return true
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            if (isCurrent(expectedGeneration, pkg)) failCurrent(expectedGeneration, pkg, userReason("start_interrupted"))
-        } catch (t: Throwable) {
-            val reason = t.message ?: t.javaClass.simpleName
-            logger.warn("DI5 cluster cast: hosted take-over failed: $reason")
-            if (isCurrent(expectedGeneration, pkg)) {
-                failCurrent(expectedGeneration, pkg, (t as? ProjectionFailure)?.localized ?: reason)
-            }
-        }
-        return false
     }
 
     /** A verified hosted placement's task in its ownership record, for recovery to move back. */
