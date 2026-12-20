@@ -90,14 +90,24 @@ public final class BarContract {
 
     /**
      * The launcher's home tells the main app when it comes to the front and leaves it (an explicit broadcast to
-     * {@link com.overdrive.rails.RailsContract#CORE_PACKAGE}, both ends holding the rails' signature permission), so the
-     * main app's floating status chip steps aside instead of covering the home's clock and cards. {@link #EXTRA_HOME_FRONT}
-     * is a boolean; {@link #EXTRA_HOME_ALIVE} a Messenger whose binder dies with the launcher's process, so a home that
-     * dies in front never leaves the chip hidden.
+     * {@link com.overdrive.rails.RailsContract#CORE_PACKAGE}, both ends holding the rails' signature permission, or on
+     * a contributor's build {@link #EXTRA_HOME_SENDER}), so the main app's floating status chip steps aside instead of
+     * covering the home's clock and cards. {@link #EXTRA_HOME_FRONT} is a boolean; {@link #EXTRA_HOME_ALIVE} a Messenger
+     * whose binder dies with the launcher's process, so a home that dies in front never leaves the chip hidden.
      */
     public static final String ACTION_HOME_FRONT = "com.overdrive.app.action.HOME_FRONT";
     public static final String EXTRA_HOME_FRONT = "com.overdrive.app.extra.HOME_FRONT";
     public static final String EXTRA_HOME_ALIVE = "com.overdrive.app.extra.HOME_ALIVE";
+    /**
+     * lv2-contribaudit: on {@link #ACTION_HOME_FRONT}, the launcher's own immutable PendingIntent (a broadcast of
+     * {@link #ACTION_HOME_SENDER} to itself, which nothing hears), so the main app can tell who sent it: the system
+     * vouches for a PendingIntent's creator. A main app that carries no launcher (a contributor's build, signed with
+     * another key) can't give the official launcher the rails' signature permission, and takes the broadcast from it
+     * only with this. The launcher adds it on such a core alone; an older launcher never does.
+     */
+    public static final String EXTRA_HOME_SENDER = "com.overdrive.app.extra.HOME_SENDER";
+    /** {@link #EXTRA_HOME_SENDER}'s intent: an action nothing listens for, so sending it does nothing. */
+    public static final String ACTION_HOME_SENDER = "com.overdrive.launcher.action.HOME_SENDER";
     /** The main app asks again (its overlay service started while the home may be in front): sent to the launcher. */
     public static final String ACTION_HOME_FRONT_QUERY = "com.overdrive.launcher.action.HOME_FRONT_QUERY";
     /**
@@ -159,8 +169,9 @@ public final class BarContract {
     /**
      * The main app tells the home its status chips ({@link HomeStatus}): what its floating pill shows over other apps
      * (recording, microphone, instant replay, trip), an explicit broadcast to {@link #LAUNCHER_PACKAGE}, both ends
-     * holding the rails' signature permission. Sent on every change while the home is in front and when it comes to
-     * the front; no chips clears them, and so does the main app's process dying ({@link HomeStatus#EXTRA_ALIVE}).
+     * holding the rails' signature permission (a contributor's build sends it to the official launcher without asking
+     * it to hold the permission, which it can't there). Sent on every change while the home is in front and when it
+     * comes to the front; no chips clears them, and so does the main app's process dying ({@link HomeStatus#EXTRA_ALIVE}).
      */
     public static final String ACTION_HOME_STATUS = "com.overdrive.launcher.action.HOME_STATUS";
     public static final String OPEN_HOME = "home";
