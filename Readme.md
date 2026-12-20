@@ -548,6 +548,60 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v73.0: Muse, Your AI Agent for the Car, Voice With Any AI Provider & Steering-Wheel Key Capture
+
+#### 🤖 Muse (new)
+
+Connect your own Muse AI agent to your car. In a chat with Muse you can ask how the car is doing, where it is or what Sentry saw. If you allow it, Muse can also warm the car up, set the charge limit or send a destination.
+
+- **Off until you turn it on** — Open the new **Muse** page, switch on **Allow Muse to connect**, create a token and paste the setup text into a chat with Muse. The [Muse setup guide](https://overdrive-5lc.pages.dev/guide/muse/) walks you through each step.
+- **What Muse can check** — Battery, range, charging, temperatures, doors, windows and tyres. Also where the car is, Sentry status, events and event stills, a still from any camera, recording and storage, your automations, trips and saved place names, car health and the car's own alerts.
+- **What Muse can do, if you allow it** — With **Allow vehicle control** on and a **Read + control** token, Muse can:
+  - start or stop the climate and set the temperature and fan
+  - set the charge limit (50–100%)
+  - control seat heating and ventilation, and steering wheel heating
+  - turn Sentry on or off
+  - run one of your automations
+  - lock the car
+  - send a destination, which you confirm on the car screen
+- **What Muse can never do** — Unlock or open the car (doors, windows, tailgate, sunroof), change driving or safety settings, delete recordings, run updates or backups, or see your tunnels, passwords and tokens. Anything your Face ID / fingerprint lock covers is refused to Muse too.
+- **You stay in control** — Each token is read-only or read + control, and expires after 7 days, 30 days, 90 days, a year, or never. You see it once, with a QR code to move it to your phone, and you can revoke one token or all of them at any time. The Activity list shows every call Muse makes, and an **Agent actions** notification tells you when Muse changes something. Calls are limited per minute.
+- **What you need** — A stable HTTPS link to the car: a reserved zrok share, a named Cloudflare tunnel or Tailscale.
+
+#### 🏠 OverDrive Launcher
+
+- **Talk to OverDrive** — A talk control in the dock, on home tiles, in the header, on the bar and on the Drive screen starts the voice assistant and shows when it's listening.
+- **Opens again on DiLink 5** — Fixed a black screen when the launcher starts on some DiLink 5 head units.
+- **Less work while parked** — The 3D car stops turning on its own when the car is off and the home is left alone, so a parked head unit no longer redraws it every few seconds.
+- **Music card** — Always shows the track that's playing, including from the car's own music apps, and switches when another player starts. Any app with a media session counts as an audio source.
+- **Trip cost while driving** — The trip cost on the car widget updates during the drive.
+- **Wallpaper chooser** — Folders by storage with every photo in a folder, Browse storage, and the last folder remembered.
+- **Panes** — A hidden pane no longer covers the shown pane's app when the home comes back.
+- **Reverse camera view** — The bar over BYD's camera view covers only the band the screen still keeps, and on a rotated screen only the part at the bottom.
+
+##### 🎛️ Custom Layouts
+
+- **Sealion 7** — Turning Custom Layouts on takes the cluster from CarPlay/Android Auto, the screen says when a phone map has it, and taking it back works more reliably. The HDMI window says why it isn't ready, and a window the firmware doesn't show switches straight to the hosted mode.
+
+#### 🚗 OverDrive Core
+
+- **Voice with any OpenAI-compatible provider** — Hybrid and GenAI voice now work with an OpenAI-compatible provider too. Fill in its speech-to-text model, speech model and voice (speech can come from another provider). Commands go through the same checks as before, also while driving.
+- **Voice navigation** — Uses the map you named when you confirm, ignores matches far away, and uses your default map when the named one isn't on the car.
+- **Steering-wheel key capture** — A new option gives the wheel keys to OverDrive alone, so a key mapping replaces the car's own action instead of running alongside it. Not available on DiLink 5.
+- **Automations** — New conditions for an app's window and the audio mode, and new actions to open an app's window on the cluster (refused while driving) or send a command to an app.
+- **Clip playback speed** — Events and Parking play clips from 0.1× to 10×, with − / + buttons and more presets.
+- **Watched clips stay watched** — Watched marks are kept when the recordings list is rebuilt.
+- **DiLink 5** — Automatic ADB restore is on by default, and uses classic mode once per boot when there's no Wi-Fi. Car commands are no longer refused as expired, and Assist off always switches the speed-limit warning off.
+- **Drive mode** — Changes on older head units are quicker and more reliable.
+- **Battery health** — Models sold with several pack sizes take the size from the car.
+- **Vehicle page and dashboard** — Picking the model that's already shown saves it, and the remote access QR code shows when its card opens.
+- **Storage** — With No Limit, OverDrive no longer measures the whole card after every saved clip.
+- **Privacy and logs** — Exported logs hide BYD cloud account and tunnel IDs, and the camera log is quieter while parked.
+
+#### 🙏 Thanks
+
+Thanks to [K02ncha1K0](https://github.com/K02ncha1K0) for cloud voice with OpenAI-compatible providers, the voice navigation fixes and the DiLink 5 command fix, [paalkr](https://github.com/paalkr) for steering-wheel key capture and the app window automations, and [Obegg](https://github.com/Obegg) for clip speed, watched history, log privacy and storage fixes.
+
 ### v72.1: Voice That Uses Your Apps, Climate Like the Car & More DiLink 5 Controls
 
 #### 🏠 OverDrive Launcher
