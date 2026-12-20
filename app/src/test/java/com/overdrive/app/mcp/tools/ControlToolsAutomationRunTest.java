@@ -1,6 +1,7 @@
 package com.overdrive.app.mcp.tools;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.fail;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -49,10 +50,12 @@ public class ControlToolsAutomationRunTest {
     }
 
     @After
-    public void cleanup() {
+    public void cleanup() throws InterruptedException {
         if (groupId != null) ActionGroups.delete(groupId);
         if (secondGroupId != null) ActionGroups.delete(secondGroupId);
         if (automationId != null) Automations.deleteAutomation(automationId);
+        // Let this test's runs finish so the next test starts with the runners idle.
+        awaitNotBusy("cleanup");
     }
 
     @Test
@@ -70,14 +73,20 @@ public class ControlToolsAutomationRunTest {
         awaitNotBusy("idle");
         CountDownLatch hold = new CountDownLatch(1);
         try {
-            AutomationApiHandler.AgentRun first = AutomationApiHandler.runForAgent("held", () -> {
+            java.util.function.Supplier<String> held = () -> {
                 try {
                     hold.await(5, TimeUnit.SECONDS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
                 return ControlLogic.RUN_REFUSED_AUTOMATION;
-            }, ANY_STEP, 50L);
+            };
+            AutomationApiHandler.AgentRun first = AutomationApiHandler.runForAgent("held", held, ANY_STEP, 50L);
+            // A slow runner can still be finishing an earlier test's queue item: busy is right then, so retry.
+            for (int i = 0; i < 1_000 && "busy".equals(first.state); i++) {
+                Thread.sleep(10);
+                first = AutomationApiHandler.runForAgent("held", held, ANY_STEP, 50L);
+            }
             assertEquals("queued", first.state);
             assertEquals("busy", AutomationApiHandler.runForAgent("other", () -> null, ANY_STEP, 50L).state);
         } finally {
@@ -388,11 +397,13 @@ public class ControlToolsAutomationRunTest {
     /** Polls until an agent run is accepted (always refused at start, so nothing runs). */
     private static AutomationApiHandler.AgentRun awaitNotBusy(String id) throws InterruptedException {
         AutomationApiHandler.AgentRun run = null;
-        for (int i = 0; i < 400; i++) {
+        // Up to 30 s: CI runners are slow, and a run left over from an earlier test finishes on its own.
+        for (int i = 0; i < 3_000; i++) {
             run = AutomationApiHandler.runForAgent(id, () -> ControlLogic.RUN_REFUSED_AUTOMATION, ANY_STEP, 2_000L);
             if (!"busy".equals(run.state)) return run;
             Thread.sleep(10);
         }
+        fail("the automation runners were still busy after 30 s (" + id + ")");
         return run;
     }
 }
