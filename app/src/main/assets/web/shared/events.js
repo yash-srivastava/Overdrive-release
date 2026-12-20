@@ -700,6 +700,8 @@ BYD.events = {
      * ZoomableVideoView.quadrantAtPoint on the native side.
      */
     _quadrantAtFit(fx, fy, dw, dh) {
+        // A saved one-camera video has no quadrants: keep the current choice.
+        if (this._layout === 'camera') return this._quadrant;
         if (this._layout === 'dashcam') {
             if (fy < 0.70 * dh) return 'front';
             const t = dw > 0 ? fx / dw : 0;
@@ -3564,6 +3566,7 @@ BYD.events = {
         var _wrapReset = document.getElementById('videoPlayerWrap');
         if (_wrapReset) {
             _wrapReset.classList.remove('dashcam');
+            _wrapReset.classList.remove('one-camera');
             _wrapReset.classList.remove('lens-dewarp');
         }
         if (this._lensDewarp) { try { this._lensDewarp.detach(); } catch (e) {} }
@@ -3581,6 +3584,11 @@ BYD.events = {
                 this._layout = 'dashcam';
                 var _wrap = document.getElementById('videoPlayerWrap');
                 if (_wrap) _wrap.classList.add('dashcam');
+            } else if (data && data.layout === 'camera') {
+                // One camera saved alone: always shown whole, whatever quadrant is picked.
+                this._layout = 'camera';
+                var _wrapOne = document.getElementById('videoPlayerWrap');
+                if (_wrapOne) _wrapOne.classList.add('one-camera');
             }
             // Raw CPU-engine clip: dewarp at playback with the live slider.
             if (data && data.lens && data.lens.raw === true && window.BYD && window.BYD.LensDewarp) {
