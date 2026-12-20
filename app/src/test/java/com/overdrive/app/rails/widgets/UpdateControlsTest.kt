@@ -26,17 +26,23 @@ class UpdateControlsTest {
         var throwOnInstall: Exception? = null
         var installs = 0
         val failures = ArrayList<String>()
+        /** What core was asked, in order: "queued", "install". */
+        val calls = ArrayList<String>()
 
         override fun offer() = offerNow
         override fun progress() = progressNow
         override fun parked() = parkedNow
         override fun install(): JSONObject {
             installs++
+            calls += "install"
             throwOnInstall?.let { throw it }
             return reply
         }
         override fun failed(reason: String) {
             failures += reason
+        }
+        override fun queued() {
+            calls += "queued"
         }
     }
 
@@ -125,6 +131,32 @@ class UpdateControlsTest {
         assertEquals(CommandResult.REASON_OK, o.reason)
         assertEquals(1, core.installs)
         assertTrue(core.failures.isEmpty())
+    }
+
+    @Test
+    fun aStartSaysQueuedAtOnceOverAnOldFailure() {
+        // Try again after a failure: the sheet shows the new attempt, not the old words, while core checks again
+        val core = FakeCore().apply {
+            offerNow = offered()
+            progressNow = UpdateNotice.Progress(WidgetsState.UPDATE_FAILED, -1, "No network", 0L)
+        }
+        UpdateControls.run(core, "73.1")
+        assertEquals(listOf("queued", "install"), core.calls)
+        val fresh = FakeCore().apply { offerNow = offered() }
+        UpdateControls.run(fresh, "73.1")
+        assertEquals(listOf("queued", "install"), fresh.calls)
+    }
+
+    @Test
+    fun anInstallUnderWayKeepsItsProgress() {
+        val core = FakeCore().apply {
+            offerNow = offered()
+            progressNow = UpdateNotice.Progress(WidgetsState.UPDATE_DOWNLOADING, 40, "Downloading update… 40%", 0L)
+            reply = JSONObject().put("success", false).put("error", "An update is already in progress")
+                .put("code", "update_in_progress")
+        }
+        UpdateControls.run(core, "73.1")
+        assertEquals(listOf("install"), core.calls)
     }
 
     @Test

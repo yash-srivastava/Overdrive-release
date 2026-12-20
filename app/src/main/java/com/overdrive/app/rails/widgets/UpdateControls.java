@@ -32,6 +32,9 @@ final class UpdateControls {
 
         /** The install couldn't start, for {@code reason}: the section says so. */
         void failed(@NonNull String reason);
+
+        /** An install is being started: the section says so at once (before the release check). */
+        void queued();
     }
 
     private UpdateControls() {}
@@ -72,6 +75,9 @@ final class UpdateControls {
         if (!core.parked()) {
             return new RecordingControls.Outcome(CommandResult.PHASE_REVERTED, CommandResult.REASON_BLOCKED, "not parked");
         }
+        // the sheet shows this attempt at once, not an earlier failure's words; an install under way keeps its progress
+        UpdateNotice.Progress was = core.progress();
+        if (was == null || was.phase < WidgetsState.UPDATE_QUEUED || was.phase > WidgetsState.UPDATE_INSTALLING) core.queued();
         JSONObject reply;
         try {
             reply = core.install();
@@ -119,6 +125,11 @@ final class UpdateControls {
         public void failed(@NonNull String reason) {
             UpdateNotice.progress("error", -1, com.overdrive.app.server.Messages.get("messages.update_install_failed"),
                     reason);
+        }
+
+        @Override
+        public void queued() {
+            UpdateNotice.progress("queued", 0, com.overdrive.app.server.Messages.get("messages.update_queued"), null);
         }
     };
 }
