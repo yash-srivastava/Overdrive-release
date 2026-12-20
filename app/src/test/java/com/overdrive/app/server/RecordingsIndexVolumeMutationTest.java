@@ -8,9 +8,10 @@ import static org.junit.Assert.assertTrue;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,6 +19,8 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -26,9 +29,14 @@ import java.util.List;
 
 public class RecordingsIndexVolumeMutationTest {
     private Connection connection;
+    private RecordingsIndex index;
+    private Path historyPath;
+
+    @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
     @After
     public void closeConnection() throws Exception {
+        if (index != null) index.close();
         if (connection != null) connection.close();
     }
 
@@ -207,23 +215,246 @@ public class RecordingsIndexVolumeMutationTest {
         assertEquals(3, index.queryCount(filter));
     }
 
+    @Test
+    public void watchedHistorySurvivesRestartAndAnEmptyRebuiltIndex() throws Exception {
+        RecordingsIndex index = newIndex("history_before");
+        Path dir = Files.createTempDirectory("recordings-history");
+        File old = write(dir.resolve("event_20260810_120000.mp4"));
+        File recent = write(dir.resolve("event_20260813_120000.mp4"));
+        File newClip = write(dir.resolve("event_20260814_120000.mp4"));
+        assertTrue(index.upsert(old));
+        assertTrue(index.upsert(recent));
+        // A mark made by the previous version, before the independent store existed.
+        JSONObject legacy = index.queryRecordings(new RecordingsIndex.Filter(), 10, 0).get(1);
+        try (PreparedStatement insert = connection.prepareStatement(
+                "INSERT INTO recordings_watched VALUES (?, ?, ?, 1)")) {
+            insert.setString(1, legacy.getString("id"));
+            insert.setLong(2, legacy.getLong("size"));
+            insert.setLong(3, legacy.getLong("mp4Mtime"));
+            insert.executeUpdate();
+        }
+        index.close();
+        index = openIndex("history_before", historyPath);
+        RecordingsIndex.Filter filter = new RecordingsIndex.Filter();
+        assertTrue(index.queryRecordings(filter, 10, 0).get(1).getBoolean("watched"));
+        JSONObject marked = index.queryRecordings(filter, 10, 0).get(0);
+        assertTrue(index.markWatched(marked.getString("id"), marked.getLong("size"),
+                marked.getLong("mp4Mtime")));
+
+        // A completely new index represents the recovery/wipe path.
+        index.close();
+        index = openIndex("history_after", historyPath);
+        assertTrue(index.upsert(old));
+        assertTrue(index.upsert(recent));
+        assertTrue(index.upsert(newClip));
+        List<JSONObject> rows = index.queryRecordings(filter, 10, 0);
+        assertFalse(rows.get(0).getBoolean("watched"));
+        assertTrue(rows.get(1).getBoolean("watched"));
+        assertTrue(rows.get(2).getBoolean("watched"));
+        assertEquals(rows.get(0).getString("id"), index.queryPlaylistRecording(filter, null,
+                -1, true, false, Collections.emptySet()).recording.getString("id"));
+
+        Files.write(old.toPath(), "replacement video".getBytes(StandardCharsets.UTF_8));
+        assertTrue(index.upsert(old));
+        assertEquals(legacy.getString("id"), index.queryPlaylistRecording(filter, null,
+                -1, true, false, Collections.emptySet()).recording.getString("id"));
+    }
+
+    @Test
+    public void staleIndexCannotOverwriteTheDurableFileRevision() throws Exception {
+        RecordingsIndex index = newIndex("stale_mirror");
+        File file = write(Files.createTempDirectory("recordings-stale").resolve(
+                "event_20260810_120000.mp4"));
+        assertTrue(index.upsert(file));
+        RecordingsIndex.Filter filter = new RecordingsIndex.Filter();
+        JSONObject old = index.queryRecordings(filter, 10, 0).get(0);
+        assertTrue(index.markWatched(old.getString("id"), old.getLong("size"),
+                old.getLong("mp4Mtime")));
+        Files.write(file.toPath(), "replacement video".getBytes(StandardCharsets.UTF_8));
+        assertTrue(index.upsert(file));
+        JSONObject replacement = index.queryRecordings(filter, 10, 0).get(0);
+        assertTrue(index.markWatched(replacement.getString("id"), replacement.getLong("size"),
+                replacement.getLong("mp4Mtime")));
+        // Simulate a crash after the durable write but before updating the index.
+        try (PreparedStatement stale = connection.prepareStatement(
+                "UPDATE recordings_watched SET size_bytes = ?, mp4_mtime = ? WHERE recording_id = ?")) {
+            stale.setLong(1, old.getLong("size"));
+            stale.setLong(2, old.getLong("mp4Mtime"));
+            stale.setString(3, old.getString("id"));
+            stale.executeUpdate();
+        }
+        index.close();
+        index = openIndex("stale_mirror", historyPath);
+        assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+        assertEquals(RecordingsIndex.AdjacentResult.Status.END, index.queryPlaylistRecording(filter,
+                null, -1, true, false, Collections.emptySet()).status);
+    }
+
+    @Test
+    public void historyOutageKeepsIndexUsableAndRetryImportsNewerFallbackMarks() throws Exception {
+        RecordingsIndex index = newIndex("history_outage");
+        File file = write(temporaryFolder.newFolder("clips").toPath().resolve(
+                "event_20260810_120000.mp4"));
+        assertTrue(index.upsert(file));
+        RecordingsIndex.Filter filter = new RecordingsIndex.Filter();
+        JSONObject old = index.queryRecordings(filter, 10, 0).get(0);
+        assertTrue(index.markWatched(old.getString("id"), old.getLong("size"),
+                old.getLong("mp4Mtime")));
+        index.close();
+
+        // A regular file in place of the parent directory makes opening fail,
+        // without deleting the previously durable history.
+        Path parent = historyPath.getParent();
+        Path saved = parent.resolveSibling("saved-history");
+        Files.move(parent, saved);
+        Files.write(parent, new byte[]{1});
+        index = openIndex("history_outage", historyPath);
+        assertTrue(index.isAvailable());
+        assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+        Files.write(file.toPath(), "replacement video".getBytes(StandardCharsets.UTF_8));
+        assertTrue(index.upsert(file));
+        JSONObject replacement = index.queryRecordings(filter, 10, 0).get(0);
+        assertFalse(replacement.getBoolean("watched"));
+        assertTrue(index.markWatched(replacement.getString("id"), replacement.getLong("size"),
+                replacement.getLong("mp4Mtime")));
+        assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+
+        Files.delete(parent);
+        Files.move(saved, parent);
+        // Make the next ordinary query eligible for the throttled history retry.
+        setField(historyOf(index), "lastAttemptNanos",
+                System.nanoTime() - java.util.concurrent.TimeUnit.SECONDS.toNanos(31));
+        assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+        index.close();
+
+        index = openIndex("history_outage_rebuilt", historyPath);
+        assertTrue(index.upsert(file));
+        assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+    }
+
+    @Test
+    public void corruptHistoryIsPreservedAndReseededFromIndex() throws Exception {
+        RecordingsIndex index = newIndex("history_corrupt");
+        File file = write(temporaryFolder.newFolder("corrupt-clips").toPath().resolve(
+                "event_20260810_120000.mp4"));
+        assertTrue(index.upsert(file));
+        RecordingsIndex.Filter filter = new RecordingsIndex.Filter();
+        JSONObject row = index.queryRecordings(filter, 10, 0).get(0);
+        assertTrue(index.markWatched(row.getString("id"), row.getLong("size"),
+                row.getLong("mp4Mtime")));
+        index.close();
+
+        byte[] damaged = new byte[8192];
+        Arrays.fill(damaged, (byte) 0x41);
+        Files.write(historyPath.resolveSibling("watched.mv.db"), damaged);
+        index = openIndex("history_corrupt", historyPath);
+        assertTrue(index.isAvailable());
+        assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+        try (java.util.stream.Stream<Path> files = Files.list(historyPath.getParent())) {
+            assertTrue(files.anyMatch(path -> path.getFileName().toString()
+                    .startsWith("watched.mv.db.corrupt-")));
+        }
+        index.close();
+
+        index = openIndex("history_corrupt_rebuilt", historyPath);
+        assertTrue(index.upsert(file));
+        assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+    }
+
+    @Test
+    public void restoreCopiesOnlyDivergentMarksSinceSharedWatermark() throws Exception {
+        RecordingsIndex index = newIndex("history_delta");
+        RecordingsWatchHistory history = historyOf(index);
+        // A future timestamp also exercises a backwards wall-clock adjustment.
+        long base = System.currentTimeMillis() + 86_400_000;
+        try (Connection durable = DriverManager.getConnection(
+                     "jdbc:h2:file:" + historyPath.toAbsolutePath(), "sa", "");
+             Statement local = connection.createStatement();
+             Statement remote = durable.createStatement()) {
+            local.executeUpdate("INSERT INTO recordings_watched VALUES ('base', 1, 2, " + base + ")");
+            history.restore(connection);
+
+            // Both stores can have changes newer than their last shared watermark.
+            // The older index-only mark must not be skipped by the history's MAX.
+            local.executeUpdate("INSERT INTO recordings_watched VALUES ('local', 3, 4, " + (base + 1) + ")");
+            remote.executeUpdate("INSERT INTO recordings_watched VALUES ('remote', 5, 6, " + (base + 2) + ")");
+            String same = "INSERT INTO recordings_watched VALUES ('same', 7, 8, " + (base + 3) + ")";
+            local.executeUpdate(same);
+            remote.executeUpdate(same);
+            // Simulate a restore interrupted between the two watermark writes.
+            remote.executeUpdate("UPDATE recordings_watch_sync SET watched_at = " + (base + 2));
+
+            String trigger = "CREATE TRIGGER count_writes BEFORE INSERT, UPDATE ON recordings_watched"
+                    + " FOR EACH ROW CALL \"" + WatchedWriteCounter.class.getName() + "\"";
+            local.execute(trigger);
+            remote.execute(trigger);
+            WatchedWriteCounter.writes = 0;
+            history.restore(connection);
+            assertEquals(2, WatchedWriteCounter.writes);
+            for (Statement store : Arrays.asList(local, remote)) {
+                try (ResultSet rows = store.executeQuery("SELECT watched_at FROM recordings_watched"
+                        + " ORDER BY watched_at")) {
+                    for (int offset = 0; offset < 4; offset++) {
+                        assertTrue(rows.next());
+                        assertEquals(base + offset, rows.getLong(1));
+                    }
+                    assertFalse(rows.next());
+                }
+                try (ResultSet row = store.executeQuery("SELECT watched_at FROM recordings_watch_sync")) {
+                    assertTrue(row.next());
+                    assertEquals(base + 3, row.getLong(1));
+                }
+            }
+            history.restore(connection);
+            assertEquals(2, WatchedWriteCounter.writes);
+
+            history.save(connection, "new-id", 9, 10);
+            try (ResultSet row = local.executeQuery("SELECT watched_at FROM recordings_watched"
+                    + " WHERE recording_id = 'new-id'")) {
+                assertTrue(row.next());
+                assertTrue(row.getLong(1) > base + 3);
+            }
+            assertEquals(4, WatchedWriteCounter.writes);
+            history.restore(connection);
+            assertEquals(4, WatchedWriteCounter.writes);
+        }
+    }
+
+    public static class WatchedWriteCounter implements org.h2.api.Trigger {
+        static int writes;
+
+        @Override public void fire(Connection connection, Object[] oldRow, Object[] newRow) {
+            writes++;
+        }
+    }
+
     private RecordingsIndex newIndex(String name) throws Exception {
+        historyPath = temporaryFolder.newFolder("watch-history").toPath().resolve("watched");
+        return openIndex(name, historyPath);
+    }
+
+    private RecordingsIndex openIndex(String name, Path historyPath) throws Exception {
         Class.forName("org.h2.Driver");
         connection = DriverManager.getConnection(
                 "jdbc:h2:mem:volume_" + name + ";DB_CLOSE_DELAY=-1", "sa", "");
         RecordingsIndexSchema.ensure(connection);
 
-        Constructor<RecordingsIndex> constructor = RecordingsIndex.class.getDeclaredConstructor();
-        constructor.setAccessible(true);
-        RecordingsIndex index = constructor.newInstance();
+        index = new RecordingsIndex("jdbc:h2:file:" + historyPath.toAbsolutePath());
         setField(index, "connection", connection);
+        historyOf(index).restore(connection);
         setField(index, "initialized", true);
         setField(index, "everInitialized", true);
         return index;
     }
 
+    private static RecordingsWatchHistory historyOf(RecordingsIndex index) throws Exception {
+        Field field = RecordingsIndex.class.getDeclaredField("watchHistory");
+        field.setAccessible(true);
+        return (RecordingsWatchHistory) field.get(index);
+    }
+
     private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = RecordingsIndex.class.getDeclaredField(name);
+        Field field = target.getClass().getDeclaredField(name);
         field.setAccessible(true);
         field.set(target, value);
     }

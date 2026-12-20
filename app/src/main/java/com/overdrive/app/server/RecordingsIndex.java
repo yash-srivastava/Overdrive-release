@@ -96,7 +96,7 @@ public final class RecordingsIndex {
     // (see SocHistoryDatabase.JDBC_URL for the full rationale).
     // WRITE_DELAY=5000: H2 housekeeps every WRITE_DELAY/10 ms; rows lost to a kill are
     // rebuilt from the files by the boot warmup and the reconcile. User-owned
-    // watched acknowledgements explicitly sync before returning success.
+    // watch history is synced separately before returning success.
     private static final String JDBC_URL = "jdbc:h2:file:" + DB_PATH +
             ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE" +
             ";AUTO_COMPACT_FILL_RATE=50;WRITE_DELAY=5000";
@@ -317,7 +317,16 @@ public final class RecordingsIndex {
     private final AtomicInteger warmupTotal = new AtomicInteger(0);
     private final AtomicInteger warmupDone = new AtomicInteger(0);
 
+    private final RecordingsWatchHistory watchHistory;
+
     private RecordingsIndex() {
+        this("jdbc:h2:file:" + com.overdrive.app.util.ScratchRoot.path("overdrive_recordings_watched_h2")
+                + ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE"
+                + ";AUTO_COMPACT_FILL_RATE=50;WRITE_DELAY=5000");
+    }
+
+    RecordingsIndex(String watchHistoryUrl) {
+        watchHistory = new RecordingsWatchHistory(watchHistoryUrl);
         reconcileRequests = new CoalescingTaskRunner(command -> {
             Thread thread = new Thread(command, "RecordingsIndexReconcile");
             thread.setDaemon(true);
@@ -374,6 +383,7 @@ public final class RecordingsIndex {
                 storeOpened = true;
                 createSchema();
                 restoreCarriedWatched();
+                watchHistory.restore(connection);
                 initialized = true;
                 everInitialized = true;
                 logger.info("RecordingsIndex initialized (schema v" + SCHEMA_VERSION + ")");
@@ -451,6 +461,7 @@ public final class RecordingsIndex {
         // blocks the next daemon boot. Same defense as
         // SocHistoryDatabase.reconnect()'s !isRunning guard.
         shuttingDown = true;
+        watchHistory.close();
         if (connection != null) {
             try { connection.close(); }
             catch (Exception e) { logger.warn("Index close failed: " + e.getMessage()); }
@@ -503,7 +514,10 @@ public final class RecordingsIndex {
         // trusting isClosed(), which cannot see this class of failure.
         if (storeUnhealthy) return reopen("unhealthy store");
         try {
-            if (connection != null && !connection.isClosed()) return true;
+            if (connection != null && !connection.isClosed()) {
+                watchHistory.retryRestore(connection);
+                return true;
+            }
         } catch (Exception e) {
             // isClosed() itself failed — treat as dead and re-open below.
             logger.debug("ensureOpen: isClosed() probe failed: " + e.getMessage());
@@ -558,6 +572,7 @@ public final class RecordingsIndex {
             // missing table. createSchema() is idempotent — it is already run
             // on every normal open.
             createSchema();
+            watchHistory.restore(connection);
             initialized = true;
             // Fresh connection + asserted schema: clear the unhealthy latch so
             // the next statement is trusted again. If the store is still
@@ -586,6 +601,7 @@ public final class RecordingsIndex {
                 try { connection.close(); } catch (Exception ignored) { /* best-effort */ }
                 connection = null;
             }
+            watchHistory.close();
             initialized = false;
             logger.error("Failed to re-open recordings index (" + reason + "): "
                     + e.getMessage(), e);
@@ -812,6 +828,7 @@ public final class RecordingsIndex {
      * false here) and is a slightly heavier "public shutdown" contract.
      */
     private void closeQuietly() {
+        watchHistory.close();
         if (connection != null) {
             try { connection.close(); }
             catch (Exception e) { logger.debug("closeQuietly failed: " + e.getMessage()); }
@@ -823,8 +840,8 @@ public final class RecordingsIndex {
      * Delete every H2 store artifact for a corrupt recordings index so the
      * next {@link DriverManager#getConnection} call creates a fresh empty DB.
      * The index is a derived cache of the filesystem — warmupAsync() rebuilds
-     * every row by walking the recording dirs — so wiping it loses no
-     * authoritative data, only the pre-parsed metadata cache.
+     * every row by walking the recording dirs. User-owned watch history is
+     * backed by a separate store, never included in this wipe.
      *
      * <p>MVStore uses {@code <path>.mv.db}; older PageStore builds and the
      * trace/lock siblings are removed too so no half-written companion file
@@ -2536,21 +2553,13 @@ public final class RecordingsIndex {
                     if (!rs.next()) return Boolean.FALSE;
                 }
             }
-            try (PreparedStatement save = connection.prepareStatement(
-                    "MERGE INTO recordings_watched"
-                            + " (recording_id, size_bytes, mp4_mtime, watched_at)"
-                            + " KEY(recording_id) VALUES (?, ?, ?, ?)")) {
-                save.setString(1, recordingId);
-                save.setLong(2, sizeBytes);
-                save.setLong(3, mp4Mtime);
-                save.setLong(4, System.currentTimeMillis());
-                save.executeUpdate();
-            }
-            // Unlike the derived index, watch history cannot be rebuilt from
-            // the MP4s. Do not acknowledge it while H2 may still have the
-            // commit buffered (e.g. the daemon is killed during sleep).
-            try (Statement sync = connection.createStatement()) {
-                sync.execute("CHECKPOINT SYNC");
+            try {
+                // History handles its own outage; only index failures escape save.
+                watchHistory.save(connection, recordingId, sizeBytes, mp4Mtime);
+            } catch (Exception e) {
+                // A failed mirror write may need restoring from durable history.
+                storeUnhealthy = true;
+                throw e;
             }
             return Boolean.TRUE;
         });
