@@ -591,14 +591,16 @@ public class Actions {
                         new Label("area", "automation.area"),
                         new Label("driver", "automation.driver"),
                         new Label("passenger", "automation.passenger")),
-                // Seat climate is 3-level hardware (off/low/high); the SDK write path collapses any
+                // Seat climate is off/low/high on most seats; the SDK write path collapses any
                 // "medium" onto high, so exposing only these three keeps the action honest and
-                // symmetric with the seatClimate condition enum.
+                // symmetric with the seatClimate condition enum. "max" is a seat's third level, sent
+                // by the launcher's car control tiles only where the seat proved one; the catalog
+                // refuses it on any other seat, and the editor never offers it.
                 new EnumType(
                         new Label("payload", "automation.state"),
                         new Label("off", "automation.off"),
                         new Label("low", "automation.low"),
-                        new Label("high", "automation.high"))));
+                        new Label("high", "automation.high")).alsoAccepts("max")));
         addAction(new ApiAction(
                 new Label("seatPosition", "automation.set_seat_position"),
                 "automation.set_seat_position_description",

@@ -140,6 +140,8 @@ object CarSignals {
 
     // shared option lists
     private val OFF_LOW_HIGH = arrayOf(o("off", R.string.cv_w_off), o("low", R.string.cv_w_low), o("high", R.string.cv_w_high))
+    /** seat-levels: a seat's heating or ventilation: off, low, high, and max on a seat with a third level. */
+    private val SEAT_LEVELS = arrayOf(*OFF_LOW_HIGH, o("max", R.string.cv_w_max))
     private val LOW_NORMAL = arrayOf(o("low", R.string.cv_w_low), o("normal", R.string.cv_w_normal))
     private val NEAR_AWAY = arrayOf(o("near", R.string.cv_w_near), o("away", R.string.cv_w_away), o("unknown", R.string.cv_w_unknown))
 
@@ -211,10 +213,10 @@ object CarSignals {
         num("pm25_inside", Group.CLIMATE, R.string.cv_pm25_inside, Unit.UGM3, 0.0, 1000.0, 1.0, HOME, "pm25:area=inside"),
 
         // ── Seats ────────────────────────────────────────────────────────────────────────────────────────────────
-        choice("seat_heat_driver", Group.SEATS, R.string.cv_seat_heat_driver, HOME, "seatClimate:area=driver,type=heat", *OFF_LOW_HIGH),
-        choice("seat_heat_passenger", Group.SEATS, R.string.cv_seat_heat_passenger, HOME, "seatClimate:area=passenger,type=heat", *OFF_LOW_HIGH),
-        choice("seat_vent_driver", Group.SEATS, R.string.cv_seat_vent_driver, HOME, "seatClimate:area=driver,type=cool", *OFF_LOW_HIGH),
-        choice("seat_vent_passenger", Group.SEATS, R.string.cv_seat_vent_passenger, HOME, "seatClimate:area=passenger,type=cool", *OFF_LOW_HIGH),
+        choice("seat_heat_driver", Group.SEATS, R.string.cv_seat_heat_driver, HOME, "seatClimate:area=driver,type=heat", *SEAT_LEVELS),
+        choice("seat_heat_passenger", Group.SEATS, R.string.cv_seat_heat_passenger, HOME, "seatClimate:area=passenger,type=heat", *SEAT_LEVELS),
+        choice("seat_vent_driver", Group.SEATS, R.string.cv_seat_vent_driver, HOME, "seatClimate:area=driver,type=cool", *SEAT_LEVELS),
+        choice("seat_vent_passenger", Group.SEATS, R.string.cv_seat_vent_passenger, HOME, "seatClimate:area=passenger,type=cool", *SEAT_LEVELS),
         bool("seatbelt_driver", Group.SEATS, R.string.cv_seatbelt_driver, R.string.cv_w_buckled, R.string.cv_w_unbuckled, CORE,
             "seatbelt:seat=driver", rate = Rate.LIVE),
         bool("seatbelt_passenger", Group.SEATS, R.string.cv_seatbelt_passenger, R.string.cv_w_buckled, R.string.cv_w_unbuckled, CORE,

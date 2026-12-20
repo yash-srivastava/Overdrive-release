@@ -1684,10 +1684,14 @@ public class VehicleControlApiHandler {
         }
         // 3 on a seat that has a max cooling level, so the page can offer it.
         JSONArray coolTop = new JSONArray();
+        // The same for heating: 3 on a seat that proved a third level, else 2.
+        JSONArray heatTop = new JSONArray();
         for (int position = 1; position <= 2; position++) {
             coolTop.put(collector.getSeatCoolingTopLevel(position));
+            heatTop.put(collector.getSeatHeatingTopLevel(position));
         }
         seats.put("coolTopLevel", coolTop);
+        seats.put("heatTopLevel", heatTop);
         // Equipment the car says it lacks, so the page can disable those tiles. Unknown is
         // left out (seat heat as null), which keeps the control usable.
         JSONArray heatSupport = new JSONArray();
@@ -3239,13 +3243,14 @@ public class VehicleControlApiHandler {
      * fresh complete driver/passenger state from local telemetry or BYD cloud.
      *
      * Body: { "action": "heating"|"ventilation"|"position"|"save",
-     *         "position": 1|2, "level": 0-2 (0-3 for cooling on a seat with max),
+     *         "position": 1|2, "level": 0-2 (0-3 on a seat with a third level),
      *         "driverHeat": 0-2, "driverVent": 0-3,
      *         "passengerHeat": 0-2, "passengerVent": 0-3 }
      *
-     * <p>{@code level} is 0=off / 1=low / 2=high — the HAL has three states. The doc previously
-     * advertised 0-3; a 3 was accepted, silently collapsed to 2, and echoed back as 3, so a caller
-     * was told a level the seat never reached. Out-of-range is now refused.
+     * <p>{@code level} is 0=off / 1=low / 2=high, and 3 on a seat that proved a third level
+     * ({@code coolTopLevel} / {@code heatTopLevel} 3). A 3 used to be accepted, silently collapsed
+     * to 2, and echoed back as 3, so a caller was told a level the seat never reached; a level above
+     * the seat's top is refused.
      *
      * <p>"position" recalls a stored driver-seat memory slot (1-2); "save" stores
      * the seat's current physical position into that slot. Both are driver-only,
@@ -3308,7 +3313,8 @@ public class VehicleControlApiHandler {
                 cmd = new VehicleCommandRouter.SeatMemoryCommand(position, true);
             } else {
                 int topLevel = "ventilation".equals(action)
-                        ? BydDataCollector.getInstance().getSeatCoolingTopLevel(position) : 2;
+                        ? BydDataCollector.getInstance().getSeatCoolingTopLevel(position)
+                        : BydDataCollector.getInstance().getSeatHeatingTopLevel(position);
                 if (levelValue == null || levelValue.intValue() < 0 || levelValue.intValue() > topLevel) {
                     response.put("success", false);
                     response.put("error", Messages.get("errors.vehicle_seat_level_range",

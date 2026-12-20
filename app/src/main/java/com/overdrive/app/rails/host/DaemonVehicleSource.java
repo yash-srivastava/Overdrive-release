@@ -246,6 +246,9 @@ final class DaemonVehicleSource implements RailsHost.Source {
         // seatcaps: YES, NO or UNKNOWN per front seat (SeatFitment)
         final int[] seatHeatFitted = {UNKNOWN, UNKNOWN};
         final int[] seatVentFitted = {UNKNOWN, UNKNOWN};
+        // seat-levels: each front seat's top heating and ventilation level as core decided it (2, or 3 once proven)
+        final int[] seatHeatTop = {UNKNOWN, UNKNOWN};
+        final int[] seatVentTop = {UNKNOWN, UNKNOWN};
 
         void copyFrom(Slow o) {
             speedKmh = o.speedKmh; speedAtMs = o.speedAtMs; turnMask = o.turnMask; turnKnown = o.turnKnown;
@@ -269,6 +272,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
             livePowerKw = o.livePowerKw; livePowerAtMs = o.livePowerAtMs; // lv2-power
             System.arraycopy(o.seatHeatFitted, 0, seatHeatFitted, 0, 2); // seatcaps
             System.arraycopy(o.seatVentFitted, 0, seatVentFitted, 0, 2);
+            System.arraycopy(o.seatHeatTop, 0, seatHeatTop, 0, 2); // seat-levels
+            System.arraycopy(o.seatVentTop, 0, seatVentTop, 0, 2);
         }
     }
 
@@ -344,6 +349,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
         livePowerKw = liveOrNaN(s.livePowerKw, s.livePowerAtMs, now); // lv2-power
         System.arraycopy(s.seatHeatFitted, 0, out.seatHeatFitted, 0, 2); // seatcaps
         System.arraycopy(s.seatVentFitted, 0, out.seatVentFitted, 0, 2);
+        System.arraycopy(s.seatHeatTop, 0, out.seatHeatTop, 0, 2); // seat-levels
+        System.arraycopy(s.seatVentTop, 0, out.seatVentTop, 0, 2);
         int lamps = out.lamps & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         int known = out.lampsKnown & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         if (s.turnKnown) {
@@ -560,6 +567,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.airDirection = vd.acWindMode != BydVehicleData.UNAVAILABLE ? vd.acWindMode : UNKNOWN;
         seat(out.seatHeat, vd.seatHeat);
         seatVent(out.seatVent, vd.seatCool, di5, vd.seatClimateAtMs);
+        // seat-levels: a seat reading its third level has one now, before the next decided top comes
+        for (int i = 0; i < 2; i++) {
+            out.seatHeatTop[i] = seatTop(out.seatHeatTop[i], out.seatHeat[i]);
+            out.seatVentTop[i] = seatTop(out.seatVentTop[i], out.seatVent[i]);
+        }
         out.steeringHeat = vd.steeringWheelHeat == 2 ? YES : vd.steeringWheelHeat == 1 ? NO : UNKNOWN;
         out.cabinTempC = vd.hasFreshCabinTemperature() && finite(vd.insideTempC) ? round(vd.insideTempC, 2f)
                 : Float.NaN;
@@ -593,6 +605,14 @@ final class DaemonVehicleSource implements RailsHost.Source {
             int v = in != null && in.length > i ? in[i] : BydVehicleData.UNAVAILABLE;
             out[i] = v >= 0 && v <= 3 ? v : UNKNOWN;
         }
+    }
+
+    /**
+     * seat-levels: a front seat's top level for the rails: core's decision ({@code decided}: 2, 3, or UNKNOWN before the
+     * first), and 3 while the seat reads its third level ({@code level} 3), which is itself the car's proof.
+     */
+    static int seatTop(int decided, int level) {
+        return level == 3 ? 3 : decided;
     }
 
     /**
@@ -1268,6 +1288,17 @@ final class DaemonVehicleSource implements RailsHost.Source {
         for (int i = 0; i < 2; i++) {
             next.seatHeatFitted[i] = seatFit.fitted(i, true);
             next.seatVentFitted[i] = seatFit.fitted(i, false);
+        }
+        // seat-levels: each seat's top level as core decided it from the car (a read of its third level, or BYD100F's
+        // cooling range); 2 until proven
+        if (collector != null) {
+            for (int i = 0; i < 2; i++) {
+                final int position = i + 1;
+                int heatTop = readInt(() -> collector.getSeatHeatingTopLevel(position));
+                int ventTop = readInt(() -> collector.getSeatCoolingTopLevel(position));
+                next.seatHeatTop[i] = heatTop == 2 || heatTop == 3 ? heatTop : UNKNOWN;
+                next.seatVentTop[i] = ventTop == 2 || ventTop == 3 ? ventTop : UNKNOWN;
+            }
         }
         for (int c = 0; c < 4; c++) {
             int seat = c / 2;

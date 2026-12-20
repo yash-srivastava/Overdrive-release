@@ -5123,7 +5123,7 @@ public class BydDataCollector {
                 : bridge.gearMode;
     }
 
-    /** Live per-seat climate level normalized to 0=off/1=low/2=high (the wire format the
+    /** Live per-seat climate level normalized to 0=off/1=low/2=high/3=third (the wire format the
      *  {@code seatClimate} events use), or UNAVAILABLE on a miss. {@code heat=true} reads
      *  ventilation-OFF heating; {@code heat=false} reads cooling (ventilation). {@code area}
      *  is 1=driver, 2=passenger. Mirrors collectSettings' normalization exactly. */
@@ -5150,7 +5150,7 @@ public class BydDataCollector {
             int[] values = bridge == null ? null : heat ? bridge.seatHeat : bridge.seatCool;
             int index = area - 1;
             return values != null && index >= 0 && index < values.length
-                    && values[index] >= 0 && values[index] <= 2
+                    && values[index] >= 0 && values[index] <= SeatTopLevels.THIRD
                     ? values[index] : BydVehicleData.UNAVAILABLE;
         }
         if (settingDevice != null) {
@@ -5159,8 +5159,8 @@ public class BydDataCollector {
                 Object v = BydDeviceHelper.callGetter(settingDevice, getter, area);
                 if (v instanceof Number) {
                     int raw = ((Number) v).intValue();
-                    int norm = heat ? raw - 1 : coolLevelFromRaw(area, raw);
-                    if (norm >= 0 && norm <= (heat ? 2 : 3)) return norm;
+                    int norm = heat ? heatLevelFromRaw(area, raw) : coolLevelFromRaw(area, raw);
+                    if (norm >= 0) return norm;
                 }
                 // #1844: on DiLink 5 the passenger's plain getter answers 0 (invalid) and the level
                 // lives in the "NotL1P" getter, same 1 off / 2 low / 3 high encoding.
@@ -5175,7 +5175,7 @@ public class BydDataCollector {
         int[] values = bridge == null ? null : heat ? bridge.seatHeat : bridge.seatCool;
         int index = area - 1;
         if (values != null && index >= 0 && index < values.length
-                && values[index] >= 0 && values[index] <= 2) {
+                && values[index] >= 0 && values[index] <= SeatTopLevels.THIRD) {
             return values[index];
         }
         return BydVehicleData.UNAVAILABLE;
@@ -5183,7 +5183,7 @@ public class BydDataCollector {
 
     /**
      * seatcaps: BYD's raw answer for seat {@code area}'s heating ({@code heat}) or ventilation on DiLink 3/4 (1 off,
-     * 2 low, 3 high, 4 max cooling; 65535 for a seat without it), or UNAVAILABLE when the getter gave none. DiLink 5
+     * 2 low, 3 high, 4 a third level; 65535 for a seat without it), or UNAVAILABLE when the getter gave none. DiLink 5
      * reads its seats in the app process, so it always gets UNAVAILABLE here.
      */
     public int readSeatClimateRaw(boolean heat, int area) {
@@ -11316,14 +11316,15 @@ public class BydDataCollector {
         if (settingDevice == null) return;
         try {
             int seatClimateReadCount = 0;
-            // SDK returns 1=off, 2=low, 3=high — normalize to 0/1/2 for the wire format.
+            // SDK returns 1=off, 2=low, 3=high, and 4 on a seat with a third level — normalize to
+            // 0..3 for the wire format.
             // Legacy displays retain their zero fallback; DiLink 5 keeps each unread
             // channel unavailable while allowing the channels that did answer to stay fresh.
             for (int i = 0; i < 2; i++) {
                 Object heat = BydDeviceHelper.callGetter(settingDevice, "getSeatHeatingState", i + 1);
                 if (heat instanceof Number) {
-                    int v = ((Number) heat).intValue() - 1;
-                    if (v >= 0 && v <= 2) {
+                    int v = heatLevelFromRaw(i + 1, ((Number) heat).intValue());
+                    if (v >= 0) {
                         seatHeat[i] = v;
                         seatClimateReadCount++;
                     }
@@ -17492,16 +17493,19 @@ public class BydDataCollector {
                 return;
             }
 
-            // SDK reports 1=off, 2=low, 3=high for seats; 4 is the max cooling level of some
-            // seats. Anything else is unknown — ignore.
+            // SDK reports 1=off, 2=low, 3=high for seats; 4 is the third level of the seats that
+            // have one. Anything else is unknown — ignore.
             boolean coolEvent = eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
                     || eventId == BydFeatureIds.SET_PASSENGER_SEAT_VENTILATING_STATE;
-            if (iVal < 1 || iVal > (coolEvent ? 4 : 3)) return;
-
+            boolean heatEvent = eventId == BydFeatureIds.SET_DRIVER_SEAT_HEATING_STATE
+                    || eventId == BydFeatureIds.SET_PASSENGER_SEAT_HEATING_STATE;
+            if (!coolEvent && !heatEvent) return;
+            int eventPosition = eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
+                    || eventId == BydFeatureIds.SET_DRIVER_SEAT_HEATING_STATE ? 1 : 2;
             int normalized = coolEvent
-                    ? coolLevelFromRaw(eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
-                            ? 1 : 2, iVal)
-                    : iVal - 1;
+                    ? coolLevelFromRaw(eventPosition, iVal)
+                    : heatLevelFromRaw(eventPosition, iVal);
+            if (normalized < 0) return;
             BydVehicleData current = snapshot.get();
             if (current == null) return;
             BydVehicleData.Builder b = current.toBuilder();
@@ -23729,8 +23733,9 @@ public class BydDataCollector {
                 return false;
             }
             // SDK method: settingDevice.setSeatHeatingState(position, normalizedLevel)
-            // Level normalization: coerceIn(level, 0, 2) + 1 → 0→1(off), 1→2(low), 2→3(high)
-            int normalizedLevel = Math.min(level, 2) + 1;
+            // Level normalization: coerceIn(level, 0, top) + 1 → 0→1(off), 1→2(low), 2→3(high),
+            // and 3→4 (BYD's SEAT_HEATING_LEVEL3) only on a seat proven to have it.
+            int normalizedLevel = Math.min(level, getSeatHeatingTopLevel(position)) + 1;
             Object result = BydDeviceHelper.callMethod(settingDevice, "setSeatHeatingState", position, normalizedLevel);
             boolean accepted =
                     result instanceof Integer && ((Integer) result).intValue() == 0;
@@ -24718,14 +24723,17 @@ public class BydDataCollector {
 
     /** A real level proves the heater; the 65535 not-available rail only counts with the car on. */
     static Boolean seatHeatSupportFromRead(int value, boolean accOn) {
-        if (value >= 1 && value <= 3) return Boolean.TRUE;
+        if (value >= 1 && value <= SeatTopLevels.SDK_THIRD) return Boolean.TRUE;
         if (value == 65535 && accOn) return Boolean.FALSE;
         return null;
     }
 
-    // Seats with a fourth cooling strength (SDK 4, level 3): proven by a read of 4, or on BYD100F
-    // by the car service's range. A write the car merely accepted never counts.
-    private final boolean[] seatCoolMax = new boolean[2];
+    // Seats with a third heating or cooling level (SDK 4): proven by a read of 4, or on BYD100F by
+    // the car service's cooling range, and kept across restarts (SeatTopLevels). A write the car
+    // merely accepted never counts.
+    private volatile SeatTopLevels seatTops;
+    private final Object seatTopsLock = new Object();
+    private static final String SEAT_TOPS_FILE = "seats/top-levels.json";
     private volatile boolean seatCoolRangeRead;
     private volatile long seatCoolRangeRetryAtMs;
     /** The page polls state every few seconds; don't ask a car service that isn't ready each time. */
@@ -24733,9 +24741,11 @@ public class BydDataCollector {
 
     /** Highest cooling level of seat 1/2: 3 once the seat has proven it, otherwise 2. */
     public int getSeatCoolingTopLevel(int position) {
-        if (position < 1 || position > 2) return 2;
+        if (position < 1 || position > 2) return SeatTopLevels.USUAL;
         long now = SystemClock.elapsedRealtime();
-        if (!seatCoolMax[position - 1] && !seatCoolRangeRead && now >= seatCoolRangeRetryAtMs
+        SeatTopLevels tops = seatTops();
+        if (tops.top(position, false) < SeatTopLevels.THIRD && !seatCoolRangeRead
+                && now >= seatCoolRangeRetryAtMs
                 && com.overdrive.app.camera.DiLink100Platform.isByd100f()) {
             int max = SeatVentilationRange.readFrontMax();
             if (max == SeatVentilationRange.NOT_READ) {
@@ -24743,20 +24753,83 @@ public class BydDataCollector {
             } else {
                 seatCoolRangeRead = true;
                 if (max >= 3) {
-                    seatCoolMax[0] = true;
-                    seatCoolMax[1] = true;
+                    proveSeatTop(1, false, "the car service's range");
+                    proveSeatTop(2, false, "the car service's range");
                 }
                 logger.info("Seat cooling range from the car service: max=" + max);
             }
         }
-        return seatCoolMax[position - 1] ? 3 : 2;
+        proveSeatTopFromSnapshot(position, false);
+        return tops.top(position, false);
+    }
+
+    /**
+     * Highest heating level of seat 1/2: 3 once the seat has proven it (a read of BYD's
+     * SEAT_HEATING_LEVEL3, 4), otherwise 2. DiLink 5's heating getters answer 1..3, so its seats
+     * stay at 2.
+     */
+    public int getSeatHeatingTopLevel(int position) {
+        if (position < 1 || position > 2) return SeatTopLevels.USUAL;
+        proveSeatTopFromSnapshot(position, true);
+        return seatTops().top(position, true);
     }
 
     /** SDK cooling value as a level (-1 when unknown); a 4 proves the seat's max level. */
     private int coolLevelFromRaw(int position, int raw) {
         int level = seatCoolLevel(raw);
-        if (level == 3 && position >= 1 && position <= 2) seatCoolMax[position - 1] = true;
+        if (level == SeatTopLevels.THIRD) proveSeatTop(position, false, "read " + raw);
         return level;
+    }
+
+    /**
+     * SDK heating value as a level (-1 when unknown). On DiLink 3/4 a 4 is a seat's third level
+     * (BYD's SEAT_HEATING_LEVEL3) and proves it; DiLink 5 keeps 1 off, 2 low, 3 high.
+     */
+    private int heatLevelFromRaw(int position, int raw) {
+        int level = isDiLink5Vehicle()
+                ? (raw >= 1 && raw <= 3 ? raw - 1 : -1)
+                : SeatTopLevels.heatLevel(raw);
+        if (level == SeatTopLevels.THIRD) proveSeatTop(position, true, "read " + raw);
+        return level;
+    }
+
+    /**
+     * A seat whose published level is already 3 has its third level: a DiLink 5 bridge consumer
+     * gets the producer's reading of 4 that way, as a level, never as the raw read.
+     */
+    private void proveSeatTopFromSnapshot(int position, boolean heat) {
+        BydVehicleData current = snapshot.get();
+        int[] levels = current == null ? null : heat ? current.seatHeat : current.seatCool;
+        if (levels != null && levels.length >= position
+                && levels[position - 1] == SeatTopLevels.THIRD) {
+            proveSeatTop(position, heat, "its reading");
+        }
+    }
+
+    private void proveSeatTop(int position, boolean heat, String how) {
+        if (position < 1 || position > 2) return;
+        if (seatTops().prove(position, heat)) {
+            logger.info("Seat top level: " + (position == 1 ? "driver" : "passenger")
+                    + (heat ? " heating" : " ventilation") + " has a third level (" + how + ")");
+        }
+    }
+
+    private SeatTopLevels seatTops() {
+        SeatTopLevels tops = seatTops;
+        if (tops != null) return tops;
+        synchronized (seatTopsLock) {
+            if (seatTops == null) {
+                java.io.File file = null;
+                try {
+                    // The daemon keeps proofs on disk; the app process (DiLink 5's producer) in memory.
+                    if (!isMainAppProcess()) file = com.overdrive.app.util.ScratchRoot.file(SEAT_TOPS_FILE);
+                } catch (Throwable noProcess) {
+                    // A plain JVM: memory only.
+                }
+                seatTops = new SeatTopLevels(file);
+            }
+            return seatTops;
+        }
     }
 
     /** SDK cooling 1 off, 2 low, 3 high, 4 max as level 0..3, or -1. */

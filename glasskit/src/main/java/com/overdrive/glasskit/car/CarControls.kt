@@ -66,6 +66,11 @@ object CarControls {
         val parkedOnly: Boolean,
         /** Only a plug-in hybrid has it. */
         val hybrid: Boolean,
+        /**
+         * seat-levels: how many of a [Kind.CYCLE]'s [options] every car takes, the first ones; the rest only a car that
+         * has them ([com.overdrive.glasskit.card.CardControls.more]: a seat with a third level).
+         */
+        val usual: Int = options.size,
     ) {
         /** Whether sending [arg] needs a hold. */
         fun needsHold(arg: Int): Boolean = if (kind == Kind.TOGGLE && arg == 0) holdOff else holdOn
@@ -82,9 +87,9 @@ object CarControls {
         Control(id, group, label, icon, Kind.TOGGLE, state, emptyList(), 0, 1, 1, false, holdOn, holdOff, lock, parked, hybrid)
 
     private fun cycle(id: String, group: Group, label: Int, icon: Icon, state: String?, vararg options: Option,
-                      lock: Lock = Lock.CAR, hybrid: Boolean = false) =
+                      lock: Lock = Lock.CAR, hybrid: Boolean = false, usual: Int = options.size) =
         Control(id, group, label, icon, Kind.CYCLE, state, options.toList(), 0, options.size - 1, 1, false, false, false,
-            lock, false, hybrid)
+            lock, false, hybrid, usual)
 
     private fun step(id: String, group: Group, label: Int, icon: Icon, state: String?, min: Int, max: Int, step: Int,
                      relative: Boolean, lock: Lock) =
@@ -93,6 +98,8 @@ object CarControls {
     private fun o(value: String, label: Int) = Option(value, label)
 
     private val OFF_LOW_HIGH = arrayOf(o("off", R.string.cv_w_off), o("low", R.string.cv_w_low), o("high", R.string.cv_w_high))
+    /** seat-levels: max is a seat's third level, offered only where the seat has one ([Control.usual] 3). */
+    private val SEAT_LEVELS = arrayOf(*OFF_LOW_HIGH, o("max", R.string.cv_w_max))
 
     val ALL: List<Control> = listOf(
         // ── Doors & windows ──────────────────────────────────────────────────────────────────────────────────────
@@ -133,10 +140,14 @@ object CarControls {
         toggle("fan_only", Group.CLIMATE, R.string.cc_fan_only, Icon.FAN, null, lock = Lock.CLIMATE),
 
         // ── Seats ────────────────────────────────────────────────────────────────────────────────────────────────
-        cycle("seat_heat_driver", Group.SEATS, R.string.cc_seat_heat_driver, Icon.SEAT_HEAT, "seat_heat_driver", *OFF_LOW_HIGH, lock = Lock.CLIMATE),
-        cycle("seat_heat_passenger", Group.SEATS, R.string.cc_seat_heat_passenger, Icon.SEAT_HEAT, "seat_heat_passenger", *OFF_LOW_HIGH, lock = Lock.CLIMATE),
-        cycle("seat_vent_driver", Group.SEATS, R.string.cc_seat_vent_driver, Icon.SEAT_VENT, "seat_vent_driver", *OFF_LOW_HIGH, lock = Lock.CLIMATE),
-        cycle("seat_vent_passenger", Group.SEATS, R.string.cc_seat_vent_passenger, Icon.SEAT_VENT, "seat_vent_passenger", *OFF_LOW_HIGH, lock = Lock.CLIMATE),
+        cycle("seat_heat_driver", Group.SEATS, R.string.cc_seat_heat_driver, Icon.SEAT_HEAT, "seat_heat_driver", *SEAT_LEVELS, lock = Lock.CLIMATE,
+            usual = 3),
+        cycle("seat_heat_passenger", Group.SEATS, R.string.cc_seat_heat_passenger, Icon.SEAT_HEAT, "seat_heat_passenger", *SEAT_LEVELS, lock = Lock.CLIMATE,
+            usual = 3),
+        cycle("seat_vent_driver", Group.SEATS, R.string.cc_seat_vent_driver, Icon.SEAT_VENT, "seat_vent_driver", *SEAT_LEVELS, lock = Lock.CLIMATE,
+            usual = 3),
+        cycle("seat_vent_passenger", Group.SEATS, R.string.cc_seat_vent_passenger, Icon.SEAT_VENT, "seat_vent_passenger", *SEAT_LEVELS, lock = Lock.CLIMATE,
+            usual = 3),
 
         // ── Driving ──────────────────────────────────────────────────────────────────────────────────────────────
         cycle("drive_mode", Group.DRIVING, R.string.cc_drive_mode, Icon.DRIVE, "drive_mode",

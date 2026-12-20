@@ -26,7 +26,9 @@ import java.util.Calendar;
  * no route for the Rotate screen key), {@code rotatefail} (its setter refuses) and {@code rotatestuck} (the screen stays
  * put); otherwise a turn turns the emulator's display. lv2-seatvent: {@code novent} is a car without ventilated seats
  * (no ventilation level, and the command not supported); seatcaps: {@code noheat} likewise for seat heating, and both
- * tell the launcher the seats lack it (VehicleSnapshot.seatHeatFitted). lv2-seatmem: {@code nomemory} is a car without seat memory,
+ * tell the launcher the seats lack it (VehicleSnapshot.seatHeatFitted); seat-levels: {@code heat3} and {@code vent3} are
+ * a car whose seats' heating or ventilation has a third level (VehicleSnapshot.seatHeatTop, seatVentTop 3; two
+ * otherwise, and the seat route refuses a level above them, as core's does). lv2-seatmem: {@code nomemory} is a car without seat memory,
  * {@code seatoff} one that is off for a recall, {@code seatmoving} one whose seat is moving; a recall within 2 s of the
  * last is "just sent". lv2-power: {@code bus} is a DiLink 3/4 battery-electric car: its power reaches the snapshot as the
  * engine device's bus power through core's own reading of it (the collector's 5 s poll), not as the scene's figure.
@@ -150,6 +152,11 @@ public final class DebugCar implements DebugCarHooks {
     }
 
     /** lv2-drive2: a modifier word after the scene ("drive phev rhd"). */
+    /** seat-levels: the seats' top heating ([heat]) or ventilation level on this scene: 3 with heat3 / vent3, else 2. */
+    private int seatTop(boolean heat) {
+        return has(heat ? "heat3" : "vent3") ? 3 : 2;
+    }
+
     private boolean has(String word) {
         String sc = scene;
         if (sc == null) return false;
@@ -223,6 +230,8 @@ public final class DebugCar implements DebugCarHooks {
         for (int i = 0; i < 2; i++) {
             o.seatHeatFitted[i] = has("noheat") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
             o.seatVentFitted[i] = has("novent") ? VehicleSnapshot.NO : VehicleSnapshot.YES;
+            o.seatHeatTop[i] = seatTop(true); // seat-levels
+            o.seatVentTop[i] = seatTop(false);
         }
         o.steeringHeat = steering ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
@@ -366,6 +375,8 @@ public final class DebugCar implements DebugCarHooks {
             if (!heat && !"ventilation".equals(action)) return reply(false, "not_supported", "Not on the debug car");
             if (!heat && has("novent")) return reply(false, "not_supported", "No ventilated seats");
             if (heat && has("noheat")) return reply(false, "not_supported", "No heated seats"); // seatcaps
+            // seat-levels: core's route refuses a level above the seat's top
+            if (level < 0 || level > seatTop(heat)) return reply(false, "failed", "Seat level must be 0-" + seatTop(heat));
             // what the car was asked, for the emulator check of seats and sides
             android.util.Log.i("DebugCar", "seat " + action + " position=" + pos + " level=" + level);
             later(() -> {
@@ -457,7 +468,11 @@ public final class DebugCar implements DebugCarHooks {
     private JSONObject catalog(String entity, String payload, boolean drive) {
         android.util.Log.i("DebugCar", "control " + entity + " " + payload);
         boolean on = "on".equals(payload) || "open".equals(payload);
-        int level = "high".equals(payload) ? 2 : "low".equals(payload) ? 1 : 0;
+        int level = "max".equals(payload) ? 3 : "high".equals(payload) ? 2 : "low".equals(payload) ? 1 : 0;
+        // seat-levels: the catalog takes "max" only on a seat with a third level
+        if (level == 3 && entity.startsWith("seat_") && level > seatTop(entity.startsWith("seat_heat_"))) {
+            return reply(false, "failed", "No third level");
+        }
         switch (entity) {
             case "drive_mode": later(() -> driveMode = payload); return reply(true, "success", "Drive mode");
             case "regen_level": later(() -> regen = payload); return reply(true, "success", "Regen");

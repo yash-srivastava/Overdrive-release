@@ -88,6 +88,11 @@ public class DiLink5SeatsTest {
                 RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_VENT, 0, 1)));
         assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"ventilation\",\"position\":2,\"level\":0}"},
                 RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_VENT, 1, 0)));
+        // seat-levels: a third level goes to the seat route, which takes it only on a seat that proved one.
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"heating\",\"position\":1,\"level\":3}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_HEAT, 0, 3)));
+        assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"ventilation\",\"position\":2,\"level\":3}"},
+                RailsSeatRouteAccess.route(VehicleCommand.seat(VehicleCommand.SEAT_SET_VENT, 1, 3)));
         // The bar's Seat memory key: the Vehicle screen's memory tiles' own request (a memory position, not a seat).
         assertArrayEquals(new String[] {"/api/vehicle/seat", "{\"action\":\"position\",\"position\":1}"},
                 RailsSeatRouteAccess.route(VehicleCommand.seatMemory(false, 1)));
@@ -135,7 +140,7 @@ public class DiLink5SeatsTest {
                 + "                    cmd = new VehicleCommandRouter.SeatHeatCommand(position, level,"));
         String router = read("app/src/main/java/com/overdrive/app/byd/routing/VehicleCommandRouter.java");
         assertTrue(router.contains(
-                "public boolean executeViaSdk(BydDataCollector c) { return c.setSeatHeating(position, level); }"));
+                "public boolean executeViaSdk(BydDataCollector c) { return c.setSeatHeating(position, sdkLevel); }"));
         assertTrue(router.contains(
                 "public boolean executeViaSdk(BydDataCollector c) { return c.setSeatVentilation(position, sdkLevel); }"));
         // The SDK calls, named as BYD names them on DiLink 3 and DiLink 5 (seat 1 driver, 2 passenger).

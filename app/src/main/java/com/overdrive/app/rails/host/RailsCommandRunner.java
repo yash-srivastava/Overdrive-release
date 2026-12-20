@@ -665,7 +665,8 @@ final class RailsCommandRunner {
                 return climate(toggle("steering_heat", c.intArg), READBACK_MS);
             case VehicleCommand.SEAT_SET_HEAT:
             case VehicleCommand.SEAT_SET_VENT: {
-                // The seat path takes levels 0..2 (off, low, high), as the car reports them.
+                // The seat path takes levels 0..2 (off, low, high), as the car reports them, and 3 on a seat that
+                // proved a third level (the seat route refuses a level above the seat's top).
                 if (c.intArg != 0 && c.intArg != 1) throw new IllegalArgumentException("seat");
                 if (c.intArg2 < 0 || c.intArg2 > SEAT_LEVEL_MAX) throw new IllegalArgumentException("seat level");
                 String action = c.type == VehicleCommand.SEAT_SET_HEAT ? "heating" : "ventilation";
@@ -716,8 +717,8 @@ final class RailsCommandRunner {
 
     /** How long a climate control's new state may take to read back. */
     private static final long READBACK_MS = 6_000L;
-    /** The highest seat heat or ventilation level the car has. */
-    private static final int SEAT_LEVEL_MAX = 2;
+    /** The highest seat heat or ventilation level any car has; a seat's own top is the seat route's to check. */
+    private static final int SEAT_LEVEL_MAX = 3;
 
     private static Route climate(String body, long readbackMs) {
         return new Route("/api/vehicle/climate", body, null, readbackMs, false);
