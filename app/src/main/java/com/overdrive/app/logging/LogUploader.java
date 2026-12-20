@@ -306,6 +306,20 @@ public final class LogUploader {
     private static final Pattern GPS_FIELD_REDACTOR = Pattern.compile(
             "(?i)(\\b(?:lat(?:itude)?|lon(?:gitude)?|lng)\"?\\s*[:=]\\s*\"?)" + COORDINATE);
 
+    // A 6-group MAC (aa:bb:cc:dd:ee:ff or aa-bb-…); never part of a longer hex run, so hex dumps stay whole.
+    private static final Pattern MAC_REDACTOR = Pattern.compile(
+            "(?i)(?<![0-9a-f]|[0-9a-f][:-])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f]|[:-][0-9a-f])");
+
+    /** Replaces MAC-shaped tokens with {@code [REDACTED_MAC]}. */
+    public static String redactMacs(String s) {
+        return s == null ? null : MAC_REDACTOR.matcher(s).replaceAll("[REDACTED_MAC]");
+    }
+
+    /** The upload redaction, for a log line written by code outside this package. */
+    public static String redactLine(String s) {
+        return redact(s);
+    }
+
     // Validate colon-separated candidates without DNS or confusing timestamps/MACs with IPv6.
     private static String redactIpv6(String text) {
         Matcher matcher = IPV6_CANDIDATE.matcher(text);
@@ -334,6 +348,7 @@ public final class LogUploader {
         out = REDACTORS[1].matcher(out).replaceAll("$1[REDACTED]");
         out = redactIpv6(out); // before IPv4, to cover IPv4-mapped IPv6 literals
         out = out.replace("[[REDACTED_IP]]", "[REDACTED_IP]");
+        out = redactMacs(out);
         out = IPV4_REDACTOR.matcher(out).replaceAll("[REDACTED_IP]");
         out = HOST_PORT_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
         out = DNS_HOST_REDACTOR.matcher(out).replaceAll("$1[REDACTED_HOST]");

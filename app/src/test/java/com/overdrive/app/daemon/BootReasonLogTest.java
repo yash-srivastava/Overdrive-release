@@ -4,7 +4,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayDeque;
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import org.junit.Test;
 
 public class BootReasonLogTest {
@@ -52,6 +55,59 @@ public class BootReasonLogTest {
             BootReasonLog.pushTail(ring, l, 3, 4);
         }
         assertEquals(Arrays.asList("b", "c", "dddd…"), Arrays.asList(ring.toArray()));
+    }
+
+    @Test
+    public void kernelLinesLoseAddresses() {
+        String s = BootReasonLog.scrub("[ 12.3] wlan0: associated with 0a:1b:2c:3d:4e:5f bssid 0A1B2C3D4E5F");
+        assertTrue(s, !s.contains("0a:1b") && !s.contains("0A1B2C3D4E5F"));
+        assertTrue(s, s.contains("[REDACTED_MAC]"));
+    }
+
+    @Test
+    public void preambleOnlyIsNotLabelledKernelLog() {
+        BootReasonLog.KmsgRead r = BootReasonLog.parse(Arrays.asList(
+                "Drop box contents: 0 entries", "(No entries found.)"));
+        List<String> out = BootReasonLog.describe(r, 0);
+        assertEquals(1, out.size());
+        assertEquals("BootReason: previous kernel log not in dropbox; dumpsys said: Drop box contents: 0 entries",
+                out.get(0));
+    }
+
+    @Test
+    public void keepsOnlyNewestEntryTail() {
+        BootReasonLog.KmsgRead r = BootReasonLog.parse(Arrays.asList(
+                "Drop box contents: 2 entries",
+                "========================================",
+                "2026-12-19 10:00:00 SYSTEM_LAST_KMSG (text, 10 bytes)",
+                "old line",
+                "========================================",
+                "2026-12-20 08:41:00 SYSTEM_LAST_KMSG (text, 10 bytes)",
+                "[ 1.0] new line"));
+        assertEquals("2026-12-20 08:41:00 SYSTEM_LAST_KMSG (text, 10 bytes)", r.header);
+        assertEquals(Arrays.asList("[ 1.0] new line"), r.tail);
+        List<String> out = BootReasonLog.describe(r, 0);
+        assertTrue(out.get(0), out.get(0).startsWith("BootReason: kernel log entry 2026-12-20 08:41:00"));
+        assertEquals("BootReason:   [ 1.0] new line", out.get(1));
+    }
+
+    @Test
+    public void timeoutIsSaidPlainly() {
+        BootReasonLog.KmsgRead r = BootReasonLog.parse(Arrays.asList(
+                "2026-12-20 08:41:00 SYSTEM_LAST_KMSG (text, 10 bytes)", "partial"));
+        r.timedOut = true;
+        assertEquals(Arrays.asList("BootReason: previous kernel log: dumpsys timed out after 8 s"),
+                BootReasonLog.describe(r, 0));
+    }
+
+    @Test
+    public void entryAgeAgainstBootStart() throws Exception {
+        long at = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).parse("2026-12-20 08:41:00").getTime();
+        String h = "2026-12-20 08:41:00 SYSTEM_LAST_KMSG (text, 1 bytes)";
+        assertEquals("written 60 s after this boot started", BootReasonLog.entryAge(h, at - 60_000));
+        assertEquals("written 3600 s BEFORE this boot started: an earlier boot's",
+                BootReasonLog.entryAge(h, at + 3_600_000));
+        assertEquals("entry time unknown", BootReasonLog.entryAge("junk", 0));
     }
 
     @Test

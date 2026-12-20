@@ -139,4 +139,19 @@ public class LogUploaderRedactionTest {
         Files.write(log.toPath(), (raw + "\nready\n").getBytes(StandardCharsets.UTF_8));
         assertEquals("ready\n", LogUploader.readRedactedTail(log.getPath(), 12));
     }
+
+    @Test
+    public void masksMacsButKeepsTimestampsAndLongerHexRuns() {
+        String raw = "[2026-12-20 08:38:06.327] BT: 0A:1b:2C:3d:4E:5f connected; wlan aa-bb-cc-dd-ee-ff\n"
+                + "CAN 237/0 data=01:02:03:04:05:06:07:08 at 08:38:12\n"
+                + "uuid 12:34:56:78:9a:bc:de ok\n";
+        String r = LogUploader.redact(raw);
+        assertFalse(r, r.contains("0A:1b:2C"));
+        assertFalse(r, r.contains("aa-bb-cc"));
+        assertTrue(r, r.contains("BT: [REDACTED_MAC] connected; wlan [REDACTED_MAC]"));
+        assertTrue(r, r.contains("[2026-12-20 08:38:06.327]"));
+        assertTrue(r, r.contains("data=01:02:03:04:05:06:07:08") || r.contains("[REDACTED_IP]"));
+        assertTrue(r, r.contains("12:34:56:78:9a:bc:de"));
+        assertTrue(r, r.contains("at 08:38:12"));
+    }
 }
