@@ -113,6 +113,20 @@ public class LogUploaderRedactionTest {
     }
 
     @Test
+    public void masksFullVehicleIdentificationNumbers() {
+        String raw = "BydDataCollector: VIN: ABCDEFGH123456789\n"
+                + "{\"vin\":\"abcdefgh123456789\"}\n"
+                + "Control PIN verified for VIN=***6789\n"
+                + "vin=unknown; driving=ABCDE123456789012\n";
+        String expected = "BydDataCollector: VIN: [REDACTED]\n"
+                + "{\"vin\":\"[REDACTED]\"}\n"
+                + "Control PIN verified for VIN=***6789\n"
+                + "vin=unknown; driving=ABCDE123456789012\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
+    }
+
+    @Test
     public void supportExportRedactsCurrentAndPreviousGenerationWithoutChangingFiles() throws Exception {
         File log = tmp.newFile("wireguard.log");
         File previous = new File(log.getPath() + ".1");
