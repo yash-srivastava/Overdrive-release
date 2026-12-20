@@ -82,6 +82,10 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         fun enableAccessibilityHelper(isCurrent: () -> Boolean): Boolean
         /** DiLink 5 Park + stationary, for a write that can raise Android's dialog. Unknown is false. */
         fun parkedForWirelessPrompt(): Boolean = false
+        /** Port 5555 refuses after a dispatched restore: true when shell commands switch to wireless debugging. */
+        fun useTlsShellAfterRefusal(): Boolean = false
+        /** Shell commands already use wireless debugging on this boot. */
+        fun tlsShellInUse(): Boolean = false
     }
 
     enum class WriteResult { CONFIRMED, REJECTED, UNCERTAIN }
@@ -917,6 +921,9 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
 
     private fun attemptTransport(session: Session): Result {
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
+        // Commands already run over wireless debugging, which stays on: another tcpip:5555 would
+        // only restart adbd and stop the helpers started over it.
+        if (session.owner == Owner.AUTOMATIC && gateway.tlsShellInUse()) return Result(Outcome.RESTORED)
         val first = gateway.discover(session.cancelled, includeProperty = true)
         if (first is DiLink5AdbRecoveryDiscovery.Result.Cancelled) return Result(Outcome.CANCELLED)
         if (first is DiLink5AdbRecoveryDiscovery.Result.NoValidatedWifi) return Result(Outcome.NO_VALIDATED_WIFI)
@@ -952,7 +959,11 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
 
     private fun completePostOpen(session: Session): Result {
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
-        if (!proveFreshClassicAfterRestart(session)) return Result(Outcome.TRANSPORT_FAILURE)
+        if (!proveFreshClassicAfterRestart(session)) {
+            // Firmware that blocks 5555: keep wireless debugging on, shell commands run over it.
+            return if (sessionFresh(session) && gateway.useTlsShellAfterRefusal()) Result(Outcome.RESTORED)
+            else Result(Outcome.TRANSPORT_FAILURE)
+        }
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
         val helper = bootstrapHelpersForCurrentNetwork(session)
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
@@ -1275,6 +1286,12 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         } catch (_: Throwable) {
             false
         }
+
+        // Only a refused connect counts: a port that times out may be a wedged adbd.
+        override fun useTlsShellAfterRefusal(): Boolean =
+            DiLink5ClassicAdbRestart.adbPortRefusedNow() && AdbTlsShell.noteClassicRefused(context)
+
+        override fun tlsShellInUse(): Boolean = AdbTlsShell.classicRefusedThisBoot(context)
 
         override fun helpersHealthy(): Boolean = try {
             val result = executor.executeSync("pidof byd_cam_daemon", 3_000)

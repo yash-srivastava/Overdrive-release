@@ -18,7 +18,10 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
-/** Local-only TLS 1.3 ADB transport used to request the classic network listener. */
+/**
+ * Local-only TLS 1.3 ADB transport: requests the classic network listener, or runs one shell
+ * command. [streamTimeoutMs] bounds each read once the service is open.
+ */
 class AdbTlsTransport(
     private val identity: AdbIdentityProvider.Identity,
     private val certificate: X509Certificate,
@@ -26,6 +29,7 @@ class AdbTlsTransport(
     private val socketTimeoutMs: Int = 5_000,
     private val attemptTimeoutMs: Int = 30_000,
     private val monotonicNanos: () -> Long = System::nanoTime,
+    private val streamTimeoutMs: Int = socketTimeoutMs,
 ) : AutoCloseable {
     sealed class Result(open val openDispatched: Boolean) {
         data object RestartObserved : Result(true)
@@ -46,7 +50,28 @@ class AdbTlsTransport(
     private val cancelled = AtomicBoolean(false)
     @Volatile private var activeSocket: Socket? = null
 
-    fun openClassicListener(address: InetAddress, port: Int): Result {
+    /** One service request: its destination, stream bounds and early end (see AdbWireProtocol.openService). */
+    private class Service(
+        val destination: String,
+        val maxPackets: Int = AdbWireProtocol.MAX_SERVICE_PACKETS,
+        val maxStreamBytes: Int = AdbWireProtocol.MAX_STREAM_BYTES,
+        val endsStream: (ByteArray) -> Boolean = { false },
+    )
+
+    fun openClassicListener(address: InetAddress, port: Int): Result =
+        exchange(address, port, Service("tcpip:5555"))
+
+    /** Runs `shell:<command>`; [Result.Complete] carries its output up to where [endsStream] stopped it. */
+    fun runShell(
+        address: InetAddress,
+        port: Int,
+        command: String,
+        endsStream: (ByteArray) -> Boolean,
+    ): Result = exchange(
+        address, port, Service("shell:$command", Int.MAX_VALUE, SHELL_OUTPUT_BYTES, endsStream),
+    )
+
+    private fun exchange(address: InetAddress, port: Int, service: Service): Result {
         if (port !in 1..65535 || !isLocalAddress(address)) {
             return Result.TransportFailure("non_local_endpoint")
         }
@@ -90,7 +115,7 @@ class AdbTlsTransport(
             if (response.command == AdbWireProtocol.CNXN ||
                 response.command == AdbWireProtocol.AUTH
             ) {
-                return authenticate(plain, deadlineNanos, response) {
+                return authenticate(plain, deadlineNanos, response, service) {
                     openDispatched = true
                 }
             }
@@ -121,7 +146,7 @@ class AdbTlsTransport(
             applyRemainingTimeout(tls, deadlineNanos)
             tls.startHandshake()
             beforeIo(tls, deadlineNanos)
-            authenticate(tls, deadlineNanos, null) { openDispatched = true }
+            authenticate(tls, deadlineNanos, null, service) { openDispatched = true }
         } catch (_: CancelledException) {
             Result.Cancelled(openDispatched)
         } catch (_: DeadlineException) {
@@ -149,6 +174,7 @@ class AdbTlsTransport(
         socket: Socket,
         deadlineNanos: Long,
         firstPacket: AdbWireProtocol.Packet?,
+        service: Service,
         onOpenDispatching: () -> Unit,
     ): Result {
         val input = socket.inputStream
@@ -164,10 +190,13 @@ class AdbTlsTransport(
                     val stream = AdbWireProtocol.openService(
                         input,
                         output,
-                        "tcpip:5555",
+                        service.destination,
                         minOf(packet.arg0, AdbWireProtocol.VERSION),
-                        beforeIo = { beforeIo(socket, deadlineNanos) },
+                        maxPackets = service.maxPackets,
+                        maxStreamBytes = service.maxStreamBytes,
+                        beforeIo = { beforeIo(socket, deadlineNanos, streamTimeoutMs) },
                         onOpenDispatching = onOpenDispatching,
+                        endsStream = service.endsStream,
                     )
                     return when (stream) {
                         is AdbWireProtocol.StreamResult.Complete -> Result.Complete(stream.payload)
@@ -222,13 +251,13 @@ class AdbTlsTransport(
         return Result.TransportFailure("handshake_packet_limit")
     }
 
-    private fun beforeIo(socket: Socket, deadlineNanos: Long) {
+    private fun beforeIo(socket: Socket, deadlineNanos: Long, timeoutMs: Int = socketTimeoutMs) {
         checkCancelled()
-        applyRemainingTimeout(socket, deadlineNanos)
+        applyRemainingTimeout(socket, deadlineNanos, timeoutMs)
     }
 
-    private fun applyRemainingTimeout(socket: Socket, deadlineNanos: Long) {
-        socket.soTimeout = minOf(socketTimeoutMs, remainingMillis(deadlineNanos)).coerceAtLeast(1)
+    private fun applyRemainingTimeout(socket: Socket, deadlineNanos: Long, timeoutMs: Int = socketTimeoutMs) {
+        socket.soTimeout = minOf(timeoutMs, remainingMillis(deadlineNanos)).coerceAtLeast(1)
     }
 
     private fun remainingMillis(deadlineNanos: Long): Int {
@@ -269,6 +298,8 @@ class AdbTlsTransport(
 
     companion object {
         private val CHAR_PASSWORD = "adb-local".toCharArray()
+        /** Bounds one shell command's output; far above any command OverDrive runs. */
+        private const val SHELL_OUTPUT_BYTES = 16 * 1_048_576
 
         fun isLocalAddress(address: InetAddress): Boolean =
             address.isLoopbackAddress || try {

@@ -10,6 +10,7 @@ import com.overdrive.app.launcher.ZrokLauncher
 import com.overdrive.app.launcher.TailscaleLauncher
 import com.overdrive.app.launcher.TunnelLauncher
 import com.overdrive.app.launcher.WireGuardLauncher
+import com.overdrive.app.launcher.adb.AdbTlsShell
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.telegram.config.UnifiedTelegramConfig
 import com.overdrive.app.ui.model.DaemonType
@@ -1746,6 +1747,9 @@ class DaemonStartupManager(
                 }
                 if (!AdbShellExecutor.isAdbPortClosedNow()) {
                     adbLauncher.snapshotProcessTable { /* Connection notification replays stages. */ }
+                } else if (AdbTlsShell.classicRefusedThisBoot(context)) {
+                    // Wireless debugging sends no connection event: a probe that answers replays them.
+                    adbLauncher.snapshotProcessTable { if (it != null) replayDeferredStarts(0L) }
                 }
                 healthCheckHandler.postDelayed(this, STAGED_PROBE_RETRY_MS / 2)
             }

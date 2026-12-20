@@ -3,10 +3,12 @@ package com.overdrive.app.launcher
 import android.content.Context
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.launcher.adb.AdbIdentityProvider
+import com.overdrive.app.launcher.adb.AdbTlsShell
 import com.overdrive.app.launcher.adb.DiLink5AdbAutomaticRecoveryGate
 import com.overdrive.app.launcher.adb.AdbRecoveryManager
 import com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore
 import com.overdrive.app.launcher.adb.DiLink5ClassicAdbFallback
+import com.overdrive.app.launcher.adb.DiLink5ClassicAdbRestart
 import dadb.AdbKeyPair
 import dadb.Dadb
 import java.net.Socket
@@ -382,9 +384,11 @@ class AdbShellExecutor @JvmOverloads constructor(
             val t0 = System.currentTimeMillis()
             try {
                 logger.debug(TAG, "adb#$seq RUN [${Thread.currentThread().name}]")
-                val conn = acquireConnection()
+                val conn = if (useTlsShell()) null else acquireConnection()
                 val tConn = System.currentTimeMillis() - t0
-                val result = shellGuarded(conn, command, deadlineMs, seq)
+                // A command logged under another name carries secrets (see executeSensitive).
+                val result = if (conn == null) shellOverTls(command, deadlineMs, seq, commandForLog != command)
+                    else shellGuarded(conn, command, deadlineMs, seq)
                 logger.debug(TAG, "adb#$seq DONE conn=${tConn}ms total=${System.currentTimeMillis() - t0}ms exit=${result.exitCode}")
 
                 if (result.exitCode == 0) {
@@ -403,8 +407,7 @@ class AdbShellExecutor @JvmOverloads constructor(
     fun executeSync(command: String, deadlineMs: Long = DEFAULT_DEADLINE_MS): ShellResult {
         logger.debug(TAG, "Executing sync: $command")
         val seq = cmdSeq.incrementAndGet()
-        val conn = acquireConnection()
-        val result = shellGuarded(conn, command, deadlineMs, seq)
+        val result = runShell(command, deadlineMs) { seq }
         return ShellResult(result.exitCode, result.allOutput)
     }
 
@@ -455,7 +458,6 @@ class AdbShellExecutor @JvmOverloads constructor(
             val eofMarker = "__ADB_SCRIPT_EOF_${nonce}__"
             try {
                 logger.debug(TAG, "Executing script via $scriptPath (${scriptBody.length} bytes)")
-                val conn = acquireConnection()
 
                 // Write via a heredoc — the heredoc body comes from stdin
                 // not argv, so a `pkill -f cam_daemon` pattern inside the
@@ -466,7 +468,7 @@ class AdbShellExecutor @JvmOverloads constructor(
                 val writeCmd = "cat > $scriptPath <<'$eofMarker'\n" +
                         scriptBody +
                         "\n$eofMarker"
-                val writeResult = shellGuarded(conn, writeCmd, DEFAULT_DEADLINE_MS, seq)
+                val writeResult = runShell(writeCmd, DEFAULT_DEADLINE_MS) { seq }
                 if (writeResult.exitCode != 0) {
                     // Best-effort cleanup of any partial write
                     tryCleanupScript(scriptPath)
@@ -484,13 +486,10 @@ class AdbShellExecutor @JvmOverloads constructor(
                 // Re-acquire: the write above may have invalidated the shared
                 // connection on failure paths that still threw past us; the
                 // holder gives back either the same connection or a fresh one.
-                val runConn = acquireConnection()
-                val runResult = shellGuarded(
-                    runConn,
+                val runResult = runShell(
                     "trap 'rm -f $scriptPath' EXIT; sh $scriptPath",
                     runDeadlineMs,
-                    seq
-                )
+                ) { seq }
 
                 if (runResult.exitCode == 0) {
                     callback.onSuccess(runResult.allOutput)
@@ -509,8 +508,7 @@ class AdbShellExecutor @JvmOverloads constructor(
     /** Best-effort rm of a leftover script tmpfile; swallows every failure. */
     private fun tryCleanupScript(scriptPath: String) {
         try {
-            val conn = acquireConnection()
-            shellGuarded(conn, "rm -f $scriptPath 2>/dev/null", DEFAULT_DEADLINE_MS, cmdSeq.incrementAndGet())
+            runShell("rm -f $scriptPath 2>/dev/null", DEFAULT_DEADLINE_MS) { cmdSeq.incrementAndGet() }
         } catch (ignored: Exception) {
         }
     }
@@ -567,6 +565,17 @@ class AdbShellExecutor @JvmOverloads constructor(
                 // nothing (a mutating command must never start after its
                 // failure was already reported).
                 if (settled.get()) return@submit
+                if (useTlsShell()) {
+                    // Its own connection, bounded by the remaining budget: no watchdog needed.
+                    if (!setupWatchdog.cancel(false)) return@submit
+                    val result = shellOverTls(command, remainingMs().coerceAtLeast(1L), seq, sensitive = false)
+                    if (settled.compareAndSet(false, true)) {
+                        logger.debug(TAG, "adb#$seq DONE-BULK total=${System.currentTimeMillis() - t0}ms exit=${result.exitCode}")
+                        if (result.exitCode == 0) callback.onSuccess(result.allOutput)
+                        else callback.onError(ErrorCode.COMMAND_FAILED, "Exit code ${result.exitCode}: ${result.allOutput}")
+                    }
+                    return@submit
+                }
 
                 // Ensure the control lane is healthy first. Same ADB key, so
                 // the bulk connect below can't stall on an unauthorized-key
@@ -712,7 +721,6 @@ class AdbShellExecutor @JvmOverloads constructor(
 
     fun killProcess(processName: String): Boolean {
         return try {
-            val conn = acquireConnection()
             // ps+awk+kill instead of pkill -f. dadb.shell runs `shell:cmd`
             // over ADB which is equivalent to `sh -c "<cmd>"`. With
             // pkill -f, the wrapper sh's argv contains the literal
@@ -724,7 +732,7 @@ class AdbShellExecutor @JvmOverloads constructor(
                 "| awk '{print \$1}' | while read pid; do " +
                 "if [ \"\$pid\" != \"\$MY_PID\" ]; then kill -9 \$pid 2>/dev/null; fi; done; " +
                 "echo done"
-            val result = shellGuarded(conn, cmd, DEFAULT_DEADLINE_MS, cmdSeq.incrementAndGet())
+            val result = runShell(cmd, DEFAULT_DEADLINE_MS) { cmdSeq.incrementAndGet() }
             result.exitCode == 0
         } catch (e: Exception) {
             logger.error(TAG, "Failed to kill process: $processName", e)
@@ -799,6 +807,7 @@ class AdbShellExecutor @JvmOverloads constructor(
         val gen = connectionGeneration.incrementAndGet()
         val conn = SharedConn(dadb, gen, System.currentTimeMillis())
         sharedConn = conn
+        AdbTlsShell.noteClassicConnected(context)
         isAuthPending.set(false)
         wasAuthGranted.set(true)
         pollingStarted.set(false)
@@ -924,6 +933,28 @@ class AdbShellExecutor @JvmOverloads constructor(
             }
         }
     }
+
+    /**
+     * DiLink 5 firmware that kept 5555 refused after the TLS restore this boot: commands go over
+     * wireless debugging. Recovery probes (automatic requests off) always test the classic port.
+     */
+    private fun useTlsShell(): Boolean =
+        sharedConn == null && automaticRecoveryRequestsAllowed &&
+            AdbTlsShell.classicRefusedThisBoot(context) && DiLink5ClassicAdbRestart.adbPortRefusedNow()
+
+    /** [command] over wireless debugging, in dadb's shape so callers stay unchanged. */
+    private fun shellOverTls(command: String, deadlineMs: Long, seq: Int, sensitive: Boolean): dadb.AdbShellResponse {
+        logger.debug(TAG, "adb#$seq over wireless debugging: port $ADB_PORT refused after the TLS restore")
+        val response = AdbTlsShell.get(context).run(
+            com.overdrive.app.util.ScratchRoot.prepare(command), deadlineMs, advertisedAllowed = !sensitive,
+        )
+        return dadb.AdbShellResponse(response.output, "", response.exitCode)
+    }
+
+    /** One command on the shared classic connection, or over wireless debugging (see [useTlsShell]). */
+    private inline fun runShell(command: String, deadlineMs: Long, seq: () -> Int): dadb.AdbShellResponse =
+        if (useTlsShell()) shellOverTls(command, deadlineMs, seq(), sensitive = false)
+        else acquireConnection().let { shellGuarded(it, command, deadlineMs, seq()) }
 
     private fun isDiLink5AutomaticRestoreEnabled(): Boolean {
         val isDiLink5 = try {
