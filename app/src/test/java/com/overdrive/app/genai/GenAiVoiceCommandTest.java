@@ -300,6 +300,13 @@ public class GenAiVoiceCommandTest {
     }
 
     @Test
+    public void theToolDescriptionNamesTurningTheWholeCarOff() throws Exception {
+        String description = GenAiVoiceCommand.openAiTool().getString("description");
+        assertTrue(description.contains("vehicle.power_off"));
+        assertTrue(description.contains("the car itself asks for a yes first"));
+    }
+
+    @Test
     public void theToolTellsTheModelToCarryANewlyNamedMapIntoTheConfirmation() throws Exception {
         String description = GenAiVoiceCommand.openAiTool().getString("description");
         assertTrue(description.contains("the same fields and its confirm_token"));

@@ -1514,6 +1514,9 @@ public final class BydCloudClient {
         if ("OPENTRUNK".equals(commandType) || "CLOSETRUNK".equals(commandType)) {
             return DrivingSafetyGuard.GUARD_TRUNK;
         }
+        if ("TURNOFFENGINE".equals(commandType)) {
+            return DrivingSafetyGuard.GUARD_VEHICLE_POWER;
+        }
         return null;
     }
 

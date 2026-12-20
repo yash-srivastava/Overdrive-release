@@ -141,6 +141,31 @@ public class VoiceIntentExecutorContractTest {
     }
 
     @Test
+    public void aCarThatCannotSwitchOffIsNotAskedFirst() throws Exception {
+        String run = block(readProjectFile(EXECUTOR),
+                "    private static JSONObject run(String intent, JSONObject slots, String session, String confirmToken) {");
+        int check = run.indexOf("powerOffRouteOf()");
+        assertTrue(check >= 0);
+        // After the step-up refusal and before the confirmation is consumed.
+        assertTrue(check > run.indexOf("stepUpRefusalText()"));
+        assertTrue(check < run.indexOf("VoiceConfirmations.consume("));
+    }
+
+    @Test
+    public void powerOffKeepsItsConfirmationAndPicksTheRailBeforeAsking() {
+        assertTrue(VoiceIntentExecutor.RISKY.contains("vehicle.power_off"));
+        // Local rail first, else the verified cloud, else no.
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.LOCAL,
+                VoiceIntentExecutor.powerOffRoute(true, false));
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.LOCAL,
+                VoiceIntentExecutor.powerOffRoute(true, true));
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.CLOUD,
+                VoiceIntentExecutor.powerOffRoute(false, true));
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.UNAVAILABLE,
+                VoiceIntentExecutor.powerOffRoute(false, false));
+    }
+
+    @Test
     public void theNamedPlaySuccessMessageNamesThePlayingApp() throws Exception {
         assertEquals("Playing.", VoiceIntentExecutor.playSuccessMessage(
                 new JSONObject().put("app", "")));

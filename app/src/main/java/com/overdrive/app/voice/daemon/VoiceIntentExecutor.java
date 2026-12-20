@@ -51,6 +51,10 @@ public final class VoiceIntentExecutor {
             "For safety, use Vehicle Control for that. It needs Face ID or fingerprint.";
     static final String STEP_UP_REFUSAL_CAR =
             "For safety, use Vehicle Control on the car screen for that.";
+    /** Said at once when the car has no way to be switched off by the app, so nobody is asked to confirm it. */
+    static final String POWER_OFF_UNAVAILABLE =
+            "This car does not let OverDrive switch it off. Use the car's own power button. "
+                    + "Do not offer to try again.";
     /** What a command the on-car policy refuses answers ({@link com.overdrive.app.policy.OnCarPolicy}). */
     static final String VETOED_TEXT = "That isn't available on the car right now.";
     // Seats a person may name that the car has no voice control for (the matcher reports "rear").
@@ -182,6 +186,11 @@ public final class VoiceIntentExecutor {
         String gated = gatedActionOf(intent);
         if (gated != null && needsStepUp(gated)) {
             return response(false, REFUSED, tier, new JSONArray(), stepUpRefusalText());
+        }
+        // A car with neither path cannot be switched off; do not ask, then fail.
+        if ("vehicle.power_off".equals(intent)
+                && powerOffRouteOf() == PowerOffRoute.UNAVAILABLE) {
+            return response(false, UNSUPPORTED, tier, new JSONArray(), POWER_OFF_UNAVAILABLE);
         }
         if (needsConfirmation(intent, slots)) {
             if (DrivingSafetyGuard.isMovementBlocked()) {
@@ -361,6 +370,60 @@ public final class VoiceIntentExecutor {
             return !StepUpGate.POWER_ON.equals(action) || !DrivingSafetyGuard.isAccConfirmedOn();
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /** Which rail switches this car off; chosen before the confirmation, so the question is never asked in vain. */
+    enum PowerOffRoute { LOCAL, CLOUD, UNAVAILABLE }
+
+    /** The local remote-key rail wins; the BYD cloud covers a car without it; neither means no. */
+    static PowerOffRoute powerOffRoute(boolean localRail, boolean cloudReady) {
+        if (localRail) return PowerOffRoute.LOCAL;
+        return cloudReady ? PowerOffRoute.CLOUD : PowerOffRoute.UNAVAILABLE;
+    }
+
+    // The local rail is absent on some cars (no "auto" system service). A context that cannot be
+    // read is not a "cannot", so it counts as the local rail and today's behaviour is kept.
+    private static PowerOffRoute powerOffRouteOf() {
+        boolean localRail;
+        try {
+            android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
+            localRail = ctx == null || com.overdrive.app.byd.RemoteKeyControl.isAvailable(ctx);
+        } catch (Throwable t) {
+            localRail = true;
+        }
+        if (localRail) return PowerOffRoute.LOCAL;
+        return powerOffRoute(false, cloudReady());
+    }
+
+    // Cloud power-off needs a signed-in, verified account with its control PIN set;
+    // isVerified() already requires every credential, the PIN included.
+    private static boolean cloudReady() {
+        try {
+            com.overdrive.app.byd.cloud.BydCloudConfig config =
+                    com.overdrive.app.byd.cloud.BydCloudConfig.fromUnifiedConfig();
+            return config != null && config.enabled && config.isVerified();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    // Power off through whichever rail the car has; a cloud "not supported" means the car cannot
+    // do it, so the driver is told that rather than given a false success.
+    private static void powerOff(Plan plan) {
+        PowerOffRoute route = powerOffRouteOf();
+        if (route == PowerOffRoute.UNAVAILABLE) {
+            unsupported(plan, POWER_OFF_UNAVAILABLE);
+            return;
+        }
+        VehicleCommand cmd = new VehicleCommandRouter.VehiclePowerOffCommand(
+                route == PowerOffRoute.CLOUD);
+        CommandResult r = VehicleCommandRouter.getInstance().execute(cmd);
+        plan.record(cmd.name(), r);
+        plan.finishFrom(r, "Switching the car off.");
+        if (route == PowerOffRoute.CLOUD && r != null && r.outcome == Outcome.NOT_SUPPORTED) {
+            plan.code = UNSUPPORTED;
+            plan.message = POWER_OFF_UNAVAILABLE;
         }
     }
 
@@ -931,7 +994,7 @@ public final class VoiceIntentExecutor {
             case "vehicle.lock": single(plan, new VehicleCommandRouter.LockCommand(), "Locking the car."); return true;
             case "vehicle.unlock": single(plan, new VehicleCommandRouter.UnlockCommand(), "Unlocking the car."); return true;
             case "vehicle.power_off":
-                single(plan, new VehicleCommandRouter.VehiclePowerOffCommand(), "Switching the car off.");
+                powerOff(plan);
                 return true;
             case "trunk.open": single(plan, new VehicleCommandRouter.TrunkOpenCommand(), "Opening the trunk."); return true;
             case "trunk.close": single(plan, new VehicleCommandRouter.TrunkCloseCommand(), "Closing the trunk."); return true;
