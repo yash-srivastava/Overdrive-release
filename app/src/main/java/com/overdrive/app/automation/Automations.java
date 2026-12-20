@@ -760,6 +760,12 @@ public class Automations {
                 // A yielded wait unwinds the attempt; nothing may start until it resumes.
                 if (queuedDeferralPending()) break;
                 if (automationAction == null) continue;
+                // An agent's run: each step is checked as it is about to run, and a refusal ends the whole chain.
+                if (agentStepRefused(automationAction)) {
+                    ACTION_CHAIN_SUCCEEDED.set(false);
+                    abortChain();
+                    break;
+                }
                 Action action = getAction(automationAction.getType());
                 if (action == null) continue;
                 boolean stateSetterOnly = STATE_SETTER_ONLY.get();
@@ -2834,6 +2840,29 @@ public class Automations {
      *
      * @param recordStats true for a real manual invocation (key mapping), false for Test
      */
+    // Set only on an agent's run thread (AutomationApiHandler.runForAgent): asked about every step.
+    private static final ThreadLocal<java.util.function.Predicate<AutomationAction>> AGENT_STEP = new ThreadLocal<>();
+
+    private static boolean agentStepRefused(AutomationAction step) {
+        java.util.function.Predicate<AutomationAction> mayRun = AGENT_STEP.get();
+        return mayRun != null && !mayRun.test(step);
+    }
+
+    /**
+     * {@link #triggerExplicitActions} for an agent's run: {@code mayRun} is asked about each step, nested
+     * if and group bodies included, right before it runs; false aborts the whole chain there, even when a
+     * step swallowed the thread's interrupt.
+     */
+    public static boolean triggerExplicitActionsForAgent(String id,
+                                                         java.util.function.Predicate<AutomationAction> mayRun) {
+        AGENT_STEP.set(mayRun);
+        try {
+            return triggerExplicitActions(id, false);
+        } finally {
+            AGENT_STEP.remove();
+        }
+    }
+
     public static boolean triggerExplicitActions(String id, boolean recordStats) {
         if (FeatureAutomations.isFeatureId(id)) return false;
         return triggerActionsInternal(id, false, recordStats, true);

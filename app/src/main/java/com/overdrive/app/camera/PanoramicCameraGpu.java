@@ -1118,6 +1118,9 @@ public class PanoramicCameraGpu {
         return USE_DILINK5_QCARCAM_PATH && (diLink5IdleSourceReleased || diLink5IdleResumePending);
     }
 
+    /** This instance's DiLink 5 QCarCam path, fixed at construction (its samplers count as idle-source demand). */
+    public boolean isDiLink5QCarCamPath() { return USE_DILINK5_QCARCAM_PATH; }
+
     /**
      * A preview sample reopens an idle-released DI5 source and waits briefly for its first frame.
      * False when no fresh frame arrived: the texture would still hold the pre-release image.

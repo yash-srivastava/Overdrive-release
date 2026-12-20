@@ -258,6 +258,15 @@
       "severity": "warn",
       "defaultClickUrl": "/recording.html",
       "note": "The SD card or USB drive keeps refusing to save files (failing or corrupted). Recordings, Sentry clips and trips meant for it are saved to internal storage until it works again. At most once an hour."
+    },
+    {
+      "id": "remote_agent",
+      "label": "Agent actions",
+      "group": "Security",
+      "defaultEnabled": true,
+      "severity": "auto",
+      "defaultClickUrl": "/muse.html",
+      "note": "When a connected agent such as Muse changes something on the car, and when someone keeps trying an invalid agent token (at most once every 10 minutes)."
     }
   ]
 }

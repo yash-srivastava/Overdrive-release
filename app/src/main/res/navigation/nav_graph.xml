@@ -277,6 +277,18 @@
             android:defaultValue="/safekeep" />
     </fragment>
 
+    <!-- Muse: an AI agent's access to the car, its tokens and activity (web page). -->
+    <fragment
+        android:id="@+id/museFragment"
+        android:name="com.overdrive.app.ui.fragment.WebViewFragment"
+        android:label="@string/nav_page_muse"
+        tools:layout="@layout/fragment_webview">
+        <argument
+            android:name="page_path"
+            app:argType="string"
+            android:defaultValue="/muse" />
+    </fragment>
+
     <!-- RoadSense: hazard / road-surface sensing surface (web). Hosts the
          /road-sense page via WebViewFragment, mirroring the other web
          destinations on a single renderer. -->

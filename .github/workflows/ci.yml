@@ -112,6 +112,8 @@ jobs:
         run: node app/src/test/js/events_delete_front_harness.js
       - name: Events and Parking clip playback speed
         run: node app/src/test/js/events_playback_speed_harness.js
+      - name: Muse page, setup text and token QR code
+        run: node app/src/test/js/muse_page_harness.js
 
   build:
     name: OSS build

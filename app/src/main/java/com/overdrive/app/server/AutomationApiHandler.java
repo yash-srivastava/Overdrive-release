@@ -662,7 +662,244 @@ public final class AutomationApiHandler {
      * thread or race another explicit automation chain.
      */
     static void dispatchExplicitAutomation(String id, boolean recordStats) {
-        TEST_EXECUTOR.submit(() -> Automations.triggerExplicitActions(id, recordStats));
+        submitExplicit(() -> Automations.triggerExplicitActions(id, recordStats));
+    }
+
+    // The owner's explicit runs on TEST_EXECUTOR (Run now, keys, voice, action groups), queued or running.
+    private static final java.util.concurrent.atomic.AtomicInteger EXPLICIT_IN_FLIGHT =
+            new java.util.concurrent.atomic.AtomicInteger();
+    // Held across each count or agent-slot change and its submit, so nothing slips in between.
+    private static final Object EXPLICIT_LOCK = new Object();
+    // Agents' runs have their own thread, so an owner's run never waits behind one (and stops it).
+    private static final java.util.concurrent.ExecutorService AGENT_EXECUTOR =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "AutomationAgent");
+                t.setDaemon(true);
+                return t;
+            });
+    // The agent's run queued or running on AGENT_EXECUTOR, or null. Guarded by EXPLICIT_LOCK.
+    private static AgentTask agentRun;
+
+    /** Every owner's explicit run is submitted here, counted until it ends. It stops an agent's run. */
+    private static void submitExplicit(Runnable run) {
+        java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
+        synchronized (EXPLICIT_LOCK) {
+            EXPLICIT_IN_FLIGHT.incrementAndGet();
+            try {
+                TEST_EXECUTOR.submit(() -> {
+                    try {
+                        run.run();
+                    } finally {
+                        releaseExplicit(released);
+                    }
+                });
+            } catch (Throwable notSubmitted) {
+                releaseExplicit(released);
+                throw notSubmitted;
+            }
+            stopAgentRunLocked();
+        }
+    }
+
+    /** Once per run, whichever of the run or a failed submit gets there first. */
+    private static void releaseExplicit(java.util.concurrent.atomic.AtomicBoolean released) {
+        if (released.compareAndSet(false, true)) EXPLICIT_IN_FLIGHT.decrementAndGet();
+    }
+
+    /** {@link AgentRun#skippedBecause} when the owner's lock has any action on, or Service Mode pauses automations. */
+    public static final String AGENT_SKIP_LOCK = "lock_on";
+    public static final String AGENT_SKIP_PAUSED = "service_visit";
+    /** {@link AgentRun#skippedBecause} of a run that the owner's own run stopped. */
+    public static final String AGENT_STOPPED_FOR_OWNER = "owner_run";
+
+    /** Refusals this handler makes itself for an agent's run, whatever its caller checked. */
+    private static String agentRunRefusal() {
+        if (StepUpGate.anyGated()) return AGENT_SKIP_LOCK;
+        if (Automations.isServiceModeDisabled()) return AGENT_SKIP_PAUSED;
+        return null;
+    }
+
+    /**
+     * How {@link #runForAgent} went: {@code started}, {@code queued}, {@code busy}, {@code skipped} or
+     * {@code cancelled} (the owner's own run stopped it).
+     */
+    public static final class AgentRun {
+        public final String state;
+        /** Why it was skipped or cancelled, else null. */
+        public final String skippedBecause;
+
+        AgentRun(String state, String skippedBecause) {
+            this.state = state;
+            this.skippedBecause = skippedBecause;
+        }
+    }
+
+    /** One agent run on AGENT_EXECUTOR. */
+    private static final class AgentTask implements Runnable {
+        final String id;
+        final java.util.function.Supplier<String> refusalAtStart;
+        final java.util.function.Function<com.overdrive.app.automation.AutomationAction, String> stepRefusal;
+        final java.util.concurrent.CountDownLatch decided = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicReference<String> skipped =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        // Taken by the run when it starts or by a stop before that, whichever comes first.
+        final java.util.concurrent.atomic.AtomicBoolean claimed = new java.util.concurrent.atomic.AtomicBoolean();
+        final java.util.concurrent.atomic.AtomicBoolean released = new java.util.concurrent.atomic.AtomicBoolean();
+        volatile boolean stopped;
+        // Set right before its first step may run: such a run is reported started, never cancelled.
+        volatile boolean began;
+        // The thread running it, so every owner stop can interrupt it again (a step may swallow one).
+        volatile Thread runner;
+        // Guarded by EXPLICIT_LOCK.
+        java.util.concurrent.Future<?> future;
+
+        // Why a step check ended the run, when it wasn't the owner's stop.
+        volatile String stoppedBecause;
+
+        AgentTask(String id, java.util.function.Supplier<String> refusalAtStart,
+                  java.util.function.Function<com.overdrive.app.automation.AutomationAction, String> stepRefusal) {
+            this.id = id;
+            this.refusalAtStart = refusalAtStart;
+            this.stepRefusal = stepRefusal;
+        }
+
+        /** Asked about each step right before it runs: not after an owner stop or a refusal (fails closed). */
+        private boolean mayRunStep(com.overdrive.app.automation.AutomationAction step) {
+            if (stopped) return false;
+            String refusal;
+            try {
+                refusal = agentRunRefusal();
+                if (refusal == null) refusal = stepRefusal.apply(step);
+            } catch (Throwable t) {
+                refusal = "error";
+            }
+            if (refusal != null) stoppedBecause = refusal;
+            return refusal == null;
+        }
+
+        @Override
+        public void run() {
+            // Stopped before it started: the stop already freed the slot.
+            if (!claimed.compareAndSet(false, true)) return;
+            runner = Thread.currentThread();
+            ON_AGENT_RUN.set(Boolean.TRUE);
+            try {
+                String refusal = agentRunRefusal();
+                if (refusal == null) refusal = refusalAtStart.get();
+                if (refusal == null && stopped) refusal = AGENT_STOPPED_FOR_OWNER;
+                if (refusal != null) {
+                    skipped.set(refusal);
+                    logger.warn("Agent run of automation " + id + " skipped at start: " + refusal);
+                    return;
+                }
+                began = true;
+                decided.countDown();
+                // Never exempt: every gated step (routes, router) refuses while the owner's lock is on,
+                // mid-run too; each step is checked right before it runs (an owner stop, the switches, and
+                // the step itself), and a refusal aborts the chain.
+                StepUpGate.callWithExemption(false,
+                        () -> Automations.triggerExplicitActionsForAgent(id, this::mayRunStep));
+                if (stopped) logger.info("Agent run of automation " + id + " stopped for the owner's run");
+                String midRun = stoppedBecause;
+                if (midRun != null) logger.warn("Agent run of automation " + id + " stopped mid-run: " + midRun);
+            } catch (Throwable t) {
+                if (!began) skipped.set("error");
+                logger.error("Agent run of automation " + id + " failed", t);
+            } finally {
+                ON_AGENT_RUN.remove();
+                runner = null;
+                decided.countDown();
+                releaseAgent(this);
+            }
+        }
+    }
+
+    // True only on the thread running an agent's chain: routes treat its steps as a remote caller's.
+    private static final ThreadLocal<Boolean> ON_AGENT_RUN = new ThreadLocal<>();
+
+    /** Whether this thread is running an agent's automation (never the owner's runs). */
+    public static boolean onAgentRun() {
+        return Boolean.TRUE.equals(ON_AGENT_RUN.get());
+    }
+
+    /**
+     * For an owner's run that doesn't go through {@link #submitExplicit} (a key's automatic automation or
+     * action group): call it right after the run is queued or marked running, so it stops an agent's run.
+     */
+    static void stopAgentRunForOwner() {
+        synchronized (EXPLICIT_LOCK) {
+            stopAgentRunLocked();
+        }
+    }
+
+    /** The owner always wins: an agent's run is cancelled (its chain ends at its next step) and its slot freed. */
+    private static void stopAgentRunLocked() {
+        AgentTask a = agentRun;
+        if (a == null) return;
+        a.stopped = true;
+        boolean neverStarted = a.claimed.compareAndSet(false, true);
+        if (a.future != null) a.future.cancel(true);
+        Thread runner = a.runner;
+        if (runner != null) runner.interrupt();
+        logger.info("Owner's run takes priority: stopping the agent's run of automation " + a.id
+                + (neverStarted ? " before it started" : ""));
+        if (neverStarted) {
+            a.skipped.set(AGENT_STOPPED_FOR_OWNER);
+            a.decided.countDown();
+            releaseAgent(a);
+        }
+    }
+
+    /** Once per agent run: frees the agent slot if this run still holds it. */
+    private static void releaseAgent(AgentTask a) {
+        if (!a.released.compareAndSet(false, true)) return;
+        synchronized (EXPLICIT_LOCK) {
+            if (agentRun == a) agentRun = null;
+        }
+    }
+
+    /**
+     * Run now for an agent tool, which has already checked the lock and the automation. Skipped while the
+     * owner's lock has any action on or automations are paused; busy while any other automation is running or
+     * due now. It runs on its own thread; an owner's run started meanwhile cancels it. Right before the run
+     * those and {@code refusalAtStart} are asked again (null = go), and {@code stepRefusal} is asked about each
+     * step as it is about to run, so a kill switch, the lock, or the owner editing, switching off or deleting
+     * the automation meanwhile stops it (the tool's step check compares it with the start). Waits up to
+     * {@code waitMs} to report started, skipped or cancelled; queued after that.
+     */
+    public static AgentRun runForAgent(String id, java.util.function.Supplier<String> refusalAtStart,
+                                       java.util.function.Function<com.overdrive.app.automation.AutomationAction,
+                                               String> stepRefusal, long waitMs) {
+        String refused = agentRunRefusal();
+        if (refused != null) return new AgentRun("skipped", refused);
+        AgentTask task = new AgentTask(id, refusalAtStart, stepRefusal);
+        synchronized (EXPLICIT_LOCK) {
+            // Any other automation running or due now: the owner's explicit runs, a key's action group, the queue.
+            if (EXPLICIT_IN_FLIGHT.get() > 0 || agentRun != null || KeymapApiHandler.actionGroupsRunning()
+                    || com.overdrive.app.automation.AutomationQueue.isRunningOrDue()) {
+                return new AgentRun("busy", null);
+            }
+            agentRun = task;
+            try {
+                task.future = AGENT_EXECUTOR.submit(task);
+            } catch (Throwable notSubmitted) {
+                task.claimed.set(true);
+                releaseAgent(task);
+                throw notSubmitted;
+            }
+        }
+        boolean decided;
+        try {
+            decided = task.decided.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            decided = false;
+        }
+        if (task.began) return new AgentRun("started", null);
+        if (task.stopped) return new AgentRun("cancelled", AGENT_STOPPED_FOR_OWNER);
+        if (!decided) return new AgentRun("queued", null);
+        String reason = task.skipped.get();
+        return reason == null ? new AgentRun("started", null) : new AgentRun("skipped", reason);
     }
 
     /**
@@ -698,7 +935,7 @@ public final class AutomationApiHandler {
                 && !StepUpGate.requireBundle("run", Messages.get("stepup.run_named", groupName(id)), out)) {
             return true;
         }
-        TEST_EXECUTOR.submit(() -> {
+        submitExplicit(() -> {
             try {
                 Automations.runActionListExplicitly(ActionGroups.getActions(id));
             } catch (Throwable t) {

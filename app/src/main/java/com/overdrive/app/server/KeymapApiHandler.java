@@ -1883,6 +1883,7 @@ public final class KeymapApiHandler {
         }
         // Enqueue with no delay — the worker checks conditions and records stats.
         com.overdrive.app.automation.AutomationQueue.addToQueue(id, 0);
+        AutomationApiHandler.stopAgentRunForOwner();
         logger.info("Keymap automation enqueued: " + id);
         response.put("success", true);
         return response;
@@ -1931,6 +1932,8 @@ public final class KeymapApiHandler {
             response.put("message", Messages.get("errors.keymap_already_running"));
             return response;
         }
+        // The owner's key wins over an agent's run (marked running first, so none starts in between).
+        AutomationApiHandler.stopAgentRunForOwner();
         Thread t = new Thread(() -> {
             try {
                 com.overdrive.app.automation.Automations.runActionListExplicitly(
@@ -1960,6 +1963,11 @@ public final class KeymapApiHandler {
     }
 
     /** Action-group ids currently executing from a keypress — see {@link #runActionGroup}. */
+    /** Whether a key's action group is still running: an agent's run doesn't start then. */
+    static boolean actionGroupsRunning() {
+        return !GROUPS_IN_FLIGHT.isEmpty();
+    }
+
     private static final java.util.Set<String> GROUPS_IN_FLIGHT =
             java.util.concurrent.ConcurrentHashMap.newKeySet();
 

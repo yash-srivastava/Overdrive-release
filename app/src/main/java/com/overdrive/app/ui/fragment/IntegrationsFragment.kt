@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
@@ -30,6 +31,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Integrations roll-up: Telegram / ABRP / MQTT / BYD Cloud cards. Each card
@@ -43,6 +45,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *   - MQTT      → daemon HTTP /api/mqtt/status (any connection currently
  *                 connected) — the connection store is owned by the daemon
  *                 under /data/local/tmp/ which is not readable by the app UID.
+ *   - Muse      → daemon HTTP /api/mcp/status (agent access on, a token made);
+ *                 at most every MUSE_POLL_MS, as it reads the tunnels too.
  *   - BYD Cloud → daemon HTTP /api/bydcloud/status (credentials configured) —
  *                 raw password is never stored, only derived key hashes live
  *                 in the unified config.
@@ -76,6 +80,9 @@ class IntegrationsFragment : Fragment() {
     private var mqttConnected: Boolean = false
     private var bydCloudConfigured: Boolean = false
     private var safeKeepOn: Boolean = false
+    // Read on the poll thread between Muse probes.
+    @Volatile private var museOn: Boolean = false
+    private val museCheckedAt = AtomicLong(0L)
     // The hero count waits for the first daemon probe so it never contradicts the cards.
     private var daemonStatusesKnown = false
 
@@ -103,6 +110,9 @@ class IntegrationsFragment : Fragment() {
         view.findViewById<View>(R.id.cardSafeKeep)?.setOnClickListener {
             findNavController().navigateDrillDown(R.id.safeKeepFragment)
         }
+        view.findViewById<View>(R.id.cardMuse)?.setOnClickListener {
+            findNavController().navigateDrillDown(R.id.museFragment)
+        }
     }
 
     override fun onResume() {
@@ -112,6 +122,8 @@ class IntegrationsFragment : Fragment() {
         refreshTelegramStatus()
         // ABRP and MQTT live in the daemon — kick off an immediate poll and
         // schedule periodic refreshes so reconnects/disconnects show up.
+        // Back from the Muse page: ask about Muse in this first sweep.
+        museCheckedAt.set(0L)
         mainHandler.removeCallbacks(daemonPoll)
         mainHandler.post(daemonPoll)
     }
@@ -135,6 +147,7 @@ class IntegrationsFragment : Fragment() {
         executor = null
         // The next view re-inflates the cards with their defaults, so the hero waits for a probe too.
         daemonStatusesKnown = false
+        museCheckedAt.set(0L)
         super.onDestroyView()
     }
 
@@ -178,6 +191,7 @@ class IntegrationsFragment : Fragment() {
                     val mqtt = fetchMqttAnyConnected()
                     val bydCloud = fetchBydCloudConfigured()
                     val safeKeep = fetchSafeKeepOn()
+                    val muse = fetchMuseOnThrottled()
                     mainHandler.post {
                         if (!isAdded || view == null || generation != pollGeneration.get()) {
                             return@post
@@ -188,12 +202,14 @@ class IntegrationsFragment : Fragment() {
                         mqttConnected = mqtt
                         bydCloudConfigured = bydCloud
                         safeKeepOn = safeKeep
+                        museOn = muse
                         daemonStatusesKnown = true
                         bindStatus(v, R.id.pillTelegram, R.id.dotTelegram, R.id.tvTelegramStatus, telegramConfigured)
                         bindStatus(v, R.id.pillAbrp, R.id.dotAbrp, R.id.tvAbrpStatus, abrpConnected)
                         bindStatus(v, R.id.pillMqtt, R.id.dotMqtt, R.id.tvMqttStatus, mqttConnected)
                         bindStatus(v, R.id.pillBydCloud, R.id.dotBydCloud, R.id.tvBydCloudStatus, bydCloudConfigured)
                         bindStatus(v, R.id.pillSafeKeep, R.id.dotSafeKeep, R.id.tvSafeKeepStatus, safeKeepOn)
+                        bindStatus(v, R.id.pillMuse, R.id.dotMuse, R.id.tvMuseStatus, museOn)
                         bindHero(v)
                     }
                 } finally {
@@ -263,6 +279,23 @@ class IntegrationsFragment : Fragment() {
         return status.optBoolean("configured", false)
     }
 
+    /** Muse is "configured" when agent access is on and at least one agent token exists. */
+    private fun fetchMuseOn(): Boolean {
+        val json = fetchDaemonJson("/api/mcp/status") ?: return false
+        if (!json.optBoolean("success", false) || !json.optBoolean("enabled", false)) return false
+        val tokens = json.optJSONArray("tokens") ?: return false
+        return tokens.length() > 0
+    }
+
+    /** The last answer between probes; a new view or a resume asks again at once. */
+    private fun fetchMuseOnThrottled(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        val last = museCheckedAt.get()
+        if (last != 0L && now - last < MUSE_POLL_MS) return museOn
+        museCheckedAt.set(now)
+        return fetchMuseOn()
+    }
+
     /** SafeKeep is "configured" when its master toggle is on and at least one storage is linked. */
     private fun fetchSafeKeepOn(): Boolean {
         val json = fetchDaemonJson("/api/safekeep/status") ?: return false
@@ -321,7 +354,7 @@ class IntegrationsFragment : Fragment() {
             return
         }
         val connected = listOf(
-            telegramConfigured, abrpConnected, mqttConnected, bydCloudConfigured, safeKeepOn
+            telegramConfigured, abrpConnected, mqttConnected, bydCloudConfigured, safeKeepOn, museOn
         ).count { it }
         // Colour and count describe the same set: "on" only when every card is connected.
         val tone = statusTone(label.context, connected == INTEGRATION_COUNT)
@@ -362,7 +395,8 @@ class IntegrationsFragment : Fragment() {
 
     companion object {
         private const val POLL_INTERVAL_MS = 3000L
-        private const val INTEGRATION_COUNT = 5
+        private const val INTEGRATION_COUNT = 6
+        private const val MUSE_POLL_MS = 15_000L
         private const val PILL_ON_FILL_ALPHA = 41 // 16 %
     }
 }

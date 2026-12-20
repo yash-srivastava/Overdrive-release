@@ -1320,6 +1320,7 @@ public class AutomationQueue {
         // saved setter while the runtime gate is closed. The claim is requeued.
         if (Automations.isServiceModeDisabled()) return false;
         executingItem.set(item);
+        EXECUTING.incrementAndGet();
         try {
             while (item.nextCompensation < item.compensations.size()) {
                 if (Thread.currentThread().isInterrupted()
@@ -1363,7 +1364,33 @@ public class AutomationQueue {
             }
             return Automations.triggerQueuedActions(item.getId(), item.actionCursor);
         } finally {
+            EXECUTING.decrementAndGet();
             executingItem.remove();
+        }
+    }
+
+    // Items executeItem is running now, on any worker.
+    private static final java.util.concurrent.atomic.AtomicInteger EXECUTING =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * Whether the queue is running an automation (one claimed, or paused mid-chain, included) or has one due
+     * now that will run: an agent's run never starts then. Work that can't run doesn't count (no worker and
+     * none will start because no automation is automatic, or a queued automation that isn't automatic), nor
+     * does one that hasn't started and isn't due yet.
+     */
+    public static boolean isRunningOrDue() {
+        if (EXECUTING.get() > 0) return true;
+        synchronized (lock) {
+            if (!inFlightActions.isEmpty()) return true;
+            // ensureWorker never starts one then (a restart or a failed start does come back).
+            if (automationWorker == null && Automations.isDisabled()) return false;
+            if (!urgentReadyQueue.isEmpty()) return true;
+            for (DelayedAutomation item : automationQueue) {
+                if (item.isAutomation() && !Automations.isAutomaticallyEnabled(item.getId())) continue;
+                if (item.hasStartedCursor() || item.getDelay(TimeUnit.MILLISECONDS) <= 0L) return true;
+            }
+            return false;
         }
     }
 

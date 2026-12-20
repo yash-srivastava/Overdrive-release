@@ -382,6 +382,11 @@ public final class NotificationStore {
 
     // ==================== READ ====================
 
+    /** True once the log is open; before that (or after stop) every read answers empty. */
+    public boolean isReady() {
+        return isInitialized;
+    }
+
     /** Immutable page holder so the caller gets items + total atomically. */
     public static final class Page {
         public final JSONArray items;

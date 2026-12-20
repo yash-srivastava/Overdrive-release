@@ -2,14 +2,13 @@ package com.overdrive.app.voice.daemon;
 
 import com.overdrive.app.briefing.daemon.TripBriefingSettings;
 import com.overdrive.app.logging.DaemonLogger;
-import com.overdrive.app.voice.TripBriefingAsk;
+import com.overdrive.app.navmap.nav.NavApps;
 import com.overdrive.app.voice.VoiceMapReceiver;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
-import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -33,13 +32,13 @@ final class VoiceNavigator {
 
     private static final DaemonLogger logger = DaemonLogger.getInstance("VoiceNav");
 
-    static final String GOOGLE_MAPS = "com.google.android.apps.maps";
-    static final String WAZE = "com.waze";
-    static final String TELENAV = "com.telenav.app.arp";
+    static final String GOOGLE_MAPS = NavApps.GOOGLE_MAPS;
+    static final String WAZE = NavApps.WAZE;
+    static final String TELENAV = NavApps.TELENAV;
     // The car's built-in map answers the geo: query and starts a route from a geo: link with
     // coordinates only, so it is offered as a map app but never takes a free-text query.
-    static final String CAR_MAP = "com.neusoft.na.navigation";
-    static final String CAR_MAP_ACTIVITY = "com.neusoft.na.mots.MainActivity";
+    static final String CAR_MAP = NavApps.CAR_MAP;
+    static final String CAR_MAP_ACTIVITY = NavApps.CAR_MAP_ACTIVITY;
     static final int OWN_MAP_MAX_KM = 50;
     // A hit farther than this in a straight line is nobody's destination: it counts as not found.
     static final int MAX_MATCH_KM = 2000;
@@ -111,41 +110,21 @@ final class VoiceNavigator {
 
     /** URL-encoded with %20 for spaces; the result never contains a quote, so it is safe in '…'. */
     static String encode(String text) {
-        try {
-            return URLEncoder.encode(text, "UTF-8").replace("+", "%20");
-        } catch (Exception e) {
-            return "";
-        }
+        return NavApps.encode(text);
     }
 
     /** The VIEW intent URI each app is given; {@code pkg} null is the generic geo: handler. */
     static String uriFor(String pkg, Place place) {
-        String coords = place.hasCoordinates()
-                ? String.format(Locale.US, "%.6f,%.6f", place.lat, place.lng) : null;
-        if (isGoogleMaps(pkg)) { // re-packaged builds take the same URI
-            return "google.navigation:q=" + (coords != null ? coords : encode(place.label));
-        }
-        if (WAZE.equals(pkg)) {
-            return coords != null
-                    ? "https://waze.com/ul?ll=" + coords + "&navigate=yes"
-                    : "https://waze.com/ul?q=" + encode(place.label) + "&navigate=yes";
-        }
-        return coords != null
-                ? "geo:" + coords + "?q=" + coords + "(" + encode(place.label) + ")"
-                : "geo:0,0?q=" + encode(place.label);
+        return NavApps.uriFor(pkg, place.label, place.lat, place.lng);
     }
 
     static String appName(String pkg) {
-        if (isGoogleMaps(pkg)) return "Google Maps";
-        if (WAZE.equals(pkg)) return "Waze";
-        if (TELENAV.equals(pkg)) return "Telenav";
-        if (CAR_MAP.equals(pkg)) return "the car's map";
-        return "the map app";
+        return NavApps.appName(pkg);
     }
 
     // Re-packaged builds also match.
     static boolean isGoogleMaps(String pkg) {
-        return pkg != null && VoiceAppOpener.pkgMatchesFragment(pkg, "apps.maps");
+        return NavApps.isGoogleMaps(pkg);
     }
 
     // Which map app the driver named: "", google, waze, telenav, overdrive, car or other.
@@ -168,28 +147,13 @@ final class VoiceNavigator {
     // app first, then the rest (google, waze, telenav) and the plain geo: link. The ids are
     // the ones mapChoice uses; the setting's words for them are the TripBriefingAsk.APP_* values.
     static List<String> appOrder(String preferred) {
-        String p = TripBriefingAsk.APP_WAZE.equals(preferred) ? "waze"
-                : TripBriefingAsk.APP_GMAPS.equals(preferred) ? "google"
-                : TripBriefingAsk.APP_CAR.equals(preferred) ? "telenav"
-                : "overdrive";
-        List<String> out = new ArrayList<String>();
-        out.add(p);
-        for (String id : new String[] {"google", "waze", "telenav"}) {
-            if (!id.equals(p)) out.add(id);
-        }
-        out.add("geo");
-        return out;
+        return NavApps.appOrder(preferred);
     }
 
     // The label a fallback app is given in a message; "geo" is the plain geo: link. A named map
     // uses the same ids, so the car's map is labelled here too.
     static String labelOf(String app) {
-        if ("overdrive".equals(app)) return "OverDrive's map";
-        if ("google".equals(app)) return "Google Maps";
-        if ("waze".equals(app)) return "Waze";
-        if ("telenav".equals(app)) return "Telenav";
-        if ("car".equals(app)) return "the car's map";
-        return "the map app";
+        return NavApps.labelOf(app);
     }
 
     // The package names the geo query resolves to, in order; "com.overdrive.app" and "android"
@@ -310,13 +274,7 @@ final class VoiceNavigator {
 
     // Haversine distance in km, Earth radius 6371.
     static double distanceKm(double lat1, double lng1, double lat2, double lng2) {
-        double r = 6371.0;
-        double dLat = Math.toRadians(lat2 - lat1);
-        double dLng = Math.toRadians(lng2 - lng1);
-        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
-                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
-                * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-        return 2 * r * Math.asin(Math.min(1.0, Math.sqrt(a)));
+        return NavApps.distanceKm(lat1, lng1, lat2, lng2);
     }
 
     // NaN (no fix) is not too far; only a known distance beyond the limit is.

@@ -2825,4 +2825,11 @@
     <string name="projection_switch_app">Switch app</string>
     <!-- Translations kept from the public repository -->
     <string name="settings_overlay_chip_opacity_subtitle">Higher = more prominent. Range 10 to 100 (percent shown at right).</string>
+    <!-- Muse destination card -->
+    <string name="muse_nav_card_source">From Muse</string>
+    <!-- %1$s: straight-line distance from the car, e.g. 8.2 -->
+    <string name="muse_nav_card_distance">%1$s km away</string>
+    <!-- Muse settings entry -->
+    <string name="nav_page_muse">Muse</string>
+    <string name="integrations_muse_desc">Let your Muse agent check the car and run the controls you allow.</string>
 </resources>
