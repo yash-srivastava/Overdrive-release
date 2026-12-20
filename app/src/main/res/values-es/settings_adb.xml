@@ -5,7 +5,7 @@
     <string name="settings_adb_connection_title">Conexión</string>
     <string name="settings_adb_automatic_title">Recuperación automática</string>
     <string name="settings_adb_automatic_restore">Restaurar ADB automáticamente</string>
-    <string name="settings_adb_automatic_description">Restaura el ajuste de ADB al iniciar y cuando se desactiva. Requiere haber concedido el permiso de ajustes; no necesita Wi-Fi. DiLink 5 también permite recuperación inalámbrica con Wi-Fi validada y una clave autorizada previamente.</string>
+    <string name="settings_adb_automatic_description">Restaura el ajuste de ADB al iniciar y cada vez que se desactiva. Funciona sin Wi-Fi si ya se ha concedido el permiso para modificar los ajustes. DiLink 5 también admite la recuperación inalámbrica en una red Wi-Fi validada con una clave ya autorizada. Sin Wi-Fi, o si falla la recuperación inalámbrica, DiLink 5 reinicia ADB en modo clásico en el puerto 5555, como máximo una vez por arranque de la unidad central. El puerto 5555 queda entonces accesible desde la red del vehículo. Sigue siendo necesario autorizar la clave de ADB.</string>
     <string name="settings_adb_recover">Recuperar ADB ahora</string>
     <string name="settings_adb_cancel_recovery">Cancelar recuperación</string>
     <string name="settings_adb_manual_title">Activación manual</string>

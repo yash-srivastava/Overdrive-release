@@ -2,7 +2,7 @@
 <resources>
     <string name="notif_channel_roadsense_overlay">Superposición de RoadSense</string>
     <string name="notif_roadsense_overlay_text">Superposición de peligros activa</string>
-    <string name="notif_channel_roadsense_imu">IMU de RoadSense</string>
+    <string name="notif_channel_roadsense_imu">Sensores de movimiento de RoadSense</string>
     <string name="notif_roadsense_imu_text">Detección de camino activa</string>
     <string name="notif_channel_onscreen_messages">Mensajes en pantalla</string>
     <string name="notif_onscreen_message_title">Mensaje en pantalla</string>
@@ -23,8 +23,8 @@
     <string name="notif_vehicle_control">Control del vehículo</string>
     <string name="notif_media_title">Reproduciendo audio</string>
     <string name="notif_media_text">Automatización de OverDrive</string>
-    <string name="notif_channel_keepalive">Mantener los servicios activos</string>
-    <string name="notif_channel_keepalive_desc">Mantiene los servicios en ejecución en segundo plano</string>
+    <string name="notif_channel_keepalive">Servicios en segundo plano</string>
+    <string name="notif_channel_keepalive_desc">Mantiene en ejecución los servicios en segundo plano de OverDrive</string>
     <string name="notif_channel_summary">Estado de Overdrive</string>
     <string name="notif_channel_summary_desc">Fila de estado combinada de los servicios en segundo plano de Overdrive</string>
     <string name="notif_channel_remote_voice">Voz remota</string>

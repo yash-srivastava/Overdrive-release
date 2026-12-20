@@ -48,7 +48,7 @@
     <string name="cluster_layouts_stop_to_edit">Detén el diseño antes de editar o eliminar su predefinido</string>
     <string name="cluster_layouts_app_unavailable">Una app asignada ya no está instalada</string>
     <string name="cluster_layouts_unavailable">Los diseños no están disponibles en esta plataforma</string>
-    <string name="cluster_layouts_di5_unavailable">Los diseños no están disponibles en modo DI5. La ruta de superposición de este firmware no ha sido verificada.</string>
+    <string name="cluster_layouts_di5_unavailable">Los diseños no están disponibles en el modo DiLink 5. Aún no se han verificado en este firmware.</string>
     <string name="cluster_layouts_no_apps">No se encontraron apps instaladas. RoadSense sigue disponible.</string>
     <string name="cluster_layouts_intro">Organiza tu cuadro alrededor de las apps que usas.</string>
     <string name="cluster_layouts_touch_help">Toca un panel en la vista duplicada del cuadro de instrumentos para dirigir a ese panel los controles de Atrás, Inicio y volumen.</string>

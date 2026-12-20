@@ -103,23 +103,23 @@
     <string name="tailscale_qr_waiting">Esperando la URL de inicio de sesión…</string>
     <string name="tailscale_enable_proxy">Activar el proxy de Tailscale</string>
     <string name="tailscale_proxy_explainer">Enruta MQTT por Tailscale para que puedas acceder a un broker privado de tu tailnet sin abrir puertos.</string>
-    <string name="tailscale_proxy_warning">Mientras esté activado, MQTT hacia brokers públicos (HiveMQ, AWS IoT, etc.) fallará, porque Tailscale solo enruta hacia tu tailnet. Al guardar se reiniciará el servicio.</string>
+    <string name="tailscale_proxy_warning">Con esta opción activada, MQTT no podrá conectarse a servidores públicos (HiveMQ, AWS IoT, etc.). Tailscale solo dirige el tráfico a tu red privada. Al guardar se reiniciará el túnel de Tailscale.</string>
     <!-- Camera ingestion mode selector (Default vs DiLink 4) -->
-    <string name="camera_mode_title">Modo de captura</string>
-    <string name="camera_mode_subtitle">Elige la ruta que corresponda a tu unidad central. «Predeterminado» sirve para las cámaras panorámicas antiguas; DiLink 4 usa la ruta AVM SurfaceTexture; DiLink 5 usa el puente qcarcam_test del SA8155P.</string>
+    <string name="camera_mode_title">Sistema de cámaras</string>
+    <string name="camera_mode_subtitle">Elige la opción que corresponda a tu unidad central. «Predeterminado» funciona en la mayoría de los vehículos. Cámbialo si el vídeo se ve mal o si la guía de configuración recomienda otra opción.</string>
     <string name="camera_mode_option_default">Predeterminado: funciona en Seal, Atto y Dolphin (la mayoría de los vehículos)</string>
     <string name="camera_mode_option_dilink4">DiLink 4: variantes recientes de Han y Tang</string>
     <string name="camera_mode_current_default">Actual: predeterminado</string>
     <string name="camera_mode_current_dilink4">Actual: DiLink 4</string>
     <string name="camera_mode_save">Aplicar y reiniciar</string>
-    <string name="camera_mode_hint">Cambiar el modo reinicia el servicio de la cámara. Si el vídeo se ve mal (aplastado, con cuadrantes ausentes o con una capa roja), prueba el otro modo.</string>
+    <string name="camera_mode_hint">Al cambiar de modo se reinicia el servicio de cámaras. Si el vídeo se ve mal (imagen deformada, cuadrantes ausentes o una capa roja), prueba el otro modo.</string>
     <!-- DiLink 4 quadrant tweaks (only effective when cameraMode = DiLink 4) -->
     <string name="camera_dilink4_tweaks_title">Compatibilidad con DiLink 4</string>
-    <string name="camera_dilink4_tweaks_subtitle">Ajustes por vehículo para la ruta del DiLink 4. Solo surten efecto si arriba está seleccionado el modo DiLink 4.</string>
+    <string name="camera_dilink4_tweaks_subtitle">Ajustes específicos de cada vehículo para DiLink 4. Solo se aplican si has seleccionado DiLink 4 arriba.</string>
     <string name="camera_dilink4_save">Aplicar</string>
-    <string name="camera_dilink4_hint">Activa solo las opciones de compatibilidad que necesite este vehículo. El cambio se aplica al reiniciar el servicio.</string>
-    <string name="camera_dilink4_red_mask_label">Suprimir la capa roja de calibración (GL)</string>
-    <string name="camera_dilink4_red_mask_subtitle">Añade un paso de fragment shader que detecta los píxeles rojos brillantes de «calibración fallida» del HAL y los sustituye por una muestra vecina (o por gris de luminancia si el aviso es demasiado grande para reconstruirlo). Es solo estético: no afecta al estado real de la calibración.</string>
+    <string name="camera_dilink4_hint">Activa solo las opciones de compatibilidad que necesite este vehículo. El cambio se aplicará cuando se reinicie el servicio de cámaras.</string>
+    <string name="camera_dilink4_red_mask_label">Ocultar la capa roja de calibración</string>
+    <string name="camera_dilink4_red_mask_subtitle">Elimina el tinte rojo translúcido que el sistema de cámaras del vehículo superpone a la imagen. Solo cambia el aspecto, sin alterar la calibración del vehículo.</string>
     <!-- dialog_camera_selection -->
     <string name="camera_selection_title">Selección de cámara</string>
     <string name="camera_selection_subtitle">Elige el origen de la cámara panorámica</string>
@@ -131,15 +131,15 @@
     <string name="camera_option_3">Cámara 3</string>
     <string name="camera_option_4">Cámara 4</string>
     <string name="camera_option_5">Cámara 5</string>
-    <string name="camera_selection_hint">«Auto» elige la cámara adecuada para tu versión en cada arranque. Cámara 1 = BYD Seal; cámara 0 = versiones del Atto. Reinicia el servicio después de cambiar el ID de la cámara para que el ajuste surta efecto.</string>
+    <string name="camera_selection_hint">El modo automático elige la cámara adecuada para tu versión en cada arranque. La cámara 1 corresponde al BYD Seal y la 0, a las versiones del Atto. Tras cambiar el ID de la cámara, reinicia el servicio de cámaras para aplicar el ajuste.</string>
     <!-- OEM Dashcam camera ID picker (Phase 5: separate forward-sensor pipeline) -->
     <string name="camera_oem_dashcam_title">ID de la cámara del parabrisas</string>
-    <string name="camera_oem_dashcam_hint">Elige el ID de AVMCamera que corresponde a la cámara del parabrisas. Es el opuesto al de la panorámica. En el Seal y el Han, panorámica = 1 y parabrisas = 0. En el Atto y el Tang, panorámica = 0 y parabrisas = 1. Deja «Auto» para que OverDrive lo elija.</string>
-    <string name="camera_oem_dashcam_auto_resolved">Auto: usando el ID %1$d (la panorámica es el ID %2$d)</string>
-    <string name="camera_oem_dashcam_auto_unavailable">Auto · El ID de la panorámica es %1$d. No se puede deducir el de la cámara del parabrisas.</string>
+    <string name="camera_oem_dashcam_hint">Elige el ID de la cámara del parabrisas. Es el opuesto al de la cámara de 360°. En el Seal y el Han, la de 360° es la 1 y la del parabrisas, la 0. En el Atto y el Tang, la de 360° es la 0 y la del parabrisas, la 1. Deja el modo automático para que OverDrive elija.</string>
+    <string name="camera_oem_dashcam_auto_resolved">Automático: se usa el ID %1$d (la cámara de 360° usa el ID %2$d)</string>
+    <string name="camera_oem_dashcam_auto_unavailable">Automático: el ID de la cámara de 360° es %1$d. No se puede deducir el de la cámara del parabrisas.</string>
     <string name="camera_oem_dashcam_save">Guardar</string>
     <string name="camera_concurrent_probe_label">Probar la compatibilidad con dos cámaras en el próximo arranque</string>
-    <string name="camera_concurrent_probe_subtitle">Abre las dos cámaras a la vez para comprobar si el vehículo admite el uso simultáneo de la panorámica y la del parabrisas. La prueba se ejecuta una sola vez, en el próximo reinicio con el vehículo estacionado. Solo es necesaria para verificar «Todas + Parabrisas» en la vista en directo. Puedes ver cada cámara por separado y grabar durante la conducción sin hacerla. Déjala desactivada si no necesitas comprobar la compatibilidad. La prueba puede interrumpir brevemente la grabación.</string>
+    <string name="camera_concurrent_probe_subtitle">Abre las dos cámaras a la vez para comprobar si el vehículo admite el uso simultáneo de la cámara de 360° y la del parabrisas. La prueba se ejecuta una sola vez, en el próximo reinicio con el vehículo aparcado. Es necesaria para verificar «Todas + Parabrisas» en la vista en directo, pero no para ver cada cámara por separado ni para grabar en marcha. Déjala desactivada salvo que necesites comprobar la compatibilidad con ambas cámaras. La prueba puede interrumpir brevemente la grabación.</string>
     <!-- Dashcam-side camera labels — REVERSE of the pano labels above. The
          OEM dashcam id is the opposite of the pano id, so the helpful
          "this is what your trim should pick" hint flips between the two
@@ -153,16 +153,16 @@
     <string name="camera_role_label">Asignación de roles</string>
     <string name="camera_candidate_previous">Anterior</string>
     <string name="camera_candidate_next">Siguiente</string>
-    <string name="camera_preview_unavailable">La vista previa aún no está disponible. Prueba otra opción o actualiza reabriendo el cuadro de diálogo cuando se reinicie el servicio.</string>
+    <string name="camera_preview_unavailable">La vista previa aún no está disponible. Prueba otra opción o vuelve a abrir el cuadro de diálogo cuando se reinicie el servicio de cámaras para actualizarla.</string>
     <string name="camera_mapping_save">Guardar</string>
     <string name="camera_mapping_clear">Quitar rol</string>
     <string name="camera_mapping_saved">Asignación de cámaras guardada.</string>
     <string name="camera_mapping_cleared">Asignación de roles de cámara borrada.</string>
-    <string name="camera_mapping_summary_format">Transmisión panorámica: cámara %1$d · %2$dx%3$d</string>
-    <string name="camera_mapping_summary_probing">Transmisión panorámica: detección automática clásica / sondeando</string>
+    <string name="camera_mapping_summary_format">Cámara de 360°: cámara %1$d · %2$dx%3$d</string>
+    <string name="camera_mapping_summary_probing">Cámara de 360°: detección automática</string>
     <string name="camera_mapping_current_format">Asignación actual: %1$s</string>
     <string name="camera_mapping_current_none">Asignación actual: auto / predeterminada</string>
-    <string name="camera_mapping_hint">OverDrive mantiene de forma predeterminada el comportamiento de arranque clásico, pero ahora permite calibrar bien la franja panorámica combinada. Previsualiza cada segmento combinado sin procesar, asigna los roles lógicos 360 al segmento que realmente muestra delante, derecha, atrás e izquierda en tu vehículo, y el servicio reutilizará esa disposición para la grabación, la transmisión y la IA tras reiniciar.</string>
+    <string name="camera_mapping_hint">De forma predeterminada, OverDrive detecta las cámaras automáticamente. También puedes configurar la distribución de la imagen de 360°. Previsualiza cada segmento y elige cuál muestra la parte delantera, la derecha, la trasera y la izquierda del vehículo. Tras reiniciarse, el servicio de cámaras usará esa distribución para las grabaciones, las transmisiones y la IA.</string>
     <!-- fragment_dashboard -->
     <string name="dashboard_scan_to_connect">Escanear para conectar</string>
     <string name="dashboard_qr_waiting">Esperando el túnel…</string>
@@ -280,12 +280,12 @@
     <string name="onboarding_expert_bydcloud_body">Al vincular aquí tu cuenta de BYD puedes bloquear, destellar las luces y hacer sonar la bocina de forma remota desde el teléfono. Trata la cuenta vinculada y el código de acceso como información sensible.</string>
     <string name="onboarding_expert_surveillance_title">Modo Centinela y grabación</string>
     <string name="onboarding_expert_surveillance_body">Ajusta aquí la detección, la calidad y el almacenamiento. Se abren como páginas de configuración dentro de la app servidas desde tu vehículo; si ves una pantalla en blanco, es que el ayudante aún se está iniciando.</string>
-    <string name="onboarding_expert_camprobe_title">Prueba de cámaras · Precaución</string>
+    <string name="onboarding_expert_camprobe_title">Asignación de cámaras (precaución)</string>
     <string name="onboarding_expert_camprobe_body">Esta opción cambia la cámara física asignada a cada función y reinicia las cámaras. Ya has hecho la configuración al principio de la guía. Cámbiala solo si alguna imagen se ve mal.</string>
     <string name="onboarding_expert_traffic_title">Monitor de tráfico: necesario para el acceso remoto</string>
     <string name="onboarding_expert_traffic_body">El Monitor de tráfico integrado de BYD impide que otras apps usen la SIM del vehículo. Si quieres acceder a tu vehículo de forma remota con la SIM de BYD, debes desactivarlo aquí. La unidad central se reinicia para aplicar el cambio.</string>
     <string name="onboarding_expert_daemons_title">Servicios: con cuidado</string>
-    <string name="onboarding_expert_daemons_body">Estos interruptores controlan los servicios en segundo plano. Si desactivas «Cámara», «Servicio de Centinela» o «Monitor de encendido del vehículo», se detendrá la grabación. Los servicios que desactives permanecerán así hasta que los vuelvas a activar, incluso tras reiniciar.</string>
+    <string name="onboarding_expert_daemons_body">Estos interruptores inician y detienen los servicios en segundo plano. Si desactivas el servicio de cámaras, el de Centinela o el monitor de encendido del vehículo, la grabación se detendrá. Los servicios desactivados seguirán así incluso después de reiniciar, hasta que vuelvas a activarlos.</string>
     <string name="onboarding_expert_security_title">Bloqueo con PIN</string>
     <string name="onboarding_expert_security_body">Si compartes el vehículo, puedes proteger la aplicación con un PIN. El modo Centinela y la grabación siguen funcionando con la aplicación bloqueada. Si olvidas el PIN, solo podrás eliminarlo desde un ordenador conectado por USB.</string>
     <string name="onboarding_expert_reset_title">Restablecer datos: acción permanente</string>
@@ -316,12 +316,12 @@
     <string name="adb_console_hero_subtitle">Ejecuta comandos de shell en el dispositivo</string>
     <!-- fragment_webview -->
     <string name="webview_loading">Cargando…</string>
-    <string name="webview_camera_daemon_not_running">El servicio de la cámara no está en ejecución</string>
-    <string name="webview_start_camera_daemon">Inicia el servicio de la cámara desde la pantalla Servicios para acceder a esta página.</string>
+    <string name="webview_camera_daemon_not_running">El servicio de cámaras no está en ejecución</string>
+    <string name="webview_start_camera_daemon">Para abrir esta página, inicia el servicio de cámaras desde la pantalla Servicios en segundo plano.</string>
     <!-- dialog_roi_drawing -->
     <!-- dialog_zrok_token -->
     <string name="zrok_enable_token_hint">Activar token</string>
-    <string name="zrok_token_storage_note">El token se guarda de forma segura y se comparte entre los procesos de la app y del servicio.</string>
+    <string name="zrok_token_storage_note">El token se guarda de forma segura y se comparte entre la aplicación y sus servicios en segundo plano.</string>
     <string name="zrok_reset_environment">Restablecer el entorno de Zrok</string>
     <string name="zrok_reset_environment_desc">Elimina el entorno y el token. Tendrás que volver a activarlo con tu token (usa una ranura de dispositivo).</string>
     <!-- dialog_reset_data -->
@@ -330,22 +330,22 @@
     <string name="reset_warning">Esto no se puede deshacer. Las grabaciones, los viajes y el historial de la batería se eliminarán de forma permanente.</string>
     <string name="reset_cat_trips">Viajes</string>
     <string name="reset_cat_trips_desc">Historial de viajes, rutas y resúmenes semanales y mensuales</string>
-    <string name="reset_cat_soc_history">Historial de SoC y de 12 V</string>
-    <string name="reset_cat_soc_history_desc">Muestras de SoC, sesiones de carga y registros de voltaje</string>
-    <string name="reset_cat_soh">Calibración de SoH</string>
-    <string name="reset_cat_soh_desc">Vuelve a detectar la capacidad nominal y reinicia la estimación a partir del BMS</string>
+    <string name="reset_cat_soc_history">Historial del nivel de batería y de la batería de 12 V</string>
+    <string name="reset_cat_soc_history_desc">Lecturas del nivel de batería, sesiones de carga y registros de tensión</string>
+    <string name="reset_cat_soh">Calibración del estado de la batería</string>
+    <string name="reset_cat_soh_desc">Vuelve a detectar la capacidad nominal y reinicia la estimación a partir de los datos de la batería del vehículo</string>
     <string name="reset_cat_abrp_token">Token de ABRP</string>
-    <string name="reset_cat_abrp_token_desc">Desactiva la telemetría de ABRP hasta que se vuelva a vincular</string>
+    <string name="reset_cat_abrp_token_desc">Desactiva los datos en directo de ABRP hasta que se vuelva a vincular</string>
     <string name="reset_cat_byd_cloud">Credenciales de BYD Cloud</string>
     <string name="reset_cat_byd_cloud_desc">Usuario, clave de inicio de sesión y VIN; hará falta volver a iniciar sesión</string>
     <string name="reset_cat_recordings">Grabaciones (vídeos)</string>
     <string name="reset_cat_recordings_desc">Todos los MP4 de la carpeta de grabaciones</string>
     <string name="reset_cat_sentry_events">Eventos de Centinela</string>
-    <string name="reset_cat_sentry_events_desc">Vídeos de eventos de Centinela y sus archivos JSON asociados</string>
+    <string name="reset_cat_sentry_events_desc">Vídeos de eventos de Centinela y archivos con sus detalles</string>
     <string name="reset_cat_proximity">Grabaciones de proximidad</string>
     <string name="reset_cat_proximity_desc">MP4 de eventos activados por el radar</string>
-    <string name="reset_cat_trip_files">Archivos de telemetría de viajes</string>
-    <string name="reset_cat_trip_files_desc">Telemetría JSON de cada viaje guardada en el disco</string>
+    <string name="reset_cat_trip_files">Datos detallados de los viajes</string>
+    <string name="reset_cat_trip_files_desc">Datos detallados guardados para cada viaje</string>
     <!-- fragment_abrp_settings -->
     <!-- fragment_recording_library -->
     <string name="recording_lib_chip_any">Todos</string>
@@ -398,13 +398,13 @@
     <!-- Shown on the empty-state body when there are zero clips on disk
          (no filter is active). Sets a friendlier tone than "No recordings match". -->
     <string name="recording_lib_empty_disk_title">Aún no se ha grabado nada</string>
-    <string name="recording_lib_empty_disk_body">Las grabaciones aparecerán aquí en cuanto la cámara de conducción o el modo Centinela guarden el primer vídeo.</string>
+    <string name="recording_lib_empty_disk_body">Las grabaciones aparecerán aquí en cuanto la dashcam o Centinela guarden un vídeo.</string>
     <!-- Shown while the daemon is warming the H2 recording index on cold
          start. Includes a progress counter when the daemon reports done/total,
          otherwise a static body. The library re-polls every 1.5s and
          transitions out automatically once results land. -->
     <string name="recording_lib_building_index_title">Creando el índice de la biblioteca</string>
-    <string name="recording_lib_building_index_body">Un momento mientras el servicio analiza tus grabaciones.</string>
+    <string name="recording_lib_building_index_body">Espera un momento mientras OverDrive busca tus grabaciones.</string>
     <string name="recording_lib_building_index_progress">Se han indexado %1$d de %2$d clips…</string>
     <!-- Tile type badge labels — short, glanceable, mirrors the on-disk
          filename prefix (cam_/event_/dvr_/proximity_) so power users can
@@ -437,7 +437,7 @@
     <string name="update_percent_zero">0%</string>
     <!-- dialog_battery_health -->
     <string name="battery_health_title">Estado de la batería</string>
-    <string name="battery_health_subtitle">Estado de salud</string>
+    <string name="battery_health_subtitle">Capacidad respecto a la batería nueva</string>
     <string name="battery_health_dashes">--</string>
     <string name="battery_health_waiting">Esperando datos…</string>
     <string name="battery_health_source">Fuente</string>
@@ -445,10 +445,10 @@
     <string name="battery_health_capacity">Capacidad</string>
     <string name="battery_health_samples">Muestras</string>
     <string name="battery_health_last_updated">Última actualización</string>
-    <string name="battery_health_reset">Restablecer la estimación del SOH</string>
+    <string name="battery_health_reset">Restablecer la estimación del estado de la batería</string>
     <string name="battery_health_reset_desc">Borra todos los datos y vuelve a estimar desde cero. Úsalo si se cambió la batería o la lectura parece incorrecta.</string>
     <string name="soh_dialog_model_label">Modelo</string>
-    <string name="soh_dialog_pack_capacity_label">Capacidad del paquete</string>
+    <string name="soh_dialog_pack_capacity_label">Capacidad de la batería</string>
     <string name="soh_dialog_estimated_capacity_label">Capacidad efectiva</string>
     <string name="soh_dialog_calibration_anchor_label">Última calibración</string>
     <string name="soh_dialog_source_user">definido por el usuario</string>
@@ -459,12 +459,12 @@
     <string name="soh_dialog_frame_anchor_label">Carga completa observada</string>
     <string name="soh_dialog_frame_anchor_format">%1$.2f kWh observados a carga completa (%2$d/%3$d muestras)</string>
     <string name="soh_dialog_frame_anchor_pending_format">%1$.2f kWh observados a carga completa (recopilando %2$d/%3$d muestras)</string>
-    <string name="soh_dialog_frame_mismatch_title">La capacidad del paquete de baterías no coincide</string>
-    <string name="soh_dialog_frame_mismatch_format">El vehículo informa de %1$.1f kWh con la carga completa, pero la capacidad del paquete está definida en %2$.1f kWh. Puede que la cifra de arriba se deba a una discrepancia entre capacidad nominal y útil, y no a una degradación real. Considera introducir %1$.1f kWh para que coincida con lo que informa el vehículo.</string>
+    <string name="soh_dialog_frame_mismatch_title">Revisa la capacidad de la batería</string>
+    <string name="soh_dialog_frame_mismatch_format">El vehículo indica %1$.1f kWh con la batería totalmente cargada, pero la capacidad configurada es de %2$.1f kWh. La cifra anterior puede deberse a una confusión entre la capacidad nominal y la útil, sin que haya desgaste real. Puedes introducir %1$.1f kWh para que coincida con el valor del vehículo.</string>
     <string name="soh_dialog_use_observed_value">Usar el valor observado</string>
     <string name="soh_dialog_use_observed_value_pending">Guardando…</string>
-    <string name="toast_soh_observed_value_saved">Capacidad del paquete actualizada a %1$.1f kWh.</string>
-    <string name="toast_soh_observed_value_failed">No se pudo actualizar la capacidad del paquete (%1$s).</string>
+    <string name="toast_soh_observed_value_saved">Capacidad de la batería actualizada a %1$.1f kWh.</string>
+    <string name="toast_soh_observed_value_failed">No se ha podido actualizar la capacidad de la batería (%1$s).</string>
     <string name="diagnostics_battery_needs_review">Requiere revisión</string>
     <!-- ============================================================
          Step 2: Kotlin / Java UI literal extraction
@@ -514,13 +514,13 @@
     <string name="update_progress_title">Actualizando Overdrive</string>
     <string name="update_step_downloading">Descargando la actualización…</string>
     <string name="update_step_verifying">Verificando la descarga…</string>
-    <string name="update_step_stopping">Deteniendo los servicios…</string>
+    <string name="update_step_stopping">Deteniendo los servicios en segundo plano…</string>
     <string name="update_step_installing">Instalando la actualización…</string>
     <string name="update_step_installed">Actualización instalada</string>
     <string name="update_step_restarting">Reiniciando la app…</string>
     <string name="update_step_queued">Iniciando la actualización…</string>
     <string name="update_error_title">Error en la actualización</string>
-    <string name="update_error_daemon_down">El servicio de la cámara no se está ejecutando. Inícialo desde la pantalla Servicios y vuelve a intentar la actualización.</string>
+    <string name="update_error_daemon_down">El servicio de cámaras no está en ejecución. Inícialo desde la pantalla Servicios en segundo plano y vuelve a intentar la actualización.</string>
     <string name="update_error_start_failed">No se pudo iniciar la actualización: %1$s</string>
     <string name="update_error_lost_headunit">Se perdió el contacto con la unidad central antes de terminar la instalación. ¿Estás usando un túnel? Busca la nueva URL en Telegram o usa la IP local.</string>
     <string name="update_hide">Ocultar</string>
@@ -529,9 +529,9 @@
     <string name="settings_update_channel_alpha">Alpha</string>
     <string name="settings_update_channel_braveheart">Braveheart</string>
     <string name="settings_update_channel_alpha_desc">La versión estable. Se conserva cada versión publicada: elige cualquiera para instalarla (se permiten versiones anteriores). Recomendado para el uso diario.</string>
-    <string name="settings_update_channel_braveheart_desc">Compilaciones de vanguardia, que se entregan en cuanto se publican. Recibes las novedades antes, pero pueden ser inestables o tener errores. Si algo falla, abre la pantalla Servicios, toca el registro de un servicio, elige «Subir y obtener un código» y comparte el código con nosotros en los canales de la comunidad.</string>
+    <string name="settings_update_channel_braveheart_desc">Recibe las versiones más recientes en cuanto se publiquen. Tendrás las novedades antes que nadie, pero pueden ser inestables o contener errores. Si algo falla, abre Servicios en segundo plano, pulsa el registro de un servicio, selecciona «Subir y obtener un código» y comparte el código con nosotros en los canales de la comunidad.</string>
     <string name="settings_update_channel_save_failed">No se pudo guardar el canal de actualizaciones</string>
-    <string name="settings_update_channel_braveheart_toast">Cambiado a Braveheart. Las compilaciones pueden ser inestables; si algo falla, envía el registro del servicio e infórmalo en Discord, GitHub o WhatsApp.</string>
+    <string name="settings_update_channel_braveheart_toast">Has cambiado a Braveheart. Las versiones pueden ser inestables. Si algo falla, envía el registro de un servicio e informa del problema en Discord, GitHub o WhatsApp.</string>
     <!-- Community / report-a-bug links -->
     <string name="toast_storage_permission_required">Se necesita el permiso de almacenamiento para las grabaciones</string>
     <string name="toast_url_copied_short">¡URL copiada!</string>
@@ -543,10 +543,10 @@
     <string name="toast_restarting_camera_daemon">Reiniciando el servicio de la cámara…</string>
     <string name="toast_camera_daemon_restarting">El servicio de la cámara se reinicia con un sondeo completo</string>
     <string name="toast_camera_restart_failed">Se borró la configuración, pero no se pudo reiniciar el servicio. Reinícialo manualmente.</string>
-    <string name="toast_camera_settings_saved_restarting">Ajustes de la cámara guardados: reiniciando el servicio de la cámara…</string>
-    <string name="toast_camera_settings_restart_failed">Los ajustes de la cámara se guardaron, pero no se pudo reiniciar el servicio. Reinícialo manualmente.</string>
+    <string name="toast_camera_settings_saved_restarting">Ajustes de cámara guardados. Reiniciando el servicio de cámaras…</string>
+    <string name="toast_camera_settings_restart_failed">Se han guardado los ajustes de cámara, pero no se ha podido reiniciar el servicio de cámaras. Reinícialo manualmente.</string>
     <string name="toast_failed_with_message_x">Error: %1$s</string>
-    <string name="toast_soh_reset_success">Estimación de SOH restablecida: se recalculará con los próximos datos</string>
+    <string name="toast_soh_reset_success">Se ha restablecido la estimación del estado de la batería. Se actualizará a partir de la próxima lectura.</string>
     <string name="toast_soh_reset_failed_no_daemon">No se pudo restablecer: el servicio no responde y el archivo no se puede escribir</string>
     <string name="toast_soh_reset_failed_with_message">No se pudo restablecer: %1$s</string>
     <string name="toast_select_at_least_one_category">Selecciona al menos una categoría</string>
@@ -563,8 +563,8 @@
     <string name="dialog_keep_disabled">Mantener desactivado</string>
     <string name="dialog_regenerate">Regenerar</string>
     <string name="dialog_reset_selected">Restablecer lo seleccionado</string>
-    <string name="dialog_reset_soh_title">¿Restablecer la estimación de SOH?</string>
-    <string name="dialog_reset_soh_message">Se borrarán todos los datos de SOH y se volverá a estimar desde cero.\n\nÚsalo si:\n• Se cambió la batería\n• La lectura de SOH parece incorrecta\n• Quieres recalibrar\n\nEl sistema volverá a partir de la siguiente fuente de datos disponible (original, calibración de carga o lectura instantánea).</string>
+    <string name="dialog_reset_soh_title">¿Restablecer la estimación del estado de la batería?</string>
+    <string name="dialog_reset_soh_message">Se borrarán todos los datos del estado de la batería y se volverá a calcular la estimación desde cero.\n\nUsa esta opción si:\n• Se ha cambiado la batería.\n• La lectura del estado de la batería parece incorrecta.\n• Quieres volver a calibrarla.\n\nLa estimación se reanudará con la siguiente fuente disponible: el valor del vehículo, una calibración de carga o una estimación en directo.</string>
     <string name="dialog_reset_following_title">¿Restablecer lo siguiente?</string>
     <string name="dialog_reset_following_message">No se puede deshacer.\n\n%1$s</string>
     <string name="dialog_reset_complete_title">Restablecimiento completado</string>
@@ -581,14 +581,14 @@
     <string name="traffic_monitor_tap_to_check">Monitor de tráfico (toca para comprobar)</string>
     <!-- Reset categories -->
     <string name="reset_label_trips">Viajes</string>
-    <string name="reset_label_soc_history">Historial de SoC y de 12 V</string>
-    <string name="reset_label_soh">Calibración de SoH</string>
+    <string name="reset_label_soc_history">Historial del nivel de batería y de la batería de 12 V</string>
+    <string name="reset_label_soh">Calibración del estado de la batería</string>
     <string name="reset_label_abrp_token">Token de ABRP</string>
     <string name="reset_label_byd_cloud">Credenciales de BYD Cloud</string>
     <string name="reset_label_recordings">Grabaciones</string>
     <string name="reset_label_sentry_events">Eventos de Centinela</string>
     <string name="reset_label_proximity">Grabaciones de proximidad</string>
-    <string name="reset_label_trip_files">Archivos de telemetría de viajes</string>
+    <string name="reset_label_trip_files">Datos detallados de los viajes</string>
     <!-- ROI dialog -->
     <!-- Sentry config -->
     <!-- Format helpers -->
@@ -597,8 +597,8 @@
     <string name="dialog_regenerate_token_title">Regenerar token</string>
     <string name="dialog_regenerate_token_message">Se invalidará el token actual y se cerrarán todas las sesiones activas. ¿Continuar?</string>
     <string name="toast_token_regenerated_logged_out">Se generó un token nuevo. Se cerraron todas las sesiones.</string>
-    <string name="toast_token_regenerated_restart">Token regenerado. Puede que haga falta reiniciar el servicio para aplicarlo.</string>
-    <string name="toast_token_regenerated_no_notify">Token regenerado. No se pudo avisar al servicio.</string>
+    <string name="toast_token_regenerated_restart">Token regenerado. Puede que tengas que reiniciar el servicio de cámaras para aplicarlo.</string>
+    <string name="toast_token_regenerated_no_notify">Token regenerado. No se ha podido avisar al servicio de cámaras.</string>
     <string name="toast_token_regenerated">Token regenerado</string>
     <string name="dashboard_no_tunnel">No hay ningún túnel en ejecución</string>
     <string name="dashboard_starting_zrok">Iniciando el túnel de Zrok…</string>
@@ -612,7 +612,7 @@
     <string name="tunnel_label_zrok">Zrok</string>
     <string name="tunnel_label_tailscale">Tailscale</string>
     <!-- Daemon names — shown on the Daemons list and dashboard. -->
-    <string name="daemon_name_camera">Servicio de cámara</string>
+    <string name="daemon_name_camera">Servicio de cámaras</string>
     <string name="daemon_name_surveillance">Servicio de Centinela</string>
     <string name="daemon_name_acc_surveillance">Monitor de encendido del vehículo</string>
     <string name="daemon_name_singbox">Proxy Sing-box</string>
@@ -636,7 +636,7 @@
     <string name="daemon_status_retry_in">%1$s • reintentando en %2$d min</string>
     <string name="cloudflared_no_output">cloudflared no generó ninguna salida</string>
     <string name="cloudflared_start_cancelled">Cloudflared se detuvo antes de iniciarse</string>
-    <string name="daemon_status_prepare_failed">No se pudo preparar el inicio del servicio: %1$s</string>
+    <string name="daemon_status_prepare_failed">No se ha podido preparar el inicio del servicio: %1$s</string>
     <string name="cloudflared_error_paid_token">La versión de pago requiere un token</string>
     <string name="zrok_error_no_token">❌ No hay ningún token de Zrok configurado. Toca para configurarlo.</string>
     <string name="singbox_status_running">Proxy Sing-box en ejecución en el puerto 8119</string>
@@ -665,7 +665,7 @@
     <string name="tailscale_failed_login_url">No se pudo generar la URL de inicio de sesión</string>
     <string name="tailscale_logged_in_relogin">Sesión iniciada. Toca para iniciar sesión con otra cuenta</string>
     <string name="dialog_tailscale_proxy_enable_title">¿Activar el proxy de Tailscale?</string>
-    <string name="dialog_tailscale_proxy_enable_message">Esto enruta MQTT por Tailscale para que puedas acceder a un broker privado de tu tailnet sin abrir puertos.\n\nMientras esté activado:\n• MQTT hacia un broker de la tailnet funciona (por ejemplo, Mosquitto en un dispositivo de tu tailnet)\n• MQTT hacia brokers públicos (HiveMQ, AWS IoT, etc.) fallará, porque Tailscale solo enruta hacia tu tailnet\n• El servicio de Tailscale se reiniciará para aplicar el cambio\n• El resto del tráfico de las apps y del dispositivo no se ve afectado\n\nPuedes desactivarlo cuando quieras.</string>
+    <string name="dialog_tailscale_proxy_enable_message">Dirige el tráfico MQTT a través de Tailscale para que puedas conectarte a un servidor privado de tu red de Tailscale sin redirigir puertos.\n\nMientras esté activado:\n• MQTT podrá conectarse a un servidor de tu red de Tailscale (por ejemplo, Mosquitto en un dispositivo de la red).\n• MQTT no podrá conectarse a servidores públicos (HiveMQ, AWS IoT, etc.) porque Tailscale solo dirige el tráfico a tu red privada.\n• El túnel de Tailscale se reiniciará para aplicar el cambio.\n• No se verán afectados el resto del tráfico de la aplicación ni el resto del dispositivo.\n\nPuedes desactivar esta opción en cualquier momento.</string>
     <string name="dialog_zrok_reset_title">Restablecer el entorno de Zrok</string>
     <string name="dialog_zrok_reset_message">Esto:\n• Detendrá el túnel de zrok si está en ejecución\n• Quitará el entorno de zrok de este dispositivo\n• Borrará el token guardado\n\nTendrás que volver a introducir el token y activarlo de nuevo. Se usa una de tus 5 ranuras de dispositivo en zrok.io.\n\n¿Seguro que quieres continuar?</string>
     <string name="dialog_tunnel_conflict_title">Hay otro túnel en ejecución</string>
@@ -692,7 +692,7 @@
     <string name="toast_fetching_log">Obteniendo el registro de %1$s…</string>
     <string name="toast_log_empty_or_missing">El archivo de registro está vacío o no se encuentra</string>
     <string name="toast_log_empty">El archivo de registro está vacío</string>
-    <string name="toast_daemon_manager_unavailable">El administrador de servicios no está listo; inténtalo de nuevo en un momento</string>
+    <string name="toast_daemon_manager_unavailable">Los servicios en segundo plano aún no están listos. Vuelve a intentarlo en unos instantes.</string>
     <string name="toast_log_save_failed">No se pudo guardar el registro: %1$s</string>
     <string name="toast_log_not_found">No se encontró el archivo de registro o no se puede leer</string>
     <string name="log_share_title">Registro de %1$s - %2$s</string>
@@ -703,7 +703,7 @@
     <string name="log_header_truncated">NOTA: el registro se recortó a las últimas 10 000 líneas (total: %1$d líneas)</string>
     <!-- Braveheart log send (upload to Cloudflare or share-sheet) -->
     <string name="logs_send_title">Enviar el registro de %1$s</string>
-    <string name="logs_send_title_plain">Enviar el registro del servicio</string>
+    <string name="logs_send_title_plain">Enviar registro del servicio</string>
     <string name="logs_send_subtitle">%1$s · elige cómo enviárnoslo</string>
     <string name="logs_send_upload">Subir y obtener un código</string>
     <string name="logs_send_upload_desc">Nos envía el registro y te da un código corto. Es lo más fácil para recibir soporte.</string>
@@ -736,7 +736,7 @@
     <string name="setup_traffic_body">El monitor de tráfico de BYD impide que las apps de terceros accedan a internet. Si lo desactivas, OverDrive y cualquier otra app que instales podrán usar la red. Después hace falta un reinicio forzado.</string>
     <string name="setup_traffic_button">Abrir el monitor de tráfico</string>
     <string name="setup_camera_fix_title">¿Las cámaras se ven negras o mal?</string>
-    <string name="setup_camera_fix_body">En «Prueba de cámaras», pon el ID de la cámara en 0, pulsa «Guardar» y reinicia el servicio de cámara. Si las imágenes siguen sin verse bien, repite el proceso con el ID 1. No modifiques la sección de asignación.</string>
+    <string name="setup_camera_fix_body">Abre Diagnóstico → Asignación de cámaras, cambia el ID de la cámara a 0, pulsa Guardar y reinicia el servicio de cámaras. Si las imágenes siguen sin verse bien, repite el proceso con el ID 1. No modifiques la sección de asignación.</string>
     <!-- Recording storage path -->
     <!-- MainActivity status -->
     <string name="camera_current_manual">Actual: cámara %1$d (manual)</string>
@@ -807,7 +807,7 @@
     <!-- Settings → Vehicle data placeholder pane -->
     <!-- Settings → Privacy pane copy -->
     <string name="settings_privacy_title">Privacidad y datos</string>
-    <string name="settings_privacy_body">Al restablecer se borran el índice de grabaciones, las credenciales en caché, el estado de los servicios y las preferencias del dispositivo. No se puede deshacer.</string>
+    <string name="settings_privacy_body">El restablecimiento borra el índice de grabaciones, las credenciales en caché, el estado de los servicios en segundo plano y las preferencias del dispositivo. Esta acción no se puede deshacer.</string>
     <!-- Settings → About pane copy -->
     <string name="settings_about_title">Acerca de OverDrive</string>
     <string name="settings_about_version_label">Versión</string>
@@ -832,12 +832,12 @@
     <string name="settings_backup_restoring">Restaurando…</string>
     <string name="settings_backup_restored">Ajustes restaurados</string>
     <string name="settings_backup_restore_failed">Error al restaurar</string>
-    <string name="settings_backup_daemon_down">El servicio de la cámara debe estar en ejecución para hacer o restaurar copias de seguridad. Inícialo desde Servicios y vuelve a intentarlo.</string>
+    <string name="settings_backup_daemon_down">El servicio de cámaras debe estar en ejecución para crear o restaurar una copia de seguridad. Inícialo desde Servicios en segundo plano y vuelve a intentarlo.</string>
     <string name="settings_backup_restore_confirm_title">¿Restaurar los ajustes?</string>
     <string name="settings_backup_restore_confirm_msg">Esto reemplaza tus ajustes actuales de Overdrive por los de la copia de seguridad y recarga los servicios. Solo funciona en la misma unidad central en la que se creó la copia.</string>
     <string name="settings_backup_restore_confirm_btn">Restaurar</string>
-    <string name="settings_backup_restart_hint">Ajustes restaurados. Reinicia el servicio de la cámara (Servicios → Cámara → Reiniciar) para asegurarte de que se apliquen todos los ajustes restaurados.</string>
-    <string name="settings_backup_trips_prompt">¿Incluir tu historial de viajes (distancia, energía, coste, puntuaciones y ubicaciones de inicio y fin)? No se incluye la telemetría detallada de cada viaje. El archivo contendrá tu historial de ubicaciones, así que mantenlo en privado.</string>
+    <string name="settings_backup_restart_hint">Ajustes restaurados. Desactiva y vuelve a activar el servicio de cámaras en Servicios en segundo plano para aplicar todos los ajustes restaurados.</string>
+    <string name="settings_backup_trips_prompt">¿Incluir el historial de viajes (distancia, energía, coste, puntuaciones y ubicaciones de inicio y fin)? No se incluyen los datos detallados de las rutas ni de las gráficas de cada viaje. El archivo contendrá tu historial de ubicaciones. Mantenlo en privado.</string>
     <string name="settings_backup_settings_only">Solo ajustes</string>
     <string name="settings_backup_with_trips">Incluir viajes</string>
     <!-- Support-development section: tiered options, low-cost first.
@@ -889,12 +889,12 @@
     <!-- Diagnostics page -->
     <string name="diagnostics_section_adb_console">Consola ADB</string>
     <string name="diagnostics_section_traffic">Monitor de tráfico</string>
-    <string name="diagnostics_section_camera_probe">Prueba de cámaras</string>
+    <string name="diagnostics_section_camera_probe">Asignación de cámaras</string>
     <string name="diagnostics_section_battery">Estado de la batería</string>
     <!-- Sub-label used on diagnostics utility cards in landscape (hint to tap). -->
     <!-- SOTA Diagnostics dashboard -->
     <string name="diagnostics_hero_title">Diagnóstico del sistema</string>
-    <string name="diagnostics_hero_subtitle">Estado, registros y sondas del dispositivo en directo.</string>
+    <string name="diagnostics_hero_subtitle">Estado y registros del dispositivo en directo.</string>
     <string name="diagnostics_health_clear">Todo en orden</string>
     <string name="diagnostics_health_section">Estado</string>
     <string name="diagnostics_health_network">Red</string>
@@ -923,7 +923,7 @@
     <string name="diagnostics_traffic_subtitle">Observa el rendimiento de la red en directo.</string>
     <string name="diagnostics_camera_probe_subtitle">Inspecciona las transmisiones de las cámaras conectadas.</string>
     <string name="diagnostics_adb_subtitle">Abre el terminal del dispositivo.</string>
-    <string name="diagnostics_battery_subtitle">Inspecciona el SOH de las celdas y las estadísticas del paquete.</string>
+    <string name="diagnostics_battery_subtitle">Consulta el estado de la batería y los detalles de las celdas.</string>
     <string name="diagnostics_settings_subtitle">Preferencias de la app, tema e idioma.</string>
     <!-- SOTA Integrations page -->
     <string name="integrations_hero_title">Integraciones</string>
@@ -933,7 +933,7 @@
     <string name="integrations_status_not_set_up">Sin configurar</string>
     <string name="integrations_telegram_desc">Envía resúmenes de trayectos, alertas de movimiento y notificaciones de SOS a tu bot privado de Telegram.</string>
     <string name="integrations_abrp_desc">Envía datos de batería y de ruta en directo a A Better Routeplanner para obtener predicciones de carga.</string>
-    <string name="integrations_mqtt_desc">Publica la telemetría del vehículo en Home Assistant o en cualquier broker MQTT.</string>
+    <string name="integrations_mqtt_desc">Publica datos del vehículo en Home Assistant o en cualquier servidor MQTT.</string>
     <string name="integrations_byd_cloud_desc">Conecta tu cuenta de la app de BYD para habilitar comandos remotos como bloquear las puertas, destellar las luces y hacer sonar la bocina.</string>
     <string name="integrations_configure_button">Configurar</string>
     <!-- Settings → About / Privacy actions (rows) -->
@@ -1004,7 +1004,7 @@
     <string name="settings_quick_theme_label">Tema</string>
     <string name="settings_quick_language_label">Idioma</string>
     <!-- Section row subtitles (portrait) -->
-    <string name="settings_section_recording_subtitle">Búferes previos y posteriores, códec y límites de almacenamiento.</string>
+    <string name="settings_section_recording_subtitle">Tiempo de grabación antes y después de un evento, formato de vídeo y límites de almacenamiento.</string>
     <string name="settings_section_surveillance_subtitle">Activación de Centinela, ubicaciones seguras y medidas disuasorias.</string>
     <string name="settings_section_storage_subtitle">Dónde se guardan las grabaciones, límites de espacio y limpieza de la dashcam de BYD.</string>
     <string name="settings_section_daemons_subtitle">Ejecutores de Cloudflared, Zrok, Telegram y MQTT.</string>
@@ -1030,7 +1030,7 @@
     <!-- Privacy pane — stance + storage summary + reset               -->
     <!-- ============================================================ -->
     <string name="settings_privacy_stance_title">En el dispositivo, de forma predeterminada</string>
-    <string name="settings_privacy_stance_body">OverDrive se ejecuta íntegramente en la unidad central. Ninguna telemetría sale de tu vehículo, salvo por los túneles y las integraciones que configures expresamente.</string>
+    <string name="settings_privacy_stance_body">OverDrive se ejecuta íntegramente en la unidad central. Los datos de conducción solo salen del vehículo a través de los túneles e integraciones que configures expresamente.</string>
     <string name="settings_privacy_overline_storage">ALMACENAMIENTO LOCAL</string>
     <string name="settings_privacy_overline_reset">RESTABLECER DATOS</string>
     <string name="settings_privacy_storage_clips_label">Clips en el disco</string>
@@ -1038,7 +1038,7 @@
     <string name="settings_privacy_storage_unavailable">No disponible</string>
     <string name="settings_privacy_storage_count_format">%1$d clip</string>
     <string name="settings_privacy_storage_count_format_plural">%1$d clips</string>
-    <string name="settings_privacy_reset_subtitle">Elige las categorías: grabaciones, eventos, configuración de los servicios, telemetría en caché…</string>
+    <string name="settings_privacy_reset_subtitle">Elige las categorías: grabaciones, eventos, ajustes de los servicios en segundo plano, datos detallados de los viajes…</string>
     <!-- Settings → Security pane copy + PIN unlock screen.
          The lock guards the OverDrive UI only. Cam daemon, AccSentry,
          surveillance, recording, Telegram alerts, status overlay, and the
@@ -1059,8 +1059,8 @@
     <string name="settings_security_autolock_5min">Después de 5 minutos</string>
     <string name="settings_security_autolock_15min">Después de 15 minutos</string>
     <string name="settings_security_autolock_never">No bloquear nunca por tiempo</string>
-    <string name="settings_security_recovery_title">Recuperación por ADB</string>
-    <string name="settings_security_recovery_body">Un PIN olvidado se puede borrar desde un equipo anfitrión por depuración USB, sin restablecer de fábrica. Ejecuta este comando y vuelve a abrir la app.</string>
+    <string name="settings_security_recovery_title">Recuperación desde un ordenador</string>
+    <string name="settings_security_recovery_body">Si olvidas el PIN, puedes borrarlo desde un ordenador mediante la depuración USB sin restablecer los valores de fábrica. Ejecuta este comando y vuelve a abrir la aplicación.</string>
     <!-- Verbatim ADB command. translatable=false so the i18n pipeline
          doesn't localize the literal path/command — translators following
          Crowdin would otherwise risk breaking the only recovery path. -->
@@ -1366,7 +1366,7 @@
     <!-- Shown when re-entering the map with a previously-set trip restored. -->
     <string name="roadsense_map_trip_restored">Viaje restaurado</string>
     <!-- Cloudflared paid-tunnel settings -->
-    <string name="cloudflared_token_storage_note">El token se guarda cifrado y se comparte entre los procesos de la app y del servicio.</string>
+    <string name="cloudflared_token_storage_note">El token se guarda cifrado y se comparte entre la aplicación y sus servicios en segundo plano.</string>
     <string name="cloudflared_token_hint">Introduce el token de cloudflared</string>
     <string name="cloudflare_paid_version">Cloudflare de pago</string>
     <string name="dialog_cloudflared_settings_title">Ajustes de Cloudflared</string>
@@ -1403,7 +1403,7 @@
     <string name="projection_autostart_conflict_body">RoadSense está configurado para proyectar automáticamente el mapa en el cuadro de instrumentos al encender el vehículo, y este solo puede mostrar una cosa a la vez. ¿Desactivarlo e iniciar automáticamente esta app?</string>
     <string name="projection_autostart_conflict_confirm">Usar esta app</string>
     <string name="projection_app_uninstalled">Esa app ya no está instalada.</string>
-    <string name="projection_status_service_down">El servicio de réplica no está listo: reinicia la app (o el servicio de la cámara) y vuelve a intentarlo.</string>
+    <string name="projection_status_service_down">El servicio de duplicación de pantalla no está listo. Reinicia la aplicación o el servicio de cámaras y vuelve a intentarlo.</string>
     <string name="projection_status_connecting">Conectando con el cuadro de instrumentos…</string>
     <string name="projection_status_mirror_unavailable">Réplica no disponible</string>
     <string name="projection_fullscreen_enter">Pantalla completa</string>
@@ -1461,7 +1461,7 @@
     <string name="toast_tailscale_adb_enabled">ADB remoto activado en la tailnet</string>
     <string name="toast_tailscale_adb_disabled">ADB remoto desactivado</string>
     <string name="toast_tailscale_adb_save_failed">No se pudo cambiar el ajuste de ADB remoto</string>
-    <string name="camera_mode_option_dilink5">DiLink 5: Sealion 7 / SA8155P</string>
+    <string name="camera_mode_option_dilink5">DiLink 5 (Sealion 7)</string>
     <string name="camera_mode_current_dilink5">Actual: DiLink 5</string>
     <string name="camera_mode_option_camera2">Camera2 360: DiLink 100</string>
     <string name="camera_mode_current_camera2">Actual: Camera2 360</string>
@@ -1473,7 +1473,7 @@
     <string name="camera_dilink5_mapping_standard">Estándar: 0,1,2,3</string>
     <string name="camera_dilink5_mapping_opposite">Intercambiar delantera/trasera e izquierda/derecha: 2,3,0,1</string>
     <string name="camera_dilink5_mapping_shark">Shark / DMO: 8,9,5,4</string>
-    <string name="camera_dilink5_mapping_hint">La opción de pares opuestos es solo una posibilidad para el síntoma descrito; comprueba las cuatro vistas previas antes de aplicarla. Al guardar se reinicia el servicio de la cámara.</string>
+    <string name="camera_dilink5_mapping_hint">La opción de pares opuestos es solo una posible solución al problema descrito. Comprueba las cuatro vistas previas antes de aplicarla. Al guardar se reinicia el servicio de cámaras.</string>
     <string name="camera_dilink5_mapping_unchanged">Ese orden de cámaras ya está seleccionado.</string>
     <string name="camera2_order_title">Orden de cámaras 360</string>
     <string name="camera2_order_subtitle">Orden de las cuatro vistas en la imagen de la cámara 360. Deja «Auto» salvo que las vistas delantera, trasera, izquierda y derecha aparezcan en lugares equivocados.</string>
@@ -1482,11 +1482,11 @@
     <string name="camera2_order_auto">Auto: predeterminado de la cámara</string>
     <string name="camera2_order_standard">Estándar: delantera, derecha, izquierda, trasera</string>
     <string name="camera2_order_opposite">Intercambiar delantera/trasera e izquierda/derecha: trasera, izquierda, derecha, delantera</string>
-    <string name="camera2_order_hint">Se aplica a las grabaciones, la vista en directo, la detección y las alertas. Al guardar se reinicia el servicio de la cámara.</string>
-    <string name="camera_dilink4_passive_apa_label">Usar el puerto APA pasivo 0</string>
-    <string name="camera_dilink4_passive_apa_subtitle">Deja intacta la salida panorámica original y graba el puerto de vista previa 0 tal cual se recibe. Úsalo cuando el control forzado de la panorámica abra la pantalla roja de calibración. Algunos modelos muestran dos vistas en lugar de cuatro.</string>
-    <string name="camera_decoupled_lane_label">Canalización de codificación desacoplada (corrección de la cámara de marcha atrás)</string>
-    <string name="camera_decoupled_lane_subtitle">Copia cada fotograma de la cámara antes de codificarlo para que un bloqueo de la grabación nunca deje sin imagen la cámara de marcha atrás del propio vehículo. Solo en el modo de cámara clásico; consume unos 60 MB de memoria de GPU y una pasada extra de GPU por fotograma. Se aplica en el siguiente reinicio de la cámara (ciclo de ACC o reinicio del servicio).</string>
+    <string name="camera2_order_hint">Se aplica a las grabaciones, la vista en directo, la detección y las alertas. Al guardar se reinicia el servicio de cámaras.</string>
+    <string name="camera_dilink4_passive_apa_label">Leer la vista de 360° sin tomar el control</string>
+    <string name="camera_dilink4_passive_apa_subtitle">Graba la vista de 360° tal como la proporciona el vehículo, sin modificarla. Usa esta opción si al tomar OverDrive el control de la vista de 360° se abre la pantalla roja de calibración. Algunos modelos ofrecen dos vistas en lugar de cuatro.</string>
+    <string name="camera_decoupled_lane_label">Procesamiento independiente de la grabación (corrección para la cámara de marcha atrás)</string>
+    <string name="camera_decoupled_lane_subtitle">Copia cada fotograma antes de grabarlo para que un bloqueo de la grabación no deje sin imagen la cámara de marcha atrás del vehículo. Solo para el modo de cámara predeterminado. Usa unos 60 MB de memoria de la GPU y un paso adicional de procesamiento en la GPU por fotograma. Se aplica en el próximo reinicio de la cámara, al apagar y volver a encender el vehículo o al reiniciar el servicio de cámaras.</string>
     <string name="camera_pair_title">¿Qué cámara es cada una?</string>
     <string name="camera_pair_pano_label">Visión 360</string>
     <string name="camera_pair_dashcam_label">Cámara del parabrisas</string>
@@ -1502,7 +1502,7 @@
     <string name="onboarding_camera_pair_secondary">Elegir los ID manualmente</string>
     <string name="camera_section_slice_calibration">Roles y calibración de segmentos 360 (avanzado)</string>
     <string name="camera_ids_pano_title">Origen de la visión 360</string>
-    <string name="camera_ids_pano_caption">La cámara de 360° genera el mosaico de 2×2 que se usa en las grabaciones (cam_*.mp4), el modo Centinela y la vista en directo. También aparece en la tarjeta de emparejamiento de arriba.</string>
+    <string name="camera_ids_pano_caption">La cámara de la vista de 360° genera el mosaico de 2×2 que se usa en las grabaciones (cam_*.mp4), Centinela y la vista en directo. También aparece en la tarjeta de emparejamiento superior.</string>
     <string name="camera_ids_oem_title">Origen de la cámara del parabrisas</string>
     <string name="camera_ids_oem_caption">Cámara con la que OverDrive graba los vídeos del parabrisas (dvr_*.mp4). La opción «Parabrisas» de abajo es independiente y solo determina qué vista ocupa la parte superior del diseño de grabación «Dashcam».</string>
     <string name="camera_role_explainer_slice">Calibración de segmentos: elige qué segmento del mosaico 360 muestra esta dirección. No cambia qué cámara se abre.</string>
@@ -1534,11 +1534,11 @@
     <string name="toast_safekeep_action_failed">SafeKeep no pudo hacerlo: %1$s</string>
     <string name="toast_safekeep_open_failed">Ninguna app puede abrir este enlace</string>
     <string name="daemons_wifi_auto_enable_title">Wi&#8209;Fi</string>
-    <string name="daemons_wifi_auto_enable_subtitle">Activa o desactiva el Wi-Fi de inmediato. Si lo desactivas, los servicios del modo Centinela de OverDrive no lo volverán a activar.</string>
+    <string name="daemons_wifi_auto_enable_subtitle">Activa o desactiva el Wi-Fi de inmediato. Mientras esté desactivado, OverDrive no lo volverá a activar por su cuenta.</string>
     <string name="daemons_wifi_auto_enable_save_failed">No se pudo cambiar el estado del Wi&#8209;Fi.</string>
     <string name="toast_traffic_monitor_persist_failed">Se aplicó, pero no se pudo guardar la preferencia, por lo que no sobrevivirá a una actualización del firmware.</string>
     <string name="toast_cloudflared_encrypt_failed">No se pudo proteger el token de Cloudflared.</string>
-    <string name="toast_cloudflared_save_failed">No se pudieron guardar los ajustes de Cloudflared. Comprueba si el servicio de la cámara está en ejecución.</string>
+    <string name="toast_cloudflared_save_failed">No se han podido guardar los ajustes de Cloudflared. Comprueba si el servicio de cámaras está en ejecución.</string>
     <string name="projection_temporarily_unavailable">La proyección no está disponible por el momento. Vuelve a abrir la app.</string>
     <string name="dialog_tailscale_adb_enable_title">¿Permitir ADB remoto?</string>
     <string name="dialog_tailscale_adb_enable_message">Esto amplía el alcance de ADB a la tailnet (puerto 5555) para que puedas depurar esta unidad central de forma remota.\n\nAntes de activarlo:\n• ADB da acceso COMPLETO al shell: un dispositivo de la tailnet con una clave autorizada puede leer datos, instalar apps y cambiar ajustes del sistema\n• Esto añade tu tailnet como ruta; no expone ADB a internet\n• ADB ya acepta conexiones desde la red local, así que desactivar esto no cierra ADB por completo\n• El equipo que se conecte sigue necesitando una clave ADB autorizada\n• Al activar el punto de acceso Wi-Fi se pierde la conexión Wi-Fi, por lo que el acceso remoto dependerá de los datos móviles\n\nActívalo solo en una tailnet que controles. Puedes desactivarlo cuando quieras.</string>
@@ -1678,7 +1678,7 @@
     <string name="recording_distance_mid">A media distancia</string>
     <string name="recording_distance_far">Lejos</string>
     <string name="cd_recording_more_actions">Más acciones de la grabación</string>
-    <string name="diagnostics_section_daemon_storage">Almacenamiento del servicio</string>
+    <string name="diagnostics_section_daemon_storage">Almacenamiento de los servicios</string>
     <string name="vehicle_setup_title">Configuración del vehículo</string>
     <string name="vehicle_setup_checking">Comprobando…</string>
     <string name="vehicle_setup_detected">Detectado: %1$s</string>
@@ -1699,7 +1699,7 @@
     <string name="vehicle_setup_differs">Sugerido para esta unidad central: %1$s</string>
     <string name="vehicle_setup_service_offline">El servicio de la cámara no está en ejecución</string>
     <string name="vehicle_setup_pending_hint">La configuración no ha terminado. Abre esta tarjeta y toca «Ejecutar configuración del vehículo».</string>
-    <string name="vehicle_setup_shark_storage_hint">Solo en el Shark 6: si el servicio de la cámara no llega a iniciarse, activa «Almacenamiento alternativo del servicio» en Almacenamiento del servicio</string>
+    <string name="vehicle_setup_shark_storage_hint">Solo en el Shark 6: si el servicio de cámaras nunca se inicia, activa «Carpeta de almacenamiento alternativa» en Almacenamiento de los servicios</string>
     <string name="vehicle_setup_details_title">Detalles de la configuración del vehículo</string>
     <string name="vehicle_setup_copy">Copiar</string>
     <string name="vehicle_setup_copied">Copiado</string>
@@ -1734,24 +1734,24 @@
     <string name="vehicle_setup_row_camera_unsupported">DiLink 5 no está disponible en esta unidad central</string>
     <string name="vehicle_setup_row_storage_check">Se comprueba primero. Si esta unidad central bloquea la carpeta estándar (Shark 6), se activa el almacenamiento alternativo y la app se reinicia una vez; los ajustes guardados en la carpeta estándar se quedan allí.</string>
     <string name="vehicle_setup_row_storage_repair">Se comprueba primero. Si esta unidad central bloquea la carpeta estándar (Shark 6), la app pasa a la carpeta que ya usa el servicio de la cámara y se reinicia una vez.</string>
-    <string name="vehicle_setup_row_storage_split">La app y el servicio de la cámara usan carpetas distintas. Corrígelo en Diagnóstico → Almacenamiento del servicio.</string>
+    <string name="vehicle_setup_row_storage_split">La aplicación y el servicio de cámaras usan carpetas distintas. Corrígelo en Diagnóstico → Almacenamiento de los servicios.</string>
     <string name="vehicle_setup_resume_title">¿Terminar de configurar tu vehículo?</string>
     <string name="vehicle_setup_resume_subtitle">%1$s · %2$s</string>
     <string name="vehicle_setup_discard">Descartar</string>
     <string name="vehicle_setup_continue">Continuar</string>
-    <string name="vehicle_setup_step_storage_check">Comprobar el almacenamiento del servicio</string>
+    <string name="vehicle_setup_step_storage_check">Comprobar el almacenamiento de los servicios</string>
     <string name="vehicle_setup_storage_not_needed">No es necesario en esta unidad central</string>
-    <string name="vehicle_setup_storage_repair_skipped">Sin cambios: la carpeta estándar funciona aquí. Corrige la discrepancia en Diagnóstico → Almacenamiento del servicio.</string>
+    <string name="vehicle_setup_storage_repair_skipped">Sin cambios. La carpeta predeterminada funciona en este vehículo. Corrige la discrepancia en Diagnóstico → Almacenamiento de los servicios.</string>
     <string name="vehicle_setup_fail_restart_unverifiable">No se pudo confirmar el reinicio del servicio de la cámara porque ADB no está conectado. Tus elecciones se han guardado.</string>
     <string name="vehicle_setup_storage_switched">Se cambió al almacenamiento alternativo</string>
     <string name="vehicle_setup_storage_busy">todavía hay otro cambio de almacenamiento en curso</string>
     <string name="vehicle_setup_row_camera_current">Tu elección actual</string>
     <string name="vehicle_setup_row_camera_default">Predeterminado para los vehículos que no aparecen en la lista</string>
-    <string name="vehicle_setup_fail_storage_check">No se pudo comprobar el almacenamiento del servicio por ADB.</string>
+    <string name="vehicle_setup_fail_storage_check">No se ha podido comprobar el almacenamiento de los servicios mediante ADB.</string>
     <string name="vehicle_setup_camera_choice_title">Sistema de cámaras</string>
     <string name="vehicle_setup_apply_title">Configurando tu vehículo</string>
     <string name="vehicle_setup_apply_subtitle">Mantén el vehículo estacionado. Puede tardar unos minutos.</string>
-    <string name="vehicle_setup_step_storage">Cambiar al almacenamiento alternativo del servicio</string>
+    <string name="vehicle_setup_step_storage">Cambiar a la carpeta de almacenamiento alternativa</string>
     <string name="vehicle_setup_step_service">Esperar al servicio de la cámara</string>
     <string name="vehicle_setup_step_model">Definir el vehículo como %1$s</string>
     <string name="vehicle_setup_step_camera">Cambiar el sistema de cámaras a %1$s</string>
@@ -1767,17 +1767,17 @@
     <string name="vehicle_setup_fail_restart">El servicio de la cámara no se reinició. Tus elecciones se han guardado.</string>
     <string name="vehicle_setup_done_title">Todo listo</string>
     <string name="vehicle_setup_done_subtitle">Abre la vista en directo para comprobar las cámaras.</string>
-    <string name="scratch_root_dialog_title">Almacenamiento del servicio</string>
-    <string name="scratch_root_dialog_intro">OverDrive comparte sus ajustes, bloqueos y registros entre la app y sus servicios en segundo plano mediante una carpeta que pertenece al shell de ADB. En algunas unidades centrales (el BYD Shark 6 y otras unidades DiLink 5.0), el firmware bloquea esa carpeta, el shell no puede crear archivos en ella y ningún servicio puede iniciarse.</string>
+    <string name="scratch_root_dialog_title">Almacenamiento de los servicios</string>
+    <string name="scratch_root_dialog_intro">OverDrive comparte los ajustes, los bloqueos y los registros entre la aplicación y sus servicios en segundo plano mediante una carpeta que pertenece al usuario shell de ADB. En algunas unidades centrales (BYD Shark 6 y otras unidades DiLink 5.0), el firmware restringe el acceso a esa carpeta. El usuario shell no puede crear archivos en ella y ningún servicio en segundo plano puede iniciarse.</string>
     <string name="scratch_root_current_folder">Carpeta actual: %1$s</string>
-    <string name="scratch_root_switch_label">Almacenamiento alternativo del servicio</string>
-    <string name="scratch_root_switch_summary">Actívalo solo si los servicios no pueden iniciarse en esta unidad central. No se mueve ni se borra nada: la app arranca con ajustes nuevos en la otra carpeta, y al volver a desactivarlo se recuperan los anteriores. Al cambiarlo se detienen todos los servicios y se reinicia OverDrive.</string>
+    <string name="scratch_root_switch_label">Carpeta de almacenamiento alternativa</string>
+    <string name="scratch_root_switch_summary">Activa esta opción solo si los servicios en segundo plano no pueden iniciarse en esta unidad central. No se mueve ni se elimina nada. La aplicación se inicia con ajustes nuevos en la otra carpeta y, al desactivar la opción, recupera los ajustes anteriores. Al cambiarla se detienen todos los servicios en segundo plano y se reinicia OverDrive.</string>
     <string name="scratch_root_paths">Estándar: %1$s\nAlternativa: %2$s</string>
     <string name="scratch_root_confirm_title">¿Reiniciar OverDrive?</string>
-    <string name="scratch_root_confirm_enable">Se detendrán todos los servicios, el almacenamiento pasará a la carpeta alternativa y OverDrive se reiniciará. Después habrá que volver a elegir el modo de cámara y otros ajustes.</string>
-    <string name="scratch_root_confirm_disable">Se detendrán todos los servicios, el almacenamiento volverá a la carpeta estándar y OverDrive se reiniciará.</string>
-    <string name="scratch_root_working">Cambiando el almacenamiento del servicio…</string>
-    <string name="scratch_root_failed">No se pudo cambiar el almacenamiento del servicio: %1$s</string>
+    <string name="scratch_root_confirm_enable">Se detendrán todos los servicios en segundo plano, se cambiará a la carpeta de almacenamiento alternativa y se reiniciará OverDrive. Después tendrás que volver a elegir el modo de cámara y los demás ajustes.</string>
+    <string name="scratch_root_confirm_disable">Se detendrán todos los servicios en segundo plano, se volverá a la carpeta de almacenamiento predeterminada y se reiniciará OverDrive.</string>
+    <string name="scratch_root_working">Cambiando el almacenamiento de los servicios…</string>
+    <string name="scratch_root_failed">No se ha podido cambiar el almacenamiento de los servicios: %1$s</string>
     <string name="scratch_root_failed_adb">No se puede acceder al shell de ADB. Activa la depuración por USB o inalámbrica y vuelve a intentarlo.</string>
     <string name="scratch_root_restart">Reiniciar ahora</string>
     <string name="nav_page_safekeep">SafeKeep</string>
@@ -1790,8 +1790,8 @@
     <string name="settings_privacy_log_level_info">Información</string>
     <string name="settings_privacy_log_level_warn">Advertencias</string>
     <string name="settings_privacy_log_level_error">Errores</string>
-    <string name="settings_privacy_log_level_debug_desc">Registra cada comando ADB y cada comprobación de los servicios. Úsalo mientras diagnosticas un fallo: llena los archivos de registro rápidamente, por lo que las entradas antiguas se descartan antes.</string>
-    <string name="settings_privacy_log_level_info_desc">Funcionamiento normal. Registra lo que hacen la app y sus servicios, sin el detalle de cada comando.</string>
+    <string name="settings_privacy_log_level_debug_desc">Registra cada comando de ADB y cada comprobación de los servicios en segundo plano. Úsalo para diagnosticar fallos. Los archivos de registro se llenan rápidamente y las entradas antiguas se descartan antes.</string>
+    <string name="settings_privacy_log_level_info_desc">Funcionamiento normal. Registra la actividad de la aplicación y sus servicios en segundo plano sin detallar cada comando.</string>
     <string name="settings_privacy_log_level_warn_desc">Solo se registran los problemas y los fallos.</string>
     <string name="settings_privacy_log_level_error_desc">Solo se registran los fallos. Todo lo que ocurrió antes de uno se descarta.</string>
     <string name="settings_privacy_log_level_note_verbose">El registro detallado está activado: el historial de registros antiguos se descarta antes.</string>
@@ -1822,7 +1822,7 @@
     <string name="projection_resize_not_applied">El cuadro de instrumentos no aceptó ese tamaño de ventana.</string>
     <string name="projection_dilink5_mode_required">Define el modo del vehículo como DiLink 5 en Diagnóstico y reinicia el servicio de la cámara.</string>
     <string name="projection_transport_title">Transporte del cuadro de instrumentos</string>
-    <string name="projection_transport_desc">Qué protocolo original controla el cuadro de instrumentos. «Auto» lo detecta a partir del firmware; cámbialo solo si falla el envío.</string>
+    <string name="projection_transport_desc">Protocolo del vehículo que controla el cuadro de instrumentos. El modo automático lo detecta a partir del firmware. Cámbialo solo si falla la proyección.</string>
     <string name="projection_transport_auto">Auto</string>
     <string name="projection_transport_legacy">Clásico</string>
     <string name="projection_transport_dilink5">DiLink 5</string>
@@ -2020,13 +2020,13 @@
     <string name="settings_dilink5_adb_export_failed">La exportación falló y se eliminó el elemento pendiente de Descargas.</string>
     <string name="settings_dilink5_adb_export_cleanup_failed">La exportación falló y no se pudo eliminar el elemento pendiente de Descargas.</string>
     <string name="projection_path_title">Ruta de proyección DiLink 5</string>
-    <string name="projection_path_desc">Alojado usa una superposición de la app y una pantalla de contenido separada. Directo coloca la tarea en la pantalla OEM.</string>
+    <string name="projection_path_desc">El modo alojado usa una superposición de la aplicación y una pantalla aparte para el contenido. El modo directo coloca la aplicación en la pantalla del cuadro de instrumentos.</string>
     <string name="projection_path_auto">Automático</string>
     <string name="projection_path_hosted">Alojado</string>
     <string name="projection_path_direct">Directo</string>
     <string name="projection_target_standard">Panel estándar</string>
     <string name="projection_target_full">Panel completo</string>
-    <string name="projection_path_active">Ruta activa: %1$s · panel %2$d · contenido %3$d. El éxito de recursos y tarea no verifica una salida visible.</string>
+    <string name="projection_path_active">Ruta activa: %1$s · panel %2$d · contenido %3$d. Que se inicie correctamente no garantiza que se vea nada en el panel.</string>
     <string name="settings_bar_repair_title">Reparar barra de BYD</string>
     <string name="settings_bar_repair_desc">Si la barra de BYD no aparece o las apps no llegan al borde inferior de la pantalla, esta opción restaura los ajustes de la barra: primero los que OverDrive guardó antes de cambiarlos y, si no los hay, los valores de fábrica.</string>
     <string name="settings_bar_repair_status_idle">Toca para revisar y reparar</string>
@@ -2144,13 +2144,13 @@
     <string name="launcher_optin_failed">No se pudo activar OverDrive Launcher. Inténtalo de nuevo en Ajustes → Aspecto → Pantalla de inicio.</string>
     <string name="launcher_optin_later">Puedes activar OverDrive Launcher cuando quieras en Ajustes → Aspecto → Pantalla de inicio.</string>
     <string name="glass_seats_geometry_read_only">Movimiento de asiento no disponible</string>
-    <string name="overlay_recording_mode_no_response">el servicio de la cámara no responde</string>
-    <string name="camera_mode_option_surfacetexture">SurfaceTexture · Atto 2 DM-i</string>
-    <string name="camera_mode_current_surfacetexture">Actual: SurfaceTexture</string>
+    <string name="overlay_recording_mode_no_response">el servicio de cámaras no responde</string>
+    <string name="camera_mode_option_surfacetexture">Atto 2 DM-i</string>
+    <string name="camera_mode_current_surfacetexture">Actual: Atto 2 DM-i</string>
     <string name="camera_recording_engine_title">Motor de grabación</string>
     <string name="camera_recording_engine_label">Grabar en la CPU mientras el vehículo está encendido</string>
-    <string name="camera_recording_engine_hint">CPU: la pantalla más fluida mientras conduces.\nGPU: las mejores grabaciones. La corrección de lente y la superposición de velocidad/hora siempre se guardan en el clip.</string>
-    <string name="camera_recording_engine_subtitle">Al usar la CPU con la corrección de lente activada, los vídeos no incluyen la velocidad ni la hora y solo se corrigen al reproducirlos en OverDrive. Las copias enviadas a Telegram, guardadas en la nube o descargadas conservan la imagen sin corregir. Con el vehículo apagado, Centinela graba en la GPU y deja la CPU disponible para la detección de objetos por IA. Esta opción está activada de forma predeterminada en DiLink 3. Cambiarla reinicia el servicio de cámara.</string>
+    <string name="camera_recording_engine_hint">CPU: mayor fluidez de la pantalla en marcha.\nGPU: mejor calidad de grabación. La corrección de lente y los datos del vehículo superpuestos siempre se guardan en el vídeo.</string>
+    <string name="camera_recording_engine_subtitle">Al usar la CPU con la corrección de lente activada, los vídeos no incluyen datos del vehículo superpuestos y solo se corrigen al reproducirlos en OverDrive. Las copias enviadas a Telegram, guardadas en la nube o descargadas siguen sin corregir. Con el vehículo apagado, Centinela graba con la GPU para reservar la CPU para la IA. Activado de forma predeterminada en DiLink 3. Al cambiarlo se reinicia el servicio de cámaras.</string>
     <string name="camera_fast_ai_copy_title">Copia de fotogramas para IA</string>
     <string name="camera_fast_ai_copy_label">Copia rápida de fotogramas para detección por IA</string>
     <string name="camera_fast_ai_copy_hint">Envía los fotogramas de la cámara al detector de objetos por IA casi al doble de velocidad. Así, Centinela usa menos CPU mientras vigila el vehículo. No afecta a las grabaciones.</string>
@@ -2213,9 +2213,9 @@
     <string name="update_check_error_no_apk">No se encontró ningún APK en la versión</string>
     <string name="update_check_error_unreachable">No se pudo contactar GitHub. Comprueba la conexión a internet e inténtalo de nuevo.</string>
     <string name="settings_auto_update_title">Instalar actualizaciones automáticamente</string>
-    <string name="settings_auto_update_desc">Solo para Braveheart. Desactivado de forma predeterminada. Mientras el servicio esté en ejecución, busca actualizaciones al iniciarse y después cada 6 horas aproximadamente (cada 30 minutos si hay una actualización pendiente). Android debe confirmar que la red Wi-Fi es de uso no medido. Si no se puede leer el ajuste de uso medido de la red, no se instalará la actualización. El vehículo debe llevar 30 minutos apagado, con Centinela desactivado y sin grabaciones en curso. El modo «Solo encendido» impide la instalación automática porque detiene el servicio al apagar el vehículo. Se requieren una etiqueta de versión y un versionCode más recientes y la misma clave de firma del APK. Se pueden sustituir las compilaciones personalizadas con etiquetas anteriores. OverDrive se reinicia tras la instalación.</string>
+    <string name="settings_auto_update_desc">Desactivado de forma predeterminada. Solo en Braveheart. Busca actualizaciones al iniciar y luego cada 6 horas aproximadamente (cada 30 minutos si hay una actualización pendiente) mientras el servicio de cámaras esté en ejecución. Requiere que Android confirme que la red Wi-Fi no es de uso medido, incluido el ajuste de uso medido de la red. Si no se puede leer ese ajuste, no se instala nada. El vehículo debe llevar 30 minutos apagado, con Centinela desactivado y sin grabaciones en curso. El modo «Solo encendido» no permite la instalación automática porque los servicios en segundo plano de OverDrive se detienen al apagar el vehículo. Se requiere una versión más reciente, tanto por nombre de versión como por número de compilación, firmada con la misma clave. Las compilaciones personalizadas con nombres de versión anteriores también pueden sustituirse. OverDrive se reinicia tras la instalación.</string>
     <string name="settings_auto_update_save_failed">No se pudo guardar la preferencia de actualización automática</string>
-    <string name="toast_soh_reset_failed_daemon_unreachable">El restablecimiento falló: el servicio de OverDrive no responde</string>
+    <string name="toast_soh_reset_failed_daemon_unreachable">No se ha podido restablecer porque el servicio de cámaras no responde</string>
     <string name="toast_traffic_monitor_still_enabled">El monitor de tráfico sigue activado: el cambio no tuvo efecto.</string>
     <string name="toast_traffic_monitor_still_disabled">El monitor de tráfico sigue desactivado: el cambio no tuvo efecto.</string>
     <string name="toast_traffic_monitor_state_unknown">No se pudo confirmar el estado del monitor de tráfico. Compruébalo de nuevo.</string>
@@ -2257,11 +2257,11 @@
     <string name="daemon_err_verify_failed">No se pudo verificar %1$s: %2$s</string>
     <string name="daemon_err_stopped_by_user">El servicio fue detenido por el usuario</string>
     <string name="daemon_err_stopped_by_system">El servicio fue detenido por el sistema (%1$s)</string>
-    <string name="daemon_err_telegram_check_failed">No se pudo comprobar el servicio de Telegram: %1$s</string>
+    <string name="daemon_err_telegram_check_failed">No se ha podido comprobar el bot de Telegram: %1$s</string>
     <string name="daemon_err_watchdog_write_failed">No se pudo escribir el script del watchdog: %1$s</string>
     <string name="daemon_err_watchdog_launch_failed">No se pudo iniciar el watchdog: %1$s</string>
     <string name="daemon_err_disable_failed">No se pudo desactivar: %1$s</string>
-    <string name="daemon_err_zrok_no_token">❌ No hay ningún token de Zrok configurado. Configura tu token en los ajustes de Servicios.</string>
+    <string name="daemon_err_zrok_no_token">❌ No se ha configurado ningún token de Zrok. Configúralo en los ajustes de Servicios en segundo plano.</string>
     <string name="daemon_err_zrok_prepare_failed">No se pudo preparar zrok</string>
     <string name="daemon_err_zrok_prepare_failed_detail">No se pudo preparar zrok: %1$s</string>
     <string name="daemon_err_zrok_env_limit">❌ Se alcanzó el límite de entornos de Zrok: %1$s</string>
@@ -2278,13 +2278,13 @@
     <string name="daemon_err_tailscale_stale_stop_failed">No se pudo detener el servicio de Tailscale obsoleto para actualizar</string>
     <string name="logs_section_hint">Elige el registro que mejor corresponda al problema. Si no estás seguro, envía primero el de Cámara; para problemas de acceso remoto, envía también el del túnel que uses.</string>
     <string name="logs_when_to_send_prefix">"Envía este registro cuando: "</string>
-    <string name="logs_desc_camera_component">Servicio principal de OverDrive: WebUI, HTTP/API, señales de cámara y streaming, además de las integraciones compartidas del vehículo y la app.</string>
-    <string name="logs_desc_camera_send_when">fallan la WebUI o la API, fallan las señales de cámara/vídeo, faltan datos del vehículo o ningún otro servicio corresponde claramente.</string>
+    <string name="logs_desc_camera_component">Servicio principal de OverDrive. Gestiona la interfaz web, las imágenes de las cámaras, las transmisiones y las integraciones compartidas del vehículo y de la aplicación.</string>
+    <string name="logs_desc_camera_send_when">falla la interfaz web o el vídeo de las cámaras, faltan datos del vehículo o ningún otro servicio encaja claramente con el problema.</string>
     <string name="logs_desc_accsentry_component">Detecta si el vehículo está encendido, apagado o estacionado, activa el modo Centinela cuando te vas y gestiona la pantalla, la retroiluminación y la reactivación del vehículo.</string>
     <string name="logs_desc_accsentry_send_when">no se detecta si el vehículo está encendido o apagado, hay problemas al estacionar o reactivar el vehículo, falla la pantalla o su retroiluminación, o no se inicia el modo Centinela.</string>
     <string name="logs_desc_sentry_component">Mantiene activos el Wi-Fi y el servicio de ubicación y permite que OverDrive siga funcionando en segundo plano.</string>
     <string name="logs_desc_sentry_send_when">el Wi-Fi se desactiva solo, la ubicación deja de actualizarse u OverDrive deja de funcionar en segundo plano.</string>
-    <string name="logs_desc_telegram_component">Servicio del bot de Telegram: sondeo de comandos, ejecución de comandos y respuestas/notificaciones del bot.</string>
+    <string name="logs_desc_telegram_component">El bot de Telegram recibe y ejecuta tus órdenes y envía respuestas y notificaciones.</string>
     <string name="logs_desc_telegram_send_when">el bot no responde, los comandos fallan o faltan notificaciones de Telegram.</string>
     <string name="logs_desc_cloudflared_component">Túnel de acceso remoto de Cloudflare.</string>
     <string name="logs_desc_cloudflared_send_when">el túnel de Cloudflare no inicia, su URL no está disponible o falla el acceso remoto a través de Cloudflare.</string>
@@ -2350,17 +2350,17 @@
     <string name="carnav_unreachable">No se pudo contactar la navegación del vehículo</string>
     <string name="projection_speed_overlay_title">Mostrar velocidad en el cuadro de instrumentos</string>
     <string name="projection_speed_overlay_desc">Muestra la velocidad actual sobre las aplicaciones, el mapa o la cámara de ángulo muerto que se proyecten en el cuadro de instrumentos. Es el mismo ajuste que en RoadSense. Se oculta mientras esté abierta la vista duplicada de esta pantalla.</string>
-    <string name="projection_adas_hide_title">Ocultar el recuadro de ADAS al proyectar</string>
-    <string name="projection_adas_hide_desc">Oculta el recuadro de asistencia al conductor (ADAS) del vehículo en el cuadro de instrumentos mientras algo está proyectado, en vehículos que lo admiten. El mismo ajuste que en RoadSense. Si lo desactivas durante una proyección, el recuadro vuelve cuando esa proyección termina.</string>
+    <string name="projection_adas_hide_title">Ocultar el recuadro de asistencia a la conducción durante la proyección</string>
+    <string name="projection_adas_hide_desc">En vehículos compatibles, oculta el recuadro de asistencia a la conducción del vehículo mientras haya una proyección en el cuadro de instrumentos. Es el mismo ajuste que en RoadSense. Si lo desactivas durante una proyección, el recuadro volverá a aparecer cuando termine.</string>
     <string name="projection_setting_save_failed">No se pudo guardar este ajuste.</string>
     <string name="network_client_name_fmt">Dispositivo %1$s</string>
     <string name="network_client_name_default">Dispositivo</string>
     <string name="network_hotspot_err_data_limit">límite de datos alcanzado</string>
-    <string name="network_hotspot_err_keepalive">no se pudo suprimir el keep-alive de Wi-Fi</string>
+    <string name="network_hotspot_err_keepalive">no se ha podido impedir que OverDrive vuelva a activar el Wi-Fi</string>
     <string name="network_hotspot_err_start_failed">el inicio falló</string>
     <string name="network_hotspot_err_ap_failed">el punto de acceso falló</string>
     <string name="network_hotspot_toast_data_limit">límite de datos alcanzado: aumenta o restablece el límite primero</string>
-    <string name="network_hotspot_toast_prepare_failed">no se ha podido preparar la conexión inalámbrica. Inténtalo de nuevo</string>
+    <string name="network_hotspot_toast_prepare_failed">no se ha podido preparar el Wi-Fi. Vuelve a intentarlo</string>
     <string name="network_hotspot_toast_start_failed">no se ha podido iniciar el punto de acceso</string>
     <string name="network_hotspot_toast_stop_failed">se ha producido un error al desactivar el punto de acceso</string>
     <string name="network_hotspot_limit_title">Límite de datos del punto de acceso alcanzado</string>
