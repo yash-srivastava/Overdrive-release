@@ -55,6 +55,10 @@ public final class VoiceIntentExecutor {
     static final String POWER_OFF_UNAVAILABLE =
             "This car does not let OverDrive switch it off. Use the car's own power button. "
                     + "Do not offer to try again.";
+    /** A cloud lookup that failed is not proof the car cannot be switched off, so it is not told as one. */
+    static final String POWER_OFF_NOT_REACHED =
+            "BYD's servers could not be reached to switch the car off, so it is still on. "
+                    + "The driver can try again in a moment.";
     /** What a command the on-car policy refuses answers ({@link com.overdrive.app.policy.OnCarPolicy}). */
     static final String VETOED_TEXT = "That isn't available on the car right now.";
     // Seats a person may name that the car has no voice control for (the matcher reports "rear").
@@ -376,24 +380,49 @@ public final class VoiceIntentExecutor {
     /** Which rail switches this car off; chosen before the confirmation, so the question is never asked in vain. */
     enum PowerOffRoute { LOCAL, CLOUD, UNAVAILABLE }
 
+    /** What BYD's cached capability list says about cloud power-off; unknown when the list was not read yet. */
+    enum CloudPowerOff { SUPPORTED, UNSUPPORTED, UNKNOWN }
+
+    static CloudPowerOff cloudPowerOff(com.overdrive.app.byd.cloud.CloudCapabilities cached) {
+        if (cached == null) return CloudPowerOff.UNKNOWN;
+        return cached.supports(com.overdrive.app.byd.cloud.CloudCapabilities.Feature.POWER_OFF)
+                ? CloudPowerOff.SUPPORTED : CloudPowerOff.UNSUPPORTED;
+    }
+
     /** The local remote-key rail wins; the BYD cloud covers a car without it; neither means no. */
-    static PowerOffRoute powerOffRoute(boolean localRail, boolean cloudReady) {
+    static PowerOffRoute powerOffRoute(boolean localRail, boolean cloudReady, CloudPowerOff cloud) {
         if (localRail) return PowerOffRoute.LOCAL;
-        return cloudReady ? PowerOffRoute.CLOUD : PowerOffRoute.UNAVAILABLE;
+        if (!cloudReady) return PowerOffRoute.UNAVAILABLE;
+        return cloud == CloudPowerOff.UNSUPPORTED ? PowerOffRoute.UNAVAILABLE : PowerOffRoute.CLOUD;
     }
 
     // The local rail is absent on some cars (no "auto" system service). A context that cannot be
     // read is not a "cannot", so it counts as the local rail and today's behaviour is kept.
+    // hasLocalService, not isAvailable, so a car that has the service stays on it even when the
+    // owner switched the local key off (it then fails as before, not silently via the cloud).
     private static PowerOffRoute powerOffRouteOf() {
         boolean localRail;
         try {
             android.content.Context ctx = com.overdrive.app.daemon.CameraDaemon.getAppContext();
-            localRail = ctx == null || com.overdrive.app.byd.RemoteKeyControl.isAvailable(ctx);
+            localRail = ctx == null || com.overdrive.app.byd.RemoteKeyControl.hasLocalService(ctx);
         } catch (Throwable t) {
             localRail = true;
         }
         if (localRail) return PowerOffRoute.LOCAL;
-        return powerOffRoute(false, cloudReady());
+        return powerOffRoute(false, cloudReady(), cloudPowerOff(cachedCloudCapabilities()));
+    }
+
+    // The cached capability list, or null when it cannot be read; null is "unknown", never "no".
+    private static com.overdrive.app.byd.cloud.CloudCapabilities cachedCloudCapabilities() {
+        try {
+            com.overdrive.app.byd.cloud.BydCloudClient client =
+                    com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().getSharedClient();
+            String vin = com.overdrive.app.byd.cloud.BydCloudConfig.fromUnifiedConfig().vin;
+            return client == null || vin == null || vin.isEmpty()
+                    ? null : client.getCachedCloudCapabilities(vin);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     // Cloud power-off needs a signed-in, verified account with its control PIN set;
@@ -408,8 +437,8 @@ public final class VoiceIntentExecutor {
         }
     }
 
-    // Power off through whichever rail the car has; a cloud "not supported" means the car cannot
-    // do it, so the driver is told that rather than given a false success.
+    // Power off through whichever rail the car has; only a cached "unsupported" is told as the
+    // car not being able to do it, a failed lookup is a retryable failure (the car is still on).
     private static void powerOff(Plan plan) {
         PowerOffRoute route = powerOffRouteOf();
         if (route == PowerOffRoute.UNAVAILABLE) {
@@ -421,9 +450,16 @@ public final class VoiceIntentExecutor {
         CommandResult r = VehicleCommandRouter.getInstance().execute(cmd);
         plan.record(cmd.name(), r);
         plan.finishFrom(r, "Switching the car off.");
+        // A failed lookup is not proof the car cannot be switched off, so only a cached
+        // "unsupported" is told as one; the rest is a retryable failure, not "unsupported".
         if (route == PowerOffRoute.CLOUD && r != null && r.outcome == Outcome.NOT_SUPPORTED) {
-            plan.code = UNSUPPORTED;
-            plan.message = POWER_OFF_UNAVAILABLE;
+            if (cloudPowerOff(cachedCloudCapabilities()) == CloudPowerOff.UNSUPPORTED) {
+                plan.code = UNSUPPORTED;
+                plan.message = POWER_OFF_UNAVAILABLE;
+            } else {
+                plan.code = FAILED;
+                plan.message = POWER_OFF_NOT_REACHED;
+            }
         }
     }
 

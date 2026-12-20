@@ -156,13 +156,46 @@ public class VoiceIntentExecutorContractTest {
         assertTrue(VoiceIntentExecutor.RISKY.contains("vehicle.power_off"));
         // Local rail first, else the verified cloud, else no.
         assertEquals(VoiceIntentExecutor.PowerOffRoute.LOCAL,
-                VoiceIntentExecutor.powerOffRoute(true, false));
+                VoiceIntentExecutor.powerOffRoute(true, false,
+                        VoiceIntentExecutor.CloudPowerOff.UNSUPPORTED));
         assertEquals(VoiceIntentExecutor.PowerOffRoute.LOCAL,
-                VoiceIntentExecutor.powerOffRoute(true, true));
-        assertEquals(VoiceIntentExecutor.PowerOffRoute.CLOUD,
-                VoiceIntentExecutor.powerOffRoute(false, true));
+                VoiceIntentExecutor.powerOffRoute(true, true,
+                        VoiceIntentExecutor.CloudPowerOff.UNSUPPORTED));
         assertEquals(VoiceIntentExecutor.PowerOffRoute.UNAVAILABLE,
-                VoiceIntentExecutor.powerOffRoute(false, false));
+                VoiceIntentExecutor.powerOffRoute(false, false,
+                        VoiceIntentExecutor.CloudPowerOff.SUPPORTED));
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.UNAVAILABLE,
+                VoiceIntentExecutor.powerOffRoute(false, true,
+                        VoiceIntentExecutor.CloudPowerOff.UNSUPPORTED));
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.CLOUD,
+                VoiceIntentExecutor.powerOffRoute(false, true,
+                        VoiceIntentExecutor.CloudPowerOff.SUPPORTED));
+        // An unread list is not a "no": ask, and let the router check it.
+        assertEquals(VoiceIntentExecutor.PowerOffRoute.CLOUD,
+                VoiceIntentExecutor.powerOffRoute(false, true,
+                        VoiceIntentExecutor.CloudPowerOff.UNKNOWN));
+        // A missing cached list is unknown, never unsupported.
+        assertEquals(VoiceIntentExecutor.CloudPowerOff.UNKNOWN,
+                VoiceIntentExecutor.cloudPowerOff(null));
+    }
+
+    @Test
+    public void thePowerOffRouteChecksTheLocalServiceNotTheOwnerSwitch() throws Exception {
+        // The route must use hasLocalService: a car with the service stays on it even when the
+        // owner switched the local key off, and then fails as before instead of going to the cloud.
+        String body = block(readProjectFile(EXECUTOR),
+                "    private static PowerOffRoute powerOffRouteOf() {");
+        assertTrue(body.contains("hasLocalService("));
+        assertTrue(!body.contains("isAvailable("));
+    }
+
+    @Test
+    public void aCloudPowerOffLookupThatFailsIsATryableFailureNotUnsupported() throws Exception {
+        // finishFrom already maps NOT_SUPPORTED to UNSUPPORTED, so the failed-lookup branch must
+        // overwrite the code with FAILED and say the car is still on, not that it cannot do it.
+        String body = block(readProjectFile(EXECUTOR), "    private static void powerOff(Plan plan) {");
+        assertTrue(body.contains("plan.code = FAILED;"));
+        assertTrue(body.contains("POWER_OFF_NOT_REACHED"));
     }
 
     @Test
