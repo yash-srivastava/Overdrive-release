@@ -277,7 +277,8 @@ public final class LogUploader {
 
     // Redact exported network locations, not the live logs or tunnel configuration.
     private static final Pattern URL_REDACTOR = Pattern.compile(
-            "(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'<>]+");
+            // Stop before a JSON-escaped quote as well as a literal quote.
+            "(?i)\\b[a-z][a-z0-9+.-]*://(?:(?!\\\\\")[^\\s\"'<>])++");
     private static final Pattern IPV4_REDACTOR = Pattern.compile(
             // Go JSON logs escape '>' in socket arrows; its final hex digit is a word character.
             "(?:(?<![\\w.])|(?<=\\\\u003[eE]))(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?!\\w|\\.[0-9])");
