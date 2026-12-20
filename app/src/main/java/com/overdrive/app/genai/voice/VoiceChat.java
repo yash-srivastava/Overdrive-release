@@ -38,6 +38,8 @@ final class VoiceChat {
     static final int MAX_HISTORY_MESSAGES = 12;
     static final int MAX_TOOL_ROUNDS = 3;
     static final int MAX_REPLY_CHARS = 600;
+    /** The tool the model calls, alone, to end the conversation. */
+    static final String END_TOOL_NAME = "end_conversation";
     /** A failure that took longer than this is not sent again: the driver has waited long enough. */
     private static final long RETRY_WITHIN_MS = 5_000;
     /** The pause before the second try; the tests set 0. */
@@ -54,6 +56,8 @@ final class VoiceChat {
     private final List<String> lastToolRoundStatuses = new ArrayList<>();
     /** At least one car command ran in the current reply(). */
     private boolean commandRanThisTurn;
+    /** The model ended the conversation in the current reply(). */
+    private boolean endedThisTurn;
     /** A request was already sent a second time in the current reply(). */
     private boolean retriedThisTurn;
     /** The statuses of every command run in the current reply(), for the failure note. */
@@ -74,6 +78,7 @@ final class VoiceChat {
     String reply(String heard, GenAiRuntime.Cancellation cancellation)
             throws GenAiRuntime.GenAiException {
         commandRanThisTurn = false;
+        endedThisTurn = false;
         retriedThisTurn = false;
         lastToolRoundStatuses.clear();
         turnStatuses.clear();
@@ -97,9 +102,17 @@ final class VoiceChat {
                     answer = contentOf(message);
                     break;
                 }
+                String goodbye = endCallGoodbye(toolCalls);
+                if (!goodbye.isEmpty()) {
+                    // An end call is spoken, not answered: no call or result goes in the history.
+                    endedThisTurn = true;
+                    answer = goodbye;
+                    logger.info("Voice chat end call");
+                    break;
+                }
                 List<String> historyIds = toolCallIds(toolCalls, turn, round);
                 history.add(assistantToolMessage(message, toolCalls, historyIds));
-                lastToolRoundStatuses.clear();
+                if (hasNonEndCall(toolCalls)) lastToolRoundStatuses.clear();
                 List<String> answeredIds = new ArrayList<>();
                 for (int i = 0; i < toolCalls.length(); i++) {
                     JSONObject call = toolCalls.optJSONObject(i);
@@ -112,7 +125,8 @@ final class VoiceChat {
                     ToolOutcome outcome = runTool(name, generatedId(turn, round, i), rawArgs,
                             providerId, answeredIds);
                     String status = outcome.result.optString("status", "");
-                    lastToolRoundStatuses.add(status);
+                    // The end call is not car work: it never decides whether the job is done.
+                    if (!END_TOOL_NAME.equals(name)) lastToolRoundStatuses.add(status);
                     if (outcome.ran) {
                         commandRanThisTurn = true;
                         turnStatuses.add(status);
@@ -167,11 +181,13 @@ final class VoiceChat {
     }
 
     /**
-     * True once the turn's car work is finished: at least one command ran and the last tool
-     * round ended with every command completed. A queued or unconfirmed command is not done.
+     * True once the turn's work is finished. When a car command ran, the last tool round must
+     * have ended with every command completed: a queued or unconfirmed one is not done. When none
+     * ran, the model must have ended the conversation.
      */
     boolean jobDone() {
-        if (!commandRanThisTurn || lastToolRoundStatuses.isEmpty()) return false;
+        if (!commandRanThisTurn) return endedThisTurn;
+        if (lastToolRoundStatuses.isEmpty()) return false;
         for (String status : lastToolRoundStatuses) {
             if (!GenAiVoiceCommand.STATUS_COMPLETED.equals(status)) return false;
         }
@@ -214,6 +230,11 @@ final class VoiceChat {
             return new ToolOutcome(refused("This call was already answered."), false);
         }
         if (!providerId.isEmpty()) answeredIds.add(providerId);
+        if (END_TOOL_NAME.equals(name)) {
+            return new ToolOutcome(refused(
+                    "Call this alone, with a short goodbye, after everything else is finished."),
+                    false);
+        }
         if (!GenAiVoiceCommand.TOOL_NAME.equals(name)) {
             return new ToolOutcome(refused("Unknown tool."), false);
         }
@@ -301,12 +322,70 @@ final class VoiceChat {
     private static JSONArray chatTools() throws JSONException {
         JSONObject tool = GenAiVoiceCommand.openAiTool();
         JSONObject parameters = tool.optJSONObject("parameters");
-        return new JSONArray().put(new JSONObject()
+        JSONArray tools = new JSONArray().put(new JSONObject()
                 .put("type", "function")
                 .put("function", new JSONObject()
                         .put("name", tool.optString("name", ""))
                         .put("description", tool.optString("description", ""))
                         .put("parameters", parameters == null ? new JSONObject() : parameters)));
+        tools.put(endTool());
+        return tools;
+    }
+
+    /** The end-of-conversation tool: one short goodbye, no other argument. */
+    private static JSONObject endTool() throws JSONException {
+        return new JSONObject()
+                .put("type", "function")
+                .put("function", new JSONObject()
+                        .put("name", END_TOOL_NAME)
+                        .put("description",
+                                "Ends the conversation and stops listening. Call it alone, and "
+                                        + "only when the driver clearly shows they are finished, "
+                                        + "in any language, such as thanking you with nothing "
+                                        + "more to ask, saying goodbye, or saying that is all or "
+                                        + "never mind. Do not call it when the driver asks for "
+                                        + "anything, answers your question, or was not clearly "
+                                        + "heard.")
+                        .put("parameters", new JSONObject()
+                                .put("type", "object")
+                                .put("properties", new JSONObject().put("goodbye",
+                                        new JSONObject()
+                                                .put("type", "string")
+                                                .put("description",
+                                                        "A very short closing in the driver's "
+                                                                + "language, a few words, read "
+                                                                + "out loud. Not a question.")))
+                                .put("required", new JSONArray().put("goodbye"))
+                                .put("additionalProperties", false)));
+    }
+
+    /** The goodbye of a lone end call, trimmed; "" when the answer is anything else. */
+    private static String endCallGoodbye(JSONArray toolCalls) {
+        if (toolCalls.length() != 1) return "";
+        JSONObject call = toolCalls.optJSONObject(0);
+        JSONObject function = call == null ? null : call.optJSONObject("function");
+        if (function == null || !END_TOOL_NAME.equals(function.optString("name", ""))) return "";
+        String raw = function.optString("arguments", "");
+        JSONObject arguments;
+        try {
+            arguments = raw.trim().isEmpty() ? new JSONObject() : new JSONObject(raw);
+        } catch (JSONException e) {
+            return "";
+        }
+        if (!arguments.has("goodbye") || arguments.isNull("goodbye")) return "";
+        return arguments.optString("goodbye", "").trim();
+    }
+
+    /** Whether the answer holds at least one call that is not the end call. */
+    private static boolean hasNonEndCall(JSONArray toolCalls) {
+        for (int i = 0; i < toolCalls.length(); i++) {
+            JSONObject call = toolCalls.optJSONObject(i);
+            JSONObject function = call == null ? null : call.optJSONObject("function");
+            if (function != null && !END_TOOL_NAME.equals(function.optString("name", ""))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** The message text, or "" when content is missing or JSON null. */

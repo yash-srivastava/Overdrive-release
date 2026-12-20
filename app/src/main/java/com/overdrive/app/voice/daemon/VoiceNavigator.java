@@ -265,11 +265,12 @@ final class VoiceNavigator {
         return new Result(r.code, message, r.confirmToken);
     }
 
+    // What the assistant says after a route was handed over; it never claims guidance is running.
+    private static final String ROUTE_SENT_NOTE = " It starts by itself. Say in one short sentence that the route is being set up, with the place and the map, not that guidance has started.";
+
     // The success message never claims guidance is running.
     static String sentMessage(String label, Place place) {
-        return "The destination " + place.label + " was sent to " + label
-                + ", which works out the route and starts by itself. Say it is being set up, not "
-                + "that guidance has started.";
+        return "The destination " + place.label + " was sent to " + label + "." + ROUTE_SENT_NOTE;
     }
 
     // Haversine distance in km, Earth radius 6371.
@@ -940,8 +941,7 @@ final class VoiceNavigator {
     static String overDriveMapMessage(Place target, double km) {
         return "OverDrive's own map was opened with the route to " + target.label
                 + (Double.isNaN(km) ? "" : ", about " + Math.round(km) + " km away")
-                + ". It works out the route and starts by itself. Say it is being set up, not "
-                + "that guidance has started.";
+                + "." + ROUTE_SENT_NOTE;
     }
 
     // The am command for the car's built-in map: it starts a route from the coordinates of the
@@ -956,8 +956,7 @@ final class VoiceNavigator {
     static String carMapMessage(Place target, double km) {
         return "The car's map was opened with the route to " + target.label
                 + (Double.isNaN(km) ? "" : ", about " + Math.round(km) + " km away")
-                + ". It works out the route and starts by itself. Say it is being set up, not "
-                + "that guidance has started.";
+                + "." + ROUTE_SENT_NOTE;
     }
 
     private static Place geocode(String query) {
