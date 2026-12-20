@@ -490,6 +490,97 @@ If you want to use Zrok tunneling for remote access, you need your own Zrok invi
 - No cloud upload — remote viewing is direct via tunnels
 - Open source — audit the code yourself
 
+## Debug mode
+
+While parked, open **Settings → Privacy & data → Diagnostics**. In the portrait settings list use **Data**.
+Choose a capture level and a local storage limit (16, 64 or 256 MiB), then turn on **Debug mode**.
+The app shows a **DEBUG** badge. The status identifies whether the camera daemon has joined.
+If it is unavailable, the app continues recording its own events and retries the local connection.
+Reproduce the issue, turn the switch off and wait for **Session saved**. Use **Export session as ZIP**,
+select the session by UTC start time and choose a local destination. The archive contains the retained
+events and a technical summary. Review it before sharing.
+
+| Level | Process sample interval | Additional detail |
+|---|---:|---|
+| Standard | 5 s | Timed operations, INFO and higher log sites, resource counters, stalls and frame statistics |
+| Detailed | 2 s | DEBUG sites and per-thread CPU ticks, state, last CPU and thread turnover |
+| Exhaustive | 1 s | TRACE sites, individual rendered frames and periodic runnable or blocked thread stacks |
+
+The switch defaults to off and stays off after an app restart. Capture options persist. Debug mode is
+independent of the regular log level and uploader. Sessions live in the app's private no-backup directory.
+There is no automatic export. The recorder excludes free-form log text, exception messages, runtime tags,
+URLs, SQL values, headers, request bodies, account identifiers, positions, images and audio. It records
+code locations, exception types and frames, hardware and software versions, numeric counters and selected
+operation types. A ZIP can still reveal timing and device details.
+
+### Reading a session
+
+Open `summary.json` first. Check `reason`, `dropped`, `rotatedOut` and any `unreadable` count before
+interpreting the totals. A normal summary covers the whole session, including segments retired by the
+quota. Recovery rebuilds totals from retained, readable rows. `errors`, `anomalies`, `peaks` and
+`topSites` identify where to look. The busiest sites are ranked by accumulated elapsed time.
+Nested operations overlap, so adding their times can double-count work.
+
+Each `events-*.jsonl` line is a JSON object. Use the included Python 3.9+ reader on a local computer.
+It sorts events using a temporary local database, so allow free space for the uncompressed data.
+
+```sh
+python3 tools/debug_session.py session.zip
+python3 tools/debug_session.py session.zip --incidents
+python3 tools/debug_session.py session.zip --profile
+python3 tools/debug_session.py session.zip --around 123456789000 --seconds 10
+python3 tools/debug_session.py session.zip --link 27
+python3 tools/debug_session.py session.zip --timeline > timeline.jsonl
+python3 tools/debug_session.py session.zip --process camera --category metrics
+python3 tools/debug_session.py session.zip --component TripDatabase
+python3 tools/debug_session.py session.zip --trace 1234-56
+```
+
+* Use `--profile` for per-site elapsed totals, median and 95th percentile over the selected retained rows.
+  A missing CPU value means the operation has no thread CPU measurement. For individual window frames
+  below Exhaustive, only very slow frames are captured, so their distribution is biased.
+* Sort by `monoNs` (elapsed time since boot), then `pid` and `seq`. `timeMs` is wall-clock Unix time.
+  The two processes deliver batches independently. Sequence counters also allocate operation IDs.
+* Find the failing `site` and match it to the build revision. The site normally includes class, method,
+  source file and line. Filter on `trace` to follow nested calls and `parent` to find the enclosing span.
+  Match `link` between a native loopback open and its server request when both processes were recording.
+  Correlation IDs are diagnostic metadata and confer no permissions.
+* Compare `durationNs` with `cpuNs` for the calling thread. A wide gap can indicate waiting on storage,
+  locks or another process. `size` denotes input bytes for camera work or affected rows for updates.
+  HTTP timings include response waits or request handling. Buffer swaps measure time inside the graphics
+  API. Hardware execution time is available separately on supported Android versions.
+* `cpuPct` uses 100 per fully occupied core. Task counters are ticks, with `ticksPerSecond` in the
+  system metadata. I/O, allocation, GC and UID network byte counters are cumulative. Difference successive
+  values for the same PID. Shell UID traffic may include other services. Frame rate counts actual window
+  renders across the interval, so a static screen can report a low value. Check the GPU source before
+  comparing devices. Missing fields or unsupported counters such as -1 mean unavailable.
+* Treat warnings as evidence to investigate. The recorder flags database and sync calls from 100 ms,
+  rendering and camera work from 50 ms, network operations from one second, and main-loop stalls from one
+  second. It highlights recurring errors, bursts of calls, repeated blocked threads, duplicate daemon
+  roles, stale encoder output and sustained heap or descriptor growth. These are heuristics. Confirm
+  suspected leaks against later GC cycles, and lock contention against repeated stacks.
+* Use `overhead` rows for sampler, producer and writer time, queue depth, bytes and drops. These are
+  partial costs. Compare identical workloads with recording off for end-to-end effects.
+
+### Scope and retention
+
+The app and camera daemon use a bounded queue of 512 events each. Normal emission budgets are 60, 200
+and 500 events per second respectively. Session, metric and watchdog events have reserved capacity.
+A background writer flushes about every half second, syncs about every two seconds and compresses closed
+1 MiB segments. The storage budget is shared across sessions. Old sessions expire first, then old
+segments of a long capture. The recorder stops at low storage (64 MiB free). An interrupted session
+is recovered on the next visit to these settings or before a new recording. A hard kill or power loss
+can lose buffered events. Uncaught exceptions receive a bounded best-effort flush. Native crashes may
+leave only preceding evidence.
+
+The build instruments supported app log, JDBC, network, sync and rendering calls before release shrinking.
+New callers of those APIs inherit the hooks. For a new operation, use a constant site and category with
+`DebugTrace.begin`, then pair it with `DebugTrace.finish` on all exits. Keep values numeric or explicitly
+allowlisted. Never forward a free-form message. Auxiliary daemon roles are observed through accessible
+process counters. External libraries, native internals and unrelated apps have no general call trace.
+Android permissions, driver support and the running firmware determine which counters are readable.
+Exhaustive capture is intended for short investigations.
+
 ## Translations
 
 OverDrive speaks 20 languages, all translated by drivers like you. Translating now works with one simple spreadsheet per language: no account, no coding.
