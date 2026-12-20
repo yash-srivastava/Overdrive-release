@@ -111,11 +111,12 @@ public class CloudVoiceConversationTest {
             for (int i = 0; i < 100; i++) {
                 conversation.accept(block(0)); // 2 s of silence
             }
+            // Only short syllables: no unbroken 200 ms, so the start comes from the window.
             acceptBlocks(conversation, 20_000, 3); // 60 ms, its own amplitude
             acceptBlocks(conversation, 0, 6);      // 120 ms stop between syllables
-            acceptBlocks(conversation, LOUD, 3);   // 60 ms: the start is reached here
+            acceptBlocks(conversation, LOUD, 3);   // 60 ms
             acceptBlocks(conversation, 0, 6);
-            acceptBlocks(conversation, LOUD, 30);  // 600 ms
+            acceptBlocks(conversation, LOUD, 3);   // 60 ms: the start is reached here
             for (int i = 0; i < QUIET_BLOCKS; i++) {
                 conversation.accept(block(0));
             }

@@ -515,7 +515,7 @@ final class VoiceEngine implements PcmSink {
     private static final long SEGMENT_GAP_SAMPLES = 300L * RATE / 1000;
     /** Lead sent ahead of speech that resumes after an end of speech (the provider's prefix padding). */
     private static final int REOPEN_LEAD_SAMPLES = RATE / 2;
-    /** Cloud voice: audio kept from before the driver's first words; the detector can miss a short first syllable, so the lead reaches back past it. */
+    /** Cloud voice: audio kept from before the driver's first words; the detector can miss a short first syllable, so the lead reaches back past it; it stops at the end of the previous speech run, such as the wake word. */
     private static final int START_LEAD_SAMPLES = RATE;
     /** Cloud voice: speech must reach this far past the wake word, so the word's own tail does not count. */
     private static final int START_TAIL_SAMPLES = RATE / 5;
@@ -533,6 +533,8 @@ final class VoiceEngine implements PcmSink {
     private boolean startGated;
     /** Turn sample at which the current stretch of speech began. */
     private long speechRunSample;
+    /** Where the speech run before the current one ended; the start lead never reaches back past it. */
+    private long previousRunEndSample;
     /** Cloud voice finished the command and its reply asks nothing: the session closes after the reply. */
     private boolean closeAfterReply;
     private long gatedAtSample;
@@ -1480,7 +1482,7 @@ final class VoiceEngine implements PcmSink {
             if (startGated) {
                 long floor = startFloor();
                 if (floor == Long.MAX_VALUE || lastSpeechSample <= floor + START_TAIL_SAMPLES) return;
-                long from = Math.max(floor, speechRunSample - START_LEAD_SAMPLES);
+                long from = Math.max(Math.max(floor, previousRunEndSample), speechRunSample - START_LEAD_SAMPLES);
                 want = (int) Math.max(n, Math.min(cloudPcm.length, turnSamples - from));
             } else if (lastSpeechSample <= gatedAtSample) {
                 return;
@@ -1970,6 +1972,7 @@ final class VoiceEngine implements PcmSink {
         speechStartAt = 0;
         lastSpeechAt = 0;
         lastSpeechSample = 0;
+        previousRunEndSample = 0;
         speechMs = 0;
         speechRun = 0;
         speechOnsetSample = spokeOn ? wakeEnd : -1;
@@ -2200,6 +2203,7 @@ final class VoiceEngine implements PcmSink {
         resetTurnDiagnostics();
         wakeIgnoreUntilSample = 0;
         lastSpeechSample = 0;
+        previousRunEndSample = 0;
         // Before any session opens: a new session's first "listening" would end the turn on the last turn's flag.
         closeAfterReply = false;
         utteranceFull = false;
@@ -3590,6 +3594,7 @@ final class VoiceEngine implements PcmSink {
         speechStartAt = 0;
         lastSpeechAt = 0;
         lastSpeechSample = 0;
+        previousRunEndSample = 0;
         speechMs = 0;
         speechRun = 0;
         speechOnsetSample = -1;
@@ -4740,7 +4745,11 @@ final class VoiceEngine implements PcmSink {
         boolean firstSpeech = speechStartAt == 0;
         if (firstSpeech) speechStartAt = now;
         lastSpeechAt = now;
-        if (lastSpeechSample == 0 || turnSamples - lastSpeechSample > SEGMENT_GAP_SAMPLES) speechRunSample = turnSamples;
+        if (lastSpeechSample == 0 || turnSamples - lastSpeechSample > SEGMENT_GAP_SAMPLES) {
+            // The new run's lead must not reach back into the previous run, such as the wake word.
+            if (lastSpeechSample != 0) previousRunEndSample = lastSpeechSample;
+            speechRunSample = turnSamples;
+        }
         lastSpeechSample = turnSamples + n;
         speechMs += n * 1000L / RATE;
         if (firstSpeech && !turnGainMeasured) remeasureGain();
