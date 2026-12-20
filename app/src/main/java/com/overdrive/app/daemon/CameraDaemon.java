@@ -4027,6 +4027,13 @@ public class CameraDaemon {
                 } catch (Exception e) {
                     log("Shutdown hook: GeoCache flush error: " + e.getMessage());
                 }
+                // Automation run history writes are coalesced the same way; keep the runs
+                // (e.g. a car-off rule) that finished just before this shutdown.
+                try {
+                    com.overdrive.app.automation.AutomationRunHistory.flushIfLoaded();
+                } catch (Exception e) {
+                    log("Shutdown hook: automation run history flush error: " + e.getMessage());
+                }
 
                 // 1.6 Stop the OEM Dashcam pipeline outright. Pano's stop()
                 //     also cascades to OEM (when pano is running), but if a

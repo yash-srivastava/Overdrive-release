@@ -440,6 +440,43 @@ public class Automations {
             ThreadLocal.withInitial(() -> false);
     private static final ThreadLocal<Boolean> SILENT_SEED =
             ThreadLocal.withInitial(() -> false);
+    // The run-history record of the automation run executing on this thread, or null.
+    private static final ThreadLocal<AutomationRunHistory.Run> CURRENT_RUN = new ThreadLocal<>();
+    // {reason code, message} an action reported just before returning false; read once by runActionList.
+    private static final ThreadLocal<String[]> PENDING_ACTION_FAILURE = new ThreadLocal<>();
+
+    /**
+     * An action calls this right before it reports failure, with a stable lower-case reason code
+     * (a router outcome such as {@code vehicle_unreachable}) and its user-facing message, or null.
+     * The run history keeps both, the message sanitized. Never pass an action parameter value.
+     * A no-op outside an automation run.
+     */
+    public static void noteActionFailure(String reason, String message) {
+        if (CURRENT_RUN.get() != null) PENDING_ACTION_FAILURE.set(new String[] {reason, message});
+    }
+
+    /** The next queued run of {@code id} was requested by hand (a key mapping or quick control). */
+    public static void noteManualRun(String id) {
+        AutomationRunHistory.get().notePending(id, AutomationRunHistory.SOURCE_MANUAL, null);
+    }
+
+    private static void noteRunStopped(String reason) {
+        AutomationRunHistory.Run run = CURRENT_RUN.get();
+        if (run != null) run.stopped(reason);
+    }
+
+    /** How a run that returned normally on this thread ended. */
+    private static String runOutcome(boolean succeeded) {
+        if (chainAborted()) return AutomationRunHistory.ABORTED;
+        if (Thread.currentThread().isInterrupted()) return AutomationRunHistory.INTERRUPTED;
+        return succeeded ? AutomationRunHistory.COMPLETED : AutomationRunHistory.FAILED;
+    }
+
+    private static void restoreRun(AutomationRunHistory.Run previous) {
+        PENDING_ACTION_FAILURE.remove();
+        if (previous != null) CURRENT_RUN.set(previous);
+        else CURRENT_RUN.remove();
+    }
     private static final ThreadLocal<QueueActionCursor> QUEUE_ACTION_CURSOR = new ThreadLocal<>();
     // ── Per-execution ownership token ──────────────────────────────────────────
     // Identifies ONE automation execution across all of its attempts (a deferred
@@ -722,6 +759,7 @@ public class Automations {
         if (serviceModeDisabled) {
             ACTION_CHAIN_SUCCEEDED.set(false);
             abortChain();
+            noteRunStopped("service_mode");
             return false;
         }
         if (actionList == null || Thread.currentThread().isInterrupted()) return false;
@@ -746,11 +784,13 @@ public class Automations {
                 if (serviceModeDisabled) {
                     ACTION_CHAIN_SUCCEEDED.set(false);
                     abortChain();
+                    noteRunStopped("service_mode");
                     break;
                 }
                 if (!activeQueuedDefinitionIsCurrent()) {
                     ACTION_CHAIN_SUCCEEDED.set(false);
                     abortChain();
+                    noteRunStopped("superseded");
                     break;
                 }
                 // A timed-out wait aborts the rest of the chain, including the outer levels
@@ -764,6 +804,7 @@ public class Automations {
                 if (agentStepRefused(automationAction)) {
                     ACTION_CHAIN_SUCCEEDED.set(false);
                     abortChain();
+                    noteRunStopped("refused");
                     break;
                 }
                 Action action = getAction(automationAction.getType());
@@ -795,14 +836,33 @@ public class Automations {
                 java.util.IdentityHashMap<AutomationAction, Integer> visitsBefore = openFrame
                         ? new java.util.IdentityHashMap<>(occurrences) : null;
                 if (openFrame) queueCursor.openFrames.push(automationAction);
+                AutomationRunHistory.Run run = CURRENT_RUN.get();
+                if (run != null) {
+                    PENDING_ACTION_FAILURE.remove();
+                    if (depth == 0) run.beginStep(automationAction);
+                }
                 boolean actionSucceeded;
                 try {
                     actionSucceeded = stateSetterOnly && stateSetter
                             ? ((VehicleControlAction) action)
                                     .triggerLatestStateSetterWithResult(automationAction)
                             : action.triggerWithResult(automationAction);
+                } catch (RuntimeException | Error failure) {
+                    if (run != null) run.stepThrew(depth == 0, automationAction, failure);
+                    throw failure;
                 } finally {
                     if (openFrame) queueCursor.openFrames.pop();
+                }
+                if (run != null) {
+                    String[] note = PENDING_ACTION_FAILURE.get();
+                    PENDING_ACTION_FAILURE.remove();
+                    // A step that yielded, or failed only because the run was interrupted, is
+                    // recorded when it really ends.
+                    boolean unfinished = (queueCursor != null && queueCursor.hasDeferredAction()
+                            && !queueCursor.deferredActionCompleted(automationAction))
+                            || (!actionSucceeded && Thread.currentThread().isInterrupted());
+                    run.stepReturned(depth == 0, automationAction, actionSucceeded, unfinished,
+                            chainAborted(), note);
                 }
                 if (openFrame && !queueCursor.hasDeferredAction()
                         && !Thread.currentThread().isInterrupted()) {
@@ -1274,6 +1334,7 @@ public class Automations {
             }
         });
         saveToFile();
+        if (replace) AutomationRunHistory.get().retainOnly(automations.keySet());
         AutomationQueue.checkWorkerState();
         applyManualClipRetention();
         logger.info("Imported " + parsed.size() + " automations (replace=" + replace + ")");
@@ -1300,6 +1361,7 @@ public class Automations {
         });
         if (!removed[0]) return false;
         saveToFile();
+        AutomationRunHistory.get().remove(id);
         AutomationQueue.checkWorkerState();
         applyManualClipRetention();
         logger.info("Removed automation: " + id);
@@ -1739,18 +1801,26 @@ public class Automations {
                 // delay. The final decision is re-made at fire time.
                 if (conditionsMet || a.hasElseActions()) {
                     logger.info("Adding automation to queue: " + id);
+                    AutomationRunHistory.get().notePending(
+                            id, AutomationRunHistory.SOURCE_TRIGGER, key.getType());
                     AutomationQueue.addToQueue(id, a.getDelay());
                     AutomationExecutionHistory.record(id, "trigger", "queued",
                             TimeUnit.NANOSECONDS.toMillis(
                                     System.nanoTime() - evaluationStartedAt),
                             "Signal " + key.getType() + (conditionsMet
                                     ? " matched conditions" : " selected else branch"));
-                } else if (AutomationQueue.removeFromQueue(id)) {
-                    logger.info("Removing automation from queue: " + id);
-                    AutomationExecutionHistory.record(id, "trigger", "conditions_not_met",
-                            TimeUnit.NANOSECONDS.toMillis(
-                                    System.nanoTime() - evaluationStartedAt),
-                            "Signal " + key.getType() + " did not satisfy conditions");
+                } else {
+                    AutomationRunHistory history = AutomationRunHistory.get();
+                    history.recordNotRun(id, AutomationRunHistory.CONDITIONS_NOT_MET,
+                            AutomationRunHistory.SOURCE_TRIGGER, key.getType(), null);
+                    if (AutomationQueue.removeFromQueue(id)) {
+                        history.clearPending(id);
+                        logger.info("Removing automation from queue: " + id);
+                        AutomationExecutionHistory.record(id, "trigger", "conditions_not_met",
+                                TimeUnit.NANOSECONDS.toMillis(
+                                        System.nanoTime() - evaluationStartedAt),
+                                "Signal " + key.getType() + " did not satisfy conditions");
+                    }
                 }
             });
         }
@@ -1907,23 +1977,34 @@ public class Automations {
         String previousAutomation = CURRENT_EXECUTION_AUTOMATION.get();
         CURRENT_EXECUTION_TOKEN.set(EXECUTION_TOKEN_SEQ.incrementAndGet());
         CURRENT_EXECUTION_AUTOMATION.set(id);
+        AutomationRunHistory.Run previousRun = CURRENT_RUN.get();
+        AutomationRunHistory.Run run = AutomationRunHistory.get().beginRun(id,
+                AutomationRunHistory.SOURCE_STEERING_KEY,
+                com.overdrive.app.automation.condition.SteeringKeyTrigger.TYPE, false, actionList);
+        CURRENT_RUN.set(run);
         try {
             if (actionList != null && !actionList.isEmpty()) runActionList(actionList);
             boolean succeeded = ACTION_CHAIN_SUCCEEDED.get();
             AutomationExecutionHistory.record(id, "execution", succeeded ? "completed" : "action_failed",
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt), "Steering key");
+            if (run != null) {
+                run.finish(actionList == null || actionList.isEmpty()
+                        ? AutomationRunHistory.COMPLETED : runOutcome(succeeded));
+            }
         } catch (ThreadDeath | VirtualMachineError fatal) {
             throw fatal;
         } catch (Throwable t) {
             AutomationExecutionHistory.record(id, "execution", "failed",
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
                     t.getClass().getSimpleName());
+            if (run != null) run.finish(AutomationRunHistory.FAILED);
             logger.error("Steering-key automation actions threw: " + id, t);
         } finally {
             if (previousToken != null) CURRENT_EXECUTION_TOKEN.set(previousToken);
             else CURRENT_EXECUTION_TOKEN.remove();
             if (previousAutomation != null) CURRENT_EXECUTION_AUTOMATION.set(previousAutomation);
             else CURRENT_EXECUTION_AUTOMATION.remove();
+            restoreRun(previousRun);
         }
         if ((automation.getTriggerCount() % STATS_PERSIST_EVERY) == 0) saveToFile();
     }
@@ -2594,6 +2675,8 @@ public class Automations {
         private boolean deferredActionCompleted;
         // The deferral last written to the execution history (a Wait Until yields every tick).
         private AutomationAction historyDeferredAction;
+        // This execution's run-history record, kept across its attempts. Null when not recorded.
+        private AutomationRunHistory.Run run;
         private long resumeAtNanos;
         private AutomationAction pendingWaitAction;
         private long pendingWaitDeadlineNanos;
@@ -2799,14 +2882,23 @@ public class Automations {
                     ? automation.getActions()
                     : runElse ? automation.getElseActions() : java.util.Collections.emptyList();
             if (!ownsQueuedDefinition(id, cursor)) return true;
+            String[] pending = AutomationRunHistory.get().takePending(id);
+            String source = pending == null ? null : pending[0];
+            String trigger = pending == null ? null : pending[1];
             if (!cursor.actions.isEmpty()) {
                 logger.info("Triggering automation " + (runElse ? "else-" : "")
                         + "actions: " + id);
                 automation.recordTriggered(System.currentTimeMillis());
                 cursor.recorded = true;
+                cursor.run = AutomationRunHistory.get().beginRun(
+                        id, source, trigger, runElse, cursor.actions);
+            } else if (!met) {
+                AutomationRunHistory.get().recordNotRun(id,
+                        AutomationRunHistory.CONDITIONS_NOT_MET, source, trigger, null);
             }
         } else if (!ownsQueuedDefinition(id, cursor)) {
             // Disable, deletion, or replacement cancels a partially executed old definition.
+            finishSuperseded(cursor.run);
             return true;
         }
 
@@ -2824,12 +2916,22 @@ public class Automations {
         ACTIVE_QUEUED_DEFINITION.set(cursor.automation);
         ACTIVE_QUEUED_AUTOMATION_ID.set(id);
         ACTIVE_QUEUED_DEFINITION_REVISION.set(cursor.automationRevision);
+        AutomationRunHistory.Run run = cursor.run;
+        AutomationRunHistory.Run previousRun = CURRENT_RUN.get();
+        CURRENT_RUN.set(run);
+        if (run != null) run.resumed();
         boolean allActionsSucceeded = true;
         boolean chainWasAborted = false;
         try {
             while (cursor.nextAction < cursor.actions.size()) {
-                if (Thread.currentThread().isInterrupted()) return false;
-                if (!ownsQueuedDefinition(id, cursor)) return true;
+                if (Thread.currentThread().isInterrupted()) {
+                    if (run != null) run.interrupted();
+                    return false;
+                }
+                if (!ownsQueuedDefinition(id, cursor)) {
+                    finishSuperseded(run);
+                    return true;
+                }
                 AutomationAction automationAction = cursor.actions.get(cursor.nextAction);
                 Action action = automationAction == null
                         ? null : getAction(automationAction.getType());
@@ -2862,13 +2964,17 @@ public class Automations {
                             "Action " + (cursor.nextAction + 1) + " ("
                                     + automationAction.getType() + ") threw "
                                     + t.getClass().getSimpleName());
+                    if (run != null) run.finish(AutomationRunHistory.FAILED);
                     return true;
                 }
                 boolean actionBoundaryCompleted =
                         cursor.completedOccurrences.getOrDefault(automationAction, 0)
                                 > completedBefore;
                 if (cursor.currentActionRefused) actionSucceeded = false;
-                if (!ownsQueuedDefinition(id, cursor)) return true;
+                if (!ownsQueuedDefinition(id, cursor)) {
+                    finishSuperseded(run);
+                    return true;
+                }
                 if (chainAborted()) {
                     allActionsSucceeded = false;
                     chainWasAborted = true;
@@ -2888,6 +2994,7 @@ public class Automations {
                                         System.nanoTime() - executionStartedAt),
                                 "Action chain yielded and will resume at its saved cursor");
                     }
+                    if (run != null) run.deferred();
                     return false;
                 }
                 if (Thread.currentThread().isInterrupted()) {
@@ -2902,6 +3009,7 @@ public class Automations {
                             TimeUnit.NANOSECONDS.toMillis(
                                     System.nanoTime() - executionStartedAt),
                             "Action chain interrupted; completed actions remain checkpointed");
+                    if (run != null) run.interrupted();
                     return false;
                 }
                 if (!actionSucceeded) {
@@ -2944,6 +3052,7 @@ public class Automations {
             QUEUE_ACTION_CURSOR.remove();
             CURRENT_EXECUTION_TOKEN.remove();
             CURRENT_EXECUTION_AUTOMATION.remove();
+            restoreRun(previousRun);
         }
         if (cursor.recorded
                 && (cursor.automation.getTriggerCount() % STATS_PERSIST_EVERY) == 0) {
@@ -2955,7 +3064,19 @@ public class Automations {
                 TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - executionStartedAt),
                 chainWasAborted ? "The chain was aborted; the remaining actions were not run"
                         : "All remaining actions reached a terminal state");
+        if (run != null) {
+            run.finish(chainWasAborted ? AutomationRunHistory.ABORTED
+                    : allActionsSucceeded ? AutomationRunHistory.COMPLETED
+                            : AutomationRunHistory.FAILED);
+        }
         return true;
+    }
+
+    /** A queued run whose rule was edited, switched off or deleted meanwhile can only end. */
+    private static void finishSuperseded(AutomationRunHistory.Run run) {
+        if (run == null) return;
+        run.stopped("superseded");
+        run.finish(AutomationRunHistory.INTERRUPTED);
     }
 
     /**
@@ -2963,7 +3084,7 @@ public class Automations {
      * here exactly like disabled ones, so event delivery can never execute them.
      */
     public static boolean triggerActions(String id, boolean checkConditions) {
-        return triggerActionsInternal(id, checkConditions, checkConditions, false);
+        return triggerActionsInternal(id, checkConditions, checkConditions, false, null);
     }
 
     /**
@@ -2990,19 +3111,29 @@ public class Automations {
                                                          java.util.function.Predicate<AutomationAction> mayRun) {
         AGENT_STEP.set(mayRun);
         try {
-            return triggerExplicitActions(id, false);
+            return triggerExplicitActions(id, false, AutomationRunHistory.SOURCE_AGENT);
         } finally {
             AGENT_STEP.remove();
         }
     }
 
     public static boolean triggerExplicitActions(String id, boolean recordStats) {
-        if (FeatureAutomations.isFeatureId(id)) return false;
-        return triggerActionsInternal(id, false, recordStats, true);
+        return triggerExplicitActions(id, recordStats, recordStats
+                ? AutomationRunHistory.SOURCE_MANUAL : AutomationRunHistory.SOURCE_TEST);
     }
 
-    private static boolean triggerActionsInternal(
-            String id, boolean checkConditions, boolean recordStats, boolean explicit) {
+    /**
+     * {@link #triggerExplicitActions(String, boolean)}; the run history shows {@code source}
+     * ({@link AutomationRunHistory#SOURCE_TEST} and the other sources) as what started the run.
+     */
+    public static boolean triggerExplicitActions(String id, boolean recordStats, String source) {
+        if (FeatureAutomations.isFeatureId(id)) return false;
+        return triggerActionsInternal(id, false, recordStats, true, source);
+    }
+
+    // source: what started an explicit run; null for automatic work, which takes what enqueued it.
+    private static boolean triggerActionsInternal(String id, boolean checkConditions,
+            boolean recordStats, boolean explicit, String source) {
         Automation automation = automations.get(id);
         if (automation == null) return false;
 
@@ -3017,6 +3148,10 @@ public class Automations {
         if (blocked) {
             logger.info("Skipping " + (explicit ? "fully disabled" : "non-automatic")
                     + " automation actions: " + id);
+            if (explicit) {
+                AutomationRunHistory.get().recordNotRun(
+                        id, AutomationRunHistory.SKIPPED, source, null, "disabled");
+            }
             return true;
         }
 
@@ -3059,6 +3194,16 @@ public class Automations {
                 CURRENT_EXECUTION_TOKEN.set(EXECUTION_TOKEN_SEQ.incrementAndGet());
                 CURRENT_EXECUTION_AUTOMATION.set(id);
             }
+            String trigger = null;
+            if (!explicit) {
+                String[] pending = AutomationRunHistory.get().takePending(id);
+                source = pending == null ? null : pending[0];
+                trigger = pending == null ? null : pending[1];
+            }
+            AutomationRunHistory.Run previousRun = CURRENT_RUN.get();
+            AutomationRunHistory.Run run = AutomationRunHistory.get().beginRun(id, source, trigger,
+                    runElse, runElse ? automation.getElseActions() : automation.getActions());
+            CURRENT_RUN.set(run);
             long executionStartedAt = System.nanoTime();
             try {
                 if (runElse) automation.triggerElseActions();
@@ -3069,6 +3214,7 @@ public class Automations {
                         TimeUnit.NANOSECONDS.toMillis(
                                 System.nanoTime() - executionStartedAt),
                         runElse ? "Else branch" : "Primary branch");
+                if (run != null) run.finish(runOutcome(succeeded));
             } catch (ThreadDeath | VirtualMachineError fatal) {
                 throw fatal;
             } catch (Throwable t) {
@@ -3076,6 +3222,7 @@ public class Automations {
                         TimeUnit.NANOSECONDS.toMillis(
                                 System.nanoTime() - executionStartedAt),
                         t.getClass().getSimpleName());
+                if (run != null) run.finish(AutomationRunHistory.FAILED);
                 logger.error("Automation action threw while triggering: " + id, t);
             } finally {
                 EXPLICIT_RUN.set(previousExplicit);
@@ -3088,6 +3235,7 @@ public class Automations {
                         CURRENT_EXECUTION_AUTOMATION.remove();
                     }
                 }
+                restoreRun(previousRun);
             }
             // Persist the bumped stats opportunistically: only every STATS_PERSIST_EVERY
             // fires (per automation) so a busy rule doesn't hammer the disk, while the
@@ -3095,6 +3243,10 @@ public class Automations {
             if (recordStats && (automation.getTriggerCount() % STATS_PERSIST_EVERY) == 0) {
                 saveToFile();
             }
+        } else if (!explicit) {
+            String[] pending = AutomationRunHistory.get().takePending(id);
+            AutomationRunHistory.get().recordNotRun(id, AutomationRunHistory.CONDITIONS_NOT_MET,
+                    pending == null ? null : pending[0], pending == null ? null : pending[1], null);
         }
         return true;
     }

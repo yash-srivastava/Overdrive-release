@@ -1,5 +1,6 @@
 package com.overdrive.app.automation.action;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -25,6 +26,17 @@ public class ApiActionResponseTest {
         assertFalse(ApiAction.responseSucceeded(http(200,
                 "{\"success\":false,\"error\":\"rejected\"}")));
         assertFalse(ApiAction.responseSucceeded(http(200, "{\"status\":\"error\"}")));
+    }
+
+    @Test
+    public void failureNamesTheRouteOutcomeAndItsUserFacingMessage() {
+        assertArrayEquals(new String[] {"not_executed", null}, ApiAction.failureOf(null));
+        assertArrayEquals(new String[] {"unconfirmed", "Unlock sent · not confirmed by the car"},
+                ApiAction.failureOf(http(200, "{\"success\":false,\"outcome\":\"unconfirmed\","
+                        + "\"message\":\"Unlock sent · not confirmed by the car\",\"error\":\"raw\"}")));
+        assertArrayEquals(new String[] {"refused", "rejected"},
+                ApiAction.failureOf(http(200, "{\"success\":false,\"error\":\"rejected\"}")));
+        assertArrayEquals(new String[] {"refused", null}, ApiAction.failureOf(http(404, "Not Found")));
     }
 
     private static String http(int status, String body) {

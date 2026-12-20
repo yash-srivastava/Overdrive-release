@@ -74,7 +74,7 @@ public class VoiceSessionClientContractTest {
         String handler = readProjectFile(HANDLER);
         int token = handler.indexOf("voiceToken");
         int policy = handler.indexOf("VoiceExecutionPolicy.check(");
-        int dispatch = handler.indexOf("dispatchExplicitAutomation(id, false)");
+        int dispatch = handler.indexOf("dispatchExplicitAutomation(id, false");
         assertTrue(token >= 0);
         assertTrue(policy > token);
         assertTrue(dispatch > policy);

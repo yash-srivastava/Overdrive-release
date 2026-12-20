@@ -2,6 +2,7 @@ package com.overdrive.app.server;
 
 import com.overdrive.app.automation.ActionGroups;
 import com.overdrive.app.automation.Automation;
+import com.overdrive.app.automation.AutomationRunHistory;
 import com.overdrive.app.automation.Automations;
 import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 
@@ -16,7 +17,8 @@ import java.util.Iterator;
  * HTTP routes for automations.
  *
  * Endpoints:
- * - GET    /api/automations/list            → List all automations
+ * - GET    /api/automations/list            → List all automations, each with its lastRun summary
+ * - GET    /api/automations/history/{id}    → Recent runs of one automation (?limit=1..20)
  * - GET    /api/automations/schema          → Get the automation schema
  * - POST   /api/automations/automation      → Create a new automation
  * - PUT    /api/automations/automation/{id} → Update an existing automation by id
@@ -40,6 +42,7 @@ public final class AutomationApiHandler {
     private static final String TEST_PREFIX = "/api/automations/test/";
     private static final String MODE_PREFIX = "/api/automations/mode/";
     private static final String DISABLE_PREFIX = "/api/automations/disable/";
+    private static final String HISTORY_PREFIX = "/api/automations/history/";
     private static final String GROUP_ID_PREFIX = "/api/action-groups/";
     private static final String RUN_SUFFIX = "/run";
 
@@ -76,6 +79,11 @@ public final class AutomationApiHandler {
         }
         if (path.startsWith("/api/automations/schema?")) {
             return getSchema(queryParam(path, "lang"), out);
+        }
+        if (path.startsWith(HISTORY_PREFIX)) {
+            int q = path.indexOf('?');
+            String id = decodeId(path.substring(HISTORY_PREFIX.length(), q < 0 ? path.length() : q));
+            return getRunHistory(id, q < 0 ? null : queryParam(path, "limit"), out);
         }
         // Preserve the picker's existing prefix match and malformed-escape fallback.
         if (path.startsWith("/api/automations/picker")) {
@@ -536,8 +544,52 @@ public final class AutomationApiHandler {
     }
 
     private static boolean getAutomations(OutputStream out) throws Exception {
-        HttpResponse.sendJson(out, Automations.toJson().toString());
+        // Built per request: the summaries never reach toJson(), so the export, the saved config
+        // and a community share stay without them.
+        JSONObject automations = Automations.toJson();
+        AutomationRunHistory.attachSummaries(automations);
+        HttpResponse.sendJson(out, automations.toString());
         return true;
+    }
+
+    /**
+     * GET {@code { success, id, entries:[…] }}: the automation's recent runs, newest first, with
+     * their steps. {@code limit} is clamped to 1..20 (default 20). 400 for a missing or malformed
+     * id, 404 for an unknown one.
+     */
+    private static boolean getRunHistory(String id, String limitParam, OutputStream out) throws Exception {
+        if (isBlankId(id)) return rejectBlankId(out);
+        if (id.length() > 200 || hasControlChar(id)) {
+            HttpResponse.sendError(out, 400, "Invalid automation id.");
+            return true;
+        }
+        if (!Automations.exists(id)) {
+            HttpResponse.sendError(out, 404, Messages.get("errors.automation_not_found"));
+            return true;
+        }
+        int limit = HISTORY_LIMIT;
+        if (limitParam != null) {
+            try {
+                limit = Math.max(1, Math.min(HISTORY_LIMIT, Integer.parseInt(limitParam.trim())));
+            } catch (NumberFormatException ignored) {
+                // Keep the default.
+            }
+        }
+        JSONObject resp = new JSONObject();
+        resp.put("success", true);
+        resp.put("id", id);
+        resp.put("entries", AutomationRunHistory.historyJson(id, limit));
+        HttpResponse.sendJson(out, resp.toString());
+        return true;
+    }
+
+    private static final int HISTORY_LIMIT = 20;
+
+    private static boolean hasControlChar(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isISOControl(value.charAt(i))) return true;
+        }
+        return false;
     }
 
     private static boolean getSchema(String locale, OutputStream out) throws Exception {
@@ -663,6 +715,11 @@ public final class AutomationApiHandler {
      */
     static void dispatchExplicitAutomation(String id, boolean recordStats) {
         submitExplicit(() -> Automations.triggerExplicitActions(id, recordStats));
+    }
+
+    /** {@link #dispatchExplicitAutomation(String, boolean)} naming what started the run. */
+    static void dispatchExplicitAutomation(String id, boolean recordStats, String source) {
+        submitExplicit(() -> Automations.triggerExplicitActions(id, recordStats, source));
     }
 
     // The owner's explicit runs on TEST_EXECUTOR (Run now, keys, voice, action groups), queued or running.
