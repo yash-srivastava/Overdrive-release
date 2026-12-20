@@ -207,7 +207,7 @@ public final class GenAiVoiceCommand {
 
     private static final String[][] FIELD_GUIDE = {
             {"intent", "The cabin command to run."},
-            {"on", "On or off for power-style commands; none when unused."},
+            {"on", "On or off for power-style commands; for mirrors.fold on folds and off unfolds, always set it; none when unused."},
             {"open", "Open or close for the sunshade; none when unused."},
             {"seat", "Seat for seat.heat and seat.vent; none means the driver."},
             {"level", "Seat level 0 (off), 1 (low) or 2 (high), fan speed 1 to 7, volume.set level 0 to 40, or charging.current amps 6, 8, 10 or 16; -1 when unused."},

@@ -28,6 +28,12 @@ public final class BydConstants {
     public static int mirrorFoldCommand(boolean folded) {
         return folded ? MIRROR_FOLD_COMMAND : MIRROR_UNFOLD_COMMAND;
     }
+
+    /**
+     * DiLink 5's CarCabinAdapterManager/CarBodyManager mirror-fold result: those calls discard the
+     * service's result and always return this value, so it says nothing about the press.
+     */
+    public static final int MIRROR_FOLD_RESULT_NO_SIGNAL = -10;
     
     // Power levels from BYDAutoBodyworkDevice
     public static final int POWER_LEVEL_OFF = 0;

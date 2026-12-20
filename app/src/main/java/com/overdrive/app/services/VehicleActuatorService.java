@@ -1150,8 +1150,10 @@ public class VehicleActuatorService extends Service {
     private boolean setMirrorsFolded(boolean fold) {
         Context bydContext = BydDeviceHelper.withBydPermissionBypass(getApplicationContext());
         int value = BydConstants.mirrorFoldCommand(fold);
-        if (DiLink5Platform.isSelected()
-                && setDiLink5MirrorsFolded(bydContext, fold, value)) return true;
+        // The other routes do nothing on DiLink 5, so its own press is the whole answer.
+        if (DiLink5Platform.isSelected()) {
+            return setDiLink5MirrorsFolded(bydContext, fold, value);
+        }
         Object settingDevice = BydDeviceHelper.getDevice(
                 BydConstants.MIRROR_FOLD_SETTING_DEVICE_CLASS, bydContext);
         int code = Integer.MIN_VALUE;
@@ -1216,27 +1218,55 @@ public class VehicleActuatorService extends Service {
     }
 
     private boolean setDiLink5MirrorsFolded(Context bydContext, boolean fold, int value) {
+        Object bodyworkDevice = BydDeviceHelper.getDevice(BODYWORK_DEVICE, bydContext);
         Object mirrorDevice = BydDeviceHelper.getDevice(
                 BydConstants.REAR_VIEW_MIRROR_DEVICE_CLASS, bydContext);
-        if (fold && isAppProcessActionBlocked(
-                DrivingSafetyGuard.GUARD_MIRROR_FOLD)) return false;
-        Object result = BydDeviceHelper.callMethod(
-                mirrorDevice, "setAutoExternalRearMirrorFoldState", value);
-        if (result instanceof Number && ((Number) result).intValue() == 0) {
-            logManualMirrorReadback(bydContext, value);
-            return true;
+        // Both devices write the same property; one press through whichever adapter is ready.
+        Object device;
+        String which;
+        if (BydDeviceHelper.isDiLink5AdapterReady(
+                bydContext, bodyworkDevice, "getCarBodyManager")) {
+            device = bodyworkDevice;
+            which = "bodywork";
+        } else if (BydDeviceHelper.isDiLink5AdapterReady(
+                bydContext, mirrorDevice, "getCarCabinAdapterManager")) {
+            device = mirrorDevice;
+            which = "rear-view mirror";
+        } else {
+            logger.warn("mirror DiLink 5: no mirror adapter is ready");
+            return false;
         }
+        final Object target = device;
+        final Object[] last = new Object[1];
+        boolean sent = com.overdrive.app.byd.DiLink5MirrorFold.run(
+                new com.overdrive.app.byd.DiLink5MirrorFold.Car() {
+                    @Override
+                    public boolean blocked() {
+                        return fold && isAppProcessActionBlocked(
+                                DrivingSafetyGuard.GUARD_MIRROR_FOLD);
+                    }
 
-        Object bodyworkDevice = BydDeviceHelper.getDevice(BODYWORK_DEVICE, bydContext);
-        if (fold && isAppProcessActionBlocked(
-                DrivingSafetyGuard.GUARD_MIRROR_FOLD)) return false;
-        result = BydDeviceHelper.callMethod(
-                bodyworkDevice, "setAutoExternalRearMirrorFoldState", value);
-        if (result instanceof Number && ((Number) result).intValue() == 0) {
-            logManualMirrorReadback(bydContext, value);
-            return true;
-        }
-        return false;
+                    @Override
+                    public Object send(int code) {
+                        return BydDeviceHelper.callMethod(
+                                target, "setAutoExternalRearMirrorFoldState", code);
+                    }
+
+                    @Override
+                    public Object position() {
+                        last[0] = BydDeviceHelper.callGetter(
+                                target, "getAutoExternalRearMirrorFoldActionState");
+                        return last[0];
+                    }
+
+                    @Override
+                    public void pause(long ms) throws InterruptedException {
+                        Thread.sleep(ms);
+                    }
+                }, fold);
+        logger.info("mirror DiLink 5 device=" + which + " want=" + value
+                + " lastPosition=" + last[0] + " sent=" + sent);
+        return sent;
     }
 
     private void logManualMirrorReadback(Context bydContext, int expected) {

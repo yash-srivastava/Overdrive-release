@@ -26646,46 +26646,62 @@ public class BydDataCollector {
 
     private boolean setDiLink5MirrorsFolded(int value, boolean folded) {
         Context bydContext = BydDeviceHelper.withBydPermissionBypass(context);
-        Object mirrorDevice = rearViewMirrorDevice;
-        if (mirrorDevice == null && bydContext != null) {
-            mirrorDevice = BydDeviceHelper.getDevice(
-                    BydConstants.REAR_VIEW_MIRROR_DEVICE_CLASS, bydContext);
-            if (mirrorDevice != null) rearViewMirrorDevice = mirrorDevice;
-        }
-
-        if (folded && drivingSafetyBlocked(DrivingSafetyGuard.GUARD_MIRROR_FOLD)) {
-            return false;
-        }
-        // The mirror device returns 0 while its cabin adapter is still connecting.
-        Object result = null;
-        if (BydDeviceHelper.isDiLink5AdapterReady(
-                context, mirrorDevice, "getCarCabinAdapterManager")) {
-            result = BydDeviceHelper.callMethod(
-                    mirrorDevice, "setAutoExternalRearMirrorFoldState", value);
-        } else {
-            logger.warn("setMirrorsFolded: cabin adapter is not ready — trying bodywork");
-        }
-        if (result instanceof Number && ((Number) result).intValue() == 0) {
-            logManualMirrorReadback(value);
-            return true;
-        }
-
         Object bodywork = bodyworkDevice;
         if (bodywork == null && bydContext != null) {
             bodywork = BydDeviceHelper.getDevice(
                     "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice", bydContext);
             if (bodywork != null) bodyworkDevice = bodywork;
         }
-        if (folded && drivingSafetyBlocked(DrivingSafetyGuard.GUARD_MIRROR_FOLD)) {
+        Object mirrorDevice = rearViewMirrorDevice;
+        if (mirrorDevice == null && bydContext != null) {
+            mirrorDevice = BydDeviceHelper.getDevice(
+                    BydConstants.REAR_VIEW_MIRROR_DEVICE_CLASS, bydContext);
+            if (mirrorDevice != null) rearViewMirrorDevice = mirrorDevice;
+        }
+        // Both devices write the same property; one press through whichever adapter is ready.
+        Object device;
+        String which;
+        if (BydDeviceHelper.isDiLink5AdapterReady(
+                context, bodywork, "getCarBodyManager")) {
+            device = bodywork;
+            which = "bodywork";
+        } else if (BydDeviceHelper.isDiLink5AdapterReady(
+                context, mirrorDevice, "getCarCabinAdapterManager")) {
+            device = mirrorDevice;
+            which = "rear-view mirror";
+        } else {
+            logger.warn("setMirrorsFolded: no DiLink 5 mirror adapter is ready");
             return false;
         }
-        result = BydDeviceHelper.callMethod(
-                bodywork, "setAutoExternalRearMirrorFoldState", value);
-        if (result instanceof Number && ((Number) result).intValue() == 0) {
-            logManualMirrorReadback(value);
-            return true;
-        }
-        return false;
+        final Object target = device;
+        final Object[] last = new Object[1];
+        boolean sent = DiLink5MirrorFold.run(new DiLink5MirrorFold.Car() {
+            @Override
+            public boolean blocked() {
+                return folded && drivingSafetyBlocked(DrivingSafetyGuard.GUARD_MIRROR_FOLD);
+            }
+
+            @Override
+            public Object send(int code) {
+                return BydDeviceHelper.callMethod(
+                        target, "setAutoExternalRearMirrorFoldState", code);
+            }
+
+            @Override
+            public Object position() {
+                last[0] = BydDeviceHelper.callGetter(
+                        target, "getAutoExternalRearMirrorFoldActionState");
+                return last[0];
+            }
+
+            @Override
+            public void pause(long ms) throws InterruptedException {
+                Thread.sleep(ms);
+            }
+        }, folded);
+        logger.info("setMirrorsFolded: DiLink 5 device=" + which + " want=" + value
+                + " lastPosition=" + last[0] + " sent=" + sent);
+        return sent;
     }
 
     private static boolean drivingSafetyBlocked(String guardKey) {
