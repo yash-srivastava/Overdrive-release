@@ -507,12 +507,14 @@ final class RailsCommandRunner {
      * {@code newer} folded into {@code older} for the same control: relative steps add up (a step after a set moves
      * the set's target), anything else is simply the newer request. Null when the steps cancel out.
      */
-    private static VehicleCommand merge(VehicleCommand older, VehicleCommand newer) {
+    static VehicleCommand merge(VehicleCommand older, VehicleCommand newer) {
         if (newer.type == VehicleCommand.CLIMATE_STEP_TEMP) {
             if (older.type == VehicleCommand.CLIMATE_STEP_TEMP && !Float.isNaN(older.floatArg)
                     && !Float.isNaN(newer.floatArg)) {
-                float sum = older.floatArg + newer.floatArg;
-                if (Math.abs(sum) < 0.01f) return null;
+                // climate-parity: steps add up in the car's own notches ([tempNotches]): a Fahrenheit car's notch is
+                // 5/9 °C, and two of them added in °C (1.11) went to the car as one notch, so held or quick taps were lost
+                int sum = notchesOf(older.floatArg) + notchesOf(newer.floatArg);
+                if (sum == 0) return null;
                 VehicleCommand m = copy(newer);
                 m.floatArg = sum;
                 return m;
@@ -584,7 +586,9 @@ final class RailsCommandRunner {
             case VehicleCommand.CLIMATE_ON: {
                 float t = c.floatArg;
                 if (!Float.isNaN(t) && (t < 15f || t > 33f)) throw new IllegalArgumentException("temp");
-                String body = Float.isNaN(t) ? "{\"action\":\"power_on\"}"
+                // climate-parity: no temperature is the car's last settings, as BYD's own power key: "resume" switches
+                // the climate on without writing a setpoint (power_on writes 22 °C first, so LO, HI or 26 came back 22)
+                String body = Float.isNaN(t) ? "{\"action\":\"resume\"}"
                         : String.format(Locale.ROOT, "{\"action\":\"power_on\",\"temp\":%.1f}", t);
                 return new Route("/api/vehicle/climate", body, null, 20_000L, false);
             }
@@ -652,7 +656,8 @@ final class RailsCommandRunner {
                 return climate("{\"action\":\"set_airflow\",\"mode\":" + c.intArg + "}", READBACK_MS);
             }
             case VehicleCommand.CLIMATE_SET_MAX_COOL:
-                return climate(toggle("max_cool", c.intArg), 0L);
+                // climate-parity: read back where the car reports BYD's MAX (getAcMaxCoolingState), else accepted
+                return climate(toggle("max_cool", c.intArg), READBACK_MS);
             case VehicleCommand.CLIMATE_SET_PURIFY:
                 // BYD's Automatic purification setting, read back where the car reports it (DiLink 3/4)
                 return climate(toggle("purify", c.intArg), READBACK_MS);
@@ -722,6 +727,13 @@ final class RailsCommandRunner {
     private static String toggle(String name, int on) {
         if (on != 0 && on != 1) throw new IllegalArgumentException(name);
         return "{\"action\":\"" + name + (on == 1 ? "_on" : "_off") + "\"}";
+    }
+
+    /** climate-parity: [tempNotches] for a step already checked (a merge's), without throwing: 0 for none. */
+    static int notchesOf(float stepC) {
+        if (Float.isNaN(stepC) || Float.isInfinite(stepC) || stepC == 0f) return 0;
+        int n = Math.round(stepC);
+        return n == 0 ? (stepC > 0f ? 1 : -1) : n;
     }
 
     /**
@@ -940,6 +952,8 @@ final class RailsCommandRunner {
                     return matches(col.readAcDefrostNow(c.intArg == 0 ? 1 : 2), c.intArg2 == 1);
                 case VehicleCommand.CLIMATE_SET_PURIFY:
                     return matches(col.readAirPurifyNow(), c.intArg == 1);
+                case VehicleCommand.CLIMATE_SET_MAX_COOL: // climate-parity
+                    return matches(col.readAcMaxCoolingNow(), c.intArg == 1);
                 case VehicleCommand.CLIMATE_SET_RECIRC: {
                     BydVehicleData vd = col.getData();
                     // where the snapshot reads it (DiLink 3/4 while powered), live: its AC poll is 5 s, so a read-back

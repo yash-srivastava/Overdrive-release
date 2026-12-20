@@ -112,6 +112,8 @@ public class AccMonitor {
 
     private static volatile long lastAccOnEdgeElapsedMs;
     private static final long DILINK5_SAFETY_STATE_MAX_AGE_MS = 15_000L;
+    /** A command needs at least this much of the freshness window left when it is sent. */
+    private static final long DILINK5_COMMAND_MIN_FRESH_MS = 5_000L;
 
     // DiLink 5 car_service power-mode dump source: ACC-OFF admission dampener.
     // A single OFF-looking dump row must never flip a drive into sentry (the
@@ -314,6 +316,10 @@ public class AccMonitor {
      */
     public static void confirmDiLink5StateForSafety() {
         if (!accOnAuthoritative || isAccStateFreshForSafety()) return;
+        restampDiLink5StateIfConfirmed();
+    }
+
+    private static void restampDiLink5StateIfConfirmed() {
         try {
             boolean published = accOn;
             long observedAtElapsedMs = android.os.SystemClock.elapsedRealtime();
@@ -330,6 +336,18 @@ public class AccMonitor {
         }
     }
 
+    /**
+     * Renews the safety freshness when it would run out while a command is on its way: the command's
+     * deadline is capped to it, so one sent in its last moments would arrive already expired. An
+     * already stale state is left as it is, and a read that disagrees or fails renews nothing.
+     */
+    public static void renewDiLink5StateForCommand() {
+        if (!accOnAuthoritative || !isFreshnessRunningOut(
+                android.os.SystemClock.elapsedRealtime(), accStateUpdatedAtElapsedMs,
+                DILINK5_SAFETY_STATE_MAX_AGE_MS, DILINK5_COMMAND_MIN_FRESH_MS)) return;
+        restampDiLink5StateIfConfirmed();
+    }
+
     static long stateFreshUntil(long updatedAtElapsedMs, long maxAgeMs) {
         if (updatedAtElapsedMs <= 0L || maxAgeMs <= 0L
                 || updatedAtElapsedMs > Long.MAX_VALUE - maxAgeMs) {
@@ -342,6 +360,13 @@ public class AccMonitor {
         long age = nowElapsedMs - updatedAtElapsedMs;
         return updatedAtElapsedMs > 0L && maxAgeMs > 0L
                 && age >= 0L && age <= maxAgeMs;
+    }
+
+    /** Still fresh, but for less than {@code minRemainingMs} more. */
+    static boolean isFreshnessRunningOut(long nowElapsedMs, long updatedAtElapsedMs,
+            long maxAgeMs, long minRemainingMs) {
+        return isStateFresh(nowElapsedMs, updatedAtElapsedMs, maxAgeMs)
+                && maxAgeMs - (nowElapsedMs - updatedAtElapsedMs) < minRemainingMs;
     }
 
     /**

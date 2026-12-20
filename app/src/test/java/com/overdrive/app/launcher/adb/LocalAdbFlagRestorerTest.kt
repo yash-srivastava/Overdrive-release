@@ -131,4 +131,25 @@ class LocalAdbFlagRestorerTest {
         assertEquals(LocalAdbFlagRestorer.Outcome.ENABLED, LocalAdbFlagRestorer(fake).restore { true }.outcome)
         assertEquals(1, fake.flag)
     }
+
+    @Test fun eachOutcomeNamesWhatTheProviderDidForTheLog() {
+        fun describe(setup: Fake.() -> Unit) = LocalAdbFlagRestorer(Fake().apply(setup)).restore { true }.describe()
+        assertEquals("write ok (0 -> 1)", describe {})
+        assertEquals("write ok (2 -> 1)", describe { flag = 2 })
+        assertEquals("already 1", describe { flag = 1 })
+        assertEquals("no WRITE_SECURE_SETTINGS", describe { permission = false })
+        assertEquals("write refused: SecurityException (now 0)", describe { writeFailure = true })
+        assertEquals("write refused: putInt false (now 1)", describe { accepted = false })
+        // A user restriction makes the provider drop the write without an error.
+        assertEquals("write ignored: still 0", describe { applyWrite = false })
+        assertEquals("read failed: IllegalStateException", describe { readFailure = true })
+        assertEquals(
+            "write sent; readback failed: IllegalStateException",
+            describe { writeHook = { readFailure = true } },
+        )
+        var current = true
+        val cancelled = LocalAdbFlagRestorer(Fake().apply { writeHook = { current = false } }).restore { current }
+        assertEquals("cancelled after write (now 1)", cancelled.describe())
+        assertEquals("cancelled", LocalAdbFlagRestorer(Fake()).restore { false }.describe())
+    }
 }

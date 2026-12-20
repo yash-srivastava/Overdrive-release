@@ -17,9 +17,11 @@ public final class WidgetsContract {
      * through core ({@link #ACTION_RADIO}) and shows the joined Wi-Fi network core names for it
      * (WidgetsState.SECTION_CONNECTIONS, {@link #INTEREST_CONNECTIONS}). 8 (car values): the Home's Car value and Car
      * control tiles: the car values core reads asked for by key (IRailsWidgets.setValueKeys, WidgetsState.SECTION_VALUES),
-     * this car's controls (IRailsWidgets.controlsJson) and their run (IRailsWidgets.runControl).
+     * this car's controls (IRailsWidgets.controlsJson) and their run (IRailsWidgets.runControl). 9 (audiosrc): the car's
+     * audio sources and the one playing (WidgetsState.SECTION_AUDIO, {@link #INTEREST_AUDIO}, {@link #INTEREST_AUDIO_PICKER})
+     * and the switch between them ({@link #ACTION_AUDIO_SOURCE}).
      */
-    public static final int VERSION = 8;
+    public static final int VERSION = 9;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
@@ -79,6 +81,20 @@ public final class WidgetsContract {
      * holds the location permission, which the launcher doesn't); otherwise it reads none. An older core ignores it.
      */
     public static final int INTEREST_CONNECTIONS = 1 << 8;
+
+    /**
+     * audiosrc (version 9): a Music card is in sight. Core then follows the car's audio source (its players' sessions and
+     * BYD's own media mode, by their callbacks) and sends WidgetsState.SECTION_AUDIO when it changes; with no one asking
+     * (and no cluster music element), it follows nothing. An older core ignores it.
+     */
+    public static final int INTEREST_AUDIO = 1 << 9;
+
+    /**
+     * audiosrc (version 9): the source picker is open. With {@link #INTEREST_AUDIO}, core reads again at once what can
+     * play (a phone over Bluetooth, CarPlay or Android Auto, a USB drive, the music apps installed), and again whenever
+     * a source changes while it stays open. An older core ignores it.
+     */
+    public static final int INTEREST_AUDIO_PICKER = 1 << 10;
 
     // the catalog's keys of each group, in the order WidgetsState carries them
     private static final String[] PEDAL_KEYS = {"accel_pct", "brake_pct", "motor_front_rpm", "motor_rear_rpm"};
@@ -186,6 +202,18 @@ public final class WidgetsContract {
      * as asked. Version 7; WidgetsState.connRadios says which radios a core switches.
      */
     public static final int ACTION_RADIO = 10;
+    /**
+     * audiosrc: plays audio source {@code text} (an AudioSources id) with {@code arg} {@link #AUDIO_PLAY}. CONFIRMED once
+     * core reads that source playing (the car's own sources as BYD's media mode, a player by its session); REVERTED with
+     * CommandResult.REASON_UNSUPPORTED when core can't start it without its screen (an app with no session yet: the
+     * launcher opens it), REASON_BLOCKED when it can't play now (WidgetsState.audioReady), REASON_TIMEOUT when it never
+     * read as playing. With {@link #AUDIO_PAUSE}, {@link #AUDIO_NEXT} or {@link #AUDIO_PREVIOUS} it is the current
+     * source's own transport (BYD's media centre's for its sources: the radio's next station), CONFIRMED once sent.
+     * Version 9.
+     */
+    public static final int ACTION_AUDIO_SOURCE = 11;
+    /** audiosrc: {@link #ACTION_AUDIO_SOURCE}'s arg: play it (switch to it), pause, next, previous. */
+    public static final int AUDIO_PLAY = 0, AUDIO_PAUSE = 1, AUDIO_NEXT = 2, AUDIO_PREVIOUS = 3;
 
     // ── The head unit's radios (version 7) ───────────────────────────────────────────────────────────────────────
     /** {@link #ACTION_RADIO}'s radios, by the names core's radio actions use. */
@@ -262,6 +290,7 @@ public final class WidgetsContract {
             case ACTION_RECORDING_MODE: return "recording-mode";
             case ACTION_STATUS_OVERLAY: return "status-overlay";
             case ACTION_RADIO: return "radio";
+            case ACTION_AUDIO_SOURCE: return "audio-source";
             default: return "action-" + action;
         }
     }

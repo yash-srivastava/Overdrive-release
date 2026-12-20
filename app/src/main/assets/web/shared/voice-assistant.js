@@ -26,11 +26,12 @@
         never: 'Never',
         handled_fmt: '{local} on the car · {cloud} by AI · {failures} failed',
         follow_up_off: 'Off',
-        needs_genai: 'Hybrid and GenAI need a live voice model from OpenAI or Gemini.',
+        needs_genai: 'Hybrid and GenAI need a live voice model from OpenAI or Gemini, or an OpenAI-compatible provider with its voice fields filled in.',
         reason_genai_off: 'GenAI is turned off.',
         reason_genai_incomplete: 'Finish the provider setup with a text model and API key.',
-        reason_provider_unsupported: 'The selected provider has no live voice. Choose OpenAI or Google Gemini.',
+        reason_provider_unsupported: 'The selected provider has no voice. Choose OpenAI, Google Gemini or an OpenAI-compatible provider.',
         reason_no_realtime_model: 'Choose a live voice model in the provider settings.',
+        reason_no_cloud_voice: 'Fill in the speech-to-text model, the speech model and the voice in the provider settings.',
         reason_unavailable: 'The GenAI settings could not be read.',
         mode_unusable: 'The selected mode can\'t reach your AI provider. Switch to Local or finish the GenAI setup.',
         save_failed: 'Could not save the voice assistant settings.',
@@ -97,7 +98,8 @@
         genai_off: 'genAiEnabled',
         genai_incomplete: 'genAiApiKey',
         provider_unsupported: 'genAiProvider',
-        no_realtime_model: 'genAiRealtimeModelPreset'
+        no_realtime_model: 'genAiRealtimeModelPreset',
+        no_cloud_voice: 'genAiSttModel'
     };
 
     function $(id) { return document.getElementById(id); }

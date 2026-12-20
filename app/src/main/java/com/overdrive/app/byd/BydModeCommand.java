@@ -17,12 +17,25 @@ public final class BydModeCommand {
             "android.hardware.bydauto.setting.BYDAutoSettingDevice";
     private static final long APPLY_TIMEOUT_MS = 2000L;
 
+    static final int EXIT_APPLIED = 0;
+    static final int EXIT_FAILED = 2;
+    /** Written, but this process cannot read Normal and Eco apart; the daemon confirms it. */
+    static final int EXIT_UNVERIFIED = 3;
+    // Stay this long after the write before handing the readback off, so exiting cannot cut short a
+    // setter that delivers asynchronously.
+    static final long HAND_OFF_AFTER_MS = 250L;
+
     private BydModeCommand() {}
 
     public static void main(String[] args) {
-        boolean applied = apply(args);
-        System.out.println("OVERDRIVE_MODE_RESULT=" + (applied ? "ok" : "failed"));
-        System.exit(applied ? 0 : 2);
+        int exit = apply(args);
+        System.out.println("OVERDRIVE_MODE_RESULT=" + resultName(exit));
+        System.exit(exit);
+    }
+
+    static String resultName(int exit) {
+        if (exit == EXIT_APPLIED) return "ok";
+        return exit == EXIT_UNVERIFIED ? "unverified" : "failed";
     }
 
     static boolean validArguments(String[] args) {
@@ -47,8 +60,8 @@ public final class BydModeCommand {
         }
     }
 
-    private static boolean apply(String[] args) {
-        if (!validArguments(args)) return false;
+    private static int apply(String[] args) {
+        if (!validArguments(args)) return EXIT_FAILED;
         try {
             int mode = Integer.parseInt(args[1]);
             Context context =
@@ -56,18 +69,18 @@ public final class BydModeCommand {
             boolean energyCommand = "energy".equals(args[0]);
             Object energy = BydDeviceHelper.getDevice(ENERGY_DEVICE, context);
             if (energyCommand) prepareEnergyDevice(energy);
-            return energyCommand
-                    ? applyEnergyMode(context, energy, mode, Long.parseLong(args[2]))
-                    : applyDriveMode(
-                            energy,
-                            BydDeviceHelper.getDevice(SETTING_DEVICE, context),
-                            mode);
+            if (energyCommand) {
+                return applyEnergyMode(context, energy, mode, Long.parseLong(args[2]))
+                        ? EXIT_APPLIED : EXIT_FAILED;
+            }
+            return applyDriveMode(
+                    energy, BydDeviceHelper.getDevice(SETTING_DEVICE, context), mode);
         } catch (Throwable failed) {
             Throwable cause = failed instanceof InvocationTargetException
                     && failed.getCause() != null ? failed.getCause() : failed;
             System.out.println("OVERDRIVE_MODE_FAILURE="
                     + cause.getClass().getSimpleName() + ":" + cause.getMessage());
-            return false;
+            return EXIT_FAILED;
         }
     }
 
@@ -160,48 +173,65 @@ public final class BydModeCommand {
                 VehicleActuatorBridge.readMandatoryElectricState(energy));
     }
 
-    private static boolean applyDriveMode(
+    private static int applyDriveMode(
             Object energy, Object setting, int configMode) throws Exception {
-        if (configMode != 1 && driveModeMatches(energy, setting, configMode)) return true;
+        if (configMode != 1 && driveModeMatches(energy, setting, configMode)) return EXIT_APPLIED;
 
         int operationMode = BydDataCollector.energyOperationModeForDriveConfig(configMode);
         if (operationMode > 0 && energy != null) {
             if (configMode == 2) invokeIfPresent(energy, "setRoadSurfaceMode", 1);
-            if (invokeIfPresent(energy, "setOperationMode", operationMode)
-                    && awaitDriveMode(energy, setting, configMode)) {
-                return true;
+            if (invokeIfPresent(energy, "setOperationMode", operationMode)) {
+                int result = awaitDriveMode(energy, setting, configMode);
+                if (result != EXIT_FAILED) return result;
             }
         }
 
         if (configMode == 4 && energy != null) {
             invokeIfPresent(energy, "setRoadSurfaceMode", 2);
-            if (awaitDriveMode(energy, setting, configMode)) return true;
+            int result = awaitDriveMode(energy, setting, configMode);
+            if (result != EXIT_FAILED) return result;
         }
 
         if (setting != null
                 && (invokeIfPresent(setting, "setDriveConfig", configMode)
-                        || invokeIfPresent(setting, "setDrvingMode", configMode))
-                && awaitDriveMode(energy, setting, configMode)) {
-            return true;
+                        || invokeIfPresent(setting, "setDrvingMode", configMode))) {
+            int result = awaitDriveMode(energy, setting, configMode);
+            if (result != EXIT_FAILED) return result;
         }
-        return false;
+        return EXIT_FAILED;
     }
 
-    private static boolean awaitDriveMode(
+    private static int awaitDriveMode(
             Object energy, Object setting, int configMode) throws InterruptedException {
-        long deadline = SystemClock.elapsedRealtime() + APPLY_TIMEOUT_MS;
+        long written = SystemClock.elapsedRealtime();
+        long deadline = written + APPLY_TIMEOUT_MS;
         do {
-            if (driveModeMatchesAfterWrite(energy, setting, configMode)) return true;
+            int operation = readInt(energy, "getOperationMode");
+            int surface = BydDataCollector.readRoadSurfaceMode(energy);
+            int target = BydDataCollector.readTargetDrivingMode(setting);
+            if (driveModeMatchesAfterWrite(operation, surface, target, configMode)) {
+                return EXIT_APPLIED;
+            }
+            if (handOffReadback(operation, surface, target, configMode,
+                    SystemClock.elapsedRealtime() - written)) {
+                return EXIT_UNVERIFIED;
+            }
             sleepUntilNextPoll(deadline);
         } while (SystemClock.elapsedRealtime() < deadline);
-        return false;
+        return EXIT_FAILED;
     }
 
     static boolean driveModeMatchesAfterWrite(
             Object energy, Object setting, int configMode) {
-        int operation = readInt(energy, "getOperationMode");
-        int surface = BydDataCollector.readRoadSurfaceMode(energy);
-        int target = BydDataCollector.readTargetDrivingMode(setting);
+        return driveModeMatchesAfterWrite(
+                readInt(energy, "getOperationMode"),
+                BydDataCollector.readRoadSurfaceMode(energy),
+                BydDataCollector.readTargetDrivingMode(setting),
+                configMode);
+    }
+
+    static boolean driveModeMatchesAfterWrite(
+            int operation, int surface, int target, int configMode) {
         if (BydDataCollector.driveModeFromEnergyAxis(
                 operation, surface, target) == configMode) {
             return true;
@@ -211,6 +241,23 @@ public final class BydModeCommand {
                 operation,
                 surface,
                 target);
+    }
+
+    /**
+     * Legacy trims report operation 1 for both Normal and Eco, and only a target-mode reading tells
+     * them apart. Without one, waiting here cannot confirm either; the daemon also has the CAN
+     * drive-mode report, so it confirms instead.
+     */
+    static boolean readbackCannotTell(int operation, int surface, int target, int configMode) {
+        return (configMode == 1 || configMode == 2)
+                && operation == 1
+                && BydDataCollector.driveModeFromEnergyAxis(operation, surface, target) == -1;
+    }
+
+    static boolean handOffReadback(
+            int operation, int surface, int target, int configMode, long sinceWriteMs) {
+        return sinceWriteMs >= HAND_OFF_AFTER_MS
+                && readbackCannotTell(operation, surface, target, configMode);
     }
 
     static boolean driveModeMatches(

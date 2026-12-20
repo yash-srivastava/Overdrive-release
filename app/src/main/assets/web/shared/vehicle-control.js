@@ -157,6 +157,8 @@ var VC = {
     // The default 'seal' is bundled in the APK; everything else is downloaded on demand
     // and persisted on the device, so re-selecting a model after first download is instant.
     activeModelId: 'seal',
+    // GET /api/models/selected's modelSource; '' until read. Only 'user' is the owner's own pick.
+    _savedModelSource: '',
     manifest: null,
     _downloadPollTimer: null,
     // Monotonic generation tag. Bumped on every loadModel() so async callbacks from
@@ -271,6 +273,7 @@ var VC = {
             }
             self._savedInterior = selected && typeof selected.interior === 'string' ? selected.interior : '';
             self._markInterior(self._savedInterior);
+            self._savedModelSource = selected && typeof selected.modelSource === 'string' ? selected.modelSource : '';
             // Server has already validated modelId against the manifest, so trust the response.
             var chosenId = (selected && selected.modelId) || self.manifest['default'] || 'seal';
             var sel = document.getElementById('modelPicker');
@@ -624,7 +627,7 @@ var VC = {
         xhr.send();
     },
 
-    _saveSelected: function(patch) {
+    _saveSelected: function(patch, onSaved) {
         // The UI doesn't wait for the round-trip, so the click is felt at once; a save that
         // fails says so. fetch(), never XMLHttpRequest: inside the app's WebView only fetch()
         // writes reach the daemon as writes (AndroidBridge.httpWrite). An XHR POST is re-sent
@@ -636,6 +639,7 @@ var VC = {
                 self.toast(BYD.i18n.t('errors.save_failed'), 'error');
                 return;
             }
+            if (onSaved) onSaved();
             // Sidebar EV card mirrors the same /api/models/selected. Tell it to re-fetch
             // once the save has landed (a re-read racing the write repainted the old colour).
             try {
@@ -2384,8 +2388,13 @@ var VC = {
     },
 
     setModel: function(id) {
-        if (!id || id === this.activeModelId) return;
-        this._saveSelected({ modelId: id });
+        if (!id) return;
+        var self = this;
+        var shown = id === this.activeModelId;
+        // The shown car can be only the daemon's default (the Sealion 7 on DiLink 5): picking it saves it as the owner's.
+        if (shown && (this._savedModelSource === 'user' || !this._savedModelSource)) return;
+        this._saveSelected({ modelId: id }, function() { self._savedModelSource = 'user'; });
+        if (shown) return;
         // The lite hero caches the previous model's render; drop it so a later
         // switch back to lite fetches art for the car now selected.
         var hero = document.getElementById('vcLiteHero');
@@ -4370,6 +4379,8 @@ var VC = {
                 self.vehicleState.lights = data.lights;
             }
             if (data.adas) self.vehicleState.adas = data.adas;
+            // Only DiLink 5 leaves out a speed-limit warning the car did not report clearly.
+            self._slwCanBeUnknown = data.dilink5 === true;
             if (data.setting) self.vehicleState.setting = data.setting;
 
             if (seatCommandRevision === self._seatCommandRevision && !self._seatPending) {
@@ -6399,6 +6410,10 @@ var VC = {
         var btnSLW = document.getElementById('btnSLW');
         var on = !!(this.vehicleState.adas && this.vehicleState.adas.speedLimitWarning);
         if (btnSLW) { if (on) btnSLW.classList.add('on'); else btnSLW.classList.remove('on'); }
+        // An unread state shows a dash, not "off".
+        var slwUnknown = this._slwCanBeUnknown === true
+            && typeof (this.vehicleState.adas || {}).speedLimitWarning !== 'boolean';
+        if (btnSLW) btnSLW.classList.toggle('unknown', slwUnknown);
         var btnCPD = document.getElementById('btnCPD');
         var cpdOn = !!(this.vehicleState.setting && this.vehicleState.setting.childPresenceDetection);
         if (btnCPD) { if (cpdOn) btnCPD.classList.add('on'); else btnCPD.classList.remove('on'); }

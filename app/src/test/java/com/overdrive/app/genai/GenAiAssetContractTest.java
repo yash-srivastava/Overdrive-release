@@ -132,6 +132,40 @@ public class GenAiAssetContractTest {
     }
 
     @Test
+    public void cloudVoiceSettingsAreWiredToTheCompatibleProvider() throws Exception {
+        String html = readProjectFile(
+                "src/main/assets/web/local/assistant.html");
+        String javascript = readProjectFile(
+                "src/main/assets/web/shared/genai.js");
+
+        // The voice group is hidden by default and shown only for
+        // openai_compatible.
+        assertTrue(html.contains("id=\"genAiVoiceSection\" hidden"));
+        assertTrue(javascript.contains(
+                "voiceSection.hidden = provider !== 'openai_compatible'"));
+        // The key inputs are password fields, and the keys are sent only
+        // when typed.
+        assertTrue(html.contains("id=\"genAiSttApiKey\" type=\"password\""));
+        assertTrue(html.contains("id=\"genAiTtsApiKey\" type=\"password\""));
+        assertTrue(javascript.contains("payload.sttApiKey = sttKey"));
+        assertTrue(javascript.contains("payload.ttsApiKey = ttsKey"));
+        // The keys are never shown; the hint says whether one is stored.
+        assertTrue(javascript.contains("genai.key_protected"));
+        assertTrue(javascript.contains("genai.key_encrypted"));
+    }
+
+    @Test
+    public void theClearButtonRemovesTheSpeechKeysToo() throws Exception {
+        // DELETE /api/genai/config disables GenAI and clears the main key; it
+        // must clear the speech keys as well, or they would be left behind.
+        String handler = readProjectFile(
+                "src/main/java/com/overdrive/app/server/GenAiApiHandler.java");
+        assertTrue(handler.contains(".put(\"clearApiKey\", true)"));
+        assertTrue(handler.contains(".put(\"clearSttApiKey\", true)"));
+        assertTrue(handler.contains(".put(\"clearTtsApiKey\", true)"));
+    }
+
+    @Test
     public void daemonKillSwitchDestroysTransport() throws Exception {
         String runtime = readProjectFile(
                 "src/main/java/com/overdrive/app/genai/GenAiRuntime.java");

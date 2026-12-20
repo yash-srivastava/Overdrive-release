@@ -46,7 +46,9 @@ import java.util.concurrent.Executors;
  * read every couple of seconds, off this worker, only while a launcher's Connections dropdown is open
  * ({@link WidgetsContract#INTEREST_CONNECTIONS}, lv2-conn). Car values (contract 8): the readings only core has of
  * the keys the Homes' Car value tiles show ({@link CarValues}), read once each, sent as changes; nothing while none
- * are asked. Car controls run through their automation actions ({@link CarControlRunner}) on the action thread. Widget
+ * are asked. Car controls run through their automation actions ({@link CarControlRunner}) on the action thread. The car's
+ * audio sources (audiosrc) come from core's one audio-source model ({@link AudioSection}), which follows the car only
+ * while a launcher shows a Music card ({@link WidgetsContract#INTEREST_AUDIO}). Widget
  * Builder docs: an index and one doc per call, so no transaction grows large; a change of the store's version or of the
  * app's language is announced.
  *
@@ -131,6 +133,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     });
     private final RadioControls.Feed links = new RadioControls.Feed(RadioControls.NETWORK, netReads,
             () -> { if (!ended) worker.post(() -> readAll(false)); });
+    // audiosrc: the car's audio sources, from core's one model; a change is read at once (not at the next tick)
+    private final AudioSection audio = new AudioSection(com.overdrive.app.audio.source.AudioSourceHub.get(), this::audioChanged);
 
     // ── worker thread ────────────────────────────────────────────────────────────────────────────────────────────
     private final ArrayList<Client> clients = new ArrayList<>();
@@ -184,6 +188,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         ended = true;
         worker.post(() -> {
             for (Client c : clients.toArray(new Client[0])) drop(c, "stopping");
+            audio.stop(); // audiosrc
             ticking = false;
             worker.removeCallbacksAndMessages(null);
             thread.quitSafely();
@@ -390,6 +395,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             logger.info("Widgets: the home shows the car's power: the rails read it live while the car is on");
         }
         com.overdrive.app.rails.host.RailsHost.setPowerShown(power);
+        audio.interest(i); // audiosrc: the hub follows the car while a Music card is in sight
         interest = i;
     }
 
@@ -453,6 +459,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // lv2-widgetkeys: the scripted car's pedals, terrain and hazards, for the groups asked (fill emptied the rest)
             int signals = interest & WidgetsContract.INTEREST_SIGNALS;
             if (signals != 0) debug.signals(scratch, signals, now);
+            audio.fill(scratch); // audiosrc: the head unit's own audio, not the scripted car's
         } else {
             boolean charging = (interest & WidgetsContract.INTEREST_CHARGING) != 0;
             if (all || due(now, tripAt, TRIP_MS)) { tripAt = now; sources.trip(scratch); }
@@ -483,6 +490,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             // a widget on screen reads them; once more to empty them when that stops; otherwise nothing at all
             int signals = interest & WidgetsContract.INTEREST_SIGNALS;
             if (signals != 0 || scratch.signalCount != 0) sources.signals(scratch, signals);
+            audio.fill(scratch); // audiosrc: what the hub decided last, while a Music card is in sight
         }
         // car values go as changes, below, never by comparing whole sections
         int mask = (primed ? scratch.differingSections(sent) : WidgetsState.SECTIONS_ALL) & ~WidgetsState.SECTION_VALUES;
@@ -500,6 +508,11 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
         sent.atMs = wall;
         sent.changed = mask;
         for (Client c : clients.toArray(new Client[0])) send(c, sent);
+    }
+
+    /** audiosrc, the hub's thread: its state changed while a launcher asks for it: the feed reads it now. */
+    private void audioChanged() {
+        if (!ended) worker.post(() -> { if (primed) readAll(false); });
     }
 
     private void sendFull(Client c) {
@@ -576,6 +589,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 return RecordingControls.valid(action, arg, text);
             case WidgetsContract.ACTION_RADIO: // lv2-conn
                 return RadioControls.valid(action, arg, text);
+            case WidgetsContract.ACTION_AUDIO_SOURCE: // audiosrc
+                return AudioSection.valid(action, arg, text);
             default:
                 return false;
         }
@@ -600,6 +615,12 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             } else if (RadioControls.handles(action)) {
                 // lv2-conn: the head unit's radios, not the car's: switched for real with the debug car too
                 RecordingControls.Outcome o = RadioControls.run(RadioControls.DAEMON, action, arg, text);
+                phase = o.phase;
+                reason = o.reason;
+                why = o.why;
+            } else if (AudioSection.handles(action)) {
+                // audiosrc: the head unit's audio source, through core's one model: for real with the debug car too
+                RecordingControls.Outcome o = audio.run(text, arg);
                 phase = o.phase;
                 reason = o.reason;
                 why = o.why;

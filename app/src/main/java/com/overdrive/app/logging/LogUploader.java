@@ -279,7 +279,8 @@ public final class LogUploader {
     private static final Pattern URL_REDACTOR = Pattern.compile(
             "(?i)\\b[a-z][a-z0-9+.-]*://[^\\s\"'<>]+");
     private static final Pattern IPV4_REDACTOR = Pattern.compile(
-            "(?<![\\w.])(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?!\\w|\\.[0-9])");
+            // Go JSON logs escape '>' in socket arrows; its final hex digit is a word character.
+            "(?:(?<![\\w.])|(?<=\\\\u003[eE]))(?:[0-9]{1,3}\\.){3}[0-9]{1,3}(?!\\w|\\.[0-9])");
     private static final Pattern IPV6_CANDIDATE = Pattern.compile(
             "(?i)(?<![\\w:])(?:[0-9a-f]{0,4}:){2,8}"
                     + "(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}|[0-9a-f]{0,4})"
@@ -292,6 +293,13 @@ public final class LogUploader {
             "(?i)(\\b(?:lookup|unable to resolve host)\\s+[\"']?)([a-z0-9-]+(?:\\.[a-z0-9-]+){1,20})");
     private static final Pattern ZROK_HOST_REDACTOR = Pattern.compile(
             "(?i)(?<![\\w.-])[a-z0-9-]+\\.share\\.zrok\\.io(?![\\w.-])");
+    // Cloud MQTT topics contain the account identifier; zrok JSON records can expose
+    // the reserved share name even after its URL has been masked.
+    private static final Pattern CLOUD_TOPIC_REDACTOR = Pattern.compile(
+            "(?i)(?<![\\w/])((?:oversea|dynasty)/res/)[A-Za-z0-9._-]+");
+    private static final Pattern TUNNEL_ID_REDACTOR = Pattern.compile(
+            "(?i)(\"(?:serviceName|sessionId)\"\\s*:\\s*\")"
+                    + "(?:[^\"\\\\\\r\\n]|\\\\.)*(\")");
     private static final String COORDINATE = "[+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?";
     private static final Pattern GPS_PAIR_REDACTOR = Pattern.compile(
             "(?i)(\\bGPS:\\s*)" + COORDINATE + "\\s*,\\s*" + COORDINATE);
@@ -330,6 +338,8 @@ public final class LogUploader {
         out = HOST_PORT_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
         out = DNS_HOST_REDACTOR.matcher(out).replaceAll("$1[REDACTED_HOST]");
         out = ZROK_HOST_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
+        out = CLOUD_TOPIC_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
+        out = TUNNEL_ID_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
         // key=value → keep the key, mask the value.
         Matcher m = REDACTORS[2].matcher(out);
         StringBuffer sb = new StringBuffer();

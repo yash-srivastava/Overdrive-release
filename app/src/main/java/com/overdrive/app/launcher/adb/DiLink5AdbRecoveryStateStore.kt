@@ -1,7 +1,13 @@
 package com.overdrive.app.launcher.adb
 
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.SystemClock
+import com.overdrive.app.camera.dilink5.DiLink5Platform
 import com.overdrive.app.config.UnifiedConfigManager
 import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Durable recovery preferences, cooldowns, ownership, and retry verdicts. */
 interface AdbRecoveryStateStore {
@@ -22,7 +28,25 @@ class DiLink5AdbRecoveryStateStore internal constructor(
     private val writeSection: (JSONObject) -> Boolean = {
         UnifiedConfigManager.updateSection(SECTION, it)
     },
+    /** The DiLink 5 check the port watch uses; only there is automatic restore on by default. */
+    private val diLink5: () -> Boolean = { DiLink5Platform.isSelected() },
 ) : AdbRecoveryStateStore {
+    /**
+     * The app's store. DiLink 5 keeps the section in the app's own storage: while ADB is down the
+     * shell daemon is dead, and app-side unified-config writes then fail. Elsewhere (BYD100F
+     * included) it stays in the unified config exactly as before.
+     */
+    constructor(context: Context) : this(
+        readSection = {
+            if (DiLink5Platform.isSelected()) AppStorage.of(context).readSection()
+            else sectionFromDurableRoot(UnifiedConfigManager.readDurableConfigStrict())
+        },
+        writeSection = { patch ->
+            if (DiLink5Platform.isSelected()) AppStorage.of(context).writeSection(patch)
+            else UnifiedConfigManager.updateSection(SECTION, patch)
+        },
+    )
+
     data class Snapshot(
         val automaticRestore: Boolean,
         val dialogAutoConfirm: Boolean,
@@ -34,6 +58,8 @@ class DiLink5AdbRecoveryStateStore internal constructor(
         val settingOwnerNetwork: String?,
         val priorSettingValue: Int?,
         val ownershipJournalInvalid: Boolean = false,
+        /** On only because the owner never chose (DiLink 5, nothing stored on); automatic TLS writes are limited. */
+        val automaticRestoreByDefault: Boolean = false,
     ) {
         val hasSettingOwnershipJournal: Boolean
             get() = ownershipJournalInvalid || settingOwnerGeneration != null ||
@@ -63,8 +89,11 @@ class DiLink5AdbRecoveryStateStore internal constructor(
             (absent(rawNetwork) || (rawNetwork is String && rawNetwork.isBlank())) &&
             absent(rawPrior)
         val complete = ownerGeneration != null && ownerNetwork != null && prior != null
+        // A stored true is always an owner choice: no version seeded it.
+        val byDefault = diLink5() && !section.optBoolean(AUTOMATIC_RESTORE_CHOSEN, false) &&
+            !section.optBoolean("automaticRestore", false)
         Snapshot(
-            automaticRestore = section.optBoolean("automaticRestore", false),
+            automaticRestore = byDefault || section.optBoolean("automaticRestore", false),
             dialogAutoConfirm = section.optBoolean("dialogAutoConfirm", false),
             dialogAutoConfirmNetwork = section.optString("dialogAutoConfirmNetwork", "")
                 .ifBlank { null },
@@ -75,10 +104,22 @@ class DiLink5AdbRecoveryStateStore internal constructor(
             settingOwnerNetwork = ownerNetwork,
             priorSettingValue = prior,
             ownershipJournalInvalid = !cleared && !complete,
+            automaticRestoreByDefault = byDefault,
         )
     }
 
-    override fun setAutomaticRestore(enabled: Boolean): Boolean = update(JSONObject().put("automaticRestore", enabled))
+    override fun setAutomaticRestore(enabled: Boolean): Boolean = update(JSONObject()
+        .put("automaticRestore", enabled)
+        .also { if (diLink5()) it.put(AUTOMATIC_RESTORE_CHOSEN, true) })
+
+    /** Boot id of the last automatic classic-mode fallback ([DiLink5ClassicAdbFallback]), or null. */
+    fun classicFallbackBoot(): String? = synchronized(lock) {
+        readSection().optString(CLASSIC_FALLBACK_BOOT, "").ifBlank { null }
+    }
+
+    fun setClassicFallbackBoot(bootId: String?): Boolean =
+        update(JSONObject().put(CLASSIC_FALLBACK_BOOT, bootId.orEmpty()))
+
     override fun setDialogAutoConfirm(enabled: Boolean, networkId: String?): Boolean {
         if (enabled && networkId.isNullOrBlank()) return false
         return update(JSONObject()
@@ -151,7 +192,31 @@ class DiLink5AdbRecoveryStateStore internal constructor(
 
     companion object {
         const val SECTION = "adbRecovery"
+        /** Written with every DiLink 5 owner choice. Config defaults store automaticRestore=false, so only this marks "chose off". */
+        private const val AUTOMATIC_RESTORE_CHOSEN = "automaticRestoreChosen"
+        private const val CLASSIC_FALLBACK_BOOT = "classicFallbackBoot"
+        /** Unified-config token a DiLink 5 restore writes when the backup turns automatic restore off. */
+        internal const val RESTORE_TURN_OFF = "restoreTurnOff"
+        internal const val RESTORE_TURN_OFF_HANDLED = "restoreTurnOffHandled"
         private val lock = Any()
+
+        /**
+         * A backup's explicit Off: chosen off, or (a backup from before the marker) off with the
+         * history only an opt-in or a manual recovery writes. The same rule as the migration.
+         */
+        internal fun backupTurnsOff(section: JSONObject?): Boolean {
+            if (section == null || section.optBoolean("automaticRestore", false)) return false
+            return if (section.has(AUTOMATIC_RESTORE_CHOSEN)) section.optBoolean(AUTOMATIC_RESTORE_CHOSEN, false)
+            else section.has("retryVerdict") || section.has("exhaustedNetwork")
+        }
+
+        /** A UI-thread hint: DiLink 5's last committed value without the store lock, else [configSection]'s. */
+        internal fun peekDialogAutoConfirm(context: Context, configSection: JSONObject?): Boolean {
+            val committed = if (DiLink5Platform.isSelected()) {
+                try { AppStorage.peek(context) } catch (_: Throwable) { null }
+            } else null
+            return (committed ?: configSection)?.optBoolean("dialogAutoConfirm", false) == true
+        }
 
         internal fun sectionFromDurableRoot(root: JSONObject): JSONObject {
             if (!root.has(SECTION)) return JSONObject()
@@ -180,6 +245,190 @@ class DiLink5AdbRecoveryStateStore internal constructor(
             snapshot.priorSettingValue ?: proposedPriorValue
         } else {
             proposedPriorValue
+        }
+    }
+
+    /**
+     * DiLink 5's section as one JSON string in device-protected preferences, committed on each
+     * change. Callers hold the store lock. The daemon never reads it: web and API readers see the
+     * unified config, which [ConfigMirror] keeps up to date whenever the daemon can write it.
+     */
+    private class AppStorage(private val context: Context, private val prefs: SharedPreferences) {
+        fun readSection(): JSONObject {
+            if (!prefs.getBoolean(KEY_MIGRATED, false)) migrate()
+            if (!firstReadDone) {
+                firstReadDone = true
+                // The retry is in memory and DiLink 5 ends the app at every switch-off: a choice
+                // saved while the daemon was down reaches the unified config from a later process.
+                ConfigMirror.request(this)
+                // Synchronous on a worker, so the first read in a process already sees a restored Off.
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) scheduleRestoreCheck()
+                else adoptRestoredOff()
+            } else {
+                ConfigMirror.retryIfDue(this)
+                scheduleRestoreCheck()
+            }
+            return currentSection()
+        }
+
+        fun currentSection(): JSONObject = JSONObject(prefs.getString(KEY_SECTION, null) ?: "{}")
+
+        /**
+         * A DiLink 5 backup restore keeps this state device-local and hands over only an explicit
+         * Off, as a token in the unified config ([RESTORE_TURN_OFF]). Adopting it is the store's
+         * setAutomaticRestore(false), recorded with the token so it happens once. Caller holds the
+         * store lock; true when the setting changed.
+         */
+        fun adoptRestoredOff(): Boolean = adoptRestoredOff(restoreToken())
+
+        /** The main process's pending restore token, if any. */
+        private fun restoreToken(): String? = try {
+            if (android.app.Application.getProcessName() != context.packageName) null
+            else UnifiedConfigManager.loadConfig().optJSONObject(SECTION)?.optString(RESTORE_TURN_OFF, "")
+        } catch (_: Throwable) {
+            null
+        }
+
+        fun adoptRestoredOff(token: String?): Boolean {
+            if (token.isNullOrEmpty()) return false
+            val section = currentSection()
+            if (section.optString(RESTORE_TURN_OFF_HANDLED, "") == token) return false
+            section.put("automaticRestore", false).put(AUTOMATIC_RESTORE_CHOSEN, true)
+                .put(RESTORE_TURN_OFF_HANDLED, token)
+            if (!prefs.edit().putString(KEY_SECTION, section.toString()).commit()) return false
+            ConfigMirror.request(this)
+            android.util.Log.i("AdbRecovery", "Automatic ADB restore turned off by a backup restore")
+            return true
+        }
+
+        /** Later reads look again at most every [RESTORE_CHECK_MS], off this thread and the lock. */
+        private fun scheduleRestoreCheck() {
+            val now = SystemClock.elapsedRealtime()
+            if (now < nextRestoreCheckMs) return
+            nextRestoreCheckMs = now + RESTORE_CHECK_MS
+            try {
+                restoreCheckExecutor.execute {
+                    try {
+                        val changed = synchronized(lock) { adoptRestoredOff() }
+                        // Cancels running automatic work the same way the Settings switch does.
+                        if (changed) AdbRecoveryManager.get(context).trigger(AdbRecoveryManager.Trigger.CONFIGURATION)
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun writeSection(patch: JSONObject): Boolean {
+            val next = readSection()
+            val keys = patch.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                next.put(key, patch.get(key))
+            }
+            if (!prefs.edit().putString(KEY_SECTION, next.toString()).commit()) return false
+            ConfigMirror.request(this)
+            return true
+        }
+
+        /**
+         * Once per install: copy the unified config's section, deciding a missing owner choice.
+         * One-way: an older build reads only the unified config again, which the mirror keeps
+         * close to this state (an accepted trade-off on rollback).
+         */
+        private fun migrate() {
+            val section = if (prefs.contains(KEY_SECTION)) currentSection()
+            else JSONObject(sectionFromDurableRoot(UnifiedConfigManager.readDurableConfigStrict()).toString())
+            if (!section.has(AUTOMATIC_RESTORE_CHOSEN)) {
+                // Only an earlier opt-in or a manual recovery writes the history keys: an owner who
+                // turned the switch off keeps it off wherever that shows.
+                section.put(AUTOMATIC_RESTORE_CHOSEN, backupTurnsOff(section))
+            }
+            // A pending token stays only in the unified config: a copy here would be mirrored back
+            // over a later one. The handled marker stays, so an adopted token isn't adopted again.
+            section.remove(RESTORE_TURN_OFF)
+            if (!prefs.edit().putString(KEY_SECTION, section.toString()).putBoolean(KEY_MIGRATED, true).commit()) {
+                throw IllegalStateException("ADB recovery state could not be saved")
+            }
+            ConfigMirror.request(this)
+        }
+
+        companion object {
+            private const val PREFS = "adb_recovery_state"
+            private const val KEY_SECTION = "section"
+            private const val KEY_MIGRATED = "migratedFromUnifiedConfig"
+            private const val RESTORE_CHECK_MS = 10_000L
+            @Volatile private var firstReadDone = false
+            @Volatile private var nextRestoreCheckMs = 0L
+            private val restoreCheckExecutor by lazy {
+                Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "AdbRecoveryRestoreCheck").apply { isDaemon = true }
+                }
+            }
+
+            private fun prefs(context: Context) = context.createDeviceProtectedStorageContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+            fun of(context: Context): AppStorage {
+                val app = context.applicationContext ?: context
+                return AppStorage(app, prefs(app))
+            }
+
+            /** The last committed section, without the store lock or a migration; null before one. */
+            fun peek(context: Context): JSONObject? =
+                prefs(context).getString(KEY_SECTION, null)?.let { JSONObject(it) }
+        }
+    }
+
+    /** Best-effort copy of DiLink 5's section into the unified config. A failure never fails the store. */
+    private object ConfigMirror {
+        private const val RETRY_MS = 60_000L
+        private val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "AdbRecoveryMirror").apply { isDaemon = true }
+        }
+        private val running = AtomicBoolean(false)
+        @Volatile private var dirty = false
+        /** When the last copy failed (the daemon is down), or 0 when nothing waits. */
+        @Volatile private var failedAtMs = 0L
+
+        fun request(storage: AppStorage) {
+            dirty = true
+            schedule(storage)
+        }
+
+        /** After a failed copy, a later read tries again, at most once a minute. */
+        fun retryIfDue(storage: AppStorage) {
+            val failed = failedAtMs
+            if (failed != 0L && SystemClock.elapsedRealtime() - failed >= RETRY_MS) request(storage)
+        }
+
+        private fun schedule(storage: AppStorage) {
+            if (!running.compareAndSet(false, true)) return
+            try {
+                executor.execute {
+                    try {
+                        while (dirty) {
+                            dirty = false
+                            val copied = try {
+                                UnifiedConfigManager.updateSection(SECTION, storage.currentSection())
+                            } catch (_: Throwable) {
+                                false
+                            }
+                            if (!copied) {
+                                failedAtMs = SystemClock.elapsedRealtime().coerceAtLeast(1L)
+                                break
+                            }
+                            failedAtMs = 0L
+                        }
+                    } finally {
+                        running.set(false)
+                        // A change made during a successful copy goes out now; after a failure it waits.
+                        if (dirty && failedAtMs == 0L) schedule(storage)
+                    }
+                }
+            } catch (_: Throwable) {
+                running.set(false)
+            }
         }
     }
 }

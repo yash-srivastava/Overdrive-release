@@ -1397,6 +1397,33 @@ public final class BydDeviceHelper {
         return false;
     }
 
+    /** DiLink 5 turn-light callback (#1604): a concrete method on the typed light listener. */
+    public static boolean registerLightListener(Object device, ListenerCallback callback) {
+        if (device == null) return false;
+        ensureRuntimeSdk();
+        try {
+            android.hardware.bydauto.light.AbsBYDAutoLightListener listener =
+                    new android.hardware.bydauto.light.AbsBYDAutoLightListener() {
+                        @Override
+                        public void onTurnLightStateChanged(int value) {
+                            invokeCallback(callback, "onTurnLightStateChanged",
+                                    new Object[]{value});
+                        }
+                    };
+            Method register = findRegisterMethod(
+                    device.getClass(),
+                    android.hardware.bydauto.light.AbsBYDAutoLightListener.class);
+            if (register != null) {
+                return registerRetainedListener(device, listener, register, null);
+            }
+        } catch (LinkageError e) {
+            logger.debug("registerLightListener: class not available on this firmware");
+        } catch (Exception e) {
+            logger.debug("registerLightListener failed: " + e.getMessage());
+        }
+        return false;
+    }
+
     /** DiLink 5 regenerative-braking strength callback. */
     public static boolean registerSettingListener(Object device, ListenerCallback callback) {
         if (device == null) return false;
@@ -2177,6 +2204,9 @@ public final class BydDeviceHelper {
                     }
                     @Override
                     public void onRemainingBatteryPowerChanged(float kwh) {
+                        // DI5: the firmware routes property 0x21604420 (getRemainingBatteryPowerR)
+                        // here; remainKwh there takes only the EV figure above (0x21604421).
+                        if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return;
                         invokeCallback(callback, "onRemainingBatteryPowerChanged",
                                 new Object[]{kwh});
                     }

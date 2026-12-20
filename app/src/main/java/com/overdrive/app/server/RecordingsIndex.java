@@ -1480,6 +1480,7 @@ public final class RecordingsIndex {
                     return;
                 }
 
+                if (deferFullWarmupOnDiLink5()) return;
                 runWarmup();
                 // Only mark complete on a clean run. A crash mid-warmup
                 // would otherwise leave the index partial while the API
@@ -1497,6 +1498,48 @@ public final class RecordingsIndex {
         }, "RecordingsIndexWarmup");
         t.setDaemon(true);
         t.start();
+    }
+
+    // DiLink 5: when the fast path misses, the full walk waits this much longer, past the head unit's
+    // busiest start-up minutes. The fast path itself still runs on time.
+    private static final long DILINK5_FULL_WARMUP_DELAY_MS = 3L * 60_000L;
+    private final AtomicBoolean diLink5FullWarmupDeferred = new AtomicBoolean(false);
+
+    /**
+     * DiLink 5, once per daemon run: true when the full walk was put off. Until it runs the index
+     * reports itself warming (total = files on disk), exactly as during the walk. A walk already put
+     * off (or cut short) by an earlier run is not put off again, so short drives can't postpone it
+     * forever. Never throws.
+     */
+    private boolean deferFullWarmupOnDiLink5() {
+        try {
+            if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+                    || !diLink5FullWarmupDeferred.compareAndSet(false, true)
+                    || "in_progress".equals(readMeta("warmup_state"))) {
+                return false;
+            }
+            int onDisk = countDiskFiles();
+            if (onDisk <= 0) return false;  // nothing to walk
+            writeMeta("warmup_state", "in_progress");
+            Thread delay = new Thread(() -> {
+                try {
+                    Thread.sleep(DILINK5_FULL_WARMUP_DELAY_MS);
+                } catch (InterruptedException ignored) {
+                    // warm up early rather than never
+                }
+                com.overdrive.app.priority.ReversePriority.whenFree(this::warmupAsync);
+            }, "RecordingsIndexWarmupDelay");
+            delay.setDaemon(true);
+            warmupDone.set(0);
+            warmupTotal.set(onDisk);
+            delay.start();
+            logger.info("Full warmup deferred " + (DILINK5_FULL_WARMUP_DELAY_MS / 1000)
+                    + " s (DiLink 5 start-up), " + onDisk + " files on disk");
+            return true;
+        } catch (Throwable e) {
+            warmupTotal.set(0);
+            return false;  // could not defer: walk now, as before
+        }
     }
 
     /**

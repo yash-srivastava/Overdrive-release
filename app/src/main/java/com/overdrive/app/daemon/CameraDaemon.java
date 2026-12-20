@@ -2246,8 +2246,12 @@ public class CameraDaemon {
                         + attempt + ")");
                 }
                 lastReading = reading;
-                log("ACC HW probe (" + tag + ") returned trustworthy accIsOff="
-                    + reading + " level=" + level + " on attempt " + (attempt + 1));
+                // A clean OFF is the expected result of the parked watchdog.
+                // Keep edge, retry and failure diagnostics without logging every tick.
+                if (!"disarm-watchdog".equals(tag) || !reading || attempt > 0) {
+                    log("ACC HW probe (" + tag + ") returned trustworthy accIsOff="
+                        + reading + " level=" + level + " on attempt " + (attempt + 1));
+                }
                 return new AccProbeResult(reading, true, sourceElapsedMs.get());
             }
             log("WARN: ACC HW probe (" + tag + ") attempt " + attempt
@@ -7862,7 +7866,7 @@ public class CameraDaemon {
                     // treat a slow mount as "slow storage", never "wedged HAL"
                     // (see ACC_STORAGE_PHASE_THREADS).
                     enterAccStoragePhase();
-                    if (storage.ensureSdCardMounted(true)) {
+                    if (storage.ensureSdCardMounted(true, true)) {
                         log("SD card force mounted (ACC OFF, async)");
                     } else {
                         log("WARNING: ACC-OFF SD force mount incomplete - using internal"

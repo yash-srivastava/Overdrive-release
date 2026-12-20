@@ -56,8 +56,11 @@ public final class DebugCar implements DebugCarHooks {
     // the car's own state, changed by commands (command thread) and read by the feed
     private volatile boolean climateOn = true;
     private volatile boolean auto = true;
-    private volatile float driverC = 21.5f;
-    private volatile float passengerC = 21.5f;
+    // climate-parity: whole degrees, as a car's dial reports them
+    private volatile float driverC = 22f;
+    private volatile float passengerC = 22f;
+    // climate-parity: BYD's MAX as the owner describes it: LO and the top fan level while on; a change of either ends it
+    private volatile boolean maxCool;
     private volatile int fan = 3;
     private volatile int seatHeatDriver = 2;
     private volatile int seatHeatPassenger = 0;
@@ -224,6 +227,7 @@ public final class DebugCar implements DebugCarHooks {
         o.steeringHeat = steering ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.maxCool = maxCool ? VehicleSnapshot.YES : VehicleSnapshot.NO; // climate-parity
         o.cabinTempC = 22.8f; o.outsideTempC = 8f; o.pm25In = 6; o.pm25Out = 14;
         o.accActive = drive ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.accSetKmh = drive ? 90 : VehicleSnapshot.UNKNOWN;
@@ -377,10 +381,11 @@ public final class DebugCar implements DebugCarHooks {
         }
         if (path.endsWith("/climate")) {
             switch (action) {
-                case "power_on": later(() -> climateOn = true); break;
-                case "power_off": later(() -> climateOn = false); break;
-                case "set_temp": { float tc = (float) req.optDouble("temp", 21.5); int z = req.optInt("zone", 0);
-                    later(() -> { if (z != 2) driverC = tc; if (z != 1) passengerC = tc; }); break; }
+                // climate-parity: "resume" is the car's last settings (nothing but the power changes)
+                case "power_on": case "resume": later(() -> climateOn = true); break;
+                case "power_off": later(() -> { climateOn = false; maxCool = false; }); break;
+                case "set_temp": { float tc = (float) req.optDouble("temp", 22); int z = req.optInt("zone", 0);
+                    later(() -> { maxCool = false; if (z != 2) driverC = tc; if (z != 1) passengerC = tc; }); break; }
                 case "step_temp": {
                     if (!climateOn) return reply(false, "failed", "Climate is off");
                     int d = req.optInt("delta", 0); int z = req.optInt("zone", 0);
@@ -388,16 +393,16 @@ public final class DebugCar implements DebugCarHooks {
                     boolean f = fahrenheit();
                     float next = f ? Math.max(17.8f, Math.min(32.8f, (z == 2 ? passengerC : driverC) + d * 5f / 9f))
                             : Math.max(17f, Math.min(33f, (z == 2 ? passengerC : driverC) + d));
-                    later(() -> { if (z != 2) driverC = next; if (z != 1) passengerC = next; });
+                    later(() -> { maxCool = false; if (z != 2) driverC = next; if (z != 1) passengerC = next; });
                     JSONObject r = reply(true, "success", "Temperature");
                     try { r.put("setpoint", dial(next)); } catch (Throwable ignored) { }
                     return r;
                 }
-                case "set_fan": { int f = req.optInt("fan", 3); later(() -> fan = f); break; }
+                case "set_fan": { int f = req.optInt("fan", 3); later(() -> { maxCool = false; fan = f; }); break; }
                 case "step_fan": {
                     if (!climateOn) return reply(false, "failed", "Climate is off");
                     int next = Math.max(1, Math.min(7, fan + req.optInt("delta", 0)));
-                    later(() -> fan = next);
+                    later(() -> { maxCool = false; fan = next; });
                     JSONObject r = reply(true, "success", "Fan");
                     try { r.put("fanLevel", next); } catch (Throwable ignored) { }
                     return r;
@@ -407,7 +412,22 @@ public final class DebugCar implements DebugCarHooks {
                 case "defrost_front_on": case "defrost_front_off": { boolean on = action.endsWith("on"); later(() -> defrostFront = on); break; }
                 case "defrost_rear_on": case "defrost_rear_off": { boolean on = action.endsWith("on"); later(() -> defrostRear = on); break; }
                 case "steering_heat_on": case "steering_heat_off": { boolean on = action.endsWith("on"); later(() -> steering = on); break; }
-                case "max_cool_on": case "max_cool_off": case "purify_on": case "purify_off":
+                case "max_cool_on": case "max_cool_off": {
+                    boolean on = action.endsWith("on");
+                    if (on && !climateOn) return reply(false, "failed", "Climate is off");
+                    // climate-parity: on goes to LO and the top fan level; off leaves them where they are
+                    later(() -> {
+                        maxCool = on;
+                        if (on) {
+                            float lo = fahrenheit() ? 18f : 17f; // 64 °F on a Fahrenheit dial, 17 (LO) on a Celsius one
+                            driverC = lo;
+                            passengerC = lo;
+                            fan = 7;
+                        }
+                    });
+                    break;
+                }
+                case "purify_on": case "purify_off":
                 case "fan_only_on": case "fan_only_off": case "sync_on": case "sync_off": case "set_airflow":
                     break;
                 default:
@@ -635,6 +655,7 @@ public final class DebugCar implements DebugCarHooks {
             case VehicleCommand.CLIMATE_SET_RECIRC: return yes(recirc == (c.intArg == 1));
             case VehicleCommand.CLIMATE_SET_DEFROST: return yes((c.intArg == 0 ? defrostFront : defrostRear) == (c.intArg2 == 1));
             case VehicleCommand.CLIMATE_SET_STEERING_HEAT: return yes(steering == (c.intArg == 1));
+            case VehicleCommand.CLIMATE_SET_MAX_COOL: return yes(maxCool == (c.intArg == 1)); // climate-parity
             case VehicleCommand.SEAT_SET_HEAT: return yes((c.intArg == 0 ? seatHeatDriver : seatHeatPassenger) == c.intArg2);
             case VehicleCommand.SEAT_SET_VENT: return yes((c.intArg == 0 ? seatVentDriver : seatVentPassenger) == c.intArg2);
             default: return VehicleSnapshot.UNKNOWN;

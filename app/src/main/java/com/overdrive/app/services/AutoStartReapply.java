@@ -1,6 +1,5 @@
 package com.overdrive.app.services;
 
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
@@ -8,7 +7,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.provider.Settings;
 import android.util.Log;
 
 import com.overdrive.app.auth.PinSession;
@@ -26,6 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * and only its own dialog can change it ({@code ACCESS_APPOPSDATA} is signature-only).
  * This drives {@link AutoStartEnabler} once per install: screen on, parked,
  * at most {@link #MAX_ATTEMPTS} attempts, then the setup guide takes over again.
+ * The guide stays away only while this can act (see {@code SetupGuidePolicy}), so every
+ * change in that is passed to {@link SetupGuideDialog#recheck()}.
  */
 public final class AutoStartReapply {
 
@@ -51,6 +51,8 @@ public final class AutoStartReapply {
 
     // Main thread only.
     private static long lastAttemptElapsed = -MIN_ATTEMPT_SPACING_MS;
+    // Main thread only: CHECK is posted (see schedule).
+    private static boolean checkQueued;
     private static volatile Boolean available;
 
     private AutoStartReapply() {
@@ -81,15 +83,22 @@ public final class AutoStartReapply {
         Log.i(TAG, "re-apply after updates " + (enabled ? "enabled" : "disabled"));
         // The guide owns the initial step when enabling on an unconfirmed install.
         // Disabling also cancels any queued automatic check.
-        MAIN.removeCallbacks(CHECK);
+        cancelCheck();
     }
 
-    /** Opted in and able to act on this install: the service is enabled and it hasn't given up. */
-    public static boolean willHandleCurrentInstall(Context context) {
-        if (!isEnabled(context) || !isAvailable(context)) return false;
+    /** This install hasn't used up its automatic attempts. */
+    public static boolean hasAttemptsLeft(Context context) {
         long install = currentInstall(context);
-        if (install <= 0L || attemptsFor(context, install) >= MAX_ATTEMPTS) return false;
-        return KeepAliveAccessibilityService.isRunning() || isServiceEnabled(context);
+        return install > 0L && attemptsFor(context, install) < MAX_ATTEMPTS;
+    }
+
+    /**
+     * The guide stepped aside for the connected service: make sure a check is coming. Enabling this
+     * from the guide queues none, so a failed button run would otherwise leave nothing to wait on.
+     * Main thread.
+     */
+    public static void ensureScheduled() {
+        if (!checkQueued && !IN_FLIGHT.get()) schedule(FIRST_CHECK_DELAY_MS);
     }
 
     /** The switch was confirmed off for this install (by the guide's button or by this class). */
@@ -116,7 +125,7 @@ public final class AutoStartReapply {
         long install = currentInstall(context);
         if (install <= 0L) return;
         prefs(context).edit().putLong(KEY_DONE_INSTALL, install).apply();
-        MAIN.removeCallbacks(CHECK);
+        cancelCheck();
     }
 
     /** Called on the main thread once the accessibility service is wired. */
@@ -125,10 +134,12 @@ public final class AutoStartReapply {
         // rather than "not verified". publishReapply writes only when that changes.
         if (isPending(service)) publishStatus(service, currentInstall(service), AutoStartObservation.REAPPLY_PENDING);
         schedule(FIRST_CHECK_DELAY_MS);
+        SetupGuideDialog.recheck();
     }
 
     static void onServiceDisconnected() {
-        MAIN.removeCallbacks(CHECK);
+        cancelCheck();
+        SetupGuideDialog.recheck();
     }
 
     private static boolean isPending(Context context) {
@@ -139,6 +150,7 @@ public final class AutoStartReapply {
     }
 
     private static void check() {
+        checkQueued = false;
         final KeepAliveAccessibilityService service = KeepAliveAccessibilityService.getInstance();
         if (service == null || !isPending(service)) return;
         final long install = currentInstall(service);
@@ -150,9 +162,11 @@ public final class AutoStartReapply {
         new Thread(() -> {
             String blocked = gateReason(service);
             MAIN.post(() -> {
+                // The guide on screen owns the step; BYD's dialog must not open over it.
                 if (KeepAliveAccessibilityService.getInstance() != service || !isPending(service)
                         || currentInstall(service) != install
-                        || blocked != null || !isScreenOn(service)) {
+                        || blocked != null || !isScreenOn(service)
+                        || SetupGuideDialog.isShowing()) {
                     IN_FLIGHT.set(false);
                     if (blocked != null) Log.i(TAG, "deferred: " + blocked);
                     schedule(GATE_RECHECK_MS);
@@ -200,16 +214,18 @@ public final class AutoStartReapply {
                 // The guide stayed away for this update: the next real open of the app says it was done.
                 prefs(context).edit().putLong(KEY_NOTICE_INSTALL, install).apply();
                 Log.i(TAG, "done (result=" + result + ")");
+                SetupGuideDialog.recheck();
                 return;
             }
             boolean terminal = result == AutoStartEnabler.Result.NOT_THIS_FIRMWARE
                     || attempt >= MAX_ATTEMPTS;
             if (terminal) {
-                // The guide was skipped for this update; bring its manual button back.
+                // The guide stepped aside for this update; bring its manual button back.
                 prefs(context).edit().putInt(KEY_ATTEMPTS, MAX_ATTEMPTS).apply();
                 SetupGuideDialog.reset(context);
-                Log.w(TAG, "gave up (result=" + result + "); setup guide will show next launch");
+                Log.w(TAG, "gave up (result=" + result + "); the setup guide takes over");
                 publishStatus(context, install, AutoStartObservation.REAPPLY_FAILED);
+                SetupGuideDialog.recheck();
                 return;
             }
             Log.w(TAG, "attempt " + attempt + " failed (result=" + result + "); will retry");
@@ -225,23 +241,14 @@ public final class AutoStartReapply {
     }
 
     private static void schedule(long delay) {
-        MAIN.removeCallbacks(CHECK);
+        cancelCheck();
         KeepAliveAccessibilityService service = KeepAliveAccessibilityService.getInstance();
-        if (service != null && isPending(service)) MAIN.postDelayed(CHECK, delay);
+        if (service != null && isPending(service)) checkQueued = MAIN.postDelayed(CHECK, delay);
     }
 
-    private static boolean isServiceEnabled(Context context) {
-        try {
-            String enabled = Settings.Secure.getString(context.getContentResolver(),
-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            if (enabled == null) return false;
-            ComponentName self = new ComponentName(context, KeepAliveAccessibilityService.class);
-            for (String entry : enabled.split(":")) {
-                if (self.equals(ComponentName.unflattenFromString(entry.trim()))) return true;
-            }
-        } catch (Throwable ignored) {
-        }
-        return false;
+    private static void cancelCheck() {
+        MAIN.removeCallbacks(CHECK);
+        checkQueued = false;
     }
 
     private static int attemptsFor(Context context, long install) {
