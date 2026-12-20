@@ -247,7 +247,7 @@ public class BootHiddenTest {
         assertTrue(bot, held < bot.indexOf("\"INSTALL_UPDATE\""));
 
         // The camera daemon refuses the install itself too (the bot's view of the visit may lag), for the app as well.
-        String ipc = body(read(IPC), "private void handleInstallUpdate(JSONObject request, JSONObject response)");
+        String ipc = body(read(IPC), "private static void handleInstallUpdate(JSONObject request, JSONObject response)");
         int ipcHeld = ipc.indexOf("if (com.overdrive.app.updater.UpdateHold.isHeld())");
         assertTrue(ipc, ipcHeld >= 0);
         String ipcRefusal = body(ipc, "if (com.overdrive.app.updater.UpdateHold.isHeld())");

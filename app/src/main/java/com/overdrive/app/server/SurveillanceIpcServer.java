@@ -2598,7 +2598,7 @@ public class SurveillanceIpcServer implements Runnable {
      * via UpdateApiHandler-style writes so the same polling path serves both
      * the webapp and Telegram.
      */
-    private void handleInstallUpdate(JSONObject request, JSONObject response) throws Exception {
+    private static void handleInstallUpdate(JSONObject request, JSONObject response) throws Exception {
         android.content.Context ctx = CameraDaemon.getAppContext();
         if (ctx == null) {
             response.put("success", false);
@@ -2905,7 +2905,20 @@ public class SurveillanceIpcServer implements Runnable {
         response.put("remoteVersion", versionRef[0] != null ? versionRef[0] : "");
     }
 
-    private static void writeInstallProgress(String phase, int percent, String message, String error) {
+    /**
+     * updnotice: the main app's Update button's install (INSTALL_UPDATE for the Braveheart release core offers), for the
+     * launcher's update notice: the same checks (public mode, a hidden Service Mode visit, one install at a time, the
+     * release check, storage), the same queued record and install thread. Blocks up to about 20 s (the release check).
+     * Its reply as INSTALL_UPDATE's: {@code status} "scheduled", else {@code error} (with {@code code}
+     * "update_in_progress" when another install runs).
+     */
+    public static JSONObject installUpdate() throws Exception {
+        JSONObject response = new JSONObject();
+        handleInstallUpdate(new JSONObject(), response);
+        return response;
+    }
+
+    static void writeInstallProgress(String phase, int percent, String message, String error) {
         JSONObject r = new JSONObject();
         try {
             r.put("phase", phase);
@@ -2917,6 +2930,8 @@ public class SurveillanceIpcServer implements Runnable {
         try (java.io.Writer fw = new java.io.OutputStreamWriter(RemovableStorageFs.openOutput(new java.io.File(com.overdrive.app.util.ScratchRoot.path("overdrive_update_progress.json"))), java.nio.charset.StandardCharsets.UTF_8)) {
             fw.write(r.toString());
         } catch (Exception ignored) {}
+        // updnotice: the launcher's update sheet hears it too, pushed over the rails' widgets extension
+        com.overdrive.app.updater.UpdateNotice.progress(phase, percent, message, error);
     }
 
     /**

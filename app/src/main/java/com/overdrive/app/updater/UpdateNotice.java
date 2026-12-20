@@ -84,8 +84,15 @@ public final class UpdateNotice {
     private static volatile long eligibleAt;
     private static volatile boolean eligibleRead;
     private static volatile boolean loaded;
+    // the elapsed clock progress is timed on (SystemClock.elapsedRealtime); a JVM test sets its own
+    private static volatile java.util.function.LongSupplier clock = SystemClock::elapsedRealtime;
 
     private UpdateNotice() {}
+
+    /** Tests only: the elapsed clock progress is timed on; null for the system's. */
+    public static void setClockForTest(@Nullable java.util.function.LongSupplier c) {
+        clock = c != null ? c : SystemClock::elapsedRealtime;
+    }
 
     /** The offer the home may show now, or null: none kept, this core may not offer one, or it is no longer newer. */
     @Nullable
@@ -148,7 +155,7 @@ public final class UpdateNotice {
             String storageLow = AppUpdater.isStorageError(error)
                     ? com.overdrive.app.server.Messages.get("errors.update_storage_low") : null;
             String shown = shownMessage(message, error, storageLow);
-            last = new Progress(phaseOf(phase), percent, shown != null ? shown : "", SystemClock.elapsedRealtime());
+            last = new Progress(phaseOf(phase), percent, shown != null ? shown : "", clock.getAsLong());
             changed();
         } catch (Throwable ignored) {
             // Progress is best effort: the install never waits on the notice.
@@ -158,7 +165,7 @@ public final class UpdateNotice {
     /** The latest install progress while it counts, else null. */
     @Nullable
     public static Progress lastProgress() {
-        return fresh(last, SystemClock.elapsedRealtime());
+        return fresh(last, clock.getAsLong());
     }
 
     /** The widgets feed: told (on the caller's thread) whenever the offer or the progress changed. */
