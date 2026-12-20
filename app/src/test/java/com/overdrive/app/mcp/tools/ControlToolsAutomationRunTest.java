@@ -61,7 +61,7 @@ public class ControlToolsAutomationRunTest {
     @Test
     public void aRefusalAtStartSkipsTheRunAndSaysWhy() throws Exception {
         awaitNotBusy("idle");
-        AutomationApiHandler.AgentRun run = AutomationApiHandler.runForAgent("never-runs",
+        AutomationApiHandler.AgentRun run = runWhenIdle("never-runs",
                 () -> ControlLogic.RUN_REFUSED_LOCK, ANY_STEP, 2_000L);
         assertEquals("skipped", run.state);
         assertEquals(ControlLogic.RUN_REFUSED_LOCK, run.skippedBecause);
@@ -81,12 +81,7 @@ public class ControlToolsAutomationRunTest {
                 }
                 return ControlLogic.RUN_REFUSED_AUTOMATION;
             };
-            AutomationApiHandler.AgentRun first = AutomationApiHandler.runForAgent("held", held, ANY_STEP, 50L);
-            // A slow runner can still be finishing an earlier test's queue item: busy is right then, so retry.
-            for (int i = 0; i < 1_000 && "busy".equals(first.state); i++) {
-                Thread.sleep(10);
-                first = AutomationApiHandler.runForAgent("held", held, ANY_STEP, 50L);
-            }
+            AutomationApiHandler.AgentRun first = runWhenIdle("held", held, ANY_STEP, 50L);
             assertEquals("queued", first.state);
             assertEquals("busy", AutomationApiHandler.runForAgent("other", () -> null, ANY_STEP, 50L).state);
         } finally {
@@ -102,7 +97,7 @@ public class ControlToolsAutomationRunTest {
         Automations.setServiceModeDisabled(true);
         try {
             AtomicBoolean asked = new AtomicBoolean();
-            AutomationApiHandler.AgentRun run = AutomationApiHandler.runForAgent("paused", () -> {
+            AutomationApiHandler.AgentRun run = runWhenIdle("paused", () -> {
                 asked.set(true);
                 return null;
             }, ANY_STEP, 2_000L);
@@ -214,7 +209,7 @@ public class ControlToolsAutomationRunTest {
     public void routesSeeAnAgentRunsStepsAsARemoteCallersAndNothingElse() throws Exception {
         awaitNotBusy("idle");
         assertFalse(AutomationApiHandler.onAgentRun());
-        AutomationApiHandler.AgentRun run = AutomationApiHandler.runForAgent("marked",
+        AutomationApiHandler.AgentRun run = runWhenIdle("marked",
                 () -> AutomationApiHandler.onAgentRun() ? ControlLogic.RUN_REFUSED_AUTOMATION : "not_marked",
                 ANY_STEP, 2_000L);
         assertEquals("skipped", run.state);
@@ -273,7 +268,7 @@ public class ControlToolsAutomationRunTest {
                 .put("actions", new JSONArray().put(setVariable(output, "owner")))));
         Automations.updateObservedEdge(SetVariableAction.variableEvent(output), "reset");
 
-        assertEquals("started", AutomationApiHandler.runForAgent(automationId, () -> null, ANY_STEP, 2_000L).state);
+        assertEquals("started", runWhenIdle(automationId, () -> null, ANY_STEP, 2_000L).state);
         long ownerAt = System.currentTimeMillis();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         assertTrue(AutomationApiHandler.handle("POST", "/api/action-groups/" + groupId + "/run", "", out));
@@ -348,7 +343,7 @@ public class ControlToolsAutomationRunTest {
         assertTrue(Automations.updateAutomation(automationId, pauses("agent edited " + suffix, suffix, 8, 1_000)));
         ControlAutomationPolicy.RunCheck check = new ControlAutomationPolicy.RunCheck(automationId);
         assertEquals("started",
-                AutomationApiHandler.runForAgent(automationId, check::atStart, check::atStep, 2_000L).state);
+                runWhenIdle(automationId, check::atStart, check::atStep, 2_000L).state);
         Thread.sleep(300);
         long editedAt = System.currentTimeMillis();
         assertTrue(Automations.updateAutomation(automationId, pauses("agent edited " + suffix, suffix, 8, 1_000)));
@@ -395,6 +390,21 @@ public class ControlToolsAutomationRunTest {
     }
 
     /** Polls until an agent run is accepted (always refused at start, so nothing runs). */
+    /**
+     * runForAgent for a call that expects the runners idle: other test classes in this JVM can leave an
+     * automation that becomes due at any moment, and busy is the right answer then, so retry (up to 30 s).
+     */
+    private static AutomationApiHandler.AgentRun runWhenIdle(String id, java.util.function.Supplier<String> atStart,
+            java.util.function.Function<com.overdrive.app.automation.AutomationAction, String> atStep, long waitMs)
+            throws InterruptedException {
+        AutomationApiHandler.AgentRun run = AutomationApiHandler.runForAgent(id, atStart, atStep, waitMs);
+        for (int i = 0; i < 3_000 && "busy".equals(run.state); i++) {
+            Thread.sleep(10);
+            run = AutomationApiHandler.runForAgent(id, atStart, atStep, waitMs);
+        }
+        return run;
+    }
+
     private static AutomationApiHandler.AgentRun awaitNotBusy(String id) throws InterruptedException {
         AutomationApiHandler.AgentRun run = null;
         // Up to 30 s: CI runners are slow, and a run left over from an earlier test finishes on its own.
