@@ -316,8 +316,10 @@ class TunnelLauncher(
         // (in LOG_CAPTURE builds) uploaded.
         logManager.debug(TAG, "Executing: ${cmd.replace(Regex("--token\\s+\\S+"), "--token ***")}")
         
-        adbShellExecutor.execute(
+        // Sensitive: the paid token never reaches the debug log or an advertised ADB endpoint.
+        adbShellExecutor.executeSensitive(
             command = cmd,
+            description = "cloudflared start",
             callback = object : AdbShellExecutor.ShellCallback {
                 override fun onSuccess(output: String) {
                     if (output.contains("CF_START_CANCELLED")) {
