@@ -127,6 +127,17 @@ final class VoiceNavigator {
         return NavApps.isGoogleMaps(pkg);
     }
 
+    // The Google Maps package on the car: the official one when installed, else a re-packaged
+    // build the geo query found, else null.
+    static String googleMapsPackage(boolean officialInstalled, List<String> geoPkgs) {
+        if (officialInstalled) return GOOGLE_MAPS;
+        if (geoPkgs == null) return null;
+        for (String pkg : geoPkgs) {
+            if (isGoogleMaps(pkg)) return pkg;
+        }
+        return null;
+    }
+
     // Which map app the driver named: "", google, waze, telenav, overdrive, car or other.
     static String mapChoice(String app) {
         String a = VoiceAppOpener.normalize(app);
@@ -557,8 +568,16 @@ final class VoiceNavigator {
                 return viaOverDriveMap(r);
             }
             if ("google".equals(app)) {
-                if (!installed(GOOGLE_MAPS)) return null;
-                return launchWithText(GOOGLE_MAPS, "Google Maps", placeFor(q, alt));
+                // A re-packaged build answers the geo query under its own package.
+                boolean official = installed(GOOGLE_MAPS);
+                List<String> pkgs = null;
+                if (!official) {
+                    pkgs = new ArrayList<String>();
+                    for (NavApp a : navApps()) pkgs.add(a.pkg);
+                }
+                String pkg = googleMapsPackage(official, pkgs);
+                if (pkg == null) return null;
+                return launchWithText(pkg, "Google Maps", placeFor(q, alt));
             }
             if ("waze".equals(app)) {
                 if (!installed(WAZE)) return null;
@@ -573,16 +592,23 @@ final class VoiceNavigator {
             }
             // geo: the plain geo: link, or a place that no text-search app can take, confirmed
             // when OverDrive's map was too far or the other name was found at the last step.
-            if (found[0] != null && "too_far".equals(found[0].code) && textSearchApps().isEmpty()) {
+            List<NavApp> apps = textSearchApps();
+            if (found[0] != null && "too_far".equals(found[0].code) && apps.isEmpty()) {
                 return confirmPlace(session, "overdrive", found[0]);
             }
-            if (found[0] != null && triesSecondName(found[0].code, alt) && textSearchApps().isEmpty()) {
+            if (found[0] != null && triesSecondName(found[0].code, alt) && apps.isEmpty()) {
                 MapTarget r = searchAlt(q, alt);
                 // Only a hit is confirmed; a miss falls through to the plain geo: link, which
                 // may still work when the app query itself failed.
                 if (r.failure == null) {
                     return confirmPlace(session, overDriveRoutingReady() ? "overdrive" : "telenav", r);
                 }
+            }
+            // One text-search app on the car: start it by name, not the generic geo: link,
+            // which would open the system's chooser.
+            if (apps.size() == 1) {
+                NavApp only = apps.get(0);
+                return launchWithText(only.pkg, only.label, placeFor(q, alt));
             }
             return launchWithText(null, "the map app", placeFor(q, alt));
         });

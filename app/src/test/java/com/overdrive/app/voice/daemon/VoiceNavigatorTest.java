@@ -66,6 +66,32 @@ public class VoiceNavigatorTest {
         assertTrue(VoiceNavigator.geoPackages("a.b/c.D; rm -rf x").isEmpty());
     }
 
+    // ---- googleMapsPackage ----
+
+    @Test
+    public void googleMapsPackagePrefersTheOfficialBuild() {
+        assertEquals(VoiceNavigator.GOOGLE_MAPS, VoiceNavigator.googleMapsPackage(true,
+                list("com.example.apps.maps.automotive")));
+        assertEquals(VoiceNavigator.GOOGLE_MAPS, VoiceNavigator.googleMapsPackage(true, null));
+    }
+
+    @Test
+    public void googleMapsPackageFindsARepackagedBuild() {
+        assertEquals(REPACKAGED, VoiceNavigator.googleMapsPackage(false,
+                list(VoiceNavigator.CAR_MAP, REPACKAGED)));
+    }
+
+    @Test
+    public void googleMapsPackageIsNullWhenOnlyTheCarMapIsOnTheCar() {
+        assertNull(VoiceNavigator.googleMapsPackage(false,
+                list(VoiceNavigator.CAR_MAP, VoiceNavigator.WAZE)));
+    }
+
+    @Test
+    public void googleMapsPackageIsNullForANullList() {
+        assertNull(VoiceNavigator.googleMapsPackage(false, null));
+    }
+
     // ---- needsCoordinates ----
 
     @Test
