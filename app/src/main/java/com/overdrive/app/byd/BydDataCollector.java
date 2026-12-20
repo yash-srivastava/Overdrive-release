@@ -165,6 +165,17 @@ public class BydDataCollector {
     private Object pm25Device;
     /** When the periodic path last read PM2.5 (elapsedRealtime; 0 = not yet). Poll thread only. */
     private long lastPm25ReadAt;
+    /**
+     * The PM2.5 device's dual-channel config this init ({@code hasFeature("DualChannelDetect")}):
+     * FEATURE_UNSUPPORTED when the car measures the cabin only, so its outside slot is no reading.
+     * PM25_CHANNEL_UNPROBED until the first read after init, which asks once.
+     */
+    private volatile int pm25DualChannel = PM25_CHANNEL_UNPROBED;
+    private static final int PM25_CHANNEL_UNPROBED = Integer.MIN_VALUE;
+    /** When the dual-channel config was last asked (elapsedRealtime): an unanswered ask is asked again later. */
+    private volatile long pm25DualChannelAt;
+    /** Whether this init's first PM2.5 answer was logged (one line per init, for car checks). */
+    private volatile boolean pm25FirstReadLogged;
     private Object lightDevice;
     private Object wiperDevice;
     private Object adasDevice;
@@ -3192,6 +3203,8 @@ public class BydDataCollector {
         gearboxDevice = initDevice("android.hardware.bydauto.gearbox.BYDAutoGearboxDevice", "Gearbox");
         acDevice = initDevice("android.hardware.bydauto.ac.BYDAutoAcDevice", "AC");
         pm25Device = initDevice("android.hardware.bydauto.pm2p5.BYDAutoPM2p5Device", "PM2.5");
+        pm25DualChannel = PM25_CHANNEL_UNPROBED;
+        pm25FirstReadLogged = false;
         lightDevice = initDevice("android.hardware.bydauto.light.BYDAutoLightDevice", "Light");
         wiperDevice = initDevice("android.hardware.bydauto.wiper.BYDAutoWiperDevice", "Wiper");
         adasDevice = initDevice("android.hardware.bydauto.adas.BYDAutoADASDevice", "ADAS");
@@ -14923,23 +14936,51 @@ public class BydDataCollector {
      * ("only if SDK returned UNAVAILABLE"), so populating it here makes local the primary
      * source and leaves cloud as the fallback, with no change to that merge.
      *
-     * <p>A negative slot is published as UNAVAILABLE: the HAL fills an unreadable sensor with a
-     * sentinel, and 0 µg/m³ is a legitimate reading that must not be invented. It clears the
-     * slot rather than leaving it: the builder carries the last reading forward, so a sensor
-     * that stops measuring would otherwise show its old value as current (and block the cloud
-     * fallback, which only fills an UNAVAILABLE field). A failed call keeps the last reading.
+     * <p>A slot outside BYD's 0..3000 µg/m³ is published as UNAVAILABLE: the HAL fills an
+     * unreadable sensor with a negative error code, or 65535 for a signal the car doesn't have,
+     * and 0 µg/m³ is a legitimate reading that must not be invented. It clears the slot rather
+     * than leaving it: the builder carries the last reading forward, so a sensor that stops
+     * measuring would otherwise show its old value as current (and block the cloud fallback,
+     * which only fills an UNAVAILABLE field). A failed call keeps the last reading.
+     *
+     * <p>A car whose PM2.5 device says it measures the cabin only (dual-channel config 0)
+     * publishes no outside reading, whatever that slot answers; a config the car didn't answer is
+     * asked again later and changes nothing meanwhile. The first answer of each init is logged
+     * with what it published, so a car log shows what the car said.
      */
     private void collectPm25(BydVehicleData.Builder b) {
-        if (pm25Device == null) return;
+        Object device = pm25Device;
+        if (device == null) return;
         try {
-            Object raw = BydDeviceHelper.callGetter(pm25Device, "getPM2p5Value");
+            Object raw = BydDeviceHelper.callGetter(device, "getPM2p5Value");
             if (!(raw instanceof int[])) return;
             int[] pm = (int[]) raw;
-            if (pm.length > 0) b.pm25Inside(Pm25Refresh.slot(pm[0]));
-            if (pm.length > 1) b.pm25Outside(Pm25Refresh.slot(pm[1]));
+            int dual = pm25DualChannel;
+            long now = SystemClock.elapsedRealtime();
+            if (Pm25Refresh.probeChannel(dual == PM25_CHANNEL_UNPROBED,
+                    dual == FEATURE_SUPPORTED || dual == FEATURE_UNSUPPORTED, now, pm25DualChannelAt)) {
+                dual = probeFeatureState(device, "DualChannelDetect");
+                pm25DualChannel = dual;
+                pm25DualChannelAt = now;
+            }
+            boolean cabinOnly = dual == FEATURE_UNSUPPORTED;
+            int inside = pm.length > 0 ? Pm25Refresh.slot(pm[0]) : BydVehicleData.UNAVAILABLE;
+            int outside = pm.length > 1 ? Pm25Refresh.outside(pm[1], cabinOnly) : BydVehicleData.UNAVAILABLE;
+            if (pm.length > 0) b.pm25Inside(inside);
+            if (pm.length > 1 || cabinOnly) b.pm25Outside(outside);
+            if (!pm25FirstReadLogged) {
+                pm25FirstReadLogged = true;
+                logger.info("PM2.5 first read: inside " + (pm.length > 0 ? pm[0] : "none")
+                        + " -> " + pm25Shown(inside) + ", outside " + (pm.length > 1 ? pm[1] : "none")
+                        + " -> " + pm25Shown(outside) + "; dual channel " + describeFeatureState(dual));
+            }
         } catch (Exception e) {
             logger.debug("collectPm25 error: " + e.getMessage());
         }
+    }
+
+    private static String pm25Shown(int slot) {
+        return slot == BydVehicleData.UNAVAILABLE ? "none" : slot + " ug/m3";
     }
 
     private void collectEngineExtended(BydVehicleData.Builder b) {
@@ -15126,11 +15167,13 @@ public class BydDataCollector {
             if (b.totalMileageKm == BydVehicleData.UNAVAILABLE && cs.hasTotalMileage())
                 b.totalMileageKm(cs.totalMileageKm);
 
-            // Air quality — only if SDK returned UNAVAILABLE
-            if (b.pm25Inside == BydVehicleData.UNAVAILABLE && cs.hasPm25Inside())
-                b.pm25Inside((int) cs.pm25Inside);
-            if (b.pm25Outside == BydVehicleData.UNAVAILABLE && cs.hasPm25Outside())
-                b.pm25Outside((int) cs.pm25Outside);
+            // Air quality — only if SDK returned UNAVAILABLE, and only the cabin's: the cloud's
+            // outside field (pm25StateOutCar) is a state, not µg/m³, so it never fills the outside
+            // reading. The cabin value gets the car's own range (Pm25Refresh.cloudInside).
+            if (b.pm25Inside == BydVehicleData.UNAVAILABLE) {
+                int cloudInside = Pm25Refresh.cloudInside(cs.pm25Inside, cs.isOnline());
+                if (cloudInside != BydVehicleData.UNAVAILABLE) b.pm25Inside(cloudInside);
+            }
 
         } catch (Exception e) {
             logger.debug("Cloud data merge error: " + e.getMessage());
