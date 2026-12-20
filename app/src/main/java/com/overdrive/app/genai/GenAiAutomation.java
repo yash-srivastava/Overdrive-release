@@ -333,9 +333,10 @@ public final class GenAiAutomation {
     private static boolean isForbiddenType(String raw) {
         String type = raw == null ? "" : raw.trim().toLowerCase();
         // Send command to app is gated by the automation shell switch like shell itself, and a window
-        // over the driver cluster is for the owner to set up, not the voice model.
+        // over the driver cluster is for the owner to set up, not the voice model. The key actions only
+        // make sense in steering-key rules, whose trigger isn't in the catalog either.
         return type.contains("shell") || "actiongroup".equals(type) || "appcommand".equals(type)
-                || "openappwindow".equals(type);
+                || "openappwindow".equals(type) || "mediakeytoapp".equals(type) || "carkey".equals(type);
     }
 
     private static JSONObject compactCatalogOption(

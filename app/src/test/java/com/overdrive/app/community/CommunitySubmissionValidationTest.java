@@ -58,6 +58,14 @@ public class CommunitySubmissionValidationTest {
     }
 
     @Test
+    public void carKeyActionsAreRejectedByBothRoutes() throws Exception {
+        JSONObject request = submission();
+        request.getJSONObject("rules").put("actions", new JSONArray().put(new JSONObject()
+                .put("type", "carKey").put("variables", new JSONObject().put("key", "26"))));
+        assertRejectedByBoth(request, 403, Messages.get("errors.community_shell_share"));
+    }
+
+    @Test
     public void bundledShellActionsAreRejectedByBothRoutes() throws Exception {
         JSONObject request = submission().put("actionGroups", new JSONObject().put("group",
                 new JSONObject().put("name", "Group").put("actions", new JSONArray().put(shellAction()))));

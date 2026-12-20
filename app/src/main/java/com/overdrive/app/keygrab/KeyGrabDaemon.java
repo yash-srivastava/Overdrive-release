@@ -223,6 +223,14 @@ public final class KeyGrabDaemon {
                 }
             }
         } catch (Throwable ignored) { }
+        // Keys with a steering-key automation trigger count as bound too.
+        KeyLayout layout = SteeringKeys.layout();
+        if (layout != null) {
+            for (int i = 0; i < layout.size(); i++) {
+                int code = layout.toAndroid(layout.rawAt(i));
+                if (code > 0 && KeyAutomations.hasTrigger(code)) codes.add(code);
+            }
+        }
         boundCodes = Collections.unmodifiableSet(codes);
     }
 
@@ -511,7 +519,7 @@ public final class KeyGrabDaemon {
                 long now = SystemClock.elapsedRealtime();
                 lastTick = now;
                 if (stalled) return "watchdog: loop stalled (" + forwardHeld(ev, flow) + ")";
-                long tRead, tPre = 0, tDecide = 0, tForward = 0;
+                long tRead, tPre = 0, tAuto = 0, tDecide = 0, tForward = 0;
                 if (!wantedFlag) return "setting off or car off";
                 phase = "read";
                 long r0 = System.nanoTime();
@@ -528,13 +536,27 @@ public final class KeyGrabDaemon {
                         logLater("first key on '" + DEVICE_NAME + "': raw=" + raw + " key=" + code
                                 + " label=" + layout.label(raw));
                     }
+                    // A key is bound when it has a binding or a steering-key automation trigger (both in
+                    // boundCodes, read by the config watcher, so nothing here touches the automations).
                     KeyFlow.Verdict verdict = flow.decide(raw, value, evMs, SystemClock.uptimeMillis(),
                             code >= 0 && boundCodes.contains(code));
                     tPre = (System.nanoTime() - p0) / 1_000_000;
                     Bridge b = bridge;
                     boolean forward = verdict == KeyFlow.Verdict.FORWARD || verdict == KeyFlow.Verdict.TELL_AND_FORWARD;
                     String why = verdict.name().toLowerCase(java.util.Locale.ROOT);
-                    if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL
+                    // Automations first: a matched trigger consumes the DOWN; its repeats and UP then come as
+                    // TELL and are handled here too, so the automation releases the key.
+                    String auto = null;
+                    if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL) && code >= 0) {
+                        phase = "automations key " + code;
+                        long a0 = System.nanoTime();
+                        auto = KeyAutomations.handle(code, value);
+                        tAuto = (System.nanoTime() - a0) / 1_000_000;
+                    }
+                    if (auto != null) {
+                        forward = false;
+                        why = auto;
+                    } else if ((verdict == KeyFlow.Verdict.ASK || verdict == KeyFlow.Verdict.TELL
                             || verdict == KeyFlow.Verdict.TELL_AND_FORWARD) && code >= 0) {
                         if (b == null) {
                             if (verdict == KeyFlow.Verdict.ASK) { forward = true; why = "pass (app away)"; }
@@ -573,7 +595,7 @@ public final class KeyGrabDaemon {
                 }
                 long total = SystemClock.elapsedRealtime() - now;
                 if (total > SLOW_ITERATION_MS) {
-                    logLater("slow iteration " + total + " ms: read=" + tRead + " pre=" + tPre
+                    logLater("slow iteration " + total + " ms: read=" + tRead + " pre=" + tPre + " automations=" + tAuto
                             + " decide=" + tDecide + " forward=" + tForward + " (" + what + ")");
                 }
             }
@@ -654,6 +676,7 @@ public final class KeyGrabDaemon {
         while (keepRunning()) {
             long c0 = System.nanoTime();
             boolean before = wantedFlag;
+            KeyAutomations.warmUp();   // before readConfig, which asks it for the trigger keys
             readConfig();
             long ms = (System.nanoTime() - c0) / 1_000_000;
             if (wantedFlag != before) log.info("wanted: " + (wantedFlag ? "on" : "off") + " (setting and car on/off)");
