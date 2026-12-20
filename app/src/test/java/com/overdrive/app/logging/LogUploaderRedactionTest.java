@@ -114,6 +114,22 @@ public class LogUploaderRedactionTest {
     }
 
     @Test
+    public void masksOpenZitiServiceAndSessionIdsInMessages() {
+        String raw = "{\"func\":\"github.com/openziti/sdk-golang/ziti.refresh\","
+                + "\"msg\":\"failed to to refresh session sample-session\",\"service\":\"sample-share\","
+                + "\"sessionId\":\"sample-session\"}\n"
+                + "{\"msg\":\"failure creating Bind session to service sample-share\"}\n"
+                + "{\"service\":\"ordinary-service\",\"msg\":\"service started\"}\n";
+        String expected = "{\"func\":\"github.com/openziti/sdk-golang/ziti.refresh\","
+                + "\"msg\":\"failed to to refresh session [REDACTED]\",\"service\":\"[REDACTED]\","
+                + "\"sessionId\":\"[REDACTED]\"}\n"
+                + "{\"msg\":\"failure creating Bind session to service [REDACTED]\"}\n"
+                + "{\"service\":\"ordinary-service\",\"msg\":\"service started\"}\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
+    }
+
+    @Test
     public void masksGpsPairsAndNamedCoordinateFields() {
         String raw = "GpsMonitor: GPS: -12.345678, 45.6789 (speed=0.0m/s, fixAge=unknown)\n"
                 + "GPS: Sending location - lat=+12.34 lng=-4.56e-2\n"
