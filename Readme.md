@@ -550,24 +550,6 @@ The latest releases in full, then earlier highlights. APKs and per-release notes
 
 ### v73.0: Muse, Your AI Agent for the Car, Voice With Any AI Provider & Steering-Wheel Key Capture
 
-#### 🤖 Muse (new)
-
-Connect your own Muse AI agent to your car. In a chat with Muse you can ask how the car is doing, where it is or what Sentry saw. If you allow it, Muse can also warm the car up, set the charge limit or send a destination.
-
-- **Off until you turn it on** — Open the new **Muse** page, switch on **Allow Muse to connect**, create a token and paste the setup text into a chat with Muse. The [Muse setup guide](https://overdrive-5lc.pages.dev/guide/muse/) walks you through each step.
-- **What Muse can check** — Battery, range, charging, temperatures, doors, windows and tyres. Also where the car is, Sentry status, events and event stills, a still from any camera, recording and storage, your automations, trips and saved place names, car health and the car's own alerts.
-- **What Muse can do, if you allow it** — With **Allow vehicle control** on and a **Read + control** token, Muse can:
-  - start or stop the climate and set the temperature and fan
-  - set the charge limit (50–100%)
-  - control seat heating and ventilation, and steering wheel heating
-  - turn Sentry on or off
-  - run one of your automations
-  - lock the car
-  - send a destination, which you confirm on the car screen
-- **What Muse can never do** — Unlock or open the car (doors, windows, tailgate, sunroof), change driving or safety settings, delete recordings, run updates or backups, or see your tunnels, passwords and tokens. Anything your Face ID / fingerprint lock covers is refused to Muse too.
-- **You stay in control** — Each token is read-only or read + control, and expires after 7 days, 30 days, 90 days, a year, or never. You see it once, with a QR code to move it to your phone, and you can revoke one token or all of them at any time. The Activity list shows every call Muse makes, and an **Agent actions** notification tells you when Muse changes something. Calls are limited per minute.
-- **What you need** — A stable HTTPS link to the car: a reserved zrok share, a named Cloudflare tunnel or Tailscale.
-
 #### 🏠 OverDrive Launcher
 
 - **Talk to OverDrive** — A talk control in the dock, on home tiles, in the header, on the bar and on the Drive screen starts the voice assistant and shows when it's listening.
@@ -584,6 +566,28 @@ Connect your own Muse AI agent to your car. In a chat with Muse you can ask how 
 - **Sealion 7** — Turning Custom Layouts on takes the cluster from CarPlay/Android Auto, the screen says when a phone map has it, and taking it back works more reliably. The HDMI window says why it isn't ready, and a window the firmware doesn't show switches straight to the hosted mode.
 
 #### 🚗 OverDrive Core
+
+##### 🤖 Muse: your own AI agent for the car (new)
+
+Connect your own Muse AI agent to the car and talk to it like a co-pilot that knows your car. Ask how the car is doing, where it is or what Sentry saw, and, if you allow it, let Muse get the car ready for you.
+
+- **Set off to the right place** — If Muse can see your calendar, it can send your next appointment's address to the car. It waits as a one-tap card that shows when you next start the car, you confirm it every time, and while you drive it waits until you're in Park. Unconfirmed destinations expire after 12 hours.
+- **Get into a ready car** — "Warm the car up and heat my seat": Muse starts the climate, sets the temperature and fan, and turns on seat and steering wheel heating or seat ventilation.
+- **Peace of mind** — Ask whether the car is locked and have Muse lock it. Ask what Sentry saw last night and get the event stills, or a still from any camera.
+- **Charging and range** — Ask for battery, range and charging, and set the charge limit (50–100%) before a long trip.
+- **Your routines** — Run one of your automations by name, turn Sentry on or off, and check your trips and saved places.
+- **New alerts** — Muse can check for new Sentry events and the car's own alerts every few minutes and tell you what's new.
+
+How it works:
+
+- **Set up in a minute: just ask Muse to connect** — On the new **Muse** page, switch on **Allow Muse to connect** and create a token. Tap **Copy setup text** and paste it into a chat with Muse. Muse connects to your car by itself and asks for the token, which you paste into its secure entry, never into the chat. That's it. The [Muse setup guide](https://overdrive-5lc.pages.dev/guide/muse/) walks you through it.
+- **Off until you turn it on** — Nothing changes until you switch Muse on, and switching it off turns Muse away at once.
+- **Reading or control, your choice** — A **Read-only** token can only check the car. Controls also need **Allow vehicle control** on and a **Read + control** token.
+- **What Muse can never do** — Unlock or open the car (doors, windows, tailgate, sunroof), change driving or safety settings, delete recordings, run updates or backups, or see your tunnels, passwords and tokens. Anything your Face ID / fingerprint lock covers is refused to Muse too.
+- **You stay in control** — Each token expires after 7 days, 30 days, 90 days, a year or never. You see it once, with a QR code to move it to your phone, and you can revoke one token or all of them at any time. The Activity list shows every call Muse makes, an **Agent actions** notification tells you when Muse changes something, and calls are limited per minute.
+- **What you need** — A stable HTTPS link to the car: a reserved zrok share, a named Cloudflare tunnel or Tailscale.
+
+##### ⚙️ Also in OverDrive Core
 
 - **Voice with any OpenAI-compatible provider** — Hybrid and GenAI voice now work with an OpenAI-compatible provider too. Fill in its speech-to-text model, speech model and voice (speech can come from another provider). Commands go through the same checks as before, also while driving.
 - **Voice navigation** — Uses the map you named when you confirm, ignores matches far away, and uses your default map when the named one isn't on the car.
