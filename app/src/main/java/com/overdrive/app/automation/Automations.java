@@ -1942,6 +1942,9 @@ public class Automations {
         if (com.overdrive.app.automation.condition.AppWindowCondition.TYPE.equals(key.getType())) {
             return com.overdrive.app.automation.condition.AppWindowCondition.liveValue(key);
         }
+        if (com.overdrive.app.automation.condition.AppRunningCondition.TYPE.equals(key.getType())) {
+            return com.overdrive.app.automation.condition.AppRunningCondition.liveValue(key);
+        }
         if (com.overdrive.app.automation.condition.AudioModeCondition.TYPE.equals(key.getType())) {
             return com.overdrive.app.automation.condition.AudioModeCondition.liveValue(key);
         }
