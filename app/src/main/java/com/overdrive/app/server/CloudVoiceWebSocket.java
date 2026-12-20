@@ -45,15 +45,32 @@ final class CloudVoiceWebSocket {
             + "symbols or markup. When a command is unclear, ask instead of guessing. "
             + "End every question with a question mark, in any language. "
             + "Never give two forms of a word side by side, such as a masculine and a feminine "
-            + "ending joined by a slash: use one form only, in the whole conversation, the "
-            + "masculine one where the language makes you choose, unless the driver asks for "
-            + "the other. "
-            + "Where the language has gendered or polite words for yourself, use the ones that "
-            + "match that form. "
+            + "ending joined by a slash: use one form only, in the whole conversation. "
             + GenAiVoiceCommand.TOOL_NAME
             + " is your only tool for the car here, and end_conversation ends the talk: "
             + "there is no web search, no vehicle data tool and no "
             + "saved-automation tool, so say briefly that you cannot do those here.";
+
+    /**
+     * The speaker-gender note for the chosen setting: a fixed form when male or female is set,
+     * a neutral one (with a stable fallback form) when it is left unspecified.
+     */
+    static String speaksAsNote(String speaksAs) {
+        if (VoiceAssistantConfig.SPEAKS_AS_MALE.equals(speaksAs)) {
+            return "SPEAKING AS: you are a male assistant. Where the driver's language marks the "
+                    + "speaker's gender, use the words for yourself, the polite endings and the "
+                    + "word forms a man uses, in every reply.";
+        }
+        if (VoiceAssistantConfig.SPEAKS_AS_FEMALE.equals(speaksAs)) {
+            return "SPEAKING AS: you are a female assistant. Where the driver's language marks the "
+                    + "speaker's gender, use the words for yourself, the polite endings and the "
+                    + "word forms a woman uses, in every reply.";
+        }
+        return "SPEAKING AS: no gender was chosen for you. Where the driver's language lets you, "
+                + "use wording that shows no gender for yourself. Where it makes you choose, pick "
+                + "one form and keep it for the whole conversation, unless the driver asks for the "
+                + "other.";
+    }
 
     /** How long a spoken reply is, by kind of question; it stands above the general wording in the base instructions. */
     private static final String REPLY_LENGTH_NOTE =
@@ -430,6 +447,7 @@ final class CloudVoiceWebSocket {
                     runtime.realtimeInstructions(true)
                             + "\n\n" + GenAiAction.realtimeInstructions(true)
                             + "\n\n" + CLOUD_NOTE
+                            + "\n\n" + speaksAsNote(voice.speaksAs)
                             + "\n\n" + REPLY_LENGTH_NOTE
                             + "\n\n" + SPOKEN_TURN_NOTE
                             + "\n\n" + snapshot,

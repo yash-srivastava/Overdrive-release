@@ -358,6 +358,34 @@ public class CloudVoiceWebSocketTest {
     }
 
     @Test
+    public void speaksAsNotePicksTheGenderWording() {
+        String male = CloudVoiceWebSocket.speaksAsNote("male");
+        assertTrue(male.contains("male assistant"));
+        assertTrue(male.contains("a man uses"));
+        String female = CloudVoiceWebSocket.speaksAsNote("female");
+        assertTrue(female.contains("female assistant"));
+        assertTrue(female.contains("a woman uses"));
+        for (String value : new String[] {"unspecified", "", null}) {
+            String note = CloudVoiceWebSocket.speaksAsNote(value);
+            assertTrue(note.contains("no gender was chosen"));
+        }
+    }
+
+    @Test
+    public void theSpeaksAsNoteFollowsTheCloudNote() throws Exception {
+        String source = readSource("src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java",
+                "app/src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java");
+        int build = source.indexOf("String instructions =");
+        int note = source.indexOf("+ CLOUD_NOTE", build);
+        int speaksAs = source.indexOf("speaksAsNote(voice.speaksAs)", build);
+        assertTrue("instructions build not found", build >= 0);
+        assertTrue("CLOUD_NOTE not in the instructions", note > build);
+        assertTrue("speaksAsNote not after CLOUD_NOTE", speaksAs > note);
+        // The gender rule moved out of CLOUD_NOTE into the speaksAs note.
+        assertFalse("CLOUD_NOTE still forces the masculine form", source.contains("the masculine one"));
+    }
+
+    @Test
     public void repliesAreAsLongAsTheQuestionNeeds() throws Exception {
         String source = readSource("src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java",
                 "app/src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java");

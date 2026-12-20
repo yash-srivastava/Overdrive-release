@@ -223,6 +223,9 @@
             this.bindSelect('voicePatience', function (value) {
                 return { endOfSpeechPatience: value };
             });
+            this.bindSelect('voiceSpeaksAs', function (value) {
+                return { speaksAs: value };
+            });
             this.bindSelect('voiceAudioChannel', function (value) {
                 return { audioChannel: value };
             });
@@ -684,6 +687,7 @@
             this.setValue('voiceSensitivity', config ? config.sensitivity : 'normal', locked);
             this.setValue('voiceFollowUp', config ? String(config.followUpSeconds) : '6', locked);
             this.setValue('voicePatience', config ? (config.endOfSpeechPatience || 'normal') : 'normal', locked);
+            this.setValue('voiceSpeaksAs', config ? (config.speaksAs || 'unspecified') : 'unspecified', locked);
             this.setValue('voiceAudioChannel', config ? config.audioChannel : 'media', locked);
             this.setValue('voiceCommandLanguage', config ? (config.commandLanguage || '') : '', locked);
             this.setValue('voiceMicSource', config ? (config.micSource || 'mic') : 'mic', locked);
