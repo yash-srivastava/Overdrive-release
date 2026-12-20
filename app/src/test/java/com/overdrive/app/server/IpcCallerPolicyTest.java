@@ -39,6 +39,31 @@ public class IpcCallerPolicyTest {
         return IpcCallerPolicy.refusal(IpcCallerPolicy.callerOf(uid), request.optString("command", ""), request);
     }
 
+    @Test
+    public void clientReadTreatsOnlyPeerResetAsEndOfStream() throws Exception {
+        java.io.BufferedReader normal = new java.io.BufferedReader(new java.io.StringReader("command\n"));
+        assertEquals("command", SurveillanceIpcServer.readClientLine(normal));
+        assertEquals(null, SurveillanceIpcServer.readClientLine(normal));
+        for (String message : new String[] {"Connection reset", "Connection reset by peer", "Socket closed"}) {
+            java.net.SocketException failure = new java.net.SocketException(message);
+            java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.StringReader("")) {
+                @Override public String readLine() throws java.io.IOException {
+                    throw failure;
+                }
+            };
+            if ("Socket closed".equals(message)) {
+                try {
+                    SurveillanceIpcServer.readClientLine(reader);
+                    org.junit.Assert.fail("Unexpectedly swallowed socket failure");
+                } catch (java.io.IOException e) {
+                    org.junit.Assert.assertSame(failure, e);
+                }
+            } else {
+                assertEquals(null, SurveillanceIpcServer.readClientLine(reader));
+            }
+        }
+    }
+
     @Test public void callersAreToldByTheirUid() {
         assertEquals(IpcCallerPolicy.Caller.MAIN_APP, IpcCallerPolicy.callerOf(LoopbackPeerAuthTest.MAIN_APP));
         assertEquals(IpcCallerPolicy.Caller.MAIN_APP, IpcCallerPolicy.callerOf(1_000_000 + LoopbackPeerAuthTest.MAIN_APP));
@@ -108,7 +133,7 @@ public class IpcCallerPolicyTest {
         String body = server.substring(start, server.indexOf("\n    }\n", start));
         int lookup = body.indexOf("int peerUid = PeerUid.of(client);");
         int refused = body.indexOf("if (caller == IpcCallerPolicy.Caller.REFUSED) {");
-        int firstRead = body.indexOf("in.readLine()");
+        int firstRead = body.indexOf("readClientLine(in)");
         int policy = body.indexOf("IpcCallerPolicy.refusal(");
         int dispatch = body.indexOf("handleCommand(request, diLink5Authenticated)");
         int capture = body.indexOf("handleDeterrentInputCapture(client, in, out, request)");
