@@ -1,3 +1,5 @@
+import com.android.build.api.instrumentation.*
+import org.objectweb.asm.*
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -979,4 +981,105 @@ if (bundledLauncher != null) {
             variant.androidResources.noCompress.add("launcher.apk")
         }
     }
+}
+
+// Capture only build-time call sites. Neither message text nor runtime tags enter the recorder.
+// Run before shrinking so release log stripping can stay in place.
+abstract class DiagnosticSites : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData): Boolean {
+        val name = classData.className
+        return name.startsWith("com.overdrive.app.") &&
+            !name.startsWith("com.overdrive.app.diagnostics.") &&
+            !name.startsWith("com.overdrive.app.logging.")
+    }
+
+    override fun createClassVisitor(context: ClassContext, next: ClassVisitor): ClassVisitor {
+        val caller = context.currentClassData.className.removePrefix("com.overdrive.app.")
+        val hooks = "com/overdrive/app/diagnostics/"
+        return object : ClassVisitor(Opcodes.ASM9, next) {
+            var source = caller.substringAfterLast('.')
+            override fun visitSource(file: String?, debug: String?) {
+                if (file != null) source = file
+                super.visitSource(file, debug)
+            }
+            override fun visitMethod(flags: Int, method: String, desc: String, sig: String?,
+                                     exceptions: Array<out String>?): MethodVisitor {
+                val downstream = super.visitMethod(flags, method, desc, sig, exceptions)
+                return object : MethodVisitor(Opcodes.ASM9, downstream) {
+                    var line = -1
+                    var extra = 0
+                    override fun visitLineNumber(number: Int, start: Label) {
+                        line = number
+                        super.visitLineNumber(number, start)
+                    }
+                    override fun visitMaxs(stack: Int, locals: Int) = super.visitMaxs(stack + extra, locals)
+                    override fun visitMethodInsn(op: Int, owner: String, name: String, type: String, iface: Boolean) {
+                        if (owner == "android/util/Log" || owner == "com/overdrive/app/logging/DaemonLogger" ||
+                            owner == "com/overdrive/app/logging/LogManager" ||
+                            (owner == "com/overdrive/app/daemon/CameraDaemon" && name == "log")) {
+                            val level = when (name) {
+                                "v" -> 0
+                                "debug", "d" -> 1
+                                "log", "info", "i" -> 2
+                                "warn", "w" -> 3
+                                "error", "logError", "e" -> 4
+                                "wtf" -> 5
+                                else -> -1
+                            }
+                            if (level >= 0 && !(caller == "daemon.CameraDaemon" && method == "log")) {
+                                extra = 3
+                                val throwable = type.substringBefore(')').endsWith("Ljava/lang/Throwable;")
+                                super.visitInsn(if (throwable) Opcodes.DUP else Opcodes.ACONST_NULL)
+                                super.visitInsn(Opcodes.ICONST_0 + level)
+                                super.visitLdcInsn("$caller#$method@$source:$line")
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, hooks + "DebugTrace", "log",
+                                    "(Ljava/lang/Throwable;ILjava/lang/String;)V", false)
+                            }
+                        }
+                        val hook = when (owner) {
+                            "java/sql/PreparedStatement" -> when (name + type) {
+                                "executeQuery()Ljava/sql/ResultSet;", "executeUpdate()I", "execute()Z",
+                                "executeBatch()[I" -> name
+                                else -> null
+                            }
+                            "java/sql/Statement" -> when (name + type) {
+                                "executeQuery(Ljava/lang/String;)Ljava/sql/ResultSet;",
+                                "executeUpdate(Ljava/lang/String;)I", "execute(Ljava/lang/String;)Z" -> name
+                                else -> null
+                            }
+                            "java/sql/Connection" -> when (name + type) {
+                                "commit()V", "rollback()V", "close()V", "setAutoCommit(Z)V",
+                                "prepareStatement(Ljava/lang/String;)Ljava/sql/PreparedStatement;" -> name
+                                else -> null
+                            }
+                            "java/sql/DriverManager" -> if (name == "getConnection" &&
+                                (type == "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/sql/Connection;" ||
+                                 type == "(Ljava/lang/String;)Ljava/sql/Connection;")) name else null
+                            "java/net/HttpURLConnection" -> if (name + type == "getResponseCode()I") name else null
+                            "okhttp3/Call" -> if (name + type == "execute()Lokhttp3/Response;") name else null
+                            "java/io/FileDescriptor" -> if (name + type == "sync()V") name else null
+                            "java/nio/channels/FileChannel" -> if (name + type == "force(Z)V") name else null
+                            "android/opengl/EGL14" -> if (name + type ==
+                                "eglSwapBuffers(Landroid/opengl/EGLDisplay;Landroid/opengl/EGLSurface;)Z") name else null
+                            "com/overdrive/app/surveillance/SurveillanceEngineGpu" ->
+                                if (name + type == "processFrame([B)V") name else null
+                            else -> null
+                        }
+                        if (hook != null && op != Opcodes.INVOKESPECIAL) {
+                            extra = maxOf(1, extra)
+                            val receiver = if (op == Opcodes.INVOKESTATIC) "" else "L$owner;"
+                            val args = type.substringBefore(')').drop(1)
+                            super.visitLdcInsn("$caller#$method@$source:$line")
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, hooks + "TimedCalls", hook,
+                                "($receiver${args}Ljava/lang/String;)" + type.substringAfter(')'), false)
+                        } else super.visitMethodInsn(op, owner, name, type, iface)
+                    }
+                }
+            }
+        }
+    }
+}
+
+androidComponents.onVariants { variant ->
+    variant.instrumentation.transformClassesWith(DiagnosticSites::class.java, InstrumentationScope.PROJECT) {}
 }

@@ -498,7 +498,15 @@ class YoloDetector(private val context: Context) {
             // last layer is computed; there's no async/queue model on the
             // CPU backend (unlike the previous GPU delegate).
             outputBuffer!!.rewind()
-            interp.run(modelInput, outputBuffer)
+            val trace = com.overdrive.app.diagnostics.DebugTrace.begin(
+                "ai.YoloDetector#detect@YoloDetector.kt", "camera", "inference")
+            try {
+                interp.run(modelInput, outputBuffer)
+            } catch (failure: Throwable) {
+                com.overdrive.app.diagnostics.DebugTrace.finish(trace, failure)
+                throw failure
+            }
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.finish(trace, size = rgbData.size.toLong())
             outputBuffer!!.rewind()
 
             var fo = floatOutput
