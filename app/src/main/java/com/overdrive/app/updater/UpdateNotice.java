@@ -54,7 +54,7 @@ public final class UpdateNotice {
         public final String[] lines;
         public final int notesHash;
 
-        Offer(String version, String[] lines) {
+        public Offer(String version, String[] lines) {
             this.version = version;
             this.lines = lines;
             this.notesHash = UpdateNotes.hash(lines);
@@ -68,7 +68,7 @@ public final class UpdateNotice {
         public final String message;
         public final long atElapsedMs;
 
-        Progress(int phase, int percent, String message, long atElapsedMs) {
+        public Progress(int phase, int percent, String message, long atElapsedMs) {
             this.phase = phase;
             this.percent = percent;
             this.message = message;
