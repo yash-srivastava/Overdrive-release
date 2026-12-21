@@ -72,6 +72,7 @@
     <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
+    <link rel="stylesheet" href="../shared/one-page.css?v=1">
     <link rel="manifest" href="/manifest.json">
     <style>
         /* ============================================================
@@ -464,7 +465,9 @@
            case the page paints before app-tabs.js gates display.
            ============================================================ */
         html.is-app-webview .notif-section[data-tab="push"],
-        html.is-app-webview .notif-section[data-tab="devices"] {
+        html.is-app-webview .notif-section[data-tab="devices"],
+        html.is-app-webview .rec-group[data-tab="push"],
+        html.is-app-webview .rec-group[data-tab="devices"] {
             display: none !important;
         }
 
@@ -985,6 +988,32 @@
             .calendar-panel, .nl-skel-card { animation: none; }
             .nl-card.nl-clickable:active { transform: none; }
         }
+
+        /* New interface (#1944): one page. Simple shows "Alerts", where they go and the history;
+           the classic sections follow "Show advanced options", folded, under their tab names. */
+        html[data-od-ui] .notif-page-body { display: flex; flex-direction: column; }
+        html[data-od-ui] .notif-page-body > .rec-new { order: 0; }
+        html[data-od-ui] .notif-page-body > [data-tab="push"] { order: 1; }
+        html[data-od-ui] .notif-page-body > [data-tab="telegram"] { order: 2; }
+        html[data-od-ui] .notif-page-body > [data-tab="devices"] { order: 3; }
+        html[data-od-ui] .notif-page-body > [data-tab="vehicle"] { order: 4; }
+        html[data-od-ui] .notif-page-body > [data-tab="log"] { order: 5; }
+        .nx-recent { display: none; }
+        html[data-od-ui] .nx-recent { display: block; margin: 12px 4px 10px; color: var(--on-surface-variant); font-size: var(--fs-body); font-weight: 600; }
+        .nx-note { margin: 0; padding: 0 20px 16px 96px; color: var(--on-surface-variant); font-size: var(--fs-body); line-height: 1.4; }
+        [dir="rtl"] .nx-note { padding: 0 96px 16px 20px; }
+        .nx-sev-note { margin: 12px 0 0; color: var(--on-surface-variant); font-size: var(--fs-body); line-height: 1.4; }
+        button.rec-row { width: 100%; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
+        html[data-od-ui] .nx-fold-head { cursor: pointer; }
+        html[data-od-ui] .nx-chev:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 50%; }
+        html[data-od-ui] .notif-section.nx-folded > :not(.notif-head):not(.r-hero-icon):not(.r-hero-text):not(.card-collapse-chevron),
+        html[data-od-ui] .notif-section.nx-folded .notif-section-sub,
+        html[data-od-ui] .notif-section.nx-folded .desc-more { display: none !important; }
+        html[data-od-ui] .notif-section.nx-folded > .notif-head { align-items: center; padding-bottom: 14px; }
+        html[data-od-ui] .r-hero.notif-hero { grid-template-columns: auto minmax(0, 1fr) auto; }
+        #permissionSection > .card-collapse-chevron { grid-column: 3; grid-row: 1; align-self: center; }
+        .nx-folded .card-collapse-chevron { transform: rotate(0deg); }
+        @media (max-width: 768px) { .nx-note, [dir="rtl"] .nx-note { padding: 0 20px 16px; } }
     </style>
 </head>
 <body class="r-settings">
@@ -1012,8 +1041,31 @@
                 </div>
             </header>
 
-            <div class="page-body">
+            <div class="page-body" data-ot-flat-simple="always">
                 <div class="notif-page-body">
+                    <div class="rec-new">
+                        <section class="card rec-dash" id="nxDash">
+                            <label class="rec-row rec-main">
+                                <span class="rec-chip" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></span>
+                                <span class="rec-row-text"><span id="nxTitle" data-i18n="notif.simple_title">Alerts</span><span class="rec-state" id="nxState" role="status"></span></span>
+                                <span class="toggle-switch" id="nxSwitch" hidden><input type="checkbox" id="nxOn" aria-labelledby="nxTitle" disabled onchange="NxSimple.toggle(this.checked)"><span class="toggle-slider"></span></span>
+                            </label>
+                            <p class="nx-note" id="nxNote" hidden data-i18n="notif.simple_none_note">Alerts go to your phone. Open OverDrive on your phone, then turn them on there.</p>
+                            <div class="rec-when" id="nxWhen" hidden>
+                                <h2 class="rec-when-title" id="nxQuestion" data-i18n="notif.simple_question">How much do you want to hear?</h2>
+                                <div class="rec-when-list" role="radiogroup" aria-labelledby="nxQuestion">
+                                    <label><input type="radio" name="nxSev" value="info" onchange="setMinSeverity(this.value)"><span data-i18n="notif.simple_everything">Everything</span></label>
+                                    <label><input type="radio" name="nxSev" value="warn" onchange="setMinSeverity(this.value)"><span data-i18n="notif.simple_important">Important only</span></label>
+                                </div>
+                                <p class="nx-sev-note" id="nxSevNote" hidden data-i18n="notif.simple_critical_note">Set to Critical only in the advanced options.</p>
+                            </div>
+                        </section>
+                        <section class="card">
+                            <a class="rec-row" href="telegram.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg><span class="rec-row-text" data-i18n="notif.tab_telegram">Telegram</span><span class="rec-row-value" id="nxTgValue"></span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg></a>
+                            <button type="button" class="rec-row" id="nxTest" hidden onclick="document.getElementById('testBtn').click()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg><span class="rec-row-text" data-i18n="notif.simple_test">Send a test alert</span></button>
+                        </section>
+                        <div data-od-advanced-slot></div>
+                    </div>
                     <!-- Toast-style banner — shown on any tab as a transient
                          status message (kept outside the tab system so it
                          can survive a tab switch during a save). -->
@@ -1026,6 +1078,7 @@
                          severity chips + event-style pagination + per-card and
                          bulk delete. Tapping an event card jumps to the clip.
                          ============================================================ -->
+                    <h2 class="nx-recent" data-tab="log" data-i18n="notif.simple_recent">Recent alerts</h2>
                     <div class="notif-section" data-tab="log">
                         <div class="nl-wrap">
                             <!-- Mock list order: filter chips, then the summary line
@@ -1036,7 +1089,7 @@
                                  the calendar-popup pattern). The chip label reflects
                                  the active selection; a chip with a non-default value
                                  gets the .is-active accent. The row wraps. -->
-                            <div class="nl-filterbar" id="nlFilterBar">
+                            <div class="nl-filterbar" id="nlFilterBar" data-advanced="1">
                                 <button class="nl-fchip" id="nlDateChip" onclick="NOTIFLOG.openFilterMenu('date')">
                                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
                                     <span class="nl-fchip-label" id="nlDateChipLabel" data-i18n="notiflog.filter_all">All time</span>
@@ -1058,7 +1111,7 @@
                             </div>
 
                             <!-- Summary line: count (start) + icon actions (end) -->
-                            <div class="nl-header">
+                            <div class="nl-header" data-advanced="1">
                                 <span class="nl-count" id="nlCount" data-i18n="notiflog.empty">No notifications yet</span>
                                 <div class="nl-actions">
                                     <button class="nl-icon-btn" id="nlSelectToggle" onclick="NOTIFLOG.toggleSelectMode()" title="Select" aria-label="Select" data-i18n-attr="title:notiflog.select;aria-label:notiflog.select">
@@ -1122,7 +1175,8 @@
                          Saves to /api/models/selected (vehicle config section).
                          The daemon force-reloads its config on every door edge so
                          a flip here applies to the very next event without restart. -->
-                    <div class="notif-section" id="driveSideSection" data-tab="vehicle">
+                    <h2 class="rec-group" data-tab="vehicle" data-i18n="notif.tab_vehicle">Vehicle setup</h2>
+                    <div class="notif-section" data-advanced="1" id="driveSideSection" data-tab="vehicle">
                         <div class="notif-head">
                             <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/></svg></span>
                             <div class="notif-head-text setting-stack">
@@ -1167,7 +1221,7 @@
                          Limits drive push/Telegram alerts and Vehicle Control
                          corner colours. Saves to /api/tyres/limits (`tyres`
                          section). Values are kPa — the unit BYD TPMS reports. -->
-                    <div class="notif-section" id="tyreLimitsSection" data-tab="vehicle">
+                    <div class="notif-section" data-advanced="1" id="tyreLimitsSection" data-tab="vehicle">
                         <div class="notif-head">
                             <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span>
                             <div class="notif-head-text setting-stack">
@@ -1248,7 +1302,8 @@
                          description, then the banners and the live state
                          readout with its actions. Children are placed on the
                          .r-hero grid; scripts reach everything by id. -->
-                    <div class="notif-section r-hero notif-hero" id="permissionSection" data-tab="push">
+                    <h2 class="rec-group" data-tab="push" data-i18n="notif.tab_push">Push</h2>
+                    <div class="notif-section r-hero notif-hero" data-advanced="1" id="permissionSection" data-tab="push">
                         <span class="r-hero-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg></span>
                         <div class="r-hero-text notif-head-text setting-stack">
                             <h2 class="r-hero-title" data-i18n="notif.push_delivery">Push delivery</h2>
@@ -1279,7 +1334,7 @@
                         </div>
                     </div>
 
-                    <div class="notif-section" data-tab="push">
+                    <div class="notif-section" data-advanced="1" data-tab="push">
                         <div class="notif-head">
                             <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg></span>
                             <div class="notif-head-text setting-stack">
@@ -1295,7 +1350,7 @@
                         </div>
                     </div>
 
-                    <div class="notif-section" data-tab="push">
+                    <div class="notif-section" data-advanced="1" data-tab="push">
                         <div class="notif-head">
                             <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg></span>
                             <div class="notif-head-text setting-stack">
@@ -1321,7 +1376,8 @@
                     </div>
 
                     <!-- ===== Telegram tab ===== -->
-                    <div class="notif-section" data-tab="telegram" id="telegramSection">
+                    <h2 class="rec-group" data-tab="telegram" data-i18n="notif.tab_telegram">Telegram</h2>
+                    <div class="notif-section" data-advanced="1" data-tab="telegram" id="telegramSection">
                         <div class="notif-head">
                             <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></span>
                             <div class="notif-head-text setting-stack">
@@ -1486,7 +1542,8 @@
                         </div>
                     </div>
 
-                    <div class="notif-section" data-tab="devices">
+                    <h2 class="rec-group" data-tab="devices" data-i18n="notif.tab_devices">Devices</h2>
+                    <div class="notif-section" data-advanced="1" data-tab="devices">
                         <div class="notif-head">
                             <span class="notif-head-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg></span>
                             <div class="notif-head-text setting-stack">
@@ -1661,6 +1718,7 @@
                 fetch('/api/telegram/status', { cache: 'no-store' })
                     .then(function (r) { return r.json(); })
                     .then(function (s) {
+                        if (window.NxSimple) NxSimple.telegram(s);
                         // Paint via _repaint so the slider visually updates
                         // on Chrome 58 WebView. Plain `.checked = true` on
                         // a freshly-rendered checkbox doesn't re-evaluate
@@ -1682,7 +1740,7 @@
                             tgPrefParkingMessages: s.parkingMessages !== false
                         });
                     })
-                    .catch(function () { /* status endpoint unreachable — leave defaults */ });
+                    .catch(function () { /* status endpoint unreachable — leave defaults */ if (window.NxSimple) NxSimple.telegram(null); });
             }
             function save() {
                 // Snapshot the visual state we're about to send so we can
@@ -2711,6 +2769,7 @@
             if (hasSubscription) seg.classList.remove('disabled');
             else seg.classList.add('disabled');
             if (hint) hint.style.display = hasSubscription ? 'none' : '';
+            if (window.NxSimple) NxSimple.refresh();
         }
 
         async function setMinSeverity(sev) {
@@ -2794,6 +2853,7 @@
                 if (!r.ok) return;
                 var data = await r.json();
                 var subs = data.subscriptions || [];
+                if (window.NxSimple) NxSimple.phones(subs.length);
 
                 // Resolve which row corresponds to THIS browser BEFORE rendering
                 // so the row UI can flag it. Without that flag the user has no
@@ -2935,7 +2995,8 @@
         }
 
         var enableBtnEl = document.getElementById('enableBtn');
-        if (enableBtnEl) enableBtnEl.addEventListener('click', async function () {
+        if (enableBtnEl) enableBtnEl.addEventListener('click', enablePush);
+        async function enablePush() {
             hideStatus();
             if (!ORIGIN_OK) return;
             if (!window.OverdrivePush) {
@@ -2989,10 +3050,11 @@
                 }
                 showStatus('error', BYD.i18n.t('notif.enable_failed', {error: (e && e.message ? e.message : e)}));
             }
-        });
+        }
 
         var disableBtnEl = document.getElementById('disableBtn');
-        if (disableBtnEl) disableBtnEl.addEventListener('click', async function () {
+        if (disableBtnEl) disableBtnEl.addEventListener('click', disablePush);
+        async function disablePush() {
             hideStatus();
             try {
                 if (window.OverdrivePush) await window.OverdrivePush.unsubscribe();
@@ -3012,7 +3074,7 @@
             } catch (e) {
                 showStatus('error', BYD.i18n.t('notif.disable_failed', {error: (e && e.message ? e.message : e)}));
             }
-        });
+        }
 
         var testBtnEl = document.getElementById('testBtn');
         if (testBtnEl) testBtnEl.addEventListener('click', async function () {
@@ -3046,6 +3108,177 @@
                 else showStatus('error', BYD.i18n.t('notif.test_failed', {error: (e && e.message ? e.message : e)}));
             }
         });
+
+
+        // New interface (#1944): the "Alerts" card, and the classic sections folded under "Show advanced options".
+        window.NxSimple = (function () {
+            var tg = null, tgDone = false, phoneCount = null, subsDone = false, phone = null, busy = false, busyOn = true;
+            var FOLD_KEY = 'ot-card-collapsed:notifications.html:';
+            function $(id) { return document.getElementById(id); }
+            function t(k, vars) { return BYD.i18n.t('notif.' + k, vars); }
+            function ui() { return !!document.documentElement.getAttribute('data-od-ui'); }
+            function isCar() { return document.documentElement.classList.contains('is-app-webview'); }
+            // Same three states as the Telegram page badge.
+            function tgState() { return !tg ? null : tg.paired ? 'ok' : tg.configured ? 'pending' : 'unset'; }
+            async function phoneState() {
+                if (!ORIGIN_OK) return 'secure';
+                if (typeof Notification === 'undefined') return isPwaInstalled() ? 'unsupported' : 'install';
+                if (Notification.permission === 'denied') return 'blocked';
+                var sub = null;
+                try { sub = (await getPushSubscription()).sub; } catch (e) {}
+                if (!sub) return 'off';
+                // On only once the server knows this phone: if registering failed, the switch can turn it on again.
+                if (!subsDone) return null;
+                return state.currentSubscriptionId ? 'on' : 'off';
+            }
+            // Car: where alerts go, from the server. Phone: this phone's switch.
+            function carLine() {
+                if (!tgDone || !subsDone) return '';
+                var ts = tgState(), n = phoneCount || 0;
+                if (!n && ts === 'ok') return t('simple_to_tg');
+                if (n) {
+                    // plural() has no English fallback (same workaround as events.js _plural).
+                    var k = 'notif.simple_to_phones' + (ts === 'ok' ? '_tg' : ''), v = BYD.i18n.plural(k, n);
+                    return v !== k ? v : BYD.i18n.t(k + (n === 1 ? '.one' : '.other'), { count: n });
+                }
+                // No count (subscriptions call failed or skipped) or no Telegram status: don't claim "none".
+                return t(phoneCount === null || !tg ? 'simple_state_unknown' : 'simple_state_none');
+            }
+            function render() {
+                var dash = $('nxDash');
+                if (!dash || !window.BYD || !BYD.i18n) return;
+                var ts = tgState(), car = isCar();
+                $('nxTgValue').textContent = ts ? t('simple_tg_' + ts) : '';
+                $('nxSwitch').hidden = car;
+                if (car) {
+                    var none = tgDone && subsDone && !!tg && phoneCount === 0 && ts !== 'ok';
+                    $('nxTitle').textContent = t('simple_title');
+                    $('nxState').textContent = carLine();
+                    dash.classList.toggle('is-on', !!(phoneCount || ts === 'ok'));
+                    $('nxNote').hidden = !none;
+                    $('nxWhen').hidden = $('nxTest').hidden = true;
+                    return;
+                }
+                var on = phone === 'on', live = on && !!state.currentSubscriptionId;
+                $('nxTitle').textContent = t('simple_phone_title');
+                $('nxState').textContent = busy ? t(busyOn ? 'simple_phone_busy' : 'simple_phone_busy_off') : phone ? t('simple_phone_' + phone) : '';
+                $('nxOn').checked = busy ? $('nxOn').checked : on;
+                $('nxOn').disabled = busy || !(on || phone === 'off');
+                dash.classList.toggle('is-on', on);
+                $('nxNote').hidden = true;
+                $('nxWhen').hidden = $('nxTest').hidden = !live;
+                var sev = (state.minSeverity || 'info').toLowerCase(), radios = document.getElementsByName('nxSev');
+                for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === sev;
+                $('nxSevNote').hidden = sev !== 'critical';
+            }
+            async function refresh() { phone = await phoneState(); render(); }
+            async function toggle(on) {
+                if (busy) return;
+                busy = true; busyOn = on; render();
+                try { if (on) await enablePush(); else await disablePush(); }
+                finally { busy = false; await refresh(); }
+            }
+            function ensureLog() { if (ui() && window.NOTIFLOG && !NOTIFLOG.loaded) NOTIFLOG.ensureLoaded(); }
+
+            function head(sec) { return sec.querySelector(':scope > .notif-head, :scope > .r-hero-text'); }
+            function foldKey(sec, i) { return FOLD_KEY + (sec.id || sec.getAttribute('data-tab') + i); }
+            function fold(sec, folded, key) {
+                sec.classList.toggle('nx-folded', folded);
+                sec.querySelector('.nx-chev').setAttribute('aria-expanded', folded ? 'false' : 'true');
+                if (key) { try { localStorage.setItem(key, folded ? '1' : '0'); } catch (e) {} }
+            }
+            function sections() { return document.querySelectorAll('.notif-page-body > .notif-section[data-advanced]'); }
+            // Classic keeps its open sections; the new interface folds them, as other one-page settings do.
+            function applyFolds() {
+                var secs = sections(), on = ui();
+                for (var i = 0; i < secs.length; i++) {
+                    var sec = secs[i], h = head(sec), wired = sec.hasAttribute('data-nx-fold');
+                    if (!h || on === wired) continue;
+                    var chev = sec.querySelector('.nx-chev');
+                    if (on) {
+                        sec.setAttribute('data-nx-fold', foldKey(sec, i));
+                        var title = h.querySelector('h2');
+                        if (!title.id) title.id = 'nxFold' + i;
+                        h.classList.add('nx-fold-head');
+                        chev = document.createElement('span');
+                        chev.className = 'card-collapse-chevron nx-chev';
+                        chev.setAttribute('role', 'button'); chev.setAttribute('tabindex', '0');
+                        chev.setAttribute('aria-labelledby', title.id);
+                        chev.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+                        (sec.classList.contains('r-hero') ? sec : h).appendChild(chev);
+                        var saved = null; try { saved = localStorage.getItem(foldKey(sec, i)); } catch (e) {}
+                        fold(sec, saved !== '0');
+                    } else {
+                        sec.removeAttribute('data-nx-fold'); sec.classList.remove('nx-folded');
+                        h.classList.remove('nx-fold-head');
+                        if (chev) chev.parentNode.removeChild(chev);
+                    }
+                }
+            }
+            // A deep link or a search result opens its section, and shows it in Simple too.
+            function open(sec) {
+                if (!sec || !sec.hasAttribute('data-nx-fold')) return;
+                if (document.documentElement.getAttribute('data-od-ui') === 'simple') sec.setAttribute('data-od-reveal', '1');
+                if (sec.classList.contains('nx-folded')) fold(sec, false, sec.getAttribute('data-nx-fold'));
+            }
+            function deepLink() {
+                if (!ui()) return;
+                var h = (location.hash || '').replace(/^#/, ''), target = window.__OT_NOTIF_SCROLL_TARGET;
+                if (!/^[\w-]+$/.test(h)) return;
+                var secs = target && h === 'vehicle' ? [document.getElementById(target)]
+                    : document.querySelectorAll('.notif-page-body > .notif-section[data-tab="' + h + '"]');
+                for (var i = 0; i < secs.length; i++) open(secs[i]);
+                if (secs[0] && secs[0].getClientRects().length) { try { secs[0].scrollIntoView(true); } catch (e) {} }
+            }
+            function onClick(ev) {
+                var sec = ev.target.closest('.notif-section[data-nx-fold]');
+                if (!sec || ev.target.closest('a, button, input, select, label')) return;
+                if (!ev.target.closest('.nx-fold-head, .nx-chev, .r-hero-icon')) return;
+                fold(sec, !sec.classList.contains('nx-folded'), sec.getAttribute('data-nx-fold'));
+            }
+            function onKey(ev) {
+                if (!ev.target.classList || !ev.target.classList.contains('nx-chev')) return;
+                if (ev.key !== 'Enter' && ev.key !== ' ' && ev.keyCode !== 13 && ev.keyCode !== 32) return;
+                ev.preventDefault();
+                if (!ev.repeat) onClick(ev);
+            }
+            function ready() {
+                subsDone = true;
+                applyFolds(); ensureLog(); refresh();
+                setTimeout(deepLink, 60);
+            }
+            document.addEventListener('DOMContentLoaded', function () {
+                var body = document.querySelector('.notif-page-body');
+                if (!body) return;
+                body.addEventListener('click', onClick);
+                body.addEventListener('keydown', onKey);
+                // Search flashes a row it found: open its folded section first.
+                new MutationObserver(function (muts) {
+                    for (var i = 0; i < muts.length; i++) {
+                        var el = muts[i].target;
+                        if (!el.classList || !el.classList.contains('od-setting-flash')) continue;
+                        var sec = el.closest('.notif-section.nx-folded');
+                        if (sec) { open(sec); try { el.scrollIntoView({ block: 'center' }); } catch (e) {} }
+                    }
+                }).observe(body, { attributes: true, attributeFilter: ['class'], subtree: true });
+            });
+            window.addEventListener('od:ui-mode', function () {
+                // Simple hides the log filters and select toggle: don't leave them active out of sight.
+                if (document.documentElement.getAttribute('data-od-ui') === 'simple' && window.NOTIFLOG && NOTIFLOG.loaded) {
+                    if (NOTIFLOG.selectMode) NOTIFLOG.toggleSelectMode();
+                    if (NOTIFLOG.currentDays || NOTIFLOG._rangeFrom || NOTIFLOG.group || NOTIFLOG.severity) NOTIFLOG.resetFilters();
+                }
+                applyFolds(); ensureLog(); refresh();
+            });
+            window.addEventListener('hashchange', function () { setTimeout(deepLink, 0); });
+            if (window.BYD && BYD.i18n && BYD.i18n.onChange) BYD.i18n.onChange(render);
+            return {
+                render: render, toggle: toggle, ready: ready,
+                telegram: function (s) { tg = s; tgDone = true; render(); },
+                refresh: refresh,
+                phones: function (n) { phoneCount = n; refresh(); }
+            };
+        })();
 
         function escapeHtml(s) {
             return String(s == null ? '' : s)
@@ -3129,6 +3362,7 @@
             // already re-paints it when this device has a saved row; this covers
             // the no-subscription-yet case (renders it in the disabled state).
             renderMinSeverity();
+            if (window.NxSimple) NxSimple.ready();
         })();
     </script>
 </body>
