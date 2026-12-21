@@ -49,6 +49,10 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
     private val queue = ArrayBlockingQueue<JSONObject>(512)
     val drops = AtomicLong()
     val sequence = AtomicLong()
+    val epoch = java.util.UUID.randomUUID().toString()
+    private val rows = AtomicLong()
+    private val throttled = AtomicLong()
+    private val invalid = AtomicLong()
     val producerNanos = AtomicLong()
     private val window = AtomicLong()
     private val emitted = AtomicLong()
@@ -117,6 +121,7 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         val count = emitted.incrementAndGet()
         if ((severity < 5 && category !in critical && count > detail.eventsPerSecond + (if (severity >= 3) 24 else 0)) ||
             (severity < 3 && category !in critical && queue.remainingCapacity() < 32)) {
+            throttled.incrementAndGet()
             drops.incrementAndGet()
             return
         }
@@ -124,36 +129,49 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
             val component = site.substringBefore('#')
             val row = JSONObject().put("session", id).put("process", role).put("pid", pid)
                 .put("tid", clock.tid()).put("timeMs", System.currentTimeMillis()).put("monoNs", now)
-                .put("seq", sequence.incrementAndGet()).put("severity", levels[severity])
+                .put("epoch", epoch).put("rowSeq", rows.incrementAndGet()).put("seq", sequence.incrementAndGet()).put("severity", levels[severity])
                 .put("module", component.substringBefore('.')).put("component", component.substringAfterLast('.'))
                 .put("site", site).put("category", category).put("event", operation)
             if (span != null) {
-                row.put("trace", "$pid-${span.root}").put("span", span.number)
+                row.put("trace", "$epoch-${span.root}").put("span", span.number)
                 span.parent?.let { row.put("parent", it.number) }
             }
             if (failure != null) row.put("stack", safeStack(failure))
             fields?.invoke(row)
             enqueue(row)
         } catch (_: Throwable) {
+            invalid.incrementAndGet()
             drops.incrementAndGet()
         } finally {
             producerNanos.addAndGet(clock.nanos() - now)
         }
     }
 
-    fun receive(row: JSONObject) {
-        require(row.getString("session") == id && row.getString("process") == "camera")
-        if (!closed) enqueue(row)
+    fun report(row: JSONObject) {
+        val lost = drops.get()
+        row.put("dropped", lost).put("throttled", throttled.get()).put("encodingErrors", invalid.get())
+            .put("queueLoss", (lost - throttled.get() - invalid.get()).coerceAtLeast(0))
     }
 
-    private fun enqueue(row: JSONObject) {
-        if (!queue.offer(row)) {
-            drops.incrementAndGet()
-            if (row.optString("severity") == "FATAL") {
-                if (queue.poll() != null) drops.incrementAndGet()
-                if (queue.offer(row)) drops.decrementAndGet()
-            }
+    fun receive(row: JSONObject, draining: Boolean = false): Boolean {
+        require(row.getString("session") == id && row.getString("process") == "camera")
+        if (closed) return false
+        if (row.optString("severity") == "FATAL") return enqueue(row)
+        if (queue.offer(row, if (draining) 200L else 10L, TimeUnit.MILLISECONDS)) return true
+        drops.incrementAndGet()
+        return false
+    }
+
+    @Synchronized private fun enqueue(row: JSONObject): Boolean {
+        if (closed) return false
+        if (queue.offer(row)) return true
+        if (row.optString("severity") == "FATAL") {
+            val victim = queue.firstOrNull { it.optString("severity") != "FATAL" }
+            if (victim != null && queue.remove(victim)) drops.incrementAndGet()
+            if (queue.offer(row)) return true
         }
+        drops.incrementAndGet()
+        return false
     }
 
     fun poll(waitMs: Long = 0): JSONObject? =

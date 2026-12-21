@@ -23,6 +23,114 @@ class DebugCaptureTest {
     private val capture = Capture("one", Detail.EXHAUSTIVE, "app", 12, clock)
     private val site = "trips.TripDatabase#read@TripDatabase.java:123"
 
+    @Test fun finalBatchCanDrainConcurrentlyAndReconnectWithFreshEpoch() {
+        val remote = Capture("one", Detail.EXHAUSTIVE, "camera", 98, clock)
+        assertNotEquals(remote.epoch, Capture("one", Detail.EXHAUSTIVE, "camera", 98, clock).epoch)
+        repeat(512) { capture.event("session", "local") }
+        val consumer = thread {
+            repeat(1025) { checkNotNull(capture.poll(1500)) }
+        }
+        repeat(513) {
+            remote.event("session", if (it == 512) "disconnected" else "operation")
+            val row = remote.poll()!!
+            assertEquals(it + 1L, row.getLong("rowSeq"))
+            assertTrue(capture.receive(row, true))
+        }
+        consumer.join(3000)
+        assertFalse(consumer.isAlive)
+        assertEquals(0, capture.drops.get())
+        assertEquals(0, capture.pending)
+    }
+
+    @Test fun strongerIncidentsPreemptFollowUpAndCooldownAndSurviveLaterNoise() {
+        val root = folder.newFolder()
+        SessionJournal(root, "one", 16L * 1024 * 1024).use { journal ->
+            fun append(second: Int, level: Int) {
+                now = second * 1_000_000_000L
+                capture.event("session", "test", level) { if (level == 3) put("anomaly", "slow_frame") }
+                journal.append(capture.poll()!!)
+            }
+            append(0, 3)
+            append(5, 4)
+            java.util.zip.GZIPInputStream(File(journal.directory, "incident.z").inputStream()).bufferedReader().use {
+                assertEquals(5_000_000_000L, JSONObject(it.readLine()).getLong("triggerNs"))
+            }
+            append(40, 5)
+            append(140, 4)
+            append(240, 3)
+            journal.finish("stopped")
+        }
+        val context = contents(SessionJournal.history(root).single()).getValue("context.jsonl").trim().lines()
+        assertEquals(40_000_000_000L, JSONObject(context.first()).getLong("triggerNs"))
+        assertEquals(listOf("WARN", "ERROR", "FATAL"), context.drop(1).map { JSONObject(it).getString("severity") })
+    }
+
+    @Test fun remoteCrashEvictsOrdinaryRowAndDoesNotReleaseLocalCrashWait() {
+        capture.event("session", "uncaught", 5)
+        repeat(511) { capture.event("session", "normal") }
+        val remote = Capture("one", Detail.EXHAUSTIVE, "camera", 98, clock)
+        remote.event("session", "uncaught", 5)
+        assertTrue(capture.receive(remote.poll()!!))
+        assertEquals(1L, capture.drops.get())
+        val rows = generateSequence { capture.poll() }.toList()
+        assertEquals(512, rows.size)
+        assertEquals("camera", rows.last().getString("process"))
+        SessionJournal(folder.newFolder(), "one", 16L * 1024 * 1024).use { journal ->
+            journal.append(rows.last())
+            assertEquals(1L, journal.crashFlushed.count)
+            assertTrue(File(journal.directory, "incident.part").mkdir())
+            now += 100_000_000_000L
+            rows.first().put("monoNs", now)
+            assertThrows(IOException::class.java) { journal.append(rows.first()) }
+            assertEquals(0L, journal.crashFlushed.count)
+            val lines = journal.directory.listFiles()!!.single { it.extension == "jsonl" }.readLines()
+            assertEquals(listOf("camera", "app"), lines.map { JSONObject(it).getString("process") })
+        }
+    }
+
+    @Test fun contextSurvivesRotationAndExcludesDistantEvents() {
+        val root = folder.newFolder()
+        SessionJournal(root, "one", 16L * 1024 * 1024, 1024).use { journal ->
+            for (second in 0..100) {
+                now = second * 1_000_000_000L
+                capture.event("session", "test", if (second == 70) 4 else 2)
+                journal.append(capture.poll()!!)
+            }
+            journal.finish("stopped")
+        }
+        val rows = contents(SessionJournal.history(root).single()).getValue("context.jsonl")
+            .trim().lines().map { JSONObject(it) }
+        assertTrue(rows.first().getBoolean("followUpComplete"))
+        assertEquals(81, rows.first().getInt("rows"))
+        assertEquals(10_000_000_000L, rows[1].getLong("monoNs"))
+        assertEquals(90_000_000_000L, rows.last().getLong("monoNs"))
+    }
+
+    @Test fun reducedArchiveExcludesIdentityWallTimeAndUnexpectedStrings() {
+        val root = folder.newFolder()
+        val marker = "sample_private_value"
+        SessionJournal(root, "one", 1048576, 1024).use { journal ->
+            capture.event("metrics", "test", site = marker) {
+                put("stack", marker).put("rssKb", marker).put("cpuPct", 17)
+                put("hardware", JSONObject().put("name", marker))
+            }
+            journal.append(capture.poll()!!)
+            journal.finish("stopped")
+        }
+        val output = ByteArrayOutputStream()
+        SessionJournal.export(SessionJournal.history(root).single(), output, false)
+        ZipInputStream(output.toByteArray().inputStream()).use { input ->
+            assertEquals("events-00000000.jsonl", input.nextEntry.name)
+            val text = input.readBytes().toString(Charsets.UTF_8)
+            assertFalse(text.contains(marker))
+            assertFalse(text.contains("timeMs"))
+            assertEquals(0, JSONObject(text).getLong("monoNs"))
+            assertEquals(17, JSONObject(text).getInt("cpuPct"))
+            assertEquals("summary.json", input.nextEntry.name)
+            assertFalse(input.readBytes().toString(Charsets.UTF_8).contains(marker))
+        }
+    }
+
     @Test fun filteringAndNestedSpans() {
         val low = Capture("one", Detail.STANDARD, "app", 12, clock)
         for (level in 0..5) low.event("test", "call", level)
@@ -171,9 +279,28 @@ class DebugCaptureTest {
         assertEquals("before", JSONObject(zip.values.first()).getString("event"))
     }
 
-    private fun contents(dir: File): Map<String, String> {
+    @Test fun damagedIncidentAndSegmentDoNotBlockEitherExport() {
+        val root = folder.newFolder()
+        SessionJournal(root, "bad", 16L * 1024 * 1024, 1).use { journal ->
+            repeat(3) { capture.event("metrics", "test", 4); journal.append(capture.poll()!!) }
+            journal.finish("stopped")
+        }
+        val dir = SessionJournal.history(root).single()
+        File(dir, "incident.z").writeText("broken")
+        dir.listFiles()!!.filter { it.extension == "gz" }.sorted()[1].writeText("broken")
+        val full = contents(dir)
+        assertFalse(full.containsKey("context.jsonl"))
+        assertTrue(JSONObject(full.getValue("summary.json")).getBoolean("skippedContext"))
+        val reduced = contents(dir, false)
+        val summary = JSONObject(reduced.getValue("summary.json"))
+        assertEquals(1, summary.getInt("skippedSegments"))
+        assertEquals(2, summary.getInt("events"))
+        assertFalse(reduced.containsKey("context.jsonl"))
+    }
+
+    private fun contents(dir: File, full: Boolean = true): Map<String, String> {
         val out = ByteArrayOutputStream()
-        SessionJournal.export(dir, out)
+        SessionJournal.export(dir, out, full)
         val result = linkedMapOf<String, String>()
         ZipInputStream(out.toByteArray().inputStream()).use { zip ->
             while (true) {

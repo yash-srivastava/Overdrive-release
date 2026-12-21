@@ -12,6 +12,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
@@ -26,7 +27,10 @@ internal class SessionJournal(
         timeZone = TimeZone.getTimeZone("UTC")
     }.format(Date())
     val directory = File(root, "$date-$id")
+    val crashFlushed = CountDownLatch(1)
     private val summary = Summary()
+    private val incident = if (quota >= 16 * 1024 * 1024) IncidentHistory(directory) else null
+    private val reserveBytes = 2L * segmentSize + 256 * 1024 + if (incident == null) 0 else 1200 * 1024
     private var index = 0
     private var length = 0
     private var file = segment()
@@ -58,14 +62,14 @@ internal class SessionJournal(
         var used = root.walk().filter { it.isFile }.sumOf { it.length() }
         // Keep room for the open file, its compression copy and the bounded summary.
         for (old in candidates) {
-            if (used + 2L * segmentSize + 256 * 1024 <= quota) break
+            if (used + reserveBytes <= quota) break
             val size = old.walk().filter { it.isFile }.sumOf { it.length() }
             val own = old.parentFile == directory
             if (!old.deleteRecursively()) throw IOException("Retention failed")
             if (own) rotatedOut++
             used -= size
         }
-        check(used + 2L * segmentSize + 256 * 1024 <= quota)
+        check(used + reserveBytes <= quota)
     }
 
     fun checkSpace() {
@@ -88,6 +92,12 @@ internal class SessionJournal(
         buffer!!.write(data)
         length += data.size
         bytes += data.size
+        if (row.optString("severity") == "FATAL") {
+            // The crash handler has only 350 ms. Do not make it wait for snapshot compression.
+            flush(true)
+            if (row.optString("event") == "uncaught" && row.optString("process") == "app") crashFlushed.countDown()
+        }
+        incident?.observe(row, data)
     }
 
     fun flush(sync: Boolean) {
@@ -108,6 +118,7 @@ internal class SessionJournal(
     }
 
     fun finish(reason: String) {
+        incident?.finish()
         seal()
         save(directory, summary.json(reason).put("rotatedOut", rotatedOut))
     }
@@ -186,15 +197,20 @@ internal class SessionJournal(
             return dirs.filter { File(it, "summary.json").isFile }.sortedByDescending { it.lastModified() }
         }
 
-        fun export(dir: File, output: OutputStream) {
+        fun export(dir: File, output: OutputStream, full: Boolean = true) {
             check(!File(dir, "recording").exists())
             ZipOutputStream(output.buffered()).use { zip ->
                 val report = JSONObject(File(dir, "summary.json").readText())
                 val buffer = ByteArray(MAX_SEGMENT + 1)
+                val metrics = if (full) null else MetricsExport(zip)
                 var skipped = 0
                 for (file in segments(dir)) {
                     val size = load(file, buffer)
                     if (size < 0) { skipped++; continue }
+                    if (metrics != null) {
+                        buffer.inputStream(0, size).bufferedReader().forEachLine { metrics.accept(it) }
+                        continue
+                    }
                     zip.putNextEntry(ZipEntry(file.name.removeSuffix(".gz")))
                     if (file.extension == "gz") zip.write(buffer, 0, size)
                     else buffer.inputStream(0, size).bufferedReader().forEachLine { line ->
@@ -202,8 +218,22 @@ internal class SessionJournal(
                         zip.write((line + "\n").toByteArray())
                     }
                 }
+                report.put("skippedSegments", skipped)
+                if (metrics != null) {
+                    metrics.finish(report)
+                    return
+                }
+                val incident = File(dir, "incident.z")
+                if (incident.isFile) {
+                    val size = load(incident, buffer)
+                    if (size < 0) report.put("skippedContext", true)
+                    else {
+                        zip.putNextEntry(ZipEntry("context.jsonl"))
+                        zip.write(buffer, 0, size)
+                    }
+                }
                 zip.putNextEntry(ZipEntry("summary.json"))
-                zip.write(report.put("skippedSegments", skipped).toString(2).toByteArray())
+                zip.write(report.toString(2).toByteArray())
             }
         }
     }

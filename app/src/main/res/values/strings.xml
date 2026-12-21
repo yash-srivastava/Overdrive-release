@@ -2042,6 +2042,9 @@
     <string name="debug_capture_detailed">Detailed</string>
     <string name="debug_capture_exhaustive">Exhaustive</string>
     <string name="debug_capture_export">Export session as ZIP</string>
+    <string name="debug_capture_privacy">Metrics uses relative times and selected counters. Full includes timestamps, lifecycle events and code stacks that may reveal routines. Review the file before sharing.</string>
+    <string name="debug_capture_reduced">Metrics</string>
+    <string name="debug_capture_full">Full ZIP</string>
     <string name="debug_capture_pick">Choose a session (UTC)</string>
     <string name="debug_capture_missing_picker">No local document picker is available.</string>
     <string name="settings_privacy_overline_diagnostics">DIAGNOSTICS</string>

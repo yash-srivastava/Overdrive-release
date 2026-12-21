@@ -24,18 +24,39 @@ import com.overdrive.app.diagnostics.DebugControls.State
 import java.io.File
 
 internal class DebugPanel(private val fragment: Fragment, private val sessions: DebugControls) {
+    private var full = false
     private var selected: String? = null
     private val picker = fragment.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uri = result.data?.data
         if (result.resultCode == Activity.RESULT_OK && uri != null && selected != null) {
-            sessions.export(fragment.requireContext(), File(selected!!), uri)
+            sessions.export(fragment.requireContext(), File(selected!!), uri, full)
         }
         selected = null
     }
 
-    fun save(out: Bundle) = out.putString("captureExport", selected)
+    fun save(out: Bundle) {
+        out.putString("captureExport", selected)
+        out.putBoolean("captureFull", full && selected != null)
+    }
+
+    private fun choose(file: File, includeDetails: Boolean) {
+        selected = file.path
+        full = includeDetails
+        try {
+            picker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/zip"
+                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                putExtra(Intent.EXTRA_TITLE, if (full) "OverDrive-${file.name}.zip" else "OverDrive-metrics.zip")
+            })
+        } catch (_: ActivityNotFoundException) {
+            selected = null
+            Toast.makeText(fragment.requireContext(), R.string.debug_capture_missing_picker, Toast.LENGTH_LONG).show()
+        }
+    }
 
     fun bind(view: View, saved: Bundle?) {
+        full = saved?.getBoolean("captureFull") == true
         selected = saved?.getString("captureExport")
         view.findViewById<ViewStub>(R.id.debugModeCard).inflate()
         val context = view.context
@@ -84,17 +105,11 @@ internal class DebugPanel(private val fragment: Fragment, private val sessions: 
             MaterialAlertDialogBuilder(context).setTitle(R.string.debug_capture_pick)
                 .setItems(labels) { _, index ->
                     val file = files[index]
-                    selected = file.path
-                    try {
-                        picker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "application/zip"
-                            putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-                            putExtra(Intent.EXTRA_TITLE, "OverDrive-${file.name}.zip")
-                        })
-                    } catch (_: ActivityNotFoundException) {
-                        Toast.makeText(context, R.string.debug_capture_missing_picker, Toast.LENGTH_LONG).show()
-                    }
+                    MaterialAlertDialogBuilder(context)
+                        .setMessage(R.string.debug_capture_privacy)
+                        .setPositiveButton(R.string.debug_capture_reduced) { _, _ -> choose(file, false) }
+                        .setNeutralButton(R.string.debug_capture_full) { _, _ -> choose(file, true) }
+                        .setNegativeButton(android.R.string.cancel, null).show()
                 }.show()
         }
         fun render() {

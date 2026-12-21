@@ -5,12 +5,12 @@ import android.os.SystemClock
 import java.io.File
 import java.io.OutputStream
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 internal object DebugSessions : DebugControls() {
     override fun stored(root: File) = SessionJournal.history(root)
-    override fun archive(directory: File, out: OutputStream) = SessionJournal.export(directory, out)
+    override fun archive(directory: File, out: OutputStream, full: Boolean) =
+        SessionJournal.export(directory, out, full)
 
     override fun record(root: File, level: Int, limitMiB: Int) {
         val id = UUID.randomUUID().toString()
@@ -21,13 +21,12 @@ internal object DebugSessions : DebugControls() {
     }
 
     private fun record(capture: Capture, journal: SessionJournal, limitMiB: Int) {
-        val flushed = CountDownLatch(1)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         val writer = Thread.currentThread()
         val handler = Thread.UncaughtExceptionHandler { thread, error ->
             try {
                 DebugTrace.fatal(error)
-                if (thread !== writer) flushed.await(350, TimeUnit.MILLISECONDS)
+                if (thread !== writer) journal.crashFlushed.await(350, TimeUnit.MILLISECONDS)
             } finally {
                 previous?.uncaughtException(thread, error)
             }
@@ -61,11 +60,9 @@ internal object DebugSessions : DebugControls() {
                 val cpu = AndroidClock.threadCpuNanos()
                 if (row != null) journal.append(row)
                 val now = SystemClock.elapsedRealtime()
-                val fatal = row?.optString("severity") == "FATAL"
-                if (now >= nextFlush || fatal) {
-                    journal.flush(now >= nextSync || fatal)
+                if (now >= nextFlush) {
+                    if (row?.optString("severity") != "FATAL") journal.flush(now >= nextSync)
                     nextFlush = now + 500
-                    if (fatal && row?.optString("event") == "uncaught" && row.optString("process") == "app") flushed.countDown()
                     if (now >= nextSync) {
                         journal.checkSpace()
                         capture.event("overhead", "writer", site = "diagnostics.DebugSessions#record") {
@@ -86,10 +83,10 @@ internal object DebugSessions : DebugControls() {
             recording.postValue(null)
             if (Thread.getDefaultUncaughtExceptionHandler() === handler) Thread.setDefaultUncaughtExceptionHandler(previous)
             sampler.close()
-            feed.close()
+            feed.finish { capture.poll(10)?.let(journal::append) }
         }
         while (true) journal.append(capture.poll() ?: break)
-        capture.event("session", "stop", site = "diagnostics.DebugSessions#record") { put("dropped", capture.drops.get()) }
+        capture.event("session", "stop", site = "diagnostics.DebugSessions#record") { capture.report(this) }
         capture.closed = true
         while (true) journal.append(capture.poll() ?: break)
         journal.finish("stopped")

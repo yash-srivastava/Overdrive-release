@@ -43,8 +43,15 @@ object DaemonFeed {
                                 DebugTrace.active = null
                                 DebugTrace.sampler = null
                                 sampler.close()
-                                capture.event("session", "disconnected", site = "diagnostics.DaemonFeed#serve") { put("dropped", capture.drops.get()) }
-                                capture.closed = true
+                                // The final marker must fit even with 512 queued records.
+                                repeat(capture.pending) {
+                                    val row = capture.poll()
+                                    if (row != null) output.print(row.toString() + "\n")
+                                }
+                                capture.event("session", "disconnected", site = "diagnostics.DaemonFeed#serve") {
+                                    capture.report(this)
+                                }
+                                synchronized(capture) { capture.closed = true }
                             }
                             var sent = 0
                             while (end || sent < 160) {
@@ -77,6 +84,10 @@ internal class FeedReader(private val capture: Capture, private val changed: (Bo
     @Volatile private var peer: Socket? = null
     private val thread = Thread(::run, "DiagnosticBridge")
 
+    @Volatile private var batches = 0L
+    @Volatile private var bridgeCpu = 0L
+    @Volatile private var bridgeNs = 0L
+
     fun start() = thread.start()
 
     private fun run() {
@@ -103,15 +114,27 @@ internal class FeedReader(private val capture: Capture, private val changed: (Bo
                     while (true) {
                         val end = stopping
                         output.println(if (end) "stop" else "next")
+                        val started = android.os.SystemClock.elapsedRealtimeNanos()
+                        val cpu = android.os.Debug.threadCpuTimeNanos()
+                        var acknowledged = false
                         var n = 0
                         while (true) {
                             val line = input.boundedLine(96 * 1024)
                             if (line == ".") break
-                            check(++n <= 512)
-                            capture.receive(JSONObject(line))
+                            check(++n <= if (end) 1024 else 512)
+                            val row = JSONObject(line)
+                            if (capture.receive(row, end) && end && row.optString("event") == "disconnected") {
+                                acknowledged = true
+                            }
                         }
-                        if (end) return
-                        if (n < 160) stop.await(200, TimeUnit.MILLISECONDS)
+                        batches++
+                        bridgeCpu += android.os.Debug.threadCpuTimeNanos() - cpu
+                        bridgeNs += android.os.SystemClock.elapsedRealtimeNanos() - started
+                        if (end) {
+                            if (!acknowledged) capture.event("session", "incomplete_tail", 3)
+                            return
+                        }
+                        if (n < 160) stop.await(if (n == 0) 500 else 200, TimeUnit.MILLISECONDS)
                     }
                 }
             } catch (error: Exception) {
@@ -126,11 +149,20 @@ internal class FeedReader(private val capture: Capture, private val changed: (Bo
         }
     }
 
-    override fun close() {
+    override fun close() = finish { thread.join(10) }
+
+    fun finish(consume: () -> Unit) {
         stop.countDown()
-        thread.join(900)
+        val deadline = System.nanoTime() + 1_500_000_000L
+        try {
+            while (thread.isAlive && System.nanoTime() < deadline) consume()
+        } finally {
+            if (thread.isAlive) runCatching { peer?.close() }
+        }
+        capture.event("overhead", "transport") {
+            put("batches", batches).put("bridgeCpuNs", bridgeCpu).put("bridgeNs", bridgeNs)
+        }
         if (thread.isAlive) {
-            runCatching { peer?.close() }
             thread.join(250)
             capture.event("session", "daemon_drain_timeout", 3, "diagnostics.FeedReader#close")
         }

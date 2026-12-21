@@ -32,6 +32,7 @@ internal class Summary {
     private val severities = mutableMapOf<String, Long>()
     private val peaks = mutableMapOf<String, Long>()
     private val drops = mutableMapOf<String, Long>()
+    private val integrity = mutableMapOf<String, Long>()
     private var first = Long.MAX_VALUE
     private var last = 0L
     private var count = 0L
@@ -68,8 +69,16 @@ internal class Summary {
                 row.put("anomaly", "repeated_call")
             }
         }
-        if (row.has("anomaly")) increment(alerts, row.optString("anomaly") + "/" + key)
-        if (row.has("dropped")) drops["$process/${row.optInt("pid")}"] = row.optLong("dropped")
+        val flags = row.optJSONArray("anomalies")
+        if (flags != null) {
+            for (i in 0 until flags.length()) increment(alerts, flags.getString(i) + "/" + key)
+        } else if (row.has("anomaly")) increment(alerts, row.optString("anomaly") + "/" + key)
+        if (row.optString("event") in issues) increment(integrity, row.getString("event"))
+        if (row.has("dropped")) {
+            val source = "$process/" + row.optString("epoch", row.optInt("pid").toString())
+            if (drops.size < 256 || source in drops) drops[source] = row.optLong("dropped")
+            else integrity["sourceLimit"] = 1L
+        }
         for (field in metrics) if (row.has(field)) {
             val name = if (field == "maxFrameNs") "$process/${row.optString("site")}/$field" else "$process/$field"
             peaks[name] = maxOf(peaks[name] ?: 0, row.optLong(field))
@@ -79,7 +88,7 @@ internal class Summary {
     fun json(reason: String): JSONObject {
         val top = JSONObject()
         operations.entries.sortedByDescending { it.value.total }.take(40).forEach { top.put(it.key, it.value.json()) }
-        return JSONObject().put("schema", 1).put("session", session).put("detail", detail)
+        return JSONObject().put("integrity", JSONObject(integrity)).put("schema", 1).put("session", session).put("detail", detail)
             .put("system", system).put("reason", reason).put("events", count)
             .put("startMs", if (count > 0) first else 0).put("endMs", last)
             .put("categories", JSONObject(categories)).put("severities", JSONObject(severities))
@@ -88,6 +97,7 @@ internal class Summary {
     }
 
     companion object {
+        private val issues = setOf("incomplete_tail", "daemon_unavailable", "daemon_drain_timeout", "coverage_gap")
         private val expectedFast = setOf("render", "camera")
         private val metrics = listOf("rssKb", "heapBytes", "nativeBytes", "threads", "fds", "cpuPct",
             "maxFrameNs", "delayMs", "queue", "sampleNs", "writeNs", "pending")
