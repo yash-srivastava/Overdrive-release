@@ -7,14 +7,15 @@ import kotlin.concurrent.thread
 class PipelineStatsTest {
     @Test fun stageEvidenceIsWindowedAndClockedOncePerEdge() {
         val stats = PipelineStats()
-        stats.generation(5)
         stats.edge(1000)
         stats.add(PipelineStats.ACQUIRED, -1, 1200)
+        stats.generation(5)
         stats.add(PipelineStats.ACQUIRED, -1, 1300)
         for (ms in listOf(1, 5, 16, 33, 67, 610)) stats.add(PipelineStats.CODEC_INPUT, ms * 1_000_000L)
         stats.add(PipelineStats.QUEUE_REPLACED, -1)
         val row = stats.drain(5000)!!
         assertEquals(5, row.getInt("generation"))
+        assertEquals(0, row.getInt("generationChanges"))
         assertEquals("record_queue_replaced", row.getString("anomaly"))
         val stages = row.getJSONObject("stages")
         assertEquals(200, stages.getJSONObject("acquired").getInt("firstAfterAccMs"))
@@ -34,8 +35,10 @@ class PipelineStatsTest {
         assertEquals(0, PipelineStats.startWrite())
         val stats = PipelineStats()
         val workers = List(4) { thread { repeat(25000) { stats.add(PipelineStats.WRITE, -1) } } }
+        fun drain() = stats.drain(10)?.getJSONObject("stages")?.getJSONObject("write")?.getInt("count") ?: 0
+        var total = 0
+        repeat(100) { total += drain() }
         workers.forEach { it.join() }
-        val row = stats.drain(1000)!!
-        assertEquals(100000, row.getJSONObject("stages").getJSONObject("write").getInt("count"))
+        assertEquals(100000, total + drain())
     }
 }

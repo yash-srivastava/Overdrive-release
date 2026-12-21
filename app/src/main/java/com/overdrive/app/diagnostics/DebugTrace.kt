@@ -26,7 +26,7 @@ object DebugTrace {
 
     @JvmStatic fun tripResult(token: Any?, trip: Any?, error: Exception?, result: Int) {
         val span = token as? Capture.Span ?: return
-        span.trip = trip?.let { span.owner.vehicle.tripId(it) }
+        span.trip = try { trip?.let { span.owner.vehicle.tripId(it) } } catch (_: Throwable) { null }
         span.outcome = when {
             error != null -> "failed"
             result < 0 -> "unavailable"

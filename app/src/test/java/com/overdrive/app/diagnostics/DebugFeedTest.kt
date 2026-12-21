@@ -33,6 +33,21 @@ class DebugFeedTest {
         assertFalse(rows[2].getBoolean("success"))
     }
 
+    @Test fun brokenAliasCannotMaskATripResultOrLeakItsSpan() {
+        DebugTrace.active = capture
+        val trip = object { override fun hashCode(): Int = throw AssertionError("alias") }
+        val parent = DebugTrace.httpStart()
+        DebugTrace.tripResult(DebugTrace.tripStart(true), trip, null, 1)
+        val success = capture.poll()!!
+        assertFalse(success.has("trip"))
+        assertTrue(success.getBoolean("success"))
+        DebugTrace.tripResult(DebugTrace.tripStart(false), trip, IOException("write"), 0)
+        assertEquals("failed", capture.poll()!!.getString("outcome"))
+        assertSame(parent, capture.currentSpan())
+        DebugTrace.httpEnd(parent, 200, null, 0)
+        assertNull(capture.currentSpan())
+    }
+
     @Test fun parkedCadenceRequiresOneGenerationAndGenuineEnergyBookends() {
         DebugTrace.active = capture
         VehicleTrace.poll(1, 1, 90000, false, 0, true)

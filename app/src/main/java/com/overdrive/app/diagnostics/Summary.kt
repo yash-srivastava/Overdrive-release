@@ -73,7 +73,12 @@ internal class Summary {
         if (flags != null) {
             for (i in 0 until flags.length()) increment(alerts, flags.getString(i) + "/" + key)
         } else if (row.has("anomaly")) increment(alerts, row.optString("anomaly") + "/" + key)
-        if (row.optString("event") in issues) increment(integrity, row.getString("event"))
+        val event = row.optString("event")
+        if (event in issues) increment(integrity, event)
+        if (event != "coverage_gap" && (row.optString("anomaly") == "coverage_gap" ||
+                (flags != null && (0 until flags.length()).any { flags.optString(it) == "coverage_gap" }))) {
+            increment(integrity, "coverage_gap")
+        }
         if (row.has("dropped")) {
             val source = "$process/" + row.optString("epoch", row.optInt("pid").toString())
             if (drops.size < 256 || source in drops) drops[source] = row.optLong("dropped")

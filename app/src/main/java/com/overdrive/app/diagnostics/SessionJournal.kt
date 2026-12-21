@@ -12,6 +12,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
@@ -26,6 +27,7 @@ internal class SessionJournal(
         timeZone = TimeZone.getTimeZone("UTC")
     }.format(Date())
     val directory = File(root, "$date-$id")
+    val crashFlushed = CountDownLatch(1)
     private val summary = Summary()
     private val incident = if (quota >= 16 * 1024 * 1024) IncidentHistory(directory) else null
     private val reserveBytes = 2L * segmentSize + 256 * 1024 + if (incident == null) 0 else 1200 * 1024
@@ -88,9 +90,14 @@ internal class SessionJournal(
             buffer = stream!!.buffered(32 * 1024)
         }
         buffer!!.write(data)
-        incident?.observe(row, data)
         length += data.size
         bytes += data.size
+        if (row.optString("severity") == "FATAL") {
+            // The crash handler has only 350 ms. Do not make it wait for snapshot compression.
+            flush(true)
+            if (row.optString("event") == "uncaught" && row.optString("process") == "app") crashFlushed.countDown()
+        }
+        incident?.observe(row, data)
     }
 
     fun flush(sync: Boolean) {

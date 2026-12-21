@@ -25,7 +25,7 @@ class PipelineStats internal constructor() {
 
     @Synchronized internal fun generation(id: Long) {
         if (id != generation) {
-            if (changed) transitions++
+            if (generation >= 0 && changed) transitions++
             generation = id
         }
     }
@@ -55,13 +55,15 @@ class PipelineStats internal constructor() {
     @Synchronized internal fun sample() = samples++ and 15 == 0
 
     internal fun drain(ms: Long): JSONObject? {
+        // Producers can hold camera locks. Only swap the arrays under their monitor.
+        val next = LongArray(names.size * WIDTH)
         val data: LongArray
         val id: Long
         val mixed: Int
         synchronized(this) {
             if (!changed) return null
             data = counts
-            counts = LongArray(data.size)
+            counts = next
             id = generation
             mixed = transitions
             transitions = 0

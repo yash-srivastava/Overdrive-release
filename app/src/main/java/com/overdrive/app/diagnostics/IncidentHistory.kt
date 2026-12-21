@@ -11,6 +11,7 @@ internal class IncidentHistory(private val directory: File, private val limit: I
     private var latest = 0L
     private var trigger = -1L
     private var until = -1L
+    private var priority = -1
     private var cooldown = -1L
     private var clipped = false
     private var clippedAt = -1L
@@ -28,13 +29,20 @@ internal class IncidentHistory(private val directory: File, private val limit: I
             clippedAt = old.time
             if (ring.isEmpty()) break
         }
-        if (until >= 0) {
+        // A more severe incident takes over even during follow-up or cooldown.
+        val rank = when (row.optString("severity")) {
+            "FATAL" -> 2
+            "ERROR" -> 1
+            else -> if (row.has("anomaly")) 0 else -1
+        }
+        if (until >= 0 && rank <= priority) {
             if (post + data.size <= limit / 2) {
                 selected.add(data)
                 post += data.size
             } else clipped = true
-        } else if (latest >= cooldown && (row.has("anomaly") ||
-                row.optString("severity") in failures)) {
+        } else if (rank >= 0 && (rank > priority || (rank == priority && latest >= cooldown))) {
+            priority = rank
+            selected.clear()
             trigger = latest
             until = trigger + 20 * SECOND
             cooldown = trigger + 90 * SECOND
@@ -64,6 +72,5 @@ internal class IncidentHistory(private val directory: File, private val limit: I
 
     private companion object {
         const val SECOND = 1_000_000_000L
-        val failures = setOf("ERROR", "FATAL")
     }
 }

@@ -1,6 +1,7 @@
 package com.overdrive.app.byd;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.After;
@@ -179,13 +180,16 @@ public class SignalHubParkedReadsTest {
                 at = source.indexOf("pollScheduler.scheduleWithFixedDelay(", at + 1)) {
             String call = source.substring(at, source.indexOf(';', at));
             // On 2026-12-05 the ACC edge restarted the poll with a copy of its task that never logged the summary.
-            assertTrue(call, call.contains("pollTick(schedulerGeneration)"));
+            String state = schedules == 0 ? "scheduledOn" : "isOn";
+            assertTrue(call, call.contains("pollTick(schedulerGeneration, " + state + ", interval)"));
             schedules++;
         }
         assertEquals("startPolling and the ACC edge's restart", 2, schedules);
-        int tick = source.indexOf("private void pollTick(long schedulerGeneration) {");
+        int tick = source.indexOf("private void pollTick(long schedulerGeneration, boolean scheduledOn, long interval) {");
         String body = source.substring(tick, source.indexOf("\n    }\n", tick));
         assertTrue(body, body.contains("logSignalHubSummary();"));
+        assertTrue(body, body.contains("VehicleTrace.poll(diagnosticStart, schedulerGeneration, interval, scheduledOn,"));
+        assertFalse(body, body.contains("accIsOn"));
         // The DiLink 3/4 speed device's generic listener is the one that decodes its pushes.
         assertTrue(source.contains("BydDeviceHelper.registerListener(speedDevice, this::onSpeedCallback)"));
     }

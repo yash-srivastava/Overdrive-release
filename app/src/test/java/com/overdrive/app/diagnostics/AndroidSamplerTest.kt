@@ -139,6 +139,58 @@ class AndroidSamplerTest {
         assertEquals(7, replaced.getJSONArray("startedTids").getInt(0))
     }
 
+    @Test fun fractionalSaturationSkipsStackWalkAndGapsCountEvenAsSecondaryAlarms() {
+        val probe = SystemPressure(1000)
+        fun busy(pct: Double) = probe.observe(JSONObject().put("cpuBusyPct", JSONObject().put("cpu", pct)))
+        assertFalse(busy(95.0))
+        assertTrue(busy(95.1))
+        assertTrue(busy(99.9))
+        val row = JSONObject().put("event", "process")
+        probe.clocks(JSONObject(), 0, 0, 0)
+        probe.clocks(row, 3000, 3000, 9000)
+        assertEquals("clock_jump", row.getString("anomaly"))
+        val summary = Summary()
+        summary.accept(row)
+        assertEquals(1, summary.json("stopped").getJSONObject("integrity").getInt("coverage_gap"))
+    }
+
+    @Test fun largeTaskSetKeepsLateCameraRolesAndTracksIdentityBeyondOutputLimit() {
+        val root = folder.newFolder()
+        val tasks = File(root, "self/task")
+        val fields = List(45) { "2" }.joinToString(" ")
+        fun task(dir: File, name: String) {
+            dir.mkdirs()
+            File(dir, "stat").writeText("${dir.name} ($name) $fields")
+        }
+        repeat(200) { task(File(tasks, "$it"), "private") }
+        val ordered = tasks.listFiles()!!.toList()
+        val late = ordered.takeLast(5)
+        val roles = listOf("GLThread", "GL-RenderLoop", "GL-EncoderLane", "GpuEncoderDrainer", "GpuDiskWriter")
+        for ((dir, role) in late.zip(roles)) {
+            task(dir, if (role == "GLThread") "GLThread 483" else role.take(15))
+            File(dir, "schedstat").writeText("100 20 1")
+        }
+        val proc = ProcessStats(root)
+        proc.read(JSONObject(), true)
+        val removed = ordered[193]
+        assertTrue(removed.deleteRecursively())
+        task(File(tasks, "400"), "private")
+        late.forEach { File(it, "schedstat").writeText("110 23 2") }
+        val row = JSONObject()
+        proc.read(row, true)
+        val details = row.getJSONArray("tasks")
+        assertEquals(192, details.length())
+        assertTrue(row.getBoolean("taskDetailsLimited"))
+        assertFalse(row.getBoolean("taskScanLimited"))
+        assertEquals(roles.toSet(), (0 until details.length()).mapNotNull {
+            details.getJSONObject(it).opt("role") as? String
+        }.toSet())
+        assertEquals(15, row.getLong("waitNs"))
+        assertEquals(removed.name.toInt(), row.getJSONArray("endedTids").getInt(0))
+        assertEquals(400, row.getJSONArray("startedTids").getInt(0))
+        assertFalse(row.toString().contains("private"))
+    }
+
     @Test fun growthRequiresEvidenceAndGc() {
         val trend = Trends()
         repeat(7) { assertNull(trend.observe(it * 3000000L, 0, 20, 3)) }

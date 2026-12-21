@@ -169,20 +169,22 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
     fun receive(row: JSONObject, draining: Boolean = false): Boolean {
         require(row.getString("session") == id && row.getString("process") == "camera")
         if (closed) return false
+        if (row.optString("severity") == "FATAL") return enqueue(row)
         if (queue.offer(row, if (draining) 200L else 10L, TimeUnit.MILLISECONDS)) return true
         drops.incrementAndGet()
         return false
     }
 
-    @Synchronized private fun enqueue(row: JSONObject) {
-        if (closed) return
-        if (!queue.offer(row)) {
-            drops.incrementAndGet()
-            if (row.optString("severity") == "FATAL") {
-                if (queue.poll() != null) drops.incrementAndGet()
-                if (queue.offer(row)) drops.decrementAndGet()
-            }
+    @Synchronized private fun enqueue(row: JSONObject): Boolean {
+        if (closed) return false
+        if (queue.offer(row)) return true
+        if (row.optString("severity") == "FATAL") {
+            val victim = queue.firstOrNull { it.optString("severity") != "FATAL" }
+            if (victim != null && queue.remove(victim)) drops.incrementAndGet()
+            if (queue.offer(row)) return true
         }
+        drops.incrementAndGet()
+        return false
     }
 
     fun poll(waitMs: Long = 0): JSONObject? =
