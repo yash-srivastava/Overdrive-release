@@ -335,17 +335,17 @@
     <string name="reset_cat_soh">Калибровка SOH</string>
     <string name="reset_cat_soh_desc">Заново определяет номинальную ёмкость и берёт за основу оценку состояния батареи из BMS</string>
     <string name="reset_cat_abrp_token">Токен ABRP</string>
-    <string name="reset_cat_abrp_token_desc">Отключает передачу телеметрии в ABRP до повторной привязки</string>
+    <string name="reset_cat_abrp_token_desc">Отключает передачу данных в ABRP в реальном времени до повторной привязки</string>
     <string name="reset_cat_byd_cloud">Данные для входа в BYD Cloud</string>
     <string name="reset_cat_byd_cloud_desc">Имя пользователя, ключ входа и VIN. Потребуется войти заново</string>
     <string name="reset_cat_recordings">Записи (видео)</string>
     <string name="reset_cat_recordings_desc">Все файлы MP4 в папке записей</string>
     <string name="reset_cat_sentry_events">События охраны</string>
-    <string name="reset_cat_sentry_events_desc">Видеозаписи событий охраны и сопутствующие файлы JSON</string>
+    <string name="reset_cat_sentry_events_desc">Видеозаписи событий охраны и файлы с подробными сведениями о событиях</string>
     <string name="reset_cat_proximity">Записи при приближении</string>
     <string name="reset_cat_proximity_desc">Видеозаписи MP4 по сигналу радара</string>
-    <string name="reset_cat_trip_files">Файлы телеметрии поездок</string>
-    <string name="reset_cat_trip_files_desc">Файлы JSON с телеметрией каждой поездки</string>
+    <string name="reset_cat_trip_files">Подробные данные о поездках</string>
+    <string name="reset_cat_trip_files_desc">Подробные данные, сохранённые для каждой поездки</string>
     <!-- fragment_abrp_settings -->
     <!-- fragment_recording_library -->
     <string name="recording_lib_chip_any">Все</string>
@@ -594,7 +594,7 @@
     <string name="reset_label_recordings">Записи</string>
     <string name="reset_label_sentry_events">События охраны</string>
     <string name="reset_label_proximity">Записи при приближении</string>
-    <string name="reset_label_trip_files">Файлы телеметрии поездок</string>
+    <string name="reset_label_trip_files">Подробные данные о поездках</string>
     <!-- ROI dialog -->
     <!-- Sentry config -->
     <!-- Format helpers -->
@@ -809,7 +809,7 @@
     <string name="settings_backup_restore_confirm_msg">Текущие настройки OverDrive будут заменены настройками из резервной копии, а службы перезапустятся. Восстановление возможно только на той мультимедийной системе, где была создана копия.</string>
     <string name="settings_backup_restore_confirm_btn">Восстановить</string>
     <string name="settings_backup_restart_hint">Настройки восстановлены. Чтобы применить все параметры, откройте раздел «Фоновые службы», выключите службу камер и снова включите её.</string>
-    <string name="settings_backup_trips_prompt">Включить историю поездок (расстояние, расход энергии, стоимость, оценки, места отправления и прибытия)? Подробная телеметрия в копию не входит. В файле будет история ваших перемещений. Храните его в защищённом месте.</string>
+    <string name="settings_backup_trips_prompt">Включить историю поездок (расстояние, расход энергии, стоимость, оценки, места отправления и прибытия)? Подробные данные о маршрутах и данные для графиков в копию не входят. В файле будет история ваших перемещений. Храните его в защищённом месте.</string>
     <string name="settings_backup_settings_only">Только настройки</string>
     <string name="settings_backup_with_trips">Включить поездки</string>
     <!-- Support-development section: tiered options, low-cost first.
@@ -905,7 +905,7 @@
     <string name="integrations_status_not_set_up">Не настроено</string>
     <string name="integrations_telegram_desc">Отправляйте сводки о поездках, оповещения о движении и сигналы SOS своему боту в Telegram.</string>
     <string name="integrations_abrp_desc">Передавайте данные о батарее и маршруте в A Better Routeplanner в реальном времени, чтобы сервис мог рассчитать, когда потребуется зарядка.</string>
-    <string name="integrations_mqtt_desc">Передавайте телеметрию автомобиля в Home Assistant или любому брокеру MQTT.</string>
+    <string name="integrations_mqtt_desc">Передавайте данные автомобиля в Home Assistant или любому брокеру MQTT.</string>
     <string name="integrations_byd_cloud_desc">Привяжите аккаунт из приложения BYD, чтобы удалённо запирать двери, мигать фарами и подавать звуковой сигнал.</string>
     <string name="integrations_configure_button">Настроить</string>
     <!-- Settings → About / Privacy actions (rows) -->
@@ -974,7 +974,7 @@
     <string name="settings_quick_theme_label">Тема</string>
     <string name="settings_quick_language_label">Язык</string>
     <!-- Section row subtitles (portrait) -->
-    <string name="settings_section_recording_subtitle">Длительность записи до и после события, кодек и ограничения хранилища.</string>
+    <string name="settings_section_recording_subtitle">Длительность записи до и после события, формат видео и ограничения хранилища.</string>
     <string name="settings_section_surveillance_subtitle">Условия постановки на охрану, безопасные места и отпугивание нарушителей.</string>
     <string name="settings_section_storage_subtitle">Место хранения записей, ограничения по объёму и удаление старых записей видеорегистратора BYD.</string>
     <string name="settings_section_daemons_subtitle">Службы Cloudflared, Zrok, Telegram, MQTT.</string>
@@ -1000,7 +1000,7 @@
     <!-- Privacy pane — stance + storage summary + reset               -->
     <!-- ============================================================ -->
     <string name="settings_privacy_stance_title">По умолчанию данные остаются на устройстве</string>
-    <string name="settings_privacy_stance_body">OverDrive работает целиком на мультимедийной системе. Телеметрия передаётся за пределы автомобиля только через туннели и интеграции, которые вы настроили сами.</string>
+    <string name="settings_privacy_stance_body">OverDrive работает полностью на мультимедийной системе. Данные о поездках передаются за пределы автомобиля только через туннели и интеграции, которые вы настроили сами.</string>
     <string name="settings_privacy_overline_storage">ЛОКАЛЬНОЕ ХРАНИЛИЩЕ</string>
     <string name="settings_privacy_overline_reset">СБРОС ДАННЫХ</string>
     <string name="settings_privacy_storage_clips_label">Видеозаписи на устройстве</string>
@@ -1008,7 +1008,7 @@
     <string name="settings_privacy_storage_unavailable">Недоступно</string>
     <string name="settings_privacy_storage_count_format">Записей: %1$d</string>
     <string name="settings_privacy_storage_count_format_plural">Записей: %1$d</string>
-    <string name="settings_privacy_reset_subtitle">Выберите категории для сброса — записи, события, настройки служб, кеш телеметрии…</string>
+    <string name="settings_privacy_reset_subtitle">Выберите категории для сброса — записи, события, настройки фоновых служб, подробные данные о поездках…</string>
     <!-- Settings → Security pane copy + PIN unlock screen.
          The lock guards the OverDrive UI only. Cam daemon, AccSentry,
          surveillance, recording, Telegram alerts, status overlay, and the
@@ -1029,7 +1029,7 @@
     <string name="settings_security_autolock_5min">Через 5 минут</string>
     <string name="settings_security_autolock_15min">Через 15 минут</string>
     <string name="settings_security_autolock_never">Не блокировать по таймеру</string>
-    <string name="settings_security_recovery_title">Сброс PIN-кода через ADB</string>
+    <string name="settings_security_recovery_title">Сброс PIN-кода с компьютера</string>
     <string name="settings_security_recovery_body">Забытый PIN-код можно сбросить без возврата к заводским настройкам. Для этого подключитесь с компьютера в режиме отладки по USB, выполните эту команду и снова откройте приложение.</string>
     <!-- Verbatim ADB command. translatable=false so the i18n pipeline
          doesn't localize the literal path/command — translators following
@@ -2064,8 +2064,8 @@
     <string name="camera_dilink5_mapping_shark">Shark / DMO — 8,9,5,4</string>
     <string name="camera_recording_engine_title">Способ записи</string>
     <string name="camera_recording_engine_label">Кодировать видео на CPU, пока автомобиль включён</string>
-    <string name="camera_recording_engine_hint">CPU — самое плавное изображение на экране во время движения.\nGPU — лучшее качество записи. Искажения объектива всегда исправляются при записи, а скорость и время сохраняются на видео.</string>
-    <string name="camera_recording_engine_subtitle">Если для записи на CPU включена коррекция искажений объектива, скорость и время на видео не отображаются. Искажения исправляются только при воспроизведении в OverDrive. Скачанные копии и записи, отправленные в Telegram или сохранённые в облаке, остаются без коррекции. Когда автомобиль выключен, в режиме охраны запись ведётся на GPU, чтобы освободить CPU для ИИ. На DiLink 3 эта настройка включена по умолчанию. При её изменении служба камер перезапустится.</string>
+    <string name="camera_recording_engine_hint">CPU — самое плавное изображение на экране во время движения.\nGPU — лучшее качество записи. Видео всегда сохраняется с коррекцией искажений объектива и наложением данных автомобиля.</string>
+    <string name="camera_recording_engine_subtitle">При записи на CPU с включённой коррекцией искажений объектива данные автомобиля на видео не накладываются. Искажения исправляются только при воспроизведении в OverDrive. Скачанные копии и записи, отправленные в Telegram или сохранённые в облаке, остаются без коррекции. Когда автомобиль выключен, в режиме охраны запись ведётся на GPU, чтобы освободить CPU для ИИ. На DiLink 3 эта настройка включена по умолчанию. При её изменении служба камер перезапустится.</string>
     <string name="camera_fast_ai_copy_title">Копирование кадров для ИИ</string>
     <string name="camera_fast_ai_copy_label">Быстрое копирование кадров для распознавания с помощью ИИ</string>
     <string name="camera_fast_ai_copy_hint">Передаёт кадры с камер системе распознавания на базе ИИ примерно вдвое быстрее. Это снижает нагрузку на CPU в режиме охраны и не влияет на записи.</string>
@@ -2125,8 +2125,8 @@
     <string name="soh_dialog_method_estimated">Расчётное значение</string>
     <string name="soh_dialog_samples_calibration">Калибровка %1$.1f%%</string>
     <string name="update_storage_low">Недостаточно места для обновления OverDrive. Освободите место в памяти мультимедийной системы и повторите попытку.</string>
-    <string name="update_check_error_github_http">Ошибка API GitHub: HTTP %1$d</string>
-    <string name="update_check_error_no_apk">В этом выпуске нет APK-файла</string>
+    <string name="update_check_error_github_http">GitHub вернул ошибку (HTTP %1$d)</string>
+    <string name="update_check_error_no_apk">В этом выпуске нет установочного файла приложения</string>
     <string name="update_check_error_unreachable">Нет связи с GitHub. Проверьте подключение к интернету и повторите попытку.</string>
     <string name="settings_auto_update_title">Устанавливать обновления автоматически</string>
     <string name="settings_auto_update_save_failed">Не удалось сохранить настройку автообновления</string>
@@ -2386,18 +2386,18 @@
     <string name="carnav_unreachable">Нет связи с навигатором автомобиля</string>
     <string name="projection_speed_overlay_title">Показывать скорость на приборной панели</string>
     <string name="projection_speed_overlay_desc">Показывать текущую скорость поверх приложения, карты или изображения с камеры слепой зоны на приборной панели. Это та же настройка, что и в RoadSense. Пока на этом экране дублируется изображение с приборной панели, индикатор скорости скрыт.</string>
-    <string name="projection_adas_hide_title">Скрывать окно ADAS во время проекции</string>
+    <string name="projection_adas_hide_title">Скрывать окно систем помощи водителю во время проекции</string>
     <string name="projection_adas_hide_desc">На автомобилях с поддержкой этой функции штатное окно систем помощи водителю (ADAS) скрывается на время проекции на приборную панель. Это та же настройка, что и в RoadSense. Если выключить её во время проекции, окно появится снова после её завершения.</string>
     <string name="projection_setting_save_failed">Не удалось сохранить настройку.</string>
     <string name="projection_transport_dilink5">DiLink 5</string>
     <string name="network_client_name_fmt">Устройство %1$s</string>
     <string name="network_client_name_default">Устройство</string>
     <string name="network_hotspot_err_data_limit">достигнут лимит трафика</string>
-    <string name="network_hotspot_err_keepalive">не удалось отключить автоматическое восстановление Wi-Fi</string>
+    <string name="network_hotspot_err_keepalive">не удалось запретить OverDrive автоматически включать Wi-Fi</string>
     <string name="network_hotspot_err_start_failed">ошибка запуска</string>
     <string name="network_hotspot_err_ap_failed">ошибка точки доступа</string>
     <string name="network_hotspot_toast_data_limit">достигнут лимит трафика — сначала увеличьте или сбросьте лимит</string>
-    <string name="network_hotspot_toast_prepare_failed">не удалось подготовить радиомодуль — повторите попытку</string>
+    <string name="network_hotspot_toast_prepare_failed">не удалось подготовить Wi-Fi к работе — повторите попытку</string>
     <string name="network_hotspot_toast_start_failed">не удалось запустить точку доступа</string>
     <string name="network_hotspot_toast_stop_failed">ошибка при остановке точки доступа</string>
     <string name="network_hotspot_limit_title">Исчерпан лимит трафика точки доступа</string>
@@ -2601,4 +2601,15 @@
         <item quantity="many">Удалено %d событий</item>
         <item quantity="other">Удалено событий: %d</item>
     </plurals>
+    <string name="soh_dialog_source_model">по модели автомобиля</string>
+    <string name="soh_dialog_source_car">по данным автомобиля</string>
+    <string name="home_recovery_reset_confirm_contributor">Макеты главного экрана, настройки панели и дока, а также разрешения лаунчера будут сброшены. При следующем запуске его придётся настроить заново. Лицензия Pro тоже будет сброшена. Повторно активировать её можно только через официальное приложение OverDrive. Настройки и записи самого OverDrive сохранятся.</string>
+    <string name="pin_lock_service_exit_title">Завершить сервисный режим</string>
+    <string name="pin_lock_service_exit_subtitle">Чтобы завершить визит в сервис, введите PIN-код.</string>
+    <string name="pin_lock_service_exit_ending">Завершение сервисного режима…</string>
+    <string name="service_exit_end_failed">Не удалось завершить сервисный режим. Повторите попытку.</string>
+    <string name="muse_nav_card_source">От Muse</string>
+    <string name="muse_nav_card_distance">Расстояние — %1$s км</string>
+    <string name="nav_page_muse">Muse</string>
+    <string name="integrations_muse_desc">Разрешите агенту Muse проверять состояние автомобиля и управлять выбранными вами функциями.</string>
 </resources>

@@ -5,7 +5,7 @@
     <string name="settings_adb_connection_title">Подключение</string>
     <string name="settings_adb_automatic_title">Автоматическое восстановление</string>
     <string name="settings_adb_automatic_restore">Автоматически восстанавливать ADB</string>
-    <string name="settings_adb_automatic_description">Включает ADB при запуске и восстанавливает его после каждого отключения. Если разрешение на изменение настроек уже выдано, Wi-Fi не нужен. В DiLink 5 также доступно беспроводное восстановление через проверенную сеть Wi-Fi с ранее авторизованным ключом.</string>
+    <string name="settings_adb_automatic_description">Включает ADB при запуске и восстанавливает его после каждого отключения. Если разрешение на изменение настроек уже выдано, Wi-Fi не нужен. На DiLink 5 ADB также можно восстановить по проверенной сети Wi-Fi с ранее авторизованным ключом. Если Wi-Fi недоступен или восстановление не удалось, DiLink 5 перезапускает ADB в классическом режиме на порту 5555. Это происходит не чаще одного раза за каждый запуск мультимедийной системы. После этого порт 5555 доступен в сети автомобиля. Ключ ADB по-прежнему нужно подтвердить.</string>
     <string name="settings_adb_recover">Восстановить ADB сейчас</string>
     <string name="settings_adb_cancel_recovery">Отменить восстановление</string>
     <string name="settings_adb_manual_title">Ручное включение</string>
