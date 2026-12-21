@@ -717,15 +717,25 @@ public final class RemoteAccessApiHandler {
             // Only a fresh, confirmed OFF observation can arm either platform.
             int power = observedPower == null ? readVehiclePowerNow() : observedPower;
             AutomationMotion motion = new AutomationMotion(motionObserved, power, movementBlockReason);
-            boolean eligible = power == 0
-                    && !UnifiedConfigManager.isVehicleOnOnlyMode()
-                    && UnifiedConfigManager.isBluetoothKeepAliveEnabled();
+            boolean vehicleOnOnly = UnifiedConfigManager.isVehicleOnOnlyMode();
+            boolean bluetoothKeepAlive = UnifiedConfigManager.isBluetoothKeepAliveEnabled();
+            boolean eligible = com.overdrive.app.remoteaccess.ProximityPowerPolicy
+                    .vehicleEligible(power, vehicleOnOnly, bluetoothKeepAlive);
             // A router-confirmed remote preconditioning session turns the car
             // on: the actuator evaluator may still accept an arrival, unlock
             // only, and only while that session runs on a parked, empty car
             // with no door opened since it started (see AcParkedProximity).
             // Switch-off carries below keep the strict value.
-            boolean unlockEligible = eligible || com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power);
+            boolean preconditioningUnlock =
+                    com.overdrive.app.remoteaccess.AcParkedProximity.allowsUnlock(power);
+            // #2099: a brief unknown power reading pauses the decision instead
+            // of clearing the phone's proximity evidence; the next fresh
+            // confirmed OFF reading revalidates it. No action is attempted
+            // while the reading is unknown, and the dispatch guard below
+            // re-reads power before any command.
+            boolean trackingEligible = com.overdrive.app.remoteaccess.ProximityPowerPolicy
+                    .tracksEvidence(power, vehicleOnOnly, bluetoothKeepAlive,
+                            preconditioningUnlock);
             com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry switchOff =
                     nativeProof && !DiLink5Platform.isSelected() ? SWITCH_OFF_CARRY.computeIfAbsent(phone,
                             ignored -> new com.overdrive.app.remoteaccess.SwitchOffRadioDropCarry()) : null;
@@ -752,8 +762,9 @@ public final class RemoteAccessApiHandler {
                 phone.evaluator.adoptNearVisit(phone.profile.getString("address"));
             evaluated = nativeProof
                     ? phone.evaluator.observe(phone.profile.getString("address"), raw, observed,
-                            connected, unlockEligible, healthyNativeProof ? proof : null)
-                    : phone.evaluator.observe(phone.profile.getString("address"), raw, observed, connected, unlockEligible);
+                            connected, trackingEligible, healthyNativeProof ? proof : null)
+                    : phone.evaluator.observe(phone.profile.getString("address"), raw, observed,
+                            connected, trackingEligible);
             AutomationPhoneEvidence automation = automationPhoneLocked(phone);
             if (automation.lastAcceptedElapsedMs >= 0 && !BluetoothProximityDecisionGuard.fresh(
                     automation.lastAcceptedElapsedMs, now, settings.optLong("staleMs"))) {
@@ -868,7 +879,8 @@ public final class RemoteAccessApiHandler {
         else HttpResponse.sendJson(out, new JSONObject().put("success", true)
                 .put("safeZoneBluetoothDisable", safeZoneBluetoothDisable)
                 .put("safeZoneBluetoothDirectiveAtElapsedMs", safeZoneBluetoothDirectiveAtElapsedMs).toString());
-        if (!actionSatisfied && (evaluated.arrivalCandidate || evaluated.lockCandidate
+        if (com.overdrive.app.remoteaccess.ProximityPowerPolicy.permitsActionAttempt(relayPower)
+                && !actionSatisfied && (evaluated.arrivalCandidate || evaluated.lockCandidate
                 || evaluated.event != ProximityEvaluator.Event.NONE)) {
             try {
                 perform(evaluated, settings, actionObserved, sample.getString("instanceId"),
