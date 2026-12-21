@@ -627,7 +627,7 @@ public final class ChargingDetector {
                                     // This observation is safe to train because the post-plateau SOC
                                     // rise independently proves that energy continued to enter the pack.
                                     com.overdrive.app.byd.ChargeSourceClassifier
-                                            .observeWhileCharging(source, raw);
+                                            .observeWhileCharging(source, raw, wallNow);
                                     com.overdrive.app.byd.ChargeSourceClassifier
                                             .classifySteadyRateWithCorroboration(
                                                     source, raw, wallNow, socRiseAtMs);
@@ -636,7 +636,7 @@ public final class ChargingDetector {
                                             elapsedNow, since);
                                     if (corroborated) {
                                         com.overdrive.app.byd.ChargeSourceClassifier
-                                                .observeWhileCharging(source, raw);
+                                                .observeWhileCharging(source, raw, wallNow);
                                     }
                                 }
                             }
