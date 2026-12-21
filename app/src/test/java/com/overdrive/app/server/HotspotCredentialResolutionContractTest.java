@@ -22,6 +22,8 @@ public class HotspotCredentialResolutionContractTest {
         assertTrue(handler.contains("getMethod(\"getWifiApConfiguration\")"));
         assertTrue(handler.contains("cleanCredential(config.preSharedKey)"));
         assertTrue(handler.contains("readFrameworkCredentials()"));
+        // #2524: Android's own SoftAP settings first (DiLink 5 has no persist.sys.ap.* properties).
+        assertTrue(handler.contains("SoftApCredentials.read()"));
     }
 
     private static String read(String relativePath) throws IOException {
