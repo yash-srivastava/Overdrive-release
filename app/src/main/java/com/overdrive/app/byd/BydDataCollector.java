@@ -3328,6 +3328,8 @@ public class BydDataCollector {
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
             reconcilePersistedDaemonEnergyState();
+            // The saved Trips unit applies from start here too, not only after it is chosen again.
+            loadSavedDistanceUnit();
             logger.info("=== BYD Data Collector Ready (DI5 bridge consumer) ===");
             return;
         }
@@ -3336,27 +3338,7 @@ public class BydDataCollector {
         detectMileageUnit();
         refreshDiLink5PressureUnit();
 
-        // Display preference is always loaded independently. Only when hardware distance-unit
-        // detection is unavailable do we retain the legacy behavior of using it as a
-        // distance-only source fallback; it never influences speed.
-        try {
-            com.overdrive.app.trips.TripConfig tripConfig =
-                    new com.overdrive.app.trips.TripConfig();
-            tripConfig.load();
-            String savedUnit = tripConfig.getDistanceUnit();
-            milesDisplayMode = "mi".equals(savedUnit);
-            if (!distanceHwUnitDetected) {
-                distanceToKmFactor = milesDisplayMode ? MILES_TO_KM : 1.0;
-                unitDetected = true;
-                logger.info("Mileage unit: "
-                        + (milesDisplayMode ? "MILES" : "KM")
-                        + " distance fallback from user config (factor="
-                        + distanceToKmFactor + "); speed unchanged");
-            }
-        } catch (Exception e) {
-            logger.info("Could not load distance display unit from TripConfig: "
-                    + e.getMessage());
-        }
+        loadSavedDistanceUnit();
 
         // Read initial values (full collection including display-only devices)
         collectAllFull();
@@ -3711,6 +3693,31 @@ public class BydDataCollector {
         return convertRawSpeedToKmh(
                 ((Number) speed).doubleValue(),
                 dilink5 ? 1.0 : getSpeedToKmhFactor());
+    }
+
+    /**
+     * The saved Trips display unit. Only when hardware distance-unit detection is unavailable is it
+     * also the legacy distance-only source fallback; it never influences speed.
+     */
+    private void loadSavedDistanceUnit() {
+        try {
+            com.overdrive.app.trips.TripConfig tripConfig =
+                    new com.overdrive.app.trips.TripConfig();
+            tripConfig.load();
+            String savedUnit = tripConfig.getDistanceUnit();
+            milesDisplayMode = "mi".equals(savedUnit);
+            if (!distanceHwUnitDetected) {
+                distanceToKmFactor = milesDisplayMode ? MILES_TO_KM : 1.0;
+                unitDetected = true;
+                logger.info("Mileage unit: "
+                        + (milesDisplayMode ? "MILES" : "KM")
+                        + " distance fallback from user config (factor="
+                        + distanceToKmFactor + "); speed unchanged");
+            }
+        } catch (Exception e) {
+            logger.info("Could not load distance display unit from TripConfig: "
+                    + e.getMessage());
+        }
     }
 
     /**
