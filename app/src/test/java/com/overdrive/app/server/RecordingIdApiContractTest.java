@@ -29,7 +29,7 @@ public class RecordingIdApiContractTest {
                 "path.startsWith(\"/api/events/\")");
         assertBefore(range, "path.startsWith(\"/video/id/\")",
                 "path.startsWith(\"/video/\")");
-        assertTrue(range.contains("streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader);"));
+        assertTrue(range.contains("streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader, playback);"));
         assertTrue(range.contains("streamVideo(out, filename, mediaRequestedPath(path), rangeHeader, ifNoneMatchHeader);"));
         assertTrue(source.contains("RecordingsIndex.getInstance().resolveById(recordingId)"));
         assertTrue(methodBody(source, "private static void serveThumbnailById")

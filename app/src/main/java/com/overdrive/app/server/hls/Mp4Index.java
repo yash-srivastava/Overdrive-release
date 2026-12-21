@@ -166,7 +166,7 @@ public final class Mp4Index {
         return m;
     }
 
-    private static void readFully(FileChannel ch, ByteBuffer buf, long pos) throws IOException {
+    static void readFully(FileChannel ch, ByteBuffer buf, long pos) throws IOException {
         while (buf.hasRemaining()) {
             int r = ch.read(buf, pos);
             if (r <= 0) throw new EOFException("short read at " + pos);
