@@ -23,6 +23,68 @@ class DebugCaptureTest {
     private val capture = Capture("one", Detail.EXHAUSTIVE, "app", 12, clock)
     private val site = "trips.TripDatabase#read@TripDatabase.java:123"
 
+    @Test fun finalBatchCanDrainConcurrentlyAndReconnectWithFreshEpoch() {
+        val remote = Capture("one", Detail.EXHAUSTIVE, "camera", 98, clock)
+        assertNotEquals(remote.epoch, Capture("one", Detail.EXHAUSTIVE, "camera", 98, clock).epoch)
+        repeat(512) { capture.event("session", "local") }
+        val consumer = thread {
+            repeat(1025) { checkNotNull(capture.poll(1500)) }
+        }
+        repeat(513) {
+            remote.event("session", if (it == 512) "disconnected" else "operation")
+            val row = remote.poll()!!
+            assertEquals(it + 1L, row.getLong("rowSeq"))
+            assertTrue(capture.receive(row, true))
+        }
+        consumer.join(3000)
+        assertFalse(consumer.isAlive)
+        assertEquals(0, capture.drops.get())
+        assertEquals(0, capture.pending)
+    }
+
+    @Test fun contextSurvivesRotationAndExcludesDistantEvents() {
+        val root = folder.newFolder()
+        SessionJournal(root, "one", 16L * 1024 * 1024, 1024).use { journal ->
+            for (second in 0..100) {
+                now = second * 1_000_000_000L
+                capture.event("session", "test", if (second == 70) 4 else 2)
+                journal.append(capture.poll()!!)
+            }
+            journal.finish("stopped")
+        }
+        val rows = contents(SessionJournal.history(root).single()).getValue("context.jsonl")
+            .trim().lines().map { JSONObject(it) }
+        assertTrue(rows.first().getBoolean("followUpComplete"))
+        assertEquals(81, rows.first().getInt("rows"))
+        assertEquals(10_000_000_000L, rows[1].getLong("monoNs"))
+        assertEquals(90_000_000_000L, rows.last().getLong("monoNs"))
+    }
+
+    @Test fun reducedArchiveExcludesIdentityWallTimeAndUnexpectedStrings() {
+        val root = folder.newFolder()
+        val marker = "sample_private_value"
+        SessionJournal(root, "one", 1048576, 1024).use { journal ->
+            capture.event("metrics", "test", site = marker) {
+                put("stack", marker).put("rssKb", marker).put("cpuPct", 17)
+                put("hardware", JSONObject().put("name", marker))
+            }
+            journal.append(capture.poll()!!)
+            journal.finish("stopped")
+        }
+        val output = ByteArrayOutputStream()
+        SessionJournal.export(SessionJournal.history(root).single(), output, false)
+        ZipInputStream(output.toByteArray().inputStream()).use { input ->
+            assertEquals("events-00000000.jsonl", input.nextEntry.name)
+            val text = input.readBytes().toString(Charsets.UTF_8)
+            assertFalse(text.contains(marker))
+            assertFalse(text.contains("timeMs"))
+            assertEquals(0, JSONObject(text).getLong("monoNs"))
+            assertEquals(17, JSONObject(text).getInt("cpuPct"))
+            assertEquals("summary.json", input.nextEntry.name)
+            assertFalse(input.readBytes().toString(Charsets.UTF_8).contains(marker))
+        }
+    }
+
     @Test fun filteringAndNestedSpans() {
         val low = Capture("one", Detail.STANDARD, "app", 12, clock)
         for (level in 0..5) low.event("test", "call", level)

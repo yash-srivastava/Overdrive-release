@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 /** Main-thread controls. Only the single storage worker can recover, rotate or export a session. */
 internal abstract class DebugControls {
     protected abstract fun stored(root: File): List<File>
-    protected abstract fun archive(directory: File, out: OutputStream)
+    protected abstract fun archive(directory: File, out: OutputStream, full: Boolean)
     protected abstract fun record(root: File, level: Int, limitMiB: Int)
 
     enum class State { OFF, STARTING, LOCAL, CONNECTED, SAVING, EXPORTING, SAVED, EXPORTED, FAILED }
@@ -44,7 +44,7 @@ internal abstract class DebugControls {
         }
     }
 
-    fun export(context: Context, directory: File, uri: Uri) {
+    fun export(context: Context, directory: File, uri: Uri, full: Boolean) {
         if (busy || directory !in history.value.orEmpty()) return
         busy = true
         state.value = State.EXPORTING
@@ -52,7 +52,7 @@ internal abstract class DebugControls {
         worker.execute {
             val result = runCatching {
                 val stream = checkNotNull(app.contentResolver.openOutputStream(uri, "wt"))
-                stream.use { archive(directory, it) }
+                stream.use { archive(directory, it, full) }
             }
             busy = false
             state.postValue(if (result.isSuccess) State.EXPORTED else State.FAILED)

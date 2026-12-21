@@ -10,7 +10,8 @@ import java.util.concurrent.TimeUnit
 
 internal object DebugSessions : DebugControls() {
     override fun stored(root: File) = SessionJournal.history(root)
-    override fun archive(directory: File, out: OutputStream) = SessionJournal.export(directory, out)
+    override fun archive(directory: File, out: OutputStream, full: Boolean) =
+        SessionJournal.export(directory, out, full)
 
     override fun record(root: File, level: Int, limitMiB: Int) {
         val id = UUID.randomUUID().toString()
@@ -86,10 +87,10 @@ internal object DebugSessions : DebugControls() {
             recording.postValue(null)
             if (Thread.getDefaultUncaughtExceptionHandler() === handler) Thread.setDefaultUncaughtExceptionHandler(previous)
             sampler.close()
-            feed.close()
+            feed.finish { capture.poll(10)?.let(journal::append) }
         }
         while (true) journal.append(capture.poll() ?: break)
-        capture.event("session", "stop", site = "diagnostics.DebugSessions#record") { put("dropped", capture.drops.get()) }
+        capture.event("session", "stop", site = "diagnostics.DebugSessions#record") { capture.report(this) }
         capture.closed = true
         while (true) journal.append(capture.poll() ?: break)
         journal.finish("stopped")
