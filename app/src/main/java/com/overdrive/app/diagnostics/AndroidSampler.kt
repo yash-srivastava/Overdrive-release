@@ -39,14 +39,15 @@ internal class AndroidSampler(
     private val thread = HandlerThread("DiagnosticSampler", Process.THREAD_PRIORITY_BACKGROUND)
     private val main = Looper.getMainLooper()?.let { Handler(it) }
     private val proc = ProcessStats()
-    private val trends = Trends()
+    private val pressure = SystemPressure(intervalMs)
+    private var trends = Trends()
     private var lastCpu = Process.getElapsedCpuTime()
     private var lastTime = SystemClock.elapsedRealtime()
     private var trafficAvailable = true
     private var nextSample = 0L
     private var nextDeep = 0L
     private var blocked = emptySet<Long>()
-    private var frameStart = lastTime
+    private var frameStart = SystemClock.uptimeMillis()
     private val ui = TimingWindow("ui.MainActivity#draw")
     val swaps = TimingWindow("camera.EGLCore#swapBuffers")
     val inference = TimingWindow("ai.YoloDetector#detect")
@@ -111,7 +112,7 @@ internal class AndroidSampler(
                 val deep = now >= nextDeep
                 nextSample = now + intervalMs
                 if (deep) nextDeep = now + 10_000
-                flushWindows(now)
+                flushWindows(SystemClock.uptimeMillis())
                 sample(now, deep)
                 event("overhead", "sampling") {
                     put("sampleNs", SystemClock.elapsedRealtimeNanos() - start)
@@ -134,12 +135,17 @@ internal class AndroidSampler(
         lastCpu = cpu
         val stats = runCatching { Debug.getRuntimeStats() }.getOrNull().orEmpty()
         val gc = stats["art.gc.gc-count"]?.toLongOrNull() ?: -1
-        val sample = JSONObject().put("cpuPct", pct).put("heapBytes", heap)
+        val sample = JSONObject().put("heapBytes", heap)
             .put("committedBytes", runtime.totalMemory()).put("nativeBytes", Debug.getNativeHeapAllocatedSize())
             .put("gcCount", gc).put("gcMs", stats["art.gc.gc-time"]?.toLongOrNull())
             .put("allocatedBytes", stats["art.gc.bytes-allocated"]?.toLongOrNull())
             .put("freedBytes", stats["art.gc.bytes-freed"]?.toLongOrNull())
         // app_process may have no network stats service. The remaining probes are independent.
+        val gap = pressure.clocks(sample, now, SystemClock.uptimeMillis(), System.currentTimeMillis())
+        if (gap) {
+            proc.reset()
+            trends = Trends()
+        } else sample.put("cpuPct", pct)
         if (trafficAvailable) {
             try {
                 sample.put("uidRxBytes", TrafficStats.getUidRxBytes(Process.myUid()))
@@ -153,32 +159,35 @@ internal class AndroidSampler(
         runCatching { proc.read(sample, detailed) }
         if (deep) {
             if (daemon) runCatching { proc.daemons(sample) }
-            if (exhaustive) runCatching { stacks() }
+            if (exhaustive && sample.optJSONObject("cpuBusyPct")?.optInt("cpu", -1) != 100) runCatching { stacks() }
         }
         val trend = trends.observe(heap, gc, sample.optLong("fds", -1), sample.optLong("threads", -1))
-        when {
-            trend != null -> sample.put("anomaly", trend)
-            heap > runtime.maxMemory() * 9 / 10 -> sample.put("anomaly", "heap_pressure")
-            pct > 85 * runtime.availableProcessors() -> sample.put("anomaly", "cpu_pressure")
-        }
+        pressure.observe(sample)
+        if (trend != null) sample.flag(trend)
+        if (heap > runtime.maxMemory() * 9 / 10) sample.flag("heap_pressure")
+        if (!gap && pct > 85 * runtime.availableProcessors()) sample.flag("cpu_pressure")
         if (daemon) {
             runCatching {
                 // Passively reuse a recent snapshot. A heartbeat would enable PSS polling.
+                sample.put("hardwareSource", "unavailable")
                 PerformanceMonitor.getInstance().latestSnapshot?.let {
-                    if (System.currentTimeMillis() - it.timestamp in 0L..10_000L) sample.put("hardware", it.toJson())
+                    val age = System.currentTimeMillis() - it.timestamp
+                    sample.put("hardwareAgeMs", age)
+                    if (age in 0L..10_000L) sample.put("hardware", it.toJson()).put("hardwareSource", "cached")
+                    else sample.put("hardwareSource", "stale")
                 }
             }
             CameraDaemon.getGpuPipeline()?.let { pipeline ->
-                val last = pipeline.lastEncodedFrameMs
+                val recorder = pipeline.recordingEncoder
+                val last = recorder?.lastEncodedFrameElapsedMs ?: 0L
                 val writing = pipeline.isEncoderWriting
                 sample.put("pipeline", JSONObject().put("running", pipeline.isRunning)
                     .put("generation", pipeline.lifecycleGeneration).put("recording", pipeline.isRecording)
                     .put("writing", writing).put("streaming", pipeline.isStreamingEnabled)
-                    .put("targetFps", pipeline.cameraTargetFps).put("lastEncodedMs", last)
-                    .put("lastDiskWriteMs", pipeline.lastDiskWrittenMs))
-                if (writing && last > 0 && System.currentTimeMillis() - last > 5000) {
-                    sample.put("anomaly", "encoder_stall")
-                }
+                    .put("targetFps", pipeline.cameraTargetFps)
+                    .put("queue", recorder?.muxerQueueDepth).put("drops", recorder?.muxerDropCount)
+                    .put("encodedAgeMs", if (last in 1..now) now - last else null))
+                pressure.encoder(sample, writing && recorder != null, pipeline.lifecycleGeneration.toLong(), last)
             }
         }
         emit("metrics", "process", if (sample.has("anomaly")) 3 else 2,
@@ -209,6 +218,6 @@ internal class AndroidSampler(
         stopped = true
         main?.removeCallbacks(ack)
         thread.quit()
-        flushWindows(SystemClock.elapsedRealtime())
+        flushWindows(SystemClock.uptimeMillis())
     }
 }
