@@ -22,7 +22,7 @@ public class BatteryChemistryMetadataTest {
     private static final Set<String> EXPECTED_MODELS = new HashSet<>(Arrays.asList(
             "seal", "sealion7", "seal-u", "seal-u-dmi", "dolphin", "atto3",
             "atto3-evo", "atto2", "han", "tang", "m6", "seagull", "destroyer",
-            "shark", "seal6-ev", "song-plus-ev"));
+            "shark", "seal6-ev", "qin-l-dmi", "song-plus-ev"));
     private static final Map<String, String> EXPECTED_MODEL_SOURCES = new HashMap<>();
 
     static {
@@ -41,13 +41,14 @@ public class BatteryChemistryMetadataTest {
         EXPECTED_MODEL_SOURCES.put("destroyer", "https://media.byd.com/byd-launches-seal-5-dm-i-offering-long-range-super-dm-hybrid-tech-and-low-running-costs/?lang=eng");
         EXPECTED_MODEL_SOURCES.put("song-plus-ev", "https://www.byd.com/content/dam/byd-site/hu/pdfs/seal-u/BYD_SEAL_U_arlista_20250101.pdf");
         EXPECTED_MODEL_SOURCES.put("seal6-ev", "https://byd.simemotors.my/pub/media/wysiwyg/2026-spec-price/BYD_26_SEAL_6_Brochure.pdf");
+        EXPECTED_MODEL_SOURCES.put("qin-l-dmi", "https://byd.com.jo/node/900");
         EXPECTED_MODEL_SOURCES.put("shark", "https://media.byd.com/byd-shark-pickup-truck-global-debut/?lang=eng");
     }
 
     @Test
     public void everySupportedConfigurationHasManufacturerEvidenceAndResolvesLfp() throws Exception {
         JSONObject manifest = manifest();
-        assertEquals(20, manifest.getInt("version"));
+        assertEquals(21, manifest.getInt("version"));
 
         JSONArray models = manifest.getJSONArray("models");
         Set<String> actual = new HashSet<>();
@@ -98,10 +99,13 @@ public class BatteryChemistryMetadataTest {
     public void distributorHostsAreExactNotSuffixes() {
         assertTrue(BatteryChemistryMetadata.isOfficialBydUrl(
                 "https://byd.simemotors.my/pub/media/wysiwyg/2026-spec-price/BYD_26_SEAL_6_Brochure.pdf"));
+        assertTrue(BatteryChemistryMetadata.isOfficialBydUrl("https://byd.com.jo/node/900"));
         assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("http://byd.simemotors.my/x.pdf"));
         assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("https://simemotors.my/x.pdf"));
         assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("https://evil.byd.simemotors.my/x.pdf"));
         assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("https://byd.simemotors.my.example.com/x.pdf"));
+        assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("https://evil.byd.com.jo/node/900"));
+        assertFalse(BatteryChemistryMetadata.isOfficialBydUrl("https://byd.com.jo.example.com/node/900"));
     }
 
     private static JSONObject manifest() throws Exception {
