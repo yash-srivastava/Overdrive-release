@@ -129,6 +129,19 @@ public class ProjectionAppsTest {
     }
 
     @Test
+    public void ourBandCoversBydsOwnBarWhereThatStaysShownAndIsTaller() {
+        // Hidden or parked by us (0 shown): exactly the strip
+        assertEquals(90, ProjectionApps.receiverBand(90, 0, 116));
+        // Cover mode, or a bottom window that isn't a navigation bar: shown whatever we do; a taller one is covered whole
+        assertEquals(96, ProjectionApps.receiverBand(90, 96, 116));
+        assertEquals(90, ProjectionApps.receiverBand(90, 84, 116));
+        // never taller than our own band for it; the strip unknown: nothing
+        assertEquals(116, ProjectionApps.receiverBand(90, 300, 116));
+        assertEquals(90, ProjectionApps.receiverBand(90, 96, 84));
+        assertEquals(0, ProjectionApps.receiverBand(0, 96, 116));
+    }
+
+    @Test
     public void frameworkStripsUnreadableOffAHeadUnitAreZero() {
         // No framework resources on the JVM: 0, which every caller takes as "not known"
         assertEquals(0, ProjectionApps.frameworkPx(ProjectionApps.STATUS_BAR_HEIGHT, 240));

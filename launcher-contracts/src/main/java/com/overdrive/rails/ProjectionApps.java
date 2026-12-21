@@ -240,6 +240,17 @@ public final class ProjectionApps {
     }
 
     /**
+     * projbands: our band over a receiver whose strips are known, its bottom strip {@code stripPx}: that strip, or BYD's
+     * own bar where that stays shown whatever we do ({@code bydShownPx}: in cover mode, or a bottom window that isn't a
+     * navigation bar) and is taller, so ours covers it whole and hides no row of the picture it doesn't, as before; never
+     * taller than our own band ({@code bandPx}) for that. 0 while the strip isn't known.
+     */
+    public static int receiverBand(int stripPx, int bydShownPx, int bandPx) {
+        if (stripPx <= 0) return 0;
+        return Math.max(stripPx, Math.min(bydShownPx, bandPx));
+    }
+
+    /**
      * projbands: how much of display 0's bottom core keeps from every app (its overscan band) while a receiver whose
      * strips are known is in front, its bottom strip {@code stripPx}: none, because the receiver made the phone's
      * picture for its window being the whole display, and a band kept from it shortens even that window, lifting its

@@ -1355,10 +1355,11 @@ public final class BarHost {
         if (over && windowBand != before && windowBand == bydNavPx() && nativeMode == BarNativeScreens.MODE_SHOWN) {
             log.info("Bar: over BYD's screen our band is BYD's bar's own " + windowBand + " px (was " + before
                     + "), so ours covers none of the picture");
-        } else if (!edge && !over && windowBand != before && windowBand > 0
-                && windowBand == stripFor(apps.foreground)) {
-            log.info("Bar: over " + apps.foreground + " our band is its bottom strip, " + windowBand + " px (was "
-                    + before + "), so ours fills it and covers none of the picture");
+        } else if (!edge && !over && windowBand != before && windowBand > 0 && receiverStrip(apps.foreground) > 0) {
+            int strip = receiverStrip(apps.foreground);
+            log.info("Bar: over " + apps.foreground + " our band is " + windowBand + " px (was " + before + "), its "
+                    + "bottom strip " + strip + " px" + (windowBand > strip ? ", under BYD's own bar that stays shown"
+                    : ", so ours fills it and covers none of the picture"));
         }
         Rect frame = edge ? edgeFrame() : barFrame(windowBand);
         Point origin = windowOrigin();
@@ -1530,7 +1531,20 @@ public final class BarHost {
      * exactly their bottom strip ({@link #stripFor}), whatever BYD's own bar measures.
      */
     private int bandFor(@Nullable String pkg) {
-        return spec.compactBand ? ProjectionApps.bandFor(pkg, spec.bandPx, bydNavPx(), stripFor(pkg)) : spec.bandPx;
+        if (!spec.compactBand) return spec.bandPx;
+        int strip = ProjectionApps.receiverBand(stripFor(pkg), bydShownPx(), spec.bandPx);
+        return ProjectionApps.bandFor(pkg, spec.bandPx, bydNavPx(), strip);
+    }
+
+    /**
+     * projbands: how tall BYD's own bar stands at the bottom whatever ours does: its navigation bar in cover mode
+     * (Hide BYD's bar off), any other bottom window always; 0 where our policy hides it or parks it under ours.
+     */
+    private int bydShownPx() {
+        BydBar b = byd;
+        if (b == null || b.heightPx <= 0) return 0;
+        if (b.kind == BarContract.BYD_OTHER) return b.heightPx;
+        return b.kind == BarContract.BYD_NAVIGATION_BAR && !spec.hideByd ? b.heightPx : 0;
     }
 
     /**
@@ -1716,9 +1730,10 @@ public final class BarHost {
         }
         // The climate panel doesn't count: it opens over a fullscreen app with the bar revealed, so the app keeps the
         // whole screen and never relayouts behind the panel. projbands: nor over BYD's receivers whose strips are
-        // known: the phone's picture never grows into the strip, so hiding our bar would only leave it empty.
+        // known while our band is that strip: the phone's picture never grows into it, so hiding ours would only
+        // leave it empty.
         boolean eligible = spec.autoHide == BarContract.AUTOHIDE_FULLSCREEN && !apps.foregroundHome
-                && !isLauncher(apps.foreground) && !ProjectionApps.knownBands(apps.foreground);
+                && !isLauncher(apps.foreground) && receiverStrip(apps.foreground) <= 0;
         boolean want;
         long now = SystemClock.uptimeMillis();
         if (!eligible) {
