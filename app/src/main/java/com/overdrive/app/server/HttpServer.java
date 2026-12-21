@@ -2631,6 +2631,9 @@ public class HttpServer {
             return OemDashcamApiHandler.handle(method, path, body, out);
         }
 
+        // Read-only 360 camera calibration from the car's own 360 app.
+        if (CameraCalibrationApiHandler.handle(method, path, out)) return true;
+
         return false;
     }
 
