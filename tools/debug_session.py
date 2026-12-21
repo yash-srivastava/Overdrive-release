@@ -2,7 +2,10 @@
 """Read a local debug export (Python 3.9+).
 
 Start with the summary. Check reason, dropped, rotatedOut and unreadable.
-Use --incidents to find an event, then --around MONO_NS or --link ID.
+Use --explain for triage, then --around MONO_NS --before 60 --after 20 or --link ID.
+--context prints the protected incident metadata and rows separately to avoid double counting.
+--incidents includes interrupted transport. --perfetto emits Trace Event JSON.
+Check coverage before comparing sessions. Missing intervals are unknown.
 Compare --windows across sessions for aggregate counts and worst latencies.
 --profile computes nearest-rank percentiles only for individually timed calls.
 Temporary files may need as much space as the uncompressed session.
@@ -10,6 +13,7 @@ Temporary files may need as much space as the uncompressed session.
 
 import argparse
 import json
+import math
 import re
 import sqlite3
 import tempfile
@@ -17,8 +21,63 @@ import zipfile
 from pathlib import Path
 
 
+def bounds(event):
+    end = event["monoNs"]
+    start = event.get("startedNs", end - event.get("durationNs", event.get("windowMs", 0) * 1_000_000))
+    return min(start, end), end
+
+
+def incident(event):
+    return (event.get("anomaly") or event.get("anomalies") or event["severity"] in {"ERROR", "FATAL"}
+            or event.get("dropped", 0) > 0 and event["category"] == "session"
+            or event["event"] in {"daemon_drain_timeout", "daemon_unavailable", "incomplete_tail",
+                                  "clock_jump", "coverage_gap"})
+
+
+def trace_events(rows):
+    # The trace uses a session-relative origin. Keep only typed operation metadata.
+    origin = None
+    for encoded, in rows:
+        event = json.loads(encoded)
+        start, end = bounds(event)
+        if origin is None:
+            origin = start
+        args = {k: event[k] for k in ("severity", "anomaly", "anomalies", "site", "trace", "span",
+                                       "parent", "link", "route", "status", "outcome", "epoch",
+                                       "rowSeq", "cpuNs", "trip", "generation") if k in event}
+        common = dict(pid=event["pid"], tid=event.get("tid", 0), ts=(start - origin) / 1000)
+        item = dict(common, cat=event["category"], name=event["event"], args=args)
+        if start < end:
+            item.update(ph="X", dur=(end - start) / 1000)
+        else:
+            item.update(ph="i", s="t")
+        yield item
+        for group in (event, event.get("pipeline", {}), event.get("cpuBusyPct", {})):
+            for field in ("cpu", "cpuPct", "rssKb", "heapBytes", "runnable", "fds", "pending",
+                          "maxFrameNs", "queue", "frames", "waitNs", "delayMs", "drops"):
+                if isinstance(group.get(field), (int, float)):
+                    yield dict(common, ph="C", name=event["process"] + "/" + field,
+                               ts=(end - origin) / 1000, args={"value": group[field]})
+
+
+def explain(event):
+    reasons = set(event.get("anomalies", [])) | {event.get("anomaly")}
+    hints = []
+    for key, hint in (
+        ("system_pressure", "Compare runnable delay with CPU time, queue age and missed deadlines."),
+        ("encoder_stall", "Check capture, codec input, output and mux progress across this generation."),
+        ("main_stall", "Inspect overlapping work, scheduler delay and main-thread stack."),
+        ("heap_growth_after_gc", "Compare retained heap after equivalent lifecycle cycles."),
+        ("slow_operation", "Separate queue time from execution, IPC and storage latency."),
+        ("parked_poll", "Compare expected cadence, ACC source and poll generation."),
+    ):
+        if key in reasons:
+            hints.append(hint)
+    return dict(observed=event, nextChecks=hints or ["Check adjacent transitions and recording integrity."])
+
+
 def timeline(archive, summary, db, options):
-    db.execute("CREATE TABLE events(t INTEGER, pid INTEGER, seq INTEGER, row TEXT)")
+    db.execute("CREATE TABLE events(start INTEGER, t INTEGER, pid INTEGER, seq INTEGER, row TEXT)")
     db.execute("CREATE TABLE timings(site TEXT, ns INTEGER, cpu INTEGER)")
     db.execute("CREATE TABLE windows(site TEXT, n INTEGER, slow INTEGER, worst INTEGER, elapsed INTEGER)")
     for item in archive.infolist():
@@ -38,9 +97,11 @@ def timeline(archive, summary, db, options):
                     continue
                 if options.link is not None and options.link != event.get("link"):
                     continue
-                if options.around is not None and abs(event["monoNs"] - options.around) > options.seconds * 1e9:
-                    continue
-                if options.incidents and not (event.get("anomaly") or event["severity"] in {"ERROR", "FATAL"}):
+                start, end = bounds(event)
+                if options.around is not None:
+                    if end < options.around - options.before or start > options.around + options.after:
+                        continue
+                if (options.incidents or options.explain) and not incident(event):
                     continue
                 if options.windows:
                     if event["category"] == "frames" and event["event"] == "window":
@@ -52,11 +113,14 @@ def timeline(archive, summary, db, options):
                 if options.profile:
                     if "durationNs" in event:
                         key = "/".join(event[field] for field in ("process", "category", "site", "event"))
+                        for dim in ("route", "outcome", "status"):
+                            if dim in event:
+                                key += "/" + str(event[dim])
                         db.execute("INSERT INTO timings VALUES(?,?,?)",
                                    (key, event["durationNs"], event.get("cpuNs")))
                     continue
-                db.execute("INSERT INTO events VALUES(?,?,?,?)", (
-                    event["monoNs"], event["pid"], event["seq"], line.decode("utf-8").strip()))
+                db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (
+                    start, end, event["pid"], event.get("rowSeq", event.get("seq", 0)), line.decode("utf-8").strip()))
     if options.windows:
         # Idle windows may be omitted. elapsedMs covers only the windows present.
         for fields in db.execute("""SELECT site, COUNT(*), SUM(n), SUM(slow), MAX(worst), SUM(elapsed)
@@ -76,8 +140,14 @@ def timeline(archive, summary, db, options):
         for fields in db.execute(query):
             print(json.dumps(dict(zip(("site", "calls", "totalNs", "cpuNs", "p50Ns", "p95Ns", "maxNs"), fields))))
         return
+    if options.perfetto:
+        print('{"traceEvents":[')
+        for i, item in enumerate(trace_events(db.execute("SELECT row FROM events ORDER BY start,pid,seq"))):
+            print(("," if i else "") + json.dumps(item))
+        print("]}")
+        return
     for row, in db.execute("SELECT row FROM events ORDER BY t,pid,seq"):
-        print(row)
+        print(json.dumps(explain(json.loads(row))) if options.explain else row)
 
 
 def main():
@@ -86,21 +156,44 @@ def main():
     parser.add_argument("--timeline", action="store_true", help="Print ordered JSON Lines instead of the summary")
     parser.add_argument("--incidents", action="store_true", help="Show errors, fatal events and flagged anomalies")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--context", action="store_true", help="Read the protected incident snapshot only")
+    mode.add_argument("--perfetto", action="store_true", help="Emit local Trace Event JSON for offline viewing")
+    mode.add_argument("--explain", action="store_true", help="Show incident evidence and suggested checks")
     mode.add_argument("--windows", action="store_true", help="Combine frame, swap and inference windows by site")
     mode.add_argument("--profile", action="store_true", help="Rank retained timed sites by total elapsed time")
     parser.add_argument("--around", type=int, metavar="MONO_NS", help="Center the selection on an event timestamp")
     parser.add_argument("--seconds", type=float, default=5, help="Seconds before and after the selected timestamp")
+    parser.add_argument("--before", type=float, help="Override the lookback in seconds, e.g. 60")
+    parser.add_argument("--after", type=float, help="Override the follow-up in seconds, e.g. 20")
     parser.add_argument("--link", type=int, help="Match a native loopback request across processes")
     for field in ("process", "category", "component", "trace"):
         parser.add_argument("--" + field)
     options = parser.parse_args()
-    if options.seconds < 0:
-        parser.error("--seconds must be non-negative")
+    for name in ("before", "after"):
+        value = getattr(options, name)
+        if value is not None and options.around is None:
+            parser.error("--before and --after require --around")
+        value = options.seconds if value is None else value
+        if not math.isfinite(value) or value < 0:
+            parser.error("Intervals must be finite and non-negative")
+        setattr(options, name, round(value * 1e9))
     with zipfile.ZipFile(options.archive) as archive:
         if archive.namelist().count("summary.json") != 1 or archive.getinfo("summary.json").file_size > 1024 * 1024:
             raise ValueError("Invalid summary size")
         summary = json.loads(archive.read("summary.json"))
-        if not any((options.timeline, options.incidents, options.process, options.category,
+        if options.context:
+            if "context.jsonl" not in archive.namelist():
+                parser.error("No protected incident in this archive")
+            if archive.getinfo("context.jsonl").file_size > 1024 * 1024:
+                parser.error("Oversized incident")
+            header, *rows = [json.loads(line) for line in archive.read("context.jsonl").splitlines()]
+            if len(rows) != header["rows"] or any(row["session"] != summary["session"] for row in rows):
+                parser.error("Incomplete or mixed incident")
+            print(json.dumps(header))
+            for row in sorted(rows, key=lambda row: row["monoNs"]):
+                print(json.dumps(row))
+            return
+        if not any((options.perfetto, options.explain, options.timeline, options.incidents, options.process, options.category,
                     options.profile, options.windows, options.around is not None, options.link is not None,
                     options.component, options.trace)):
             print(json.dumps(summary, indent=2))

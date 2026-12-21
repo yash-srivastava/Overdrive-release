@@ -61,6 +61,38 @@ class DebugSessionTest(unittest.TestCase):
         self.assertIn(b"Mixed sessions", result.stderr)
         self.assertFalse(result.stdout)
 
+    def test_overlapping_work_integrity_and_routes(self):
+        rows = [dict(self.rows[1], monoNs=9*10**9, startedNs=10**9, durationNs=8*10**9,
+                     route="GET status", anomaly="slow_operation", tid=2),
+                dict(self.rows[1], monoNs=10**10, route="GET trips", durationNs=5000000),
+                dict(self.rows[1], monoNs=13*10**9, event="daemon_drain_timeout", severity="WARN")]
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            archive.writestr("events-2.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
+        self.assertIn(rows[0], self.query("--around", "5000000000", "--before", "1", "--after", "0"))
+        self.assertIn(rows[2], self.query("--incidents"))
+        self.assertEqual(2, sum("GET " in r["site"] for r in self.query("--profile")))
+        self.assertIn("queue", self.query("--explain")[1]["nextChecks"][0])
+        trace = json.loads(subprocess.check_output([sys.executable, READER, self.archive, "--perfetto"]))
+        timed = next(e for e in trace["traceEvents"] if e["args"].get("route") == "GET status")
+        self.assertEqual((8000000, 2), (timed["dur"], timed["tid"]))
+
+    def test_instant_and_window_trace(self):
+        row = dict(self.rows[0], event="window", windowMs=5000, frames=7, monoNs=9000000000)
+        del row["durationNs"]
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            archive.writestr("events-2.jsonl", json.dumps(row) + "\n")
+        self.assertIn(row, self.query("--around", "4000000000", "--seconds", "0"))
+        trace = json.loads(subprocess.check_output([sys.executable, READER, self.archive, "--perfetto"]))
+        self.assertTrue(any(e["ph"] == "C" and e["args"]["value"] == 7 for e in trace["traceEvents"]))
+
+    def test_context_is_separate_from_timeline(self):
+        header = dict(rows=2, triggerNs=10**9, clipped=False, followUpComplete=True)
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            archive.writestr("context.jsonl", "".join(json.dumps(row) + "\n"
+                             for row in (header, self.rows[1], self.rows[0])))
+        self.assertEqual(self.rows, self.query("--timeline"))
+        self.assertEqual([header] + self.rows[:2], self.query("--context"))
+
     def test_profile(self):
         result = self.query("--profile", "--process", "camera")
         self.assertEqual(1, len(result))
