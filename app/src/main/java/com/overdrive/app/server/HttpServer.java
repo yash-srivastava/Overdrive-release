@@ -2235,6 +2235,9 @@ public class HttpServer {
         if (path.equals("/api/about/vehicle-info")) {
             return AboutApiHandler.handle(method, path, body, out);
         }
+        if (path.equals("/api/cameras/calibration")) {
+            return CameraCalibrationApiHandler.handle(method, out);
+        }
 
         // Factory DVR API uses the read-only scanner added in issue #529.
         if (FactoryDvrApiHandler.handle(method, path, rangeHeader, out)) return true;
