@@ -7321,7 +7321,7 @@ public class AccSentryDaemon {
             return false;
 
         } catch (Exception e) {
-            log("userActivity error: " + e.getMessage());
+            log("userActivity error: " + DaemonLogger.describe(e));
             return false;
         }
     }
