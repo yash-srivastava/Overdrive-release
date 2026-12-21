@@ -3542,11 +3542,16 @@ BYD.events = {
         const fp = file.size + '-' + file.mp4Mtime;
         let previewTimer, previewRequest, frameUrl;
 
-        // Dragging asks for a small sync frame only. The video seeks once, on release.
-        function clear() {
+        // Cancel work independently of the visible frame so a slow replacement never exposes the old video.
+        function stop() {
             clearTimeout(previewTimer);
             if (previewRequest && previewRequest.controller) previewRequest.controller.abort();
+            if (previewRequest && previewRequest.url) URL.revokeObjectURL(previewRequest.url);
             previewRequest = null;
+        }
+
+        function clear() {
+            stop();
             image.hidden = true;
             image.removeAttribute('src');
             if (frameUrl) URL.revokeObjectURL(frameUrl);
@@ -3557,23 +3562,36 @@ BYD.events = {
             if (!Number.isFinite(seconds)) return;
             const at = Math.floor(seconds) * 1000;
             if (previewRequest && previewRequest.at === at) return;
-            clear();
+            stop();
             const request = previewRequest = { at };
             previewTimer = setTimeout(async () => {
-                const url = '/api/timeline/frame?id=' + file.id + '&fp=' + fp + '&at=' + at + '&w=480';
                 try {
+                    // The recorder applies its current lens setting. Vary the browser cache key with it.
+                    const ls = BYD.LensDewarp ? await BYD.LensDewarp.fetchRectifyStrength() : null;
+                    if (request !== previewRequest) return;
+                    const url = '/api/timeline/frame?id=' + file.id + '&fp=' + fp + '&at=' + at + '&w=480'
+                        + (Number.isFinite(ls) ? '&ls=' + ls : '');
                     const controller = request.controller = typeof AbortController === 'function' ? new AbortController() : null;
                     const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
                     if (request !== previewRequest || response.status !== 200) return;
                     const blob = await response.blob();
                     if (request !== previewRequest || !blob.size) return;
-                    image.src = frameUrl = URL.createObjectURL(blob);
-                    image.hidden = false;
+                    const next = new Image();
+                    next.onload = () => {
+                        if (request !== previewRequest) return;
+                        const previous = frameUrl;
+                        image.src = frameUrl = request.url;
+                        request.url = null;
+                        image.hidden = false;
+                        if (previous) URL.revokeObjectURL(previous);
+                    };
+                    next.onerror = () => { if (request === previewRequest) stop(); };
+                    next.src = request.url = URL.createObjectURL(blob);
                 } catch (_) { /* A busy recorder or a cancelled drag leaves the time readout available. */ }
             }, 160);
         }
 
-        return { preview, clear };
+        return { preview, stop, clear };
     },
 
     /**
@@ -3993,15 +4011,25 @@ BYD.events = {
         let scrubLatestPct = 0;
         let resumeAfterScrub = false;
         let frames;
-        const cancelScrub = () => {
-            if (frames) frames.clear();
-            frames = null;
+        const releaseScrub = () => {
             self._scrubbing = false;
             scrubber.classList.remove('dragging');
             if (self._scrubPointerId !== null) {
                 try { scrubber.releasePointerCapture(self._scrubPointerId); } catch (_) {}
                 self._scrubPointerId = null;
             }
+        };
+        const clearFrames = () => {
+            if (frames) frames.clear();
+            frames = null;
+        };
+        const cancelScrub = () => {
+            releaseScrub();
+            clearFrames();
+        };
+        const onSeeked = () => {
+            // A second drag may already be in progress when the previous seek finishes.
+            if (!self._scrubbing && !videoEl.seeking) clearFrames();
         };
         const pctFromEvent = (e) => {
             const rect = scrubber.getBoundingClientRect();
@@ -4014,7 +4042,7 @@ BYD.events = {
             if (self._scrubbing || (e.button !== undefined && e.button !== 0)) return;
             if (!(videoEl.duration > 0) || !Number.isFinite(videoEl.duration)) return;
             const file = self._activeRecording && self._sourceFile(self._activeRecording);
-            frames = self._createScrubPreview(file);
+            if (!frames) frames = self._createScrubPreview(file);
             self._scrubbing = true;
             self._scrubPointerId = e.pointerId !== undefined ? e.pointerId : null;
             scrubber.classList.add('dragging');
@@ -4039,9 +4067,13 @@ BYD.events = {
 
         const onScrubUp = (e) => {
             if (!self._scrubbing || (self._scrubPointerId !== null && e.pointerId !== self._scrubPointerId)) return;
-            cancelScrub();
+            releaseScrub();
             if (videoEl.duration > 0 && !e.type.endsWith('cancel')) {
+                if (frames) frames.stop();
                 videoEl.currentTime = scrubLatestPct * videoEl.duration;
+                if (!videoEl.seeking) clearFrames();
+            } else {
+                clearFrames();
             }
             onTimeUpdate();
             if (resumeAfterScrub) Promise.resolve(videoEl.play()).catch(function() {});
@@ -4421,6 +4453,8 @@ BYD.events = {
         videoEl.addEventListener('durationchange', onDurationChange);
         videoEl.addEventListener('loadedmetadata', onLoadedMetadata);
         videoEl.addEventListener('emptied', cancelScrub);
+        videoEl.addEventListener('error', cancelScrub);
+        videoEl.addEventListener('seeked', onSeeked);
         videoEl.addEventListener('play', onPlay);
         videoEl.addEventListener('pause', onPause);
         videoEl.addEventListener('ended', onEnded);
@@ -4485,7 +4519,7 @@ BYD.events = {
                 onTimeUpdate, onDurationChange, onLoadedMetadata,
                 onPlay, onPause, onEnded, onVolumeChange,
                 onVolumeInput, onVolumeClick,
-                onScrubDown, onScrubMove, onScrubUp, cancelScrub, onSurfaceClick,
+                onScrubDown, onScrubMove, onScrubUp, cancelScrub, onSeeked, onSurfaceClick,
                 onDragStart, onDragMove, onDragEnd,
                 onSpeedBtn, onSpeedInput, onSpeedPanelClick, onSpeedOutsideClick, onRateChange,
                 renderBuffered, seekBy, stepRate, setRate, nudgeVolume
@@ -4532,6 +4566,8 @@ BYD.events = {
         if (!t) return;
         const { videoEl, scrubber, surface, playPauseBtn, muteBtn, fullscreenBtn, headerEl, handlers } = t;
         videoEl.removeEventListener('emptied', handlers.cancelScrub);
+        videoEl.removeEventListener('error', handlers.cancelScrub);
+        videoEl.removeEventListener('seeked', handlers.onSeeked);
         handlers.cancelScrub();
         try {
             playPauseBtn.removeEventListener('click', handlers.onPlayPause);
