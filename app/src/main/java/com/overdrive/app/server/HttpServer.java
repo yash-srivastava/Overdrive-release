@@ -5,6 +5,8 @@ import android.util.Base64;
 
 import com.overdrive.app.auth.AuthManager;
 import com.overdrive.app.daemon.CameraDaemon;
+import com.overdrive.app.diagnostics.DebugTrace;
+import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.genai.GenAiConfig;
 import com.overdrive.app.monitor.AccMonitor;
 import com.overdrive.app.monitor.BatteryMonitor;
@@ -806,6 +808,8 @@ public class HttpServer {
     }
 
     private void handleClient(Socket client) {
+        Object trace = DebugTrace.httpStart();
+        Throwable traceError = null;
         OutputStream out = null;
         MarkerHeaderOutputStream marked = null;
         GrowingBufferedOutputStream responseBuffer = null;
@@ -932,6 +936,9 @@ public class HttpServer {
 
             while (!(line = head.readHeaderLine()).isEmpty()) {
                 framing.accept(line);
+                if (trace != null && line.regionMatches(true, 0, "X-OD-Trace:", 0, 11)) {
+                    DebugTrace.httpLink(trace, line);
+                }
                 String lower = line.toLowerCase(java.util.Locale.ROOT);
                 if (lower.startsWith("sec-websocket-key:")) {
                     websocketKey = line.substring(18).trim();
@@ -1051,6 +1058,7 @@ public class HttpServer {
 
             String method = parts[0];
             String path = parts[1];
+            if (trace != null) DebugTrace.httpRoute(trace, method, path);
             
             // Extend timeout for slow BYD cloud API calls (login + verify can take 10-15s)
             if (path.startsWith("/api/bydcloud") || path.startsWith("/api/vehicle/lock") || 
@@ -1614,6 +1622,7 @@ public class HttpServer {
                 HttpResponse.sendError(out, 404, Messages.get("errors.page_not_found"));
             }
         } catch (HttpRequestHead.HeadException e) {
+            traceError = e;
             // Fail before authentication/routing: do not echo attacker-supplied
             // header values or request targets in this response.
             CameraDaemon.log("HTTP: rejected request head " + e.status + " " + e.getMessage());
@@ -1623,11 +1632,12 @@ public class HttpServer {
             }
         } catch (Exception e) {
             if (responseBuffer != null && responseBuffer.isPeerDisconnect(e)) {
-                com.overdrive.app.logging.DaemonLogger.log("CameraDaemon",
-                        "HTTP: peer disconnected during response: " + e.getMessage(),
-                        com.overdrive.app.logging.DaemonLogger.Level.DEBUG);
+                DebugTrace.httpDisconnected(trace);
+                DaemonLogger.log("CameraDaemon", "HTTP: peer disconnected during response: " + e.getMessage(),
+                        DaemonLogger.Level.DEBUG);
                 return;
             }
+            traceError = e;
             CameraDaemon.log("HTTP error: " + e.getMessage());
             if (routed && marked != null && marked.status() < 0) {
                 try {
@@ -1645,6 +1655,9 @@ public class HttpServer {
             try { StepUpGate.clearThread(); } catch (Throwable ignored) {}
             TimelineApiHandler.bindRequest(null, null);
             try { client.close(); } catch (Exception e) {}
+            if (trace != null) DebugTrace.httpEnd(trace,
+                    marked != null ? marked.status() : -1, traceError,
+                    ((ThreadPoolExecutor) threadPool).getQueue().size());
         }
     }
 
@@ -3506,6 +3519,7 @@ public class HttpServer {
             out.write(response.getBytes());
             out.flush();
             
+            DebugTrace.httpStream(true);
             CameraDaemon.log("WebSocket handshake complete"
                     + (tunnelRelayed ? " (tunnel-relayed viewer)" : ""));
             streamH264ToWebSocket(client, broadwayDecoder, tunnelRelayed);

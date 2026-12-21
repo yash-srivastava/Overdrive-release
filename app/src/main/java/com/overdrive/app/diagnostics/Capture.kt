@@ -53,6 +53,7 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
     private val window = AtomicLong()
     private val emitted = AtomicLong()
     private val current = ThreadLocal<Span>()
+    fun currentSpan() = current.get()
     val pending get() = queue.size
     @Volatile var closed = false
 
@@ -61,6 +62,9 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         val root: Long = parent?.root ?: number
         var link: Long? = null
         var route: String? = null
+        var streamStartNs = -1L
+        var upgraded = false
+        var peerDisconnected = false
     }
 
     fun begin(site: String, kind: String, operation: String): Span {
@@ -73,27 +77,32 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
     fun end(span: Span, error: Throwable?, status: Int?, size: Long? = null) {
         if (span.parent == null) current.remove() else current.set(span.parent)
         if (closed) return
-        val duration = clock.nanos() - span.start
-        val slow = duration >= when (span.kind) {
+        val completed = clock.nanos()
+        val end = if (span.streamStartNs >= 0L) span.streamStartNs else completed
+        val duration = end - span.start
+        val slow = !span.peerDisconnected && duration >= when (span.kind) {
             "database", "disk" -> 100_000_000L
             "render", "camera" -> 50_000_000L
             else -> 1_000_000_000L
         }
         val level = when {
+            span.peerDisconnected -> 2
             error != null || (status ?: 0) >= 500 -> 4
             slow || (status ?: 0) >= 400 -> 3
             else -> 1
         }
         event(span.kind, span.operation, level, span.site, error, span = span, force = true) {
             put("durationNs", duration)
-            put("cpuNs", (clock.threadCpuNanos() - span.cpu).coerceAtLeast(0))
+            if (span.peerDisconnected) put("peerDisconnected", true)
+            if (span.streamStartNs < 0) put("cpuNs", (clock.threadCpuNanos() - span.cpu).coerceAtLeast(0))
+            else put("monoNs", end).put("streamNs", completed - end)
             put("startedNs", span.start)
             if (slow) put("anomaly", "slow_operation")
             span.link?.let { put("link", it) }
             span.route?.let { put("route", it) }
             if (status != null) put("status", status)
             if (size != null) put("size", size)
-            put("success", error == null && (status == null || status in 100..399))
+            put("success", !span.peerDisconnected && error == null && (status == null || status in 100..399))
         }
     }
 

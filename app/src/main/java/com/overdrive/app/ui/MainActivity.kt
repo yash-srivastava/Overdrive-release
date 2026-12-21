@@ -1,5 +1,7 @@
 package com.overdrive.app.ui
 
+import com.overdrive.app.diagnostics.bindDebugIndicator
+
 import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -329,6 +331,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         }
 
         setContentView(R.layout.activity_main_new)
+        bindDebugIndicator(com.overdrive.app.diagnostics.DebugSessions)
         showThemeSnapshot()
 
         // Storage setup is posted off the onCreate critical path so a failure
@@ -1023,8 +1026,17 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         super.onStop()
     }
 
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
+            com.overdrive.app.diagnostics.DebugTrace.active?.event(
+                "ui", "touchUp", 1, "ui.MainActivity#dispatchTouchEvent")
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onResume() {
         super.onResume()
+        com.overdrive.app.diagnostics.DebugTrace.active?.event("ui", "resume", site = "ui.MainActivity#onResume")
         // PIN gate: if Settings → Security has the app lock enabled and the
         // session isn't currently unlocked (or the auto-lock timeout has
         // elapsed since last pause), bring up the lock screen on top of
@@ -1140,6 +1152,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
 
     override fun onPause() {
         super.onPause()
+        com.overdrive.app.diagnostics.DebugTrace.active?.event("ui", "pause", site = "ui.MainActivity#onPause")
         // Consume the one-shot headless-boot silence latch here rather than at
         // the end of onCreate. A minimized boot/post-update launch goes
         // onCreate (latch set, maybeShowPinLock suppressed) → onResume (still
@@ -2011,6 +2024,9 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         // up caret; it has to be restored when Recordings opens it as a child.
         // The toolbar is a sub-page header: shown only where there is an up caret.
         navController.addOnDestinationChangedListener { _, destination, arguments ->
+            com.overdrive.app.diagnostics.DebugTrace.active?.event(
+                "ui", "destination", site = "ui.MainActivity#onDestinationChanged"
+            ) { put("destinationId", destination.id) }
             val fromRecordings = destination.id == R.id.settingsFragment &&
                 arguments?.getBoolean(SettingsFragment.KEY_FROM_RECORDINGS) == true
             if (fromRecordings) {

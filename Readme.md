@@ -492,6 +492,12 @@ If you want to use Zrok tunneling for remote access, you need your own Zrok invi
 - No cloud upload — remote viewing is direct via tunnels
 - Open source — audit the code yourself
 
+## Debug mode
+
+Debug mode is off by default and stays off after restart. While parked, open **Settings → Privacy & data → Diagnostics**
+(**Data** in portrait), select a level and turn it on. The **DEBUG** badge indicates local recording.
+Switch it off to save. Choose **Export session as ZIP** and review the technical data before sharing.
+
 ## Translations
 
 OverDrive speaks 20 languages, all translated by drivers like you. Translating now works with one simple spreadsheet per language: no account, no coding.

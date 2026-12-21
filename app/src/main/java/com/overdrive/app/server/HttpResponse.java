@@ -439,6 +439,7 @@ public class HttpResponse {
     }
 
     private static void streamFullFile(OutputStream out, File file, int bufferSize) throws Exception {
+        com.overdrive.app.diagnostics.DebugTrace.httpStream(false);
         try (FileInputStream fis = RemovableStorageFs.openInput(file)) {
             byte[] buffer = new byte[bufferSize];
             int count;
@@ -451,6 +452,7 @@ public class HttpResponse {
 
     private static void streamFileRange(OutputStream out, File file, long start,
                                         long contentLength) throws Exception {
+        com.overdrive.app.diagnostics.DebugTrace.httpStream(false);
         try (SeekableFileReader raf = new SeekableFileReader(file)) {
             raf.seek(start);
             byte[] buffer = new byte[FILE_STREAM_BUFFER];

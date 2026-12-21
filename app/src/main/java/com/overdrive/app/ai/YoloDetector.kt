@@ -498,7 +498,17 @@ class YoloDetector(private val context: Context) {
             // last layer is computed; there's no async/queue model on the
             // CPU backend (unlike the previous GPU delegate).
             outputBuffer!!.rewind()
-            interp.run(modelInput, outputBuffer)
+            val timing = com.overdrive.app.diagnostics.DebugTrace.sampler?.inference
+            val startNs = if (timing != null) System.nanoTime() else 0L
+            try {
+                interp.run(modelInput, outputBuffer)
+            } catch (failure: Exception) {
+                com.overdrive.app.diagnostics.DebugTrace.active?.event(
+                    "camera", "inference", 4, "ai.YoloDetector#detect", failure)
+                throw failure
+            } finally {
+                timing?.add(System.nanoTime() - startNs)
+            }
             outputBuffer!!.rewind()
 
             var fo = floatOutput
