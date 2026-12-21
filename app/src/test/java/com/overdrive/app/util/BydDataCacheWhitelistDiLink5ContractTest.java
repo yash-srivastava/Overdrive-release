@@ -25,7 +25,10 @@ public class BydDataCacheWhitelistDiLink5ContractTest {
         assertTrue(whitelist.contains(
                 "fun applyAll(context: Context): Boolean"));
         assertTrue(whitelist.contains(
-                "return applyViaDaemonWhenReady()"));
+                "return com.overdrive.app.services.AutoStartReapply.applyOnDiLink5Launch(context)"));
+        assertTrue(readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/services/AutoStartReapply.java").contains(
+                "applied = BydDataCacheWhitelist.applyViaDaemonWhenReady();"));
         assertTrue(whitelist.contains(
                 "if (isDaemonReady() && applyViaDaemon()) return true"));
         assertTrue(whitelist.contains(

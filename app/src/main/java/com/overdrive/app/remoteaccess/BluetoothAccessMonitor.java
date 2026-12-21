@@ -42,11 +42,13 @@ public final class BluetoothAccessMonitor {
     private final List<PhoneWorker> workers = new ArrayList<>();
     private final AtomicInteger activeWorkers = new AtomicInteger();
     private final BluetoothPhoneReconnectController reconnect;
+    private final PhoneBeaconScan beacons;
     private volatile boolean running = true;
 
-    private BluetoothAccessMonitor(Context context, JSONObject config) {
+    private BluetoothAccessMonitor(Context context, JSONObject config, PhoneBeaconScan beacons) {
         this.config = config;
         this.context = context.getApplicationContext();
+        this.beacons = beacons;
         JSONArray phones = config.optJSONArray("phones");
         if (phones != null) for (int i = 0; i < phones.length(); i++) {
             JSONObject phone = phones.optJSONObject(i);
@@ -83,6 +85,11 @@ public final class BluetoothAccessMonitor {
         String operation = request.optString("operation");
         if ("devices".equals(operation))
             return new JSONObject().put("success", true).put("devices", devices());
+        if ("beacon".equals(operation)) {
+            UnifiedConfigManager.forceReload();
+            PhoneBeaconScan scan = instance == null ? new PhoneBeaconScan(context) : instance.beacons;
+            return new JSONObject().put("success", scan.configure(RemoteAccessSettings.read().getJSONArray("phones"), request));
+        }
         if ("apply".equals(operation)) {
             // Service Mode stops both app-process collectors without touching the
             // user's saved trusted phones, keyfobs or master toggle.
@@ -110,6 +117,8 @@ public final class BluetoothAccessMonitor {
             if (settings.optBoolean("enabled") && instance != null && !instance.running)
                 return new JSONObject().put("success", false).put("error", "Previous monitor is still stopping")
                         .put("runtime", runtime(context));
+            PhoneBeaconScan scan = instance == null ? new PhoneBeaconScan(context) : instance.beacons;
+            if (instance == null) scan.configure(phones, null);
             if (settings.optBoolean("enabled") && settings.optBoolean("keepBluetoothOn")
                     && hasEnabledPhone && instance == null) {
                 BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
@@ -126,7 +135,7 @@ public final class BluetoothAccessMonitor {
                                 .put("runtime", runtime(context));
                     }
                 }
-                instance = new BluetoothAccessMonitor(context, settings);
+                instance = new BluetoothAccessMonitor(context, settings, scan);
                 for (PhoneWorker worker : instance.workers) worker.thread.start();
                 Log.i(TAG, "Monitoring started for " + instance.workers.size()
                         + " trusted phone(s); radio=" + (radioOn ? "on" : "waiting"));
@@ -175,6 +184,7 @@ public final class BluetoothAccessMonitor {
         BluetoothAccessMonitor current = instance;
         if (current == null) return;
         current.running = false;
+        current.beacons.close();
         current.reconnect.stop();
         restoreParkedPhoneAudio(current.context);
         Log.i(TAG, "Monitoring stopping for " + current.workers.size() + " trusted phone(s)");
@@ -283,6 +293,7 @@ public final class BluetoothAccessMonitor {
                 .put("attemptCount", value.attemptCount)
                 .put("errorStage", value.errorStage).put("errorClass", value.errorClass)
                 .put("failures", reconnect.failures(address));
+        beacons.describe(address, json);
         if (!value.errorDetail.isEmpty()) json.put("errorDetail", value.errorDetail);
         return json;
     }
@@ -407,7 +418,9 @@ public final class BluetoothAccessMonitor {
                     reason = connectionProof.reason;
                     releaseReader();
                 }
-                try { reconnect.tick(address, connected); }
+                beacons.update(observedAdapter, radioPower);
+                boolean expedite = beacons.take(address, connectionProof.connectionReadKnown && !connected);
+                try { reconnect.tick(address, connected, expedite); }
                 catch (Throwable unavailable) { reconnect.stopAfterUnexpectedFailure(unavailable); }
                 if (!running || Thread.currentThread().isInterrupted()) break;
                 submitParkedPhoneAudio(persisted, radioPower, connected);
@@ -438,7 +451,26 @@ public final class BluetoothAccessMonitor {
                         : BluetoothPhoneReconnectController.RETRY_INTERVAL_MS;
                 long sleepMs = Math.max(100, intervalMs
                         - (SystemClock.elapsedRealtime() - cycleStartedMs));
-                Thread.sleep(sleepMs);
+                if (connected || !connectionProof.connectionReadKnown || !beacons.scanning(address)) {
+                    Thread.sleep(sleepMs);
+                } else {
+                    long deadline = SystemClock.elapsedRealtime() + sleepMs;
+                    if (beacons.awaitHint(address, deadline)) {
+                        // Keep the normal evidence schedule. Only the paired reconnect may run early.
+                        try {
+                            BluetoothConnectionStateReader.Snapshot live = BluetoothConnectionStateReader.read(
+                                    context, BluetoothAdapter.getDefaultAdapter(), address,
+                                    BluetoothAccessMonitor.this::collectorAuthorized);
+                            if (beacons.take(address, live.connectionReadKnown && !live.connected()
+                                    && VehiclePowerReader.readNow(context) == 0)) {
+                                reconnect.tick(address, false, true);
+                            }
+                        } catch (RuntimeException | LinkageError unavailable) {
+                            // The regular tick still owns recovery.
+                        }
+                        Thread.sleep(Math.max(0, deadline - SystemClock.elapsedRealtime()));
+                    }
+                }
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -446,6 +478,7 @@ public final class BluetoothAccessMonitor {
             releaseReader();
             if (activeWorkers.decrementAndGet() == 0) {
                 running = false;
+                beacons.close();
                 reconnect.stop();
                 restoreParkedPhoneAudio(context);
                 Log.i(TAG, "Monitoring workers stopped");

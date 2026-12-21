@@ -372,6 +372,10 @@ public final class RemoteAccessApiHandler {
             else HttpResponse.sendJson(out, response.metadata.toString());
             return true;
         }
+        if (route.equals("/api/remote-access/beacon") && ("POST".equals(method) || "DELETE".equals(method))) {
+            saveBeacon(body, "POST".equals(method), out);
+            return true;
+        }
         if ("POST".equals(method) && route.equals("/api/remote-access/config")) {
             saveConfig(body, out);
             return true;
@@ -410,6 +414,39 @@ public final class RemoteAccessApiHandler {
             return true;
         }
         return false;
+    }
+
+    private static void saveBeacon(String body, boolean register, OutputStream out) throws Exception {
+        synchronized (MUTATION) {
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_proximity_settings"), out)) return;
+            JSONObject command = new JSONObject().put("command", "remoteAccess").put("operation", "beacon");
+            try {
+                JSONObject request = new JSONObject(body);
+                String address = request.getString("address").trim().toUpperCase(java.util.Locale.US);
+                JSONArray phones = RemoteAccessSettings.read().getJSONArray("phones");
+                boolean approved = false;
+                for (int i = 0; i < phones.length(); i++)
+                    approved |= address.equals(phones.getJSONObject(i).getString("address"));
+                if (!approved) throw new IllegalArgumentException();
+                command.put("address", address);
+                if (register) {
+                    if (!(request.opt("phoneId") instanceof Integer) || !(request.opt("name") instanceof String)
+                            || !(request.opt("key") instanceof String)) throw new IllegalArgumentException();
+                    byte[] key = java.util.Base64.getDecoder().decode(request.getString("key"));
+                    if (key.length != 32) throw new IllegalArgumentException();
+                    command.put("phoneId", request.getInt("phoneId"))
+                            .put("key", java.util.Base64.getEncoder().encodeToString(key));
+                }
+            } catch (Exception invalid) {
+                // JSON parser diagnostics can include the entire input.
+                HttpResponse.sendJson(out, 400, "{\"success\":false,\"error\":\"Invalid beacon or unapproved phone\"}");
+                return;
+            }
+            RemoteDevViewBridgeClient.Response reply = new RemoteDevViewBridgeClient().send(command, 1000, 5000, false);
+            if (reply == null || !reply.metadata.optBoolean("success"))
+                HttpResponse.sendJson(out, 503, "{\"success\":false,\"error\":\"Beacon update failed\"}");
+            else HttpResponse.sendJson(out, "{\"success\":true}");
+        }
     }
 
     private static void saveConfig(String body, OutputStream out) throws Exception {

@@ -44,6 +44,21 @@ public class DashcamViewExportCameraTest {
     private static final String STD = "\"front\",\"right\",\"rear\",\"left\"";
 
     @Test
+    public void excerptRetainsTileOrderAndOnlyEncodesTheSelectedInterval() throws Exception {
+        File a = mp4("cam_clip", grid(1920, 1080, STD));
+        TimelineData.ClipRef source = clip(a, null, 90_000L, 200_000L);
+        DashcamViewExportApi.Plan plan = DashcamViewExportApi.planExcerpt(
+                source, source.fp(), 30_000L, 45_000L, "left");
+        assertFalse(plan.copy);
+        assertEquals("left", plan.camera);
+        assertEquals(15_000L, plan.playMs);
+        assertEquals(120_000L, plan.from);
+        assertEquals(135_000L, plan.to);
+        assertEquals(a, plan.leaders.get(0).file);
+        assertEquals("left", plan.leaders.get(0).grid.roles[3]);
+    }
+
+    @Test
     public void pickedClipsAreJoinedBackToBack() throws Exception {
         File a = mp4("cam_a", grid(1920, 1080, STD));
         File b = mp4("cam_b", grid(1920, 1080, STD));

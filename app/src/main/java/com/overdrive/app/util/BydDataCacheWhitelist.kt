@@ -46,7 +46,8 @@ object BydDataCacheWhitelist {
     fun applyAll(context: Context): Boolean {
         if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
             Log.i(TAG, "Applying background access through the daemon")
-            return applyViaDaemonWhenReady()
+            // After an update this is DiLink 5's auto-start re-apply; the setup guide waits on it.
+            return com.overdrive.app.services.AutoStartReapply.applyOnDiLink5Launch(context)
         }
 
         // 1. UNLOCK REFLECTION - Must be called before any hidden API access

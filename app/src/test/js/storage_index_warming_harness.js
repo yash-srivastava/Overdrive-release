@@ -9,7 +9,7 @@ const vm = require('vm');
 const src = fs.readFileSync(path.resolve(__dirname,
     '../../main/assets/web/shared/storage.js'), 'utf8');
 
-function setup(fetch) {
+function setup(fetch, elements) {
     const timers = new Map();
     let nextId = 1;
     let statsReads = 0;
@@ -17,7 +17,7 @@ function setup(fetch) {
         window: {},
         fetch,
         console,
-        document: { getElementById: () => null },
+        document: { getElementById: id => (elements && elements[id]) || null },
         setTimeout(fn, delay) {
             const id = nextId++;
             timers.set(id, { fn, delay });
@@ -156,6 +156,54 @@ const ready = { success: true };
     assert.strictEqual(page.config.recordingsLimitMb, 250);
 }
 
+// Trips No Limit: the page markup, staged zero/restore and commit round-trip.
+{
+    const html = fs.readFileSync(path.resolve(__dirname,
+        '../../main/assets/web/local/storage.html'), 'utf8');
+    const tripCard = html.slice(html.indexOf('id="tripStorageCard"'),
+        html.indexOf('id="sdFormatCard"'));
+    assert.ok(tripCard.includes('id="tripsNoLimit"'), 'Trips card needs a No Limit checkbox');
+    assert.ok(tripCard.includes("StoragePage.setNoLimit('trips', this.checked)"));
+}
+
+{
+    const elements = {};
+    for (const id of ['storageLimitSlider', 'storageLimitValue', 'tripLimitMin', 'tripLimitMax',
+        'tripsNoLimit']) {
+        elements[id] = { textContent: '', style: {}, checked: false, disabled: false };
+    }
+    const { page } = setup(undefined, elements);
+    page._hydrated = true;
+    page._loaded = { settings: true, trips: true };
+    page.config.tripsStorageType = 'SD_CARD';
+    page.config.tripsLimitMb = 200;
+    page.tripMeta = { maxLimitMbSdCard: 500 };
+
+    page._paintSlider('storageLimitSlider', 'storageLimitValue', 'tripLimitMin', 'tripLimitMax',
+        0, 500, true);
+    assert.strictEqual(elements.tripsNoLimit.checked, true);
+    assert.strictEqual(elements.tripsNoLimit.disabled, false);
+    assert.strictEqual(elements.storageLimitSlider.disabled, true);
+    assert.strictEqual(elements.storageLimitValue.textContent, 'No Limit');
+
+    page._paintSlider('storageLimitSlider', 'storageLimitValue', 'tripLimitMin', 'tripLimitMax',
+        200, 500, true);
+    assert.strictEqual(elements.tripsNoLimit.checked, false);
+    assert.strictEqual(elements.storageLimitSlider.disabled, false);
+    assert.strictEqual(elements.storageLimitSlider.value, 200);
+
+    const calls = [];
+    for (const name of ['renderTrips', 'renderUsage', 'markChanged']) {
+        page[name] = () => calls.push(name);
+    }
+    page.setNoLimit('trips', true);
+    assert.strictEqual(page.config.tripsLimitMb, 0);
+    assert.deepStrictEqual(calls.splice(0), ['renderTrips', 'renderUsage', 'markChanged']);
+    page.setNoLimit('trips', false);
+    assert.strictEqual(page.config.tripsLimitMb, 200);
+    assert.deepStrictEqual(calls.splice(0), ['renderTrips', 'renderUsage', 'markChanged']);
+}
+
 // Numeric zero is a real DVR setting; omitted/non-numeric fields retain their values.
 {
     const { page } = setup();
@@ -205,6 +253,22 @@ async function checkStorageWrites() {
     reply = { success: false, error: 'rejected' };
     await assert.rejects(page._commitTrips(), /rejected/);
     assert.strictEqual(page.config.tripsLimitMb, 350);
+    assert.deepStrictEqual(requests.shift(), ['/api/trips/storage', { storageLimitMb: 450 }]);
+
+    page.saved.tripsLimitMb = 200;
+    page.config.tripsLimitMb = 0;
+    ok = true;
+    reply = { success: true, appliedLimitMb: 0 };
+    assert.strictEqual(await page._commitTrips(), null);
+    assert.deepStrictEqual(requests.shift(), ['/api/trips/storage', { storageLimitMb: 0 }]);
+    assert.strictEqual(page.saved.tripsLimitMb, 0);
+
+    page.renderAll = () => {};
+    page._applyTripPayload({ storage: {
+        storageType: 'SD_CARD', limitMb: 0, usedMb: 1.5, usedUnit: 'MB', tripsCount: 3
+    } }, page._applyVersion);
+    assert.strictEqual(page.config.tripsLimitMb, 0);
+    assert.strictEqual(page.saved.tripsLimitMb, 0);
 }
 
 checkStorageWrites().then(() => {

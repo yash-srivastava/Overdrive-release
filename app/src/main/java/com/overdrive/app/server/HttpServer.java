@@ -1330,7 +1330,8 @@ public class HttpServer {
                 client.close();
                 return;
             }
-            if (pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+            if ((pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+                    || pathOnly.equals("/api/remote-access/beacon") && (method.equals("POST") || method.equals("DELETE")))
                     && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
                 HttpResponse.sendError(out, 403, "Forbidden origin");
                 client.close();
@@ -2635,6 +2636,9 @@ public class HttpServer {
         if (path.startsWith("/api/oem-dashcam/")) {
             return OemDashcamApiHandler.handle(method, path, body, out);
         }
+
+        // Read-only 360 camera calibration from the car's own 360 app.
+        if (CameraCalibrationApiHandler.handle(method, path, out)) return true;
 
         return false;
     }
