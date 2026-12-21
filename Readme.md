@@ -118,6 +118,8 @@ for retry if any request fails.
 When SafeKeep is enabled, the web Dashboard shows its status, queued backups and
 live transfer progress in a reorderable card. Select its SafeKeep button to open
 the full backup page. The card is hidden and stops polling when SafeKeep is off.
+Queued backups waiting for connectivity are re-planned when the active network route changes;
+local-network destinations still need a reachable local route or VPN.
 
 ### SafeKeep SMB backups
 

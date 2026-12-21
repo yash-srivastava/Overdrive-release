@@ -72,7 +72,7 @@ final class Engine {
     final ConcurrentHashMap<String, Destination> dests = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Long, Transfer> running = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Ledger.DestState> destStates = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, long[]> lanProbe = new ConcurrentHashMap<>();
+    private volatile ConcurrentHashMap<String, long[]> lanProbe = new ConcurrentHashMap<>();
     private final AtomicBoolean planQueued = new AtomicBoolean();
     private ScheduledFuture<?> tick;
     private ScheduledFuture<?> netWatch;
@@ -389,7 +389,7 @@ final class Engine {
         SafeKeepSignals.publishState(running.isEmpty() ? (why == null ? "idle" : "paused") : "uploading",
                 pending + running.size());
         scheduleTick(pending > 0 || !running.isEmpty(), now);
-        ensureNetWatch();
+        ensureNetWatch(shouldWatchNetwork(!running.isEmpty(), reason), s.net);
     }
 
     /**
@@ -767,15 +767,20 @@ final class Engine {
             tick.cancel(false);
             tick = null;
         }
-        if (netWatch != null) {
-            netWatch.cancel(false);
-            netWatch = null;
-        }
+        ensureNetWatch(false, null);
     }
 
-    /** While transfers run: a route change (e.g. Wi-Fi → cellular) cancels in-flight calls within 5 s. */
-    private synchronized void ensureNetWatch() {
-        if (running.isEmpty()) {
+    static boolean shouldWatchNetwork(boolean transferring, String waitReason) {
+        if (transferring) return true;
+        return "waiting_lan".equals(waitReason) || "waiting_wifi".equals(waitReason)
+                || "waiting_home_wifi".equals(waitReason) || "waiting_mobile".equals(waitReason)
+                || "hotspot_is_mobile".equals(waitReason) || "offline".equals(waitReason)
+                || "backoff".equals(waitReason);
+    }
+
+    /** Watch active transfers and queued work waiting for a usable network, not an empty queue. */
+    private synchronized void ensureNetWatch(boolean needed, NetRoute.Snapshot plannedRoute) {
+        if (!needed || stopping) {
             if (netWatch != null) {
                 netWatch.cancel(false);
                 netWatch = null;
@@ -784,19 +789,21 @@ final class Engine {
             return;
         }
         if (netWatch != null) return;
-        watchedRoute = NetRoute.probe();
+        // Use the route the planner actually evaluated; a reconnect during planning must not be missed.
+        watchedRoute = plannedRoute;
         netWatch = ctl.scheduleWithFixedDelay(() -> {
-            if (running.isEmpty()) {
-                ensureNetWatch();
-                return;
-            }
             NetRoute.Snapshot now = NetRoute.probe();
             NetRoute.Snapshot prev = watchedRoute;
+            watchedRoute = now;
             if (prev != null && !now.sameRoute(prev)) {
                 logger.info("Network route changed (" + prev.iface + " → " + now.iface + "); re-planning uploads");
+                // A probe begun on the old route must not populate the new route's cache.
+                lanProbe = new ConcurrentHashMap<>();
+                idlePlans = 0;
                 for (Transfer t : running.values()) t.cancelForRouteChange();
+                signals.captureFresh();
+                wake();
             }
-            watchedRoute = now;
         }, NET_WATCH_MS, NET_WATCH_MS, TimeUnit.MILLISECONDS);
     }
 
@@ -859,9 +866,10 @@ final class Engine {
     boolean lanReachable(SafeKeepConfig.Destination d) {
         String hostPort = lanHostPort(d);
         if (hostPort == null) return false;
-        long now = System.currentTimeMillis();
-        long[] c = lanProbe.get(hostPort);
-        if (c != null && now - c[1] < 60_000) return c[0] == 1;
+        long now = android.os.SystemClock.elapsedRealtime();
+        ConcurrentHashMap<String, long[]> cache = lanProbe;
+        long[] c = cache.get(hostPort);
+        if (c != null && !SafeKeepTiming.intervalDue(now, c[1], 60_000)) return c[0] == 1;
         boolean ok = false;
         int colon = hostPort.lastIndexOf(':');
         try (Socket sock = new Socket()) {
@@ -870,7 +878,7 @@ final class Engine {
             ok = true;
         } catch (Exception ignored) {
         }
-        lanProbe.put(hostPort, new long[]{ok ? 1 : 0, now});
+        cache.put(hostPort, new long[]{ok ? 1 : 0, now});
         return ok;
     }
 
