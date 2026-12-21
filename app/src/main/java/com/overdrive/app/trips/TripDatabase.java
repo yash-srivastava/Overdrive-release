@@ -545,9 +545,13 @@ public class TripDatabase {
      * Insert a new trip record and return the auto-generated id.
      */
     public synchronized long insertTrip(TripRecord trip) {
-        if (!ensureConnection()) return -1;
-        tripsWriteGen++;
         Object trace = com.overdrive.app.diagnostics.DebugTrace.tripStart(true);
+        if (!ensureConnection()) {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, null, -1);
+            return -1;
+        }
+        tripsWriteGen++;
+        int outcome = 0;
         Exception error = null;
 
         try (PreparedStatement pstmt = connection.prepareStatement(INSERT_TRIP_SQL, Statement.RETURN_GENERATED_KEYS)) {
@@ -558,6 +562,7 @@ public class TripDatabase {
                 if (keys.next()) {
                     long id = keys.getLong(1);
                     trip.id = id;
+                    outcome = 1;
                     logger.info("Inserted trip id=" + id);
                     return id;
                 }
@@ -567,7 +572,7 @@ public class TripDatabase {
             logger.error("Failed to insert trip", e);
             reconnect();
         } finally {
-            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripEnd(trace, error);
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, error, outcome);
         }
         return -1;
     }
@@ -581,15 +586,20 @@ public class TripDatabase {
      *         may keep ignoring the result.
      */
     public synchronized boolean updateTrip(TripRecord trip) {
-        if (!ensureConnection()) return false;
-        tripsWriteGen++;
         Object trace = com.overdrive.app.diagnostics.DebugTrace.tripStart(false);
+        if (!ensureConnection()) {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, null, -1);
+            return false;
+        }
+        tripsWriteGen++;
+        int outcome = 0;
         Exception error = null;
 
         try (PreparedStatement pstmt = connection.prepareStatement(UPDATE_TRIP_SQL)) {
             setTripParams(pstmt, trip);
             pstmt.setLong(TRIP_WRITE_COLUMNS.length + 1, trip.id);
             int rows = pstmt.executeUpdate();
+            outcome = rows;
             logger.debug("Updated trip id=" + trip.id + " (rows=" + rows + ")");
             return rows > 0;
         } catch (Exception e) {
@@ -597,7 +607,7 @@ public class TripDatabase {
             logger.error("Failed to update trip id=" + trip.id, e);
             reconnect();
         } finally {
-            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripEnd(trace, error);
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, error, outcome);
         }
         return false;
     }

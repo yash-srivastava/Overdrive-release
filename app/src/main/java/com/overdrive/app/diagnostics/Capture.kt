@@ -49,6 +49,7 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
     private val queue = ArrayBlockingQueue<JSONObject>(512)
     val drops = AtomicLong()
     val sequence = AtomicLong()
+    val vehicle = VehicleTrace.State()
     val epoch = java.util.UUID.randomUUID().toString()
     private val rows = AtomicLong()
     private val throttled = AtomicLong()
@@ -65,6 +66,8 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         val root: Long = parent?.root ?: number
         var link: Long? = null
         var route: String? = null
+        var trip: Long? = null
+        var outcome: String? = null
     }
 
     fun begin(site: String, kind: String, operation: String): Span {
@@ -85,19 +88,22 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         }
         val level = when {
             error != null || (status ?: 0) >= 500 -> 4
-            slow || (status ?: 0) >= 400 -> 3
+            slow || (status ?: 0) >= 400 || span.outcome?.let { it != "written" } == true -> 3
             else -> 1
         }
         event(span.kind, span.operation, level, span.site, error, span = span, force = true) {
             put("durationNs", duration)
             put("cpuNs", (clock.threadCpuNanos() - span.cpu).coerceAtLeast(0))
             put("startedNs", span.start)
-            if (slow) put("anomaly", "slow_operation")
+            if (slow) flag("slow_operation")
+            if (span.outcome?.let { it != "written" } == true) flag("write_incomplete")
+            span.trip?.let { put("trip", it) }
+            span.outcome?.let { put("outcome", it) }
             span.link?.let { put("link", it) }
             span.route?.let { put("route", it) }
             if (status != null) put("status", status)
             if (size != null) put("size", size)
-            put("success", error == null && (status == null || status in 100..399))
+            put("success", error == null && (span.outcome == null || span.outcome == "written") && (status == null || status in 100..399))
         }
     }
 

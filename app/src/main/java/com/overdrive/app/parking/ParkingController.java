@@ -1,5 +1,6 @@
 package com.overdrive.app.parking;
 
+import com.overdrive.app.diagnostics.VehicleTrace;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import com.overdrive.app.parking.signage.SignageReader;
@@ -874,6 +875,7 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
             return;
         }
         current = s;
+        VehicleTrace.parking(true, true, Double.NaN, Double.NaN, Double.NaN);
         currentSessionId = s.sessionId;
         observer.startSession(s);
         harvester.clear();
@@ -1049,6 +1051,10 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
             } else if (s.hasSocBookends()) {
                 s.chargedWhileParked = s.socDeltaPercent() >= ParkingSession.MIN_SOC_DELTA_PERCENT;
             }
+        }
+        if (com.overdrive.app.diagnostics.DebugTrace.sampler != null) {
+            VehicleTrace.parking(false, genuineReturn, s.endRemainKwh - s.startRemainKwh,
+                    s.endSocPercent - s.startSocPercent, s.energyEstKwh);
         }
         // -1 = the recordings index is not available (e.g. still warming up
         // right after a daemon restart): unknown, not zero.

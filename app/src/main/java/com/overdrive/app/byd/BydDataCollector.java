@@ -1,5 +1,6 @@
 package com.overdrive.app.byd;
 
+import com.overdrive.app.diagnostics.VehicleTrace;
 import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
@@ -6023,13 +6024,21 @@ public class BydDataCollector {
      * rate): the sweep, the change log, and once a minute the signal hub's summary, which logs whatever the sweep did.
      */
     private void pollTick(long schedulerGeneration) {
+        long diagnosticStart = VehicleTrace.startPoll();
+        boolean accepted = false;
         try {
             if (collectAllFromScheduler(schedulerGeneration)) {
+                accepted = true;
                 // Log when data actually changes
                 logChangedPollSummary(snapshot.get());
             }
         } catch (Throwable t) {
             logger.debug("Poll error: " + t.getMessage());
+        }
+        if (diagnosticStart != 0 && schedulerGeneration == pollSchedulerGeneration.get()) {
+            BydVehicleData latest = snapshot.get();
+            VehicleTrace.poll(diagnosticStart, schedulerGeneration, pollIntervalMs(accIsOn, isDiLink5ProducerActive()),
+                    accIsOn, latest == null ? 0L : latest.voltage12vAtMs, accepted);
         }
         if (schedulerGeneration == pollSchedulerGeneration.get()) logSignalHubSummary();
     }
