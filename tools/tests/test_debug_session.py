@@ -1,0 +1,74 @@
+"""Exercise the offline reader on deliberately interleaved process batches."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+READER = Path(__file__).resolve().parents[1] / "debug_session.py"
+
+
+class DebugSessionTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.archive = Path(work.name) / "sample.zip"
+        self.rows = [
+            dict(session="one", monoNs=i * 10**9, pid=98 + i % 2, seq=i + 1,
+                 durationNs=i + 1, cpuNs=1, severity="ERROR" if i == 2 else "INFO",
+                 event="tick", site="camera.Test#render", component="Test",
+                 category="render", process="camera" if i % 2 else "app", link=i // 2, trace=str(i))
+            for i in range(20)
+        ]
+        with zipfile.ZipFile(self.archive, "w") as archive:
+            archive.writestr("summary.json", json.dumps({"session": "one"}))
+            for index in range(2):
+                lines = "".join(json.dumps(row) + "\n" for row in self.rows[index::2])
+                archive.writestr(f"events-{index:08d}.jsonl", lines)
+
+    def query(self, *args):
+        data = subprocess.check_output([sys.executable, READER, self.archive, *args])
+        return [json.loads(row) for row in data.splitlines()]
+
+    def test_timeline(self):
+        self.assertEqual(self.rows, self.query("--timeline"))
+        self.assertEqual([self.rows[2]], self.query("--incidents"))
+        self.assertEqual(self.rows[2:4], self.query("--link", "1"))
+        self.assertEqual(self.rows[6:11], self.query("--around", "8000000000", "--seconds", "2"))
+        self.assertEqual([self.rows[2]], self.query("--category", "render", "--component", "Test",
+                                                   "--process", "app", "--trace", "2"))
+
+    def test_windows_do_not_invent_per_frame_percentiles(self):
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            rows = [dict(self.rows[i], category="frames", event="window", frames=i * 3, slow32ms=1,
+                         windowMs=5000, maxFrameNs=i * 40000000) for i in (1, 3)]
+            for row in rows:
+                del row["durationNs"]
+            archive.writestr("events-00000002.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
+        self.assertEqual([dict(site="camera/camera.Test#render", windows=2, calls=12, slow32ms=2,
+                               maxNs=120000000, elapsedMs=10000)], self.query("--windows"))
+        self.assertEqual([], self.query("--profile", "--category", "frames"))
+        self.assertEqual([], self.query("--windows", "--process", "app"))
+
+    def test_reject_mixed_sessions(self):
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            archive.writestr("events-00000002.jsonl", json.dumps(dict(self.rows[0], session="two")) + "\n")
+        result = subprocess.run([sys.executable, READER, self.archive, "--timeline"], capture_output=True)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(b"Mixed sessions", result.stderr)
+        self.assertFalse(result.stdout)
+
+    def test_profile(self):
+        result = self.query("--profile", "--process", "camera")
+        self.assertEqual(1, len(result))
+        row = result[0]
+        self.assertEqual((10, 110, 10, 10, 20, 20), tuple(
+            row[key] for key in ("calls", "totalNs", "cpuNs", "p50Ns", "p95Ns", "maxNs")
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()
