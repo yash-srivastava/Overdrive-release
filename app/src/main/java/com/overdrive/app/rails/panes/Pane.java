@@ -133,6 +133,14 @@ final class Pane implements PaneLayers.ProbeListener {
     /** panefit: the owner's fit ({@link PaneFit}{@code .MODE_*}) for {@link #fitPkg}; any other app here gets Auto. */
     private int fitMode = PaneFit.MODE_AUTO;
     @Nullable private String fitPkg;
+    /** panesize: the launcher sends the owner's Size per app (contract 3): the display's density follows it. */
+    private boolean sizeAware;
+    /**
+     * panesize: the owner's Size (a percentage, {@link PaneFit}{@code .SIZE_*}) for {@link #sizePkg}; any other app
+     * here gets Auto.
+     */
+    private int sizePercent = PaneFit.SIZE_AUTO;
+    @Nullable private String sizePkg;
     /** panefit: the shape of the app here ({@link PaneFit}{@code .SHAPE_*}), from its activity and what panefit knows. */
     private int shape;
     /** panefit: the display's plan now (null before an app came, and for a phone projection receiver). */
@@ -307,6 +315,7 @@ final class Pane implements PaneLayers.ProbeListener {
         state.flags = trusted ? PanesContract.STATE_IME_IN_PANE : 0;
         state.fitKind = PaneFit.KIND_FILL; // panefit: the pane as it is until an app comes
         state.fitMode = fitAware ? PaneFit.MODE_AUTO : PaneFit.MODE_UNSET;
+        state.sizePercent = sizeAware ? PaneFit.SIZE_AUTO : PaneFit.SIZE_UNSET; // panesize
         set(PanesContract.PHASE_EMPTY, PanesContract.REASON_NONE);
         logger.info("Pane " + key + " #" + id + ": display " + did + " " + width + "x" + height + "@" + density
                 + (trusted ? " trusted" : "") + (backdrop == null ? " (no backdrop)" : ""));
@@ -374,6 +383,11 @@ final class Pane implements PaneLayers.ProbeListener {
         if (PaneFit.choosable(a.fit) && a.packageName != null) {
             fitPkg = a.packageName;
             fitMode = a.fit;
+        }
+        // panesize: and its Size
+        if (PaneFit.sizeChoosable(a.size) && a.packageName != null) {
+            sizePkg = a.packageName;
+            sizePercent = a.size;
         }
         if ((a.flags & PanesContract.APP_TAKE_BACK) != 0) {
             askBack(a); // paneapps: not a start
@@ -1093,12 +1107,32 @@ final class Pane implements PaneLayers.ProbeListener {
     }
 
     /**
-     * panefit: whether the launcher lays this pane's layers out by their fit (contract 2). A change re-plans the app
-     * here, so a launcher that went back to an older one gets the pane's size again.
+     * panesize: the owner's Size for {@code pkg}, from the launcher's pane menu or Layouts & panes: the density its fit
+     * plans, scaled. While that app runs here the display takes it at once (the app relayouts once); otherwise it
+     * applies when the app comes here.
      */
-    void setFitAware(boolean on) {
-        if (fitAware == on) return;
-        fitAware = on;
+    void setSize(String pkg, int percent) {
+        if (vd == null || pkg == null || !PaneFit.sizeChoosable(percent)) return;
+        if (pkg.equals(sizePkg) && percent == sizePercent) return;
+        sizePkg = pkg;
+        sizePercent = percent;
+        if (!pkg.equals(fitApp()) || away || app == null) {
+            publish();
+            return;
+        }
+        logger.info("Pane " + key + ": size " + PaneFit.sizeName(percent) + " for " + pkg);
+        standDown(shape);
+    }
+
+    /**
+     * panefit: whether the launcher lays this pane's layers out by their fit (contract 2); panesize: and sends the
+     * owner's Size per app (contract 3). A change re-plans the app here, so a launcher that went back to an older one
+     * gets the pane's size and density again.
+     */
+    void setAware(boolean fits, boolean sizes) {
+        if (fitAware == fits && sizeAware == sizes) return;
+        fitAware = fits;
+        sizeAware = sizes;
         if (vd != null && !away && app != null) standDown(shape);
     }
 
@@ -1115,6 +1149,13 @@ final class Pane implements PaneLayers.ProbeListener {
     private int mode() {
         String pkg = fitApp();
         return pkg != null && pkg.equals(fitPkg) ? fitMode : PaneFit.MODE_AUTO;
+    }
+
+    /** panesize: the owner's Size for the app here: the launcher's for it, else Auto (also for an older launcher). */
+    private int size() {
+        if (!sizeAware) return PaneFit.SIZE_AUTO;
+        String pkg = fitApp();
+        return pkg != null && pkg.equals(sizePkg) ? sizePercent : PaneFit.SIZE_AUTO;
     }
 
     /**
@@ -1171,9 +1212,9 @@ final class Pane implements PaneLayers.ProbeListener {
     /**
      * panefit: the size and density ({@code {w, h, dpi}}) of the display for the app here, and its fit in the state.
      * A phone projection receiver runs at the head unit's real size whatever the fit (projpane). Every other app gets
-     * its fit's plan from the launcher's size, the head unit's app area and its {@link #shape}; for a launcher that
-     * doesn't lay layers out by their fit, the plan from before panefit (the launcher's size, or the head unit's app
-     * size for an app that can't resize).
+     * its fit's plan from the launcher's size, the head unit's app area and its {@link #shape}, at the owner's Size
+     * for it (panesize: the density scaled, never the size); for a launcher that doesn't lay layers out by their fit,
+     * the plan from before panefit (the launcher's size, or the head unit's app size for an app that can't resize).
      */
     private int[] planned() {
         int[] hu = headUnit();
@@ -1183,6 +1224,7 @@ final class Pane implements PaneLayers.ProbeListener {
             fixedSize = hu != null;
             state.fitKind = hu != null ? PaneFit.KIND_SCALED : PaneFit.KIND_FILL;
             state.fitShape = shape | PaneFit.SHAPE_PROJECTION;
+            state.sizePercent = sizeAware ? PaneFit.SIZE_AUTO : PaneFit.SIZE_UNSET; // panesize: the head unit's density
             return hu != null ? hu : new int[] {askedWidth, askedHeight, askedDensity};
         }
         int hw = hu == null ? 0 : hu[0];
@@ -1190,12 +1232,13 @@ final class Pane implements PaneLayers.ProbeListener {
         int hd = hu == null ? 0 : hu[2];
         // Nothing here yet: the pane as it is, until an app comes with its shape
         PaneFit.Plan p = fitAware && app != null
-                ? PaneFit.plan(askedWidth, askedHeight, askedDensity, hw, hh, hd, shape, mode())
+                ? PaneFit.plan(askedWidth, askedHeight, askedDensity, hw, hh, hd, shape, mode(), size())
                 : PaneFit.legacy(askedWidth, askedHeight, askedDensity, hw, hh, hd, app != null ? shape : 0);
         plan = p;
         fixedSize = p.kind == PaneFit.KIND_SCALED;
         state.fitKind = p.kind;
         state.fitShape = shape;
+        state.sizePercent = sizeAware ? p.size : PaneFit.SIZE_UNSET; // panesize: Auto for an app that keeps its density
         return new int[] {p.width, p.height, p.densityDpi};
     }
 
@@ -2361,6 +2404,7 @@ final class Pane implements PaneLayers.ProbeListener {
         return key + "#" + id + " d" + displayId + " " + width + "x" + height + "@" + density + " gen " + generation
                 + (width != askedWidth || height != askedHeight ? " (tile " + askedWidth + "x" + askedHeight + ")" : "")
                 + (plan != null ? " fit " + PaneFit.modeName(mode()) + "/" + PaneFit.kindName(plan.kind) : "")
+                + (plan != null && plan.size != PaneFit.SIZE_AUTO ? " size " + PaneFit.sizeName(plan.size) : "")
                 + (away ? " standing in" : "") + (fixedSize ? " fixed-size" : "") + (projection ? " projection" : "")
                 + (uprightHold ? " upright-hold" : "")
                 + (parked ? " parked" : "") + (mirror.on() ? " secure-mirror" : "") + (shown ? " shown" : " hidden")
