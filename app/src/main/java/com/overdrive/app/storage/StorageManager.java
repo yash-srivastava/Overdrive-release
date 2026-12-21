@@ -456,6 +456,9 @@ public class StorageManager {
     // two per WINDOW and GAP apart, since a hung reader stays dead either way.
     private static final long WRITE_FAULT_REMOUNT_GAP_MS = 30 * 60_000L;
     private static final long WRITE_FAULT_REMOUNT_WINDOW_MS = 6 * 60 * 60_000L;
+    // An I/O-faulted card whose read test stays inconclusive this many times in a row is treated as
+    // unreadable: a dying card can list as empty or hang instead of failing the read.
+    private static final int WRITE_FAULT_INCONCLUSIVE_READS = 3;
     private static final long SM_UNMOUNT_TIMEOUT_MS = 10_000L;
     private static final long HOLDER_CHECK_TIMEOUT_MS = 3_000L;
     // A probe stuck in the kernel stays alive; the next one waits for it instead of piling up.
@@ -481,6 +484,7 @@ public class StorageManager {
         boolean confirmed;            // user alerted for this latch; under writeFaultLock
         volatile String reason;       // the latest failed test's error, null if unknown
         boolean recoverySkipLogged;   // under writeFaultLock
+        volatile int inconclusiveReads;  // consecutive inconclusive read tests, on the recovery thread
 
         WriteFault(String volumePath, File testDir, long nowMs, long delayMs, boolean confirmed) {
             this.volumePath = volumePath;
@@ -6215,7 +6219,11 @@ public class StorageManager {
         // A readable card may have a reader in any process (the app plays clips from it), and vold
         // kills every holder: only a card that cannot even be read is remounted.
         Boolean readable = readProbe(f.testDir, f.volumePath);
-        if (readable == null || readable) {
+        int inconclusive = readable == null ? ++f.inconclusiveReads : (f.inconclusiveReads = 0);
+        if (readable == null && inconclusive >= WRITE_FAULT_INCONCLUSIVE_READS) {
+            logWarn(card + " read test was inconclusive " + inconclusive
+                + " times in a row while writes fail with an I/O error; treating it as unreadable");
+        } else if (readable == null || readable) {
             logRemountSkip(i, card + " remount skipped: "
                 + readProbeSkipReason(readable));
             return;
