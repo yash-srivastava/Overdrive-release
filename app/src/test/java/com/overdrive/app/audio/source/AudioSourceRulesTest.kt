@@ -194,6 +194,93 @@ class AudioSourceRulesTest {
     }
 
     @Test
+    fun theSourceThatPlayedLastStandsWhileNothingPlaysOverBydsResumeAndALeftoverSession() {
+        val last = AudioSourceRules.Remembered("app:com.example.tunes", AudioSources.BLUETOOTH)
+        val car = dilink3().apply {
+            bydMode = AudioSourceRules.MODE_BLUETOOTH_MUSIC
+            sessions += AudioSourceRules.Session("com.example.casts", false, "Episode 4")
+        }
+        assertEquals("app:com.example.casts", AudioSourceRules.current(car, null).id)
+        val c = AudioSourceRules.current(car, null, last)
+        assertEquals("app:com.example.tunes", c.id)
+        assertFalse(c.playing)
+        assertFalse("remembered, not read from the car", c.live)
+        assertEquals("remembered", c.why)
+        assertEquals("bluetooth", AudioSourceRules.current(dilink3().apply { bydMode = AudioSourceRules.MODE_BLUETOOTH_MUSIC }, null).id)
+    }
+
+    @Test
+    fun anythingPlayingOutranksTheSourceThatPlayedLast() {
+        val last = AudioSourceRules.Remembered("app:com.example.tunes", null)
+        val app = dilink3().apply { sessions += AudioSourceRules.Session("com.example.casts", true, "Episode 4") }
+        assertEquals("app:com.example.casts", AudioSourceRules.current(app, null, last).id)
+        val radio = dilink3().apply { bydType = AudioSourceRules.TYPE_FM; bydPlay = AudioSourceRules.BYD_PLAYING }
+        val c = AudioSourceRules.current(radio, null, last)
+        assertEquals("radio", c.id)
+        assertTrue(c.playing)
+    }
+
+    @Test
+    fun bydsSourceChangedSinceTheOneThatPlayedLastStartedOutranksIt() {
+        val last = AudioSourceRules.Remembered("app:com.example.tunes", AudioSources.BLUETOOTH)
+        val same = dilink3().apply { bydType = AudioSourceRules.TYPE_BT; bydLatest = true }
+        assertEquals("a callback from BYD still on its source changes nothing", "app:com.example.tunes",
+            AudioSourceRules.current(same, null, last).id)
+        val moved = dilink3().apply { bydType = AudioSourceRules.TYPE_FM; bydLatest = true }
+        val c = AudioSourceRules.current(moved, null, last)
+        assertEquals("radio", c.id)
+        assertEquals("byd-latest", c.why)
+        // not since core started: what BYD's media centre would resume doesn't outrank it
+        assertEquals("app:com.example.tunes", AudioSourceRules.current(dilink3().apply { bydType = AudioSourceRules.TYPE_FM }, null, last).id)
+    }
+
+    @Test
+    fun aSourceThatPlayedLastButCantPlayNowOrIsGoneDoesntStand() {
+        val car = dilink3().apply { bydMode = AudioSourceRules.MODE_RADIO }
+        val noPhone = AudioSourceRules.current(car, null, AudioSourceRules.Remembered("carplay", null))
+        assertEquals("radio", noPhone.id)
+        assertEquals("byd-mode", noPhone.why)
+        assertEquals("radio", AudioSourceRules.current(car, null, AudioSourceRules.Remembered("app:com.example.removed", null)).id)
+        assertNull(AudioSourceRules.recalled(car, null))
+    }
+
+    @Test
+    fun bydsOwnSourceThatPlayedLastStandsOnlyWhileBydsMediaCentreReadsIt() {
+        val last = AudioSourceRules.Remembered("radio", "radio")
+        val onIt = dilink3().apply {
+            bydMode = AudioSourceRules.MODE_RADIO
+            sessions += AudioSourceRules.Session("com.example.casts", false, "Episode 4")
+        }
+        val c = AudioSourceRules.current(onIt, null, last)
+        assertEquals("radio", c.id)
+        assertEquals("remembered", c.why)
+        assertTrue("BYD reads it too", c.live)
+        val elsewhere = dilink3().apply { bydType = AudioSourceRules.TYPE_BT }
+        assertEquals("bluetooth", AudioSourceRules.current(elsewhere, null, last).id)
+        assertEquals("radio", AudioSourceRules.current(dilink3(), null, last).id) // BYD reads no source yet
+    }
+
+    @Test
+    fun withoutBydsMediaCentreTheSourceThatPlayedLastStandsInsteadOfNone() {
+        val di5 = AudioSourceRules.Car().apply { apps += AudioSourceRules.App("com.example.tunes", "Tunes") }
+        assertNull(AudioSourceRules.current(di5, null).id)
+        val c = AudioSourceRules.current(di5, null, AudioSourceRules.Remembered("app:com.example.tunes", null))
+        assertEquals("app:com.example.tunes", c.id)
+        assertFalse(c.playing)
+    }
+
+    @Test
+    fun aKeptSourceReadsBackOnlyAsASourceId() {
+        assertNull(AudioSourceRules.Remembered.of(null, null))
+        assertNull(AudioSourceRules.Remembered.of("speakers", "radio"))
+        assertNull(AudioSourceRules.Remembered.of("app:", null))
+        val r = AudioSourceRules.Remembered.of("app:com.example.tunes", "nonsense")!!
+        assertEquals("app:com.example.tunes", r.id)
+        assertNull(r.byd)
+        assertEquals(AudioSourceRules.Remembered("usb", "usb"), AudioSourceRules.Remembered.of("usb", "usb"))
+    }
+
+    @Test
     fun sessionsMapToTheirSources() {
         val car = dilink3().apply { dabApp = AudioSourceRules.DAB_APP }
         assertEquals("carplay", AudioSourceRules.sourceOf("com.byd.carplay.ui", car))

@@ -1,6 +1,7 @@
 package com.overdrive.app.audio.source
 
 import com.overdrive.rails.CommandResult
+import com.overdrive.rails.widgets.AudioSources
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -33,6 +34,16 @@ class AudioSourceHubTest {
         var bluetooth = AudioSourceRules.YES
         /** The names of the apps whose sessions the picker can offer. */
         val labels = HashMap<String, String>()
+        /** What [remember] kept (it outlives a hub: a new hub on this car is core restarted). */
+        var memory: AudioSourceRules.Remembered? = null
+        var writes = 0
+
+        override fun recall() = memory
+
+        override fun remember(last: AudioSourceRules.Remembered) {
+            memory = last
+            writes++
+        }
 
         override fun read(car: AudioSourceRules.Car, full: Boolean) {
             reads++
@@ -326,6 +337,100 @@ class AudioSourceHubTest {
         car.changed!!.run()
         car.advance(AudioSourceHub.SETTLE_MS)
         assertEquals(3, car.fullReads)
+    }
+
+    @Test
+    fun theSourceThatPlayedLastIsKeptOnceAndStandsAfterCoreRestartsOverBydsResume() {
+        val car = FakeCar()
+        car.bydType = AudioSourceRules.TYPE_BT
+        val first = AudioSourceHub(car)
+        first.acquire("card")
+        car.playing = "com.example.tunes"
+        car.advance()
+        assertEquals("app:com.example.tunes", first.state().current)
+        assertEquals(AudioSourceRules.Remembered("app:com.example.tunes", AudioSources.BLUETOOTH), car.memory)
+        car.changed!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        assertEquals("written only when it changes", 1, car.writes)
+        // a reboot: no session yet, BYD's media centre on Bluetooth (what it would resume)
+        car.playing = null
+        car.lines.clear()
+        val second = AudioSourceHub(car)
+        second.acquire("card")
+        car.advance()
+        assertEquals("app:com.example.tunes", second.state().current)
+        assertFalse(second.state().playing)
+        assertTrue(car.lines.any { it.contains("app played last before core started") })
+        assertTrue(car.lines.any { it.contains("by remembered") })
+        assertEquals(1, car.writes)
+    }
+
+    @Test
+    fun anotherSourcePlayingBecomesTheOneThatPlayedLast() {
+        val car = FakeCar()
+        car.memory = AudioSourceRules.Remembered("app:com.example.tunes", null)
+        val hub = AudioSourceHub(car)
+        hub.acquire("card")
+        car.advance()
+        assertEquals("app:com.example.tunes", hub.state().current)
+        car.bydType = AudioSourceRules.TYPE_FM
+        car.bydPlay = AudioSourceRules.BYD_PLAYING
+        car.bydChanged!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        assertEquals("radio", hub.state().current)
+        assertEquals(AudioSourceRules.Remembered("radio", "radio"), car.memory)
+        car.bydPlay = 1
+        car.changed!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        assertEquals("radio", hub.state().current)
+        assertEquals(1, car.writes)
+    }
+
+    @Test
+    fun bydsCallbackOutranksTheSourceThatPlayedLastOnlyOnceBydReadsAnotherSource() {
+        val car = FakeCar()
+        car.bydType = AudioSourceRules.TYPE_BT
+        val hub = AudioSourceHub(car)
+        hub.acquire("card")
+        car.playing = "com.example.tunes"
+        car.advance()
+        car.playing = null
+        car.paused = "com.example.tunes"
+        car.bydChanged!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        assertEquals("app:com.example.tunes", hub.state().current)
+        car.bydType = AudioSourceRules.TYPE_FM
+        car.bydChanged!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        assertEquals("radio", hub.state().current)
+    }
+
+    @Test
+    fun bydsSourceIsNotedWhenTheSourceStartsPlayingNotWhileItGoesOn() {
+        val car = FakeCar()
+        car.bydType = AudioSourceRules.TYPE_BT
+        val hub = AudioSourceHub(car)
+        hub.acquire("card")
+        car.playing = "com.example.tunes"
+        car.advance()
+        // a switch-off while it plays: BYD's media centre reads another source
+        car.bydType = AudioSourceRules.TYPE_SD_AUDIO
+        car.bydChanged!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        assertEquals(AudioSourceRules.Remembered("app:com.example.tunes", AudioSources.BLUETOOTH), car.memory)
+        assertEquals(1, car.writes)
+        // paused, then playing again later: noted again as it starts
+        car.playing = null
+        car.paused = "com.example.tunes"
+        car.changed!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        car.paused = null
+        car.playing = "com.example.tunes"
+        car.changed!!.run()
+        car.advance(AudioSourceHub.SETTLE_MS)
+        assertEquals(AudioSourceRules.Remembered("app:com.example.tunes", AudioSources.MEDIA), car.memory)
+        assertEquals(2, car.writes)
+        assertEquals("app:com.example.tunes", hub.state().current)
     }
 
     @Test

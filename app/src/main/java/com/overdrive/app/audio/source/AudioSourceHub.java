@@ -25,6 +25,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * REVERTED after {@link #CONFIRM_MS}. An app with no session can't be started without its screen: that is REVERTED as
  * unsupported at once, and the launcher opens the app instead.
  *
+ * <p>Memory: the source that played last is kept ({@link Platform#remember}, written only when it changes) and read back
+ * when core starts ({@link Platform#recall}), so after a reboot or a switch-off the Music card, the picker and the
+ * cluster show it again (and Play resumes it) until something else plays, instead of whatever BYD's media centre would
+ * resume. Nothing is started by itself.
+ *
  * <p>Threads: every read, decision and command runs on the platform's hub thread; {@link #state} may be read anywhere.
  */
 public final class AudioSourceHub {
@@ -78,6 +83,15 @@ public final class AudioSourceHub {
 
         /** A line for core's log (kinds and counts only). */
         void log(@NonNull String line);
+
+        /** Hub thread: the source that played last as {@link #remember} kept it (across core's restarts), or null. */
+        @Nullable
+        default AudioSourceRules.Remembered recall() {
+            return null;
+        }
+
+        /** Hub thread: keeps [last] for {@link #recall}; called only when it changes. */
+        default void remember(@NonNull AudioSourceRules.Remembered last) {}
     }
 
     /** Hears every change of [state], on the hub thread. */
@@ -142,6 +156,11 @@ public final class AudioSourceHub {
     private boolean following;
     private boolean radioFollowed;
     @Nullable private String decided;
+    /** The source that played last (null for none), read back from the platform once ({@link #recalled}). */
+    @Nullable private AudioSourceRules.Remembered remembered;
+    private boolean recalled;
+    /** What the last decision had playing (null for nothing): a source that starts playing is noted once. */
+    @Nullable private String playingNow;
     @Nullable private AudioSourceRules.Car lastCar;
     @Nullable private Pending pending;
     @Nullable private String logged;
@@ -292,9 +311,17 @@ public final class AudioSourceHub {
         car.bydLatest = bydLatest;
         platform.read(car, full || picker);
         lastCar = car;
+        if (!recalled) {
+            recalled = true;
+            remembered = platform.recall();
+            if (remembered != null) platform.log("audio sources: " + AudioSources.kindOf(remembered.id) + " played last before core started");
+        }
         List<AudioSourceRules.Source> sources = AudioSourceRules.sources(car);
-        AudioSourceRules.Current c = AudioSourceRules.current(car, decided);
+        AudioSourceRules.Current c = AudioSourceRules.current(car, decided, remembered);
         decided = c.id;
+        String plays = c.playing ? c.id : null;
+        if (plays != null && !plays.equals(playingNow)) keep(plays, car);
+        playingNow = plays;
         int flags = car.mediaCentre && platform.switchesByd() ? AudioSources.FLAG_SWITCHES : 0;
         AudioSourceState next = new AudioSourceState(sources, c.id, c.playing, c.detail, c.live, flags,
                 AudioSourceRules.player(c.id, car));
@@ -319,6 +346,21 @@ public final class AudioSourceHub {
             }
         }
         if (pending != null) checkPending(c);
+    }
+
+    /**
+     * Source [id] starts playing on [car]: it is the one that played last. BYD's media centre's source is noted as it
+     * starts (not while it goes on: a switch-off can change what BYD reads), so BYD's source changed since outranks it.
+     * Kept only when that changes.
+     */
+    private void keep(String id, AudioSourceRules.Car car) {
+        AudioSourceRules.Remembered was = remembered;
+        AudioSourceRules.Remembered now = new AudioSourceRules.Remembered(id,
+                car.mediaCentre ? AudioSourceRules.bydSource(car.bydType, car.bydMode) : null);
+        if (now.equals(was)) return;
+        remembered = now;
+        platform.remember(now);
+        if (was == null || !was.id.equals(id)) platform.log("audio sources: " + AudioSources.kindOf(id) + " is the one that played last");
     }
 
     private void selectNow(String id, Done done) {
