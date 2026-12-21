@@ -3534,6 +3534,48 @@ BYD.events = {
     // scrubup, surfaceclick.
     _transport: null,
 
+    _createScrubPreview(file) {
+        const image = document.getElementById('clipFrame');
+        if (!image || !file || !/^[a-f0-9]{32}$/i.test(file.id)
+                || !Number.isSafeInteger(file.size) || file.size <= 0
+                || !Number.isSafeInteger(file.mp4Mtime) || file.mp4Mtime < 0) return null;
+        const fp = file.size + '-' + file.mp4Mtime;
+        let previewTimer, previewRequest, frameUrl;
+
+        // Dragging asks for a small sync frame only. The video seeks once, on release.
+        function clear() {
+            clearTimeout(previewTimer);
+            if (previewRequest && previewRequest.controller) previewRequest.controller.abort();
+            previewRequest = null;
+            image.hidden = true;
+            image.removeAttribute('src');
+            if (frameUrl) URL.revokeObjectURL(frameUrl);
+            frameUrl = null;
+        }
+
+        function preview(seconds) {
+            if (!Number.isFinite(seconds)) return;
+            const at = Math.floor(seconds) * 1000;
+            if (previewRequest && previewRequest.at === at) return;
+            clear();
+            const request = previewRequest = { at };
+            previewTimer = setTimeout(async () => {
+                const url = '/api/timeline/frame?id=' + file.id + '&fp=' + fp + '&at=' + at + '&w=480';
+                try {
+                    const controller = request.controller = typeof AbortController === 'function' ? new AbortController() : null;
+                    const response = await fetch(url, controller ? { signal: controller.signal } : undefined);
+                    if (request !== previewRequest || response.status !== 200) return;
+                    const blob = await response.blob();
+                    if (request !== previewRequest || !blob.size) return;
+                    image.src = frameUrl = URL.createObjectURL(blob);
+                    image.hidden = false;
+                } catch (_) { /* A busy recorder or a cancelled drag leaves the time readout available. */ }
+            }, 160);
+        }
+
+        return { preview, clear };
+    },
+
     /**
      * Load event timeline markers + bind transport controls. Markers come
      * from the JSON sidecar — when none exists, the scrubber still shows
@@ -3947,69 +3989,62 @@ BYD.events = {
         const onEnded = () => refreshPlayPauseIcon();
         const onVolumeChange = () => { refreshMuteIcon(); syncVolumeSlider(); };
 
-        // Pointer-driven scrub: down → seek immediately + start tracking;
-        // move → live seek (RAF-coalesced, dragging class amplifies playhead);
-        // up/cancel → release. Uses Pointer Events (Chrome 55+) so we cover
-        // mouse + touch + pen with one path.
+        // A drag previews JPEG keyframes. Repeated video seeks can saturate a slow uplink.
         let scrubLatestPct = 0;
-        let scrubRaf = 0;
-        const seekToScrubPct = () => {
-            scrubRaf = 0;
-            if (videoEl.duration > 0) {
-                videoEl.currentTime = scrubLatestPct * videoEl.duration;
+        let resumeAfterScrub = false;
+        let frames;
+        const cancelScrub = () => {
+            if (frames) frames.clear();
+            frames = null;
+            self._scrubbing = false;
+            scrubber.classList.remove('dragging');
+            if (self._scrubPointerId !== null) {
+                try { scrubber.releasePointerCapture(self._scrubPointerId); } catch (_) {}
+                self._scrubPointerId = null;
             }
         };
-
         const pctFromEvent = (e) => {
             const rect = scrubber.getBoundingClientRect();
             if (rect.width <= 0) return 0;
-            return Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const point = e.touches ? e.touches[0] : e;
+            return Math.max(0, Math.min(1, (point.clientX - rect.left) / rect.width));
         };
 
         const onScrubDown = (e) => {
-            if (e.button !== undefined && e.button !== 0) return;
+            if (self._scrubbing || (e.button !== undefined && e.button !== 0)) return;
+            if (!(videoEl.duration > 0) || !Number.isFinite(videoEl.duration)) return;
+            const file = self._activeRecording && self._sourceFile(self._activeRecording);
+            frames = self._createScrubPreview(file);
             self._scrubbing = true;
             self._scrubPointerId = e.pointerId !== undefined ? e.pointerId : null;
             scrubber.classList.add('dragging');
             playhead.classList.remove('smooth');
             try { if (e.pointerId !== undefined) scrubber.setPointerCapture(e.pointerId); } catch (_) {}
-            const pct = pctFromEvent(e);
-            scrubLatestPct = pct;
-            setPct(pct);
-            // Reflect dragging time in the time chip so users see where
-            // they're going to land — refresh after the implicit currentTime
-            // mutation but seek through RAF to coalesce rapid moves.
-            if (videoEl.duration > 0) {
-                document.getElementById('videoCurTime').textContent = formatTime(pct * videoEl.duration);
-            }
-            if (!scrubRaf) scrubRaf = requestAnimationFrame(seekToScrubPct);
+            resumeAfterScrub = !videoEl.paused;
+            if (resumeAfterScrub) videoEl.pause();
+            onScrubMove(e);
             e.preventDefault();
         };
 
         const onScrubMove = (e) => {
-            if (!self._scrubbing) return;
-            const pct = pctFromEvent(e);
-            scrubLatestPct = pct;
-            setPct(pct);
+            if (!self._scrubbing || (self._scrubPointerId !== null && e.pointerId !== self._scrubPointerId)) return;
+            scrubLatestPct = pctFromEvent(e);
+            setPct(scrubLatestPct);
             if (videoEl.duration > 0) {
-                document.getElementById('videoCurTime').textContent = formatTime(pct * videoEl.duration);
+                const time = scrubLatestPct * videoEl.duration;
+                document.getElementById('videoCurTime').textContent = formatTime(time);
+                if (frames) frames.preview(time);
             }
-            if (!scrubRaf) scrubRaf = requestAnimationFrame(seekToScrubPct);
         };
 
         const onScrubUp = (e) => {
-            if (!self._scrubbing) return;
-            self._scrubbing = false;
-            scrubber.classList.remove('dragging');
-            if (!videoEl.paused) playhead.classList.add('smooth');
-            try {
-                if (self._scrubPointerId !== null) scrubber.releasePointerCapture(self._scrubPointerId);
-            } catch (_) {}
-            self._scrubPointerId = null;
-            // Final seek so the last sample wins even if the RAF didn't fire.
-            if (videoEl.duration > 0) {
+            if (!self._scrubbing || (self._scrubPointerId !== null && e.pointerId !== self._scrubPointerId)) return;
+            cancelScrub();
+            if (videoEl.duration > 0 && !e.type.endsWith('cancel')) {
                 videoEl.currentTime = scrubLatestPct * videoEl.duration;
             }
+            onTimeUpdate();
+            if (resumeAfterScrub) Promise.resolve(videoEl.play()).catch(function() {});
         };
 
         // Tap on the video surface = toggle play/pause (replaces what the
@@ -4385,6 +4420,7 @@ BYD.events = {
         videoEl.addEventListener('timeupdate', onTimeUpdate);
         videoEl.addEventListener('durationchange', onDurationChange);
         videoEl.addEventListener('loadedmetadata', onLoadedMetadata);
+        videoEl.addEventListener('emptied', cancelScrub);
         videoEl.addEventListener('play', onPlay);
         videoEl.addEventListener('pause', onPause);
         videoEl.addEventListener('ended', onEnded);
@@ -4403,9 +4439,10 @@ BYD.events = {
             scrubber.addEventListener('mousedown', onScrubDown);
             window.addEventListener('mousemove', onScrubMove);
             window.addEventListener('mouseup', onScrubUp);
-            scrubber.addEventListener('touchstart', (e) => onScrubDown(e.touches[0]), { passive: false });
-            window.addEventListener('touchmove', (e) => onScrubMove(e.touches[0]), { passive: false });
+            scrubber.addEventListener('touchstart', onScrubDown, { passive: false });
+            window.addEventListener('touchmove', onScrubMove, { passive: false });
             window.addEventListener('touchend', onScrubUp);
+            window.addEventListener('touchcancel', onScrubUp);
         }
 
         // Fullscreen fits the video above the transport row: publish its height
@@ -4448,7 +4485,7 @@ BYD.events = {
                 onTimeUpdate, onDurationChange, onLoadedMetadata,
                 onPlay, onPause, onEnded, onVolumeChange,
                 onVolumeInput, onVolumeClick,
-                onScrubDown, onScrubMove, onScrubUp, onSurfaceClick,
+                onScrubDown, onScrubMove, onScrubUp, cancelScrub, onSurfaceClick,
                 onDragStart, onDragMove, onDragEnd,
                 onSpeedBtn, onSpeedInput, onSpeedPanelClick, onSpeedOutsideClick, onRateChange,
                 renderBuffered, seekBy, stepRate, setRate, nudgeVolume
@@ -4494,6 +4531,8 @@ BYD.events = {
         const t = this._transport;
         if (!t) return;
         const { videoEl, scrubber, surface, playPauseBtn, muteBtn, fullscreenBtn, headerEl, handlers } = t;
+        videoEl.removeEventListener('emptied', handlers.cancelScrub);
+        handlers.cancelScrub();
         try {
             playPauseBtn.removeEventListener('click', handlers.onPlayPause);
             muteBtn.removeEventListener('click', handlers.onMute);
@@ -4566,13 +4605,13 @@ BYD.events = {
                 scrubber.removeEventListener('mousedown', handlers.onScrubDown);
                 window.removeEventListener('mousemove', handlers.onScrubMove);
                 window.removeEventListener('mouseup', handlers.onScrubUp);
-                // touch listeners use anonymous wrappers; relying on the
-                // surface being removed-from-DOM (modal close) to GC them.
+                scrubber.removeEventListener('touchstart', handlers.onScrubDown);
+                window.removeEventListener('touchmove', handlers.onScrubMove);
+                window.removeEventListener('touchend', handlers.onScrubUp);
+                window.removeEventListener('touchcancel', handlers.onScrubUp);
             }
         } catch (_) { /* best-effort cleanup */ }
         this._transport = null;
-        this._scrubbing = false;
-        this._scrubPointerId = null;
     },
 
     /**
