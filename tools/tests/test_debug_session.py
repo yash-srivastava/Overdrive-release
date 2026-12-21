@@ -93,6 +93,31 @@ class DebugSessionTest(unittest.TestCase):
         self.assertEqual(self.rows, self.query("--timeline"))
         self.assertEqual([header] + self.rows[:2], self.query("--context"))
 
+    def test_epochs_do_not_reuse_sequence_or_trip_identity(self):
+        rows = [dict(self.rows[1], epoch="a", rowSeq=1, trip=4, flow=10),
+                dict(self.rows[3], epoch="a", rowSeq=3, event="disconnected"),
+                dict(self.rows[5], epoch="b", rowSeq=1)]
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            archive.writestr("events-2.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
+        report = {row["epoch"]: row for row in self.query("--coverage")[1:]}
+        self.assertEqual((1, "marker"), (report["a"]["sequenceGaps"], report["a"]["tail"]))
+        self.assertEqual((0, "unknown"), (report["b"]["sequenceGaps"], report["b"]["tail"]))
+        self.assertIsNone(report[None]["sequenceGaps"])
+        self.assertEqual([rows[0]], self.query("--trip", "4"))
+        self.assertEqual([rows[0]], self.query("--flow", "10"))
+
+    def test_inventory_lists_new_modules_without_claiming_runtime_coverage(self):
+        root = self.archive.parent
+        source = root / "app/src/main/java/com/overdrive/app"
+        for name, line in [("new", "// DebugTrace.start()"), ("test", "WorkTrace.submit()")]:
+            path = source / name / "Example.kt"
+            path.parent.mkdir(parents=True)
+            path.write_text(line)
+        result = subprocess.check_output([sys.executable, READER.with_name("diagnostic_sources.py"), root])
+        new, hooked = [json.loads(row) for row in result.splitlines()]
+        self.assertFalse(new["explicit"])
+        self.assertEqual({"test/Example.kt": [1]}, hooked["sites"])
+
     def test_profile(self):
         result = self.query("--profile", "--process", "camera")
         self.assertEqual(1, len(result))

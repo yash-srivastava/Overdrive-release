@@ -3,6 +3,7 @@
 
 Start with the summary. Check reason, dropped, rotatedOut and unreadable.
 Use --explain for triage, then --around MONO_NS --before 60 --after 20 or --link ID.
+--coverage reports source continuity. Sequence gaps and drop reports may overlap. Never sum them.
 --context prints the protected incident metadata and rows separately to avoid double counting.
 --incidents includes interrupted transport. --perfetto emits Trace Event JSON.
 Check coverage before comparing sessions. Missing intervals are unknown.
@@ -44,7 +45,9 @@ def trace_events(rows):
             origin = start
         args = {k: event[k] for k in ("severity", "anomaly", "anomalies", "site", "trace", "span",
                                        "parent", "link", "route", "status", "outcome", "epoch",
-                                       "rowSeq", "cpuNs", "trip", "generation") if k in event}
+                                       "rowSeq", "cpuNs", "trip", "generation", "flow", "queueNs",
+                                       "fetchNs", "deliveryNs", "streamNs", "windowMs", "stages",
+                                       "hardwareSource", "pressureMs", "sleepMs", "coverageGap") if k in event}
         common = dict(pid=event["pid"], tid=event.get("tid", 0), ts=(start - origin) / 1000)
         item = dict(common, cat=event["category"], name=event["event"], args=args)
         if start < end:
@@ -80,6 +83,7 @@ def timeline(archive, summary, db, options):
     db.execute("CREATE TABLE events(start INTEGER, t INTEGER, pid INTEGER, seq INTEGER, row TEXT)")
     db.execute("CREATE TABLE timings(site TEXT, ns INTEGER, cpu INTEGER)")
     db.execute("CREATE TABLE windows(site TEXT, n INTEGER, slow INTEGER, worst INTEGER, elapsed INTEGER)")
+    db.execute("CREATE TABLE sources(epoch TEXT, role TEXT, seq INTEGER, endMarker INTEGER, lost INTEGER)")
     for item in archive.infolist():
         if not re.fullmatch(r"events-[0-9]+\.jsonl", item.filename):
             continue
@@ -90,10 +94,19 @@ def timeline(archive, summary, db, options):
                 event = json.loads(line)
                 if event["session"] != summary["session"]:
                     raise ValueError("Mixed sessions")
+                if options.coverage:
+                    db.execute("INSERT INTO sources VALUES(?,?,?,?,?)", (
+                        event.get("epoch"), event["process"], event.get("rowSeq"),
+                        int(event.get("event") in {"stop", "disconnected"}), event.get("dropped", 0)))
+                    continue
                 if any(value and value != event.get(field) for field, value in (
                     ("component", options.component), ("category", options.category),
                     ("process", options.process), ("trace", options.trace),
                 )):
+                    continue
+                if options.trip is not None and options.trip != event.get("trip"):
+                    continue
+                if options.flow is not None and options.flow != event.get("flow"):
                     continue
                 if options.link is not None and options.link != event.get("link"):
                     continue
@@ -121,6 +134,17 @@ def timeline(archive, summary, db, options):
                     continue
                 db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (
                     start, end, event["pid"], event.get("rowSeq", event.get("seq", 0)), line.decode("utf-8").strip()))
+    if options.coverage:
+        print(json.dumps({key: summary.get(key) for key in (
+            "reason", "projection", "rotatedOut", "dropped", "droppedTotal", "unreadable", "integrity")}))
+        query = """SELECT epoch,role,COUNT(*),COUNT(DISTINCT seq),MAX(seq),MAX(endMarker),MAX(lost)
+                   FROM sources GROUP BY role,epoch ORDER BY role,epoch"""
+        for epoch, role, count, unique, last, closed, lost in db.execute(query):
+            print(json.dumps(dict(process=role, epoch=epoch, retained=count, reportedDrops=lost,
+                                  sequenceGaps=last-unique if last is not None else None,
+                                  duplicates=count-unique if unique else None,
+                                  tail="marker" if closed else "unknown")))
+        return
     if options.windows:
         # Idle windows may be omitted. elapsedMs covers only the windows present.
         for fields in db.execute("""SELECT site, COUNT(*), SUM(n), SUM(slow), MAX(worst), SUM(elapsed)
@@ -156,6 +180,7 @@ def main():
     parser.add_argument("--timeline", action="store_true", help="Print ordered JSON Lines instead of the summary")
     parser.add_argument("--incidents", action="store_true", help="Show errors, fatal events and flagged anomalies")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--coverage", action="store_true", help="Audit epochs, gaps, duplicate rows and final markers")
     mode.add_argument("--context", action="store_true", help="Read the protected incident snapshot only")
     mode.add_argument("--perfetto", action="store_true", help="Emit local Trace Event JSON for offline viewing")
     mode.add_argument("--explain", action="store_true", help="Show incident evidence and suggested checks")
@@ -165,10 +190,16 @@ def main():
     parser.add_argument("--seconds", type=float, default=5, help="Seconds before and after the selected timestamp")
     parser.add_argument("--before", type=float, help="Override the lookback in seconds, e.g. 60")
     parser.add_argument("--after", type=float, help="Override the follow-up in seconds, e.g. 20")
+    parser.add_argument("--trip", type=int, help="Match an ephemeral trip alias")
+    parser.add_argument("--flow", type=int, help="Match a local dashboard or executor handoff")
     parser.add_argument("--link", type=int, help="Match a native loopback request across processes")
     for field in ("process", "category", "component", "trace"):
         parser.add_argument("--" + field)
     options = parser.parse_args()
+    if (options.context or options.coverage) and any((options.timeline, options.incidents,
+            options.trip is not None, options.flow is not None, options.link is not None, options.component,
+            options.process, options.category, options.trace, options.around is not None)):
+        parser.error("--context and --coverage inspect the whole archive and cannot be filtered")
     for name in ("before", "after"):
         value = getattr(options, name)
         if value is not None and options.around is None:
@@ -193,7 +224,7 @@ def main():
             for row in sorted(rows, key=lambda row: row["monoNs"]):
                 print(json.dumps(row))
             return
-        if not any((options.perfetto, options.explain, options.timeline, options.incidents, options.process, options.category,
+        if not any((options.coverage, options.trip is not None, options.flow is not None, options.perfetto, options.explain, options.timeline, options.incidents, options.process, options.category,
                     options.profile, options.windows, options.around is not None, options.link is not None,
                     options.component, options.trace)):
             print(json.dumps(summary, indent=2))
