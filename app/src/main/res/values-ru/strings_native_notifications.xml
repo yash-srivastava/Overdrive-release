@@ -2,7 +2,7 @@
 <resources>
     <string name="notif_channel_roadsense_overlay">Плавающая панель RoadSense</string>
     <string name="notif_roadsense_overlay_text">Предупреждения об опасностях выводятся на экран</string>
-    <string name="notif_channel_roadsense_imu">IMU RoadSense</string>
+    <string name="notif_channel_roadsense_imu">Датчики движения RoadSense</string>
     <string name="notif_roadsense_imu_text">Контроль состояния дороги активен</string>
     <string name="notif_channel_onscreen_messages">Сообщения на экране</string>
     <string name="notif_onscreen_message_title">Сообщение на экране</string>

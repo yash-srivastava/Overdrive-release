@@ -242,4 +242,5 @@
     <string name="glass_card_waiting_core">Ожидание ответа OverDrive…</string>
     <string name="glass_card_waiting_short">Ожидание…</string>
     <string name="glass_card_as_of">Данные на %1$s</string>
+    <string name="glass_card_source">Источник</string>
 </resources>

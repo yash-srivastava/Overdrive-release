@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="glass_card_car_value">Показатель автомобиля</string>
+    <string name="glass_card_car_control">Управление автомобилем</string>
+    <string name="ct_hold_to_confirm">Удерживайте для подтверждения</string>
+    <string name="ct_locked">Недоступно в текущем режиме</string>
+    <string name="ct_needs_newer">Обновите OverDrive</string>
+    <string name="ct_not_known">Пока нет данных</string>
+    <string name="ct_at_limit">Достигнут предел</string>
+    <string name="ct_tap_to">Нажмите, чтобы %1$s</string>
+</resources>
