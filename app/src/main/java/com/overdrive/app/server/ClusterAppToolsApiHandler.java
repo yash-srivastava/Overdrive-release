@@ -54,15 +54,17 @@ public final class ClusterAppToolsApiHandler {
         return false;
     }
 
+    /** The cast for the cluster keyboard. Its display holds the app's windows: on a hosted cast (every Sealion 7
+     *  app cast) that is the content display, not the panel that shows it. */
     public static JSONObject sessionSnapshot() throws Exception {
         boolean di5 = ClusterTransport.usesHostedProjectionService();
         long generation = di5 ? DiLink5ClusterCast.currentSessionGeneration() : 0L;
         String pkg = di5 ? DiLink5ClusterCast.getCastPackage() : null;
-        int id = di5 ? DiLink5ClusterCast.currentTargetDisplayId() : -1;
+        int id = di5 ? DiLink5ClusterCast.currentContentDisplayId() : -1;
         boolean casting = di5 && generation > 0L && pkg != null && id > 0
                 && DiLink5ClusterCast.isProjectionSourceActive()
                 && generation == DiLink5ClusterCast.currentSessionGeneration()
-                && id == DiLink5ClusterCast.currentTargetDisplayId()
+                && id == DiLink5ClusterCast.currentContentDisplayId()
                 && pkg.equals(DiLink5ClusterCast.getCastPackage());
         return new JSONObject().put("success", true).put("di5", di5)
                 .put("casting", casting).put("displayId", casting ? id : -1)
