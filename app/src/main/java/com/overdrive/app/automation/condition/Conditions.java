@@ -375,6 +375,11 @@ public class Conditions {
                 new Label("btDeviceName", "automation.bt_device_name"),
                 "automation.bt_device_name_description",
                 new StringType(new Label("name", "automation.bt_device_name"), 64)));
+        // The Google account of the seat position applied last; "" when it has none.
+        addCondition(new EventCondition(
+                new Label("seatPositionGoogleAccount", "automation.seat_position_google_account"),
+                "automation.seat_position_google_account_description",
+                new StringType(new Label("account", "automation.seat_position_google_account"), 254)));
         // Location zone — fires when the car enters/leaves a geofence. The value is a
         // zone NAME (as defined in Safe Locations, map-picked with a radius down to
         // 15m), or "none" when outside every zone. So "location = Home" matches while
