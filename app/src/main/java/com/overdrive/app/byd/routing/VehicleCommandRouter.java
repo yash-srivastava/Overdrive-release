@@ -618,14 +618,35 @@ public final class VehicleCommandRouter {
         public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_VEHICLE_POWER; }
     }
 
-    /** Vehicle power off (local remote-key frame). Never while moving; the guard cannot be disabled. */
+    /**
+     * Vehicle power off. The default instance is the local remote-key frame and is never sent
+     * while moving. A car with no local remote-key rail (DiLink 5) uses the BYD cloud's
+     * one-click shutdown instead: {@code cloudOnly} keeps the SDK leg out of it entirely, while
+     * the same motion gate and guard key apply, so it is never sent unless the car is parked.
+     */
     public static final class VehiclePowerOffCommand extends VehicleCommand {
+        private final boolean cloudOnly;
+        public VehiclePowerOffCommand() { this(false); }
+        public VehiclePowerOffCommand(boolean cloudOnly) { this.cloudOnly = cloudOnly; }
         public String name() { return "vehicle-power-off"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
-        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public Capability cloudCapability() { return cloudOnly ? Capability.REQUIRED : Capability.NONE; }
+        public Capability sdkCapability() { return cloudOnly ? Capability.NONE : Capability.REQUIRED; }
+        public RoutePreference defaultPreference() {
+            return cloudOnly ? RoutePreference.CLOUD_ONLY : RoutePreference.SDK_ONLY;
+        }
+        public CloudOutcome executeViaCloud(BydCloudClient client, String vin) throws Exception {
+            return cloudOnly
+                    ? remoteCommand(client, vin, "TURNOFFENGINE", null)
+                    : CloudOutcome.unsupported();
+        }
         public boolean executeViaSdk(BydDataCollector c) {
+            if (cloudOnly) return false;
             return com.overdrive.app.byd.RemoteKeyControl.powerOff(c.getRuntimeContext());
         }
+        public CloudCapabilities.Feature cloudFeature() {
+            return cloudOnly ? CloudCapabilities.Feature.POWER_OFF : CloudCapabilities.Feature.NONE;
+        }
+        public boolean requiresKnownCloudFeature() { return cloudOnly; }
         public MotionSafety motionSafety() { return MotionSafety.BLOCK_WHILE_MOVING; }
         public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_VEHICLE_POWER; }
     }
