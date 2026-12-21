@@ -12208,7 +12208,7 @@ public class StorageManager {
         
         // Method 2: Direct MediaStore insert for cross-UID visibility (Android 10 only;
         // API 30+ MediaProvider indexes the file from the broadcast itself)
-        if (sdkInt < 30 && !insertVideoRow(path, file.getName(), starter, inProcess)) {
+        if (sdkInt < 30 && !insertVideoRow(path, file.getName(), sdkInt, starter, inProcess)) {
             return false;
         }
         
@@ -12257,7 +12257,7 @@ public class StorageManager {
             }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "am-broadcast(" + name + ")");
     }
 
-    private static boolean insertVideoRow(String path, String name, ScanProcessStarter starter,
+    private static boolean insertVideoRow(String path, String name, int sdkInt, ScanProcessStarter starter,
                                           MediaIndexer inProcess) {
         if (inProcess != null && !videoInsertUnbound) {
             try {
@@ -12276,11 +12276,16 @@ public class StorageManager {
                 }
             }
         }
-        return runBoundedScanCommand(starter, new String[]{
+        return runBoundedScanCommand(starter, videoInsertCommand(path, sdkInt),
+                MEDIA_SCAN_EXEC_TIMEOUT_MS, "content-insert(" + name + ")");
+    }
+
+    static String[] videoInsertCommand(String path, int sdkInt) {
+        return new String[]{
                 "content", "insert",
-                "--uri", "content://media/external/video/media",
+                "--uri", InProcessMediaIndex.videoUri(path, sdkInt),
                 "--bind", "_data:s:" + path
-            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "content-insert(" + name + ")");
+        };
     }
 
     /** Names what a reflective call threw, not its InvocationTargetException wrapper. */
