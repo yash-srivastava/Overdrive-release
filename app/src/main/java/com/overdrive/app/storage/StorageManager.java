@@ -6939,7 +6939,7 @@ public class StorageManager {
                     recordingsLimitMb = recordingsLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(recordingsStorageType),   recordingsLimitMb));
                     surveillanceLimitMb = surveillanceLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(surveillanceStorageType), surveillanceLimitMb));
                     proximityLimitMb = proximityLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(recordingsStorageType), proximityLimitMb));  // proximity follows recordings (ACC-ON) volume
-                    tripsLimitMb        = Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(tripsStorageType),        tripsLimitMb));
+                    tripsLimitMb        = tripsLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(tripsStorageType),        tripsLimitMb));
                     
                     logInfo("Loaded storage config: recordings=" + recordingsLimitMb + "MB (" + recordingsStorageType + 
                         "), surveillance=" + surveillanceLimitMb + "MB (" + surveillanceStorageType + 
@@ -8060,7 +8060,7 @@ public class StorageManager {
 
     public void setTripsLimitMb(long limitMb) {
         synchronized (configChangeLock) {
-            tripsLimitMb = Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(tripsStorageType), limitMb));
+            tripsLimitMb = limitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(tripsStorageType), limitMb));
             saveConfig();
         }
         markStorageDirty();  // idle gate: a lowered cap may need a reap
@@ -8410,7 +8410,7 @@ public class StorageManager {
             // Reuse the single guard-clearing read; getEffectiveMaxLimitMb(type)
             // would do a second StatFs read that can race to 0 and collapse to
             // internal's ~8GB ceiling (see setRecordingsStorageType).
-            tripsLimitMb = Math.max(MIN_LIMIT_MB, Math.min(volumeCeilingMb(liveTotal), tripsLimitMb));
+            tripsLimitMb = tripsLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(volumeCeilingMb(liveTotal), tripsLimitMb));
         }
         updateActiveDirectories();
         saveConfig();

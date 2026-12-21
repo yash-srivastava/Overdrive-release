@@ -306,6 +306,7 @@
                                 <div class="slider-control">
                                     <span class="slider-value" id="storageLimitValue">500 MB</span>
                                     <input type="range" class="slider" id="storageLimitSlider" min="100" max="100000" step="100" value="500" oninput="StoragePage.updateTripLimit(this.value)" data-i18n-attr="aria-label:trip.settings.storage_limit" aria-label="Storage Limit">
+                                    <label class="st-no-limit"><input type="checkbox" id="tripsNoLimit" onchange="StoragePage.setNoLimit('trips', this.checked)"><span data-i18n="storage.no_limit">No Limit</span></label>
                                 </div>
                             </div>
                         </div>
