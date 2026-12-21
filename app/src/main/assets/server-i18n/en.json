@@ -2057,7 +2057,7 @@
     "wireless_charging_right_description": "Turn the right wireless charging pad on or off. (Only on cars with two pads.)",
     "apply_seat_position": "Apply Seat & Mirror Position",
     "seat_position_applied": "Seat Position Applied",
-    "seat_position_applied_description": "A saved seat position was applied, also when the car could not move the seat.",
+    "seat_position_applied_description": "A saved seat position was applied from the page or a widget (not by an automation), also when the car could not move the seat.",
     "seat_position_applied_position": "Position",
     "seat_position_applied_state": "Applied",
     "apply_seat_position_description": "Move the driver seat and both door mirrors to a position saved in OverDrive. Positions are captured from the car's own memory slots by holding a position button in the car, or saved on the Seat Positions page. The car must be on."

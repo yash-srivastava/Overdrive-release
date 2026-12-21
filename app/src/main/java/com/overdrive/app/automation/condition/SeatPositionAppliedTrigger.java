@@ -14,8 +14,10 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Trigger: a saved seat position was applied, from the positions page, a widget or an
- * automation. Variable {@code position}: the position's id, as the apply action stores it, or
+ * Trigger: a saved seat position was applied by the driver, from the positions page or a widget.
+ * An apply made by an automation run does not fire it, so a rule that applies a position (or two
+ * rules applying each other's) cannot re-trigger itself. Variable {@code position}: the position's
+ * id, as the apply action stores it, or
  * {@link SavedSeatPositionType#ANY} for any position (one rule for every driver).
  *
  * <p>Fires on every apply that passes the pre-flight checks, also when the car refuses to move
@@ -48,10 +50,11 @@ public class SeatPositionAppliedTrigger extends EventCondition {
         return new EventData(TYPE, v);
     }
 
-    /** Called when a position is applied. */
+    /** Called when a position is applied. Ignored inside an automation run (no loops). */
     public static void publish(String positionId) {
         if (positionId == null || !POSITION_TYPE.isValidValue(positionId)
                 || SavedSeatPositionType.ANY.equals(positionId)) return;
+        if (Automations.currentExecutionToken() != null) return;
         String seq = Long.toString(SEQ.incrementAndGet());
         Automations.updateObservedEdge(event(positionId), seq);
         Automations.updateObservedEdge(event(SavedSeatPositionType.ANY), seq);
