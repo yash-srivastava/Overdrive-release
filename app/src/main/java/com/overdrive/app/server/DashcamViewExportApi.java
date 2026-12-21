@@ -45,6 +45,7 @@ import java.util.Set;
  * GET  /api/recordings/dashcam-view/available?ids=a,b  ids whose clip can be exported (+ "grid", "camera")
  * POST /api/recordings/dashcam-view/export {"id"} | {"from","to"} | {"ids":[..]} (grid or camera),
  *      optional "layout":"dashcam"|"grid"|"camera", "camera", "audio":true|false  start (202) or refuse (409 + code)
+ * POST /api/recordings/dashcam-view/excerpt {"id","fp","startMs","endMs","layout"} clip-relative grid or camera
  * GET  /api/recordings/dashcam-view/export             job status and progress
  * POST /api/recordings/dashcam-view/cancel             cancel the running job
  * </pre>
@@ -95,8 +96,8 @@ public final class DashcamViewExportApi {
             HttpResponse.sendJson(out, res.toString());
             return true;
         }
-        if (rest.equals("export") && "POST".equals(method)) {
-            startExport(out, body);
+        if ((rest.equals("export") || rest.equals("excerpt")) && "POST".equals(method)) {
+            startExport(out, body, rest.equals("excerpt"));
             return true;
         }
         if (rest.equals("cancel") && "POST".equals(method)) {
@@ -306,6 +307,24 @@ public final class DashcamViewExportApi {
         Plan plan = newPlan(spans.get(0)[0], prevTo, camera);
         for (int i = 0; i < kept.size(); i++) addCopy(plan, kept.get(i), spans.get(i)[0], spans.get(i)[1]);
         if (plan.leaders.isEmpty()) throw new Refusal("unavailable", "No recordings to join.");
+        capSize(plan);
+        return plan;
+    }
+
+    /** Pin a selection to its source. A wall-clock query could choose a different overlapping clip. */
+    static Plan planExcerpt(TimelineData.ClipRef clip, String fingerprint, long startMs, long endMs,
+                            String camera) throws Refusal {
+        if (clip == null || clip.end == null || !clip.available || clip.absPath == null
+                || !LEADER_TYPES.contains(clip.type) || isOem(clip) || !clip.fp().equals(fingerprint)) {
+            throw new Refusal("unavailable", "Recording unavailable or replaced.");
+        }
+        long span = clip.end - clip.start;
+        if (startMs < 0 || endMs <= startMs || endMs > span || endMs - startMs < MIN_RANGE_MS) {
+            throw new Refusal("range", "Select at least one second within the recording.");
+        }
+        checkLength(endMs - startMs, camera);
+        Plan plan = newPlan(clip.start + startMs, clip.start + endMs, camera);
+        addCopy(plan, clip, plan.from, plan.to);
         capSize(plan);
         return plan;
     }
@@ -589,7 +608,7 @@ public final class DashcamViewExportApi {
     private static volatile Job current;
     private static final Object START_LOCK = new Object();
 
-    private static void startExport(OutputStream out, String body) throws Exception {
+    private static void startExport(OutputStream out, String body, boolean excerpt) throws Exception {
         JSONObject req;
         try {
             req = new JSONObject(body != null && !body.isEmpty() ? body : "{}");
@@ -627,6 +646,9 @@ public final class DashcamViewExportApi {
                 boolean tiles = copy || camera != null;
                 JSONArray ids = req.optJSONArray("ids");
                 String id = req.optString("id", "");
+                if (excerpt && (!tiles || ids != null || id.isEmpty())) {
+                    throw new Refusal("bad_request", "Select one recording for the excerpt.");
+                }
                 Plan picked = null;
                 if (ids != null) {
                     if (!tiles) throw new Refusal("bad_request", "Several recordings can't be joined as the Dashcam view");
@@ -652,13 +674,26 @@ public final class DashcamViewExportApi {
                     } catch (Throwable t) {
                         throw new Refusal("index", "The recordings index is not ready yet. Try again shortly.");
                     }
-                    long[] range = tiles ? (copyable(id) ? new long[]{c.start, c.end} : null) : rangeFor(c);
-                    if (range == null) throw new Refusal("unavailable", tiles ? "This recording can't be saved as one video."
-                            : "Dashcam view isn't available for this recording.");
-                    sourceId = id;
-                    from = range[0];
-                    to = range[1];
-                    prefer = c.type;
+                    if (excerpt) {
+                        picked = planExcerpt(c, req.optString("fp"), req.optLong("startMs", -1),
+                                req.optLong("endMs", -1), camera);
+                        File file = new File(c.absPath);
+                        if (!RecordingsApiHandler.indexPathAllowed(file)
+                                || RemovableStorageFs.matchReadableFile(file, c.sizeBytes, c.mp4Mtime)
+                                != RemovableStorageFs.FileMatch.MATCH) {
+                            throw new Refusal("unavailable", "Recording unavailable or replaced.");
+                        }
+                        from = picked.from;
+                        to = picked.to;
+                    } else {
+                        long[] range = tiles ? (copyable(id) ? new long[]{c.start, c.end} : null) : rangeFor(c);
+                        if (range == null) throw new Refusal("unavailable", tiles ? "This recording can't be saved as one video."
+                                : "Dashcam view isn't available for this recording.");
+                        sourceId = id;
+                        from = range[0];
+                        to = range[1];
+                        prefer = c.type;
+                    }
                 } else {
                     from = req.optLong("from", 0L);
                     to = req.optLong("to", 0L);

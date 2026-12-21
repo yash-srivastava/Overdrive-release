@@ -1452,3 +1452,19 @@ html.video-modal-open #bydThemePicker {
 .vp-delete-one { min-height: 44px; margin: 4px 0 4px 8px; }
 [dir="rtl"] .vp-delete-one { margin: 4px 8px 4px 0; }
 .vp-delete-one[hidden] { display: none; }
+
+#clipExcerpt[hidden] { display: none; }
+#clipExcerpt { margin: 4px 0; min-height: 44px; }
+@media (max-width: 600px) {
+    .video-details .video-meta { flex-basis: 100%; margin: 0 0 4px; }
+}
+.clip-download .btn { display: block; width: 100%; margin-top: 8px; white-space: normal; }
+#excerptDialog input[type="number"] {
+    width: 8em;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 8px;
+    color: inherit;
+    background: var(--well-2);
+    font: inherit;
+}

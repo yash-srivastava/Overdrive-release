@@ -482,8 +482,9 @@ BYD.events = {
 
         this.wireQuadrantBar();
         this.initPlaylist(player);
+        if (window.DashcamExport) window.DashcamExport.bindExcerpt(player);
         document.addEventListener('keydown', (e) => {
-            if (!modal.classList.contains('active')) return;
+            if (!modal.classList.contains('active') || document.getElementById('excerptDialog')) return;
             if (e.key === 'Escape') {
                 this.closeVideo();
                 return;
@@ -2551,7 +2552,7 @@ BYD.events = {
                 (this.selectMode ? '' : 
                 '<div class="recording-actions">' +
                 '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.createIncidentPack(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(this._evLabel('events.pack_create_title', 'Create AI evidence pack')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M3 12h18"/><path d="M5 5l14 14"/></svg></button>' +
-                '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.downloadVideo(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(BYD.i18n.t(isEvent ? 'events.download_event' : 'common.download')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>' +
+                '<button class="action-btn" onclick="event.stopPropagation(); BYD.events.downloadVideo(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(BYD.i18n.t('common.download')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>' +
                 '<button class="action-btn delete" onclick="event.stopPropagation(); BYD.events.deleteRecording(\'' + this._jsStr(recordingKey) + '\')" title="' + this._esc(BYD.i18n.t(isEvent ? 'events.delete_event_confirm' : 'common.delete')) + '"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
                 '</div>') +
                 '</div>' +
@@ -2950,12 +2951,9 @@ BYD.events = {
         document.getElementById('videoTitle').textContent = rec.filename;
         document.getElementById('videoDate').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> ' + this._recDate(rec);
         document.getElementById('videoTime').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + this._recTime(rec);
-        document.getElementById('videoSize').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + this._sizeText(rec.size, rec.sizeFormatted);
         
         const file = this._sourceFile(rec);
-        const downloadBtn = document.getElementById('downloadBtn');
-        downloadBtn.href = file.videoUrl;
-        downloadBtn.download = file.filename;
+        this._setDownload(file);
         
         const player = document.getElementById('videoPlayer');
         this._cancelWatchedTimer();
@@ -3005,6 +3003,13 @@ BYD.events = {
         return front || rec;
     },
 
+    _setDownload(file) {
+        document.getElementById('videoSize').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> ' + this._sizeText(file.size, file.sizeFormatted);
+        const downloadBtn = document.getElementById('downloadBtn');
+        downloadBtn.href = file.videoUrl;
+        downloadBtn.download = file.filename;
+    },
+
     _paintSource(rec) {
         const partner = this._eventPartners(rec)[0];
         const btn = document.getElementById('videoSourceBtn');
@@ -3030,9 +3035,7 @@ BYD.events = {
         this._srcFront = !this._srcFront;
         const at = this._srcFront ? Math.max(0, now - offset) : now + offset;
         const file = this._sourceFile(rec);
-        const downloadBtn = document.getElementById('downloadBtn');
-        downloadBtn.href = file.videoUrl;
-        downloadBtn.download = file.filename;
+        this._setDownload(file);
         this._paintSource(rec);
         player.addEventListener('loadedmetadata', () => {
             player.currentTime = Math.min(at, player.duration || at);
@@ -3189,9 +3192,9 @@ BYD.events = {
             a.click();
             document.body.removeChild(a);
         };
-        save(rec);
-        // An event saves its dashcam front videos too, spaced so each download starts.
-        this._eventPartners(rec).forEach((p, i) => setTimeout(() => save(p), 700 * (i + 1)));
+        const partners = this._eventPartners(rec);
+        if (!partners.length || !window.DashcamExport) return save(rec);
+        window.DashcamExport.chooseDownload(rec, partners, save);
     },
 
     async createIncidentPack(recordingKey) {
