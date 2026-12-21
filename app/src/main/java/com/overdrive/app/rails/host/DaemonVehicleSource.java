@@ -137,6 +137,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private boolean airVentsWereShown;
     private final com.overdrive.app.byd.AcVentControl.Reading airVentReading = new com.overdrive.app.byd.AcVentControl.Reading();
     private int airVentsLogged = UNKNOWN;
+    private long airVentsNoSince; // when the car began answering NO (uptime), 0 while it doesn't
     private final int[] seatFitLogged = {UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN};
     private final boolean[] seatFitRawLogged = new boolean[4];
     /** What the last "car day/night" line said: the light level's band, BYD's display day/night, the GPS sunset. */
@@ -1270,6 +1271,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         boolean powered = vd != null && vd.powerLevel != BydVehicleData.UNAVAILABLE && vd.powerLevel >= 2;
         if (di5 || !powered) {
             airVentsAt = 0L;
+            airVentsNoSince = 0L;
             int idle = AirVents.idleFitted(di5);
             if (next.airVents == idle && next.airVentMode[0] == UNKNOWN && next.airVentRange[0] == UNKNOWN) return false;
             next.airVents = idle;
@@ -1280,12 +1282,15 @@ final class DaemonVehicleSource implements RailsHost.Source {
         airVentsAt = now;
         boolean read = collector != null && collector.readAcVentsNow(airVentReading);
         int fitted = read ? AirVents.fitted(airVentReading.supported, false) : UNKNOWN;
-        // a read the car didn't answer keeps its last word
-        if (fitted != UNKNOWN) next.airVents = fitted;
-        if (read) {
+        // a NO only once it holds (the AC may answer 0 at first); no answer keeps the last word and the last reading
+        if (fitted != NO) airVentsNoSince = 0L;
+        else if (airVentsNoSince == 0L) airVentsNoSince = now;
+        next.airVents = AirVents.settle(next.airVents, fitted, airVentsNoSince, now);
+        int act = AirVents.action(read, airVentReading.supported, next.airVents);
+        if (act == AirVents.FILL) {
             AirVents.fill(airVentReading, next.airVents, next.rightHandDrive == YES, next.airVentMode, next.airVentH,
                     next.airVentV, next.airVentRange);
-        } else {
+        } else if (act == AirVents.CLEAR) {
             AirVents.clear(next.airVentMode, next.airVentH, next.airVentV, next.airVentRange);
         }
         if (next.airVents != airVentsLogged) {

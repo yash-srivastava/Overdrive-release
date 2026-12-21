@@ -282,18 +282,28 @@ public final class DebugCar implements DebugCarHooks {
         o.socTempC = 52f;
     }
 
+    /** climate-vents: core's reach of each vent, {left, right, down, up} in vent order, left- and right-hand drive. */
+    private static final int[][] VENT_REACH = {reach(false), reach(true)};
+
+    private static int[] reach(boolean rhd) {
+        int[] r = new int[16];
+        for (int vent = 0; vent < 4; vent++) {
+            System.arraycopy(com.overdrive.app.byd.AcVentControl.angleRange(vent, rhd), 0, r, vent * 4, 4);
+        }
+        return r;
+    }
+
     /** climate-vents: the vents as core would send them ("noairvents": a car without), the reach for the drive side. */
     private void airVents(VehicleSnapshot o) {
         boolean has = !has("noairvents");
-        boolean rhd = has("rhd");
+        int[] reach = VENT_REACH[has("rhd") ? 1 : 0];
         o.airVents = has ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         for (int s = 0; s < 2; s++) o.airVentMode[s] = has ? ventMode.get(s) : VehicleSnapshot.UNKNOWN;
         for (int vent = 0; vent < 4; vent++) {
             o.airVentH[vent] = has ? ventH.get(vent) : VehicleSnapshot.UNKNOWN;
             o.airVentV[vent] = has ? ventV.get(vent) : VehicleSnapshot.UNKNOWN;
-            int[] reach = has ? com.overdrive.app.byd.AcVentControl.angleRange(vent, rhd) : null;
-            for (int i = 0; i < 4; i++) o.airVentRange[vent * 4 + i] = reach != null ? reach[i] : VehicleSnapshot.UNKNOWN;
         }
+        for (int i = 0; i < 16; i++) o.airVentRange[i] = has ? reach[i] : VehicleSnapshot.UNKNOWN;
     }
 
     /** lv2-ambientaccent: the scene's ambient light ("ambient12", "ambientoff", "ambient3of7", "ambientunknown"). */
@@ -469,7 +479,7 @@ public final class DebugCar implements DebugCarHooks {
                 // climate-vents: as the climate page's: a side's mode, and a vent clamped to its reach (the reply says
                 // what was sent)
                 case "vent_mode": {
-                    if (has("noairvents")) return reply(false, "not_supported", "No electric vents");
+                    if (has("noairvents")) return reply(false, "failed", "No electric vents"); // as core's refusal
                     String side = req.optString("side", "");
                     int seat = "driver".equals(side) ? 0 : "passenger".equals(side) ? 1 : -1;
                     int mode = ventModeCode(req.optString("mode", ""));
@@ -479,7 +489,7 @@ public final class DebugCar implements DebugCarHooks {
                     break;
                 }
                 case "vent_direction": {
-                    if (has("noairvents")) return reply(false, "not_supported", "No electric vents");
+                    if (has("noairvents")) return reply(false, "failed", "No electric vents");
                     int vent = com.overdrive.app.byd.AcVentControl.ventIndex(req.optString("vent", ""));
                     if (vent < 0 || !req.has("h") || !req.has("v")) return reply(false, "failed", "vent, h and v");
                     int[] reach = com.overdrive.app.byd.AcVentControl.angleRange(vent, has("rhd"));

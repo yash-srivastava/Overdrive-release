@@ -171,6 +171,34 @@ class AirVentRoutesTest {
     }
 
     @Test
+    fun aNoIsBelievedOnlyOnceItHasHeld() {
+        // a car's AC may answer 0 before it reports: one NO is not the car's word yet
+        assertEquals(u, AirVents.settle(u, no, 10_000L, 10_000L))
+        assertEquals(u, AirVents.settle(u, no, 10_000L, 12_000L))
+        assertEquals(no, AirVents.settle(u, no, 10_000L, 10_000L + AirVents.NO_CONFIRM_MS))
+        // nor does it take away vents the car said it has, until it holds
+        assertEquals(yes, AirVents.settle(yes, no, 10_000L, 11_000L))
+        assertEquals(no, AirVents.settle(yes, no, 10_000L, 15_000L))
+        // a YES is believed at once; no answer keeps what was said
+        assertEquals(yes, AirVents.settle(u, yes, 0L, 10_000L))
+        assertEquals(yes, AirVents.settle(no, yes, 0L, 10_000L))
+        assertEquals(yes, AirVents.settle(yes, u, 0L, 10_000L))
+        assertEquals(no, AirVents.settle(no, u, 0L, 10_000L))
+    }
+
+    @Test
+    fun aReadingTheCarDidntAnswerKeepsTheLastOne() {
+        // the car has them and answered: its modes and aims; it gave no answer, or a NO not believed yet: the last ones
+        assertEquals(AirVents.FILL, AirVents.action(true, true, yes))
+        assertEquals(AirVents.KEEP, AirVents.action(true, null, yes))
+        assertEquals(AirVents.KEEP, AirVents.action(true, false, yes))
+        assertEquals(AirVents.KEEP, AirVents.action(true, null, u))
+        // a car that has none, or nothing to read from: nothing
+        assertEquals(AirVents.CLEAR, AirVents.action(true, false, no))
+        assertEquals(AirVents.CLEAR, AirVents.action(false, null, yes))
+    }
+
+    @Test
     fun theVentPathsTakeTheCarsOwnDriveSideAsTheSnapshotDoes() {
         // a vent's reach depends on the side the wheel is on: the API clamps with the same side the launcher's pads
         // are laid out for (DriveSide: the car's own say, else the app's setting), not the setting alone

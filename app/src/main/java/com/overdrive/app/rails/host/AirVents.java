@@ -20,6 +20,10 @@ final class AirVents {
     static final long READ_MS = 2_000L;
     /** A direction reads back as sent within this many degrees: a vent's motor may stop a degree or two short. */
     static final int AIM_SLACK = 2;
+    /** A car's NO (no electric vents) is believed once it has held this long: its AC may answer 0 before it reports. */
+    static final long NO_CONFIRM_MS = 4_000L;
+    /** What a reading does to the snapshot's modes and aims ({@link #action}). */
+    static final int KEEP = 0, FILL = 1, CLEAR = 2;
 
     private AirVents() {}
 
@@ -64,6 +68,27 @@ final class AirVents {
         if (di5) return NO;
         if (supported == null) return UNKNOWN;
         return supported ? YES : NO;
+    }
+
+    /**
+     * The snapshot's airVents after a read that answered {@code fitted} (YES, NO, UNKNOWN for no answer), given what it
+     * said before ({@code was}) and since when the car has answered NO ({@code noSince}, uptime): a YES at once, a NO
+     * once it has held {@link #NO_CONFIRM_MS}, else what it said.
+     */
+    static int settle(int was, int fitted, long noSince, long now) {
+        if (fitted == YES) return YES;
+        if (fitted == NO) return now - noSince >= NO_CONFIRM_MS ? NO : was;
+        return was;
+    }
+
+    /**
+     * What a reading does to the snapshot's modes and aims: {@link #FILL} from a car that has the vents ({@code fitted},
+     * the snapshot's word after it) and answered ({@code supported} TRUE); {@link #CLEAR} on a car that has none, or with
+     * nothing read ({@code read} false); else {@link #KEEP} the last ones (no answer, or a NO not believed yet).
+     */
+    static int action(boolean read, @Nullable Boolean supported, int fitted) {
+        if (!read || fitted == NO) return CLEAR;
+        return fitted == YES && Boolean.TRUE.equals(supported) ? FILL : KEEP;
     }
 
     /** The snapshot's airVents while nothing is read: DiLink 5 none, a car that is off unknown. */
