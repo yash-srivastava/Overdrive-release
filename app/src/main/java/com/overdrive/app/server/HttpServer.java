@@ -5,6 +5,7 @@ import android.util.Base64;
 
 import com.overdrive.app.auth.AuthManager;
 import com.overdrive.app.daemon.CameraDaemon;
+import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.genai.GenAiConfig;
 import com.overdrive.app.monitor.AccMonitor;
 import com.overdrive.app.monitor.BatteryMonitor;
@@ -1631,9 +1632,8 @@ public class HttpServer {
         } catch (Exception e) {
             traceError = e;
             if (responseBuffer != null && responseBuffer.isPeerDisconnect(e)) {
-                com.overdrive.app.logging.DaemonLogger.log("CameraDaemon",
-                        "HTTP: peer disconnected during response: " + e.getMessage(),
-                        com.overdrive.app.logging.DaemonLogger.Level.DEBUG);
+                DaemonLogger.log("CameraDaemon", "HTTP: peer disconnected during response: " + e.getMessage(),
+                        DaemonLogger.Level.DEBUG);
                 return;
             }
             CameraDaemon.log("HTTP error: " + e.getMessage());
