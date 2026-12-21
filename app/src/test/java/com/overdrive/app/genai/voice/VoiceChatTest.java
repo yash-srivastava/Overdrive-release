@@ -52,6 +52,62 @@ public class VoiceChatTest {
     }
 
     @Test
+    public void anUnsetTemperatureLeavesTheBodyByteForByteAsBefore() throws Exception {
+        // The old five-argument constructor.
+        FakeTransport oldTransport = new FakeTransport();
+        oldTransport.responses.add(answer("ok"));
+        VoiceChat old = new VoiceChat(oldTransport, new FakeCommands(),
+                "text-model", 512, INSTRUCTIONS);
+        old.retryPauseMs = 0;
+        assertEquals("ok", old.reply("hi", null));
+        JSONObject oldBody = oldTransport.body(0);
+        assertFalse(oldBody.has("temperature"));
+        assertEquals(expectedWithoutTemperature(oldBody).toString(), oldBody.toString());
+
+        // The new constructor with an explicit null does exactly the same.
+        JSONObject explicitNull = bodyWithTemperature(null);
+        assertFalse(explicitNull.has("temperature"));
+        assertEquals(expectedWithoutTemperature(explicitNull).toString(),
+                explicitNull.toString());
+    }
+
+    @Test
+    public void aSetTemperatureIsAddedAndNothingElseChanges() throws Exception {
+        JSONObject actual = bodyWithTemperature(0.2);
+        assertEquals(0.2, actual.getDouble("temperature"), 0.0);
+        // Same keys as a body without a temperature, plus the one key; nothing else moved.
+        JSONObject expected = new JSONObject()
+                .put("model", actual.get("model"))
+                .put("messages", actual.get("messages"))
+                .put("max_tokens", Integer.valueOf(actual.getInt("max_tokens")))
+                .put("temperature", 0.2)
+                .put("tools", actual.get("tools"))
+                .put("tool_choice", "auto");
+        assertEquals(expected.toString(), actual.toString());
+    }
+
+    /** One turn's first request body, from a chat at {@code temperature}. */
+    private static JSONObject bodyWithTemperature(Double temperature) throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(answer("ok"));
+        VoiceChat chat = new VoiceChat(transport, new FakeCommands(),
+                "text-model", 512, temperature, INSTRUCTIONS);
+        chat.retryPauseMs = 0;
+        assertEquals("ok", chat.reply("hi", null));
+        return transport.body(0);
+    }
+
+    /** The first request body without a temperature, in the order it had before it existed. */
+    private static JSONObject expectedWithoutTemperature(JSONObject actual) throws Exception {
+        return new JSONObject()
+                .put("model", actual.get("model"))
+                .put("messages", actual.get("messages"))
+                .put("max_tokens", Integer.valueOf(actual.getInt("max_tokens")))
+                .put("tools", actual.get("tools"))
+                .put("tool_choice", "auto");
+    }
+
+    @Test
     public void blankInputSendsNothing() throws Exception {
         FakeTransport transport = new FakeTransport();
         assertEquals("", chat(transport, new FakeCommands()).reply("   ", null));
