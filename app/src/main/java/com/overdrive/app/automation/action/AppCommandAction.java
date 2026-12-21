@@ -22,19 +22,25 @@ import java.util.List;
  * (automation.allowShell), never targets Android or BYD system packages, and the action must be
  * in the target's own namespace (it starts with the package name and a dot).
  *
+ * <p>An optional text goes along as the String extra {@link #EXTRA_TEXT}, e.g. which profile
+ * the app should switch to.
+ *
  * <p>Example: while a phone app's window is shown, send com.example.phone.UP to
  * com.example.phone.
  */
 public class AppCommandAction extends BaseAction {
     /** Long extra on every command: SystemClock.elapsedRealtime() when it was sent. */
     public static final String EXTRA_SENT_AT = "sentAt";
+    /** String extra with the action's optional text; left out when the text is empty. */
+    public static final String EXTRA_TEXT = "text";
     public static final String TYPE = "appCommand";
 
     private final Label label;
     private final String description;
     private final List<Type> variables = List.of(
             new AppType(new Label("package", "automation.app_command_package")),
-            new StringType(new Label("action", "automation.app_command_action"), 200));
+            new StringType(new Label("action", "automation.app_command_action"), 200),
+            new StringType(new Label("text", "automation.app_command_text"), 500));
 
     public AppCommandAction(Label label, String description) {
         this.label = label;
@@ -75,10 +81,15 @@ public class AppCommandAction extends BaseAction {
             // Foreground queue: a command answers a key press now, and the background queue can
             // hold it for tens of seconds behind wake-up broadcasts (2026-11-29: 16 s and 37 s).
             // sentAt (elapsedRealtime) lets the receiving app drop a command that still came late.
-            ctx.sendBroadcast(new Intent(action).setPackage(pkg)
+            Intent intent = new Intent(action).setPackage(pkg)
                     .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES | Intent.FLAG_RECEIVER_FOREGROUND)
-                    .putExtra(EXTRA_SENT_AT, android.os.SystemClock.elapsedRealtime()));
-            return action + " -> " + pkg + " " + (System.nanoTime() - t0) / 1_000_000 + "ms";
+                    .putExtra(EXTRA_SENT_AT, android.os.SystemClock.elapsedRealtime());
+            Object x = a.getVariables().get("text");
+            String text = x == null ? "" : x.toString();
+            if (!text.isEmpty()) intent.putExtra(EXTRA_TEXT, text);
+            ctx.sendBroadcast(intent);
+            return action + " -> " + pkg + (text.isEmpty() ? "" : " +text") + " "
+                    + (System.nanoTime() - t0) / 1_000_000 + "ms";
         } catch (Throwable t) {
             return "failed: " + action + " -> " + pkg + ": " + t;
         }

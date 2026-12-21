@@ -703,6 +703,9 @@ public final class PositionsApiHandler {
             }
             ackPersisted = store.acknowledgeModel(model);
         }
+        // The driver chose this position: automations react now, whether or not the car then
+        // moves the seat (a gear or power refusal still counts as the choice).
+        com.overdrive.app.automation.condition.SeatPositionAppliedTrigger.publish(id);
         JSONObject res = new JSONObject();
 
         // Geometry, when the position carries it. applyFull writes both batches and returns one

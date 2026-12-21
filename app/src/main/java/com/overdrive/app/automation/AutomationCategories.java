@@ -74,7 +74,7 @@ public final class AutomationCategories {
                 "wireless_charging_state", "wireless_charging_left", "wireless_charging_right",
                 // Seat/mirror GEOMETRY — physically moving the body, unlike the seat
                 // heating/venting ids above, which are climate.
-                "seatPosition", "seatSave", "applySeatPosition", "easyEntry");
+                "seatPosition", "seatSave", "applySeatPosition", "seatPositionApplied", "easyEntry");
         // ── Lighting ──
         put(LIGHTING, "drl", "headlight_mode", "hazard", "setAmbient", "ambient_colour", "ambientBrightness",
                 "turnSignalLeft", "turnSignalRight", "turn_signal_left", "turn_signal_right",

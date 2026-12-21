@@ -639,6 +639,8 @@ public class Conditions {
         // Steering-wheel key press (trigger-only). Never published into the state map:
         // evaluated only by the key-grab fast path, Automations.matchKeyNow.
         addCondition(new SteeringKeyTrigger());
+        // A saved seat position was applied (trigger-only), published by PositionsApiHandler.
+        addCondition(new SeatPositionAppliedTrigger());
         // Another app's media session, read live when conditions are evaluated
         // (condition-only; see MediaSessionCondition for how it plugs into getStateValue).
         addCondition(new MediaSessionCondition());
