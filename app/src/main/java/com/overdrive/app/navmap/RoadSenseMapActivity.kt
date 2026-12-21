@@ -695,6 +695,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             com.overdrive.app.overlay.HomeFront.ensure(this)
             com.overdrive.app.overlay.HomeFront.addThemeListener(launcherThemeListener)
         }
+        registerDemoRoute()
         findViewById<FloatingActionButton>(R.id.fabMapTheme)?.let { fab ->
             // The theme control is irrelevant on the glanceable non-touch cluster.
             if (clusterMode) fab.visibility = View.GONE
@@ -1870,6 +1871,52 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         if (styleReloadInFlight || !st.isFullyLoaded) return
         com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, st, t)
         glassLayers.restyle(com.overdrive.app.navmap.glass.MapGlassPalette.of(t))
+    }
+
+    // ---- Debug builds: a route with slow and jam stretches, for screenshots ----------------------------------
+    // Live traffic is Google's and never reaches an emulator, so `adb shell am broadcast -a
+    // com.overdrive.app.debug.MAP_DEMO_ROUTE [--ez sheet true]` lays a route through the map's centre with a slow, a jam
+    // and a slow stretch, as live traffic draws them, previews it (with its route options when asked) and frames it.
+    // Debug builds only (release has none of it), and only from a DUMP holder: adb, the system.
+    private var demoRouteReceiver: android.content.BroadcastReceiver? = null
+
+    private fun registerDemoRoute() {
+        if (!com.overdrive.app.BuildConfig.DEBUG || clusterMode) return
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                showDemoRoute(intent.getBooleanExtra("sheet", false))
+            }
+        }
+        try {
+            registerReceiver(r, android.content.IntentFilter(DEMO_ROUTE_ACTION), android.Manifest.permission.DUMP, mainHandler)
+            demoRouteReceiver = r
+        } catch (t: Throwable) {
+            Log.w("RoadSenseMap", "demo route unavailable: ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun showDemoRoute(sheet: Boolean) {
+        val m = map ?: return
+        if (m.style?.isFullyLoaded != true) return
+        val c = m.cameraPosition.target ?: return
+        val points = ArrayList<GeoPoint>(61)
+        for (i in 0..60) {
+            val t = i / 60.0
+            points.add(GeoPoint(c.latitude + 0.0045 * Math.sin(t * Math.PI * 2.0), c.longitude - 0.016 + 0.032 * t))
+        }
+        val spans = listOf(
+            com.overdrive.app.navmap.nav.CongestionSpan(12, 22, com.overdrive.app.navmap.nav.CongestionLevel.SLOW),
+            com.overdrive.app.navmap.nav.CongestionSpan(22, 32, com.overdrive.app.navmap.nav.CongestionLevel.JAM),
+            com.overdrive.app.navmap.nav.CongestionSpan(42, 50, com.overdrive.app.navmap.nav.CongestionLevel.SLOW),
+        )
+        val route = NavRoute(points, emptyList(), 3400.0, 720.0, 480.0, spans, com.overdrive.app.navmap.nav.RouteProvider.GOOGLE)
+        Log.i("RoadSenseMap", "demo route: ${points.size} points, ${spans.size} congested stretches")
+        previewRoutes = listOf(route)
+        previewSelectedIdx = 0
+        drawRoutePreview(previewRoutes, 0)
+        showTraffic(route, spans)
+        if (sheet) showRouteOptionsSheet(previewRoutes, "Demo")
+        frameRoutes(previewRoutes)
     }
 
     // ---------------------------------------------------------------------
@@ -7685,6 +7732,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         clusterThemeListener = null
         com.overdrive.app.overlay.HomeFront.removeLookListener(homeLookListener)
         com.overdrive.app.overlay.HomeFront.removeThemeListener(launcherThemeListener)
+        demoRouteReceiver?.let { r -> try { unregisterReceiver(r) } catch (_: Throwable) {} }
+        demoRouteReceiver = null
         paneReceiver?.let { try { unregisterReceiver(it) } catch (_: Throwable) {} }
         paneReceiver = null
         if (cameraFollowed) com.overdrive.app.priority.PriorityClient.removeListener(cameraWord)
@@ -8090,6 +8139,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         const val KEY_HAZARD_FILTER = "hazard_filter_mode"
 
         const val KEY_MAP_3D = "map_3d_enabled" // persisted 2D/3D choice (default 3D)
+
+        /** Debug builds: the demo route's broadcast ([showDemoRoute]). */
+        private const val DEMO_ROUTE_ACTION = "com.overdrive.app.debug.MAP_DEMO_ROUTE"
 
         /** How soon, and how many times, a home look that came while a style was loading is looked at again. */
         private const val HOME_LOOK_RETRY_MS = 300L
