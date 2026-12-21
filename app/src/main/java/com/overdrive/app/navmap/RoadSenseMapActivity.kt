@@ -690,6 +690,11 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             com.overdrive.app.overlay.HomeFront.ensure(this)
             com.overdrive.app.overlay.HomeFront.addLookListener(homeLookListener)
         }
+        // A head-unit map draws in the launcher's look and accent, live (the first ensure asks the launcher again).
+        if (!clusterMode) {
+            com.overdrive.app.overlay.HomeFront.ensure(this)
+            com.overdrive.app.overlay.HomeFront.addThemeListener(launcherThemeListener)
+        }
         findViewById<FloatingActionButton>(R.id.fabMapTheme)?.let { fab ->
             // The theme control is irrelevant on the glanceable non-touch cluster.
             if (clusterMode) fab.visibility = View.GONE
@@ -697,7 +702,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         updateMapThemeFab()
         if (!clusterMode) {
-            glass.setNight(isNightTheme())
+            glass.setTheme(mapTheme())
             glassZoomControls()
         }
 
@@ -1822,6 +1827,51 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         reloadStyleForTheme()
     }
 
+    // ---- The launcher's look and accent (a head-unit map) --------------------
+    // A head-unit map (full screen, in a pane, or OverDrive Map from the launcher) draws its glass, route, puck and
+    // controls in the launcher's look and accent as HomeFront hears it, and follows it live: a new accent repaints the
+    // controls, the HUD, the overlay's colours and its images on the style shown, with no style reload. Without one (an
+    // older launcher, or its process gone) it is the reference look. The cluster map keeps the reference look; the
+    // basemap keeps to the map's own day/night either way.
+
+    /**
+     * The launcher's theme as its launch said it (the launcher's OverDrive Map, [RoadSenseHomeMapActivity], validated),
+     * for a process that has heard nothing from the launcher yet; dropped the moment the launcher itself says one.
+     */
+    protected var launchSpec: com.overdrive.app.overlay.glass.GlassThemeSpec? = null
+
+    private val launcherThemeListener = com.overdrive.app.overlay.HomeFront.ThemeListener {
+        launchSpec = null
+        followLauncherTheme()
+    }
+
+    /** The theme the map's glass was last styled in (each style load styles it anew). */
+    private var appliedTheme: com.overdrive.app.overlay.glass.GlassTheme? = null
+
+    /** The glass the map draws in: its own day/night, in the launcher's look and accent on the head unit. */
+    private fun mapTheme(): com.overdrive.app.overlay.glass.GlassTheme {
+        val night = isNightTheme()
+        if (clusterMode) return com.overdrive.app.overlay.glass.GlassTheme.of(night)
+        val spec = com.overdrive.app.overlay.HomeFront.launcherTheme()?.spec ?: launchSpec
+        return com.overdrive.app.navmap.glass.MapGlassPalette.theme(night, spec)
+    }
+
+    /** The launcher's theme changed (or a launch said one): the glass follows it if it changes what the map shows. */
+    protected fun followLauncherTheme() {
+        if (isFinishing || isDestroyed || !::mapView.isInitialized || clusterMode) return
+        val t = mapTheme()
+        if (t === appliedTheme) return
+        Log.i("RoadSenseMap", "launcher theme: the map's glass follows it")
+        appliedTheme = t
+        glass.setTheme(t)
+        hud?.setTheme(t)
+        // the overlay on the style shown; one still loading styles itself in the new theme when it lands
+        val st = map?.style ?: return
+        if (styleReloadInFlight || !st.isFullyLoaded) return
+        com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, st, t)
+        glassLayers.restyle(com.overdrive.app.navmap.glass.MapGlassPalette.of(t))
+    }
+
     // ---------------------------------------------------------------------
     // Map setup
     // ---------------------------------------------------------------------
@@ -1861,7 +1911,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         // Cluster counts and stop numbers are drawn the first time the style asks for them.
         mapView.addOnStyleImageMissingListener { id ->
-            map?.style?.let { st -> com.overdrive.app.navmap.glass.MapGlassArt.drawMissing(this, st, id, isNightTheme()) }
+            map?.style?.let { st -> com.overdrive.app.navmap.glass.MapGlassArt.drawMissing(this, st, id, appliedTheme ?: mapTheme()) }
         }
         mapView.addOnDidFinishRenderingFrameListener(
             org.maplibre.android.maps.MapView.OnDidFinishRenderingFrameWithStatsListener { fully, stats ->
@@ -2212,9 +2262,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         if (!style.isFullyLoaded) return
         styleFailures = 0
         try {
-            com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, style, isNightTheme())
-            hud?.setNight(isNightTheme())
-            if (!clusterMode) glass.setNight(isNightTheme())
+            // the glass in the map's day/night and, on the head unit, the launcher's look and accent
+            val theme = mapTheme()
+            appliedTheme = theme
+            com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, style, theme)
+            hud?.setTheme(theme)
+            if (!clusterMode) glass.setTheme(theme)
             hud?.setAttributionVisible(!googleStyleActive())
         // Google raster + traffic go in first so every roadsense-* layer stacks above them.
         // Isolated so a Google failure can never skip the overlay setup below.
@@ -2278,7 +2331,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         poiSource = style.getSourceAs(POI_SOURCE_ID)
 
         // Glass overlay (alternates, route, congestion, turn arrow, hazards, pins); redraws the live trip.
-        glassLayers.install(style, night, glassLowTier)
+        glassLayers.install(style, night, glassLowTier, palette = com.overdrive.app.navmap.glass.MapGlassPalette.of(theme))
         glassLayers.installHazards(style, HAZARD_SOURCE_ID)
         applyHazardFilter(hazardFilterMode)
 
@@ -2738,7 +2791,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     private fun glassEndKey(fab: FloatingActionButton) {
         val d = resources.displayMetrics.density
         glass.style(fab) { c ->
-            val body = com.overdrive.app.navmap.ui.HudColors.endTop(com.overdrive.app.overlay.glass.GlassTheme.of(c.night))
+            val body = com.overdrive.app.navmap.ui.HudColors.endTop(c.theme)
             fab.backgroundTintList = android.content.res.ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
                 intArrayOf(com.overdrive.app.navmap.glass.MapGlassColors.over(c.ripple, body), body))
@@ -5606,7 +5659,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 setCluster(clusterMode)
                 setBackVisible(!paneMode)
                 setImperial(com.overdrive.app.navmap.nav.MapNetworking.useMiles)
-                setNight(isNightTheme())
+                setTheme(appliedTheme ?: mapTheme())
             }
         } catch (t: Throwable) {
             Log.w("RoadSenseMap", "nav HUD unavailable", t)
@@ -5630,7 +5683,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             hudManeuverRef = null
             hudManeuverS = Double.NaN
         }
-        h.setNight(isNightTheme())
+        h.setTheme(appliedTheme ?: mapTheme())
         h.setAttributionVisible(!googleStyleActive())
         h.bindMuted(navVoice?.isMuted() == true)
         h.setGuidanceVisible(visible)
@@ -7258,7 +7311,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         style: org.maplibre.android.maps.Style, lat: Double, lng: Double, bearing: Double
     ): org.maplibre.android.style.layers.Layer? = try {
         // Glass chevron + ground shadow for this theme; a theme switch swaps the style, so this re-registers them.
-        com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, style, isNightTheme())
+        com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, style, appliedTheme ?: mapTheme())
         puckLocation[0] = lat
         puckLocation[1] = lng
         val l = org.maplibre.android.location.OverDrivePuckLayers.create(PUCK_CORE_LAYER_ID)
@@ -7631,6 +7684,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         clusterThemeListener = null
         com.overdrive.app.overlay.HomeFront.removeLookListener(homeLookListener)
+        com.overdrive.app.overlay.HomeFront.removeThemeListener(launcherThemeListener)
         paneReceiver?.let { try { unregisterReceiver(it) } catch (_: Throwable) {} }
         paneReceiver = null
         if (cameraFollowed) com.overdrive.app.priority.PriorityClient.removeListener(cameraWord)
