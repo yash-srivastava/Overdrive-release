@@ -136,11 +136,19 @@ public class SetupGuideDialog {
 
         boolean isUpdate = lastSeen > 0L;
         boolean stepNeeded = isAutoStartStepNeeded(context);
-        SetupGuidePolicy.Reapply reapply = SetupGuidePolicy.reapplyState(
-                AutoStartReapply.isEnabled(context) && AutoStartReapply.isAvailable(context),
-                AutoStartReapply.isDoneForCurrentInstall(context),
-                AutoStartReapply.hasAttemptsLeft(context),
-                KeepAliveAccessibilityService.isRunning());
+        boolean done = AutoStartReapply.isDoneForCurrentInstall(context);
+        // DiLink 5: the launch's daemon apply re-applies the step once an earlier install had it.
+        SetupGuidePolicy.Reapply reapply = DiLink5Platform.isSelected()
+                ? SetupGuidePolicy.reapplyState(
+                        done || AutoStartReapply.wasDoneOnEarlierInstall(context),
+                        done,
+                        AutoStartReapply.isDiLink5ApplyRunning() || !AutoStartReapply.didDiLink5ApplyFail(),
+                        AutoStartReapply.isDiLink5ApplyRunning())
+                : SetupGuidePolicy.reapplyState(
+                        AutoStartReapply.isEnabled(context) && AutoStartReapply.isAvailable(context),
+                        done,
+                        AutoStartReapply.hasAttemptsLeft(context),
+                        KeepAliveAccessibilityService.isRunning());
         // The service's wait starts when it is first seen unconnected and lasts the process (a guide
         // recreated for a language pick doesn't wait again); a later disconnect gets its own.
         long now = SystemClock.elapsedRealtime();
