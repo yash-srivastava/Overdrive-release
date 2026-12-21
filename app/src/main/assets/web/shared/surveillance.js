@@ -111,6 +111,10 @@ BYD.surveillance = {
         // QCarCam camera stack, so the row is never tied to the camera-mode
         // selection (unlike di5CloudKeepAlive above).
         di5ParkedKeepAlive: false,
+        // Skip the parked keep-alive holds while parked inside a selected
+        // existing safe zone (#1716). Off by default; uses saved Safe Locations.
+        di5ParkedKeepAliveSkipSafeZones: false,
+        di5ParkedKeepAliveSafeZoneIds: [],
         // BYD100F only (#1911): experimental opt-in for parked Surveillance opening
         // the camera (default off). byd100fParkedSentrySupported comes from the
         // server and is true only on a BYD100F head unit; the row is hidden elsewhere.
@@ -172,6 +176,13 @@ BYD.surveillance = {
     _telemetryWriteVersion: 0,
     _telemetryFieldPostInFlight: 0,
     _immediateWriteVersions: {},
+    _di5KeepAliveSafeZones: [],
+    _di5KeepAliveSafeZonesReady: false,
+    _di5KeepAliveSafeZonesError: '',
+    _di5KeepAliveSafeZonesRequest: null,
+    _di5KeepAliveSafeZoneWritePending: false,
+    _di5KeepAliveStatus: null,
+    _di5KeepAliveStatusTimer: null,
     _bluetoothWritePending: false,
     _bluetoothReadPending: null,
     hasUnsavedChanges: false,
@@ -411,6 +422,9 @@ BYD.surveillance = {
             this.loadSurvTelemetryOverlay(),
             // Floating status-pill controls are shared with Android Settings → Overlay.
             this.loadStatusOverlaySettings(),
+            // Saved Safe Locations + lease status for the keep-alive safe-zone option.
+            this.loadDi5KeepAliveSafeZones(),
+            this.loadDi5KeepAliveStatus(),
         ]);
         this.savedConfig = JSON.parse(JSON.stringify(this.config));
         this.updateUI();
@@ -424,7 +438,16 @@ BYD.surveillance = {
         this.setStatusOverlayBusy(false);
         this._initLoading = false;
         this.updateBluetoothKeepAliveUI();
+        this.applyDi5ParkedKeepAliveUI();
         this.startClock();
+        if (!this._di5KeepAliveStatusTimer) {
+            this._di5KeepAliveStatusTimer = setInterval(() => {
+                if (document.visibilityState === 'visible'
+                        && this.config.di5ParkedKeepAlive === true) {
+                    this.loadDi5KeepAliveStatus();
+                }
+            }, 10000);
+        }
 
         // Telegram pairing state — drives the tier filter availability UI.
         // Re-checked when reloadConfig() fires (visibility change, periodic
@@ -557,6 +580,8 @@ BYD.surveillance = {
         // the cards re-evaluate without a page reload.
         this.loadOemDashcam();
         this.loadOemNativeDvr();
+        this.loadDi5KeepAliveSafeZones();
+        this.loadDi5KeepAliveStatus();
         // Re-read sentry's layout so a change made elsewhere (or on another
         // device) reflects without a full page reload.
         this.loadSurveillanceLayout();
@@ -1755,7 +1780,7 @@ BYD.surveillance = {
             if (h) { h.style.opacity = inert ? '0.45' : ''; }
         };
         // Post-OFF surveillance controls (all inert when onOnly).
-        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survByd100fParkedSentry', 'survLowPowerMode', 'lowSocCutoffSlider']
+        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survDi5ParkedKeepAliveSkipSafeZones', 'survDi5KeepAliveSafeZoneList', 'survByd100fParkedSentry', 'survLowPowerMode', 'lowSocCutoffSlider']
             .forEach(dimRow);
         dimHint('lowSocCutoffHint');
         // Arm-mode + ACC-off-mode are btn-groups (no single input id) — dim by their
@@ -1775,7 +1800,7 @@ BYD.surveillance = {
         dimHint('armModeHint');
         dimHint('accOffModeHint');
         // Disable the underlying inputs too (defensive — not touch-only).
-        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survByd100fParkedSentry', 'survLowPowerMode', 'lowSocCutoffSlider']
+        ['survEnabled', 'survKeepUsbPower', 'survMobileDataKeepAlive', 'survDi5CloudKeepAlive', 'survDi5ParkedKeepAlive', 'survDi5ParkedKeepAliveSkipSafeZones', 'survByd100fParkedSentry', 'survLowPowerMode', 'lowSocCutoffSlider']
             .forEach(function (id) {
                 const el = document.getElementById(id);
                 if (el) el.disabled = inert
@@ -2363,7 +2388,279 @@ BYD.surveillance = {
             toggle.checked = enabled;
             toggle.disabled = inert;
         }
+        const skip = document.getElementById('survDi5ParkedKeepAliveSkipSafeZones');
+        if (skip) {
+            skip.checked = this.config.di5ParkedKeepAliveSkipSafeZones === true;
+            skip.disabled = inert;
+        }
+        this.renderDi5KeepAliveSafeZones();
+        this.renderDi5KeepAliveSafeZoneStatus();
         this.applyDi5SentryKeepAliveNotice();
+    },
+
+    /** Load the saved Safe Locations for the keep-alive skip selector. */
+    loadDi5KeepAliveSafeZones() {
+        if (this._di5KeepAliveSafeZonesRequest) return this._di5KeepAliveSafeZonesRequest;
+        const self = this;
+        this._di5KeepAliveSafeZonesRequest = fetch('/api/surveillance/safe-locations', { cache: 'no-store' })
+            .then(function (resp) { return resp.json(); })
+            .then(function (data) {
+                if (!data || !Array.isArray(data.zones)) throw new Error('unavailable');
+                self._di5KeepAliveSafeZones = data.zones.slice(0, 10);
+                self._di5KeepAliveSafeZonesReady = true;
+                self._di5KeepAliveSafeZonesError = '';
+                self.renderDi5KeepAliveSafeZones();
+            })
+            .catch(function (err) {
+                self._di5KeepAliveSafeZonesError = (err && err.message) || 'unavailable';
+                self.renderDi5KeepAliveSafeZones();
+            })
+            .then(function () { self._di5KeepAliveSafeZonesRequest = null; });
+        return this._di5KeepAliveSafeZonesRequest;
+    },
+
+    /** Saved lease status: drives the skipped/location-confirmed readout. */
+    loadDi5KeepAliveStatus() {
+        const self = this;
+        return fetch('/api/vehicle/di5-keepalive', { cache: 'no-store' })
+            .then(function (resp) { return resp.json(); })
+            .then(function (data) {
+                if (!data || data.success !== true) return;
+                self._di5KeepAliveStatus = data.status || null;
+                self.renderDi5KeepAliveSafeZoneStatus();
+            })
+            .catch(function () { /* diagnostics only */ });
+    },
+
+    renderDi5KeepAliveSafeZones() {
+        const choices = document.getElementById('survDi5KeepAliveSafeZoneChoices');
+        const list = document.getElementById('survDi5KeepAliveSafeZoneList');
+        if (!choices) return;
+        const self = this;
+        const t = function (key, fallback, vars) {
+            const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key, vars) : null;
+            return (v && v !== key) ? v : fallback;
+        };
+        const ids = (Array.isArray(this.config.di5ParkedKeepAliveSafeZoneIds)
+            ? this.config.di5ParkedKeepAliveSafeZoneIds : []).slice(0, 10);
+        const inert = (this.config.operatingMode || 'onAndOff') === 'onOnly';
+        const unavailable = !this._hydrated || inert || this._di5KeepAliveSafeZoneWritePending;
+        if (list) list.disabled = unavailable;
+        while (choices.firstChild) choices.removeChild(choices.firstChild);
+        const zones = Array.isArray(this._di5KeepAliveSafeZones) ? this._di5KeepAliveSafeZones : [];
+        const displayed = [];
+        function addChoice(zone, missing) {
+            const id = zone && zone.id;
+            if (typeof id !== 'string' || !id || displayed.indexOf(id) !== -1) return;
+            displayed.push(id);
+            const row = document.createElement('label');
+            row.className = 'surv-safe-zone-choice' + (missing ? ' is-missing' : '');
+            const input = document.createElement('input');
+            input.type = 'checkbox';
+            input.checked = ids.indexOf(id) !== -1;
+            input.disabled = unavailable;
+            input.setAttribute('data-zone-id', id);
+            const copy = document.createElement('span');
+            const name = document.createElement('strong');
+            name.textContent = missing
+                ? t('surveillance.di5_parked_keepalive_safe_zones_missing', 'Missing safe zone') + ' · ' + id
+                : (zone.name || id);
+            const detail = document.createElement('small');
+            if (missing) {
+                detail.textContent = t('surveillance.di5_parked_keepalive_safe_zones_missing_detail',
+                    'Saved selection retained. Keep-alive keeps working until you remove it or restore the location.');
+            } else {
+                const radius = zone.radiusM;
+                detail.textContent = (typeof radius === 'number' && radius > 0)
+                    ? Math.round(radius) + ' m' : '';
+            }
+            input.addEventListener('change', function () {
+                if (!self._hydrated || inert || self._di5KeepAliveSafeZoneWritePending) {
+                    input.checked = ids.indexOf(id) !== -1;
+                    return;
+                }
+                const current = (Array.isArray(self.config.di5ParkedKeepAliveSafeZoneIds)
+                    ? self.config.di5ParkedKeepAliveSafeZoneIds : []).slice();
+                if (input.checked && current.indexOf(id) === -1) {
+                    if (current.length >= 10) {
+                        input.checked = false;
+                        if (BYD.utils && BYD.utils.toast) {
+                            BYD.utils.toast(t('surveillance.di5_parked_keepalive_safe_zones_max',
+                                'Choose up to 10 safe zones.'), 'error');
+                        }
+                        return;
+                    }
+                    current.push(id);
+                } else if (!input.checked) {
+                    const idx = current.indexOf(id);
+                    if (idx !== -1) current.splice(idx, 1);
+                }
+                self._persistDi5KeepAliveSafeZoneIds(current);
+            });
+            copy.appendChild(name);
+            copy.appendChild(detail);
+            row.appendChild(input);
+            row.appendChild(copy);
+            choices.appendChild(row);
+        }
+        zones.forEach(function (zone) { addChoice(zone, false); });
+        ids.forEach(function (id) {
+            if (displayed.indexOf(id) === -1) addChoice({ id: id }, true);
+        });
+        if (!displayed.length) {
+            const empty = document.createElement('p');
+            empty.className = 'surv-safe-zone-hint';
+            empty.textContent = this._di5KeepAliveSafeZonesError
+                ? t('surveillance.di5_parked_keepalive_safe_zones_load_failed',
+                    'Saved safe locations unavailable. Refresh to retry.')
+                : this._di5KeepAliveSafeZonesReady
+                    ? t('surveillance.di5_parked_keepalive_safe_zones_empty',
+                        'No saved safe locations. Add one in Safe locations, then refresh here.')
+                    : t('surveillance.di5_parked_keepalive_safe_zones_loading',
+                        'Loading saved safe locations…');
+            choices.appendChild(empty);
+        }
+    },
+
+    renderDi5KeepAliveSafeZoneStatus() {
+        const panel = document.getElementById('survDi5KeepAliveSafeZoneStatus');
+        if (!panel) return;
+        const t = function (key, fallback, vars) {
+            const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key, vars) : null;
+            return (v && v !== key) ? v : fallback;
+        };
+        const master = this.config.di5ParkedKeepAlive === true;
+        const option = this.config.di5ParkedKeepAliveSkipSafeZones === true;
+        const ids = Array.isArray(this.config.di5ParkedKeepAliveSafeZoneIds)
+            ? this.config.di5ParkedKeepAliveSafeZoneIds : [];
+        const status = this._di5KeepAliveStatus;
+        const skip = status && status.safeZoneSkip ? status.safeZoneSkip : null;
+        let state = 'off', title, detail;
+        if (!master) {
+            title = t('surveillance.di5_parked_keepalive_safe_zones_keepalive_off', 'Parked keep-alive off');
+            detail = t('surveillance.di5_parked_keepalive_safe_zones_keepalive_off_detail',
+                'Turn on DiLink 5 parked keep-alive to use safe-zone skipping.');
+        } else if (!option) {
+            title = t('surveillance.di5_parked_keepalive_safe_zones_off', 'Skip in safe zones off');
+            detail = t('surveillance.di5_parked_keepalive_safe_zones_off_detail',
+                'Parked keep-alive holds the head unit awake everywhere.');
+        } else if (!ids.length) {
+            state = 'unknown';
+            title = t('surveillance.di5_parked_keepalive_safe_zones_choose', 'No safe zones selected');
+            detail = t('surveillance.di5_parked_keepalive_safe_zones_choose_detail',
+                'Parked keep-alive keeps the head unit awake until you choose at least one safe zone.');
+        } else if (skip && skip.active === true) {
+            state = 'skipped';
+            const zone = skip.zoneName || skip.zoneId || '{zone}';
+            title = t('surveillance.di5_parked_keepalive_safe_zones_skipped',
+                'Skipped in safe zone {zone}', { zone: zone });
+            const reason = skip.reason ? String(skip.reason) + ' — ' : '';
+            detail = reason + t('surveillance.di5_parked_keepalive_safe_zones_skipped_detail',
+                'DiLink 5 sentry also lets the head unit sleep while keep-alive is skipped.');
+        } else if (skip && skip.state === 'OUTSIDE') {
+            state = 'outside';
+            title = t('surveillance.di5_parked_keepalive_safe_zones_outside',
+                'Outside selected safe zones');
+            detail = t('surveillance.di5_parked_keepalive_safe_zones_outside_detail',
+                'Parked keep-alive holds the head unit awake as usual.');
+        } else if (skip && skip.state === 'UNKNOWN') {
+            state = 'unknown';
+            title = t('surveillance.di5_parked_keepalive_safe_zones_unknown',
+                'Location not confirmed');
+            detail = t('surveillance.di5_parked_keepalive_safe_zones_unknown_detail',
+                'Parked keep-alive keeps working as usual until a fresh location confirms the car is inside a selected safe zone.');
+        } else {
+            state = 'unknown';
+            title = t('surveillance.di5_parked_keepalive_safe_zones_pending',
+                'Waiting for the next parked check');
+            detail = t('surveillance.di5_parked_keepalive_safe_zones_pending_detail',
+                'The decision is made when the car switches off.');
+        }
+        panel.setAttribute('data-state', state);
+        const stateEl = document.getElementById('survDi5KeepAliveSafeZoneState');
+        const detailEl = document.getElementById('survDi5KeepAliveSafeZoneDetail');
+        if (stateEl) { stateEl.removeAttribute('data-i18n'); stateEl.textContent = title; }
+        if (detailEl) { detailEl.removeAttribute('data-i18n'); detailEl.textContent = detail; }
+    },
+
+    toggleDi5KeepAliveSkipSafeZones() {
+        const el = document.getElementById('survDi5ParkedKeepAliveSkipSafeZones');
+        if (!el) return;
+        const previous = this.config.di5ParkedKeepAliveSkipSafeZones === true;
+        if (el.disabled) { el.checked = previous; return; }
+        const on = el.checked;
+        const self = this;
+        const t = function (key, fallback) {
+            const v = BYD.i18n && BYD.i18n.t ? BYD.i18n.t(key) : null;
+            return (v && v !== key) ? v : fallback;
+        };
+        const writeVersion = this._nextImmediateWrite('di5ParkedKeepAliveSkipSafeZones');
+        this.config.di5ParkedKeepAliveSkipSafeZones = on;
+        this.applyDi5ParkedKeepAliveUI();
+        this._writeJson('/api/surveillance/config', { di5ParkedKeepAliveSkipSafeZones: on })
+          .then(function () {
+              if (self.savedConfig) self.savedConfig.di5ParkedKeepAliveSkipSafeZones = on;
+              if (!self._isLatestImmediateWrite('di5ParkedKeepAliveSkipSafeZones', writeVersion)) return;
+              self.config.di5ParkedKeepAliveSkipSafeZones = on;
+              self.applyDi5ParkedKeepAliveUI();
+              if (BYD.utils && BYD.utils.toast) {
+                  BYD.utils.toast(t(on
+                      ? 'surveillance.di5_parked_keepalive_skip_safe_zones_saved_on'
+                      : 'surveillance.di5_parked_keepalive_skip_safe_zones_saved_off',
+                      on ? 'Skip parked keep-alive in safe zones enabled'
+                          : 'Skip parked keep-alive in safe zones disabled'), 'success');
+              }
+          }).catch(function (error) {
+              if (!self._isLatestImmediateWrite('di5ParkedKeepAliveSkipSafeZones', writeVersion)) return;
+              const persisted = self.savedConfig
+                  && typeof self.savedConfig.di5ParkedKeepAliveSkipSafeZones === 'boolean'
+                  ? self.savedConfig.di5ParkedKeepAliveSkipSafeZones : previous;
+              self.config.di5ParkedKeepAliveSkipSafeZones = persisted;
+              if (el) el.checked = persisted;
+              self.applyDi5ParkedKeepAliveUI();
+              if (BYD.utils && BYD.utils.toast) {
+                  const fallback = (error && error.message)
+                      || 'Could not save the safe-zone skip setting';
+                  BYD.utils.toast(t('surveillance.di5_parked_keepalive_safe_zones_save_failed',
+                      fallback), 'error');
+              }
+          });
+    },
+
+    _persistDi5KeepAliveSafeZoneIds(ids) {
+        const selected = (ids || []).filter(function (id) {
+            return typeof id === 'string';
+        }).slice(0, 10);
+        const previous = Array.isArray(this.config.di5ParkedKeepAliveSafeZoneIds)
+            ? this.config.di5ParkedKeepAliveSafeZoneIds.slice() : [];
+        const self = this;
+        const writeVersion = this._nextImmediateWrite('di5ParkedKeepAliveSafeZoneIds');
+        this._di5KeepAliveSafeZoneWritePending = true;
+        this.config.di5ParkedKeepAliveSafeZoneIds = selected.slice();
+        this.applyDi5ParkedKeepAliveUI();
+        this._writeJson('/api/surveillance/config', { di5ParkedKeepAliveSafeZoneIds: selected })
+          .then(function () {
+              self._di5KeepAliveSafeZoneWritePending = false;
+              if (self.savedConfig) {
+                  self.savedConfig.di5ParkedKeepAliveSafeZoneIds = selected.slice();
+              }
+              if (!self._isLatestImmediateWrite('di5ParkedKeepAliveSafeZoneIds', writeVersion)) return;
+              self.config.di5ParkedKeepAliveSafeZoneIds = selected.slice();
+              self.applyDi5ParkedKeepAliveUI();
+          }).catch(function () {
+              self._di5KeepAliveSafeZoneWritePending = false;
+              if (!self._isLatestImmediateWrite('di5ParkedKeepAliveSafeZoneIds', writeVersion)) return;
+              self.config.di5ParkedKeepAliveSafeZoneIds = previous;
+              self.applyDi5ParkedKeepAliveUI();
+              if (BYD.utils && BYD.utils.toast) {
+                  const fallback = 'Could not save the safe-zone selection';
+                  const v = BYD.i18n && BYD.i18n.t
+                      ? BYD.i18n.t('surveillance.di5_parked_keepalive_safe_zones_save_failed')
+                      : null;
+                  BYD.utils.toast((v && v !== 'surveillance.di5_parked_keepalive_safe_zones_save_failed')
+                      ? v : fallback, 'error');
+              }
+          });
     },
 
     /**
