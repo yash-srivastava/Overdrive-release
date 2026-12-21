@@ -25,6 +25,11 @@ import androidx.annotation.Nullable;
  * phones ({@link #SHAPE_PORTRAIT_FIRST}), else the pane as it is. On an upright head unit screen, a pane at least as
  * tall as it is wide is a portrait window already: Auto's phone column is then the whole pane, with no bands
  * ({@link #column}); the owner's Phone choice keeps today's phone shape.
+ *
+ * <p>panesize: the owner's Size for an app ({@link #SIZE_MIN} to {@link #SIZE_MAX} percent, {@link #SIZE_AUTO} by
+ * default) scales the density its fit plans and nothing else ({@link Plan#sized}): the display keeps its pixels and
+ * its place in the pane, so touches land where they did, and every fit, tile size and resize follows the percentage.
+ * Below 100 an app draws its buttons, bars and text smaller and shows more of itself (a map more map).
  */
 public final class PaneFit {
     private PaneFit() {}
@@ -86,6 +91,16 @@ public final class PaneFit {
     public static final float PHONE_ASPECT = 9f / 19.5f;
     /** The lowest density a pane display takes ({@link PanesContract#validSize}). */
     public static final int MIN_DPI = 72;
+    /** The highest density a pane display takes ({@link PanesContract#validSize}). */
+    public static final int MAX_DPI = 640;
+
+    // ── panesize: the owner's Size for an app in percent (PaneApp.size, IRailsPanes.setSize, PaneState.sizePercent) ─
+    /** Not given: the pane keeps the size it has (Auto for a new app); also what a core before panesize reports. */
+    public static final int SIZE_UNSET = 0;
+    /** The density the app's fit plans, as before panesize. */
+    public static final int SIZE_AUTO = 100;
+    public static final int SIZE_MIN = 50;
+    public static final int SIZE_MAX = 150;
 
     /** Where a pane's display sits in it: {@link #width} by {@link #height} at {@link #densityDpi}, scaled and placed. */
     public static final class Plan {
@@ -98,10 +113,19 @@ public final class PaneFit {
         /** The layer's top-left corner in the pane's pixels, once scaled: the bands are what it leaves. */
         public final float left;
         public final float top;
-        /** Tablet only: the short side reached {@link #TABLET_SW_DP} dp within the readable density. */
+        /** Tablet only: the short side reached {@link #TABLET_SW_DP} dp within the readable density (its fit's). */
         public final boolean readable;
+        /** panesize: the owner's Size the density was scaled by, in percent ({@link #SIZE_AUTO}: the fit's own). */
+        public final int size;
+        /** panesize: the density the fit planned, before the owner's Size. */
+        private final int fitDpi;
 
         Plan(int kind, int width, int height, int densityDpi, float scale, float left, float top, boolean readable) {
+            this(kind, width, height, densityDpi, scale, left, top, readable, SIZE_AUTO, densityDpi);
+        }
+
+        private Plan(int kind, int width, int height, int densityDpi, float scale, float left, float top,
+                boolean readable, int size, int fitDpi) {
             this.kind = kind;
             this.width = width;
             this.height = height;
@@ -110,6 +134,20 @@ public final class PaneFit {
             this.left = left;
             this.top = top;
             this.readable = readable;
+            this.size = size;
+            this.fitDpi = fitDpi;
+        }
+
+        /**
+         * panesize: this plan at the owner's Size of {@code percent} (Auto for a size nobody can choose): the same
+         * display and place in the pane at the fit's density scaled by it ({@link #sizedDpi}). This plan itself when
+         * that is its size already.
+         */
+        @NonNull
+        public Plan sized(int percent) {
+            int p = sizeChoosable(percent) ? percent : SIZE_AUTO;
+            if (p == size) return this;
+            return new Plan(kind, width, height, sizedDpi(fitDpi, p), scale, left, top, readable, p, fitDpi);
         }
 
         /** The layer's width in the pane once scaled. */
@@ -132,7 +170,8 @@ public final class PaneFit {
             return kindName(kind) + " " + width + "x" + height + "@" + densityDpi
                     + (scale < 1f ? String.format(java.util.Locale.ROOT, " x%.3f", scale) : "")
                     + (left >= 0.5f || top >= 0.5f ? " at " + Math.round(left) + "," + Math.round(top) : "")
-                    + (kind == KIND_TABLET && !readable ? " (not wide enough for tablet layouts)" : "");
+                    + (kind == KIND_TABLET && !readable ? " (not wide enough for tablet layouts)" : "")
+                    + (size != SIZE_AUTO ? " at " + sizeName(size) : "");
         }
     }
 
@@ -155,6 +194,17 @@ public final class PaneFit {
             default:
                 return auto(paneW, paneH, dpi, shape, upright(headW, headH, headDpi));
         }
+    }
+
+    /**
+     * panesize: {@link #plan} at the owner's Size for the app, {@code size} percent: its density scaled
+     * ({@link Plan#sized}), except for an app that can't take a new density ({@link #sizes}).
+     */
+    @NonNull
+    public static Plan plan(int paneW, int paneH, int dpi, int headW, int headH, int headDpi, int shape, int mode,
+            int size) {
+        Plan p = plan(paneW, paneH, dpi, headW, headH, headDpi, shape, mode);
+        return sizes(shape) ? p.sized(size) : p;
     }
 
     /**
@@ -312,6 +362,29 @@ public final class PaneFit {
         return mode == MODE_AUTO || mode == MODE_TABLET || mode == MODE_PHONE || mode == MODE_SCALED;
     }
 
+    /** panesize: whether {@code percent} is a Size the owner can choose ({@link #SIZE_MIN} to {@link #SIZE_MAX}). */
+    public static boolean sizeChoosable(int percent) {
+        return percent >= SIZE_MIN && percent <= SIZE_MAX;
+    }
+
+    /**
+     * panesize: {@code dpi} at the owner's Size of {@code percent}, rounded, within the densities a pane display takes
+     * ({@link #MIN_DPI} to {@link #MAX_DPI}); {@code dpi} itself for a size nobody can choose.
+     */
+    public static int sizedDpi(int dpi, int percent) {
+        if (!sizeChoosable(percent) || percent == SIZE_AUTO) return dpi;
+        int d = (int) (((long) dpi * percent + 50L) / 100L);
+        return Math.max(MIN_DPI, Math.min(MAX_DPI, d));
+    }
+
+    /**
+     * panesize: whether an app of {@code shape} takes the owner's Size: not one Android runs in size compatibility
+     * mode, which keeps the configuration (its density too) it started with on every display.
+     */
+    public static boolean sizes(int shape) {
+        return (shape & SHAPE_SIZE_COMPAT) == 0;
+    }
+
     /** The shape an activity's declared {@code screenOrientation} ({@code ActivityInfo.SCREEN_ORIENTATION_*}) gives. */
     public static int orientationShape(int screenOrientation) {
         switch (screenOrientation) {
@@ -377,5 +450,13 @@ public final class PaneFit {
             case MODE_SCALED: return "scaled";
             default: return "mode-" + mode;
         }
+    }
+
+    /** panesize: a Size for logs: "auto", "unset", or the percentage ("70%"). */
+    @NonNull
+    public static String sizeName(int percent) {
+        if (percent == SIZE_AUTO) return "auto";
+        if (percent == SIZE_UNSET) return "unset";
+        return percent + "%";
     }
 }

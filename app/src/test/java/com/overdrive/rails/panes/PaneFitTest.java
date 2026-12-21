@@ -2,6 +2,7 @@ package com.overdrive.rails.panes;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -442,5 +443,135 @@ public class PaneFitTest {
         assertTrue(landscape.bands(NARROW[1][0], NARROW[1][1]));
         // and an unknown head unit size counts as landscape
         assertEquals(540, PaneFit.plan(600, 846, DPI, 0, 0, 0, PaneFit.SHAPE_PORTRAIT, PaneFit.MODE_AUTO).width);
+    }
+
+    // ── panesize: the owner's Size ─────────────────────────────────────────────────────────────────────────────────
+
+    private static final int[] SIZES = {50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150};
+
+    private static PaneFit.Plan plan(int[] pane, int shape, int mode, int size) {
+        return PaneFit.plan(pane[0], pane[1], DPI, HU_W, HU_H, DPI, shape, mode, size);
+    }
+
+    @Test
+    public void autoSizeIsTodaysPlanExactly() {
+        for (int[] pane : all()) {
+            for (int shape : SHAPES) {
+                for (int mode : MODES) {
+                    PaneFit.Plan p = plan(pane, shape, mode);
+                    assertEquals(PaneFit.SIZE_AUTO, p.size);
+                    assertSame(p, p.sized(PaneFit.SIZE_AUTO));
+                    // nothing chosen (an older launcher), or out of range, is Auto too
+                    for (int odd : new int[] {PaneFit.SIZE_UNSET, -70, 49, 151, 1000}) assertSame(p, p.sized(odd));
+                    String what = name(pane) + " shape " + shape + " mode " + mode;
+                    PaneFit.Plan auto = plan(pane, shape, mode, PaneFit.SIZE_AUTO);
+                    assertEquals(what, p.toString(), auto.toString());
+                    assertEquals(what, p.densityDpi, auto.densityDpi);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void aSizeScalesTheDensityAloneSoTouchesLandWhereTheyDid() {
+        for (int[] pane : all()) {
+            for (int shape : SHAPES) {
+                for (int mode : MODES) {
+                    PaneFit.Plan p = plan(pane, shape, mode);
+                    for (int size : SIZES) {
+                        PaneFit.Plan s = plan(pane, shape, mode, size);
+                        String what = name(pane) + " shape " + shape + " mode " + mode + " at " + size + "%: " + s;
+                        // the display's pixels and where they sit in the pane stay the fit's
+                        assertEquals(what, p.kind, s.kind);
+                        assertEquals(what, p.width, s.width);
+                        assertEquals(what, p.height, s.height);
+                        assertEquals(what, p.scale, s.scale, 0f);
+                        assertEquals(what, p.left, s.left, 0f);
+                        assertEquals(what, p.top, s.top, 0f);
+                        int want = PaneFit.sizes(shape) ? PaneFit.sizedDpi(p.densityDpi, size) : p.densityDpi;
+                        assertEquals(what, want, s.densityDpi);
+                        assertTrue(what, PanesContract.validSize(s.width, s.height, s.densityDpi));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    public void theReportedPaneAt70PercentGetsTheDensityThatLookedRight() {
+        // a Seal's Glass Studio pane: Auto gives it the tablet layout at 225 dpi, where 160 looked right (about 70 %)
+        PaneFit.Plan auto = plan(LARGE[1], 0, PaneFit.MODE_AUTO);
+        assertEquals(PaneFit.KIND_TABLET, auto.kind);
+        assertEquals(225, auto.densityDpi);
+        PaneFit.Plan small = plan(LARGE[1], 0, PaneFit.MODE_AUTO, 70);
+        assertEquals(158, small.densityDpi);
+        assertEquals(70, small.size);
+        assertEquals("tablet 1038x846@158 at 70%", small.toString());
+    }
+
+    @Test
+    public void aSizeIsAPercentageSoItFollowsTheTileAsItResizes() {
+        // each tile size gets its own fit's density, scaled by the same percentage
+        for (int[] t : new int[][] {LARGE[1], LARGE[4], SMALL[0], SMALL[3], NARROW[1]}) {
+            PaneFit.Plan base = plan(t, 0, PaneFit.MODE_AUTO);
+            assertEquals(name(t), PaneFit.sizedDpi(base.densityDpi, 70), plan(t, 0, PaneFit.MODE_AUTO, 70).densityDpi);
+            assertEquals(name(t), PaneFit.sizedDpi(base.densityDpi, 130),
+                    plan(t, 0, PaneFit.MODE_AUTO, 130).densityDpi);
+        }
+    }
+
+    @Test
+    public void aNewSizeStartsFromTheFitsDensityNotTheLastSize() {
+        PaneFit.Plan p = plan(LARGE[1], 0, PaneFit.MODE_AUTO);
+        PaneFit.Plan s = p.sized(70);
+        assertEquals(PaneFit.sizedDpi(p.densityDpi, 130), s.sized(130).densityDpi);
+        assertEquals(p.densityDpi, s.sized(PaneFit.SIZE_AUTO).densityDpi);
+        assertEquals(PaneFit.SIZE_AUTO, s.sized(PaneFit.SIZE_UNSET).size);
+        assertSame(s, s.sized(70));
+    }
+
+    @Test
+    public void theSizedDensityRoundsAndStaysWithinTheDisplayBounds() {
+        assertEquals(240, PaneFit.sizedDpi(240, 100));
+        assertEquals(158, PaneFit.sizedDpi(225, 70)); // 157.5
+        assertEquals(120, PaneFit.sizedDpi(240, 50));
+        assertEquals(360, PaneFit.sizedDpi(240, 150));
+        assertEquals(PaneFit.MIN_DPI, PaneFit.sizedDpi(100, 50));
+        assertEquals(PaneFit.MAX_DPI, PaneFit.sizedDpi(500, 150));
+        assertEquals(640, PaneFit.MAX_DPI);
+        assertTrue(PanesContract.validSize(64, 64, PaneFit.MAX_DPI));
+        assertFalse(PanesContract.validSize(64, 64, PaneFit.MAX_DPI + 1));
+        // a size nobody can choose leaves the density as it is
+        assertEquals(225, PaneFit.sizedDpi(225, 49));
+        assertEquals(225, PaneFit.sizedDpi(225, PaneFit.SIZE_UNSET));
+    }
+
+    @Test
+    public void theOwnerChoosesFromFiftyToOneHundredAndFiftyPercent() {
+        assertTrue(PaneFit.sizeChoosable(PaneFit.SIZE_MIN));
+        assertTrue(PaneFit.sizeChoosable(PaneFit.SIZE_AUTO));
+        assertTrue(PaneFit.sizeChoosable(PaneFit.SIZE_MAX));
+        assertFalse(PaneFit.sizeChoosable(PaneFit.SIZE_UNSET));
+        assertFalse(PaneFit.sizeChoosable(49));
+        assertFalse(PaneFit.sizeChoosable(151));
+        assertEquals(50, PaneFit.SIZE_MIN);
+        assertEquals(150, PaneFit.SIZE_MAX);
+        assertEquals("auto", PaneFit.sizeName(100));
+        assertEquals("unset", PaneFit.sizeName(0));
+        assertEquals("70%", PaneFit.sizeName(70));
+    }
+
+    @Test
+    public void anAppThatCantResizeKeepsTheDensityAndroidGaveIt() {
+        // Android keeps such an app at the configuration it started with: a new density would not reach it
+        assertFalse(PaneFit.sizes(PaneFit.SHAPE_SIZE_COMPAT));
+        assertFalse(PaneFit.sizes(PaneFit.SHAPE_SIZE_COMPAT | PaneFit.SHAPE_PORTRAIT));
+        assertTrue(PaneFit.sizes(0));
+        assertTrue(PaneFit.sizes(PaneFit.SHAPE_PORTRAIT | PaneFit.SHAPE_ASKS_LANDSCAPE));
+        for (int[] pane : all()) {
+            PaneFit.Plan p = plan(pane, PaneFit.SHAPE_SIZE_COMPAT, PaneFit.MODE_AUTO, 70);
+            assertEquals(name(pane), DPI, p.densityDpi);
+            assertEquals(name(pane), PaneFit.SIZE_AUTO, p.size);
+        }
     }
 }
