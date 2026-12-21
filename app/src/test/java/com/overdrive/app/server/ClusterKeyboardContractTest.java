@@ -37,6 +37,15 @@ public class ClusterKeyboardContractTest {
                 .contains("for (Runnable listener : CONNECTED) listener.run();"));
     }
 
+    /** BYD's switch-off drops the service from the enabled list; the app lists it again when it starts. */
+    @Test
+    public void theAppListsTheServiceAgainWhenItStarts() throws IOException {
+        String app = read("app/src/main/java/com/overdrive/app/OverdriveApplication.kt");
+        String mainProcess = block(app, "if (packageName == android.app.Application.getProcessName()) {\n"
+                + "            com.overdrive.app.launcher.adb.AdbRecoveryManager.start(this)");
+        assertTrue(mainProcess.contains("ClusterTextInputAccess.relistAfterStart(this)"));
+    }
+
     /** AAOS head units have no Accessibility settings: the screen is offered only where it resolves. */
     @Test
     public void settingsIsOnlyAFallbackWhereItResolves() throws IOException {

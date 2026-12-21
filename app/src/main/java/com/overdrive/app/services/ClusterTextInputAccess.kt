@@ -1,5 +1,7 @@
 package com.overdrive.app.services
 
+import android.content.Context
+import android.os.Build
 import com.overdrive.app.launcher.adb.AccessibilityServiceList
 import com.overdrive.app.util.DaemonHttpClient
 import org.json.JSONObject
@@ -52,6 +54,48 @@ object ClusterTextInputAccess {
         val after = shell("settings get secure $LIST") ?: return false
         return AccessibilityServiceList.containsTarget(after, COMPONENT, SHORT_COMPONENT) &&
             shell("settings get secure $MASTER")?.trim() == "1"
+    }
+
+    /** After the app starts: the switch-off took the service out of the list, and the daemon may still be starting. */
+    private val RELIST_DELAYS_MS = longArrayOf(5_000L, 30_000L, 90_000L)
+
+    /** Automatic prompts need the service listed before a field is focused; nothing else needs it in advance. */
+    internal fun shouldRelist(sdk: Int, autoPrompt: Boolean, running: Boolean): Boolean =
+        sdk >= 30 && autoPrompt && !running
+
+    /** Asks after each delay while [wanted], until the first listing. Returns how many times it asked. */
+    internal fun relist(delaysMs: LongArray, sleep: (Long) -> Boolean, wanted: () -> Boolean, ask: () -> Boolean): Int {
+        var asked = 0
+        for (delay in delaysMs) {
+            if (!sleep(delay) || !wanted()) return asked
+            asked++
+            if (ask()) return asked
+        }
+        return asked
+    }
+
+    /** App start (main process): lists the service again for an owner who keeps automatic prompts on. */
+    @JvmStatic
+    fun relistAfterStart(context: Context) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val app = context.applicationContext
+        // The preference is read on this thread too: nothing here touches disk on the main thread.
+        Thread({
+            relist(RELIST_DELAYS_MS,
+                sleep = { ms ->
+                    try {
+                        Thread.sleep(ms)
+                        true
+                    } catch (_: InterruptedException) {
+                        false
+                    }
+                },
+                wanted = {
+                    shouldRelist(Build.VERSION.SDK_INT, ClusterTextInputService.isAutoPromptEnabled(app),
+                        ClusterTextInputService.getInstance() != null)
+                },
+                ask = ::requestListing)
+        }, "ClusterTextRelist").apply { isDaemon = true }.start()
     }
 
     /** App: asks the daemon to list the service. Blocking for its few shell reads, so never on the main thread. */

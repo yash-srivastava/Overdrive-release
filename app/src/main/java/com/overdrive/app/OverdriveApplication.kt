@@ -145,6 +145,8 @@ class OverdriveApplication : Application() {
             } catch (ignored: Throwable) {
                 // Guard only: the a11y hook calls start() again if it ever binds.
             }
+            // BYD's switch-off force-stop took the cluster keyboard's service out of the enabled list.
+            com.overdrive.app.services.ClusterTextInputAccess.relistAfterStart(this)
         }
     }
 

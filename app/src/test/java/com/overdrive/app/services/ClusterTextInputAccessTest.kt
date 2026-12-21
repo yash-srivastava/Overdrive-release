@@ -96,6 +96,45 @@ class ClusterTextInputAccessTest {
     }
 
     @Test
+    fun relistsOnlyForAutomaticPromptsOnAndroid11WhileTheServiceIsOff() {
+        assertTrue(ClusterTextInputAccess.shouldRelist(30, autoPrompt = true, running = false))
+        assertTrue(ClusterTextInputAccess.shouldRelist(33, autoPrompt = true, running = false))
+        assertFalse(ClusterTextInputAccess.shouldRelist(29, autoPrompt = true, running = false))
+        assertFalse(ClusterTextInputAccess.shouldRelist(30, autoPrompt = false, running = false))
+        assertFalse(ClusterTextInputAccess.shouldRelist(30, autoPrompt = true, running = true))
+    }
+
+    @Test
+    fun relistStopsAtTheFirstListing() {
+        val slept = ArrayList<Long>()
+        val answers = ArrayDeque(listOf(false, true, true))
+        val asks = ClusterTextInputAccess.relist(longArrayOf(5_000L, 30_000L, 90_000L),
+            sleep = { slept += it; true }, wanted = { true }, ask = { answers.removeFirst() })
+        assertEquals(2, asks)
+        assertEquals(listOf(5_000L, 30_000L), slept)
+    }
+
+    @Test
+    fun relistStopsOnceTheServiceIsBackOrPromptsAreOff() {
+        var wanted = true
+        val asks = ClusterTextInputAccess.relist(longArrayOf(1L, 1L, 1L), sleep = { true },
+            wanted = { wanted }, ask = { wanted = false; false })
+        assertEquals(1, asks)
+    }
+
+    @Test
+    fun relistGivesUpAfterItsLastTry() {
+        assertEquals(3, ClusterTextInputAccess.relist(longArrayOf(1L, 1L, 1L), sleep = { true },
+            wanted = { true }, ask = { false }))
+    }
+
+    @Test
+    fun relistStopsWhenItsSleepIsInterrupted() {
+        assertEquals(0, ClusterTextInputAccess.relist(longArrayOf(1L, 1L), sleep = { false },
+            wanted = { true }, ask = { true }))
+    }
+
+    @Test
     fun replyOkOnlyForSuccess() {
         assertTrue(ClusterTextInputAccess.listingReplyOk(200, "{\"success\":true}"))
         assertFalse(ClusterTextInputAccess.listingReplyOk(200, "{\"success\":false}"))
