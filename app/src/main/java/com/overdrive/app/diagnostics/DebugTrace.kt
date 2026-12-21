@@ -24,6 +24,19 @@ object DebugTrace {
         begin("trips.TripDatabase#insertTrip", "database", "INSERT")
     else begin("trips.TripDatabase#updateTrip", "database", "UPDATE")
 
+    @JvmStatic fun tripResult(token: Any?, trip: Any?, error: Exception?, result: Int) {
+        val span = token as? Capture.Span ?: return
+        span.trip = try { trip?.let { span.owner.vehicle.tripId(it) } } catch (_: Throwable) { null }
+        span.outcome = when {
+            error != null -> "failed"
+            result < 0 -> "unavailable"
+            result > 0 -> "written"
+            span.operation == "INSERT" -> "missing_key"
+            else -> "zero_rows"
+        }
+        finish(span, error)
+    }
+
     @JvmStatic fun tripEnd(token: Any?, error: Exception?) = finish(token as? Capture.Span, error)
 
     internal fun begin(site: String, kind: String, operation: String): Capture.Span? {

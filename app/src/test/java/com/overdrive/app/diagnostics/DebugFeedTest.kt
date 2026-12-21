@@ -17,6 +17,54 @@ class DebugFeedTest {
 
     @After fun reset() { DebugTrace.active = null }
 
+    @Test fun tripsAndWritesShareAnAliasAndExposeLogicalFailures() {
+        DebugTrace.active = capture
+        val trip = Any()
+        VehicleTrace.trip(trip, 0)
+        DebugTrace.tripResult(DebugTrace.tripStart(true), trip, null, 0)
+        DebugTrace.tripResult(DebugTrace.tripStart(false), trip, null, 0)
+        VehicleTrace.trip(Any(), 5)
+        val rows = generateSequence { capture.poll() }.toList()
+        assertEquals(1, rows.take(3).map { it.getLong("trip") }.toSet().size)
+        assertNotEquals(rows[0].getLong("trip"), rows[3].getLong("trip"))
+        assertEquals("missing_key", rows[1].getString("outcome"))
+        assertEquals("zero_rows", rows[2].getString("outcome"))
+        assertFalse(rows[1].getBoolean("success"))
+        assertFalse(rows[2].getBoolean("success"))
+    }
+
+    @Test fun brokenAliasCannotMaskATripResultOrLeakItsSpan() {
+        DebugTrace.active = capture
+        val trip = object { override fun hashCode(): Int = throw AssertionError("alias") }
+        val parent = DebugTrace.httpStart()
+        DebugTrace.tripResult(DebugTrace.tripStart(true), trip, null, 1)
+        val success = capture.poll()!!
+        assertFalse(success.has("trip"))
+        assertTrue(success.getBoolean("success"))
+        DebugTrace.tripResult(DebugTrace.tripStart(false), trip, IOException("write"), 0)
+        assertEquals("failed", capture.poll()!!.getString("outcome"))
+        assertSame(parent, capture.currentSpan())
+        DebugTrace.httpEnd(parent, 200, null, 0)
+        assertNull(capture.currentSpan())
+    }
+
+    @Test fun parkedCadenceRequiresOneGenerationAndGenuineEnergyBookends() {
+        DebugTrace.active = capture
+        VehicleTrace.poll(1, 1, 90000, false, 0, true)
+        assertFalse(capture.poll()!!.has("idleMs"))
+        now += 5_000_000_000
+        VehicleTrace.poll(now, 1, 90000, false, 0, true)
+        assertEquals("parked_poll", capture.poll()!!.getString("anomaly"))
+        VehicleTrace.poll(now, 2, 90000, false, 0, true)
+        assertFalse(capture.poll()!!.has("anomaly"))
+        VehicleTrace.parking(false, false, -1.0, 5.0, 1.0)
+        assertFalse(capture.poll()!!.has("directDeltaWh"))
+        VehicleTrace.parking(false, true, -1.0, 5.0, 1.0)
+        assertEquals("energy_disagreement", capture.poll()!!.getString("anomaly"))
+        VehicleTrace.charging(2, false, false, true)
+        assertEquals("charging_write_pending", capture.poll()!!.getString("anomaly"))
+    }
+
     @Test fun noActiveProbesByDefault() {
         assertNull(DebugTrace.active)
         assertNull(DebugTrace.sampler)

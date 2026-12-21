@@ -1,5 +1,6 @@
 package com.overdrive.app.trips;
 
+import com.overdrive.app.diagnostics.VehicleTrace;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.monitor.BatterySocData;
 import com.overdrive.app.monitor.GearMonitor;
@@ -167,12 +168,14 @@ public class TripDetector {
                     + (speedTrustworthy ? " (stopped)" : " IGNORED (fix " + fixAgeMs + "ms old)")
                     + " → starting " + (PARK_DEBOUNCE_MS / 1000) + "s debounce");
                 state = State.PARK_PENDING;
+                VehicleTrace.trip(activeTrip, speedTrustworthy ? 1 : 2);
                 // No ICE integration is needed while parked; avoid a 1 Hz task
                 // waking the daemon for the full debounce window.
                 stopIceSampler();
                 parkStartTime = System.currentTimeMillis();
                 startParkDebounceTimer();
             } else {
+                VehicleTrace.trip(activeTrip, 3);
                 logger.info("Gear P but speed=" + speed + " m/s → staying ACTIVE (moving)");
             }
         }
@@ -189,6 +192,7 @@ public class TripDetector {
             cancelParkDebounceTimer();
             parkStartTime = 0;
             state = State.ACTIVE;
+            VehicleTrace.trip(activeTrip, 4);
             if (activeTrip != null && activeTrip.isPhev) {
                 startIceSampler();
             }
@@ -203,6 +207,7 @@ public class TripDetector {
     private void startTrip() {
         long now = System.currentTimeMillis();
         activeTrip = new TripRecord();
+        VehicleTrace.trip(activeTrip, 0);
         activeTrip.startTime = now;
 
         // Read start SoC
@@ -574,6 +579,7 @@ public class TripDetector {
         // Check minimum thresholds
         long durationMs = activeTrip.endTime - activeTrip.startTime;
         if (durationMs < MIN_TRIP_DURATION_MS) {
+            VehicleTrace.trip(activeTrip, 5);
             String reason = "Duration " + (durationMs / 1000) + "s < minimum " + (MIN_TRIP_DURATION_MS / 1000) + "s";
             logger.info("Trip discarded: " + reason);
             discardTrip(reason);
@@ -581,6 +587,7 @@ public class TripDetector {
         }
 
         if (activeTrip.distanceKm < MIN_TRIP_DISTANCE_KM) {
+            VehicleTrace.trip(activeTrip, 6);
             String reason = "Distance " + activeTrip.distanceKm + "km < minimum " + MIN_TRIP_DISTANCE_KM + "km";
             logger.info("Trip discarded: " + reason);
             discardTrip(reason);
@@ -588,6 +595,7 @@ public class TripDetector {
         }
 
         // Trip is valid — notify listener
+        VehicleTrace.trip(activeTrip, 7);
         TripRecord completedTrip = activeTrip;
         activeTrip = null;
         startOdometerKm = -1;
@@ -685,6 +693,7 @@ public class TripDetector {
             return;
         }
         activeTrip = trip;
+        VehicleTrace.trip(activeTrip, parked ? 8 : 9);
         startOdometerKm = trip.odometerStartKm > 0 ? trip.odometerStartKm : -1;
         // A parked resumed trip has no running ICE sampler until driving resumes.
         if (!parked && trip.isPhev) {

@@ -1,5 +1,6 @@
 package com.overdrive.app.byd;
 
+import com.overdrive.app.diagnostics.VehicleTrace;
 import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
@@ -6046,14 +6047,22 @@ public class BydDataCollector {
      * One run of the periodic poll, whichever scheduler runs it (startPolling, or the ACC edge's restart at its new
      * rate): the sweep, the change log, and once a minute the signal hub's summary, which logs whatever the sweep did.
      */
-    private void pollTick(long schedulerGeneration) {
+    private void pollTick(long schedulerGeneration, boolean scheduledOn, long interval) {
+        long diagnosticStart = VehicleTrace.startPoll();
+        boolean accepted = false;
         try {
             if (collectAllFromScheduler(schedulerGeneration)) {
+                accepted = true;
                 // Log when data actually changes
                 logChangedPollSummary(snapshot.get());
             }
         } catch (Throwable t) {
             logger.debug("Poll error: " + t.getMessage());
+        }
+        if (diagnosticStart != 0 && schedulerGeneration == pollSchedulerGeneration.get()) {
+            BydVehicleData latest = snapshot.get();
+            VehicleTrace.poll(diagnosticStart, schedulerGeneration, interval, scheduledOn,
+                    latest == null ? 0L : latest.voltage12vAtMs, accepted);
         }
         if (schedulerGeneration == pollSchedulerGeneration.get()) logSignalHubSummary();
     }
@@ -6072,7 +6081,8 @@ public class BydDataCollector {
         // Honour the CURRENT ACC state. This used to hard-code the 5s ACC-on interval, so a
         // re-init while parked (context recovery / watchdog) left the poll at 5s for the whole
         // park — 18x the intended rate — with no ACC edge left to correct it.
-        long interval = pollIntervalMs(accIsOn, isDiLink5ProducerActive());
+        final boolean scheduledOn = accIsOn;
+        long interval = pollIntervalMs(scheduledOn, isDiLink5ProducerActive());
         long schedulerGeneration = pollSchedulerGeneration.incrementAndGet();
         pollScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "BydDataPoll");
@@ -6082,10 +6092,10 @@ public class BydDataCollector {
         // A broad HAL sweep can exceed its interval on slow head units.
         // Leave an idle gap instead of running overdue sweeps back-to-back.
         // The separate fast/event-driven telemetry paths are unchanged.
-        pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration),
+        pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration, scheduledOn, interval),
                 interval, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
         logger.info("BydDataPoll started at " + (interval / 1000) + "s (ACC "
-                + (accIsOn ? "ON" : "OFF") + ")");
+                + (scheduledOn ? "ON" : "OFF") + ")");
     }
 
     public synchronized void stop() {
@@ -6652,7 +6662,7 @@ public class BydDataCollector {
             // A broad HAL sweep can exceed its interval on slow head units.
             // Leave an idle gap instead of running overdue sweeps back-to-back.
             // The separate fast/event-driven telemetry paths are unchanged.
-            pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration),
+            pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration, isOn, interval),
                     0, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
             logger.info("BydDataPoll rate changed to " + (interval / 1000) + "s (ACC " + (isOn ? "ON" : "OFF") + ")");
         }

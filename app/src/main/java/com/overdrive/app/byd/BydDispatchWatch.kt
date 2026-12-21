@@ -169,6 +169,7 @@ class BydDispatchWatch internal constructor(
                     "%d queue drops (%d so far)", subject, windowMaxMs, (now - windowStartMs) / 1000, windowLate, windowProbes,
                     LATE_MS, windowDrops, drops)
             } else null
+            com.overdrive.app.diagnostics.VehicleTrace.dispatch(this === main, windowMaxMs, windowProbes, windowLate, windowDrops)
             windowStartMs = now
             windowProbes = 0
             windowLate = 0
