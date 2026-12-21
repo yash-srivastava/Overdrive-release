@@ -198,6 +198,22 @@ class RoadSenseStore private constructor(
     /** Held-open H2 connection (perf — re-opening per query thrashes the lock file). */
     private var connection: Connection? = null
 
+    // A store file that no longer opens is replaced once per process; the original stays in <db>.corrupt-<ms>/.
+    private val storeSalvage by lazy { com.overdrive.app.storage.H2StoreSalvage(dbPath, logger) }
+
+    /** Drops a half-open connection before its store file is replaced. */
+    private fun dropConnection() {
+        try { connection?.close() } catch (ignored: Exception) {}
+        connection = null
+    }
+
+    private var replacementTaken = false
+
+    /** True once after this process replaced the store file, whose downloaded crowd hazards are then gone. */
+    fun takeFileReplaced(): Boolean = synchronized(lock) {
+        if (replacementTaken || !storeSalvage.replaced()) false else { replacementTaken = true; true }
+    }
+
     private var scheduler: ScheduledExecutorService? = null
 
     @Volatile
@@ -247,14 +263,17 @@ class RoadSenseStore private constructor(
             var attempt = 1
             while (attempt <= maxRetries) {
                 try {
-                    connection = DriverManager.getConnection(jdbcUrl, "sa", "")
-                    logger.info("H2 connection established")
+                    connection = storeSalvage.open({
+                        connection = DriverManager.getConnection(jdbcUrl, "sa", "")
+                        logger.info("H2 connection established")
 
-                    connection!!.createStatement().use { stmt ->
-                        stmt.execute("SET CACHE_SIZE 2048") // H2 caches every page it writes, so a store's cache fills to this cap over hours of commits
-                    }
+                        connection!!.createStatement().use { stmt ->
+                            stmt.execute("SET CACHE_SIZE 2048") // H2 caches every page it writes, so a store's cache fills to this cap over hours of commits
+                        }
 
-                    createSchema()
+                        createSchema()
+                        connection
+                    }, { dropConnection() })
 
                     initialized = true
                     logger.info("RoadSense store initialized via H2 (Pure Java): $dbPath")
@@ -1092,6 +1111,7 @@ class RoadSenseStore private constructor(
                     val n = stmt.executeUpdate("DELETE FROM $TABLE;")
                     logger.info("deleteAllLocal: cleared $n hazards")
                     checkpointLocked()
+                    com.overdrive.app.storage.H2StoreSalvage.deleteIncidents(dbPath)
                     return n.toLong()
                 }
             } catch (e: Exception) {
