@@ -756,9 +756,67 @@
         map.on('remove', function () { clearTimeout(timer); });
     }
 
+    function mapTwoFingerText() {
+        var i18n = window.BYD && window.BYD.i18n;
+        var v = i18n && i18n.t ? i18n.t('map.two_finger_hint') : null;
+        return v && v !== 'map.two_finger_hint' ? v : 'Use two fingers to move the map';
+    }
+    // Phone browsers only: the car app keeps one-finger panning.
+    function isPhoneTouch() {
+        if (typeof window.AndroidBridge !== 'undefined' ||
+            document.documentElement.getAttribute('data-android-embed') === '1') return false;
+        return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    }
+    // A map inside a scrolling phone page traps every swipe that starts on it.
+    // Without one-finger drag Leaflet sets touch-action: pan-x pan-y, so the
+    // page scrolls; two fingers still move and zoom the map (TouchZoom).
+    function scrollSafeTouch(map) {
+        if (!map.dragging || !map.touchZoom || !map.touchZoom.enabled() || !isPhoneTouch()) return;
+        map.dragging.disable();
+        var box = map.getContainer();
+        var hint = null;
+        var timer = null;
+        function hide() {
+            clearTimeout(timer);
+            if (hint) hint.style.display = 'none';
+        }
+        function onMove(e) {
+            // A page that re-enables one-finger drag (full-screen map) needs no hint.
+            if (e.touches.length !== 1 || map.dragging.enabled()) { hide(); return; }
+            if (!hint) {
+                hint = document.createElement('div');
+                hint.className = 'map-touch-hint';
+                hint.textContent = mapTwoFingerText();
+                hint.style.cssText = 'position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);' +
+                    'z-index:900;max-width:80%;padding:8px 12px;border-radius:8px;text-align:center;' +
+                    'pointer-events:none;font:13px/1.35 var(--family-sans,sans-serif);' +
+                    'background:var(--bg-elevated,rgba(0,0,0,.72));color:var(--text-primary,#fff);';
+                box.appendChild(hint);
+            }
+            hint.style.display = '';
+            clearTimeout(timer);
+            timer = setTimeout(hide, 1500);
+        }
+        function onStart(e) {
+            if (e.touches.length > 1) hide();
+        }
+        box.addEventListener('touchmove', onMove, { passive: true });
+        box.addEventListener('touchstart', onStart, { passive: true });
+        // Trips re-creates its maps in the same container: leave nothing behind.
+        map.on('remove', function () {
+            clearTimeout(timer);
+            box.removeEventListener('touchmove', onMove, { passive: true });
+            box.removeEventListener('touchstart', onStart, { passive: true });
+            if (hint && hint.parentNode) hint.parentNode.removeChild(hint);
+        });
+    }
+    window.BYD.theme.isPhoneTouch = isPhoneTouch;
+
     /**
      * Attach the shared OSM.de layer and keep its filter in sync with the
      * current theme. The caller still owns the map and layer lifecycle.
+     * Every web map comes through here, so it also makes phone touch
+     * scroll-safe (see scrollSafeTouch).
      */
     window.BYD.theme.attachMapTiles = function (map) {
         if (!map || typeof L === 'undefined') return null;
@@ -775,6 +833,7 @@
         layer.addTo(map);
         applyTileTheme(layer);
         watchTileFailures(map, layer);
+        scrollSafeTouch(map);
         var obs = new MutationObserver(function () {
             try { applyTileTheme(layer); }
             catch (e) { /* map may be mid-teardown — ignore */ }

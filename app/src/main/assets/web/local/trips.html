@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/theme.js?v=15"></script>
     <script src="../shared/app-shell.js?v=42"></script>
     <!--
       Bottom-tab manifest for Trips. Tabs apply to the LIST VIEW only;
@@ -1006,8 +1006,9 @@
         }
 
         /* Touch scrolling — allow horizontal scrub on charts, vertical scroll on page */
-        #tripMap,
-        .leaflet-container {
+        /* Car only: phones get pan-x pan-y from Leaflet once one-finger drag is off (theme.js). */
+        html[data-android-embed="1"] #tripMap,
+        html[data-android-embed="1"] .leaflet-container {
             touch-action: manipulation !important;
         }
         .chart-canvas-wrap canvas {
