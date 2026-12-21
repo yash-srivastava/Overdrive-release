@@ -71,7 +71,13 @@ public class SurveillanceApiHandler {
     static boolean mayTurnSentryOff(JSONObject data) {
         // A schedule that is switched off leaves Sentry always on.
         boolean scheduleOff = Boolean.FALSE.equals(data.opt("scheduleEnabled"));
+        // Turning the safe-zone skip on, or editing its zones, also stops
+        // keep-alive and DiLink 5 Sentry in those zones. Ask the same step-up
+        // as switching di5ParkedKeepAlive off.
+        boolean safeZoneSkipChange = data.optBoolean("di5ParkedKeepAliveSkipSafeZones", false)
+                || data.has("di5ParkedKeepAliveSafeZoneIds");
         return turnsOff(data, "surveillanceEnabled") || turnsOff(data, "di5ParkedKeepAlive")
+                || safeZoneSkipChange
                 || turnsOff(data, "byd100fParkedSentry")
                 || (!scheduleOff && (data.has("scheduleEnabled") || data.has("scheduleRules")))
                 || "onOnly".equals(data.optString("operatingMode", ""));
@@ -857,6 +863,13 @@ public class SurveillanceApiHandler {
         // the user's own platform declaration.
         config.put("di5ParkedKeepAlive",
                 survConfig.optBoolean("di5ParkedKeepAlive", false));
+        com.overdrive.app.power.Di5ParkedKeepAliveSettings di5KeepAliveSettings =
+                com.overdrive.app.power.Di5ParkedKeepAliveSettings
+                        .fromSurveillance(survConfig, false);
+        config.put("di5ParkedKeepAliveSkipSafeZones",
+                di5KeepAliveSettings.skipSafeZonesInConfig);
+        config.put("di5ParkedKeepAliveSafeZoneIds",
+                di5KeepAliveSettings.safeZoneIdsJson());
         // BYD100F (#1911): parked Surveillance opens the camera only with this experimental
         // opt-in (default off). The row is shown only where the gate applies.
         config.put("byd100fParkedSentrySupported",
@@ -2030,6 +2043,54 @@ public class SurveillanceApiHandler {
                 CameraDaemon.log("DI5 parked keep-alive (Experimental) set to: "
                         + parkedKeepAlive
                         + " (acc_sentry_daemon applies it on its next parked tick)");
+                com.overdrive.app.power.Di5SafeZoneSkipState.observeCameraLocation();
+            }
+
+            // DiLink 5 parked keep-alive safe-zone skip option and the selected
+            // existing safe zones. Pure persist: the lease and the sentry hold
+            // gate evaluate the current location on their next parked check.
+            if (configJson.has("di5ParkedKeepAliveSkipSafeZones")
+                    || configJson.has("di5ParkedKeepAliveSafeZoneIds")) {
+                java.util.Map<String, Object> keepAliveZoneValues =
+                        new java.util.LinkedHashMap<>();
+                if (configJson.has("di5ParkedKeepAliveSkipSafeZones")) {
+                    Object raw = configJson.opt("di5ParkedKeepAliveSkipSafeZones");
+                    if (!(raw instanceof Boolean)) {
+                        HttpResponse.sendJsonError(out,
+                                "DI5 parked keep-alive safe-zone skip setting must be a boolean");
+                        return;
+                    }
+                    keepAliveZoneValues.put("di5ParkedKeepAliveSkipSafeZones", raw);
+                }
+                if (configJson.has("di5ParkedKeepAliveSafeZoneIds")) {
+                    JSONArray raw = configJson.optJSONArray("di5ParkedKeepAliveSafeZoneIds");
+                    if (raw == null) {
+                        HttpResponse.sendJsonError(out,
+                                "DI5 parked keep-alive safe-zone ids must be a list");
+                        return;
+                    }
+                    try {
+                        keepAliveZoneValues.put("di5ParkedKeepAliveSafeZoneIds",
+                                com.overdrive.app.power.Di5ParkedKeepAliveSettings
+                                        .validatedSafeZoneIds(raw));
+                    } catch (IllegalArgumentException invalid) {
+                        HttpResponse.sendJsonError(out, invalid.getMessage());
+                        return;
+                    }
+                }
+                boolean persisted = com.overdrive.app.config.UnifiedConfigManager
+                        .updateValues("surveillance", keepAliveZoneValues);
+                if (!persisted) {
+                    CameraDaemon.log("Failed to persist DI5 parked keep-alive safe-zone settings: "
+                            + keepAliveZoneValues);
+                    HttpResponse.sendJsonError(out,
+                            "Failed to save DI5 parked keep-alive safe-zone settings");
+                    return;
+                }
+                CameraDaemon.log("DI5 parked keep-alive safe-zone settings saved: "
+                        + keepAliveZoneValues
+                        + " (acc_sentry_daemon applies them on its next parked tick)");
+                com.overdrive.app.power.Di5SafeZoneSkipState.observeCameraLocation();
             }
 
             // HV-battery SoC surveillance cutoff (%). Routed to the "power"

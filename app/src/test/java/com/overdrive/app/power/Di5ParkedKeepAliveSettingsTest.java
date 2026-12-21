@@ -3,7 +3,9 @@ package com.overdrive.app.power;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
@@ -187,5 +189,96 @@ public class Di5ParkedKeepAliveSettingsTest {
         assertFalse(j.getBoolean("cameraHeartbeat"));
         assertFalse(j.getBoolean("apHold"));
         assertEquals(30, j.getInt("reassertSeconds"));
+    }
+    @Test
+    public void safeZoneSkipDefaultsOffAndRequiresSelection() throws Exception {
+        Di5ParkedKeepAliveSettings defaults =
+                Di5ParkedKeepAliveSettings.fromSurveillance(new JSONObject(), false);
+        assertFalse(defaults.skipSafeZonesInConfig);
+        assertTrue(defaults.safeZoneIds.isEmpty());
+        assertFalse(defaults.isSkipSafeZonesEffective());
+
+        JSONObject surv = new JSONObject()
+                .put(Di5ParkedKeepAliveSettings.KEY_ENABLED, true)
+                .put(Di5ParkedKeepAliveSettings.SETTING_SKIP_SAFE_ZONES, true);
+        assertFalse("no selected zones => nothing to skip",
+                Di5ParkedKeepAliveSettings.fromSurveillance(surv, false)
+                        .isSkipSafeZonesEffective());
+
+        surv.put(Di5ParkedKeepAliveSettings.SETTING_SAFE_ZONE_IDS,
+                new JSONArray().put("home").put("work"));
+        Di5ParkedKeepAliveSettings selected =
+                Di5ParkedKeepAliveSettings.fromSurveillance(surv, false);
+        assertTrue(selected.isSkipSafeZonesEffective());
+        assertEquals(2, selected.safeZoneIds.size());
+        assertEquals("home", selected.safeZoneIds.get(0));
+        assertEquals("work", selected.safeZoneIds.get(1));
+
+        // Master off and kill switch both beat the option.
+        surv.put(Di5ParkedKeepAliveSettings.KEY_ENABLED, false);
+        assertFalse(Di5ParkedKeepAliveSettings.fromSurveillance(surv, false)
+                .isSkipSafeZonesEffective());
+        surv.put(Di5ParkedKeepAliveSettings.KEY_ENABLED, true);
+        assertFalse(Di5ParkedKeepAliveSettings.fromSurveillance(surv, true)
+                .isSkipSafeZonesEffective());
+    }
+
+    @Test
+    public void safeZoneIdParsingSanitizesAndToJsonReportsSelection() throws Exception {
+        JSONArray ids = new JSONArray();
+        ids.put("home");
+        ids.put("bad id");
+        ids.put("home");       // duplicate
+        ids.put(7);            // non-string
+        ids.put("work");
+        for (int i = 0; i < 12; i++) ids.put("zone_" + i);
+        JSONObject surv = new JSONObject()
+                .put(Di5ParkedKeepAliveSettings.KEY_ENABLED, true)
+                .put(Di5ParkedKeepAliveSettings.SETTING_SKIP_SAFE_ZONES, true)
+                .put(Di5ParkedKeepAliveSettings.SETTING_SAFE_ZONE_IDS, ids);
+        Di5ParkedKeepAliveSettings s =
+                Di5ParkedKeepAliveSettings.fromSurveillance(surv, false);
+        assertEquals(Di5ParkedKeepAliveSettings.MAX_SAFE_ZONES, s.safeZoneIds.size());
+        assertEquals("home", s.safeZoneIds.get(0));
+        assertEquals("work", s.safeZoneIds.get(1));
+        for (String id : s.safeZoneIds) {
+            assertTrue(id.matches("[A-Za-z0-9_-]{1,120}"));
+        }
+        JSONObject json = s.toJson();
+        assertTrue(json.getBoolean("skipSafeZones"));
+        assertTrue(json.getBoolean("skipSafeZonesInConfig"));
+        assertEquals(s.safeZoneIds.size(), json.getJSONArray("safeZoneIds").length());
+
+        // A malformed key (not an array) falls back to an empty selection.
+        surv.put(Di5ParkedKeepAliveSettings.SETTING_SAFE_ZONE_IDS, "not-an-array");
+        Di5ParkedKeepAliveSettings malformed =
+                Di5ParkedKeepAliveSettings.fromSurveillance(surv, false);
+        assertTrue(malformed.safeZoneIds.isEmpty());
+        assertFalse(malformed.isSkipSafeZonesEffective());
+        assertFalse(malformed.toJson().getBoolean("skipSafeZones"));
+    }
+
+    @Test
+    public void validatedSafeZoneIdsRejectsInvalidSelections() throws Exception {
+        JSONArray ok = Di5ParkedKeepAliveSettings.validatedSafeZoneIds(
+                new JSONArray().put("home").put("work-1"));
+        assertEquals(2, ok.length());
+        assertEquals("home", ok.getString(0));
+
+        assertRejected(new JSONArray().put("bad id"));
+        assertRejected(new JSONArray().put("home").put("home"));
+        assertRejected(new JSONArray().put(5));
+        JSONArray tooMany = new JSONArray();
+        for (int i = 0; i < 11; i++) tooMany.put("z" + i);
+        assertRejected(tooMany);
+        assertRejected(null);
+    }
+
+    private static void assertRejected(JSONArray raw) {
+        try {
+            Di5ParkedKeepAliveSettings.validatedSafeZoneIds(raw);
+            fail("expected rejection");
+        } catch (IllegalArgumentException expected) {
+        }
     }
 }

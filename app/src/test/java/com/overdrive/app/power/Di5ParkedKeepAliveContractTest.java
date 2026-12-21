@@ -40,6 +40,10 @@ public class Di5ParkedKeepAliveContractTest {
         assertTrue(config.contains(
                 "surveillance.put(\"di5ParkedKeepAliveCutoffVoltage\", 11.8)"));
         assertTrue(config.contains(
+                "surveillance.put(\"di5ParkedKeepAliveSkipSafeZones\", false)"));
+        assertTrue(config.contains(
+                "surveillance.put(\"di5ParkedKeepAliveSafeZoneIds\", org.json.JSONArray())"));
+        assertTrue(config.contains(
                 "fun isDi5ParkedKeepAliveEnabled(): Boolean"));
         assertTrue(config.contains(
                 "optBoolean(\"di5ParkedKeepAlive\", false)"));
@@ -148,6 +152,98 @@ public class Di5ParkedKeepAliveContractTest {
     }
 
     @Test
+    public void safeZoneSkipReusesTheProximitySafeZoneGate() throws IOException {
+        String hold = read(
+                "app/src/main/java/com/overdrive/app/power/Di5ParkedPowerHold.java");
+        String settings = read(
+                "app/src/main/java/com/overdrive/app/power/Di5ParkedKeepAliveSettings.java");
+        String policy = read(
+                "app/src/main/java/com/overdrive/app/power/Di5SafeZoneSkipPolicy.java");
+        String state = read(
+                "app/src/main/java/com/overdrive/app/power/Di5SafeZoneSkipState.java");
+        String config = read(
+                "app/src/main/java/com/overdrive/app/config/UnifiedConfigManager.kt");
+        String accSentry = read(
+                "app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
+        String camera = read(
+                "app/src/main/java/com/overdrive/app/daemon/CameraDaemon.java");
+        String ipc = read(
+                "app/src/main/java/com/overdrive/app/server/SurveillanceIpcServer.java");
+        String api = read(
+                "app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java");
+
+        assertTrue(settings.contains("SETTING_SKIP_SAFE_ZONES ="));
+        assertTrue(settings.contains("public static final String SETTING_SAFE_ZONE_IDS"));
+        assertTrue(settings.contains("public boolean isSkipSafeZonesEffective()"));
+        assertTrue(settings.contains("validatedSafeZoneIds(JSONArray raw)"));
+        assertTrue(policy.contains("ProximitySafeZonePolicy.evaluate("));
+        assertTrue(policy.contains("\"skipped: in safe zone \""));
+        assertTrue(policy.contains("public static Result inside("));
+
+        // CameraDaemon owns the live fix + saved geometry and publishes only a
+        // short-lived candidate; one decision is latched per park and carries
+        // the boot id. There is no cross-process GPS-cache resolver.
+        assertTrue(state.contains("DEFAULT_CANDIDATE_PATH"));
+        assertTrue(state.contains("DEFAULT_LATCH_PATH"));
+        assertTrue(state.contains("CANDIDATE_MAX_AGE_MS = 30_000L"));
+        assertTrue(state.contains("SafeLocationManager.getInstance().getGeometrySnapshot()"));
+        assertTrue(state.contains("GpsMonitor.getInstance().getFixSnapshot()"));
+        assertTrue(state.contains("GpsMonitor.fixAgeMs(snapshot)"));
+        assertTrue(state.contains("AdbRecoveryLease.currentBootId()"));
+        assertTrue(state.contains("latchForCurrentPark()"));
+        assertTrue(state.contains("latchedDecision()"));
+        assertTrue(state.contains("isLatchActive()"));
+        assertTrue(state.contains("latchedReason()"));
+        assertTrue(state.contains("clearLatch()"));
+        assertFalse(state.contains("gps_cache.json"));
+        assertFalse(state.contains("ParkedPosition"));
+        assertFalse(state.contains("Di5SafeZoneSkipResolver"));
+        // Unknown/stale keeps holding: only a confident INSIDE result skips.
+        assertTrue(policy.contains("if (!STATE_INSIDE.equals(result.state))"));
+        assertTrue(ipc.contains("Di5SafeZoneSkipState.observeCameraLocation()"));
+        assertTrue(api.contains("Di5SafeZoneSkipState.observeCameraLocation()"));
+        assertTrue(camera.contains("Di5SafeZoneSkipState.clearLatch()"));
+
+        // The lease consumes the one latched decision and checks the generation
+        // before consulting it or config on a release.
+        assertTrue(hold.contains("Di5SafeZoneSkipPolicy.Result latchedSafeZoneSkip();"));
+        assertTrue(hold.contains("hardware.latchedSafeZoneSkip()"));
+        assertTrue(hold.contains("generationCheck.isCurrentParkedGeneration(generation)"));
+        assertTrue(hold.contains("check.isInside()"));
+        assertTrue(hold.contains("skipReason()"));
+        assertTrue(hold.contains("headUnitSleep"));
+        assertTrue(hold.contains("sentryHoldsSuppressed"));
+        assertFalse(hold.contains("checkSafeZone("));
+        int request = hold.indexOf("if (!desired) {");
+        int release = hold.indexOf("releaseLocked(\"transition:\" + generation, false);", request);
+        String releasePath = hold.substring(request, release);
+        assertFalse("ACC-ON release must not read config inside the lease lock",
+                releasePath.contains("safeSettings()"));
+
+        // One latch decision is written before the sentry gate and cleared on
+        // ACC ON; the #1588 gate reads the same latch without reloading config.
+        int enter = accSentry.indexOf("private static void enterSentryMode()");
+        int latch = accSentry.indexOf("Di5SafeZoneSkipState.latchForCurrentPark()", enter);
+        int gate = accSentry.indexOf("isParkedSentryHoldSuppressed();", enter);
+        assertTrue(enter > 0 && latch > enter && gate > latch);
+        assertTrue(accSentry.contains("Di5SafeZoneSkipState.latchedDecision()"));
+        assertTrue(accSentry.contains("Di5SafeZoneSkipState.clearLatch()"));
+        assertTrue(accSentry.contains("di5KeepAliveSafeZoneSkipReason()"));
+        assertTrue(accSentry.contains("lets the head unit sleep this park"));
+        assertTrue(config.contains("return isDi5KeepAliveSafeZoneSkipActive()"));
+        assertTrue(config.contains("Di5SafeZoneSkipState.isLatchActive()"));
+        assertTrue(config.contains("Di5SafeZoneSkipState.latchedReason()"));
+        assertFalse(config.contains("Di5SafeZoneSkipResolver"));
+        assertFalse(config.contains("evaluateConfigured"));
+
+        // Turning skip on or editing its zones asks for the same step-up as
+        // turning keep-alive off.
+        assertTrue(api.contains("boolean safeZoneSkipChange ="));
+        assertTrue(api.contains("data.optBoolean(\"di5ParkedKeepAliveSkipSafeZones\", false)"));
+        assertTrue(api.contains("data.has(\"di5ParkedKeepAliveSafeZoneIds\")"));
+    }
+
+    @Test
     public void daemonWiringIsGenerationFencedAndNotTiedToCameraMode() throws IOException {
         String accSentry = read(
                 "app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
@@ -253,6 +349,13 @@ public class Di5ParkedKeepAliveContractTest {
         assertFalse(postBlock.contains("DiLink5Platform"));
         assertFalse(postBlock.contains("only in DiLink 5 mode"));
         assertTrue(postBlock.contains("Failed to save DI5 parked keep-alive setting"));
+        // #1716: safe-zone skip option + existing-zone id selection.
+        assertTrue(api.contains("config.put(\"di5ParkedKeepAliveSkipSafeZones\","));
+        assertTrue(api.contains("config.put(\"di5ParkedKeepAliveSafeZoneIds\","));
+        assertTrue(postBlock.contains("if (configJson.has(\"di5ParkedKeepAliveSkipSafeZones\")"));
+        assertTrue(postBlock.contains("validatedSafeZoneIds(raw)"));
+        assertTrue(postBlock.contains(
+                "Failed to save DI5 parked keep-alive safe-zone settings"));
         // The cloud experiment keeps its own rollout + DI5-mode gates; the
         // local parked master remains independent of both.
         assertTrue(api.contains(

@@ -39,6 +39,23 @@ public class Di5SentryWithoutKeepAliveTest {
     }
 
     @Test
+    public void keepAliveOnWithSafeZoneSkipButNoConfirmedLocationKeepsSentryHolds()
+            throws Exception {
+        JSONObject r = root("dilink5", true);
+        r.getJSONObject("surveillance")
+                .put("di5ParkedKeepAliveSkipSafeZones", true)
+                .put("di5ParkedKeepAliveSafeZoneIds",
+                        new org.json.JSONArray().put("home"));
+        // No latched skip decision for this park: unknown/stale keeps the hold.
+        assertFalse(UnifiedConfigManager.isDi5KeepAliveSafeZoneSkipActive());
+        assertFalse(UnifiedConfigManager.isDi5SentryWithoutKeepAlive(r));
+        // Option off never evaluates or skips.
+        r.getJSONObject("surveillance").put("di5ParkedKeepAliveSkipSafeZones", false);
+        assertFalse(UnifiedConfigManager.isDi5KeepAliveSafeZoneSkipActive());
+        assertFalse(UnifiedConfigManager.isDi5SentryWithoutKeepAlive(r));
+    }
+
+    @Test
     public void sentryHoldSitesUseTheParkedHoldGate() throws Exception {
         String acc = read("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
         assertTrue(acc.contains("final boolean vehicleOnOnly =\n"

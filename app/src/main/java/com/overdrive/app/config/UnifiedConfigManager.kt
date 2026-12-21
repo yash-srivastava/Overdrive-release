@@ -770,6 +770,11 @@ object UnifiedConfigManager {
         //                      MCU thresholds); missing/stale samples do not
         //                      block this explicitly opted-in experiment
         if (!surveillance.has("di5ParkedKeepAlive")) surveillance.put("di5ParkedKeepAlive", false)
+        // Skip the parked holds while parked inside a selected existing safe
+        // zone. Off by default; the user's selection uses the same saved
+        // safe-zone ids as the proximity restriction.
+        if (!surveillance.has("di5ParkedKeepAliveSkipSafeZones")) surveillance.put("di5ParkedKeepAliveSkipSafeZones", false)
+        if (!surveillance.has("di5ParkedKeepAliveSafeZoneIds")) surveillance.put("di5ParkedKeepAliveSafeZoneIds", org.json.JSONArray())
         com.overdrive.app.power.Di5ParkedKeepAliveSettings.ensureLinkConfig(surveillance)
         if (!surveillance.has("di5ParkedKeepAliveMcuHold")) surveillance.put("di5ParkedKeepAliveMcuHold", true)
         // OEM-app parity: while the MCU hold is asserted, also write the
@@ -4596,8 +4601,27 @@ object UnifiedConfigManager {
         val mode = root.optJSONObject("camera")?.optString("cameraMode", "")
             ?.trim()?.lowercase(java.util.Locale.US)
         if (mode != "dilink5") return false
-        return root.optJSONObject("surveillance")?.optBoolean("di5ParkedKeepAlive", false) != true
+        if (root.optJSONObject("surveillance")?.optBoolean("di5ParkedKeepAlive", false) != true) {
+            return true
+        }
+        // Keep-alive is on. The sentry gate latches one safe-zone skip decision
+        // per park at ACC-off from CameraDaemon's live fix/zone result; every
+        // process reads that same latch (a tiny file check, no config reload),
+        // so sentry and the lease cannot disagree. When latched for skip this
+        // park behaves like keep-alive off so sentry also lets the head unit
+        // sleep (#1588).
+        return isDi5KeepAliveSafeZoneSkipActive()
     }
+
+    /** Whether the current park's latched decision skips the safe-zone holds. */
+    @JvmStatic
+    fun isDi5KeepAliveSafeZoneSkipActive(): Boolean =
+        try { com.overdrive.app.power.Di5SafeZoneSkipState.isLatchActive() } catch (t: Throwable) { false }
+
+    /** {@code skipped: in safe zone Home} for the latched skip park, else "". */
+    @JvmStatic
+    fun di5KeepAliveSafeZoneSkipReason(): String =
+        try { com.overdrive.app.power.Di5SafeZoneSkipState.latchedReason() } catch (t: Throwable) { "" }
 
     /**
      * Whether sentry's parked holds stay off while the car is off: "Vehicle ON only", the

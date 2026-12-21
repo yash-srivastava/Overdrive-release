@@ -147,6 +147,12 @@ public final class Di5ParkedPowerHold {
         Double readBatteryVoltage();
         /** Shell as the daemon's own identity. */
         ShellOutcome shell(String command);
+        /**
+         * The safe-zone skip decision latched for the current park by the
+         * sentry gate. Disabled when this park is not skipped; reading it must
+         * not touch the configuration.
+         */
+        Di5SafeZoneSkipPolicy.Result latchedSafeZoneSkip();
         /** External charging confirmed by ChargingDetector. */
         boolean isChargingConfirmed();
         /** Diagnostic power-mode line (car_service dump / sys.byd.power_mode); may be null. */
@@ -275,6 +281,13 @@ public final class Di5ParkedPowerHold {
     /** ACC-ON transition requested while an assertion is inside bounded I/O. */
     private volatile boolean accOnRequested;
     private String voltageDecision = "unknown";
+    // Last safe-zone skip observation (diagnostics / status file).
+    private boolean safeZoneSkipActive;
+    private String safeZoneSkipState = Di5SafeZoneSkipPolicy.STATE_DISABLED;
+    private String safeZoneSkipReason = "";
+    private String safeZoneSkipCheckReason = "disabled";
+    private String safeZoneSkipZoneId = "";
+    private String safeZoneSkipZoneName = "";
     private String lastStopReason = "";
     private long lastStopAtMs;
     private long lastTickAtMs;
@@ -340,6 +353,24 @@ public final class Di5ParkedPowerHold {
                     // The parked link command is global and has no owner/source
                     // correlation, so do NOT send STOP on the ignition edge.
                     voltageGuard.releaseLatch("ACC ON / lease end");
+                    // Check the generation before touching any state: on ACC ON
+                    // this is false and must not read config or the skip latch.
+                    if (generationCheck.isCurrentParkedGeneration(generation)) {
+                        Di5SafeZoneSkipPolicy.Result check =
+                                safeLatchedSafeZoneSkip();
+                        if (check.isInside()) {
+                            String skipReason = check.skipReason();
+                            releaseLocked(skipReason, true);
+                            applySafeZoneSkipLocked(check, skipReason);
+                            voltageDecision = "n/a";
+                            hardware.log("Di5 keep-alive: " + skipReason
+                                    + " — not taking the parked holds; DiLink 5"
+                                    + " sentry lets the head unit sleep this park");
+                            voltageGuard.resetSamples();
+                            writeStatusLocked();
+                            return true;
+                        }
+                    }
                     releaseLocked("transition:" + generation, false);
                     voltageGuard.resetSamples();
                     writeStatusLocked();
@@ -507,9 +538,24 @@ public final class Di5ParkedPowerHold {
                         s.killSwitchActive ? "kill switch" : "disabled in config",
                         true);
             }
+            setSafeZoneSkipDisabledLocked();
             voltageDecision = "n/a";
             writeStatusLocked();
             return;
+        }
+
+        // The safe-zone skip decision is latched once per park by the sentry
+        // gate before the lease starts. A park that reached this lease without
+        // skip keeps holding for its whole duration; there is no per-tick
+        // re-evaluation against GPS or zone geometry.
+        if (!s.isSkipSafeZonesEffective()) {
+            setSafeZoneSkipDisabledLocked();
+        } else if (!safeZoneSkipActive) {
+            safeZoneSkipState = Di5SafeZoneSkipPolicy.STATE_OUTSIDE;
+            safeZoneSkipReason = "";
+            safeZoneSkipCheckReason = "not_inside_at_park_start";
+            safeZoneSkipZoneId = "";
+            safeZoneSkipZoneName = "";
         }
 
         // 12 V guard: sample first, then decide.
@@ -1199,6 +1245,7 @@ public final class Di5ParkedPowerHold {
                         ? releaseGeneration : -1L;
         // A lease re-activated later in the same park polls the MCU afresh.
         resetMcuAvailabilityLocked(false);
+        clearSafeZoneSkipLocked();
     }
 
     private void releaseLeversLocked(boolean camera, boolean mcu, boolean mcuPower, boolean ap) {
@@ -1289,6 +1336,20 @@ public final class Di5ParkedPowerHold {
             v.put("cutoffSamples", voltageGuard.cutoffSamples());
             o.put("voltage", v);
 
+            JSONObject skip = new JSONObject();
+            skip.put("configured", safeZoneSkipActive || settings.skipSafeZonesInConfig);
+            skip.put("active", safeZoneSkipActive);
+            skip.put("state", safeZoneSkipState);
+            skip.put("reason", safeZoneSkipReason);
+            skip.put("checkReason", safeZoneSkipCheckReason);
+            skip.put("zoneId", safeZoneSkipZoneId.isEmpty()
+                    ? JSONObject.NULL : safeZoneSkipZoneId);
+            skip.put("zoneName", safeZoneSkipZoneName.isEmpty()
+                    ? JSONObject.NULL : safeZoneSkipZoneName);
+            skip.put("headUnitSleep", safeZoneSkipActive);
+            skip.put("sentryHoldsSuppressed", safeZoneSkipActive);
+            o.put("safeZoneSkip", skip);
+
             JSONObject stop = new JSONObject();
             stop.put("reason", lastStopReason);
             stop.put("at", lastStopAtMs);
@@ -1324,7 +1385,10 @@ public final class Di5ParkedPowerHold {
                 + parkedLinkLastResult + '|' + mcuHeld + '|' + mcuStatus + '|'
                 + mcuPowerHoldAsserted + '|' + cameraHeld + '|'
                 + heartbeatRunning + '|' + apHeld + '|' + apStatus + '|' + voltageDecision
-                + '|' + voltageGuard.isLatched() + '|' + lastStopReason;
+                + '|' + voltageGuard.isLatched() + '|' + lastStopReason
+                + '|' + safeZoneSkipActive + '|' + safeZoneSkipState
+                + '|' + safeZoneSkipReason + '|' + safeZoneSkipCheckReason
+                + '|' + safeZoneSkipZoneId + '|' + safeZoneSkipZoneName;
     }
 
     private void writeStatusLocked() {
@@ -1446,6 +1510,46 @@ public final class Di5ParkedPowerHold {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    private Di5SafeZoneSkipPolicy.Result safeLatchedSafeZoneSkip() {
+        try {
+            Di5SafeZoneSkipPolicy.Result result = hardware.latchedSafeZoneSkip();
+            return result != null ? result : Di5SafeZoneSkipPolicy.Result.disabled();
+        } catch (Throwable t) {
+            hardware.log("Di5 keep-alive: safe-zone latch read failed: " + t.getMessage());
+            return Di5SafeZoneSkipPolicy.Result.disabled();
+        }
+    }
+
+    private void applySafeZoneSkipLocked(
+            Di5SafeZoneSkipPolicy.Result check, String skipReason) {
+        safeZoneSkipActive = check != null && check.isInside();
+        safeZoneSkipState = check == null
+                ? Di5SafeZoneSkipPolicy.STATE_UNKNOWN : check.state;
+        safeZoneSkipReason = skipReason == null ? "" : skipReason;
+        safeZoneSkipCheckReason = check == null ? "safe_zone_check_failed"
+                : (check.reason.isEmpty() ? "unknown" : check.reason);
+        safeZoneSkipZoneId = check == null ? "" : check.zoneId;
+        safeZoneSkipZoneName = check == null ? "" : check.zoneName;
+    }
+
+    private void setSafeZoneSkipDisabledLocked() {
+        safeZoneSkipActive = false;
+        safeZoneSkipState = Di5SafeZoneSkipPolicy.STATE_DISABLED;
+        safeZoneSkipReason = "";
+        safeZoneSkipCheckReason = "disabled";
+        safeZoneSkipZoneId = "";
+        safeZoneSkipZoneName = "";
+    }
+
+    private void clearSafeZoneSkipLocked() {
+        safeZoneSkipActive = false;
+        safeZoneSkipState = Di5SafeZoneSkipPolicy.STATE_UNKNOWN;
+        safeZoneSkipReason = "";
+        safeZoneSkipCheckReason = "not_checked";
+        safeZoneSkipZoneId = "";
+        safeZoneSkipZoneName = "";
     }
 
     static boolean isMcuAwake(int status) {
