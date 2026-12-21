@@ -934,6 +934,21 @@ public class BydDataCollector {
         return b.build();
     }
 
+    /** Below this state of charge a battery-electric car may really show 0 km electric range. */
+    static final double DILINK5_ZERO_RANGE_MIN_SOC_PERCENT = 5.0;
+
+    /**
+     * #2467: a battery-electric car that reports 0 km electric range while its battery is well above empty
+     * (seen at 90% on a Sealion 7) has not read its range. The reading is dropped (unavailable) instead of
+     * showing 0 everywhere and outranking OverDrive's own estimate. A hybrid can really read 0 at its battery
+     * floor, so [hybrid] must be FALSE (a known battery-electric car); an unknown drivetrain or charge keeps it.
+     */
+    static BydVehicleData withoutDiLink5ImpossibleZeroRange(BydVehicleData d, Boolean hybrid) {
+        if (d == null || d.elecRangeKm != 0 || !Boolean.FALSE.equals(hybrid)) return d;
+        if (!Double.isFinite(d.socPercent) || d.socPercent < DILINK5_ZERO_RANGE_MIN_SOC_PERCENT) return d;
+        return d.toBuilder().elecRangeKm(BydVehicleData.UNAVAILABLE).buildPreservingTimestamp();
+    }
+
     /**
      * The SINGLE daemon ingress for one producer telemetry message. {@code lockReadings} (bridge key
      * {@code lockReadings}, decoded by the server) carries per-rail lock readings; when it is present
@@ -966,11 +981,13 @@ public class BydDataCollector {
                         && isDiLink5DynamicObservationFresh(
                                 nowElapsed, dynamicsObservedAtElapsedMs)
                         ? dynamicsObservedAtElapsedMs : 0L;
-        BydVehicleData acceptedIncoming = withDiLink5CarDistanceUnit(withDiLink5CloudCabinFallback(
-                acceptedDynamicsObservedAt > 0L
-                        ? incoming : clearStaleDiLink5DrivingFields(incoming)),
-                incoming.rangeInCarUnit || incoming.tripDistanceUnit != 0
-                        ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null);
+        BydVehicleData acceptedIncoming = withoutDiLink5ImpossibleZeroRange(
+                withDiLink5CarDistanceUnit(withDiLink5CloudCabinFallback(
+                        acceptedDynamicsObservedAt > 0L
+                                ? incoming : clearStaleDiLink5DrivingFields(incoming)),
+                        incoming.rangeInCarUnit || incoming.tripDistanceUnit != 0
+                                ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null),
+                fuelCapableHybridAsProbed());
         int[] normalizedDoorStates = normalizeDiLink5DoorStates(doorStates);
         DiLink5DoorSafetySnapshot doorSafety = DiLink5DoorSafetySnapshot.fromBridge(
                 doorStates, doorStatesObservedAtElapsedMs, sampleElapsed, nowElapsed);
