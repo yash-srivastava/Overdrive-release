@@ -750,7 +750,8 @@ public final class PositionsApiHandler {
         if (hasGeometry && geometryOk) applied.put("geometry");
         if (hasAmbient && ambientOk) applied.put("ambient");
         res.put("appliedParts", applied);
-        if (diLink5) res.put("success", geometryOk && ambientOk);
+        // Every car: the launcher's seat widget reads success, and without it reports "didn't move".
+        res.put("success", geometryOk && ambientOk);
         // Report the honest outcome: the HAL refusing the write, and the HAL accepting a write
         // the unpowered motors cannot act on, are both "the seat did not move".
         if (hasGeometry && !geometryOk && !res.has("error") && !res.has("skipped")) {
