@@ -415,6 +415,13 @@ final class BarTop {
         if (!windowShown || support != BarContract.TOP_OK || f == null || pullDown.busy()) return;
         if (aside != BarContract.TOP_ASIDE_NONE && aside != BarContract.TOP_ASIDE_PULLDOWN) return;
         if (failedAside()) return;
+        if (fullscreen && overStrip()) {
+            // projbands: the band stays over a receiver hiding the status bar (its strip is there all the same), but
+            // BYD's status bar under it is hidden: a swipe replayed to it would reach the phone's picture instead, and
+            // an open that can't work must not count against the band
+            p.log("Bar top: no pull-down over " + fg + " while it hides the status bar");
+            return;
+        }
         p.log("Bar top: pull-down at x=" + x);
         openingBy = OPENING_OURS;
         evaluate("pull-down asked");
@@ -649,6 +656,11 @@ final class BarTop {
         return TopDumps.rect(f.left, f.top, f.right, f.top + strip);
     }
 
+    /** projbands: the band is over a known receiver's top strip, its height known ({@link Platform#statusStripPx}). */
+    private boolean overStrip() {
+        return receiver && p.statusStripPx() > 0;
+    }
+
     private TopDecision.TopInputs inputs() {
         TopDecision.TopInputs in = new TopDecision.TopInputs();
         in.enabled = on();
@@ -658,7 +670,7 @@ final class BarTop {
         in.overlay = overlay;
         in.homeFront = home || leavingNow();
         in.fullscreen = fullscreen;
-        in.knownBands = receiver; // projbands
+        in.knownBands = overStrip(); // projbands
         // The band is exactly the status bar's frame, and heads-ups sit below it (AOSP): it covers none.
         in.headsUpCovered = false;
         in.support = support;

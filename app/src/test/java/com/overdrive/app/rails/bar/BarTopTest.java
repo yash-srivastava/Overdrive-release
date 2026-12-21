@@ -857,9 +857,22 @@ public class BarTopTest {
         assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
         assertTrue(u.shown);
         assertTrue(u.touchable);
+        // BYD's status bar under the band is hidden: no pull-down opens from it, and none counts as failed
+        u.top.openPullDown(400);
+        u.advance(3_000L);
+        assertEquals(0, u.injections);
+        assertEquals(TopDumps.PULL_CLOSED, u.pull);
+        assertEquals(BarContract.TOP_OK, state(u.top).topSupport);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
         u.topFullscreen = VIDEO;
         u.topOwner = VIDEO;
         u.top.onForeground(VIDEO, false, true);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+        // The strip unreadable: a receiver hiding the status bar is any app hiding it
+        u.statusStrip = 0;
+        u.topFullscreen = ProjectionApps.CARPLAY;
+        u.topOwner = ProjectionApps.CARPLAY;
+        u.top.onForeground(ProjectionApps.CARPLAY, false, true);
         assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
     }
 
