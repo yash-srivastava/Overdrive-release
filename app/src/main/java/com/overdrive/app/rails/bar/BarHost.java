@@ -3509,6 +3509,9 @@ public final class BarHost {
      * Starts pkg's launcher activity on display 0, in process (no shell command): a launcher's start, so an app
      * already running comes forward as it was. Display 0 also pulls back a task a cluster cast left elsewhere.
      */
+    /** odmapshort: OverDrive Map full screen, what {@link com.overdrive.rails.panes.PanesContract#APP_OVERDRIVE_MAP} opens from the dock. */
+    private static final String HOME_MAP_ACTIVITY = "com.overdrive.app.navmap.RoadSenseHomeMapActivity";
+
     private int startPackage(@Nullable String pkg) {
         if (pkg == null || pkg.isEmpty() || pkg.length() > 255) return BarContract.LAUNCH_NOT_FOUND;
         for (int i = 0; i < pkg.length(); i++) {
@@ -3530,10 +3533,15 @@ public final class BarHost {
             }
         }
         Intent launch;
-        try {
-            launch = context.getPackageManager().getLaunchIntentForPackage(pkg);
-        } catch (Throwable t) {
-            launch = null;
+        if (com.overdrive.rails.panes.PanesContract.APP_OVERDRIVE_MAP.equals(pkg)) {
+            // odmapshort: OverDrive Map by its name only, full screen in a task of its own (its activity, not a package)
+            launch = new Intent().setComponent(new ComponentName(com.overdrive.rails.RailsContract.CORE_PACKAGE, HOME_MAP_ACTIVITY));
+        } else {
+            try {
+                launch = context.getPackageManager().getLaunchIntentForPackage(pkg);
+            } catch (Throwable t) {
+                launch = null;
+            }
         }
         int user = BarSystem.currentUser();
         if (launch == null) {
