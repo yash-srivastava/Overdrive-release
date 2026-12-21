@@ -53,6 +53,16 @@ class DebugSessionTest(unittest.TestCase):
         self.assertEqual([], self.query("--profile", "--category", "frames"))
         self.assertEqual([], self.query("--windows", "--process", "app"))
 
+    def test_inference_windows_are_grouped_by_threshold(self):
+        rows = [dict(self.rows[1], category="frames", event="window", frames=3, windowMs=5000,
+                     maxFrameNs=300000000, slowThresholdMs=ms, slowCount=n)
+                for ms, n in [(350, 0), (250, 1)]]
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            archive.writestr("events-2.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
+        report = self.query("--windows")
+        self.assertEqual([(250, 1), (350, 0)], [(r["slowThresholdMs"], r["slowCount"]) for r in report])
+        self.assertFalse(any("slow32ms" in r for r in report))
+
     def test_reject_mixed_sessions(self):
         with zipfile.ZipFile(self.archive, "a") as archive:
             archive.writestr("events-00000002.jsonl", json.dumps(dict(self.rows[0], session="two")) + "\n")

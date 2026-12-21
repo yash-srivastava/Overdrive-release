@@ -75,6 +75,7 @@ def explain(event):
     hints = []
     for key, hint in (
         ("system_pressure", "Compare runnable delay with CPU time, queue age and missed deadlines."),
+        ("slow_inference", "Compare detector latency with its own threshold and scheduler wait."),
         ("encoder_stall", "Check capture, codec input, output and mux progress across this generation."),
         ("main_stall", "Inspect overlapping work, scheduler delay and main-thread stack."),
         ("heap_growth_after_gc", "Compare retained heap after equivalent lifecycle cycles."),
@@ -97,7 +98,7 @@ def explain(event):
 def timeline(archive, summary, db, options):
     db.execute("CREATE TABLE events(start INTEGER, t INTEGER, pid INTEGER, seq INTEGER, row TEXT)")
     db.execute("CREATE TABLE timings(site TEXT, ns INTEGER, cpu INTEGER, start INTEGER, finish INTEGER)")
-    db.execute("CREATE TABLE windows(site TEXT, n INTEGER, slow INTEGER, worst INTEGER, elapsed INTEGER)")
+    db.execute("CREATE TABLE windows(site TEXT, n INTEGER, slow INTEGER, worst INTEGER, elapsed INTEGER, threshold INTEGER)")
     db.execute("CREATE TABLE sources(epoch TEXT, role TEXT, seq INTEGER, endMarker INTEGER, lost INTEGER)")
     for item in archive.infolist():
         if not re.fullmatch(r"events-[0-9]+\.jsonl", item.filename):
@@ -134,9 +135,9 @@ def timeline(archive, summary, db, options):
                 if options.windows:
                     if event["category"] == "frames" and event["event"] == "window":
                         key = "/".join(event[field] for field in ("process", "site"))
-                        db.execute("INSERT INTO windows VALUES(?,?,?,?,?)", (
-                            key, event["frames"], event["slow32ms"], event["maxFrameNs"],
-                            event.get("windowMs")))
+                        db.execute("INSERT INTO windows VALUES(?,?,?,?,?,?)", (
+                            key, event["frames"], event.get("slowCount", event.get("slow32ms")),
+                            event["maxFrameNs"], event.get("windowMs"), event.get("slowThresholdMs", 32)))
                     continue
                 if options.profile:
                     if "durationNs" in event:
@@ -151,7 +152,8 @@ def timeline(archive, summary, db, options):
                     start, end, event["pid"], event.get("rowSeq", event.get("seq", 0)), line.decode("utf-8").strip()))
     if options.coverage:
         print(json.dumps({key: summary.get(key) for key in (
-            "reason", "projection", "interrupted", "rotatedOut", "dropped", "droppedTotal", "unreadable", "integrity")}))
+            "reason", "projection", "interrupted", "rotatedOut", "dropped", "droppedTotal", "unreadable",
+            "skippedSegments", "skippedContext", "integrity")}))
         query = """SELECT epoch,role,COUNT(*),COUNT(DISTINCT seq),MAX(seq),MAX(endMarker),MAX(lost)
                    FROM sources GROUP BY role,epoch ORDER BY role,epoch"""
         for epoch, role, count, unique, last, closed, lost in db.execute(query):
@@ -162,9 +164,15 @@ def timeline(archive, summary, db, options):
         return
     if options.windows:
         # Idle windows may be omitted. elapsedMs covers only the windows present.
-        for fields in db.execute("""SELECT site, COUNT(*), SUM(n), SUM(slow), MAX(worst), SUM(elapsed)
-                                    FROM windows GROUP BY site ORDER BY site"""):
-            print(json.dumps(dict(zip(("site", "windows", "calls", "slow32ms", "maxNs", "elapsedMs"), fields))))
+        for site, count, n, slow, worst, elapsed, threshold in db.execute("""
+                SELECT site, COUNT(*), SUM(n), SUM(slow), MAX(worst), SUM(elapsed), threshold
+                FROM windows GROUP BY site,threshold ORDER BY site,threshold"""):
+            row = dict(site=site, windows=count, calls=n, maxNs=worst, elapsedMs=elapsed)
+            if threshold == 32:
+                row["slow32ms"] = slow
+            else:
+                row.update(slowThresholdMs=threshold, slowCount=slow)
+            print(json.dumps(row))
         return
     if options.profile:
         # Nearest-rank percentiles. Only the retained, selected rows enter the distribution.
