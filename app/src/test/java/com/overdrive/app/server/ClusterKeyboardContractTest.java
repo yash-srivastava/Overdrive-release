@@ -15,6 +15,43 @@ public class ClusterKeyboardContractTest {
 
     private static final String HANDLER =
             "app/src/main/java/com/overdrive/app/server/ClusterAppToolsApiHandler.java";
+    private static final String ACTIVITY =
+            "app/src/main/java/com/overdrive/app/ui/ClusterTextInputActivity.kt";
+    private static final String SERVICE =
+            "app/src/main/java/com/overdrive/app/services/ClusterTextInputService.java";
+
+    /** A missing service is turned on by core: the keyboard listens for it, then asks, and stops on destroy. */
+    @Test
+    public void theKeyboardTurnsItsServiceOnThroughCore() throws IOException {
+        String activity = read(ACTIVITY);
+        String missing = block(block(activity, "private fun prepare(expectedTarget: Long) {"),
+                "if (service == null) {");
+        assertTrue(missing.contains("turnOn(expectedTarget, request)"));
+        assertFalse(missing.contains("cluster_text_enable_hint"));
+        String turnOn = block(activity, "private fun turnOn(");
+        int listens = turnOn.indexOf("ClusterTextInputService.addConnectionListener(");
+        int asks = turnOn.indexOf("ClusterTextInputAccess.requestListing()");
+        assertTrue("it listens for the connection before it asks", listens >= 0 && asks > listens);
+        assertTrue(block(activity, "override fun onDestroy() {").contains("stopWaiting()"));
+        assertTrue(block(read(SERVICE), "@Override protected void onServiceConnected() {")
+                .contains("for (Runnable listener : CONNECTED) listener.run();"));
+    }
+
+    /** AAOS head units have no Accessibility settings: the screen is offered only where it resolves. */
+    @Test
+    public void settingsIsOnlyAFallbackWhereItResolves() throws IOException {
+        String activity = read(ACTIVITY);
+        assertFalse(activity.contains("startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))"));
+        // Resolved off the main thread, with the request to core.
+        assertTrue(block(activity, "private fun turnOn(")
+                .contains("settingsIntent().resolveActivity(packageManager) != null"));
+        String failed = block(activity, "private fun turnOnFailed() {");
+        assertTrue(failed.contains("settings.visibility = if (settingsResolves) View.VISIBLE else View.GONE"));
+        assertTrue(block(activity, "private fun openSettings() {").contains("ActivityNotFoundException"));
+        String button = block(activity, "settings = Button(this).apply {");
+        assertTrue(button.contains("visibility = View.GONE"));
+        assertTrue(button.contains("openSettings()"));
+    }
 
     /** A hosted cast (every Sealion 7 app cast) runs on its content display, not on the panel that shows it. */
     @Test

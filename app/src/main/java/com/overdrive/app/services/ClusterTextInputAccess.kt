@@ -1,6 +1,7 @@
 package com.overdrive.app.services
 
 import com.overdrive.app.launcher.adb.AccessibilityServiceList
+import com.overdrive.app.util.DaemonHttpClient
 import org.json.JSONObject
 
 /**
@@ -51,6 +52,27 @@ object ClusterTextInputAccess {
         val after = shell("settings get secure $LIST") ?: return false
         return AccessibilityServiceList.containsTarget(after, COMPONENT, SHORT_COMPONENT) &&
             shell("settings get secure $MASTER")?.trim() == "1"
+    }
+
+    /** App: asks the daemon to list the service. Blocking for its few shell reads, so never on the main thread. */
+    @JvmStatic
+    fun requestListing(): Boolean {
+        val connection = try {
+            DaemonHttpClient.open(PATH, "POST", 2_000, 20_000)
+        } catch (_: Exception) {
+            return false
+        }
+        return try {
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.outputStream.use { it.write("{}".toByteArray()) }
+            val code = connection.responseCode
+            listingReplyOk(code, if (code == 200) connection.inputStream.bufferedReader().use { it.readText() } else null)
+        } catch (_: Exception) {
+            false
+        } finally {
+            connection.disconnect()
+        }
     }
 
     /** The daemon's answer to [PATH]: true only for a 200 that reports success. */

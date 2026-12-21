@@ -24,6 +24,8 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -37,6 +39,7 @@ public final class ClusterTextInputService extends AccessibilityService {
     private static final String PREFS = "cluster_text_input";
     private static final String AUTO_PROMPT = "auto_prompt";
     private static volatile ClusterTextInputService instance;
+    private static final Set<Runnable> CONNECTED = new CopyOnWriteArraySet<>();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "ClusterTextInput");
@@ -108,6 +111,15 @@ public final class ClusterTextInputService extends AccessibilityService {
         return instance;
     }
 
+    /** Runs on the main thread each time the service connects, for the keyboard screen waiting on core. */
+    public static void addConnectionListener(Runnable listener) {
+        CONNECTED.add(listener);
+    }
+
+    public static void removeConnectionListener(Runnable listener) {
+        CONNECTED.remove(listener);
+    }
+
     public static boolean isAutoPromptEnabled(Context context) {
         return context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(AUTO_PROMPT, false);
     }
@@ -119,6 +131,7 @@ public final class ClusterTextInputService extends AccessibilityService {
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        for (Runnable listener : CONNECTED) listener.run();
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {

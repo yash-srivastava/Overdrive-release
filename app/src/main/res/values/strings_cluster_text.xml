@@ -10,6 +10,8 @@
     <string name="cluster_text_retry">Check focused field</string>
     <string name="cluster_text_enable_service">Accessibility settings</string>
     <string name="cluster_text_enable_hint">Enable “OverDrive cluster text entry” in Accessibility settings, then focus a text field in the cast app and check again.</string>
+    <string name="cluster_text_turning_on">Turning on cluster text entry…</string>
+    <string name="cluster_text_turn_on_failed">Cluster text entry could not be turned on. Check that OverDrive is running, then try again.</string>
     <string name="cluster_text_checking">Checking the cluster text field…</string>
     <string name="cluster_text_target">Text field in %1$s</string>
     <string name="cluster_text_requires_android11">Cluster text entry requires DiLink 5 with Android 11 or newer and access to the cluster’s accessibility windows. This firmware cannot verify which display owns a text field.</string>
