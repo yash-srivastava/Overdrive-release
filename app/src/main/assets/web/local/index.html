@@ -3069,7 +3069,7 @@
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/module-faults-dashboard.js?v=1"></script>
     <script src="../shared/safekeep-common.js?v=2"></script>
-    <script src="../shared/safekeep-dashboard.js?v=2"></script>
+    <script src="../shared/safekeep-dashboard.js?v=3"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- Load Leaflet after the dashboard markup to avoid blocking its parsing
          on slow connections; keep it ahead of the map module. -->
@@ -3125,6 +3125,7 @@
             parkingDrainRequest: null,
             parkingDrainSnapshot: null,
             PARKING_DRAIN_POLL_MS: 60000,
+            PARKING_DRAIN_TIMEOUT_MS: 15000,
             VEHICLE_STATE_STALE_AFTER_FAILURES: 2,
             VEHICLE_STATE_POLL_MS: 6000,
             VEHICLE_STATE_TIMEOUT_MS: 8000,
@@ -3161,52 +3162,64 @@
             refreshParkingDrain: function() {
                 if (document.hidden || this.parkingDrainRequest) return;
                 var self = this;
-                this.parkingDrainRequest = fetch('/api/parking/current', { cache: 'no-store' })
-                    .then(function(response) {
-                        if (!response.ok) throw new Error('Parking status unavailable');
-                        return response.json();
-                    })
-                    .catch(function() { return null; })
-                    .then(function(status) {
-                        if (status && status.success === true && status.current) {
-                            var current = status.current;
-                            var age = Date.now() - current.startedMs;
-                            var energy = current.energy;
-                            // Never show the last completed cycle during a new
-                            // open park, or infer a delta from an invalid clock.
-                            self.renderParkingDrain(current.open === true
-                                && current.clockUntrusted !== true
-                                && age >= 10 * 60 * 1000
-                                && energy && energy.live === true
-                                ? { deltaSoc: energy.socDelta, deltaKwh: energy.kwh }
-                                : null);
-                            return;
-                        }
-                        return fetch('/api/performance/parking-delta?maxAgeHours=72',
-                                { cache: 'no-store' })
-                            .then(function(response) {
-                                if (!response.ok) throw new Error('Parking delta unavailable');
-                                return response.json();
-                            })
-                            .then(function(delta) {
-                                var age = delta && Date.now() - delta.onTs;
-                                self.renderParkingDrain(delta && delta.available !== false
-                                    && typeof delta.onTs === 'number'
-                                    && age >= 0 && age <= 7 * 24 * 60 * 60 * 1000
-                                    ? delta : null);
-                            });
-                    })
+                var abort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                var options = { cache: 'no-store' };
+                if (abort) options.signal = abort.signal;
+                var timer, timedOut = false;
+                var deadline = new Promise(function(resolve, reject) {
+                    timer = setTimeout(function() {
+                        timedOut = true;
+                        reject(new Error('Parking drain request timed out'));
+                        if (abort) abort.abort();
+                    }, self.PARKING_DRAIN_TIMEOUT_MS);
+                });
+                var response = Promise.resolve().then(function() {
+                    return fetch('/api/parking/current', options);
+                }).then(function(response) {
+                    if (!response.ok) throw new Error('Parking status unavailable');
+                    return response.json();
+                }).catch(function() { return null; }).then(function(status) {
+                    if (timedOut) return null;
+                    if (status && status.success === true && status.current) {
+                        var current = status.current;
+                        var age = Date.now() - current.startedMs;
+                        var energy = current.energy;
+                        // Never show the last completed cycle during a new
+                        // open park, or infer a delta from an invalid clock.
+                        return current.open === true && current.clockUntrusted !== true
+                            && age >= 10 * 60 * 1000 && energy && energy.live === true
+                            ? { deltaSoc: energy.socDelta, deltaKwh: energy.kwh } : null;
+                    }
+                    return fetch('/api/performance/parking-delta?maxAgeHours=72', options)
+                        .then(function(response) {
+                            if (!response.ok) throw new Error('Parking delta unavailable');
+                            return response.json();
+                        }).then(function(delta) {
+                            var age = delta && Date.now() - delta.onTs;
+                            return delta && delta.available !== false
+                                && typeof delta.onTs === 'number'
+                                && age >= 0 && age <= 7 * 24 * 60 * 60 * 1000
+                                ? delta : null;
+                        });
+                });
+                this.parkingDrainRequest = Promise.race([response, deadline])
+                    .then(function(reading) { self.renderParkingDrain(reading); })
                     .catch(function() { self.renderParkingDrain(null); })
-                    .then(function() { self.parkingDrainRequest = null; });
+                    .then(function() {
+                        clearTimeout(timer);
+                        self.parkingDrainRequest = null;
+                    });
+                return this.parkingDrainRequest;
             },
             initParkingDrain: function() {
                 var self = this;
                 BYD.i18n.onChange(function() {
                     self.renderParkingDrain(self.parkingDrainSnapshot);
                 });
-                document.addEventListener('visibilitychange', function() {
-                    if (!document.hidden) self.refreshParkingDrain();
-                });
+                var resume = function() { self.refreshParkingDrain(); };
+                document.addEventListener('visibilitychange', resume);
+                window.addEventListener('pageshow', resume);
+                window.addEventListener('focus', resume);
                 this.refreshParkingDrain();
                 setInterval(function() {
                     if (!document.hidden) self.refreshParkingDrain();

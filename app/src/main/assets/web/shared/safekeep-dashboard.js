@@ -172,6 +172,9 @@
             if (document.hidden) stopTimer();
             else refresh();
         });
+        // Some background-opened tabs do not dispatch visibilitychange on first focus.
+        window.addEventListener('pageshow', refresh);
+        window.addEventListener('focus', refresh);
         refresh();
     }
 
