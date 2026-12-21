@@ -41,6 +41,13 @@ import java.util.concurrent.Executors
  * scanner regression never blanks the page.
  */
 class SettingsPrivacyFragment : Fragment() {
+    private val debugPanel = com.overdrive.app.diagnostics.DebugPanel(this, com.overdrive.app.diagnostics.DebugSessions)
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        debugPanel.save(outState)
+    }
+
 
     /**
      * Single-thread executor for the storage scan. Off-main is mandatory:
@@ -63,6 +70,7 @@ class SettingsPrivacyFragment : Fragment() {
         view.findViewById<MaterialButton>(R.id.btnResetData).setOnClickListener {
             (activity as? MainActivity)?.invokeResetDataDialog()
         }
+        debugPanel.bind(view, savedInstanceState)
         setupLogLevel(view)
         setupScreenshotPrivacyMode(view)
         populateStorage(view)

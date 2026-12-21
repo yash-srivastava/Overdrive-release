@@ -681,6 +681,7 @@ public class CameraDaemon {
         // Global exception handler - NEVER let the daemon die from uncaught exceptions
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             if (!(throwable instanceof ThreadDeath)) {
+                com.overdrive.app.diagnostics.DebugTrace.fatal(throwable);
                 log("FATAL: Uncaught exception in " + thread.getName() + ": " + throwable);
                 Throwable current = throwable;
                 int depth = 0;

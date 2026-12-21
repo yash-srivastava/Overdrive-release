@@ -1,0 +1,67 @@
+package com.overdrive.app.diagnostics
+
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+import java.io.StringReader
+
+class DebugFeedTest {
+    private var now = 100L
+    private val clock = object : TraceClock {
+        override fun nanos() = now
+        override fun threadCpuNanos() = now / 2
+        override fun tid() = 32
+    }
+    private val capture = Capture("one", Detail.EXHAUSTIVE, "app", 12, clock)
+
+    @After fun reset() { DebugTrace.active = null }
+
+    @Test fun noActiveProbesByDefault() {
+        assertNull(DebugTrace.active)
+        assertNull(DebugTrace.sampler)
+        assertNull(DebugTrace.httpStart())
+        assertNull(DebugTrace.tripStart(true))
+        assertNull(DebugTrace.loopback())
+    }
+
+    @Test fun tripErrorsCarryNoValuesAndStayLinkedToTheirRequest() {
+        DebugTrace.active = capture
+        val http = DebugTrace.httpStart()
+        val token = DebugTrace.tripStart(false)
+        now += 120_000_000L
+        DebugTrace.tripEnd(token, IOException("private-trip-data"))
+        DebugTrace.httpEnd(http, 500, null, 0)
+        val trip = capture.poll()!!
+        assertEquals("UPDATE", trip.getString("event"))
+        assertEquals("slow_operation", trip.getString("anomaly"))
+        assertFalse(trip.toString().contains("private-trip-data"))
+        assertEquals(capture.poll()!!.getLong("span"), trip.getLong("parent"))
+    }
+
+    @Test fun crossProcessLinkUsesOnlyTheSessionCounterAndRouteClass() {
+        DebugTrace.active = capture
+        val header = DebugTrace.loopback()!!
+        val opening = capture.poll()!!
+        val remote = Capture("one", Detail.DETAILED, "camera", 42, clock)
+        DebugTrace.active = remote
+        val http = DebugTrace.httpStart()
+        DebugTrace.httpLink(http, "X-OD-Trace: $header")
+        DebugTrace.httpRoute(http, "GET", "/api/vehicle/secret?token=private")
+        DebugTrace.httpEnd(http, 200, null, 0)
+        val response = remote.poll()!!
+        assertEquals(opening.getLong("link"), response.getLong("link"))
+        assertEquals("GET vehicle", response.getString("route"))
+        assertFalse(response.toString().contains("private"))
+        val other = DebugTrace.httpStart()
+        DebugTrace.httpLink(other, "X-OD-Trace: other.42")
+        DebugTrace.httpEnd(other, 200, null, 0)
+        assertFalse(remote.poll()!!.has("link"))
+    }
+
+    @Test fun boundedIpcLinesRejectTruncationAndOversize() {
+        assertEquals("ok", StringReader("ok\n").buffered().boundedLine(2))
+        assertThrows(IllegalArgumentException::class.java) { StringReader("abc").buffered().boundedLine(2) }
+        assertThrows(IOException::class.java) { StringReader("ab").buffered().boundedLine(2) }
+    }
+}

@@ -547,6 +547,8 @@ public class TripDatabase {
     public synchronized long insertTrip(TripRecord trip) {
         if (!ensureConnection()) return -1;
         tripsWriteGen++;
+        Object trace = com.overdrive.app.diagnostics.DebugTrace.tripStart(true);
+        Exception error = null;
 
         try (PreparedStatement pstmt = connection.prepareStatement(INSERT_TRIP_SQL, Statement.RETURN_GENERATED_KEYS)) {
             setTripParams(pstmt, trip);
@@ -561,8 +563,11 @@ public class TripDatabase {
                 }
             }
         } catch (Exception e) {
+            error = e;
             logger.error("Failed to insert trip", e);
             reconnect();
+        } finally {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripEnd(trace, error);
         }
         return -1;
     }
@@ -578,6 +583,8 @@ public class TripDatabase {
     public synchronized boolean updateTrip(TripRecord trip) {
         if (!ensureConnection()) return false;
         tripsWriteGen++;
+        Object trace = com.overdrive.app.diagnostics.DebugTrace.tripStart(false);
+        Exception error = null;
 
         try (PreparedStatement pstmt = connection.prepareStatement(UPDATE_TRIP_SQL)) {
             setTripParams(pstmt, trip);
@@ -586,8 +593,11 @@ public class TripDatabase {
             logger.debug("Updated trip id=" + trip.id + " (rows=" + rows + ")");
             return rows > 0;
         } catch (Exception e) {
+            error = e;
             logger.error("Failed to update trip id=" + trip.id, e);
             reconnect();
+        } finally {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripEnd(trace, error);
         }
         return false;
     }

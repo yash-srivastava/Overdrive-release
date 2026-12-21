@@ -493,6 +493,11 @@ public class SurveillanceIpcServer implements Runnable {
                         out.println(denied.toString());
                         continue;
                     }
+                    if (caller == IpcCallerPolicy.Caller.MAIN_APP
+                            && "DEBUG_STREAM".equals(request.optString("command"))) {
+                        com.overdrive.app.diagnostics.DaemonFeed.serve(client, in, out, request);
+                        return;
+                    }
                     if ("DETERRENT_INPUT_CAPTURE".equals(
                             request.optString("command", ""))) {
                         handleDeterrentInputCapture(client, in, out, request);
