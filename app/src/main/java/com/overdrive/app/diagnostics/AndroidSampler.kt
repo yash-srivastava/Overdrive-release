@@ -49,6 +49,7 @@ internal class AndroidSampler(
     private var blocked = emptySet<Long>()
     private var frameStart = SystemClock.uptimeMillis()
     private val ui = TimingWindow("ui.MainActivity#draw")
+    val pipeline = if (daemon) PipelineStats() else null
     val swaps = TimingWindow("camera.EGLCore#swapBuffers")
     val inference = TimingWindow.inference()
     private val windows = if (daemon) listOf(swaps, inference) else listOf(ui, swaps, inference)
@@ -70,6 +71,9 @@ internal class AndroidSampler(
         for (window in windows) {
             val row = window.drain(duration) ?: continue
             emit("frames", "window", if (row.has("anomaly")) 3 else 2, window.site, row)
+        }
+        pipeline?.drain(duration)?.let { row ->
+            emit("camera", "stages", if (row.has("anomaly")) 3 else 2, "surveillance.GpuMosaicRecorder#pipeline", row)
         }
         frameStart = now
     }
@@ -180,6 +184,7 @@ internal class AndroidSampler(
                 }
             }
             CameraDaemon.getGpuPipeline()?.let { pipeline ->
+                this.pipeline?.generation(pipeline.lifecycleGeneration)
                 val recorder = pipeline.recordingEncoder
                 val last = recorder?.lastEncodedFrameElapsedMs ?: 0L
                 val writing = pipeline.isEncoderWriting

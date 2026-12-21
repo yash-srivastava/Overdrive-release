@@ -1,5 +1,6 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import android.graphics.ImageFormat;
@@ -854,14 +855,22 @@ public class HardwareEventRecorderGpu {
         // for stats/PTS-tracking sees the original encoder timestamp.
         long absolutePts = info.presentationTimeUs;
         info.presentationTimeUs = rebasedPts;
+        long writeStart = PipelineStats.startWrite();
         try {
             mux.writeSampleData(trackIdx, data, info);
         } catch (Exception e) {
+            PipelineStats.count(PipelineStats.WRITE_FAILED);
             info.presentationTimeUs = absolutePts;
             throw e instanceof RuntimeException
                 ? (RuntimeException) e : new RuntimeException(e);
         }
         info.presentationTimeUs = absolutePts;
+        PipelineStats.count(PipelineStats.WRITE);
+        if (firstFramePtsUs < 0) PipelineStats.count(PipelineStats.FIRST_WRITE);
+        if (writeStart != 0L) {
+            PipelineStats.timing(PipelineStats.WRITE_TIME, System.nanoTime() - writeStart);
+            if (drainUs > 0) PipelineStats.timing(PipelineStats.PACKET_AGE, writeStart - drainUs * 1000L);
+        }
         // Track REBASED PTS for duration computation. The close path uses
         // (lastFramePtsUs - firstFramePtsUs) which on a rebased timeline
         // is just lastFramePtsUs (since firstFramePtsUs == 0).
@@ -7426,6 +7435,7 @@ public class HardwareEventRecorderGpu {
                     // already filtered above).
                     lastEncodedFrameMs = System.currentTimeMillis();
                     lastEncodedFrameElapsedMs = android.os.SystemClock.elapsedRealtime();
+                    PipelineStats.count(PipelineStats.CODEC_OUTPUT);
                     codedFrameCount++;
                     logEncodedFps(lastEncodedFrameElapsedMs);
                     dispatchFreshFrameListener();

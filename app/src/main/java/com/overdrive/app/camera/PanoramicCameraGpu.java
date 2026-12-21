@@ -1,5 +1,6 @@
 package com.overdrive.app.camera;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
 import android.hardware.HardwareBuffer;
@@ -6337,6 +6338,7 @@ public class PanoramicCameraGpu {
      */
     private void onHalImageAvailable(ImageReader r) {
         irFireCount++;
+        PipelineStats.count(PipelineStats.CALLBACK);
         synchronized (frameSync) {
             imagePending = true;
             frameSync.notify();
@@ -6431,10 +6433,12 @@ public class PanoramicCameraGpu {
             image = reader.acquireLatestImage();
             if (image == null) {
                 irAcquireNullCount++;
+                PipelineStats.count(PipelineStats.EMPTY);
                 return false;
             }
             irAcquireOkCount++;
             final long pickupNs = System.nanoTime();
+            PipelineStats.count(PipelineStats.ACQUIRED);
             if (cpuFrameReaderActive) cpuReaderFramesSeen = true;
             // SOTA cross-vehicle sanity: log once per session if HAL-emitted
             // dims differ from the configured strip. Mosaic offsets, foveated
@@ -6467,6 +6471,7 @@ public class PanoramicCameraGpu {
             if (captureClockEligible && EVEN_CADENCE && OPT_HAL_TARGET) checkHalRate(frameNs);
             if (EVEN_CADENCE && OPT_HAL_TARGET) maybeReapplyHalFps();
             if (EVEN_CADENCE && captureClockEligible && evenCadenceNow() && !cadenceGate.admit(frameNs, targetFps)) {
+                PipelineStats.count(PipelineStats.SKIPPED);
                 return false;  // not due: straight back to the HAL (closed below)
             }
             if (gpuBindOptional && !gpuSkipBroken && !gpuFrameWanted() && keepFrameUnbound(image)) {
@@ -6480,6 +6485,7 @@ public class PanoramicCameraGpu {
             if (hwBuffer == null) {
                 logger.warn("Image.getHardwareBuffer() returned null — dropping frame");
                 irBindFailCount++;
+                PipelineStats.count(PipelineStats.BIND_FAILED);
                 return false;
             }
             // Crash-fix: hold cameraTextureLock across the rebind + prev-buffer
@@ -6500,6 +6506,7 @@ public class PanoramicCameraGpu {
                 if (!bound) {
                     logger.warn("bindHardwareBufferToTexture failed — dropping frame");
                     irBindFailCount++;
+                    PipelineStats.count(PipelineStats.BIND_FAILED);
                     return false;
                 }
                 cameraTextureDetached = false;
@@ -6511,6 +6518,7 @@ public class PanoramicCameraGpu {
                 currentBoundHwBuffer = hwBuffer;
             }
             final long bindNs = System.nanoTime() - bindStartNs;
+            PipelineStats.timing(PipelineStats.BIND, bindNs);
             if (bindNs > stageWorstBindNs) stageWorstBindNs = bindNs;
             if (gpuBindOptional) {
                 stageWindowGpuBinds++;
@@ -6529,6 +6537,7 @@ public class PanoramicCameraGpu {
         } catch (Throwable t) {
             logger.warn("consumeLatestImageAndBind error: " + t.getMessage());
             irBindFailCount++;
+            PipelineStats.count(PipelineStats.BIND_FAILED);
             return false;
         } finally {
             // Only close locally if we did NOT transfer ownership to the
@@ -7176,6 +7185,7 @@ public class PanoramicCameraGpu {
             ptsDomain = PTS_DOMAIN_NANO;
         }
         long candidate = captureClock.frameTimeNs(raw, pickupNs);
+        if (candidate == pickupNs) PipelineStats.count(PipelineStats.CLOCK_FALLBACK);
         long lagNs = pickupNs - candidate;
         if (lagNs > stageWorstLagNs) stageWorstLagNs = lagNs;
         int state = captureClock.state();
