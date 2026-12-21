@@ -957,7 +957,6 @@ class ProjectionFragment : Fragment() {
             if (start != null && end != null) submitIo { postSwipe(start, end, ms, generation, epoch) }
         }
         b.onTouchFrame = stream@{ event ->
-            if (aaosHostedMap) return@stream false
             if (event.actionMasked == MotionEvent.ACTION_DOWN
                 && !ClusterViewMirrorClient.supportsTouchStream(mirrorSessionId)) return@stream false
             val rect = lastPaneRect
@@ -1765,12 +1764,11 @@ class ProjectionFragment : Fragment() {
         }
     }
 
-    /** Box mode follows: ADJUST when the user is adjusting; CONTROL when a mirror is live;
-     *  IDLE otherwise. */
+    /** Box mode follows: ADJUST when the user is adjusting; CONTROL when a mirror is live (on the
+     *  Sealion 7's HDMI cluster too, whose fixed window is never adjusted); IDLE otherwise. */
     private fun applyBoundsMode() {
         val b = bounds ?: return
         b.mode = when {
-            aaosHostedMap -> ProjectionBoundsView.Mode.IDLE
             adjusting -> ProjectionBoundsView.Mode.ADJUST
             mirrorMode == MODE_ACTIVE -> ProjectionBoundsView.Mode.CONTROL
             else -> ProjectionBoundsView.Mode.IDLE
@@ -2763,14 +2761,14 @@ class ProjectionFragment : Fragment() {
     }
 
     private fun postTap(v: DoubleArray, generation: Long, epoch: Long) {
-        if (aaosHostedMap || epoch != ClusterViewMirrorClient.currentInputEpoch()) return
+        if (epoch != ClusterViewMirrorClient.currentInputEpoch()) return
         httpPostSuccess("/api/vehicle/cluster-touch",
             JSONObject().put("type", "tap").put("sx", v[0]).put("sy", v[1])
                 .put("layoutGeneration", generation))
     }
 
     private fun postSwipe(a: DoubleArray, b: DoubleArray, ms: Int, generation: Long, epoch: Long) {
-        if (aaosHostedMap || epoch != ClusterViewMirrorClient.currentInputEpoch()) return
+        if (epoch != ClusterViewMirrorClient.currentInputEpoch()) return
         httpPostSuccess("/api/vehicle/cluster-touch", JSONObject().put("type", "swipe")
             .put("sx", a[0]).put("sy", a[1]).put("sx2", b[0]).put("sy2", b[1]).put("ms", ms)
             .put("layoutGeneration", generation))
