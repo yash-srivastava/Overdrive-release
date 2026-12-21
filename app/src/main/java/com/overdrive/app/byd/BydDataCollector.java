@@ -30072,6 +30072,13 @@ public class BydDataCollector {
     public boolean setSteerAssist(int mode) {
         if (isDiLink5Vehicle()) return setDiLink5SteerAssist(mode);
         if (settingDevice == null) return false;
+        // The DiLink 5 values belong to the head unit, not to the camera mode (#2556):
+        // a Sealion 7/D50F on the default mode still expects 2 comfort / 3 sport.
+        int rawMode = SteeringAssistValues.writeValue(mode, usesDiLink5SteeringValues());
+        if (rawMode < 0) {
+            logger.warn("setSteerAssis: mode " + mode + " is not available on this car");
+            return false;
+        }
         // Method name must match the SDK exactly — the earlier target string
         // "setSteerAssist" (with the trailing 't') resolved to nothing, so every
         // steering-mode command silently failed as NOT_SUPPORTED. The real
@@ -30100,10 +30107,13 @@ public class BydDataCollector {
         }
         try {
             if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
-            Object r = m.invoke(settingDevice, mode);
+            Object r = m.invoke(settingDevice, rawMode);
+            if (rawMode != mode) {
+                logger.info("setSteerAssis: mode " + mode + " sent as DiLink 5 value " + rawMode);
+            }
             return isSdkWriteSuccess(settingDevice, r, "setSteerAssis");
         } catch (Exception e) {
-            logger.warn("setSteerAssis(" + mode + ") failed: " + e.getMessage());
+            logger.warn("setSteerAssis(" + rawMode + ") failed: " + e.getMessage());
             return false;
         }
     }
@@ -30244,10 +30254,11 @@ public class BydDataCollector {
      * OEM firmware's own mapping: HAL {@code 1 → comfort(0)}, HAL {@code 2 → sport(1)}.
      */
     public int getSteerAssist() {
+        boolean diLink5Values = usesDiLink5SteeringValues();
         if (isDiLink5Vehicle()) {
             // DI5, car-tested: 2 = comfort, 3 = sport.
             int raw = readDiLink5Setting("getSteerAssis");
-            return raw == 2 ? 0 : raw == 3 ? 1 : -1;
+            return SteeringAssistValues.readMode(raw, true);
         }
         if (settingDevice == null) return -1;
         try {
@@ -30260,14 +30271,26 @@ public class BydDataCollector {
             Object r = m.invoke(settingDevice);
             if (!(r instanceof Number)) return -1;
             int hal = ((Number) r).intValue();
-            if (hal == 1) return 0;      // comfort
-            if (hal == 2) return 1;      // sport
-            return -1;                    // unknown / unavailable
+            return SteeringAssistValues.readMode(hal, diLink5Values);
         } catch (NoSuchMethodException nsme) {
             return -1;
         } catch (Exception e) {
             logger.debug("getSteerAssist failed: " + e.getMessage());
             return -1;
+        }
+    }
+
+    /** DiLink 5 steering-assist values on the head unit, even when the camera mode is default. */
+    private static boolean usesDiLink5SteeringValues() {
+        try {
+            return SteeringAssistValues.usesDiLink5Values(
+                    android.os.Build.MODEL,
+                    isDiLink5Vehicle(),
+                    com.overdrive.app.camera.dilink5.DiLink5Platform
+                            .hasDiLink5CameraHardware(),
+                    com.overdrive.app.camera.DiLink100Platform.isByd100f());
+        } catch (Throwable ignored) {
+            return isDiLink5Vehicle();
         }
     }
 
@@ -30280,7 +30303,7 @@ public class BydDataCollector {
 
     /** App level 1 = comfort, 2 = sport (the SDK's COMFORT = 1 is not one of the car's choices). */
     private boolean setDiLink5SteerAssist(int mode) {
-        int want = mode == 1 ? 2 : mode == 2 ? 3 : -1;
+        int want = SteeringAssistValues.writeValue(mode, true);
         if (want < 0) {
             logger.warn("setSteerAssis: mode " + mode + " is not available on DiLink 5");
             return false;
