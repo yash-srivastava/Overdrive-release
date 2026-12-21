@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cluster_text_turning_on">מפעיל הזנת טקסט בלוח המחוונים…</string>
+    <string name="cluster_text_turn_on_failed">לא ניתן היה להפעיל הזנת טקסט בלוח המחוונים. בדוק ש־OverDrive פועל, ואז נסה שוב.</string>
+</resources>
