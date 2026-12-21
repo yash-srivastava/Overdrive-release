@@ -22,7 +22,7 @@ const elements = {};
     assert.ok(html.includes('id="' + id + '"'));
     elements[id] = node();
 });
-assert.ok(html.includes('safekeep-dashboard.js?v=2'));
+assert.ok(html.includes('safekeep-dashboard.js?v=3'));
 const cardMarkup = html.match(/<article[^>]*id="dashSafeKeep"[\s\S]*?<\/article>/)[0];
 assert.ok(html.indexOf(cardMarkup) > html.indexOf('id="dashCards"'));
 assert.match(cardMarkup, /data-card-id="safekeep"/);
@@ -33,13 +33,14 @@ assert.match(html, /\.dash-safekeep-card\[hidden\]\s*\{\s*display:\s*none;\s*\}/
 assert.match(cardMarkup, /class="dash-charge-chip" role="status"/);
 assert.match(cardMarkup, /class="dash-primary-btn dash-tile-link"/);
 assert.ok(html.includes('safekeep-common.js?v=2'));
-assert.ok(html.indexOf('safekeep-common.js?v=2') < html.indexOf('safekeep-dashboard.js?v=2'));
+assert.ok(html.indexOf('safekeep-common.js?v=2') < html.indexOf('safekeep-dashboard.js?v=3'));
 assert.ok(html.includes('BYD.safeKeepDashboard.init()'));
 
 const timers = new Map();
 let seq = 0, requests = 0, pending, language, visible;
+const windowEvents = {};
 const document = {
-    hidden: false,
+    hidden: true,
     getElementById: id => elements[id],
     createElement: node,
     addEventListener: (name, fn) => { if (name === 'visibilitychange') visible = fn; }
@@ -50,6 +51,7 @@ const BYD = {
 };
 const window = {
     BYD,
+    addEventListener: (name, fn) => { windowEvents[name] = fn; },
     setTimeout: (fn, delay) => { timers.set(++seq, { fn, delay }); return seq; },
     clearTimeout: id => timers.delete(id),
     fetch: (url, opts) => {
@@ -85,6 +87,12 @@ function delay() {
 (async () => {
     dash.init();
     dash.init();
+    await tick();
+    assert.equal(requests, 0);
+    document.hidden = false;
+    // No visibilitychange: focus/pageshow must start the initial load, only once.
+    windowEvents.focus();
+    windowEvents.pageshow();
     await reply(off);
     assert.equal(requests, 1);
     assert.equal(card.hidden, true);
