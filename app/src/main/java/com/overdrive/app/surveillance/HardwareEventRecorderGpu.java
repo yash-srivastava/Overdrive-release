@@ -1475,7 +1475,6 @@ public class HardwareEventRecorderGpu {
     // SOTA: Background drainer thread (moves SD card I/O off GL thread)
     private volatile boolean drainerRunning = false;
     private Thread drainerThread;
-    private static final int DRAIN_INTERVAL_MS = 16;  // ~60Hz cadence, matches frame arrival rate
     // Drainer thread: block in the codec for up to 50 ms (under one frame at 15 fps),
     // so an idle wait is one codec round trip instead of 10 ms polls plus sleeps.
     // It also bounds how long a stop waits for an idle drainer: the native dequeue
@@ -6430,7 +6429,7 @@ public class HardwareEventRecorderGpu {
             logger.info("Encoder drainer thread started");
             // SOTA Tier-A: replace poll+sleep with the encoder's native
             // blocking dequeue. Previously we did dequeueOutputBuffer(timeout=0)
-            // + Thread.sleep(DRAIN_INTERVAL_MS=16) which added up to 16 ms of
+            // + Thread.sleep(16) which added up to 16 ms of
             // post-encode latency between every drain tick. At 15 fps the
             // per-frame budget is 66 ms, so 16 ms idle was ~24% of budget; on
             // bursty pre-record flushes the encoder's output queue saturated
