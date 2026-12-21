@@ -227,6 +227,8 @@ const assetConfirmedAt = new Map();
 let linkUpAt = 0;
 let linkDownAt = 0;
 let carRepliedAt = 0;
+// Unlike timestamps, this distinguishes replies within the same millisecond.
+let carReplyEpoch = 0;
 let linkUpNotifiedAt = 0;
 // Requests waiting for the car while the link is up; the next DOWN evidence releases them.
 const linkDownWaiters = new Set();
@@ -443,7 +445,7 @@ function forwardOf(req, kind) {
 function lateReply(outcome, key, kind, isStatus, gen) {
   if (outcome.failed) return null;
   const resp = outcome.resp;
-  if (kind === 'page' && isEdgePage(resp)) return noteEdgePage();
+  if (kind === 'page' && isEdgePage(resp)) return noteEdgePage(outcome.carReplyEpoch, gen);
   if (isMarked(resp) && resp.status === 401) return purgeOffline();
   return wantsCopy(resp, kind, isStatus) ? absorb(resp, resp, key, kind, isStatus, gen) : null;
 }
@@ -456,11 +458,18 @@ function isEdgePage(resp) {
 }
 
 // Told again later: the page the copy just answered may not take messages yet.
-function noteEdgePage() {
-  edgePageAt = Date.now();
-  const tell = () => self.clients.matchAll({ type: 'window' }).then((wins) => {
-    wins.forEach((win) => win.postMessage({ type: 'od-edge-page' }));
-  });
+function noteEdgePage(epoch, gen) {
+  // A navigation held by the tunnel can finish after a newer live car reply.
+  if (epoch !== carReplyEpoch || gen !== offlineGen) return null;
+  const at = edgePageAt = Date.now();
+  const stillCurrent = () => epoch === carReplyEpoch && gen === offlineGen && edgePageAt === at;
+  const tell = () => {
+    if (!stillCurrent()) return null;
+    return self.clients.matchAll({ type: 'window' }).then((wins) => {
+      // Recovery can happen during the delayed tell or client lookup itself.
+      if (stillCurrent()) wins.forEach((win) => win.postMessage({ type: 'od-edge-page' }));
+    });
+  };
   const later = (ms) => new Promise((r) => { setTimeout(r, ms); }).then(tell);
   return Promise.all([tell(), later(EDGE_PAGE_TELL_MS), later(3 * EDGE_PAGE_TELL_MS)]);
 }
@@ -868,7 +877,9 @@ function wasAborted(req) {
 // fetch() settled to {resp} or {failed, err}; after onSettled, what it says about the link is noted.
 function watchFetch(event, request, kind, onSettled) {
   const since = Date.now();
+  const epoch = carReplyEpoch;
   return settle(fetch(request)).then((outcome) => {
+    outcome.carReplyEpoch = epoch;
     if (onSettled) onSettled();
     const notify = noteOutcome(outcome, request, kind, since);
     if (notify) keepAlive(event, notify);
@@ -897,6 +908,7 @@ function linkState() {
 
 // Newer evidence wins, also within one millisecond. Pages hear when the car answers a link that wasn't up.
 function noteLinkUp() {
+  carReplyEpoch++;
   const wasUp = linkState() === 'up';
   carRepliedAt = Date.now();
   linkUpAt = Math.max(carRepliedAt, linkDownAt);

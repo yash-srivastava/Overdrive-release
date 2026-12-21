@@ -100,6 +100,8 @@ jobs:
         run: node app/src/test/js/wireguard_file_order_harness.js
       - name: Storage index polling and recovery
         run: node app/src/test/js/storage_index_warming_harness.js
+      - name: Offline edge notification recovery
+        run: node app/src/test/js/offline_edge_recovery_harness.js
       - name: App shell nav labels and interface mode
         run: node app/src/test/js/app_shell_nav_labels_harness.js
       - name: Surveillance flat layout in Simple mode
