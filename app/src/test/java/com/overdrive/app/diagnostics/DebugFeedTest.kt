@@ -59,6 +59,44 @@ class DebugFeedTest {
         assertFalse(remote.poll()!!.has("link"))
     }
 
+    @Test fun httpDurationStopsAtUpgradeOrFileBodyAndKeepsRealErrors() {
+        DebugTrace.active = capture
+        for (status in listOf(101, 200, 206)) {
+            val token = DebugTrace.httpStart()
+            now += 5_000_000L
+            DebugTrace.httpStream(status == 101)
+            now += 60_000_000_000L
+            DebugTrace.httpEnd(token, if (status == 101) -1 else status, null, 0)
+            val row = capture.poll()!!
+            assertEquals(status, row.getInt("status"))
+            assertTrue(row.getBoolean("success"))
+            assertEquals(5_000_000L, row.getLong("durationNs"))
+            assertEquals(60_000_000_000L, row.getLong("streamNs"))
+            assertFalse(row.has("anomaly"))
+        }
+        val failed = DebugTrace.httpStart()
+        now += 2_000_000_000L
+        DebugTrace.httpEnd(failed, 500, IOException("private"), 0)
+        val row = capture.poll()!!
+        assertEquals("ERROR", row.getString("severity"))
+        assertEquals("slow_operation", row.getString("anomaly"))
+        assertFalse(row.has("streamNs"))
+    }
+
+    @Test fun peerAbortIsNeitherASuccessNorAServerFailure() {
+        DebugTrace.active = capture
+        val token = DebugTrace.httpStart()
+        now += 2_000_000_000L
+        DebugTrace.httpDisconnected(token)
+        DebugTrace.httpEnd(token, 200, null, 0)
+        val row = capture.poll()!!
+        assertTrue(row.getBoolean("peerDisconnected"))
+        assertFalse(row.getBoolean("success"))
+        assertFalse(row.has("stack"))
+        assertFalse(row.has("anomaly"))
+        assertEquals("INFO", row.getString("severity"))
+    }
+
     @Test fun boundedIpcLinesRejectTruncationAndOversize() {
         assertEquals("ok", StringReader("ok\n").buffered().boundedLine(2))
         assertThrows(IllegalArgumentException::class.java) { StringReader("abc").buffered().boundedLine(2) }
