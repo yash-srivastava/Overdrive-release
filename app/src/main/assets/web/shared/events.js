@@ -2962,6 +2962,7 @@ BYD.events = {
         this._watchShortPlayback = false;
         this._watchActiveKey = rec.watched ? null : this.recordingKey(rec);
         this._bindWatchedTracking(player);
+        this._watchSource(player, file);
         player.setAttribute('playsinline', '');
         player.setAttribute('webkit-playsinline', '');
         player.src = file.videoUrl;
@@ -2999,6 +3000,13 @@ BYD.events = {
         this.loadTimeline(file, player);
     },
 
+    _watchSource(player, file) {
+        if (this._clipStream) this._clipStream.destroy();
+        const card = document.getElementById(this._thumbDomId(this.recordingKey(file)));
+        const thumb = card && card.querySelector('img');
+        this._clipStream = BYD.clipPlayback.watch(player, file, thumb && thumb.src);
+    },
+
     /** The video of rec on screen: its dashcam front video when the user switched to it. */
     _sourceFile(rec) {
         const front = this._srcFront && this._eventPartners(rec)[0];
@@ -3026,7 +3034,8 @@ BYD.events = {
         const player = document.getElementById('videoPlayer');
         const offset = (partner.offsetMs || 0) / 1000;
         const now = player.currentTime || 0;
-        const playing = !player.paused;
+        const playing = !player.paused || !!this._clipAudioStart;
+        this._clipAudioStart = null;
         this._srcFront = !this._srcFront;
         const at = this._srcFront ? Math.max(0, now - offset) : now + offset;
         const file = this._sourceFile(rec);
@@ -3034,12 +3043,14 @@ BYD.events = {
         downloadBtn.href = file.videoUrl;
         downloadBtn.download = file.filename;
         this._paintSource(rec);
+        this._watchSource(player, file);
+        const stream = this._clipStream;
         player.addEventListener('loadedmetadata', () => {
-            player.currentTime = Math.min(at, player.duration || at);
-            if (playing) Promise.resolve(player.play()).catch(function() {});
+            if (this._clipStream === stream) player.currentTime = Math.min(at, player.duration || at);
         }, { once: true });
         player.src = file.videoUrl;
         player.load();
+        if (playing) stream.play();
         this.loadTimeline(file, player);
         // Before the dashcam front video starts, it plays from 0:00 and says when it starts.
         const hint = document.getElementById('videoSourceHint');
@@ -3151,7 +3162,8 @@ BYD.events = {
         this._watchActiveKey = null;
         const player = document.getElementById('videoPlayer');
         player.pause();
-        player.src = '';
+        if (this._clipStream) this._clipStream.destroy();
+        this._clipStream = null;
         if (this._lensDewarp) { try { this._lensDewarp.detach(); } catch (e) {} }
         const _lensWrap = document.getElementById('videoPlayerWrap');
         if (_lensWrap) _lensWrap.classList.remove('lens-dewarp');
