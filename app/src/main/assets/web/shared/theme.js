@@ -761,11 +761,13 @@
         var v = i18n && i18n.t ? i18n.t('map.two_finger_hint') : null;
         return v && v !== 'map.two_finger_hint' ? v : 'Use two fingers to move the map';
     }
-    // Phone browsers only: the car app keeps one-finger panning.
+    // Phone and tablet browsers only: the car app keeps one-finger panning.
+    // hover: none also covers stylus touchscreens, which report pointer: fine.
     function isPhoneTouch() {
         if (typeof window.AndroidBridge !== 'undefined' ||
             document.documentElement.getAttribute('data-android-embed') === '1') return false;
-        return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        if (!window.matchMedia || !(navigator.maxTouchPoints > 0)) return false;
+        return window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches;
     }
     // A map inside a scrolling phone page traps every swipe that starts on it.
     // Without one-finger drag Leaflet sets touch-action: pan-x pan-y, so the

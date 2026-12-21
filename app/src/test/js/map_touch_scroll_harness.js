@@ -9,11 +9,11 @@ const path = require('path');
 const vm = require('vm');
 const source = fs.readFileSync(path.join(__dirname, '../../main/assets/web/shared/theme.js'), 'utf8');
 
-function setup({ coarse = true, embed = false, bridge = false, touchZoom = true } = {}) {
+function setup({ coarse = true, hoverNone = true, touchPoints = 5, embed = false, bridge = false, touchZoom = true } = {}) {
     const attrs = embed ? { 'data-android-embed': '1' } : {};
     const timers = [];
     const context = {
-        console, navigator: { language: 'en' },
+        console, navigator: { language: 'en', maxTouchPoints: touchPoints },
         localStorage: { getItem: () => null, setItem() {} },
         document: {
             readyState: 'complete', body: null,
@@ -28,7 +28,7 @@ function setup({ coarse = true, embed = false, bridge = false, touchZoom = true 
             createElement: () => ({ style: {}, setAttribute() {} })
         },
         addEventListener() {},
-        matchMedia: q => ({ matches: q === '(pointer: coarse)' ? coarse : false, addEventListener() {} }),
+        matchMedia: q => ({ matches: q === '(pointer: coarse)' ? coarse : q === '(hover: none)' ? hoverNone : false, addEventListener() {} }),
         MutationObserver: class { observe() {} disconnect() {} },
         fetch: () => new Promise(() => {}),
         setTimeout: fn => { timers.push(fn); return timers.length; },
@@ -99,8 +99,11 @@ s.remove();
 assert.deepStrictEqual(Object.keys(s.listeners), []);
 assert.strictEqual(s.children.length, 0);
 
-// Car app (stamped or bridged), mouse devices and maps without pinch keep one-finger drag.
-for (const opts of [{ embed: true }, { bridge: true }, { coarse: false }, { touchZoom: false }]) {
+// A stylus touchscreen reports pointer: fine but cannot hover: still a phone.
+assert.strictEqual(setup({ coarse: false }).dragging(), false);
+
+// Car app (stamped or bridged), mouse devices (touch laptops included) and maps without pinch keep one-finger drag.
+for (const opts of [{ embed: true }, { bridge: true }, { coarse: false, hoverNone: false }, { touchPoints: 0 }, { touchZoom: false }]) {
     s = setup(opts);
     assert.strictEqual(s.dragging(), true, JSON.stringify(opts));
     assert.deepStrictEqual(Object.keys(s.listeners), [], JSON.stringify(opts));
