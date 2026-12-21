@@ -8129,7 +8129,12 @@ public class AccSentryDaemon {
             }
             cmd.put("config", config);
 
-            JSONObject response = sendSurveillanceCommandRaw(cmd);
+            JSONObject response = sendSurveillanceCommandRaw(cmd, () -> {
+                SentryTransitionState current = latestSentryTransition;
+                return current.generation == transitionGeneration
+                        && current.sentryMode == accOff
+                        && accNotifyReconciler.isDesired(transitionGeneration, accOff);
+            });
             SentryTransitionState afterSend = latestSentryTransition;
             boolean stillCurrent =
                     afterSend.generation == transitionGeneration
@@ -8195,74 +8200,57 @@ public class AccSentryDaemon {
     }
 
     private static JSONObject sendSurveillanceCommandRaw(JSONObject command) {
-        // Bounded retry: 2 attempts, 1s backoff between them. Targets the
-        // narrow case where CameraDaemon's IPC server is mid-bind (port not
-        // yet listening) — without this, an edge ACC event could land in the
-        // ~hundreds of ms gap and silently drop, leaving AccMonitor wedged
-        // on stale state. Connection-refused only; other errors fail fast
-        // (treat as the existing terminal path).
+        return sendSurveillanceCommandRaw(command, () -> true);
+    }
+
+    private static JSONObject sendSurveillanceCommandRaw(
+            JSONObject command, java.util.function.BooleanSupplier isCurrent) {
+        // Keep the existing bounded two-attempt policy, but never resend an ACC
+        // state whose transition was superseded while awaiting the first reply.
         for (int attempt = 0; attempt < 2; attempt++) {
-            Socket socket = null;
-            try {
-                // Bound the connect itself to 2s. `new Socket(host, port)`
-                // uses the OS default connect timeout (~21s on Android),
-                // so a half-stuck CameraDaemon (port bound but accept
-                // stalled by HAL/init) would block this single-thread
-                // executor for ~42s per IPC across 2 retries — backing
-                // up subsequent ACC edges. See prior-audit
-                // "sendSurveillanceCommandRaw lacks a connect timeout".
-                socket = new Socket();
+            if (!isCurrent.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+                return null;
+            }
+            try (Socket socket = new Socket()) {
                 socket.connect(new java.net.InetSocketAddress("127.0.0.1", SURVEILLANCE_IPC_PORT), 2000);
                 socket.setSoTimeout(5000);
 
                 PrintWriter writer = new PrintWriter(socket.getOutputStream(), true);
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream()));
 
+                if (!isCurrent.getAsBoolean()) {
+                    return null;
+                }
                 writer.println(command.toString());
                 String responseLine = reader.readLine();
 
                 return responseLine != null ? new JSONObject(responseLine) : null;
             } catch (java.net.ConnectException ce) {
-                if (attempt == 0) {
-                    log("IPC connect refused, retry in 1s");
-                    try {
-                        Thread.sleep(1000L);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        return null;
-                    }
-                    continue;
+                if (attempt != 0) {
+                    log("IPC connect refused after retry: " + ce.getMessage());
+                    return null;
                 }
-                log("IPC connect refused after retry: " + ce.getMessage());
-                return null;
+                log("IPC connect refused, retry in 1s if still current");
             } catch (java.net.SocketTimeoutException ste) {
-                // Connect or read timed out. The 2s connect cap above
-                // turns a half-stuck CameraDaemon listen queue into a
-                // SocketTimeoutException; retry once with the same 1s
-                // backoff as ConnectException so transient HAL stalls
-                // self-heal. Read-side timeouts (5s SoTimeout) also land
-                // here — same retry policy is fine since we're
-                // idempotent on SET_CONFIG accOff.
-                if (attempt == 0) {
-                    log("WARN: IPC socket timeout (connect or read), retry in 1s: "
-                        + ste.getMessage());
-                    try {
-                        Thread.sleep(1000L);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        return null;
-                    }
-                    continue;
+                if (attempt != 0) {
+                    log("WARN: IPC socket timeout after retry: " + ste.getMessage());
+                    return null;
                 }
-                log("WARN: IPC socket timeout after retry: " + ste.getMessage());
-                return null;
+                log("WARN: IPC socket timeout (connect or read), retry in 1s if still current: "
+                        + ste.getMessage());
             } catch (Exception e) {
                 log("Surveillance IPC error: " + e.getMessage());
                 return null;
-            } finally {
-                if (socket != null) {
-                    try { socket.close(); } catch (Exception ignored) {}
-                }
+            }
+            // The failed socket has already closed; do not retain it during backoff.
+            if (!isCurrent.getAsBoolean()) {
+                return null;
+            }
+            try {
+                Thread.sleep(1000L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return null;
             }
         }
         return null;
