@@ -48,13 +48,15 @@ internal class SystemPressure(private val interval: Long) {
         return gap
     }
 
-    fun observe(out: JSONObject) {
+    fun observe(out: JSONObject): Boolean {
         val cpu = out.optJSONObject("cpuBusyPct")?.optDouble("cpu") ?: Double.NaN
         val prior = busy
-        busy = if (cpu > 95 && !out.optBoolean("coverageGap")) busy + out.optLong("awakeMs") else 0
+        val saturated = cpu > 95.0
+        busy = if (saturated && !out.optBoolean("coverageGap")) busy + out.optLong("awakeMs") else 0
         out.put("pressureMs", busy)
         if (busy >= 20_000 && prior < 20_000) out.flag("system_pressure")
         if (busy == 0L && prior >= 20_000) out.put("pressureEndedMs", prior)
+        return saturated
     }
 
     fun encoder(out: JSONObject, writing: Boolean, id: Long, last: Long) {

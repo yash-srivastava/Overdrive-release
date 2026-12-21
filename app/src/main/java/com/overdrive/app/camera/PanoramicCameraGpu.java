@@ -6437,8 +6437,8 @@ public class PanoramicCameraGpu {
                 return false;
             }
             irAcquireOkCount++;
-            PipelineStats.count(PipelineStats.ACQUIRED);
             final long pickupNs = System.nanoTime();
+            PipelineStats.count(PipelineStats.ACQUIRED);
             if (cpuFrameReaderActive) cpuReaderFramesSeen = true;
             // SOTA cross-vehicle sanity: log once per session if HAL-emitted
             // dims differ from the configured strip. Mosaic offsets, foveated

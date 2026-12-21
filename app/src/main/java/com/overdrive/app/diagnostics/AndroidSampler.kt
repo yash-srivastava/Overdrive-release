@@ -117,7 +117,7 @@ internal class AndroidSampler(
                 nextSample = now + intervalMs
                 if (deep) nextDeep = now + 10_000
                 flushWindows(SystemClock.uptimeMillis())
-                sample(now, deep)
+                sample(deep)
                 event("overhead", "sampling") {
                     put("sampleNs", SystemClock.elapsedRealtimeNanos() - start)
                     put("sampleCpuNs", Debug.threadCpuTimeNanos() - cpu)
@@ -130,7 +130,11 @@ internal class AndroidSampler(
         }
     }
 
-    private fun sample(now: Long, deep: Boolean) {
+    private fun sample(deep: Boolean) {
+        // Keep all three readings together, after any watchdog or frame work.
+        val now = SystemClock.elapsedRealtime()
+        val awake = SystemClock.uptimeMillis()
+        val wall = System.currentTimeMillis()
         val cpu = Process.getElapsedCpuTime()
         val runtime = Runtime.getRuntime()
         val heap = runtime.totalMemory() - runtime.freeMemory()
@@ -145,7 +149,7 @@ internal class AndroidSampler(
             .put("allocatedBytes", stats["art.gc.bytes-allocated"]?.toLongOrNull())
             .put("freedBytes", stats["art.gc.bytes-freed"]?.toLongOrNull())
         // app_process may have no network stats service. The remaining probes are independent.
-        val gap = pressure.clocks(sample, now, SystemClock.uptimeMillis(), System.currentTimeMillis())
+        val gap = pressure.clocks(sample, now, awake, wall)
         if (gap) {
             proc.reset()
             trends = Trends()
@@ -161,12 +165,10 @@ internal class AndroidSampler(
         if (!trafficAvailable) sample.put("uidTrafficAvailable", false)
         storage?.let { sample.put("freeBytes", it.usableSpace) }
         runCatching { proc.read(sample, detailed) }
-        if (deep) {
-            if (daemon) runCatching { proc.daemons(sample) }
-            if (exhaustive && sample.optJSONObject("cpuBusyPct")?.optInt("cpu", -1) != 100) runCatching { stacks() }
-        }
+        if (deep && daemon) runCatching { proc.daemons(sample) }
+        val saturated = pressure.observe(sample)
+        if (deep && exhaustive && !saturated) runCatching { stacks() }
         val trend = trends.observe(heap, gc, sample.optLong("fds", -1), sample.optLong("threads", -1))
-        pressure.observe(sample)
         if (trend != null) sample.flag(trend)
         if (heap > runtime.maxMemory() * 9 / 10) sample.flag("heap_pressure")
         if (!gap && pct > 85 * runtime.availableProcessors()) sample.flag("cpu_pressure")

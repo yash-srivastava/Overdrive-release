@@ -90,13 +90,14 @@ internal class ProcessStats(private val proc: File = File("/proc")) {
         }
         val tasks = File(self, "task").listFiles() ?: return
         val fresh = mutableMapOf<Int, Task>()
-        val rows = JSONArray()
+        val rows = ArrayList<JSONObject>()
+        val roles = linkedMapOf<String, JSONObject>()
         val mainTid = runCatching { File(self, "stat").bufferedReader().use { it.readLine()?.substringBefore(' ')?.toIntOrNull() } }.getOrNull()
-        var selected = 0
         var waiting = 0L
         var running = 0L
         var valid = 0
-        for (dir in tasks.take(192)) {
+        // Cap the payload, not the identity scan. Camera threads can start late.
+        for (dir in tasks) {
             val tid = dir.name.toIntOrNull() ?: continue
             lines(File(dir, "stat")) { line ->
                 val fields = line.substringAfterLast(") ").split(' ')
@@ -104,12 +105,22 @@ internal class ProcessStats(private val proc: File = File("/proc")) {
                 val start = fields[19].toLong()
                 val old = threads[tid]?.takeIf { it.start == start && it.ticks <= ticks }
                 val name = line.substringAfter('(').substringBeforeLast(") ")
-                val role = if (tid == mainTid || name == "main") "main" else threadNames[name]
+                val role = when {
+                    tid == mainTid || name == "main" -> "main"
+                    name.startsWith("GLThread ") && name.substring(9).toLongOrNull() != null -> "GLThread"
+                    else -> threadNames[name]
+                }
+                val selected = role != null && role !in roles
+                if (!selected && rows.size >= MAX_ROWS) {
+                    fresh[tid] = Task(start, ticks, null)
+                    return@lines
+                }
                 val item = JSONObject().put("tid", tid).put("state", fields[0]).put("cpuTicks", ticks)
                     .put("startTicks", start).put("deltaTicks", old?.let { ticks - it.ticks })
                     .put("core", fields[36].toIntOrNull()).put("role", role)
                 var stat: LongArray? = null
-                if (role != null && selected++ < 8) {
+                if (selected) {
+                    roles[role] = item
                     lines(File(dir, "schedstat")) { counters ->
                         val values = counters.trim().split(spaces).take(3).map { it.toLong() }.toLongArray()
                         if (values.size == 3 && values[0] > 0) stat = values
@@ -126,10 +137,11 @@ internal class ProcessStats(private val proc: File = File("/proc")) {
                     }
                 }
                 fresh[tid] = Task(start, ticks, stat)
-                rows.put(item)
+                if (!selected) rows.add(item)
             }
         }
-        out.put("tasks", rows).put("taskScanLimited", tasks.size > 192)
+        out.put("tasks", JSONArray(roles.values + rows.take(MAX_ROWS - roles.size)))
+            .put("taskScanLimited", tasks.size != fresh.size).put("taskDetailsLimited", fresh.size > MAX_ROWS)
         out.put("schedulerSamples", valid)
         if (valid > 0) out.put("waitNs", waiting).put("runtimeNs", running)
         val complete = tasks.size == fresh.size
@@ -190,8 +202,10 @@ internal class ProcessStats(private val proc: File = File("/proc")) {
             "cameraserver" to "camera_server", "media.codec" to "media_codec",
             "mm-qcamera-daem" to "camera_vendor", "audioserver" to "audio", "mediaserver" to "media",
             "ndroid.systemui" to "system_ui", "com.android.sys" to "system_ui_candidate")
+        private const val MAX_ROWS = 192
         private val threadNames = listOf("RenderThread", "BydEvents", "BYDAutoManagerT", "CpuRecordLane",
-            "CLFeedClient", "CLFeedFast", "CLFeedSlow", "GLThread", "MuxerWriter").associateBy { it.take(15) }
+            "CLFeedClient", "CLFeedFast", "CLFeedSlow", "GLThread", "GL-RenderLoop", "GL-EncoderLane",
+            "GpuEncoderDrainer", "GpuDiskWriter").associateBy { it.take(15) }
         private val ioFields = setOf("rchar", "wchar", "syscr", "syscw", "read_bytes", "write_bytes", "cancelled_write_bytes")
         private val known = listOf("byd_cam_daemon", "sentry_daemon", "telegram_bot_daemon",
             "acc_sentry_daemon", "sentry_proxy").associateBy { it.take(15) }
