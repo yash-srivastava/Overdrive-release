@@ -71,7 +71,7 @@ internal class Summary {
         if (row.has("anomaly")) increment(alerts, row.optString("anomaly") + "/" + key)
         if (row.has("dropped")) drops["$process/${row.optInt("pid")}"] = row.optLong("dropped")
         for (field in metrics) if (row.has(field)) {
-            val name = "$process/$field"
+            val name = if (field == "maxFrameNs") "$process/${row.optString("site")}/$field" else "$process/$field"
             peaks[name] = maxOf(peaks[name] ?: 0, row.optLong(field))
         }
     }

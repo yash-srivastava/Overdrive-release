@@ -20,7 +20,7 @@ import java.util.zip.ZipOutputStream
 /** One writer owns this directory. The open segment stays plain so a kill loses at most the buffer. */
 internal class SessionJournal(
     private val root: File, id: String, private val quota: Long,
-    private val segmentSize: Int = 1024 * 1024
+    private val segmentSize: Int = MAX_SEGMENT
 ) : Closeable {
     private val date = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).apply {
         timeZone = TimeZone.getTimeZone("UTC")
@@ -100,10 +100,9 @@ internal class SessionJournal(
         flush(true)
         close()
         val partial = File(directory, file.name + ".part")
-        GZIPOutputStream(partial.outputStream().buffered()).use { sink ->
+        compress(partial, File(directory, file.name + ".gz")) { sink ->
             file.inputStream().use { it.copyTo(sink) }
         }
-        atomicMove(partial, File(directory, file.name + ".gz"))
         check(file.delete())
         length = 0
     }
@@ -118,23 +117,53 @@ internal class SessionJournal(
     }
 
     companion object {
+        private const val MAX_SEGMENT = 1024 * 1024
+
         private fun atomicMove(from: File, to: File) {
             Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         }
 
+        internal fun compress(part: File, target: File, write: (OutputStream) -> Unit) {
+            part.outputStream().use { out ->
+                GZIPOutputStream(out.buffered()).use { sink ->
+                    write(sink)
+                    sink.finish()
+                    sink.flush()
+                    out.fd.sync()
+                }
+            }
+            atomicMove(part, target)
+        }
+
         private fun save(dir: File, summary: JSONObject) {
             val part = File(dir, "summary.part")
-            part.writeText(summary.toString(2))
+            part.outputStream().use { out ->
+                out.write(summary.toString(2).toByteArray())
+                out.fd.sync()
+            }
             atomicMove(part, File(dir, "summary.json"))
             File(dir, "recording").delete()
         }
 
         private fun segments(dir: File) = dir.listFiles().orEmpty()
-            .filter { it.extension == "gz" || (it.extension == "jsonl" && !File(dir, it.name + ".gz").exists()) }
+            .filter { it.extension == "jsonl" || (it.extension == "gz" && !File(dir, it.nameWithoutExtension).exists()) }
             .sorted()
 
-        private fun read(file: File) = if (file.extension == "gz")
-            GZIPInputStream(file.inputStream().buffered()) else file.inputStream()
+        // Validate the entire input (including gzip trailer) before opening a ZIP entry.
+        // Never catch output errors here. A full destination must fail the export.
+        private fun load(file: File, buffer: ByteArray): Int = try {
+            file.inputStream().buffered().use { raw ->
+                (if (file.extension == "jsonl") raw else GZIPInputStream(raw)).use { input ->
+                    var used = 0
+                    while (used < buffer.size) {
+                        val n = input.read(buffer, used, buffer.size - used)
+                        if (n < 0) break
+                        used += n
+                    }
+                    if (used == 0 || used == buffer.size) -1 else used
+                }
+            }
+        } catch (_: IOException) { -1 }
 
         // Run only on the serial storage executor, before a new session or an export.
         fun history(root: File): List<File> {
@@ -144,14 +173,13 @@ internal class SessionJournal(
                 dir.listFiles().orEmpty().filter { it.extension == "part" }.forEach { it.delete() }
                 val rebuilt = Summary()
                 var skipped = 0
+                val buffer = ByteArray(MAX_SEGMENT + 1)
                 for (file in segments(dir)) {
-                    try {
-                        read(file).bufferedReader().useLines { lines ->
-                            for (line in lines) {
-                                try { rebuilt.accept(JSONObject(line)) } catch (_: Exception) { skipped++ }
-                            }
-                        }
-                    } catch (_: IOException) { skipped++ }
+                    val size = load(file, buffer)
+                    if (size < 0) { skipped++; continue }
+                    buffer.inputStream(0, size).bufferedReader().forEachLine { line ->
+                        try { rebuilt.accept(JSONObject(line)) } catch (_: Exception) { skipped++ }
+                    }
                 }
                 save(dir, rebuilt.json("interrupted").put("unreadable", skipped))
             }
@@ -161,18 +189,21 @@ internal class SessionJournal(
         fun export(dir: File, output: OutputStream) {
             check(!File(dir, "recording").exists())
             ZipOutputStream(output.buffered()).use { zip ->
-                zip.putNextEntry(ZipEntry("summary.json"))
-                File(dir, "summary.json").inputStream().use { it.copyTo(zip) }
+                val report = JSONObject(File(dir, "summary.json").readText())
+                val buffer = ByteArray(MAX_SEGMENT + 1)
+                var skipped = 0
                 for (file in segments(dir)) {
+                    val size = load(file, buffer)
+                    if (size < 0) { skipped++; continue }
                     zip.putNextEntry(ZipEntry(file.name.removeSuffix(".gz")))
-                    if (file.extension == "gz") read(file).use { it.copyTo(zip) }
-                    else read(file).bufferedReader().useLines { lines ->
-                        for (line in lines) {
-                            try { JSONObject(line) } catch (_: Exception) { continue }
-                            zip.write((line + "\n").toByteArray())
-                        }
+                    if (file.extension == "gz") zip.write(buffer, 0, size)
+                    else buffer.inputStream(0, size).bufferedReader().forEachLine { line ->
+                        try { JSONObject(line) } catch (_: Exception) { return@forEachLine }
+                        zip.write((line + "\n").toByteArray())
                     }
                 }
+                zip.putNextEntry(ZipEntry("summary.json"))
+                zip.write(report.put("skippedSegments", skipped).toString(2).toByteArray())
             }
         }
     }
