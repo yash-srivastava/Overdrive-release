@@ -1,5 +1,6 @@
 package com.overdrive.app.automation;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import com.overdrive.app.logging.DaemonLogger;
 
 import java.util.Set;
@@ -1316,6 +1317,19 @@ public class AutomationQueue {
     }
 
     private static boolean executeItem(DelayedAutomation item) {
+        if (com.overdrive.app.diagnostics.DebugTrace.sampler == null) return runItem(item);
+        Object trace = WorkTrace.automation(item.getDelay(TimeUnit.NANOSECONDS));
+        try {
+            boolean done = runItem(item);
+            WorkTrace.end(trace, null, done);
+            return done;
+        } catch (Throwable t) {
+            WorkTrace.end(trace, t, false);
+            throw t;
+        }
+    }
+
+    private static boolean runItem(DelayedAutomation item) {
         // Compensations bypass normal triggerActions checks; do not execute a
         // saved setter while the runtime gate is closed. The claim is requeued.
         if (Automations.isServiceModeDisabled()) return false;

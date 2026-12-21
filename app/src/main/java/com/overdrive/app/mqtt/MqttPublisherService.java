@@ -1,5 +1,6 @@
 package com.overdrive.app.mqtt;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.Messages;
 
@@ -639,6 +640,17 @@ public class MqttPublisherService implements MqttCallback {
 
     /** Low-level single-message publish with reconnect + stats handling. */
     private boolean publishString(String topic, String payload, boolean retain, int qos) {
+        Object trace = WorkTrace.start(0);
+        boolean success = false;
+        try {
+            success = publishMessage(topic, payload, retain, qos);
+            return success;
+        } finally {
+            if (trace != null) WorkTrace.end(trace, null, success);
+        }
+    }
+
+    private boolean publishMessage(String topic, String payload, boolean retain, int qos) {
         if (!ensureConnected()) {
             failedPublishes++;
             return false;
@@ -1000,6 +1012,7 @@ public class MqttPublisherService implements MqttCallback {
 
     @Override
     public void connectionLost(Throwable cause) {
+        WorkTrace.state(4, false);
         connected = false;
         logger.warn(cause != null
                 ? setLastError("network.mqtt_connection_lost", String.valueOf(extractRootCause(cause)))

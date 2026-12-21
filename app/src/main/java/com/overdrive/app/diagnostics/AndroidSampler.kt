@@ -28,6 +28,36 @@ internal fun systemInfo(): JSONObject = JSONObject()
     .put("ticksPerSecond", Os.sysconf(OsConstants._SC_CLK_TCK))
     .put("pageBytes", Os.sysconf(OsConstants._SC_PAGESIZE))
 
+/** Only the ping state is shared. Stack capture and event encoding stay on the sampler. */
+internal class MainWatchdog {
+    private var sent = -1L
+    private var reported = false
+
+    class Stall(val delayMs: Long, val recovered: Boolean, private val first: Boolean) {
+        fun fields() = JSONObject().put("delayMs", delayMs).apply {
+            if (first) put("anomaly", "main_stall")
+            if (recovered) put("recovered", true)
+        }
+    }
+
+    @Synchronized fun start(now: Long): Boolean {
+        if (sent >= 0) return false
+        sent = now
+        reported = false
+        return true
+    }
+
+    @Synchronized fun check(now: Long, recovered: Boolean): Stall? {
+        if (sent < 0) return null
+        val delay = now - sent
+        if (recovered) sent = -1L
+        if (delay < 1000 || (reported && !recovered)) return null
+        val stall = Stall(delay, recovered, !reported)
+        reported = true
+        return stall
+    }
+}
+
 internal class AndroidSampler(
     private val intervalMs: Long,
     private val detailed: Boolean,
@@ -53,9 +83,11 @@ internal class AndroidSampler(
     val swaps = TimingWindow("camera.EGLCore#swapBuffers")
     val inference = TimingWindow.inference()
     private val windows = if (daemon) listOf(swaps, inference) else listOf(ui, swaps, inference)
-    private var pingMs = 0L
-    @Volatile private var waiting = false
-    private val ack = Runnable { waiting = false }
+    private val watchdog = MainWatchdog()
+    private val ack = Runnable {
+        val stall = watchdog.check(SystemClock.uptimeMillis(), recovered = true) ?: return@Runnable
+        worker.post { if (!stopped) runCatching { reportStall(stall) } }
+    }
     private lateinit var worker: Handler
     @Volatile private var stopped = false
 
@@ -92,23 +124,23 @@ internal class AndroidSampler(
         worker.post(::tick)
     }
 
+    private fun reportStall(stall: MainWatchdog.Stall) {
+        val row = stall.fields()
+        if (!stall.recovered) {
+            val frames = main?.looper?.thread?.stackTrace.orEmpty()
+            row.put("stack", frames.take(96).joinToString("\n").take(12000))
+        }
+        emit("watchdog", "main", if (row.has("anomaly")) 3 else 2, "runtime.Looper#dispatch", row)
+    }
+
     private fun tick() {
         if (stopped) return
         try {
             val now = SystemClock.elapsedRealtime()
-            if (main != null && !waiting) {
-                pingMs = SystemClock.uptimeMillis()
-                waiting = true
-                main.post(ack)
-            } else if (main != null) {
-                val lag = SystemClock.uptimeMillis() - pingMs
-                if (lag >= 1000) {
-                    val frames = main.looper.thread.stackTrace
-                    event("watchdog", "main", 3, "runtime.Looper#dispatch") {
-                        put("delayMs", lag).put("anomaly", "main_stall")
-                        put("stack", frames.take(96).joinToString("\n").take(12000))
-                    }
-                }
+            if (main != null) {
+                val uptime = SystemClock.uptimeMillis()
+                if (watchdog.start(uptime)) main.post(ack)
+                else watchdog.check(uptime, recovered = false)?.let(::reportStall)
             }
             if (now >= nextSample) {
                 val start = SystemClock.elapsedRealtimeNanos()
@@ -156,8 +188,10 @@ internal class AndroidSampler(
         } else sample.put("cpuPct", pct)
         if (trafficAvailable) {
             try {
-                sample.put("uidRxBytes", TrafficStats.getUidRxBytes(Process.myUid()))
-                    .put("uidTxBytes", TrafficStats.getUidTxBytes(Process.myUid()))
+                val rx = TrafficStats.getUidRxBytes(Process.myUid())
+                val tx = TrafficStats.getUidTxBytes(Process.myUid())
+                if (rx < 0 || tx < 0) trafficAvailable = false
+                else sample.put("uidRxBytes", rx).put("uidTxBytes", tx)
             } catch (_: Exception) {
                 trafficAvailable = false
             }

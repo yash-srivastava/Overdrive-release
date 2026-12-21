@@ -80,6 +80,15 @@ internal class ProcessStats(private val proc: File = File("/proc")) {
         }
         if (cpus.length() > 0) out.put("cpuBusyPct", cpus)
         if (!detailed) return
+        for (resource in pressureFiles) {
+            probe("pressure/$resource", out) { line ->
+                val parts = line.split(' ')
+                if (parts.first() in listOf("some", "full")) {
+                    val micros = parts.last().substringAfter("total=").toLongOrNull()
+                    if (micros != null) out.put("psi_${resource}_${parts.first()}_us", micros)
+                }
+            }
+        }
         probe("meminfo", out) { line ->
             val field = line.substringBefore(':')
             if (field in memoryFields) out.put(field + "Kb", line.substringAfter(':').trim().substringBefore(' ').toLongOrNull())
@@ -195,10 +204,13 @@ internal class ProcessStats(private val proc: File = File("/proc")) {
     }
 
     companion object {
+        private val pressureFiles = listOf("cpu", "io", "memory")
         private val memoryFields = setOf("MemAvailable", "SwapFree", "CmaFree", "Dirty", "Writeback", "Slab")
         private val vmFields = setOf("pgfault", "pgmajfault", "pgpgin", "pgpgout", "pswpin", "pswpout",
             "pgscan_kswapd", "pgscan_direct", "allocstall", "oom_kill")
         private val serviceNames = mapOf("surfaceflinger" to "compositor", "system_server" to "framework",
+            "autoservice" to "vehicle_service", "bmmcameraserver" to "camera_server",
+            "carplayserv" to "projection_host", ".byd.bydlogtool" to "vehicle_log",
             "cameraserver" to "camera_server", "media.codec" to "media_codec",
             "mm-qcamera-daem" to "camera_vendor", "audioserver" to "audio", "mediaserver" to "media",
             "ndroid.systemui" to "system_ui", "com.android.sys" to "system_ui_candidate")

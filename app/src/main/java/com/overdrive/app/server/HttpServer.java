@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import android.content.res.AssetManager;
 import android.util.Base64;
 
@@ -406,6 +407,7 @@ public class HttpServer {
                         // /api/stream/turn poll, flooding the daemon log. The
                         // per-request line below already records real requests and
                         // now skips the high-frequency polling endpoints.)
+                        WorkTrace.Handoff queued = WorkTrace.submit();
                         boolean accepted = false;
                         synchronized (clientLock) {
                             if (running) {
@@ -413,8 +415,10 @@ public class HttpServer {
                                 try {
                                     threadPool.execute(() -> {
                                         try {
+                                            if (queued != null) WorkTrace.enter(queued);
                                             handleClient(client);
                                         } finally {
+                                            if (queued != null) WorkTrace.leave(queued);
                                             synchronized (clientLock) {
                                                 clientSockets.remove(client);
                                             }
@@ -422,6 +426,7 @@ public class HttpServer {
                                     });
                                     accepted = true;
                                 } catch (RejectedExecutionException rejected) {
+                                    WorkTrace.rejected(queued);
                                     clientSockets.remove(client);
                                 }
                             }

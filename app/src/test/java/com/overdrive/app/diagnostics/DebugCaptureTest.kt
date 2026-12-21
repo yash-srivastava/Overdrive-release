@@ -298,6 +298,37 @@ class DebugCaptureTest {
         assertFalse(reduced.containsKey("context.jsonl"))
     }
 
+    @Test fun watchdogReportsOneAlarmAndTheFullDelayInBothExports() {
+        val watch = MainWatchdog()
+        assertTrue(watch.start(100))
+        assertFalse(watch.start(600))
+        assertNull(watch.check(1099, false))
+        val first = watch.check(1100, false)!!
+        assertNull(watch.check(9100, false))
+        val last = watch.check(10100, true)!!
+        assertTrue(last.recovered)
+        assertNull(watch.check(10101, true))
+        val root = folder.newFolder()
+        SessionJournal(root, "one", 1048576, 4096).use { journal ->
+            for (stall in listOf(first, last)) {
+                val row = stall.fields().put("category", "watchdog").put("process", "app").put("event", "main")
+                journal.append(row)
+            }
+            journal.finish("stopped")
+        }
+        val dir = SessionJournal.history(root).single()
+        val full = contents(dir)
+        val summary = JSONObject(full.getValue("summary.json"))
+        assertEquals(1, summary.getJSONObject("anomalies").getInt("main_stall/app//main"))
+        assertEquals(10000, summary.getJSONObject("peaks").getInt("app/delayMs"))
+        val metrics = contents(dir, false).getValue("events-00000000.jsonl").trim().lines()
+        assertEquals(listOf(1000, 10000), metrics.map { JSONObject(it).getInt("delayMs") })
+        assertTrue(watch.start(20000))
+        assertNull(watch.check(20010, true))
+        assertTrue(watch.start(30000))
+        assertEquals("main_stall", watch.check(31001, true)!!.fields().getString("anomaly"))
+    }
+
     private fun contents(dir: File, full: Boolean = true): Map<String, String> {
         val out = ByteArrayOutputStream()
         SessionJournal.export(dir, out, full)

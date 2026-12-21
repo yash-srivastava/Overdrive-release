@@ -81,6 +81,8 @@ object DebugTrace {
             path.startsWith("/api/stream/") -> "stream"
             path.startsWith("/api/recording") -> "recording"
             path.startsWith("/api/surveillance") -> "surveillance"
+            path.startsWith("/api/trips/bootstrap") -> "trips_bootstrap"
+            path.startsWith("/api/trips/range") -> "trips_range"
             path.startsWith("/api/trips") -> "trips"
             path.startsWith("/api/performance") -> "performance"
             path.startsWith("/api/") -> "otherApi"

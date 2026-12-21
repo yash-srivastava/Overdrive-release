@@ -1,5 +1,6 @@
 package com.overdrive.app.trips;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import static com.overdrive.app.util.AnalyticsQueryParams.parseQueryParams;
 import static com.overdrive.app.util.AnalyticsQueryParams.getIntParam;
 import static com.overdrive.app.util.AnalyticsQueryParams.getLongParam;
@@ -209,7 +210,9 @@ public class TripApiHandler {
     }
 
     private JSONObject invokeSectionStripped(java.util.function.Supplier<JSONObject> handler) {
-        return AnalyticsResponses.section(handler, logger::warn);
+        JSONObject result = AnalyticsResponses.section(handler, logger::warn);
+        if (result != null && result.has("error")) WorkTrace.state(5, false);
+        return result;
     }
 
     /**

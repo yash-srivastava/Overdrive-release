@@ -105,6 +105,7 @@ internal class Summary {
         private val issues = setOf("incomplete_tail", "daemon_unavailable", "daemon_drain_timeout", "coverage_gap")
         private val expectedFast = setOf("render", "camera")
         private val metrics = listOf("rssKb", "heapBytes", "nativeBytes", "threads", "fds", "cpuPct",
-            "maxFrameNs", "delayMs", "queue", "sampleNs", "writeNs", "pending")
+            "maxFrameNs", "delayMs", "queue", "sampleNs", "writeNs", "pending", "queueNs",
+            "pressureMs", "runnable", "waitNs", "sleepMs", "sampleCpuNs", "writerCpuNs", "bridgeCpuNs")
     }
 }

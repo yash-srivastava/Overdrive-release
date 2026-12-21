@@ -496,7 +496,8 @@ If you want to use Zrok tunneling for remote access, you need your own Zrok invi
 
 Debug mode is off by default and stays off after restart. While parked, open **Settings → Privacy & data → Diagnostics**
 (**Data** in portrait), select a level and turn it on. The **DEBUG** badge indicates local recording.
-Switch it off to save. Choose **Export session as ZIP** and review the technical data before sharing.
+Switch it off to save. Under **Export session as ZIP**, use **Metrics** for relative times and selected counters.
+Choose **Full ZIP** for incident history, stacks and lifecycle events. Check for dropped rows and gaps in `summary.json` before drawing conclusions. Review the file before sharing.
 
 ## Translations
 

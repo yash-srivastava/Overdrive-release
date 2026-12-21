@@ -1,5 +1,6 @@
 package com.overdrive.app.ui.fragment
 
+import com.overdrive.app.diagnostics.WorkTrace
 import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -812,10 +813,15 @@ class DashboardFragment : Fragment() {
         val generation = viewGeneration
         val executor = metricsExecutor ?: Executors.newSingleThreadExecutor()
             .also { metricsExecutor = it }
+        val flow = WorkTrace.submit()
         executor.execute {
-            val result = fetchVehicleStatus()
+            if (flow != null) WorkTrace.enter(flow)
+            val result = try { fetchVehicleStatus() } finally { if (flow != null) WorkTrace.leave(flow) }
             mainHandler.post {
-                if (!isAdded || view == null || generation != viewGeneration) return@post
+                if (!isAdded || view == null || generation != viewGeneration) {
+                    if (flow != null) WorkTrace.dashboard(flow, false, false, result is DashboardStatusResult.Available)
+                    return@post
+                }
                 val previousVehicleState = dashboardState.vehicle
                 val previousRangePreference = personalizedRangeFirst
                 if (result is DashboardStatusResult.Available) {
@@ -825,10 +831,10 @@ class DashboardFragment : Fragment() {
                 skeleton?.markLoaded(R.id.vehicleSocSkeleton)
                 skeleton?.markLoaded(R.id.vehicleRangeSkeleton)
                 // Most polls return the same values; skip the repaint and SOC gauge animation then.
-                if (dashboardState.vehicle != previousVehicleState
-                    || personalizedRangeFirst != previousRangePreference) {
-                    renderVehicleState()
-                }
+                val changed = dashboardState.vehicle != previousVehicleState ||
+                    personalizedRangeFirst != previousRangePreference
+                if (changed) renderVehicleState()
+                if (flow != null) WorkTrace.dashboard(flow, true, changed, result is DashboardStatusResult.Available)
                 if (dashboardResumed) {
                     mainHandler.postDelayed(statusRefreshRunnable, STATUS_REFRESH_MS)
                 }

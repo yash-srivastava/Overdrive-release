@@ -58,6 +58,7 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
     private val window = AtomicLong()
     private val emitted = AtomicLong()
     private val current = ThreadLocal<Span>()
+    val flow = ThreadLocal<WorkTrace.Handoff>()
     fun currentSpan() = current.get()
     val pending get() = queue.size
     @Volatile var closed = false
@@ -72,11 +73,13 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         var streamStartNs = -1L
         var upgraded = false
         var peerDisconnected = false
+        var queueNs = -1L
     }
 
     fun begin(site: String, kind: String, operation: String): Span {
         val span = Span(this, site, kind, operation, clock.nanos(), clock.threadCpuNanos(),
             sequence.incrementAndGet(), current.get())
+        if (kind == "http") flow.get()?.let { span.queueNs = it.started - it.queued }
         current.set(span)
         return span
     }
@@ -103,9 +106,12 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
             if (span.peerDisconnected) put("peerDisconnected", true)
             if (span.streamStartNs < 0) put("cpuNs", (clock.threadCpuNanos() - span.cpu).coerceAtLeast(0))
             else put("monoNs", end).put("streamNs", completed - end)
+            if (span.queueNs >= 0) put("queueNs", span.queueNs)
             put("startedNs", span.start)
             if (slow) flag("slow_operation")
-            if (span.outcome?.let { it != "written" } == true) flag("write_incomplete")
+            if (span.queueNs > 250_000_000) flag("queue_delay")
+            if (span.outcome?.let { it != "written" } == true) flag(
+                if (span.kind == "database" && span.operation in writes) "write_incomplete" else "operation_incomplete")
             span.trip?.let { put("trip", it) }
             span.outcome?.let { put("outcome", it) }
             span.link?.let { put("link", it) }
@@ -138,6 +144,7 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
                 .put("epoch", epoch).put("rowSeq", rows.incrementAndGet()).put("seq", sequence.incrementAndGet()).put("severity", levels[severity])
                 .put("module", component.substringBefore('.')).put("component", component.substringAfterLast('.'))
                 .put("site", site).put("category", category).put("event", operation)
+            flow.get()?.let { row.put("flow", it.id) }
             if (span != null) {
                 row.put("trace", "$epoch-${span.root}").put("span", span.number)
                 span.parent?.let { row.put("parent", it.number) }
@@ -184,6 +191,8 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         if (waitMs == 0L) queue.poll() else queue.poll(waitMs, TimeUnit.MILLISECONDS)
 
     companion object {
+        // JDBC execute() is ambiguous without inspecting SQL. Only classify known writes.
+        private val writes = setOf("INSERT", "UPDATE", "update", "batch", "commit")
         private val critical = setOf("session", "metrics", "watchdog", "overhead", "frames")
     }
 }

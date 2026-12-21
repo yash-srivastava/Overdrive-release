@@ -65,6 +65,86 @@ class DebugFeedTest {
         assertEquals("charging_write_pending", capture.poll()!!.getString("anomaly"))
     }
 
+    @Test fun poolQueueTimeAndUpgradeAreSeparateFromSocketLifetime() {
+        DebugTrace.active = capture
+        val ticket = WorkTrace.submit()!!
+        now += 2_000_000_000
+        WorkTrace.enter(ticket)
+        val http = DebugTrace.httpStart()
+        now += 5_000_000
+        DebugTrace.httpStream(true)
+        now += 60_000_000_000
+        DebugTrace.httpEnd(http, -1, null, 0)
+        WorkTrace.leave(ticket)
+        val row = capture.poll()!!
+        assertEquals(101, row.getInt("status"))
+        assertTrue(row.getBoolean("success"))
+        assertEquals(5_000_000, row.getLong("durationNs"))
+        assertEquals(2_000_000_000L, row.getLong("queueNs"))
+        assertEquals(60_000_000_000L, row.getLong("streamNs"))
+        assertEquals("queue_delay", row.getString("anomaly"))
+        assertFalse(row.has("cpuNs"))
+    }
+
+    @Test fun handoffLinksBothRequestsAndExpiresAtSessionBoundary() {
+        DebugTrace.active = capture
+        val token = WorkTrace.submit()!!
+        WorkTrace.enter(token)
+        DebugTrace.loopback()
+        DebugTrace.loopback()
+        WorkTrace.leave(token)
+        WorkTrace.dashboard(token, true, true, true)
+        val rows = generateSequence { capture.poll() }.toList()
+        assertEquals(3, rows.size)
+        assertEquals(1, rows.map { it.getLong("flow") }.distinct().size)
+        assertEquals("rendered", rows.last().getString("outcome"))
+        val next = Capture("other", Detail.EXHAUSTIVE, "app", 12, clock)
+        DebugTrace.active = next
+        WorkTrace.dashboard(token, true, true, true)
+        assertNull(next.poll())
+        assertNull(WorkTrace.database("unexpected method"))
+        WorkTrace.end(WorkTrace.database("executeQuery"), null, true)
+        assertEquals("query", next.poll()!!.getString("event"))
+    }
+
+    @Test fun onlyDefiniteWritesAndCommitsReportIncompleteWrites() {
+        DebugTrace.active = capture
+        for (method in listOf("executeQuery", "prepareStatement", "close", "rollback", "execute", "setAutoCommit",
+                "executeUpdate", "executeLargeUpdate", "executeBatch", "executeLargeBatch", "commit")) {
+            WorkTrace.end(WorkTrace.database(method), IOException("failure"), false)
+            val row = capture.poll()!!
+            assertFalse(row.getBoolean("success"))
+            val write = method.endsWith("Update") || method.endsWith("Batch") || method == "commit"
+            assertEquals(method, if (write) "write_incomplete" else "operation_incomplete", row.getString("anomaly"))
+        }
+        DebugTrace.tripResult(DebugTrace.tripStart(false), Any(), null, 0)
+        assertEquals("write_incomplete", capture.poll()!!.getString("anomaly"))
+    }
+
+    @Test fun supervisorMetadataOnlyFollowsTheObservedPeer() {
+        val first = "CameraDaemon: [2026-01-01 01:02:03.004] PID: 42, UID: 2000\n"
+        val next = first.replace("PID: 42", "PID: 79")
+        val start = "[date] Starting CameraDaemon...\n"
+        val exit = "[date] Daemon exited with code 137 after 19s (attempt 1), retrying in 3s...\n"
+        val log = first + "private\n" + exit + start + next
+        val row = CameraExit.parse(log, 42, 79)!!
+        assertEquals(137, row.getInt("exitStatus"))
+        assertEquals(19L, row.getLong("lifetimeSec"))
+        assertEquals(2, row.length())
+        assertNull(CameraExit.parse(log, 17, 79))
+        assertNull(CameraExit.parse(log, 42, 17))
+        assertNull(CameraExit.parse(log, 42, 42))
+        assertNull(CameraExit.parse(log.dropLast(1), 42, 79))
+        assertNull(CameraExit.parse(log.removePrefix(first), 42, 79))
+        assertNull(CameraExit.parse(log.replace(start, start + start), 42, 79))
+        assertNull(CameraExit.parse(log.replace("137", "256"), 42, 79))
+        assertNull(CameraExit.parse(log.replace("137", "137 private"), 42, 79))
+        val clean = "[date] Daemon exited cleanly (code 0), restarting in 10s...\n"
+        val success = CameraExit.parse(log.replace(exit, clean), 42, 79)!!
+        assertEquals(0, success.getInt("exitStatus"))
+        assertFalse(success.has("lifetimeSec"))
+    }
+
     @Test fun noActiveProbesByDefault() {
         assertNull(DebugTrace.active)
         assertNull(DebugTrace.sampler)
