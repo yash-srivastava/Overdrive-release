@@ -6190,6 +6190,12 @@ public class StorageManager {
         }
     }
 
+    /** True when path is a file under the internal recordings folder. */
+    private boolean isInternalRecordingPath(String path) {
+        File dir = internalRecordingsDir;
+        return path != null && dir != null && path.startsWith(dir.getAbsolutePath() + File.separator);
+    }
+
     /** sm unmount + sm mount of the volume's own id; the came-online hook then re-tests it. */
     private void runWriteFaultRecovery(StorageType type, WriteFault f, String trigger) {
         boolean sd = type == StorageType.SD_CARD;
@@ -13737,6 +13743,11 @@ public class StorageManager {
                                         // not recorder.stopRecording(); see
                                         // setRecordingsStorageType for rationale.
                                         pipeline.stopRecording();
+                                    } else if (pipeline.getRecorder().isRecording()
+                                            && isInternalRecordingPath(enc == null ? null : enc.getCurrentOutputPath())) {
+                                        // A write fault already moved this recording to internal storage.
+                                        logInfo("SD card watchdog: remount FAILED, but the recording is already on "
+                                            + "internal storage; it keeps going");
                                     } else if (pipeline.getRecorder().isRecording()) {
                                         logWarn("SD card watchdog: remount FAILED while recording — "
                                             + "forcing pipeline.stopRecording so internal-fallback setOutputDir "
@@ -13980,6 +13991,11 @@ public class StorageManager {
                                         // not recorder.stopRecording(); see
                                         // setRecordingsStorageType for rationale.
                                         pipeline.stopRecording();
+                                    } else if (pipeline.getRecorder().isRecording()
+                                            && isInternalRecordingPath(enc == null ? null : enc.getCurrentOutputPath())) {
+                                        // A write fault already moved this recording to internal storage.
+                                        logInfo("USB watchdog: remount FAILED, but the recording is already on "
+                                            + "internal storage; it keeps going");
                                     } else if (pipeline.getRecorder().isRecording()) {
                                         logWarn("USB watchdog: remount FAILED while recording — "
                                             + "forcing pipeline.stopRecording so internal-fallback setOutputDir "
