@@ -53,11 +53,20 @@ public class MobileDataKeepAliveGateTest {
         String readState = "state = readKeepAliveDataState(transitionGeneration);\n"
                 + "        if (state == null) {\n            return;\n";
         int state = body.indexOf(readState);
-        int gate = body.indexOf("if (state.shouldRunEnable(tick)) {\n"
-                + "            ShellResult result = execShellResult(\n"
-                + "                    CMD_DATA_ENABLE() + \"; \" + CMD_DATA_ALWAYS_ON(),\n"
-                + "                    DEFAULT_SHELL_TIMEOUT_MS,\n"
-                + "                    () -> isKeepAliveCommitCurrent(transitionGeneration));");
+        int gate = body.indexOf("if (state.shouldRunEnable(tick)) {");
+        int owner = body.indexOf("ShellOwnership ownership = () -> isKeepAliveCommitCurrent(transitionGeneration)");
+        int enable = body.indexOf("execShellResult(CMD_DATA_ENABLE(), DEFAULT_SHELL_TIMEOUT_MS, ownership)");
+        int remaining = body.indexOf("long remaining = deadline - android.os.SystemClock.elapsedRealtime();");
+        int alwaysOnWrite = body.indexOf("execShellResult(CMD_DATA_ALWAYS_ON(), remaining, ownership)");
+        assertTrue(gate > state && owner > gate && enable > owner
+                && remaining > enable && alwaysOnWrite > remaining);
+        assertTrue(body.contains("long deadline = android.os.SystemClock.elapsedRealtime() + DEFAULT_SHELL_TIMEOUT_MS;"));
+        assertTrue(body.contains("&& !com.overdrive.app.config.UnifiedConfigManager.isDataKeepAliveSuppressed();"));
+        assertTrue(body.contains("if (!enable.canceled && remaining > 0L && isShellOwnershipCurrent(ownership))"));
+        assertTrue(body.contains("if (!enable.success && !enable.canceled)"));
+        assertTrue(body.contains("if (!alwaysOn.success && !alwaysOn.canceled)"));
+        assertTrue(body.contains("Mobile-data keepalive (svc data enable) failed:"));
+        assertTrue(body.contains("Mobile-data keepalive (mobile_data_always_on) failed:"));
         assertTrue(start > 0 && suppressed > 0 && generation > suppressed && state > generation);
         // Only a canceled read returns after the read; nothing returns past the shell block.
         assertTrue(gate > state && !body.substring(state + readState.length()).contains("return"));
@@ -98,8 +107,8 @@ public class MobileDataKeepAliveGateTest {
         // Forgotten at each session start and after every enable command the daemon runs.
         assertEquals(3, daemon.split("alwaysOnReadOneAtMs = ", -1).length - 1);
         assertTrue(daemon.indexOf("alwaysOnReadOneAtMs = 0L;\n            MobileDataKeepAliveGate dataAtStart =") > 0);
-        assertTrue(body.indexOf("() -> isKeepAliveCommitCurrent(transitionGeneration));\n"
-                + "            alwaysOnReadOneAtMs = 0L;\n") > gate);
+        assertTrue(body.indexOf("alwaysOnReadOneAtMs = 0L;") > enable
+                && body.indexOf("alwaysOnReadOneAtMs = 0L;") < alwaysOnWrite);
         assertEquals(2, reader.split("telephony = ", -1).length - 1);
         for (String banned : new String[] {"IContentProvider", "Class.forName", "dumpsys"}) {
             assertFalse(banned, reader.contains(banned) || body.contains(banned));
