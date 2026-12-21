@@ -2738,8 +2738,10 @@ object DiLink5ClusterCast {
                     publishActive()
                 }
             }
-            // #1687: yield to CarPlay's cluster map (focus_map=2) and reclaim when it leaves.
+            // #1687: yield to CarPlay's cluster map (focus_map=2) and reclaim when it leaves. Custom Layouts keeps the
+            // cluster instead: a phone map is reclaimed at once, at the arbiter's pace.
             if (live.sealion7Hdmi) {
+                val customLayouts = target.kind == SessionKind.CUSTOM
                 CarPlayClusterArbiter.start(
                     expectedGeneration,
                     isLive = { phase == SessionPhase.ACTIVE && isCurrent(expectedGeneration, pkg) },
@@ -2749,6 +2751,7 @@ object DiLink5ClusterCast {
                                 DiLink5InstrumentFullSession.reassert(context, expectedGeneration)
                         }
                     },
+                    keep = { CarPlayClusterArbiter.keepsCluster(customLayouts) },
                 )
             }
             completeStart(expectedGeneration, success = true, reason = "")
@@ -5742,8 +5745,8 @@ object DiLink5ClusterCast {
 
     private fun releaseInstrumentMode(live: Session?): Boolean {
         if (live?.sealion7Hdmi != true) return true
-        // Read before stop() drops the watch: yielded means CarPlay's map holds the cluster (#1687).
-        val carPlayHoldsCluster = CarPlayClusterArbiter.status(live.generation)?.yielded == true
+        // Read before stop() drops the watch: a yield, or a kept session's phone map, means that map holds the cluster (#1687).
+        val carPlayHoldsCluster = CarPlayClusterArbiter.status(live.generation)?.phoneHoldsCluster == true
         CarPlayClusterArbiter.stop(live.generation)
         val context = CameraDaemon.getAppContext() ?: return false
         return DiLink5InstrumentFullSession.release(context, live.generation, readCurrentBootId(), carPlayHoldsCluster)
