@@ -18,6 +18,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 object DaemonFeed {
     private val subscribed = AtomicBoolean()
 
+    internal fun previousExit(value: String?, expected: Int): JSONObject? {
+        if (expected <= 0 || value == null || value.length > 40) return null
+        val parts = value.split(',')
+        if (parts.size != 3 || parts[0].toIntOrNull() != expected) return null
+        val status = parts[1].toIntOrNull()?.takeIf { it in 0..255 } ?: return null
+        val lifetime = parts[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
+        return JSONObject().put("previousPid", expected).put("exitStatus", status).put("lifetimeSec", lifetime)
+    }
+
     @JvmStatic fun serve(socket: Socket, input: BufferedReader, output: PrintWriter, request: JSONObject) {
         socket.use {
             if (!subscribed.compareAndSet(false, true)) return
@@ -34,7 +43,14 @@ object DaemonFeed {
                     DebugTrace.active = capture
                     DebugTrace.sampler = sampler
                     try {
-                        capture.event("session", "connected", site = "diagnostics.DaemonFeed#serve") { put("system", systemInfo()) }
+                        capture.event("session", "connected", site = "diagnostics.DaemonFeed#serve") {
+                            put("system", systemInfo())
+                            val previous = request.optInt("previousPid", 0)
+                            if (previous != capture.pid && previous > 0) {
+                                put("processChanged", true)
+                                put("supervisor", previousExit(System.getenv("OD_PREVIOUS_CAMERA_EXIT"), previous))
+                            }
+                        }
                         while (true) {
                             val command = input.boundedLine(8)
                             if (command != "next" && command != "stop") break
@@ -94,6 +110,7 @@ internal class FeedReader(private val capture: Capture, private val changed: (Bo
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         var connected = false
         var attempted = false
+        var previousPid = 0
         while (!stopping) {
             try {
                 Socket().use { socket ->
@@ -104,7 +121,7 @@ internal class FeedReader(private val capture: Capture, private val changed: (Bo
                     val output = PrintWriter(socket.getOutputStream(), true)
                     val nonce = UUID.randomUUID().toString()
                     output.println(JSONObject().put("command", "DEBUG_STREAM").put("session", capture.id)
-                        .put("challenge", nonce).put("detail", capture.detail.name).toString())
+                        .put("challenge", nonce).put("previousPid", previousPid).put("detail", capture.detail.name).toString())
                     val hello = RemoteDevViewBridgeAuth.verify(input.boundedLine(4096))
                     check(hello.request.getString("debugChallenge") == nonce)
                     if (stopping) return
@@ -123,6 +140,7 @@ internal class FeedReader(private val capture: Capture, private val changed: (Bo
                             if (line == ".") break
                             check(++n <= if (end) 1024 else 512)
                             val row = JSONObject(line)
+                            if (row.optString("event") == "connected") previousPid = row.optInt("pid")
                             if (capture.receive(row, end) && end && row.optString("event") == "disconnected") {
                                 acknowledged = true
                             }

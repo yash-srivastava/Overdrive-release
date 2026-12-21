@@ -81,6 +81,8 @@ object DebugTrace {
             path.startsWith("/api/stream/") -> "stream"
             path.startsWith("/api/recording") -> "recording"
             path.startsWith("/api/surveillance") -> "surveillance"
+            path.startsWith("/api/trips/bootstrap") -> "trips_bootstrap"
+            path.startsWith("/api/trips/range") -> "trips_range"
             path.startsWith("/api/trips") -> "trips"
             path.startsWith("/api/performance") -> "performance"
             path.startsWith("/api/") -> "otherApi"
@@ -94,7 +96,7 @@ object DebugTrace {
         if (pending > 0) span.owner.event("concurrency", "http_queue", if (pending > 16) 3 else 1, span.site) {
             put("pending", pending)
         }
-        finish(span, error, status)
+        finish(span, error, if (span.upgradeNs >= 0) 101 else status)
     }
 
     @JvmStatic fun fatal(error: Throwable) {

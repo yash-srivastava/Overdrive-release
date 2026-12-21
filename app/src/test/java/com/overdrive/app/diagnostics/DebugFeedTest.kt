@@ -50,6 +50,57 @@ class DebugFeedTest {
         assertEquals("charging_write_pending", capture.poll()!!.getString("anomaly"))
     }
 
+    @Test fun poolQueueTimeAndUpgradeAreSeparateFromSocketLifetime() {
+        DebugTrace.active = capture
+        val ticket = WorkTrace.submit()!!
+        now += 2_000_000_000
+        WorkTrace.enter(ticket)
+        val http = DebugTrace.httpStart()
+        now += 5_000_000
+        WorkTrace.upgrade()
+        now += 60_000_000_000
+        DebugTrace.httpEnd(http, -1, null, 0)
+        WorkTrace.leave(ticket)
+        val row = capture.poll()!!
+        assertEquals(101, row.getInt("status"))
+        assertTrue(row.getBoolean("success"))
+        assertEquals(5_000_000, row.getLong("durationNs"))
+        assertEquals(2_000_000_000L, row.getLong("queueNs"))
+        assertEquals(60_000_000_000L, row.getLong("streamNs"))
+        assertEquals("queue_delay", row.getString("anomaly"))
+        assertFalse(row.has("cpuNs"))
+    }
+
+    @Test fun handoffLinksBothRequestsAndExpiresAtSessionBoundary() {
+        DebugTrace.active = capture
+        val token = WorkTrace.submit()!!
+        WorkTrace.enter(token)
+        DebugTrace.loopback()
+        DebugTrace.loopback()
+        WorkTrace.leave(token)
+        WorkTrace.dashboard(token, true, true, true)
+        val rows = generateSequence { capture.poll() }.toList()
+        assertEquals(3, rows.size)
+        assertEquals(1, rows.map { it.getLong("flow") }.distinct().size)
+        assertEquals("rendered", rows.last().getString("outcome"))
+        val next = Capture("other", Detail.EXHAUSTIVE, "app", 12, clock)
+        DebugTrace.active = next
+        WorkTrace.dashboard(token, true, true, true)
+        assertNull(next.poll())
+        assertNull(WorkTrace.database("unexpected method"))
+        WorkTrace.end(WorkTrace.database("executeQuery"), null, true)
+        assertEquals("query", next.poll()!!.getString("event"))
+    }
+
+    @Test fun supervisorMetadataOnlyFollowsTheObservedPeer() {
+        assertNull(DaemonFeed.previousExit(null, 42))
+        assertNull(DaemonFeed.previousExit("42,137,19", 17))
+        assertNull(DaemonFeed.previousExit("42,42,19,private", 42))
+        val row = DaemonFeed.previousExit("42,137,19", 42)!!
+        assertEquals(137, row.getInt("exitStatus"))
+        assertFalse(row.has("cause"))
+    }
+
     @Test fun noActiveProbesByDefault() {
         assertNull(DebugTrace.active)
         assertNull(DebugTrace.sampler)

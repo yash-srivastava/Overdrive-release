@@ -657,6 +657,7 @@ class GlassWidgetsOverlayService : Service() {
         settings?.let { placeWindow(it, update = false) }
         try {
             windowManager.addView(h, params)
+            com.overdrive.app.diagnostics.WorkTrace.state(3, true)
         } catch (e: Exception) {
             Log.e(TAG, "addView failed: ${e.message}")
             h.release()
@@ -672,7 +673,10 @@ class GlassWidgetsOverlayService : Service() {
         lp = null
         if (surface === v) surface = null
         v.release()
-        try { windowManager.removeView(v) } catch (_: Exception) { }
+        try {
+            windowManager.removeView(v)
+            com.overdrive.app.diagnostics.WorkTrace.state(3, false)
+        } catch (_: Exception) { }
     }
 
     /** Anchor the stack by its glass, not its window: the widgets' shadow margins are left out of the offsets. */

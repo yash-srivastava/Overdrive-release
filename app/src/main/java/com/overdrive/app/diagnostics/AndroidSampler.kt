@@ -54,6 +54,7 @@ internal class AndroidSampler(
     val inference = TimingWindow("ai.YoloDetector#detect")
     private val windows = if (daemon) listOf(swaps, inference) else listOf(ui, swaps, inference)
     private var pingMs = 0L
+    private var reported = false
     @Volatile private var waiting = false
     private val ack = Runnable { waiting = false }
     private lateinit var worker: Handler
@@ -99,10 +100,12 @@ internal class AndroidSampler(
             if (main != null && !waiting) {
                 pingMs = SystemClock.uptimeMillis()
                 waiting = true
+                reported = false
                 main.post(ack)
             } else if (main != null) {
                 val lag = SystemClock.uptimeMillis() - pingMs
-                if (lag >= 1000) {
+                if (lag >= 1000 && !reported) {
+                    reported = true
                     val frames = main.looper.thread.stackTrace
                     event("watchdog", "main", 3, "runtime.Looper#dispatch") {
                         put("delayMs", lag).put("anomaly", "main_stall")
@@ -152,8 +155,10 @@ internal class AndroidSampler(
         } else sample.put("cpuPct", pct)
         if (trafficAvailable) {
             try {
-                sample.put("uidRxBytes", TrafficStats.getUidRxBytes(Process.myUid()))
-                    .put("uidTxBytes", TrafficStats.getUidTxBytes(Process.myUid()))
+                val rx = TrafficStats.getUidRxBytes(Process.myUid())
+                val tx = TrafficStats.getUidTxBytes(Process.myUid())
+                if (rx < 0 || tx < 0) trafficAvailable = false
+                else sample.put("uidRxBytes", rx).put("uidTxBytes", tx)
             } catch (_: Exception) {
                 trafficAvailable = false
             }

@@ -1,5 +1,6 @@
 package com.overdrive.app.notifications;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -182,9 +183,12 @@ public final class NotificationBus {
         try {
             executor.execute(() -> {
                 for (Sink s : sinks) {
+                    Object trace = WorkTrace.start(2);
                     try {
                         s.onNotification(event);
+                        if (trace != null) WorkTrace.end(trace, null, true);
                     } catch (Throwable t) {
+                        if (trace != null) WorkTrace.end(trace, t, false);
                         // never let one sink kill the others
                         System.err.println("NotificationBus: sink error: " + t.getMessage());
                     }

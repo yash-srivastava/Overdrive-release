@@ -58,6 +58,8 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
     private val window = AtomicLong()
     private val emitted = AtomicLong()
     private val current = ThreadLocal<Span>()
+    val flow = ThreadLocal<WorkTrace.Handoff>()
+    fun currentSpan() = current.get()
     val pending get() = queue.size
     @Volatile var closed = false
 
@@ -68,11 +70,14 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         var route: String? = null
         var trip: Long? = null
         var outcome: String? = null
+        var upgradeNs = -1L
+        var queueNs = -1L
     }
 
     fun begin(site: String, kind: String, operation: String): Span {
         val span = Span(this, site, kind, operation, clock.nanos(), clock.threadCpuNanos(),
             sequence.incrementAndGet(), current.get())
+        if (kind == "http") flow.get()?.let { span.queueNs = it.started - it.queued }
         current.set(span)
         return span
     }
@@ -80,7 +85,9 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
     fun end(span: Span, error: Throwable?, status: Int?, size: Long? = null) {
         if (span.parent == null) current.remove() else current.set(span.parent)
         if (closed) return
-        val duration = clock.nanos() - span.start
+        val completed = clock.nanos()
+        val end = if (span.upgradeNs >= 0L) span.upgradeNs else completed
+        val duration = end - span.start
         val slow = duration >= when (span.kind) {
             "database", "disk" -> 100_000_000L
             "render", "camera" -> 50_000_000L
@@ -93,10 +100,14 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         }
         event(span.kind, span.operation, level, span.site, error, span = span, force = true) {
             put("durationNs", duration)
-            put("cpuNs", (clock.threadCpuNanos() - span.cpu).coerceAtLeast(0))
+            if (span.upgradeNs < 0) put("cpuNs", (clock.threadCpuNanos() - span.cpu).coerceAtLeast(0))
+            else put("monoNs", end).put("streamNs", completed - end)
+            if (span.queueNs >= 0) put("queueNs", span.queueNs)
             put("startedNs", span.start)
             if (slow) flag("slow_operation")
-            if (span.outcome?.let { it != "written" } == true) flag("write_incomplete")
+            if (span.queueNs > 250_000_000) flag("queue_delay")
+            if (span.outcome?.let { it != "written" } == true) flag(
+                if (span.kind == "database") "write_incomplete" else "operation_incomplete")
             span.trip?.let { put("trip", it) }
             span.outcome?.let { put("outcome", it) }
             span.link?.let { put("link", it) }
@@ -129,6 +140,7 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
                 .put("epoch", epoch).put("rowSeq", rows.incrementAndGet()).put("seq", sequence.incrementAndGet()).put("severity", levels[severity])
                 .put("module", component.substringBefore('.')).put("component", component.substringAfterLast('.'))
                 .put("site", site).put("category", category).put("event", operation)
+            flow.get()?.let { row.put("flow", it.id) }
             if (span != null) {
                 row.put("trace", "$epoch-${span.root}").put("span", span.number)
                 span.parent?.let { row.put("parent", it.number) }

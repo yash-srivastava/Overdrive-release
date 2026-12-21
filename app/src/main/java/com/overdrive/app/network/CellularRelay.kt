@@ -206,6 +206,7 @@ object CellularRelay {
                     if (isCurrent(epoch)) {
                         cell = network
                         log.info(TAG, "cellular available for relay")
+                        com.overdrive.app.diagnostics.WorkTrace.state(2, true)
                     }
                 }
             }
@@ -214,6 +215,7 @@ object CellularRelay {
                     if (isCurrent(epoch)) {
                         if (cell == network) cell = null
                         log.info(TAG, "cellular lost for relay")
+                        com.overdrive.app.diagnostics.WorkTrace.state(2, false)
                     }
                 }
             }
