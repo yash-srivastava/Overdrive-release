@@ -187,14 +187,15 @@ public class RemoteAccessMessageCodesTest {
     }
 
     @Test
-    public void serverCatalogMatchesThePageCatalogPlaceholders() throws Exception {
+    public void serverCatalogHasEveryPageKeyWithTheSamePlaceholders() throws Exception {
         JSONObject page = catalog("web/i18n", "en").getJSONObject("remote_access").getJSONObject("server");
         JSONObject server = catalog("server-i18n", "en").getJSONObject("remote_access").getJSONObject("server");
-        for (Iterator<String> keys = server.keys(); keys.hasNext(); ) {
+        for (Iterator<String> keys = page.keys(); keys.hasNext(); ) {
             String key = keys.next();
-            assertTrue(key, page.has(key));
+            assertTrue(key, server.has(key));
             assertEquals(key, placeholders(page.getString(key)), placeholders(server.getString(key)));
         }
+        assertEquals(page.length(), server.length());
     }
 
     @Test
