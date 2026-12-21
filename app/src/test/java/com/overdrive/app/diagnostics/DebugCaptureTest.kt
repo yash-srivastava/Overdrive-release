@@ -42,6 +42,52 @@ class DebugCaptureTest {
         assertEquals(0, capture.pending)
     }
 
+    @Test fun strongerIncidentsPreemptFollowUpAndCooldownAndSurviveLaterNoise() {
+        val root = folder.newFolder()
+        SessionJournal(root, "one", 16L * 1024 * 1024).use { journal ->
+            fun append(second: Int, level: Int) {
+                now = second * 1_000_000_000L
+                capture.event("session", "test", level) { if (level == 3) put("anomaly", "slow_frame") }
+                journal.append(capture.poll()!!)
+            }
+            append(0, 3)
+            append(5, 4)
+            java.util.zip.GZIPInputStream(File(journal.directory, "incident.z").inputStream()).bufferedReader().use {
+                assertEquals(5_000_000_000L, JSONObject(it.readLine()).getLong("triggerNs"))
+            }
+            append(40, 5)
+            append(140, 4)
+            append(240, 3)
+            journal.finish("stopped")
+        }
+        val context = contents(SessionJournal.history(root).single()).getValue("context.jsonl").trim().lines()
+        assertEquals(40_000_000_000L, JSONObject(context.first()).getLong("triggerNs"))
+        assertEquals(listOf("WARN", "ERROR", "FATAL"), context.drop(1).map { JSONObject(it).getString("severity") })
+    }
+
+    @Test fun remoteCrashEvictsOrdinaryRowAndDoesNotReleaseLocalCrashWait() {
+        capture.event("session", "uncaught", 5)
+        repeat(511) { capture.event("session", "normal") }
+        val remote = Capture("one", Detail.EXHAUSTIVE, "camera", 98, clock)
+        remote.event("session", "uncaught", 5)
+        assertTrue(capture.receive(remote.poll()!!))
+        assertEquals(1L, capture.drops.get())
+        val rows = generateSequence { capture.poll() }.toList()
+        assertEquals(512, rows.size)
+        assertEquals("camera", rows.last().getString("process"))
+        SessionJournal(folder.newFolder(), "one", 16L * 1024 * 1024).use { journal ->
+            journal.append(rows.last())
+            assertEquals(1L, journal.crashFlushed.count)
+            assertTrue(File(journal.directory, "incident.part").mkdir())
+            now += 100_000_000_000L
+            rows.first().put("monoNs", now)
+            assertThrows(IOException::class.java) { journal.append(rows.first()) }
+            assertEquals(0L, journal.crashFlushed.count)
+            val lines = journal.directory.listFiles()!!.single { it.extension == "jsonl" }.readLines()
+            assertEquals(listOf("camera", "app"), lines.map { JSONObject(it).getString("process") })
+        }
+    }
+
     @Test fun contextSurvivesRotationAndExcludesDistantEvents() {
         val root = folder.newFolder()
         SessionJournal(root, "one", 16L * 1024 * 1024, 1024).use { journal ->
