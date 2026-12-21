@@ -550,6 +550,42 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v73.1: Update Notice in the Launcher, Air Vents & Automation Run History
+
+#### 🏠 OverDrive Launcher
+
+- **Update notice** — When a newer OverDrive release is out, the launcher shows an **OverDrive X.Y · Update** chip while parked. Its sheet shows what's new and installs the update when you tap it.
+- **Air vents** — On cars with electric vents, the climate panel has Vents cards for each side, a mode row and, in Free mode, a pad to aim each vent.
+- **Seats with a third level** — Seat heating and ventilation offer off and 1–3 on seats that have a third level, and 1–2 elsewhere. The third level no longer reads as off.
+- **Panes** — A **Size** per app (50–150 % or Auto) next to Fit, also in Layouts & panes, so a pane app's controls fit a small tile.
+- **PM2.5** — A single PM2.5 reading on the status strip says whether it's inside or outside.
+
+##### 🎛️ Custom Layouts
+
+- **Sealion 7** — When the car doesn't show the HDMI window, the hosted mode now takes over properly.
+
+#### 🚗 OverDrive Core
+
+- **Automation run history** — Each automation shows its last run and a history: what started it, how it ended, and which step failed and why.
+- **Steering-wheel keys in automations** — An automation can run on a steering-wheel key press (short or long), and then replaces that key's mapping. New media and car-key actions, and conditions for what's playing and the cluster projection. Needs steering-wheel key capture, so not on DiLink 5.
+- **App running condition** — On while an app is running, on screen or in the background.
+- **Hands-free cloud voice** — Shorter spoken replies, and you can end the talk by saying so. A short first word is no longer cut off, and one missed answer or a short outage no longer ends the conversation; a cue tells you the microphone opened again.
+- **Assistant speaks as** — A new setting (male, female or not specified) for languages where the speaker's gender changes the words, such as Thai or Portuguese.
+- **Voice navigation** — With one map app on the car, OverDrive opens it directly instead of Android's app chooser.
+- **Save one camera** — Save just one camera of the grid as its own video from a time range, with or without sound (up to 15 minutes). Works with DiLink 5 clips too.
+- **Muse** — Switch a token between read-only and control without making a new one. Muse is told its access when it connects.
+- **Sealion 7 cluster apps** — Touches on the projection preview reach the app on the cluster, and the cluster keyboard switches itself on.
+- **SafeKeep** — OneDrive no longer asks you to sign in again when an upload link expires. Queued backups start again when the network changes, and a local-network destination says it's waiting for Wi-Fi or VPN. SFTP backups pause for 30 seconds when the server can't be reached.
+- **DiLink 5 in miles** — The dashboard odometer shows the right value on cars set to miles.
+- **PM2.5** — A "not available" answer from the car no longer shows as a red reading, and the cloud's outside air state isn't shown as a value.
+- **SD card on Android 10** — Recordings on the card show up in the media library.
+- **Privacy and logs** — Exported support logs hide full VINs and the remaining tunnel IDs.
+- **Spanish** — The Spanish translation is complete.
+
+#### 🙏 Thanks
+
+Thanks to [K02ncha1K0](https://github.com/K02ncha1K0) for the hands-free voice improvements, the speaker setting and the map app fix, [batista16](https://github.com/batista16) for saving one camera of the grid, [paalkr](https://github.com/paalkr) for steering-wheel keys in automations, [JSanchezFDZ](https://github.com/JSanchezFDZ) for completing Spanish, and [Obegg](https://github.com/Obegg) for the SafeKeep, SD card, Sentry and log privacy fixes.
+
 ### v73.0: Muse, Your AI Agent for the Car, Voice With Any AI Provider & Steering-Wheel Key Capture
 
 #### 🏠 OverDrive Launcher
