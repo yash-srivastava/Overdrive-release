@@ -253,7 +253,8 @@ public class RecordingsApiHandler {
 
         if (path.startsWith("/video/id/")) {
             String recordingId = stripQuery(path.substring("/video/id/".length()));
-            streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader);
+            boolean playback = "1".equals(queryParams(path).get("playback"));
+            streamVideoById(out, recordingId, rangeHeader, ifNoneMatchHeader, playback);
             return true;
         }
 
@@ -1563,11 +1564,11 @@ public class RecordingsApiHandler {
             return;
         }
 
-        streamVideoFile(out, file, rangeHeader, ifNoneMatchHeader);
+        streamVideoFile(out, file, rangeHeader, ifNoneMatchHeader, false);
     }
 
     private static void streamVideoById(OutputStream out, String recordingId,
-                                        String rangeHeader, String ifNoneMatchHeader) throws Exception {
+                                        String rangeHeader, String ifNoneMatchHeader, boolean playback) throws Exception {
         if (!validRecordingId(recordingId)) {
             HttpResponse.sendError(out, 400, Messages.get("errors.recordings_invalid_filename"));
             return;
@@ -1587,23 +1588,24 @@ public class RecordingsApiHandler {
             HttpResponse.sendError(out, 410, Messages.get("errors.recordings_file_no_longer_accessible"));
             return;
         }
-        streamVideoFile(out, file, rangeHeader, ifNoneMatchHeader);
+        streamVideoFile(out, file, rangeHeader, ifNoneMatchHeader, playback);
     }
 
     private static void streamVideoFile(OutputStream out, File file, String rangeHeader,
-                                        String ifNoneMatchHeader) throws Exception {
-        // Conditional GET: if the client's cached copy matches our ETag,
-        // skip re-streaming. Tag is "<length>-<mtime>" so any append/replace
-        // invalidates without us needing a content hash.
-        String etag = buildVideoEtag(file);
+                                        String ifNoneMatchHeader, boolean playback) throws Exception {
+        // A byte range cached for playback must never be reused for an original download.
+        long length = RemovableStorageFs.length(file);
+        String etag = "\"" + (playback ? "play1-" : "") + length + "-" + RemovableStorageFs.lastModified(file) + "\"";
         if (ifNoneMatchHeader != null && etagMatches(ifNoneMatchHeader, etag)) {
             HttpResponse.sendNotModified(out, etag);
             return;
         }
 
         try {
-            long[] range = HttpResponse.parseSingleByteRange(rangeHeader, RemovableStorageFs.length(file));
-            if (range != null) {
+            long[] range = HttpResponse.parseSingleByteRange(rangeHeader, length);
+            if (playback) {
+                HttpResponse.sendPlayback(out, file, length, range, etag);
+            } else if (range != null) {
                 HttpResponse.sendVideoRange(out, file, range[0], range[1], etag);
             } else {
                 HttpResponse.sendVideo(out, file, etag);
@@ -1619,15 +1621,6 @@ public class RecordingsApiHandler {
             // File disappeared between check and read (SD card unmount)
             HttpResponse.sendError(out, 410, Messages.get("errors.recordings_file_no_longer_accessible"));
         }
-    }
-
-    /**
-     * Build a strong ETag for a video file from its size and mtime. Anything
-     * that mutates the file (replacement, append, ext-storage rotation)
-     * changes at least one of these, invalidating the client's cache.
-     */
-    private static String buildVideoEtag(File file) {
-        return "\"" + RemovableStorageFs.length(file) + "-" + RemovableStorageFs.lastModified(file) + "\"";
     }
 
     /**

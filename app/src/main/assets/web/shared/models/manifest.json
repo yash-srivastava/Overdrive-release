@@ -1,5 +1,5 @@
 {
-  "version": 20,
+  "version": 21,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -175,6 +175,27 @@
         "verifiedOn": "2026-12-10"
       },
       "nominalKwh": 56.64
+    },
+    {
+      "id": "qin-l-dmi",
+      "forwardAxis": "+Z",
+      "name": "BYD Qin L DM-i",
+      "file": "seal.glb",
+      "sizeBytes": 1653240,
+      "sha256": "1030260cb7dc6b4483cc4f5fd2feb4746870234a87ee3ccf7f3d71e7bd0178fe",
+      "bundled": true,
+      "phev": true,
+      "batteryChemistry": "lfp",
+      "batteryChemistryEvidence": {
+        "authority": "BYD",
+        "technology": "blade",
+        "nominalKwh": 15.874,
+        "configuration": "Qin L DM-i 120 km Advanced 15.87 kWh BYD Blade Battery (15.874 kWh nominal)",
+        "sourceUrl": "https://byd.com.jo/node/900",
+        "verifiedOn": "2026-12-21"
+      },
+      "nominalKwh": 15.874,
+      "packKwh": [10.08, 15.874]
     },
     {
       "id": "dolphin",

@@ -44,6 +44,7 @@ public final class BleAdvertisementProbe {
         if (!probeAllowed()) return result("monitoring_on");
         if (!BUSY.compareAndSet(false, true)) return result("busy");
         try {
+            if (!probeAllowed()) return result("monitoring_on");
             if (SystemClock.elapsedRealtime() < nextAllowedMs) return result("busy");
             try {
                 return scan(new ParcelUuid(uuid));
@@ -54,6 +55,8 @@ public final class BleAdvertisementProbe {
             BUSY.set(false);
         }
     }
+
+    static boolean busy() { return BUSY.get(); }
 
     private static boolean probeAllowed() {
         return allowsDiagnostic(RemoteAccessSettings.read(), BluetoothAccessMonitor.hasCollector(),

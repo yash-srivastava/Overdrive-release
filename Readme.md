@@ -90,6 +90,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
 - **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Events also offers **Mark all watched** to mark every indexed recording regardless of the current page or active filters. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters. The shared Events and Parking clip player supports 0.1×–10.0× playback speed: use the slider, −/+ buttons or [ / ] shortcuts for 0.1× steps, or tap a preset. In browser fullscreen, Playlist settings and the keyboard shortcut reference (where available) sit above the playback controls without reducing the space reserved for the picture.
+  - For paired events, choose the 360° recording, a windshield recording or the whole event. **Save excerpt** copies a selected interval to Replays while parked. A grid copy can include footage from the previous keyframe. Choosing a single camera requires a compatible recording and re-encodes the selected tile. Download the saved file from Replays.
 
 ### SafeKeep backups
 
@@ -179,6 +180,8 @@ the dashboard over WireGuard is optional and disabled by default.
 | Zrok | Remote access over the internet | Available through the zrok HTTPS share |
 | Tailscale | Devices connected to the same tailnet | Available through Tailscale |
 | WireGuard | The car reaching services on a private network (such as MQTT) | Off by default; enable dashboard access in WireGuard settings if needed |
+
+When a recording takes more than three seconds to load its metadata, the web player can switch to segmented playback. **Retry** opens the original MP4. Both options use the recording's original bitrate.
 
 ### Local Network (LAN)
 Access at `http://<car-ip>:8080` when on the same WiFi. Zero setup, fastest streaming.

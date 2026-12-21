@@ -29,6 +29,7 @@
     <string name="glass_card_target">יעד טעינה</string>
     <string name="glass_card_lock">נעילה</string>
     <string name="glass_card_boot">תא מטען</string>
+    <string name="glass_card_clock">שעון</string>
     <string name="glass_card_windows">חלונות</string>
     <string name="glass_card_find_car">מציאת רכב</string>
     <string name="glass_card_app">אפליקציה</string>
@@ -100,7 +101,11 @@
     <string name="glass_card_bluetooth">בלוטות׳</string>
     <string name="glass_card_bt">BT</string>
     <string name="glass_card_nothing_playing">שום דבר לא מתנגן</string>
+    <!-- audiosrc: the Music card's source chip when no source is known yet; a tap opens the source picker -->
+    <string name="glass_card_source">מקור</string>
     <string name="glass_card_open_music">הקש לפתיחת המוזיקה</string>
+    <!-- Nothing playing, with the music app the card opens: "Tap to open Radio" -->
+    <string name="glass_card_open_app">הקש לפתיחת %1$s</string>
 
     <!-- Trip -->
     <string name="glass_card_live">חי</string>
@@ -170,6 +175,14 @@
     <!-- A key's state line for a few seconds after its command did not happen -->
     <string name="glass_card_not_confirmed">לא אושר</string>
     <string name="glass_card_not_on_car">לא קיים ברכב זה</string>
+    <!-- A tap on a car control while the launcher can't reach the OverDrive app: nothing was sent (nor will be later).
+         A full form where it fits, a short one on a small key. -->
+    <string name="glass_card_waiting_core">ממתין ל-OverDrive…</string>
+    <string name="glass_card_waiting_short">ממתין…</string>
+    <!-- While the OverDrive app is away, a card's readings are captioned with the time they were taken (after the card's
+         name, in its small capitals): %1$s is "18:42", "6:42 PM", "Tue 18:42" or "3 Dec". The weather card says when its
+         forecast is from the same way once it is old. -->
+    <string name="glass_card_as_of">נכון ל-%1$s</string>
     <!-- The car's own controls (locks, boot, windows, lights) work only in P: a short form on a key, a full one on the card -->
     <string name="glass_card_parked_only">בחניה בלבד</string>
     <string name="glass_card_when_parked">זמין בחניה</string>

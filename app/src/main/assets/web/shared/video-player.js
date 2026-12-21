@@ -33,6 +33,7 @@
                 <video id="videoPlayer" muted playsinline webkit-playsinline preload="auto"></video>
                 <!-- Playback-time lens dewarp canvas. Hidden by default; events.js shows it for raw clips. -->
                 <canvas id="videoDewarpCanvas" aria-hidden="true"></canvas>
+                <img id="clipFrame" class="clip-frame" alt="" hidden>
                 <!-- Quadrant selector. The four AVM cameras are baked into a
                      single MP4 as a 2x2 mosaic (Front=TL, Right=TR, Rear=BL,
                      Left=BR by GpuMosaicRecorder convention). Tapping a
@@ -55,6 +56,11 @@
                     <button type="button" data-quadrant="left" data-i18n-attr="title:events.quadrant_left;aria-label:events.quadrant_left" title="Show left camera" aria-label="Show left camera">
                         <svg viewBox="0 0 24 24"><g class="q2x2"><rect class="qcell" x="3" y="3" width="8" height="8"/><rect class="qcell" x="13" y="3" width="8" height="8"/><rect class="qcell" x="3" y="13" width="8" height="8"/><rect class="qcell lit" x="13" y="13" width="8" height="8"/></g><g class="qdash"><rect class="qcell" x="3" y="3" width="18" height="9"/><rect class="qcell lit" x="3" y="14" width="5" height="7"/><rect class="qcell" x="9.5" y="14" width="5" height="7"/><rect class="qcell" x="16" y="14" width="5" height="7"/></g></svg>
                     </button>
+                </div>
+                <div id="clipStatus" class="clip-status" hidden>
+                    <progress id="clipProgress" aria-hidden="true"></progress>
+                    <span id="clipMessage" role="status"></span>
+                    <button id="clipRetry" type="button" data-i18n="common.retry" hidden>Retry</button>
                 </div>
                 <!-- Events: the camera on screen; tap for the other one at the same moment (events.js toggleSource). -->
                 <button type="button" class="vp-src" id="videoSourceBtn" hidden onclick="BYD.events.toggleSource()" data-i18n-attr="title:tlview.sourceSwitch;aria-label:tlview.sourceSwitch" title="Switch camera source" aria-label="Switch camera source">
@@ -200,6 +206,7 @@
                         --
                     </span>
                 </div>
+                <button type="button" class="btn btn-secondary" id="clipExcerpt" data-i18n="events.clip_excerpt" hidden>Save excerpt</button>
                 <a class="download-btn" id="downloadBtn" href="#" download>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>

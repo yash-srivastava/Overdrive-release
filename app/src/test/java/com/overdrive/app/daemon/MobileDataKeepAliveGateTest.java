@@ -25,8 +25,8 @@ public class MobileDataKeepAliveGateTest {
                 MobileDataKeepAliveGate state = new MobileDataKeepAliveGate(VALUES[d], VALUES[a]);
                 boolean allOn = d == 0 && a == 0;
                 assertEquals(allOn, state.isAllOn());
-                for (long tick = 0; tick <= 90; tick++) {
-                    assertEquals(tick % 30 == 0 || !allOn, state.shouldRunEnable(tick));
+                for (long tick = 0; tick <= 270; tick++) {
+                    assertEquals(tick % WifiKeepAliveGate.BLIND_EVERY_TICKS == 0 || !allOn, state.shouldRunEnable(tick));
                 }
             }
         }

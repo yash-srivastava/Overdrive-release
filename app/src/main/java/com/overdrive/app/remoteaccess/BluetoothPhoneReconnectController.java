@@ -117,6 +117,7 @@ final class BluetoothPhoneReconnectController {
         String reason = "disconnected";
         long lastAttemptMs;
         long lastAttemptOrdinal;
+        long priorityUntil;
         long nextAttemptElapsedMs;
         /** M3 backoff end; honoured only while another roster phone is connected (see readyAt). */
         long backoffUntilElapsedMs;
@@ -166,7 +167,11 @@ final class BluetoothPhoneReconnectController {
     }
 
     /** Called by each existing phone worker; a successful request never fabricates a connection. */
-    synchronized void tick(String address, boolean observedConnected) {
+    void tick(String address, boolean observedConnected) {
+        tick(address, observedConnected, false);
+    }
+
+    synchronized void tick(String address, boolean observedConnected, boolean expedite) {
         Phone phone = phones.get(address);
         if (phone == null || stopped) return;
         long now = clock.elapsedRealtime();
@@ -190,6 +195,7 @@ final class BluetoothPhoneReconnectController {
             return;
         }
         if (independentlyConnected) {
+            phone.priorityUntil = 0;
             phone.nextAttemptElapsedMs = 0;
             phone.backoffUntilElapsedMs = 0;
             phone.attemptCount = 0;
@@ -267,6 +273,11 @@ final class BluetoothPhoneReconnectController {
                 return;
             }
         }
+        // A verified hint only shortens the extended multi-phone wait. Keep shared HFP spacing.
+        if (expedite && !observedConnected) {
+            phone.backoffUntilElapsedMs = 0;
+            phone.priorityUntil = now + 2 * RETRY_INTERVAL_MS;
+        }
         if (now < readyAt(phone) || now < nextGlobalAttempt) {
             set(phone, "waiting", "retry_backoff");
             return;
@@ -339,6 +350,7 @@ final class BluetoothPhoneReconnectController {
                 set(phone, "binding", "profile_loading");
                 return;
             }
+            phone.priorityUntil = 0;
             phone.lastAttemptMs = clock.wallTimeMillis();
             phone.lastAttemptOrdinal = ++attemptOrdinal;
             if (phone.attemptCount < Integer.MAX_VALUE) phone.attemptCount++;
@@ -676,9 +688,10 @@ final class BluetoothPhoneReconnectController {
                     || "unsupported".equals(candidate.state)
                     || "disabled".equals(candidate.state))) continue;
             if (now < readyAt(candidate)) continue;
-            if (selected == null || candidate.lastAttemptOrdinal < oldest) {
+            long order = now < candidate.priorityUntil ? -1 : candidate.lastAttemptOrdinal;
+            if (selected == null || order < oldest) {
                 selected = entry.getKey();
-                oldest = candidate.lastAttemptOrdinal;
+                oldest = order;
             }
         }
         return address.equals(selected);

@@ -1111,6 +1111,24 @@ public class BluetoothPhoneReconnectControllerTest {
         assertEquals(3_000, f.controller.snapshot(PHONE).retryInMs);
     }
 
+    @Test public void beaconShortensBackoffOnlyForDisconnectedPairedPhone() {
+        Fixture f = new Fixture();
+        f.platform.connected.add(OTHER);
+        f.controller.tick(OTHER, true);
+        f.ready();
+        attempt(f, PHONE, 0, 1);
+        f.clock.now = 15_000;
+        f.controller.tick(PHONE, false);
+        f.clock.now = 30_000;
+        f.controller.tick(PHONE, false);
+        assertEquals(15_000, f.controller.snapshot(PHONE).retryInMs);
+        f.controller.tick(OTHER, true, true);
+        assertEquals(2, f.profile.connects);
+        f.controller.tick(PHONE, false, true);
+        assertEquals(3, f.profile.connects);
+        assertEquals("attempt_accepted", f.controller.snapshot(PHONE).reason);
+    }
+
     @Test public void radioRestoreClearsLongBackoffForShortReturnVisits() {
         Fixture f = new Fixture();
         f.platform.connected.add(OTHER);

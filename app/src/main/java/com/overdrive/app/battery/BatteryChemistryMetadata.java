@@ -17,12 +17,14 @@ import java.util.Locale;
 public final class BatteryChemistryMetadata {
     private static final double NOMINAL_KWH_TOLERANCE = 0.11;
     /**
-     * BYD's appointed national distributors, by exact host: their brochures are BYD's own
-     * specification sheets for markets byd.com does not publish (#2095: the Malaysian Seal 6).
-     * Exact hosts only, never a suffix: a distributor's other subdomains are not covered.
+     * BYD's appointed national distributors and country sites, by exact host: their pages are
+     * BYD's own specification sheets for markets byd.com does not publish (#2095: the Malaysian
+     * Seal 6; #2428: the Qin L DM-i on BYD Jordan's site). Exact hosts only, never a suffix:
+     * another subdomain is not covered.
      */
     private static final java.util.Set<String> DISTRIBUTOR_HOSTS =
-            java.util.Collections.singleton("byd.simemotors.my");
+            new java.util.HashSet<>(java.util.Arrays.asList(
+                    "byd.simemotors.my", "byd.com.jo"));
 
     private BatteryChemistryMetadata() {}
 
