@@ -681,7 +681,7 @@ public class UpdateApiHandler {
 
     // ================== Helpers ==================
 
-    private static void writeProgress(String phase, int percent, String message, String error) {
+    static void writeProgress(String phase, int percent, String message, String error) {
         JSONObject r = new JSONObject();
         try {
             r.put("phase", phase);
@@ -695,6 +695,8 @@ public class UpdateApiHandler {
         } catch (Exception e) {
             CameraDaemon.log("UpdateApi: progress write failed: " + e.getMessage());
         }
+        // updnotice: the launcher's update sheet hears it too, pushed over the rails' widgets extension
+        com.overdrive.app.updater.UpdateNotice.progress(phase, percent, message, error);
     }
 
     /**

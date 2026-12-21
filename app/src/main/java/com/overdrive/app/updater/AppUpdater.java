@@ -681,9 +681,54 @@ public class AppUpdater {
 
     private static Request releaseRequest(String path) {
         return new Request.Builder()
-                .url("https://api.github.com/repos/" + GITHUB_REPO + path)
+                .url(releaseBase() + "/repos/" + GITHUB_REPO + path)
                 .header("Accept", "application/vnd.github.v3+json")
                 .build();
+    }
+
+    // ── updnotice: the emulator's release mock (debug builds only) ─────────────────────────────────────────────────
+
+    /** The scratch file an emulator test writes a release mock's base into ("http://127.0.0.1:18765"). */
+    static final String DEBUG_RELEASE_FILE = "lv2_debug_release";
+
+    /** The release API's base: GitHub's; in a debug build the loopback mock {@link #DEBUG_RELEASE_FILE} names, if any. */
+    static String releaseBase() {
+        String mock = debugReleaseBase();
+        return mock != null ? mock : "https://api.github.com";
+    }
+
+    /**
+     * Debug builds only: the loopback release mock an emulator test named in {@link #DEBUG_RELEASE_FILE}, else null.
+     * Always null in a release build (BuildConfig.DEBUG is constant false there).
+     */
+    @androidx.annotation.Nullable
+    public static String debugReleaseBase() {
+        if (!BuildConfig.DEBUG) return null;
+        try {
+            File f = new File(com.overdrive.app.util.ScratchRoot.path(DEBUG_RELEASE_FILE));
+            if (!f.isFile() || f.length() > 64) return null;
+            return loopbackBase(new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Throwable unreadable) {
+            return null;
+        }
+    }
+
+    /** {@code s}, trimmed, when it is exactly {@code http://127.0.0.1:<port>} with a port of 1024..65535; else null. */
+    @androidx.annotation.Nullable
+    static String loopbackBase(@androidx.annotation.Nullable String s) {
+        if (s == null) return null;
+        String t = s.trim();
+        String prefix = "http://127.0.0.1:";
+        if (!t.startsWith(prefix)) return null;
+        String port = t.substring(prefix.length());
+        if (port.isEmpty() || port.length() > 5 || port.charAt(0) == '0') return null;
+        for (int i = 0; i < port.length(); i++) {
+            char c = port.charAt(i);
+            if (c < '0' || c > '9') return null;
+        }
+        int p = Integer.parseInt(port);
+        return p >= 1024 && p <= 65535 ? prefix + port : null;
     }
 
     /**
