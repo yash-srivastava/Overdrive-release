@@ -32,7 +32,8 @@ assert.match(html, /\.dash-grid > \.dash-safekeep-card\s*\{\s*grid-column:\s*1 \
 assert.match(html, /\.dash-safekeep-card\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
 assert.match(cardMarkup, /class="dash-charge-chip" role="status"/);
 assert.match(cardMarkup, /class="dash-primary-btn dash-tile-link"/);
-assert.ok(html.indexOf('safekeep-common.js?v=1') < html.indexOf('safekeep-dashboard.js?v=2'));
+assert.ok(html.includes('safekeep-common.js?v=2'));
+assert.ok(html.indexOf('safekeep-common.js?v=2') < html.indexOf('safekeep-dashboard.js?v=2'));
 assert.ok(html.includes('BYD.safeKeepDashboard.init()'));
 
 const timers = new Map();

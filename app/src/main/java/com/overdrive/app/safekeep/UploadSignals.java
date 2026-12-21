@@ -114,7 +114,7 @@ public final class UploadSignals {
     public Snap capture(long maxAgeMs) {
         Snap s = last;
         long el = android.os.SystemClock.elapsedRealtime();
-        if (s != null && el >= lastAtElapsed && el - lastAtElapsed <= maxAgeMs) return s;
+        if (maxAgeMs > 0 && s != null && el >= lastAtElapsed && el - lastAtElapsed <= maxAgeMs) return s;
         s = read(System.currentTimeMillis());
         last = s;
         lastAtElapsed = el;
