@@ -2,9 +2,6 @@ package com.overdrive.app.diagnostics
 
 import org.json.JSONObject
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.util.zip.GZIPOutputStream
 
 /** Writer-owned. Protect one incident against eviction from the rolling event segments. */
 internal class IncidentHistory(private val directory: File, private val limit: Int = 512 * 1024) {
@@ -50,14 +47,12 @@ internal class IncidentHistory(private val directory: File, private val limit: I
 
     private fun save(complete: Boolean) {
         val temp = File(directory, "incident.part")
-        GZIPOutputStream(temp.outputStream().buffered()).use { sink ->
+        SessionJournal.compress(temp, File(directory, "incident.z")) { sink ->
             val meta = JSONObject().put("triggerNs", trigger).put("clipped", clipped)
                 .put("followUpComplete", complete).put("rows", selected.size)
             sink.write((meta.toString() + "\n").toByteArray())
             selected.forEach { sink.write(it) }
         }
-        Files.move(temp.toPath(), File(directory, "incident.z").toPath(),
-            StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
     }
 
     fun finish() {
