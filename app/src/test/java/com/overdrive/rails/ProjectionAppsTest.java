@@ -110,6 +110,25 @@ public class ProjectionAppsTest {
     }
 
     @Test
+    public void aKnownReceiversWindowKeepsTheWholeDisplay() {
+        // BYD's 90 px bar lying in the 90 px strip under ours (parked, or shown in cover mode): kept, nothing more
+        assertEquals(90, ProjectionApps.receiverMargin(90, 90, true));
+        // Not yet parked (hidden by policy meanwhile), or the receiver hides it itself: nothing kept, the window whole
+        assertEquals(0, ProjectionApps.receiverMargin(90, 90, false));
+        // BYD's bar of another height, of none known, or another window: nothing kept, whatever lies there
+        assertEquals(0, ProjectionApps.receiverMargin(90, 96, true));
+        assertEquals(0, ProjectionApps.receiverMargin(90, 84, true));
+        assertEquals(0, ProjectionApps.receiverMargin(90, 0, true));
+        assertEquals(0, ProjectionApps.receiverMargin(0, 0, true));
+        // It parks only where it is exactly the strip's height
+        assertEquals(90, ProjectionApps.receiverParkBand(90, 90));
+        assertEquals(72, ProjectionApps.receiverParkBand(72, 72));
+        assertEquals(0, ProjectionApps.receiverParkBand(90, 96));
+        assertEquals(0, ProjectionApps.receiverParkBand(90, 84));
+        assertEquals(0, ProjectionApps.receiverParkBand(0, 90));
+    }
+
+    @Test
     public void frameworkStripsUnreadableOffAHeadUnitAreZero() {
         // No framework resources on the JVM: 0, which every caller takes as "not known"
         assertEquals(0, ProjectionApps.frameworkPx(ProjectionApps.STATUS_BAR_HEIGHT, 240));

@@ -1486,11 +1486,40 @@ public final class BarHost {
      */
     private int marginFor(@Nullable String pkg) {
         if (pkg == null || isLauncher(pkg)) return spec.bandPx;
+        // projbands: a receiver whose strips are known made the phone's picture for its window being the whole display
+        // (overscan shortens even a window laid out under every bar, lifting its strip above ours): nothing is kept
+        // from it, only BYD's bar of exactly its strip's height lying in that strip under ours (receiverMargin)
+        int strip = receiverStrip(pkg);
+        if (strip > 0) return ProjectionApps.receiverMargin(strip, bydNavPx(), bydInStrip(pkg));
         // carplay: a projection app ignores margins (its window lays out under every bar): BYD's bar's strip, as ours is
-        // (projbands: a known receiver's own bottom strip, even one our band's height)
         int band = bandFor(pkg);
-        if (band != spec.bandPx || (spec.compactBand && band == stripFor(pkg))) return band;
+        if (band != spec.bandPx) return band;
         return Math.max(0, Math.min(spec.bandPx + margins.offsetFor(pkg), dispH > 0 ? dispH / 3 : spec.bandPx));
+    }
+
+    /** projbands: {@link #stripFor} for a launcher that draws a compact bar (our band is then that strip); else 0. */
+    private int receiverStrip(@Nullable String pkg) {
+        return spec.compactBand ? stripFor(pkg) : 0;
+    }
+
+    /**
+     * projbands: BYD's navigation bar lies in a known receiver's bottom strip under our band
+     * ({@link ProjectionApps#receiverMargin}): parked there (hide mode), or shown there (cover mode). Not while it is
+     * hidden, before it parks, nor for an app that hides it itself.
+     */
+    private boolean bydInStrip(@NonNull String pkg) {
+        return !pkg.equals(navHiddenFor) && (!spec.hideByd || parked);
+    }
+
+    /**
+     * The band BYD's bar would park under while {@code pkg} is in front: its margin. projbands: over a known receiver,
+     * its strip where BYD's bar is exactly that tall (its margin is nothing until then), else none
+     * ({@link ProjectionApps#receiverParkBand}).
+     */
+    private int parkBand(@Nullable String pkg) {
+        int strip = receiverStrip(pkg);
+        if (strip > 0) return ProjectionApps.receiverParkBand(strip, bydNavPx());
+        return marginFor(pkg);
     }
 
     /**
@@ -1827,7 +1856,8 @@ public final class BarHost {
     private boolean parkKept() {
         if (byd == null || !byd.parked) return false;
         if (bydDefer.held()) return true;
-        return byd.bandInForce == marginFor(apps.foreground)
+        // (projbands: a known receiver's park band, its strip: its margin is nothing while it isn't parked)
+        return byd.bandInForce == parkBand(apps.foreground)
                 && (sysUiVisibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0 && parkWanted();
     }
 
@@ -2222,7 +2252,7 @@ public final class BarHost {
         if (phase != BarContract.PHASE_UP || autoHidden || renderer == null || systemDied || !spec.hideByd) return false;
         // Never while BYD's camera view holds the bar away: its writes wait then.
         if (bydDefer.held()) return false;
-        if (!byd.parkable(marginFor(apps.foreground))) return false;
+        if (!byd.parkable(parkBand(apps.foreground))) return false;
         String fg = apps.foreground;
         if (fgKey().equals(navHiddenFor)) return false;
         // An older launcher's home hides the navigation bar itself while our bar is up.

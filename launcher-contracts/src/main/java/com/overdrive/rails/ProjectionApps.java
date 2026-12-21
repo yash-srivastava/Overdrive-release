@@ -238,4 +238,24 @@ public final class ProjectionApps {
         if (stripPx > 0 && knownBands(front)) return stripPx;
         return isProjection(front) && bydBarPx > 0 && bydBarPx < bandPx ? bydBarPx : bandPx;
     }
+
+    /**
+     * projbands: how much of display 0's bottom core keeps from every app (its overscan band) while a receiver whose
+     * strips are known is in front, its bottom strip {@code stripPx}: none, because the receiver made the phone's
+     * picture for its window being the whole display, and a band kept from it shortens even that window, lifting its
+     * strip above ours. Only BYD's own bar of exactly the strip's height ({@code bydBarPx}) lying in it under ours
+     * ({@code inStrip}: parked there, or shown there in cover mode) is kept, which takes nothing more from the window.
+     */
+    public static int receiverMargin(int stripPx, int bydBarPx, boolean inStrip) {
+        return inStrip ? receiverParkBand(stripPx, bydBarPx) : 0;
+    }
+
+    /**
+     * projbands: the band BYD's bar parks under while such a receiver is in front ({@link #receiverMargin}): its strip
+     * where BYD's bar is exactly that tall, so parked it keeps nothing of the receiver's window; none otherwise (BYD's
+     * bar stays hidden by policy, our bar over the strip).
+     */
+    public static int receiverParkBand(int stripPx, int bydBarPx) {
+        return stripPx > 0 && bydBarPx == stripPx ? stripPx : 0;
+    }
 }
