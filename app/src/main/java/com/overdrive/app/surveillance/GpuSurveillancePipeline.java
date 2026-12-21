@@ -1,5 +1,6 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.storage.StorageManager;
@@ -2823,6 +2824,7 @@ public class GpuSurveillancePipeline {
             // FIX (audit R5): bump generation on start so a retry scheduled
             // by a previous lifecycle that's still hanging around exits.
             long newGen = pipelineGen.incrementAndGet();
+            PipelineStats.generationChanged(newGen);
             logger.info("Pipeline generation bumped on start: " + newGen);
             startCallsInFlight++;   // last: the try/finally below always balances it
         }
@@ -3374,6 +3376,7 @@ public class GpuSurveillancePipeline {
             // FIX (audit R5): bump generation so any in-flight storage retry
             // captured an older value and exits before touching torn-down state.
             long newGen = pipelineGen.incrementAndGet();
+            PipelineStats.generationChanged(newGen);
             logger.info("Pipeline generation bumped on stop: " + newGen);
             try {
                 com.overdrive.app.daemon.CameraDaemon

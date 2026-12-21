@@ -1,5 +1,6 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import android.graphics.PixelFormat;
 import android.media.Image;
 import android.media.ImageReader;
@@ -853,6 +854,7 @@ public class GpuDownscaler {
         // ---- 2. Queue an async DMA into the head PBO ----
         int nextHead = (directRingHead + 1) % DIRECT_PBO_RING_SIZE;
         boolean ringFull = (nextHead == directRingTail) && directFenceSyncs[directRingTail] != 0L;
+        if (ringFull) PipelineStats.count(PipelineStats.RING_FULL);
         if (!ringFull) {
             GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, directPboIds[directRingHead]);
             try {
@@ -873,6 +875,7 @@ public class GpuDownscaler {
             boolean signaled = (sig == GLES30.GL_ALREADY_SIGNALED
                              || sig == GLES30.GL_CONDITION_SATISFIED);
             boolean waitFailed = (sig == GLES30.GL_WAIT_FAILED);
+            if (!signaled) PipelineStats.count(waitFailed ? PipelineStats.FENCE_FAILED : PipelineStats.FENCE_PENDING);
             try {
                 if (signaled) {
                     GLES30.glBindBuffer(GLES30.GL_PIXEL_PACK_BUFFER, directPboIds[directRingTail]);
