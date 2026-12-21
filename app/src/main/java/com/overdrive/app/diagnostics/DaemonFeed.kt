@@ -18,15 +18,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 object DaemonFeed {
     private val subscribed = AtomicBoolean()
 
-    internal fun previousExit(value: String?, expected: Int): JSONObject? {
-        if (expected <= 0 || value == null || value.length > 40) return null
-        val parts = value.split(',')
-        if (parts.size != 3 || parts[0].toIntOrNull() != expected) return null
-        val status = parts[1].toIntOrNull()?.takeIf { it in 0..255 } ?: return null
-        val lifetime = parts[2].toLongOrNull()?.takeIf { it >= 0 } ?: return null
-        return JSONObject().put("previousPid", expected).put("exitStatus", status).put("lifetimeSec", lifetime)
-    }
-
     @JvmStatic fun serve(socket: Socket, input: BufferedReader, output: PrintWriter, request: JSONObject) {
         socket.use {
             if (!subscribed.compareAndSet(false, true)) return
@@ -48,7 +39,8 @@ object DaemonFeed {
                             val previous = request.optInt("previousPid", 0)
                             if (previous != capture.pid && previous > 0) {
                                 put("processChanged", true)
-                                put("supervisor", previousExit(System.getenv("OD_PREVIOUS_CAMERA_EXIT"), previous))
+                                put("previousPid", previous)
+                                put("supervisor", CameraExit.read(previous, capture.pid))
                             }
                         }
                         while (true) {

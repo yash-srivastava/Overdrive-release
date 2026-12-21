@@ -93,12 +93,27 @@ class DebugFeedTest {
     }
 
     @Test fun supervisorMetadataOnlyFollowsTheObservedPeer() {
-        assertNull(DaemonFeed.previousExit(null, 42))
-        assertNull(DaemonFeed.previousExit("42,137,19", 17))
-        assertNull(DaemonFeed.previousExit("42,42,19,private", 42))
-        val row = DaemonFeed.previousExit("42,137,19", 42)!!
+        val first = "CameraDaemon: [2026-01-01 01:02:03.004] PID: 42, UID: 2000\n"
+        val next = first.replace("PID: 42", "PID: 79")
+        val start = "[date] Starting CameraDaemon...\n"
+        val exit = "[date] Daemon exited with code 137 after 19s (attempt 1), retrying in 3s...\n"
+        val log = first + "private\n" + exit + start + next
+        val row = CameraExit.parse(log, 42, 79)!!
         assertEquals(137, row.getInt("exitStatus"))
-        assertFalse(row.has("cause"))
+        assertEquals(19L, row.getLong("lifetimeSec"))
+        assertEquals(2, row.length())
+        assertNull(CameraExit.parse(log, 17, 79))
+        assertNull(CameraExit.parse(log, 42, 17))
+        assertNull(CameraExit.parse(log, 42, 42))
+        assertNull(CameraExit.parse(log.dropLast(1), 42, 79))
+        assertNull(CameraExit.parse(log.removePrefix(first), 42, 79))
+        assertNull(CameraExit.parse(log.replace(start, start + start), 42, 79))
+        assertNull(CameraExit.parse(log.replace("137", "256"), 42, 79))
+        assertNull(CameraExit.parse(log.replace("137", "137 private"), 42, 79))
+        val clean = "[date] Daemon exited cleanly (code 0), restarting in 10s...\n"
+        val success = CameraExit.parse(log.replace(exit, clean), 42, 79)!!
+        assertEquals(0, success.getInt("exitStatus"))
+        assertFalse(success.has("lifetimeSec"))
     }
 
     @Test fun noActiveProbesByDefault() {
