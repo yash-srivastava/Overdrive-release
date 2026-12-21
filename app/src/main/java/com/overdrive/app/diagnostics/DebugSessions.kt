@@ -5,7 +5,6 @@ import android.os.SystemClock
 import java.io.File
 import java.io.OutputStream
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 internal object DebugSessions : DebugControls() {
@@ -22,13 +21,12 @@ internal object DebugSessions : DebugControls() {
     }
 
     private fun record(capture: Capture, journal: SessionJournal, limitMiB: Int) {
-        val flushed = CountDownLatch(1)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         val writer = Thread.currentThread()
         val handler = Thread.UncaughtExceptionHandler { thread, error ->
             try {
                 DebugTrace.fatal(error)
-                if (thread !== writer) flushed.await(350, TimeUnit.MILLISECONDS)
+                if (thread !== writer) journal.crashFlushed.await(350, TimeUnit.MILLISECONDS)
             } finally {
                 previous?.uncaughtException(thread, error)
             }
@@ -62,11 +60,9 @@ internal object DebugSessions : DebugControls() {
                 val cpu = AndroidClock.threadCpuNanos()
                 if (row != null) journal.append(row)
                 val now = SystemClock.elapsedRealtime()
-                val fatal = row?.optString("severity") == "FATAL"
-                if (now >= nextFlush || fatal) {
-                    journal.flush(now >= nextSync || fatal)
+                if (now >= nextFlush) {
+                    if (row?.optString("severity") != "FATAL") journal.flush(now >= nextSync)
                     nextFlush = now + 500
-                    if (fatal && row?.optString("event") == "uncaught" && row.optString("process") == "app") flushed.countDown()
                     if (now >= nextSync) {
                         journal.checkSpace()
                         capture.event("overhead", "writer", site = "diagnostics.DebugSessions#record") {
