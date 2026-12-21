@@ -42,7 +42,7 @@ class VehicleSnapshotMaxCoolParcelTest {
         val full = p.marshall()
         val b = roundTrip { q ->
             // the header, then the section cut after the seat fitments: maxCool and what came after it (seat-levels'
-            // four seat tops) dropped, its length that many words shorter
+            // four seat tops, climate-vents' 27) dropped, its length that many words shorter
             val r = Parcel.obtain()
             r.unmarshall(full, 0, full.size)
             r.setDataPosition(0)
@@ -65,7 +65,10 @@ class VehicleSnapshotMaxCoolParcelTest {
     }
 
     private companion object {
-        /** The ints the CLIMATE section writes after the seat fitments: maxCool, then the four seat tops. */
-        const val AFTER_FITMENTS = 5
+        /**
+         * The ints the CLIMATE section writes after the seat fitments: maxCool, the four seat tops, then the air vents
+         * (fitted, two modes, four and four angles, sixteen reach limits).
+         */
+        const val AFTER_FITMENTS = 5 + 27
     }
 }

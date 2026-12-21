@@ -21,9 +21,9 @@ public final class WidgetsContract {
      * audio sources and the one playing (WidgetsState.SECTION_AUDIO, {@link #INTEREST_AUDIO}, {@link #INTEREST_AUDIO_PICKER})
      * and the switch between them ({@link #ACTION_AUDIO_SOURCE}). 10 (updnotice): the newer OverDrive release core offers
      * for the home's update notice and its install's progress (WidgetsState.SECTION_UPDATE), and the install itself
-     * ({@link #ACTION_UPDATE}).
+     * ({@link #ACTION_UPDATE}). 11 (climate-vents): {@link #INTEREST_AIR_VENTS}.
      */
-    public static final int VERSION = 10;
+    public static final int VERSION = 11;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
@@ -97,6 +97,14 @@ public final class WidgetsContract {
      * a source changes while it stays open. An older core ignores it.
      */
     public static final int INTEREST_AUDIO_PICKER = 1 << 10;
+
+    /**
+     * climate-vents (version 11): a climate panel is open on a car that may have electric front vents. While the car is
+     * on, core then reads the vents (whether the car has them, each side's mode, each vent's direction) into the vehicle
+     * snapshot's CLIMATE section every couple of seconds, and again after a vent command; otherwise it reads none. An
+     * older core ignores it.
+     */
+    public static final int INTEREST_AIR_VENTS = 1 << 11;
 
     // the catalog's keys of each group, in the order WidgetsState carries them
     private static final String[] PEDAL_KEYS = {"accel_pct", "brake_pct", "motor_front_rpm", "motor_rear_rpm"};

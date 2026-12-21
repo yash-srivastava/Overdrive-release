@@ -14,6 +14,8 @@ import androidx.annotation.NonNull;
  * {@link #floatArg}. Types 100..199 are the full climate controls; a core without a route for one answers UNSUPPORTED.
  * Their arguments: a switch takes 1 on / 0 off in {@link #intArg}; a seat takes the seat in {@link #intArg} (0 driver,
  * 1 passenger) and the level in {@link #intArg2} (0 off .. 3); a step takes the signed step in {@link #intArg}.
+ * climate-vents: {@link #intArg3}, appended to the parcel, carries a third int (a vent's up angle); an older launcher
+ * never sends it and reads 0, an older core skips it.
  */
 public final class VehicleCommand implements Parcelable {
     public static final int LOCK = 1;
@@ -75,6 +77,17 @@ public final class VehicleCommand implements Parcelable {
      */
     public static final int SEAT_SET_HEAT = 112;
     public static final int SEAT_SET_VENT = 113;
+    /**
+     * climate-vents: a side's front vents (BYD's electric vents): {@link #intArg} the seat (0 driver, 1 passenger),
+     * {@link #intArg2} the mode, VehicleSnapshot.AIR_VENT_OFF … AIR_VENT_AVOID. Read back from the car's mode flags.
+     */
+    public static final int CLIMATE_SET_AIR_VENT_MODE = 114;
+    /**
+     * climate-vents: points one front vent (the car takes it in Free): {@link #intArg} the vent
+     * (VehicleSnapshot.AIR_VENT_DRIVER_LEFT …), {@link #intArg2} degrees right and {@link #intArg3} degrees up of straight
+     * ahead, each within ±VehicleSnapshot.AIR_VENT_DEGREES. Core clamps them to the vent's reach and reads them back.
+     */
+    public static final int CLIMATE_SET_AIR_VENT_DIRECTION = 115;
 
     /** Set by {@link RailsClient}; unique per client. */
     public long requestId;
@@ -82,6 +95,8 @@ public final class VehicleCommand implements Parcelable {
     public int intArg;
     public int intArg2;
     public float floatArg = Float.NaN;
+    /** climate-vents: appended on the wire after {@link #floatArg}. */
+    public int intArg3;
 
     public VehicleCommand() {}
 
@@ -131,6 +146,25 @@ public final class VehicleCommand implements Parcelable {
         return c;
     }
 
+    /** climate-vents: {@code seat}'s (0 driver, 1 passenger) front vents to {@code mode} (VehicleSnapshot.AIR_VENT_*). */
+    @NonNull
+    public static VehicleCommand airVentMode(int seat, int mode) {
+        VehicleCommand c = new VehicleCommand(CLIMATE_SET_AIR_VENT_MODE);
+        c.intArg = seat;
+        c.intArg2 = mode;
+        return c;
+    }
+
+    /** climate-vents: points front vent {@code vent} {@code right} degrees right and {@code up} degrees up. */
+    @NonNull
+    public static VehicleCommand airVentDirection(int vent, int right, int up) {
+        VehicleCommand c = new VehicleCommand(CLIMATE_SET_AIR_VENT_DIRECTION);
+        c.intArg = vent;
+        c.intArg2 = right;
+        c.intArg3 = up;
+        return c;
+    }
+
     /** Recalls ({@code save} false) or saves the driver's seat memory position {@code position} (1 or 2). */
     @NonNull
     public static VehicleCommand seatMemory(boolean save, int position) {
@@ -147,6 +181,7 @@ public final class VehicleCommand implements Parcelable {
         p.writeInt(intArg);
         p.writeInt(intArg2);
         p.writeFloat(floatArg);
+        p.writeInt(intArg3); // climate-vents: appended
         ParcelGroups.end(p, start);
     }
 
@@ -157,6 +192,7 @@ public final class VehicleCommand implements Parcelable {
         intArg = ParcelGroups.readInt(p, end, 0);
         intArg2 = ParcelGroups.readInt(p, end, 0);
         floatArg = ParcelGroups.readFloat(p, end, Float.NaN);
+        intArg3 = ParcelGroups.readInt(p, end, 0); // climate-vents: an older launcher's has none
         ParcelGroups.close(p, end);
     }
 
@@ -211,6 +247,8 @@ public final class VehicleCommand implements Parcelable {
             case CLIMATE_SET_STEERING_HEAT: return "steering-heat";
             case SEAT_SET_HEAT: return "seat-heat";
             case SEAT_SET_VENT: return "seat-vent";
+            case CLIMATE_SET_AIR_VENT_MODE: return "air-vent-mode";
+            case CLIMATE_SET_AIR_VENT_DIRECTION: return "air-vent-direction";
             default: return "type-" + type;
         }
     }
@@ -219,6 +257,6 @@ public final class VehicleCommand implements Parcelable {
     @Override
     public String toString() {
         return "VehicleCommand{" + typeName(type) + " #" + requestId + " int=" + intArg + "/" + intArg2
-                + " float=" + floatArg + "}";
+                + (intArg3 != 0 ? "/" + intArg3 : "") + " float=" + floatArg + "}";
     }
 }

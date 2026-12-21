@@ -118,6 +118,22 @@ public final class RailsHost extends RailsServer {
         return powerShown;
     }
 
+    // climate-vents: an attached launcher's climate panel shows the air vents now, as the widgets extension last heard
+    private static volatile boolean airVentsShown;
+
+    /**
+     * The widgets extension, any thread: whether a climate panel shows the air vents now
+     * ({@link com.overdrive.rails.widgets.WidgetsContract#INTEREST_AIR_VENTS}). Only then, with the car on, does the
+     * reader read them.
+     */
+    public static void setAirVentsShown(boolean shown) {
+        airVentsShown = shown;
+    }
+
+    static boolean airVentsShown() {
+        return airVentsShown;
+    }
+
     // ACC known off and the panel reads off; written by the reader, read anywhere
     private static volatile boolean dark;
 
