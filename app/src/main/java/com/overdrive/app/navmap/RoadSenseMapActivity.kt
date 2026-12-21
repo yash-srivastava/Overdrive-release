@@ -6385,7 +6385,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // A stub/emulated provider can report 0 here → fall back to "now" (loses age
         // compensation but keeps the no-poll/no-IPC latency win).
         val capRaw = loc.elapsedRealtimeNanos / 1_000_000L
-        val captureMono = if (capRaw > 0L) capRaw else android.os.SystemClock.elapsedRealtime()
+        val captureMono = if (capRaw > 0L) com.overdrive.app.geo.FixCaptureTime.onBootClock(loc.provider, capRaw, loc.time)
+            else android.os.SystemClock.elapsedRealtime()
         mainHandler.post {
             if (isFinishing || isDestroyed) return@post
             if (captureMono <= lastFedFixCaptureMonoMs) return@post  // de-dup / out-of-order

@@ -81,6 +81,44 @@ public final class H2StoreSalvage {
         return outcome == null ? isCorruption(failure) : outcome == Outcome.SALVAGED;
     }
 
+    /** One attempt at opening the store; it throws what the open threw. */
+    public interface Opener<T> {
+        T open() throws Exception;
+    }
+
+    /**
+     * Runs {@code opener}. When it fails on a store file that no longer opens, {@code release} drops what
+     * the attempt left open, the file is replaced and {@code opener} runs again. A replacement made by this
+     * call that still fails is replaced once more; any other failure is thrown.
+     */
+    public <T> T open(Opener<T> opener, Runnable release) throws Exception {
+        boolean replacedHere = false;
+        while (true) {
+            try {
+                return opener.open();
+            } catch (Exception e) {
+                if (!(replacedHere ? shouldReplace(e) : isCorruption(e))) throw e;
+                release.run();
+                if (!replace()) throw e;
+                replacedHere = true;
+            }
+        }
+    }
+
+    /** Whether this process replaced the store file (salvaged or emptied). */
+    public synchronized boolean replaced() {
+        return outcome == Outcome.SALVAGED || outcome == Outcome.FRESH;
+    }
+
+    /** Deletes the corrupt copies kept for the store at {@code dbPath}, for when its owner deletes the data. */
+    public static void deleteIncidents(String dbPath) {
+        File store = new File(dbPath + MV_SUFFIX).getAbsoluteFile();
+        File parent = store.getParentFile();
+        if (parent == null) return;
+        String base = store.getName().substring(0, store.getName().length() - MV_SUFFIX.length());
+        for (File incident : incidents(parent, base)) deleteTree(incident);
+    }
+
     /** Swaps the store file once per process; the caller must have closed its handle. */
     public synchronized boolean replace() {
         if (outcome == null) {

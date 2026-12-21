@@ -14,8 +14,10 @@ import com.overdrive.app.byd.routing.DrivingSafetyGuard;
 import com.overdrive.app.camera.dilink5.DiLink5Platform;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.overlay.SetupGuideDialog;
+import com.overdrive.app.util.BydDataCacheWhitelist;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Opt-in: re-applies BYD's "Disable Auto-Start" switch by itself after an install or update.
@@ -26,6 +28,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * at most {@link #MAX_ATTEMPTS} attempts, then the setup guide takes over again.
  * The guide stays away only while this can act (see {@code SetupGuidePolicy}), so every
  * change in that is passed to {@link SetupGuideDialog#recheck()}.
+ *
+ * <p>DiLink 5 has no dialog: every app launch applies the step through the daemon (see
+ * {@link #applyOnDiLink5Launch}). After an update that apply is the re-apply, once an earlier
+ * install had the step done.
  */
 public final class AutoStartReapply {
 
@@ -54,6 +60,9 @@ public final class AutoStartReapply {
     // Main thread only: CHECK is posted (see schedule).
     private static boolean checkQueued;
     private static volatile Boolean available;
+    // DiLink 5, this process: launch applies still running, and whether the last one failed.
+    private static final AtomicInteger DI5_RUNNING = new AtomicInteger();
+    private static volatile boolean diLink5Failed;
 
     private AutoStartReapply() {
     }
@@ -126,6 +135,49 @@ public final class AutoStartReapply {
         if (install <= 0L) return;
         prefs(context).edit().putLong(KEY_DONE_INSTALL, install).apply();
         cancelCheck();
+    }
+
+    /** The switch was confirmed for an earlier install than this one. */
+    public static boolean wasDoneOnEarlierInstall(Context context) {
+        long done = prefs(context).getLong(KEY_DONE_INSTALL, 0L);
+        long install = currentInstall(context);
+        return done > 0L && install > 0L && done != install;
+    }
+
+    /**
+     * DiLink 5: the launch's background-access apply through the daemon. Blocking, so off the main
+     * thread. After an update it marks the install done when an earlier install had the step, and
+     * the guide decides again either way.
+     */
+    public static boolean applyOnDiLink5Launch(Context context) {
+        final Context app = context.getApplicationContext();
+        DI5_RUNNING.incrementAndGet();
+        boolean applied = false;
+        try {
+            applied = BydDataCacheWhitelist.applyViaDaemonWhenReady();
+            return applied;
+        } finally {
+            final boolean ok = applied;
+            MAIN.post(() -> {
+                if (ok && wasDoneOnEarlierInstall(app)) {
+                    Log.i(TAG, "DiLink 5: re-applied by the launch for this install");
+                    markDoneForCurrentInstall(app);
+                }
+                diLink5Failed = !ok;
+                DI5_RUNNING.decrementAndGet();
+                SetupGuideDialog.recheck();
+            });
+        }
+    }
+
+    /** DiLink 5: a launch apply is still running in this process. */
+    public static boolean isDiLink5ApplyRunning() {
+        return DI5_RUNNING.get() > 0;
+    }
+
+    /** DiLink 5: the last launch apply in this process failed. */
+    public static boolean didDiLink5ApplyFail() {
+        return diLink5Failed;
     }
 
     /** Called on the main thread once the accessibility service is wired. */
