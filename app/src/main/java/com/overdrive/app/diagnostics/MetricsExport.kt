@@ -11,7 +11,7 @@ internal class MetricsExport(private val zip: ZipOutputStream) {
     private var unreadable = 0
     private val counters = setOf("cpuPct", "rssKb", "heapBytes", "nativeBytes", "fds", "threads",
         "gcCount", "runnable", "sleepMs", "awakeMs", "windowMs", "frames", "maxFrameNs", "slow32ms",
-        "fps", "missedCallbacks", "freeBytes", "sampleCpuNs", "writerCpuNs", "dropped", "queue",
+        "slowCount", "slowThresholdMs", "anomalyThresholdMs", "fps", "missedCallbacks", "freeBytes", "sampleCpuNs", "writerCpuNs", "dropped", "queue",
         "bridgeCpuNs", "sampleNs", "delayMs", "pressureMs", "waitNs", "runtimeNs")
 
     init { entry("events-00000000.jsonl") }
@@ -31,6 +31,7 @@ internal class MetricsExport(private val zip: ZipOutputStream) {
         val site = when (row.optString("site")) {
             "camera.EGLCore#swapBuffers" -> "swaps"
             "ui.MainActivity#draw" -> "ui"
+            "ai.YoloDetector#detect" -> "inference"
             else -> category
         }
         val out = JSONObject().put("session", "metrics").put("monoNs", time - base)
@@ -47,6 +48,7 @@ internal class MetricsExport(private val zip: ZipOutputStream) {
     fun finish(source: JSONObject) {
         entry("summary.json")
         val summary = JSONObject().put("session", "metrics").put("events", rows).put("projection", "metrics")
+            .put("skippedSegments", source.optInt("skippedSegments"))
             .put("interrupted", source.optString("reason") != "stopped")
             .put("rotatedOut", source.optLong("rotatedOut")).put("unreadable", maxOf(unreadable, source.optInt("unreadable")))
         val drops = source.optJSONObject("dropped")

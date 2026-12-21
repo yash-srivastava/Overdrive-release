@@ -65,6 +65,7 @@ final class RemoteDevViewWebSocketStream {
             client.setSendBufferSize(128 * 1024);
             OutputStream out = client.getOutputStream();
             writeHandshake(out, websocketKey);
+            com.overdrive.app.diagnostics.DebugTrace.httpStream(true);
 
             BlockingQueue<StreamFrame> latest = new ArrayBlockingQueue<>(1);
             AtomicLong sequence = new AtomicLong();
