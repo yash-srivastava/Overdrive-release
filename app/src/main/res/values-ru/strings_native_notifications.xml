@@ -22,8 +22,8 @@
     <string name="notif_vehicle_control">Управление автомобилем</string>
     <string name="notif_media_title">Воспроизводится звук</string>
     <string name="notif_media_text">Автоматизация OverDrive</string>
-    <string name="notif_channel_keepalive">Поддержание работы служб</string>
-    <string name="notif_channel_keepalive_desc">Поддерживает работу фоновых служб</string>
+    <string name="notif_channel_keepalive">Фоновые службы</string>
+    <string name="notif_channel_keepalive_desc">Поддерживает работу фоновых служб OverDrive</string>
     <string name="notif_channel_summary">Состояние OverDrive</string>
     <string name="notif_channel_summary_desc">Общая строка состояния фоновых служб OverDrive</string>
     <string name="notif_channel_remote_voice">Удалённая голосовая связь</string>

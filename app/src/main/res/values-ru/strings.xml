@@ -103,10 +103,10 @@
     <string name="tailscale_qr_waiting">Ожидание ссылки для входа…</string>
     <string name="tailscale_enable_proxy">Включить прокси Tailscale</string>
     <string name="tailscale_proxy_explainer">Направляет трафик MQTT через Tailscale, чтобы подключаться к частному брокеру в вашей сети Tailscale без перенаправления портов.</string>
-    <string name="tailscale_proxy_warning">Пока функция включена, публичные брокеры MQTT (HiveMQ, AWS IoT и другие) недоступны, так как Tailscale направляет трафик только в вашу частную сеть. При сохранении настроек служба перезапустится.</string>
+    <string name="tailscale_proxy_warning">Пока прокси включён, подключиться к публичным брокерам MQTT (HiveMQ, AWS IoT и другим) не получится. Tailscale направляет трафик только в вашу частную сеть. После сохранения настроек туннель Tailscale перезапустится.</string>
     <!-- Camera ingestion mode selector (Default vs DiLink 4) -->
-    <string name="camera_mode_title">Режим захвата видео</string>
-    <string name="camera_mode_subtitle">Выберите способ захвата видео для своей мультимедийной системы. Стандартный режим подходит для старых панорамных камер. DiLink 4 использует AVM SurfaceTexture, а DiLink 5 — программный мост qcarcam_test на SA8155P.</string>
+    <string name="camera_mode_title">Система камер</string>
+    <string name="camera_mode_subtitle">Выберите вариант для своей мультимедийной системы. Для большинства автомобилей подходит режим по умолчанию. Смените его, если видео отображается неправильно или в руководстве по настройке рекомендован другой вариант.</string>
     <string name="camera_mode_option_default">По умолчанию — для Seal, Atto, Dolphin и большинства других моделей</string>
     <string name="camera_mode_option_dilink4">DiLink 4 — для новых версий Han и Tang</string>
     <string name="camera_mode_current_default">Текущий режим: по умолчанию</string>
@@ -117,9 +117,9 @@
     <string name="camera_dilink4_tweaks_title">Совместимость с DiLink 4</string>
     <string name="camera_dilink4_tweaks_subtitle">Дополнительные настройки DiLink 4 для вашего автомобиля. Действуют, только если выше выбран режим DiLink 4.</string>
     <string name="camera_dilink4_save">Применить</string>
-    <string name="camera_dilink4_hint">Включите только те параметры совместимости, которые нужны вашему автомобилю. Изменения вступят в силу после перезапуска службы.</string>
-    <string name="camera_dilink4_red_mask_label">Скрывать красное предупреждение о калибровке (GL)</string>
-    <string name="camera_dilink4_red_mask_subtitle">Дополнительный проход фрагментного шейдера находит ярко-красные пиксели сообщения HAL об ошибке калибровки и заменяет их соседними. Если область слишком велика для восстановления, вместо них используется оттенок серого той же яркости. Это меняет только изображение и не влияет на саму калибровку.</string>
+    <string name="camera_dilink4_hint">Включите только те параметры совместимости, которые нужны вашему автомобилю. Изменения вступят в силу после перезапуска службы камер.</string>
+    <string name="camera_dilink4_red_mask_label">Скрывать красное предупреждение о калибровке</string>
+    <string name="camera_dilink4_red_mask_subtitle">Убирает полупрозрачную красную заливку, которую система камер автомобиля накладывает на изображение. На калибровку камер это не влияет.</string>
     <!-- dialog_camera_selection -->
     <string name="camera_selection_title">Выбор камеры</string>
     <string name="camera_selection_subtitle">Выберите источник панорамного изображения</string>
@@ -134,7 +134,7 @@
     <string name="camera_selection_hint">В режиме «Авто» при каждом запуске выбирается камера для вашей комплектации. Для BYD Seal это камера 1, для разных комплектаций Atto — камера 0. После смены идентификатора перезапустите службу камер, чтобы применить настройку.</string>
     <!-- OEM Dashcam camera ID picker (Phase 5: separate forward-sensor pipeline) -->
     <string name="camera_oem_dashcam_title">Идентификатор камеры за лобовым стеклом</string>
-    <string name="camera_oem_dashcam_hint">Укажите идентификатор AVMCamera для камеры за лобовым стеклом. Если у панорамной камеры ID 1, у камеры за лобовым стеклом — 0 (Seal и Han). Если ID панорамной камеры 0, у камеры за лобовым стеклом — 1 (Atto и Tang). Оставьте «Авто», чтобы OverDrive сам выбрал камеру.</string>
+    <string name="camera_oem_dashcam_hint">Укажите ID камеры за лобовым стеклом. Он должен отличаться от ID камеры кругового обзора 360°. У Seal и Han камера 360° имеет ID 1, а камера за стеклом — 0. У Atto и Tang камера 360° имеет ID 0, а камера за стеклом — 1. Оставьте «Авто», чтобы OverDrive сам выбрал камеру.</string>
     <string name="camera_oem_dashcam_auto_resolved">Авто — камера %1$d (панорамная — %2$d)</string>
     <string name="camera_oem_dashcam_auto_unavailable">Авто — панорамная камера %1$d, определить камеру за лобовым стеклом не удалось</string>
     <string name="camera_oem_dashcam_save">Сохранить</string>
@@ -158,11 +158,11 @@
     <string name="camera_mapping_clear">Сбросить назначение</string>
     <string name="camera_mapping_saved">Сопоставление камер сохранено.</string>
     <string name="camera_mapping_cleared">Назначение камеры для этого ракурса сброшено.</string>
-    <string name="camera_mapping_summary_format">Панорамное видео: камера %1$d · %2$d×%3$d</string>
-    <string name="camera_mapping_summary_probing">Панорамное видео: поиск камеры в прежнем режиме автоопределения</string>
+    <string name="camera_mapping_summary_format">Круговой обзор 360°: камера %1$d · %2$d×%3$d</string>
+    <string name="camera_mapping_summary_probing">Круговой обзор 360°: автоматическое определение камеры</string>
     <string name="camera_mapping_current_format">Текущее сопоставление: %1$s</string>
     <string name="camera_mapping_current_none">Текущее сопоставление: авто (по умолчанию)</string>
-    <string name="camera_mapping_hint">По умолчанию OverDrive запускает камеры в прежнем режиме. Для калибровки кругового обзора 360° просмотрите все исходные секторы панорамы и укажите, какой вид показывает каждый сектор — спереди, справа, сзади или слева. После перезапуска служба камер будет использовать эту схему для записи, трансляции и распознавания с помощью ИИ.</string>
+    <string name="camera_mapping_hint">По умолчанию OverDrive определяет камеры автоматически. Расположение ракурсов на панораме 360° можно настроить вручную. Просмотрите все секторы и укажите, в каком из них виден каждый ракурс — спереди, справа, сзади и слева. После перезапуска служба камер будет использовать эту схему для записи, трансляции и распознавания с помощью ИИ.</string>
     <!-- fragment_dashboard -->
     <string name="dashboard_scan_to_connect">Отсканируйте код для подключения</string>
     <string name="dashboard_qr_waiting">Ожидание подключения туннеля…</string>
@@ -280,7 +280,7 @@
     <string name="onboarding_expert_bydcloud_body">Привяжите аккаунт BYD, чтобы с телефона запирать автомобиль, мигать фарами и подавать звуковой сигнал. Не сообщайте никому данные привязанного аккаунта и код доступа.</string>
     <string name="onboarding_expert_surveillance_title">Охрана и запись</string>
     <string name="onboarding_expert_surveillance_body">Здесь можно настроить обнаружение, качество видео и хранение записей. Страницы настроек загружаются из системы автомобиля прямо в приложение. Если экран пока пуст, вспомогательная служба ещё запускается.</string>
-    <string name="onboarding_expert_camprobe_title">Проверка камер — будьте внимательны</string>
+    <string name="onboarding_expert_camprobe_title">Сопоставление камер — будьте внимательны</string>
     <string name="onboarding_expert_camprobe_body">Здесь можно заново назначить камеру для каждого ракурса. При этом камеры перезапустятся. Вы уже настроили камеры в начале знакомства с приложением. Меняйте назначения, только если с изображением что-то не так.</string>
     <string name="onboarding_expert_traffic_title">Для удалённого доступа через SIM-карту BYD отключите Traffic Monitor</string>
     <string name="onboarding_expert_traffic_body">Штатное приложение BYD Traffic Monitor запрещает другим приложениям использовать встроенную SIM-карту. Чтобы подключаться к автомобилю удалённо через SIM-карту BYD, отключите здесь Traffic Monitor. Для применения изменения мультимедийная система перезагрузится.</string>
@@ -404,7 +404,7 @@
          otherwise a static body. The library re-polls every 1.5s and
          transitions out automatically once results land. -->
     <string name="recording_lib_building_index_title">Индексация записей</string>
-    <string name="recording_lib_building_index_body">Служба камер ищет сохранённые записи. Подождите немного.</string>
+    <string name="recording_lib_building_index_body">Подождите немного, пока OverDrive ищет сохранённые записи.</string>
     <string name="recording_lib_building_index_progress">Обработано записей: %1$d из %2$d…</string>
     <!-- Tile type badge labels — short, glanceable, mirrors the on-disk
          filename prefix (cam_/event_/dvr_/proximity_) so power users can
@@ -603,8 +603,8 @@
     <string name="dialog_regenerate_token_title">Создать новый токен</string>
     <string name="dialog_regenerate_token_message">Текущий токен станет недействительным. Все активные сеансы завершатся. Продолжить?</string>
     <string name="toast_token_regenerated_logged_out">Создан новый токен. Все сеансы завершены.</string>
-    <string name="toast_token_regenerated_restart">Создан новый токен. Для его применения может потребоваться перезапуск службы.</string>
-    <string name="toast_token_regenerated_no_notify">Создан новый токен. Не удалось уведомить службу.</string>
+    <string name="toast_token_regenerated_restart">Создан новый токен. Чтобы он начал действовать, может потребоваться перезапуск службы камер.</string>
+    <string name="toast_token_regenerated_no_notify">Создан новый токен. Не удалось уведомить службу камер.</string>
     <string name="toast_token_regenerated">Создан новый токен</string>
     <string name="dashboard_no_tunnel">Туннель не запущен</string>
     <string name="dashboard_starting_zrok">Запуск туннеля Zrok…</string>
@@ -637,7 +637,7 @@
     <string name="tailscale_failed_login_url">Не удалось создать ссылку для входа</string>
     <string name="tailscale_logged_in_relogin">Вход выполнен. Нажмите, чтобы войти в другой аккаунт</string>
     <string name="dialog_tailscale_proxy_enable_title">Включить прокси Tailscale?</string>
-    <string name="dialog_tailscale_proxy_enable_message">Прокси направляет трафик MQTT через Tailscale. Это позволяет подключаться к частному брокеру в вашей сети Tailscale без перенаправления портов.\n\nКак работает прокси\n• Можно подключиться к брокеру MQTT в вашей сети Tailscale, например к Mosquitto на одном из устройств сети.\n• Публичные брокеры MQTT (HiveMQ, AWS IoT и другие) будут недоступны, так как Tailscale направляет трафик только в вашу частную сеть.\n• Для применения настройки служба Tailscale перезапустится.\n• Изменение не затронет остальной трафик приложения и работу устройства.\n\nФункцию можно отключить в любой момент.</string>
+    <string name="dialog_tailscale_proxy_enable_message">Прокси направляет трафик MQTT через Tailscale. Это позволяет подключаться к частному брокеру в вашей сети Tailscale без перенаправления портов.\n\nКак работает прокси\n• Можно подключиться к брокеру MQTT в вашей сети Tailscale, например к Mosquitto на одном из устройств сети.\n• Публичные брокеры MQTT (HiveMQ, AWS IoT и другие) будут недоступны, так как Tailscale направляет трафик только в вашу частную сеть.\n• Для применения настройки туннель Tailscale перезапустится.\n• Изменение не затронет остальной трафик приложения и работу устройства.\n\nФункцию можно отключить в любой момент.</string>
     <string name="dialog_zrok_reset_title">Сбросить окружение Zrok</string>
     <string name="dialog_zrok_reset_message">Что произойдёт при сбросе\n• Туннель Zrok остановится, если он запущен\n• Окружение Zrok будет удалено с этого устройства\n• Сохранённый токен будет удалён\n\nПотребуется снова ввести токен и активировать Zrok. При этом будет занято одно из 5 мест для устройств на zrok.io.\n\nВыполнить сброс?</string>
     <string name="dialog_tunnel_conflict_title">Уже работает другой туннель</string>
@@ -664,7 +664,7 @@
     <string name="toast_fetching_log">Получение журнала %1$s…</string>
     <string name="toast_log_empty_or_missing">Файл журнала пуст или не найден</string>
     <string name="toast_log_empty">Файл журнала пуст</string>
-    <string name="toast_daemon_manager_unavailable">Диспетчер служб ещё не готов. Повторите попытку чуть позже</string>
+    <string name="toast_daemon_manager_unavailable">Фоновые службы ещё не готовы. Повторите попытку чуть позже</string>
     <string name="toast_log_save_failed">Не удалось сохранить журнал: %1$s</string>
     <string name="toast_log_not_found">Файл журнала не найден или недоступен для чтения</string>
     <string name="log_share_title">Журнал %1$s — %2$s</string>
@@ -708,7 +708,7 @@
     <string name="setup_traffic_body">BYD Traffic Monitor блокирует доступ сторонних приложений к интернету. Отключите его, чтобы OverDrive и другие установленные вами приложения могли пользоваться сетью. После этого потребуется принудительная перезагрузка.</string>
     <string name="setup_traffic_button">Открыть Traffic Monitor</string>
     <string name="setup_camera_fix_title">Чёрный экран или некорректное изображение с камер?</string>
-    <string name="setup_camera_fix_body">Откройте раздел «Проверка камер». Выберите идентификатор камеры 0, нажмите «Сохранить» и перезапустите службу камер. Если проблема осталась, повторите эти действия с идентификатором 1. Не меняйте настройки в разделе «Сопоставление камер».</string>
+    <string name="setup_camera_fix_body">Откройте «Диагностика» → «Сопоставление камер». Укажите ID камеры 0, нажмите «Сохранить» и перезапустите службу камер. Если проблема осталась, повторите эти действия с ID 1. Саму схему сопоставления камер не меняйте.</string>
     <!-- Recording storage path -->
     <!-- MainActivity status -->
     <string name="camera_current_manual">Сейчас: камера %1$d (выбрана вручную)</string>
@@ -861,12 +861,12 @@
     <!-- Diagnostics page -->
     <string name="diagnostics_section_adb_console">Консоль ADB</string>
     <string name="diagnostics_section_traffic">Traffic Monitor</string>
-    <string name="diagnostics_section_camera_probe">Проверка камер</string>
+    <string name="diagnostics_section_camera_probe">Сопоставление камер</string>
     <string name="diagnostics_section_battery">Состояние тяговой батареи</string>
     <!-- Sub-label used on diagnostics utility cards in landscape (hint to tap). -->
     <!-- SOTA Diagnostics dashboard -->
     <string name="diagnostics_hero_title">Диагностика системы</string>
-    <string name="diagnostics_hero_subtitle">Текущее состояние устройства, журналы и результаты проверок.</string>
+    <string name="diagnostics_hero_subtitle">Текущее состояние устройства и журналы.</string>
     <string name="diagnostics_health_clear">Всё в порядке</string>
     <string name="diagnostics_health_section">Состояние</string>
     <string name="diagnostics_health_network">Сеть</string>
@@ -1422,8 +1422,8 @@
     <string name="toast_tailscale_adb_enabled">Удалённый доступ к ADB через частную сеть (tailnet) включён</string>
     <string name="toast_tailscale_adb_disabled">Удалённый доступ к ADB отключён</string>
     <string name="toast_tailscale_adb_save_failed">Не удалось изменить настройку удалённого доступа к ADB</string>
-    <string name="camera_dilink4_passive_apa_label">Использовать порт 0 APA в пассивном режиме</string>
-    <string name="camera_dilink4_passive_apa_subtitle">Записывает исходное видео с порта предпросмотра 0, не меняя работу штатной системы кругового обзора. Включите, если при принудительном управлении панорамой появляется красный экран калибровки. На некоторых моделях доступны только два ракурса из четырёх.</string>
+    <string name="camera_dilink4_passive_apa_label">Круговой обзор 360° без перехвата управления</string>
+    <string name="camera_dilink4_passive_apa_subtitle">Записывает штатное видео кругового обзора 360° без изменений. Включите этот режим, если при управлении обзором 360° через OverDrive появляется красный экран калибровки. На некоторых моделях доступны только два ракурса из четырёх.</string>
     <string name="camera_pair_title">Назначение камер</string>
     <string name="camera_pair_pano_label">Круговой обзор 360°</string>
     <string name="camera_pair_dashcam_label">Камера за лобовым стеклом</string>
@@ -1562,7 +1562,7 @@
     <string name="settings_privacy_log_level_info">Информация</string>
     <string name="settings_privacy_log_level_warn">Предупреждения</string>
     <string name="settings_privacy_log_level_error">Ошибки</string>
-    <string name="settings_privacy_log_level_debug_desc">Записывает каждую команду ADB и каждую проверку служб. Используйте при диагностике неисправностей. Журнал быстро заполняется, поэтому старые записи удаляются раньше.</string>
+    <string name="settings_privacy_log_level_debug_desc">Записывает каждую команду ADB и каждую проверку фоновых служб. Используйте при диагностике неисправностей. Журнал быстро заполняется, поэтому старые записи удаляются раньше.</string>
     <string name="settings_privacy_log_level_info_desc">Обычный режим. В журнале сохраняются сведения о работе приложения и фоновых служб без подробностей о каждой команде.</string>
     <string name="settings_privacy_log_level_warn_desc">В журнал попадают только предупреждения и ошибки.</string>
     <string name="settings_privacy_log_level_error_desc">В журнал попадают только ошибки. Предшествующие им события не сохраняются.</string>
@@ -1779,13 +1779,13 @@
     <string name="settings_dilink5_adb_export_failed">Экспорт завершился ошибкой. Незавершённый файл удалён из папки «Загрузки».</string>
     <string name="settings_dilink5_adb_export_cleanup_failed">Экспорт завершился ошибкой. Удалить незавершённый файл из папки «Загрузки» не удалось.</string>
     <string name="projection_path_title">Способ проекции в DiLink 5</string>
-    <string name="projection_path_desc">В режиме «Через наложение» используются окно поверх других приложений и отдельный дисплей для вывода изображения. В режиме «Напрямую» приложение выводится на штатный дисплей.</string>
+    <string name="projection_path_desc">В режиме «Через наложение» используются окно поверх других приложений и отдельный дисплей для вывода изображения. В режиме «Напрямую» приложение выводится сразу на экран приборной панели.</string>
     <string name="projection_path_auto">Авто</string>
     <string name="projection_path_hosted">Через наложение</string>
     <string name="projection_path_direct">Напрямую</string>
     <string name="projection_target_standard">Стандартная панель</string>
     <string name="projection_target_full">Вся панель</string>
-    <string name="projection_path_active">Активный режим: %1$s · панель %2$d · содержимое %3$d. Даже если ресурсы выделены и приложение запущено, изображение на панели может не появиться.</string>
+    <string name="projection_path_active">Активный режим: %1$s · панель %2$d · содержимое %3$d. Даже при успешном запуске изображение на панели может не появиться.</string>
     <string name="action_create_evidence_pack">Создать архив материалов о происшествии</string>
     <string name="action_share_evidence_pack">Поделиться архивом материалов о происшествии</string>
     <string name="overlay_recording_mode_failed">Не удалось изменить режим записи</string>
@@ -1814,8 +1814,8 @@
     <string name="camera2_order_standard">Стандартный: передняя, правая, левая, задняя</string>
     <string name="camera2_order_opposite">Поменять камеры попарно — задняя, левая, правая, передняя</string>
     <string name="camera2_order_hint">Настройка действует при записи, онлайн-просмотре, обнаружении объектов и отправке оповещений. После сохранения служба камер перезапустится.</string>
-    <string name="camera_decoupled_lane_label">Независимое кодирование видео (устраняет сбои камеры заднего вида)</string>
-    <string name="camera_decoupled_lane_subtitle">Перед кодированием каждый кадр копируется, чтобы даже при зависании записи штатная камера заднего вида продолжала показывать изображение. Доступно только в старом режиме камер. Требуется около 60 МБ памяти GPU и дополнительная обработка каждого кадра на GPU. Изменение вступит в силу при следующем запуске камер после выключения и включения ACC или перезапуска службы.</string>
+    <string name="camera_decoupled_lane_label">Отдельный поток записи для устранения сбоев камеры заднего вида</string>
+    <string name="camera_decoupled_lane_subtitle">Перед записью каждый кадр копируется, чтобы штатная камера заднего вида продолжала показывать изображение, даже если запись зависнет. Функция доступна только в режиме камер по умолчанию. Для неё требуется около 60 МБ видеопамяти и ещё одна операция на графическом процессоре для каждого кадра. Настройка вступит в силу после перезапуска службы камер или после выключения и повторного включения автомобиля.</string>
     <string name="recording_lib_chip_parking_session">Эта стоянка</string>
     <string name="recording_lib_chip_parking_session_at">Стоянка · %1$s</string>
     <string name="recording_safekeep_saved">СОХРАНЕНО</string>
@@ -1901,7 +1901,7 @@
     <string name="vehicle_setup_differs">Рекомендуется для этой мультимедийной системы: %1$s</string>
     <string name="vehicle_setup_service_offline">Служба камер не запущена</string>
     <string name="vehicle_setup_pending_hint">Настройка не завершена. Откройте эту карточку и нажмите «Настроить автомобиль».</string>
-    <string name="vehicle_setup_shark_storage_hint">Только для Shark 6. Если служба камер не запускается, включите «Альтернативное хранилище служб» в разделе «Хранилище служб».</string>
+    <string name="vehicle_setup_shark_storage_hint">Только для Shark 6. Если служба камер не запускается, в разделе «Хранилище служб» включите «Альтернативная папка для хранения данных».</string>
     <string name="vehicle_setup_details_title">Сведения о настройке автомобиля</string>
     <string name="vehicle_setup_copy">Скопировать</string>
     <string name="vehicle_setup_copied">Скопировано</string>
@@ -1952,7 +1952,7 @@
     <string name="vehicle_setup_camera_choice_title">Система камер</string>
     <string name="vehicle_setup_apply_title">Настраиваем автомобиль</string>
     <string name="vehicle_setup_apply_subtitle">Не начинайте движение до завершения настройки. Она может занять несколько минут.</string>
-    <string name="vehicle_setup_step_storage">Переключение на альтернативное хранилище служб</string>
+    <string name="vehicle_setup_step_storage">Переключение на альтернативную папку для хранения данных</string>
     <string name="vehicle_setup_step_service">Ожидание запуска службы камер</string>
     <string name="vehicle_setup_step_model">Выбор модели автомобиля: %1$s</string>
     <string name="vehicle_setup_step_camera">Переключение системы камер на %1$s</string>
@@ -1971,12 +1971,12 @@
     <string name="scratch_root_dialog_title">Хранилище служб</string>
     <string name="scratch_root_dialog_intro">Приложение и фоновые службы OverDrive хранят общие настройки, файлы блокировок и журналы в папке, которая принадлежит оболочке ADB. В мультимедийных системах некоторых автомобилей (BYD Shark 6 и других моделей с DiLink 5.0) прошивка запрещает оболочке создавать файлы в этой папке. Из-за этого не запускается ни одна служба.</string>
     <string name="scratch_root_current_folder">Текущая папка: %1$s</string>
-    <string name="scratch_root_switch_label">Альтернативное хранилище служб</string>
+    <string name="scratch_root_switch_label">Альтернативная папка для хранения данных</string>
     <string name="scratch_root_switch_summary">Включайте только в том случае, если на этой мультимедийной системе не запускаются фоновые службы. Файлы не перемещаются и не удаляются. В другой папке приложение запустится с настройками по умолчанию. Чтобы вернуться к прежним настройкам, отключите этот параметр. При переключении все службы остановятся и OverDrive перезапустится.</string>
     <string name="scratch_root_paths">Стандартная папка: %1$s\nАльтернативная папка: %2$s</string>
     <string name="scratch_root_confirm_title">Перезапустить OverDrive?</string>
-    <string name="scratch_root_confirm_enable">Все службы остановятся, а OverDrive перезапустится с альтернативным хранилищем. После этого заново выберите режим камер и другие настройки.</string>
-    <string name="scratch_root_confirm_disable">Все службы остановятся, а OverDrive перезапустится со стандартным хранилищем.</string>
+    <string name="scratch_root_confirm_enable">Все фоновые службы остановятся. OverDrive переключится на альтернативную папку и перезапустится. После этого заново выберите режим камер и другие настройки.</string>
+    <string name="scratch_root_confirm_disable">Все фоновые службы остановятся. OverDrive вернётся к стандартной папке и перезапустится.</string>
     <string name="scratch_root_working">Переключаем хранилище служб…</string>
     <string name="scratch_root_failed">Не удалось переключить хранилище служб: %1$s</string>
     <string name="scratch_root_failed_adb">Оболочка ADB недоступна. Включите отладку по USB или Wi-Fi и повторите попытку.</string>
@@ -2057,10 +2057,10 @@
     <string name="settings_overlay_chip_opacity_subtitle">Чем выше значение, тем заметнее индикатор. Справа указано значение в процентах от 10 до 100.</string>
     <string name="glass_seats_geometry_read_only">Перемещение сиденья недоступно</string>
     <string name="overlay_recording_mode_no_response">служба камер не отвечает</string>
-    <string name="camera_mode_option_dilink5">DiLink 5 — Sealion 7 / SA8155P</string>
+    <string name="camera_mode_option_dilink5">DiLink 5 — для Sealion 7</string>
     <string name="camera_mode_option_camera2">Camera2 360 — DiLink 100</string>
-    <string name="camera_mode_option_surfacetexture">SurfaceTexture — Atto 2 DM-i</string>
-    <string name="camera_mode_current_surfacetexture">Текущий режим: SurfaceTexture</string>
+    <string name="camera_mode_option_surfacetexture">Для Atto 2 DM-i</string>
+    <string name="camera_mode_current_surfacetexture">Текущий режим: Atto 2 DM-i</string>
     <string name="camera_dilink5_mapping_shark">Shark / DMO — 8,9,5,4</string>
     <string name="camera_recording_engine_title">Способ записи</string>
     <string name="camera_recording_engine_label">Кодировать видео на CPU, пока автомобиль включён</string>
@@ -2130,8 +2130,8 @@
     <string name="update_check_error_unreachable">Нет связи с GitHub. Проверьте подключение к интернету и повторите попытку.</string>
     <string name="settings_auto_update_title">Устанавливать обновления автоматически</string>
     <string name="settings_auto_update_save_failed">Не удалось сохранить настройку автообновления</string>
-    <string name="toast_soh_reset_failed_daemon_unreachable">Сброс не выполнен: служба OverDrive не отвечает</string>
-    <string name="toast_soh_reset_slow_reply">Служба OverDrive не ответила вовремя. Возможно, сброс завершится чуть позже</string>
+    <string name="toast_soh_reset_failed_daemon_unreachable">Сброс не выполнен: служба камер не отвечает</string>
+    <string name="toast_soh_reset_slow_reply">Служба камер не ответила вовремя. Возможно, сброс завершится чуть позже</string>
     <string name="toast_traffic_monitor_still_enabled">Изменение не вступило в силу. Traffic Monitor по-прежнему включён.</string>
     <string name="toast_traffic_monitor_still_disabled">Изменение не вступило в силу. Traffic Monitor по-прежнему отключён.</string>
     <string name="toast_traffic_monitor_state_unknown">Не удалось определить состояние Traffic Monitor. Повторите проверку.</string>
@@ -2173,7 +2173,7 @@
     <string name="daemon_err_verify_failed">Не удалось проверить %1$s: %2$s</string>
     <string name="daemon_err_stopped_by_user">Служба остановлена пользователем</string>
     <string name="daemon_err_stopped_by_system">Служба остановлена системой (%1$s)</string>
-    <string name="daemon_err_telegram_check_failed">Не удалось проверить службу Telegram: %1$s</string>
+    <string name="daemon_err_telegram_check_failed">Не удалось проверить бота Telegram: %1$s</string>
     <string name="daemon_err_watchdog_write_failed">Не удалось записать скрипт контроля работы: %1$s</string>
     <string name="daemon_err_watchdog_launch_failed">Не удалось запустить службу контроля работы: %1$s</string>
     <string name="daemon_err_disable_failed">Не удалось отключить: %1$s</string>
@@ -2195,8 +2195,8 @@
     <string name="daemon_subprocess_pid">%1$s (PID: %2$d)</string>
     <string name="logs_section_hint">Выберите журнал службы, с которой, скорее всего, связан сбой. Если сомневаетесь, сначала отправьте журнал службы камер. При проблемах с удалённым доступом приложите и журнал используемого туннеля.</string>
     <string name="logs_when_to_send_prefix">"Отправьте этот журнал, если "</string>
-    <string name="logs_desc_camera_component">Основная служба OverDrive обслуживает веб-интерфейс, HTTP и API, получает и транслирует видео с камер, обеспечивает взаимодействие с автомобилем и приложениями.</string>
-    <string name="logs_desc_camera_send_when">не работает веб-интерфейс или API, пропало видео с камер, нет данных об автомобиле или непонятно, с какой службой связан сбой.</string>
+    <string name="logs_desc_camera_component">Основная служба OverDrive отвечает за веб-интерфейс, получение и трансляцию видео с камер, а также за взаимодействие с автомобилем и другими приложениями.</string>
+    <string name="logs_desc_camera_send_when">не работает веб-интерфейс, пропало видео с камер, нет данных об автомобиле или непонятно, с какой службой связан сбой.</string>
     <string name="logs_desc_telegram_component">Служба бота Telegram получает и выполняет команды, отправляет ответы и уведомления.</string>
     <string name="logs_desc_telegram_send_when">бот не отвечает, команды не выполняются или не приходят уведомления Telegram.</string>
     <string name="logs_desc_cloudflared_component">Туннель удалённого доступа Cloudflare.</string>
@@ -2540,7 +2540,7 @@
     <string name="toast_safekeep_event_locked">Событие защищено. Обе записи останутся в автомобиле и будут выгружены в первую очередь.</string>
     <string name="safekeep_event_no_room_title">Не удалось защитить событие</string>
     <string name="safekeep_event_no_room_body">В этом событии %1$d видео, а в SafeKeep хватит места только для %2$d. Снимите защиту с другой записи или увеличьте лимит в SafeKeep.</string>
-    <string name="settings_auto_update_desc">Только для канала Braveheart. По умолчанию выключено. OverDrive проверяет наличие обновлений при запуске и затем примерно каждые 6 часов, пока работает фоновая служба. Если обновление ожидает установки, проверка выполняется каждые 30 минут. Android должен подтвердить, что сеть Wi-Fi безлимитная. При проверке учитывается настройка «Лимитное подключение» для этой сети. Если настройку не удастся прочитать, установка не начнётся. Автомобиль должен быть выключен не менее 30 минут, охрана отключена, а запись остановлена. В режиме «Только при включённом авто» автоматическая установка недоступна, поскольку при выключении автомобиля служба останавливается. Для установки нужны более новая метка выпуска, большее значение versionCode и тот же ключ подписи APK. Обновление может заменить даже модифицированную сборку с более ранней меткой выпуска. После установки OverDrive перезапустится.</string>
+    <string name="settings_auto_update_desc">Только для канала Braveheart. По умолчанию выключено. OverDrive проверяет наличие обновлений при запуске, затем примерно каждые 6 часов, пока работает служба камер. Если обновление ожидает установки, проверка выполняется каждые 30 минут. Android должен подтвердить, что сеть Wi-Fi безлимитная. При этом учитывается настройка «Лимитное подключение» для этой сети. Если её не удастся прочитать, установка не начнётся. Автомобиль должен быть выключен не менее 30 минут, охрана отключена, а запись остановлена. В режиме «Только при включённом авто» автоматическая установка недоступна, поскольку при выключении автомобиля фоновые службы OverDrive останавливаются. Устанавливаются только более новые выпуски, подписанные тем же ключом. Учитываются и название версии, и номер сборки. Обновление может заменить даже модифицированную сборку, если в её названии указана более ранняя версия. После установки OverDrive перезапустится.</string>
     <string name="logs_desc_accsentry_component">Определяет состояние автомобиля (включён, выключен или припаркован). Когда вы уходите, передаёт управление службе охраны. Управляет экраном, подсветкой и выходом автомобиля из спящего режима.</string>
     <string name="logs_desc_accsentry_send_when">система не распознаёт включение или выключение автомобиля, возникают сбои при переходе в режим парковки или выходе из спящего режима, неправильно работают экран или подсветка либо не включается охрана.</string>
     <string name="logs_desc_sentry_component">Поддерживает работу Wi-Fi и службы геолокации, позволяя OverDrive работать в фоновом режиме.</string>
