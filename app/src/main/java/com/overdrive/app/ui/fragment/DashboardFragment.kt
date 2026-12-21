@@ -2433,6 +2433,7 @@ class DashboardFragment : Fragment() {
             "shark" -> "BYD Shark"
             "sealu", "seal-u" -> "BYD Seal U"
             "seal6ev", "seal6-ev", "seal-6-ev" -> "BYD Seal 6 EV / Qin L EV"
+            "qinldmi", "qin-l-dmi" -> "BYD Qin L DM-i"
             "songplusev", "song-plus-ev" -> "BYD Song Plus EV"
             "destroyer", "destroyer05", "king", "kinggs", "king-gs" ->
                 "BYD King GS / Destroyer 05"
