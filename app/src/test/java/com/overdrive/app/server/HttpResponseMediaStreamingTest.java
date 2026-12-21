@@ -8,6 +8,7 @@ import org.junit.rules.TemporaryFolder;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
@@ -18,6 +19,69 @@ public class HttpResponseMediaStreamingTest {
     private static final String NO_CACHE = "Cache-Control: no-cache\r\n";
     private static final String CACHED = "Cache-Control: private, max-age=86400, immutable\r\n"
             + "ETag: \"test\"\r\n";
+
+    private static byte[] join(byte[]... parts) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] part : parts) out.write(part);
+        return out.toByteArray();
+    }
+
+    private static byte[] box(String name, byte[] payload) throws Exception {
+        return join(ByteBuffer.allocate(4).putInt(8 + payload.length).array(),
+                name.getBytes(StandardCharsets.US_ASCII), payload);
+    }
+
+    private static byte[] track(boolean wide, int offset) throws Exception {
+        ByteBuffer table = ByteBuffer.allocate(wide ? 16 : 12).putInt(0).putInt(1);
+        if (wide) table.putLong(offset);
+        else table.putInt(offset);
+        return box("trak", box("mdia", box("minf", box("stbl",
+                box(wide ? "co64" : "stco", table.array())))));
+    }
+
+    @Test
+    public void playbackMovesBothTrackIndexesAndServesTheSameViewAtEveryBoundary() throws Exception {
+        byte[] head = join(box("ftyp", new byte[16]), box("free", new byte[32]));
+        byte[] media = box("mdat", sampleData());
+        int first = head.length + 8;
+        byte[] index = box("moov", join(track(false, first), track(true, first + 12)));
+        byte[] original = join(head, media, index);
+        File file = writeFile(original);
+        int shifted = first + index.length;
+        byte[] view = join(head, box("moov", join(track(false, shifted), track(true, shifted + 12))), media);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        HttpResponse.sendPlayback(out, file, view.length, null, "\"test\"");
+        assertResponse(out, fullHeaders("video/mp4", view.length, CACHED), view);
+        int cut = head.length + index.length;
+        for (int[] range : new int[][]{{0, 1}, {20, 200}, {cut - 1, cut}, {cut, cut + 10},
+                {cut + 1, view.length - 1}, {view.length - 32, view.length - 1}}) {
+            out.reset();
+            int start = range[0], end = range[1];
+            HttpResponse.sendPlayback(out, file, view.length, new long[]{start, end}, "\"test\"");
+            assertResponse(out, rangeHeaders("video/mp4", view.length, start, end, CACHED),
+                    Arrays.copyOfRange(view, start, end + 1));
+        }
+        out.reset();
+        HttpResponse.sendVideo(out, file);
+        assertResponse(out, fullHeaders("video/mp4", original.length, NO_CACHE), original);
+    }
+
+    @Test
+    public void unsupportedOrInvalidIndexesStayByteExact() throws Exception {
+        byte[] head = box("ftyp", new byte[16]);
+        byte[] media = box("mdat", new byte[32]);
+        byte[] track = track(false, head.length + 8);
+        byte[] index = box("moov", track);
+        for (byte[] input : new byte[][]{
+                join(head, index, media), join(head, media, media, index), join(head, media, index, index),
+                join(head, media, box("moov", join(track, track(true, 1)))),
+                join(head, media, box("moov", join(track, box("mvex", new byte[0])))),
+                join(head, media, box("moov", Arrays.copyOf(track, track.length - 1)))}) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            HttpResponse.sendPlayback(out, writeFile(input), input.length, null, null);
+            assertResponse(out, fullHeaders("video/mp4", input.length, NO_CACHE), input);
+        }
+    }
 
     @Test
     public void fullMediaAndVideoPreserveHeadersAndBytesAcrossChunks() throws Exception {

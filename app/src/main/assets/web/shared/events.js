@@ -2570,11 +2570,9 @@ BYD.events = {
     // Replacing it must not leave work running against detached cards.
     _replaceRecordingList(list, html) {
         const batch = this._thumbnailBatch;
+        this._pauseThumbnails();
         this._thumbnailBatch = null;
         if (batch) {
-            batch.timers.forEach(timer => clearTimeout(timer));
-            batch.timers.clear();
-            if (batch.controller) batch.controller.abort();
             batch.urls.forEach(url => URL.revokeObjectURL(url));
             batch.urls.clear();
         }
@@ -2585,23 +2583,32 @@ BYD.events = {
         return this._thumbnailBatch === batch && batch.list.contains(container);
     },
 
-    // Load thumbnails asynchronously without blocking.
+    // Keep already displayed blob URLs alive. Only unfinished cards resume after playback.
+    _pauseThumbnails() {
+        const batch = this._thumbnailBatch;
+        if (!batch || !batch.run) return;
+        batch.run = null;
+        if (batch.controller) batch.controller.abort();
+        batch.timers.forEach(timer => clearTimeout(timer));
+        batch.timers.clear();
+    },
+
     loadThumbnailsAsync() {
         const list = document.getElementById('recordingsList');
-        if (!list || this._thumbnailBatch) return;
-        const batch = {
-            list: list,
-            timers: new Set(),
-            urls: new Set(),
-            // Chrome 58 lacks AbortController. Identity checks still stop retries
-            // and discard late results on that WebView.
-            controller: typeof AbortController === 'function' ? new AbortController() : null
-        };
-        this._thumbnailBatch = batch;
-        list.querySelectorAll('.recording-thumbnail[data-thumb]').forEach(container => {
-            const thumbUrl = container.dataset.thumb;
-            if (thumbUrl) this.loadSingleThumbnail(batch, container, thumbUrl, 0);
-        });
+        if (!list || this._activeRecording) return;
+        let batch = this._thumbnailBatch;
+        if (!batch) {
+            batch = this._thumbnailBatch = {
+                list, timers: new Set(), urls: new Set(), pending: new Map()
+            };
+            list.querySelectorAll('.recording-thumbnail[data-thumb]').forEach(card => {
+                if (card.dataset.thumb) batch.pending.set(card, 0);
+            });
+        }
+        if (batch.run) return;
+        batch.run = {};
+        batch.controller = typeof AbortController === 'function' ? new AbortController() : null;
+        batch.pending.forEach((attempt, card) => this.loadSingleThumbnail(batch, card, card.dataset.thumb, attempt));
     },
 
     _thumbnailUnavailable(container) {
@@ -2613,27 +2620,32 @@ BYD.events = {
 
     // Keep the existing retry schedule for cards that still belong to the list.
     async loadSingleThumbnail(batch, container, url, retryCount) {
-        if (!this._thumbnailIsCurrent(batch, container)) return;
+        const run = batch.run;
+        const current = () => run && batch.run === run && this._thumbnailIsCurrent(batch, container);
+        if (!current()) return;
         if (retryCount > 8) {
+            batch.pending.delete(container);
             this._thumbnailUnavailable(container);
             return;
         }
         let imgUrl = null;
         try {
             const res = await fetch(url, batch.controller ? { signal: batch.controller.signal } : undefined);
-            if (!this._thumbnailIsCurrent(batch, container)) return;
+            if (!current()) return;
             if (res.status === 202) {
+                batch.pending.set(container, retryCount + 1);
                 const delay = Math.min(1000 * Math.pow(1.5, retryCount), 5000);
                 const timer = setTimeout(() => {
                     batch.timers.delete(timer);
-                    this.loadSingleThumbnail(batch, container, url, retryCount + 1);
+                    if (current()) this.loadSingleThumbnail(batch, container, url, retryCount + 1);
                 }, delay);
                 batch.timers.add(timer);
                 return;
             }
-            if (res.status !== 200) return;
-            const blob = await res.blob();
-            if (!this._thumbnailIsCurrent(batch, container) || !blob || !blob.size) return;
+            const blob = res.status === 200 ? await res.blob() : null;
+            if (!current()) return;
+            batch.pending.delete(container);
+            if (!blob || !blob.size) return;
             const placeholder = container.querySelector('.thumb-placeholder');
             if (!placeholder) return;
             const img = document.createElement('img');
@@ -2656,7 +2668,10 @@ BYD.events = {
             img.src = imgUrl;
         } catch (e) {
             if (imgUrl && batch.urls.delete(imgUrl)) URL.revokeObjectURL(imgUrl);
-            if (this._thumbnailIsCurrent(batch, container)) this._thumbnailUnavailable(container);
+            if (current()) {
+                batch.pending.delete(container);
+                this._thumbnailUnavailable(container);
+            }
         }
     },
 
@@ -2944,9 +2959,16 @@ BYD.events = {
         return true;
     },
 
+    // Downloads keep the original bytes. Only indexed clips have a separate playback view.
+    _playbackUrl(file) {
+        return file.id && file.videoUrl === '/video/id/' + file.id
+            ? file.videoUrl + '?playback=1' : file.videoUrl;
+    },
+
     openRecording(rec) {
         this._clipAudioStart = null;
         this._cancelPlaylistRequest();
+        this._pauseThumbnails();
         document.getElementById('videoTitle').textContent = rec.filename;
         document.getElementById('videoDate').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg> ' + this._recDate(rec);
         document.getElementById('videoTime').innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> ' + this._recTime(rec);
@@ -2964,7 +2986,7 @@ BYD.events = {
         this._bindWatchedTracking(player);
         player.setAttribute('playsinline', '');
         player.setAttribute('webkit-playsinline', '');
-        player.src = file.videoUrl;
+        player.src = this._playbackUrl(file);
         this._paintSource(rec);
         document.getElementById('videoModal').classList.add('active');
         player.load();
@@ -3038,7 +3060,7 @@ BYD.events = {
             player.currentTime = Math.min(at, player.duration || at);
             if (playing) Promise.resolve(player.play()).catch(function() {});
         }, { once: true });
-        player.src = file.videoUrl;
+        player.src = this._playbackUrl(file);
         player.load();
         this.loadTimeline(file, player);
         // Before the dashcam front video starts, it plays from 0:00 and says when it starts.
@@ -3116,11 +3138,11 @@ BYD.events = {
             return;
         }
         player.muted = true;
-        // Do not let an unavailable settings endpoint prevent clip playback.
+        // Bound first-use audio lookup on a slow uplink. A late reply must never unmute playback.
         let timer;
         Promise.race([
             this.getAudioRecordingEnabled(),
-            new Promise(resolve => { timer = setTimeout(() => resolve(false), 3000); })
+            new Promise(resolve => { timer = setTimeout(() => resolve(false), 750); })
         ]).then(enabled => {
             clearTimeout(timer);
             play(!enabled);
@@ -3158,6 +3180,7 @@ BYD.events = {
         document.getElementById('videoModal').classList.remove('active');
         this._activeRecordingKey = null;
         this._activeRecording = null;
+        this.loadThumbnailsAsync();
         this._recordingNavSerial++;
         this._recordingNavBoundary = { '-1': false, '1': false };
         this._refreshRecordingNav();
