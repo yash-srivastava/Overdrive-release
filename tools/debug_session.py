@@ -8,7 +8,9 @@ Use --explain for triage, then --around MONO_NS --before 60 --after 20 or --link
 --incidents includes interrupted transport. --perfetto emits Trace Event JSON.
 Check coverage before comparing sessions. Missing intervals are unknown.
 Compare --windows across sessions for aggregate counts and worst latencies.
---profile computes nearest-rank percentiles only for individually timed calls.
+--profile computes nearest-rank percentiles for timed calls. unionNs counts overlapping
+intervals once per site. It includes waiting. Do not sum it across sites.
+Use --epoch with --trip or --flow if an alias was reused after reconnecting.
 Temporary files may need as much space as the uncompressed session.
 """
 
@@ -47,6 +49,8 @@ def trace_events(rows):
                                        "parent", "link", "route", "status", "outcome", "epoch",
                                        "rowSeq", "cpuNs", "trip", "generation", "flow", "queueNs",
                                        "fetchNs", "deliveryNs", "streamNs", "windowMs", "stages",
+                                       "on", "authoritative", "success", "persisted", "voltageAgeMs",
+                                       "expectedIdleMs", "idleMs", "processChanged", "serviceCoverage",
                                        "hardwareSource", "pressureMs", "sleepMs", "coverageGap") if k in event}
         common = dict(pid=event["pid"], tid=event.get("tid", 0), ts=(start - origin) / 1000)
         item = dict(common, cat=event["category"], name=event["event"], args=args)
@@ -72,6 +76,14 @@ def explain(event):
         ("main_stall", "Inspect overlapping work, scheduler delay and main-thread stack."),
         ("heap_growth_after_gc", "Compare retained heap after equivalent lifecycle cycles."),
         ("slow_operation", "Separate queue time from execution, IPC and storage latency."),
+        ("dispatch_drops", "Check queue delay, callbacks and delivery before assuming source loss."),
+        ("stale_voltage", "Check sample age against the observed ACC state and poll generation."),
+        ("energy_disagreement", "Verify genuine boundaries and signs on both energy sources."),
+        ("charging_write_pending", "Find the next persistence result before declaring a lost sample."),
+        ("write_incomplete", "Follow the trip alias to its write, affected rows and key outcome."),
+        ("queue_delay", "Compare admission with worker start, then inspect overlapping requests."),
+        ("encoder_start_delay", "Compare the first acquired frame, codec output and mux write."),
+        ("mux_write_failed", "Check storage headroom and the last accepted write in this generation."),
         ("parked_poll", "Compare expected cadence, ACC source and poll generation."),
     ):
         if key in reasons:
@@ -81,7 +93,7 @@ def explain(event):
 
 def timeline(archive, summary, db, options):
     db.execute("CREATE TABLE events(start INTEGER, t INTEGER, pid INTEGER, seq INTEGER, row TEXT)")
-    db.execute("CREATE TABLE timings(site TEXT, ns INTEGER, cpu INTEGER)")
+    db.execute("CREATE TABLE timings(site TEXT, ns INTEGER, cpu INTEGER, start INTEGER, finish INTEGER)")
     db.execute("CREATE TABLE windows(site TEXT, n INTEGER, slow INTEGER, worst INTEGER, elapsed INTEGER)")
     db.execute("CREATE TABLE sources(epoch TEXT, role TEXT, seq INTEGER, endMarker INTEGER, lost INTEGER)")
     for item in archive.infolist():
@@ -101,7 +113,7 @@ def timeline(archive, summary, db, options):
                     continue
                 if any(value and value != event.get(field) for field, value in (
                     ("component", options.component), ("category", options.category),
-                    ("process", options.process), ("trace", options.trace),
+                    ("process", options.process), ("trace", options.trace), ("epoch", options.epoch),
                 )):
                     continue
                 if options.trip is not None and options.trip != event.get("trip"):
@@ -129,14 +141,14 @@ def timeline(archive, summary, db, options):
                         for dim in ("route", "outcome", "status"):
                             if dim in event:
                                 key += "/" + str(event[dim])
-                        db.execute("INSERT INTO timings VALUES(?,?,?)",
-                                   (key, event["durationNs"], event.get("cpuNs")))
+                        db.execute("INSERT INTO timings VALUES(?,?,?,?,?)",
+                                   (key, event["durationNs"], event.get("cpuNs"), start, end))
                     continue
                 db.execute("INSERT INTO events VALUES(?,?,?,?,?)", (
                     start, end, event["pid"], event.get("rowSeq", event.get("seq", 0)), line.decode("utf-8").strip()))
     if options.coverage:
         print(json.dumps({key: summary.get(key) for key in (
-            "reason", "projection", "rotatedOut", "dropped", "droppedTotal", "unreadable", "integrity")}))
+            "reason", "projection", "interrupted", "rotatedOut", "dropped", "droppedTotal", "unreadable", "integrity")}))
         query = """SELECT epoch,role,COUNT(*),COUNT(DISTINCT seq),MAX(seq),MAX(endMarker),MAX(lost)
                    FROM sources GROUP BY role,epoch ORDER BY role,epoch"""
         for epoch, role, count, unique, last, closed, lost in db.execute(query):
@@ -156,13 +168,17 @@ def timeline(archive, summary, db, options):
         db.execute("CREATE INDEX durations ON timings(site,ns)")
         query = """WITH ranked AS (
             SELECT site, ns, cpu, ROW_NUMBER() OVER (PARTITION BY site ORDER BY ns) AS rank,
-                   COUNT(*) OVER (PARTITION BY site) AS n FROM timings
+                   COUNT(*) OVER (PARTITION BY site) AS n, start, finish,
+                   MAX(finish) OVER (PARTITION BY site ORDER BY start, finish, rowid
+                                      ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prior
+            FROM timings
         ) SELECT site, COUNT(*), SUM(ns), SUM(cpu),
                  MIN(CASE WHEN rank * 100 >= n * 50 THEN ns END),
                  MIN(CASE WHEN rank * 100 >= n * 95 THEN ns END),
-                 MAX(ns) FROM ranked GROUP BY site ORDER BY SUM(ns) DESC, site"""
+                 MAX(ns), SUM(MAX(0, finish - MAX(start, COALESCE(prior, start)))), COUNT(cpu)
+            FROM ranked GROUP BY site ORDER BY SUM(ns) DESC, site"""
         for fields in db.execute(query):
-            print(json.dumps(dict(zip(("site", "calls", "totalNs", "cpuNs", "p50Ns", "p95Ns", "maxNs"), fields))))
+            print(json.dumps(dict(zip(("site", "calls", "totalNs", "cpuNs", "p50Ns", "p95Ns", "maxNs", "unionNs", "cpuSamples"), fields))))
         return
     if options.perfetto:
         print('{"traceEvents":[')
@@ -193,12 +209,12 @@ def main():
     parser.add_argument("--trip", type=int, help="Match an ephemeral trip alias")
     parser.add_argument("--flow", type=int, help="Match a local dashboard or executor handoff")
     parser.add_argument("--link", type=int, help="Match a native loopback request across processes")
-    for field in ("process", "category", "component", "trace"):
+    for field in ("process", "category", "component", "trace", "epoch"):
         parser.add_argument("--" + field)
     options = parser.parse_args()
     if (options.context or options.coverage) and any((options.timeline, options.incidents,
             options.trip is not None, options.flow is not None, options.link is not None, options.component,
-            options.process, options.category, options.trace, options.around is not None)):
+            options.process, options.category, options.trace, options.epoch, options.around is not None)):
         parser.error("--context and --coverage inspect the whole archive and cannot be filtered")
     for name in ("before", "after"):
         value = getattr(options, name)
@@ -226,7 +242,7 @@ def main():
             return
         if not any((options.coverage, options.trip is not None, options.flow is not None, options.perfetto, options.explain, options.timeline, options.incidents, options.process, options.category,
                     options.profile, options.windows, options.around is not None, options.link is not None,
-                    options.component, options.trace)):
+                    options.component, options.trace, options.epoch)):
             print(json.dumps(summary, indent=2))
             return
         with tempfile.TemporaryDirectory() as work:

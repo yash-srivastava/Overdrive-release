@@ -106,6 +106,24 @@ class DebugSessionTest(unittest.TestCase):
         self.assertEqual([rows[0]], self.query("--trip", "4"))
         self.assertEqual([rows[0]], self.query("--flow", "10"))
 
+    def test_epoch_scopes_reused_aliases(self):
+        rows = [dict(self.rows[1], epoch=epoch, rowSeq=1, trip=1) for epoch in ("a", "b")]
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            archive.writestr("events-2.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
+        self.assertEqual([rows[1]], self.query("--epoch", "b", "--trip", "1"))
+        self.assertEqual([rows[0]], self.query("--epoch", "a"))
+
+    def test_profile_counts_nested_and_parallel_time_once(self):
+        intervals = [(10, 30), (11, 12), (13, 20), (28, 35), (28, 35), (40, 45)]
+        rows = [dict(self.rows[1], epoch="a", startedNs=a, monoNs=b, durationNs=b-a) for a, b in intervals]
+        del rows[-1]["cpuNs"]
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            archive.writestr("events-2.jsonl", "".join(json.dumps(row) + "\n" for row in reversed(rows)))
+        profile, = self.query("--epoch", "a", "--profile")
+        self.assertEqual(47, profile["totalNs"])
+        self.assertEqual(30, profile["unionNs"])
+        self.assertEqual(5, profile["cpuSamples"])
+
     def test_inventory_lists_new_modules_without_claiming_runtime_coverage(self):
         root = self.archive.parent
         source = root / "app/src/main/java/com/overdrive/app"
