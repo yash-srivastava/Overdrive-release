@@ -506,6 +506,22 @@
             android:windowSoftInputMode="stateAlwaysHidden"
             android:theme="@style/Theme.Overdrive.M3" />
 
+        <!-- OverDrive Map as an app of its own, full screen: what OverDrive Launcher's dock, bar and drawer open. A real
+             subclass with its own taskAffinity and singleTask (an alias ignores both), so it never shares OverDrive's
+             main task, shows in recents as OverDrive Map, and opening it again brings back the same map. exported with
+             no permission, as a launcher's entry is: it takes nothing from its intent but the launcher's theme, which
+             it validates. No MAIN/LAUNCHER filter: no second icon in BYD's own launcher. -->
+        <activity
+            android:name="com.overdrive.app.navmap.RoadSenseHomeMapActivity"
+            android:exported="true"
+            android:label="@string/navmap_home_label"
+            android:taskAffinity="com.overdrive.app.homemap"
+            android:launchMode="singleTask"
+            android:screenOrientation="unspecified"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density|fontScale"
+            android:windowSoftInputMode="stateAlwaysHidden"
+            android:theme="@style/Theme.Overdrive.M3" />
+
         <!-- Blocker Activity for Sentry Mode (transparent click blocker).
              exported=false: this activity has NO launch site anywhere in the
              app, but while exported it could be started externally

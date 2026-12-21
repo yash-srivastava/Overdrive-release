@@ -14,7 +14,7 @@ import kotlin.math.ceil
 class AttributionPlateView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
 
     private val density = resources.displayMetrics.density
-    private var night = true
+    private var theme: GlassTheme = GlassTheme.NIGHT
     private val textPaint = HudType.paint(context, 500, 10.5f, 0.01f)
     private val plate = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
@@ -34,15 +34,17 @@ class AttributionPlateView @JvmOverloads constructor(context: Context, attrs: At
 
     val hasText get() = text.isNotEmpty()
 
-    fun setNight(night: Boolean) {
-        if (this.night == night) return
-        this.night = night; applyColors(); invalidate()
+    fun setNight(night: Boolean) = setTheme(GlassTheme.of(night))
+
+    fun setTheme(t: GlassTheme) {
+        if (theme === t) return
+        theme = t; applyColors(); invalidate()
     }
 
     private fun applyColors() {
-        val t = GlassTheme.of(night)
+        val t = theme
         textPaint.color = t.text2
-        plate.color = if (night) GlassColor.alpha(t.fogPlate, 0.72f) else GlassColor.alpha(HudColors.WHITE, 0.74f)
+        plate.color = if (t.night) GlassColor.alpha(t.fogPlate, 0.72f) else GlassColor.alpha(HudColors.WHITE, 0.74f)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

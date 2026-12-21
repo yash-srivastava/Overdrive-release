@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import com.overdrive.app.navmap.glass.art.ArtKit
 import com.overdrive.app.navmap.glass.art.MarkerArt
 import com.overdrive.app.navmap.glass.art.PuckArt
+import com.overdrive.app.overlay.glass.GlassTheme
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.LayoutPropertyValue
 import org.maplibre.android.style.layers.PaintPropertyValue
@@ -14,7 +15,8 @@ import java.util.WeakHashMap
 /**
  * Every map bitmap of the glass navigation UI (mock SPEC §4.4, §5), drawn with Canvas gradient fills only and
  * registered with bitmap.density = densityDpi, so MapLibre sizes them in dp. Fixed images are baked once per
- * theme and density; counts and stop numbers are drawn when the style first asks for them.
+ * theme and density; counts and stop numbers are drawn when the style first asks for them. The theme is the map's
+ * ([MapGlassPalette.theme]): a reference look, or a head-unit map's in the launcher's look and accent.
  */
 object MapGlassArt {
     const val PUCK = "od-puck"
@@ -63,25 +65,32 @@ object MapGlassArt {
      * Adds every fixed image (puck, head, contact, gems, destination) to [style]. Idempotent per style, theme and
      * density; a new theme replaces them and redraws the counts and stop numbers this style already holds.
      */
+    fun registerStatic(context: Context, style: Style, night: Boolean) = registerStatic(context, style, GlassTheme.of(night))
+
+    /** [registerStatic] in [theme] (the map's: the launcher's look and accent on the head unit). */
     @Synchronized
-    fun registerStatic(context: Context, style: Style, night: Boolean) {
+    fun registerStatic(context: Context, style: Style, theme: GlassTheme) {
         if (!style.isFullyLoaded) return
         val dpi = context.resources.displayMetrics.densityDpi
         val reg = styles.getOrPut(style) { Registration() }
-        if (reg.registered && reg.night == night && reg.dpi == dpi) return
-        val sheet = sheet(night, dpi)
+        if (reg.registered && reg.theme === theme && reg.dpi == dpi) return
+        val sheet = sheet(theme, dpi)
         style.addImages(sheet.images)
         reg.registered = true
-        reg.night = night
+        reg.theme = theme
         reg.dpi = dpi
         for (id in reg.onDemand) draw(context, sheet, id)?.let { style.addImage(id, it) }
     }
 
     /** OnStyleImageMissingListener: draws od-cluster-N / od-via-N (and any od- image not added yet); false for other ids. */
+    fun drawMissing(context: Context, style: Style, id: String, night: Boolean): Boolean =
+        drawMissing(context, style, id, GlassTheme.of(night))
+
+    /** [drawMissing] in [theme]. */
     @Synchronized
-    fun drawMissing(context: Context, style: Style, id: String, night: Boolean): Boolean {
+    fun drawMissing(context: Context, style: Style, id: String, theme: GlassTheme): Boolean {
         if (!id.startsWith("od-") || !style.isFullyLoaded) return false
-        val sheet = sheet(night, context.resources.displayMetrics.densityDpi)
+        val sheet = sheet(theme, context.resources.displayMetrics.densityDpi)
         val bmp = draw(context, sheet, id) ?: return false
         style.addImage(id, bmp)
         if (!sheet.images.containsKey(id)) styles.getOrPut(style) { Registration() }.onDemand.add(id)
@@ -91,7 +100,7 @@ object MapGlassArt {
     // ── caches ───────────────────────────────────────────────────────────────
 
     /** One theme at one density: the fixed images, and the layers the count and stop-number images are composed from. */
-    private class Sheet(val night: Boolean, val dpi: Int) {
+    private class Sheet(val theme: GlassTheme, val dpi: Int) {
         val k = dpi / 160f
         val images = HashMap<String, Bitmap>(24)
         var clusterBack: Bitmap? = null
@@ -102,22 +111,24 @@ object MapGlassArt {
 
     private class Registration {
         var registered = false
-        var night = false
+        var theme: GlassTheme? = null
         var dpi = 0
         val onDemand = HashSet<String>()
     }
 
-    // the head unit and the cluster may differ in theme or density; two sheets cover both
-    private val sheets = ArrayList<Sheet>(2)
+    // the head unit and the cluster may differ in theme or density, and the head unit's accent may come and go (Pace's
+    // bands): three sheets cover them
+    private val sheets = ArrayList<Sheet>(SHEETS)
     private val styles = WeakHashMap<Style, Registration>()
+    private const val SHEETS = 3
 
-    private fun sheet(night: Boolean, dpi: Int): Sheet {
+    private fun sheet(theme: GlassTheme, dpi: Int): Sheet {
         for (i in sheets.indices) {
             val s = sheets[i]
-            if (s.night == night && s.dpi == dpi) return s
+            if (s.theme === theme && s.dpi == dpi) return s
         }
-        val s = Sheet(night, dpi)
-        val p = MapGlassPalette.of(night)
+        val s = Sheet(theme, dpi)
+        val p = MapGlassPalette.of(theme)
         val t = p.theme
         val k = s.k
         s.images[PUCK] = PuckArt.puck(t, k, dpi)
@@ -128,7 +139,7 @@ object MapGlassArt {
         s.images[CONTACT] = MarkerArt.contact(t, k, dpi)
         s.images[PIN_DEST] = MarkerArt.destination(t, k, dpi)
         for (kind in 0 until 4) for (sev in 1..3) s.images[GEM_IDS[kind][sev - 1]] = MarkerArt.gem(t, kind, sev, k, dpi)
-        if (sheets.size >= 2) sheets.removeAt(0)
+        if (sheets.size >= SHEETS) sheets.removeAt(0)
         sheets.add(s)
         return s
     }
@@ -151,7 +162,7 @@ object MapGlassArt {
         val overflow = id.length == start + 3 && id.regionMatches(start, OVERFLOW, 0, 3)
         val n = if (overflow) 100 else digits(id, start)
         if (n < 0) return null
-        val t = MapGlassPalette.of(s.night).theme
+        val t = s.theme
         val back = s.clusterBack ?: MarkerArt.clusterBack(t, s.k, s.dpi).also { s.clusterBack = it }
         val front = s.clusterFront ?: MarkerArt.clusterFront(t, s.k, s.dpi).also { s.clusterFront = it }
         val bmp = compose(s, MarkerArt.ORB_SIZE, MarkerArt.ORB_SIZE, back)
@@ -164,7 +175,7 @@ object MapGlassArt {
     private fun via(context: Context, s: Sheet, id: String): Bitmap? {
         val start = VIA_PREFIX.length
         if (digits(id, start) < 0) return null
-        val t = MapGlassPalette.of(s.night).theme
+        val t = s.theme
         val back = s.viaBack ?: MarkerArt.viaBack(t, s.k, s.dpi).also { s.viaBack = it }
         val front = s.viaFront ?: MarkerArt.viaFront(t, s.k, s.dpi).also { s.viaFront = it }
         val bmp = compose(s, MarkerArt.PIN_W, MarkerArt.PIN_H, back)
@@ -185,7 +196,7 @@ object MapGlassArt {
             id.regionMatches(GEM_PREFIX.length, KIND_ROUGH, 0, KIND_ROUGH.length) && dash == GEM_PREFIX.length + KIND_ROUGH.length -> MarkerArt.ROUGH
             else -> MarkerArt.UNKNOWN
         }
-        return MarkerArt.gem(MapGlassPalette.of(s.night).theme, kind, sev.coerceIn(1, 3), s.k, s.dpi)
+        return MarkerArt.gem(s.theme, kind, sev.coerceIn(1, 3), s.k, s.dpi)
     }
 
     // a new bitmap holding [back] at 1:1, the shared canvas left in dp for the label
