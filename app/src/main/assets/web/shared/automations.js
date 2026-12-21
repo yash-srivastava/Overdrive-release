@@ -3954,6 +3954,7 @@ BYD.automations = {
             // Stored value is the position id; show the position's NAME. Distinguish "cache
             // not loaded yet" from "loaded and the id is gone" — collapsing the two would
             // label every position as missing for the moment before loadPositionList lands.
+            if (spec.any && rawVal === 'any') return this._escVal(BYD.i18n.t('automation.position_any'));
             const list = this._positionList;
             if (!list) return this._escVal(rawVal);
             const pos = list.find(p => p.id === rawVal);
@@ -4054,6 +4055,7 @@ BYD.automations = {
             value: p => p.id, label: p => p.name || p.id,
             missingLabel: value => value + ' (' + BYD.i18n.t('automation.position_missing') + ')',
             render: (selector, positions, add) => {
+                if (data.any) add(selector, { id: 'any', name: BYD.i18n.t('automation.position_any') });
                 const group = label => {
                     const g = document.createElement('optgroup');
                     g.label = label;

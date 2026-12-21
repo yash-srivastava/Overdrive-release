@@ -23,7 +23,8 @@ import java.util.List;
  * in the target's own namespace (it starts with the package name and a dot).
  *
  * <p>An optional text goes along as the String extra {@link #EXTRA_TEXT}, e.g. which profile
- * the app should switch to.
+ * the app should switch to. {@code ${var:…}} and {@code ${signal:…}} in it are resolved first;
+ * when that leaves nothing (or an unknown reference), the command is not sent.
  *
  * <p>Example: while a phone app's window is shown, send com.example.phone.UP to
  * com.example.phone.
@@ -86,6 +87,14 @@ public class AppCommandAction extends BaseAction {
                     .putExtra(EXTRA_SENT_AT, android.os.SystemClock.elapsedRealtime());
             Object x = a.getVariables().get("text");
             String text = x == null ? "" : x.toString();
+            // ${var:…} / ${signal:…} resolve to live values, as in a notification's text. A text that
+            // resolves to nothing (or keeps an unknown reference) is not sent: the app would act
+            // on an empty or literal value, e.g. a profile switch without a profile.
+            if (text.contains("${")) {
+                text = com.overdrive.app.automation.TextInterpolator.interpolate(text);
+                if (text.trim().isEmpty() || text.contains("${"))
+                    return "skipped: text resolved to nothing (" + action + " -> " + pkg + ")";
+            }
             if (!text.isEmpty()) intent.putExtra(EXTRA_TEXT, text);
             ctx.sendBroadcast(intent);
             return action + " -> " + pkg + (text.isEmpty() ? "" : " +text") + " "

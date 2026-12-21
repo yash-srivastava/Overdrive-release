@@ -20,6 +20,11 @@ public class SeatPositionAppliedTriggerTest {
     }
 
     @Test
+    public void anyPositionIsAStoredChoice() throws Exception {
+        assertEquals(SeatPositionAppliedTrigger.event("any"), parse("{\"position\":\"any\"}"));
+    }
+
+    @Test
     public void missingOrMalformedPositionIsRejected() throws Exception {
         assertNull(parse("{}"));
         assertNull(parse("{\"position\":\"\"}"));

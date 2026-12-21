@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Trigger: a saved seat position was applied, from the positions page, a widget or an
- * automation. Variable {@code position}: the position's id, as the apply action stores it.
+ * automation. Variable {@code position}: the position's id, as the apply action stores it, or
+ * {@link SavedSeatPositionType#ANY} for any position (one rule for every driver).
  *
  * <p>Fires on every apply that passes the pre-flight checks, also when the car refuses to move
  * the seat (gear, car off): the driver chose the position, which is what a rule such as "switch
@@ -29,7 +30,7 @@ public class SeatPositionAppliedTrigger extends EventCondition {
     public static final String POSITION = "position";
 
     private static final SavedSeatPositionType POSITION_TYPE =
-            new SavedSeatPositionType(new Label(POSITION, "automation.seat_position_applied_position"));
+            new SavedSeatPositionType(new Label(POSITION, "automation.seat_position_applied_position"), true);
     private static final AtomicLong SEQ = new AtomicLong();
 
     public SeatPositionAppliedTrigger() {
@@ -49,8 +50,11 @@ public class SeatPositionAppliedTrigger extends EventCondition {
 
     /** Called when a position is applied. */
     public static void publish(String positionId) {
-        if (positionId == null || !POSITION_TYPE.isValidValue(positionId)) return;
-        Automations.updateObservedEdge(event(positionId), Long.toString(SEQ.incrementAndGet()));
+        if (positionId == null || !POSITION_TYPE.isValidValue(positionId)
+                || SavedSeatPositionType.ANY.equals(positionId)) return;
+        String seq = Long.toString(SEQ.incrementAndGet());
+        Automations.updateObservedEdge(event(positionId), seq);
+        Automations.updateObservedEdge(event(SavedSeatPositionType.ANY), seq);
     }
 
     @Override
