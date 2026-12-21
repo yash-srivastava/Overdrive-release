@@ -183,13 +183,78 @@ class DebugCaptureTest {
         assertFalse(old.exists())
         assertTrue(dir.walk().filter { it.isFile }.sumOf { it.length() } <= quota)
         val zip = contents(SessionJournal.history(dir).single())
-        val last = zip.values.last().trim().lines().last()
+        val last = zip.filterKeys { it.endsWith(".jsonl") }.values.last().trim().lines().last()
         assertEquals(180, JSONObject(last).getInt("seq"))
     }
 
-    private fun contents(dir: File): Map<String, String> {
+    @Test fun brokenTrailerSkipsOnlyThatSegmentAndOutputFailuresStillPropagate() {
+        val root = folder.newFolder()
+        SessionJournal(root, "bad", 1048576, 1).use { journal ->
+            repeat(3) { capture.event("log", "test"); journal.append(capture.poll()!!) }
+            journal.finish("stopped")
+        }
+        val dir = SessionJournal.history(root).single()
+        val middle = dir.listFiles()!!.filter { it.extension == "gz" }.sorted()[1]
+        middle.writeBytes(middle.readBytes().dropLast(4).toByteArray())
+        val zip = contents(dir)
+        assertEquals(1, JSONObject(zip.getValue("summary.json")).getInt("skippedSegments"))
+        assertEquals(listOf(1, 3), zip.filterKeys { it.endsWith(".jsonl") }.values.map { JSONObject(it).getInt("seq") })
+        assertThrows(IOException::class.java) {
+            SessionJournal.export(dir, object : java.io.OutputStream() {
+                override fun write(b: Int) { throw IOException("full") }
+            })
+        }
+    }
+
+    @Test fun peakTimesAreScopedToTheWindowSource() {
+        val summary = Summary()
+        for ((source, ns) in listOf("swap" to 40, "inference" to 300, "swap" to 20)) {
+            capture.event("frames", "window", site = source) { put("maxFrameNs", ns) }
+            summary.accept(capture.poll()!!)
+        }
+        val peaks = summary.json("stopped").getJSONObject("peaks")
+        assertEquals(40, peaks.getInt("app/swap/maxFrameNs"))
+        assertEquals(300, peaks.getInt("app/inference/maxFrameNs"))
+        assertFalse(peaks.has("app/maxFrameNs"))
+    }
+
+    @Test fun failedRenamePreservesPlainSegmentForRecovery() {
+        val root = folder.newFolder()
+        SessionJournal(root, "cut", 1048576, 1024).use { journal ->
+            capture.event("log", "before")
+            journal.append(capture.poll()!!)
+            val plain = journal.directory.listFiles()!!.single { it.extension == "jsonl" }
+            File(plain.path + ".gz").mkdir()
+            assertThrows(IOException::class.java) { journal.finish("stopped") }
+            assertTrue(plain.isFile)
+        }
+        val zip = contents(SessionJournal.history(root).single())
+        assertEquals(1, JSONObject(zip.getValue("summary.json")).getInt("events"))
+        assertEquals("before", JSONObject(zip.values.first()).getString("event"))
+    }
+
+    @Test fun damagedIncidentAndSegmentDoNotBlockEitherExport() {
+        val root = folder.newFolder()
+        SessionJournal(root, "bad", 16L * 1024 * 1024, 1).use { journal ->
+            repeat(3) { capture.event("metrics", "test", 4); journal.append(capture.poll()!!) }
+            journal.finish("stopped")
+        }
+        val dir = SessionJournal.history(root).single()
+        File(dir, "incident.z").writeText("broken")
+        dir.listFiles()!!.filter { it.extension == "gz" }.sorted()[1].writeText("broken")
+        val full = contents(dir)
+        assertFalse(full.containsKey("context.jsonl"))
+        assertTrue(JSONObject(full.getValue("summary.json")).getBoolean("skippedContext"))
+        val reduced = contents(dir, false)
+        val summary = JSONObject(reduced.getValue("summary.json"))
+        assertEquals(1, summary.getInt("skippedSegments"))
+        assertEquals(2, summary.getInt("events"))
+        assertFalse(reduced.containsKey("context.jsonl"))
+    }
+
+    private fun contents(dir: File, full: Boolean = true): Map<String, String> {
         val out = ByteArrayOutputStream()
-        SessionJournal.export(dir, out)
+        SessionJournal.export(dir, out, full)
         val result = linkedMapOf<String, String>()
         ZipInputStream(out.toByteArray().inputStream()).use { zip ->
             while (true) {
