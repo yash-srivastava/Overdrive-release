@@ -1273,13 +1273,41 @@ object HotspotManager {
      */
     private fun resolveCredentialsOnce() {
         if (credsResolved) return
-        val ssid = currentSsid()
-        val pw = currentApPassword()
+        var ssid = currentSsid()
+        var pw = currentApPassword()
+        if (ssid.isNullOrEmpty() && pw.isNullOrEmpty()) {
+            daemonCredentials()?.let { r ->
+                if (r.ssid.isNotEmpty()) { cachedSsid = r.ssid; ssid = r.ssid }
+                if (r.passphrase.isNotEmpty()) { cachedApPassword = r.passphrase; pw = r.passphrase }
+            }
+        }
         // Latch only when the probe actually produced something. init() runs once per
         // process and may land before the loopback shell is reachable; latching a
         // failed read would blank the credentials for the whole session. A retry
         // happens on the next AP-up edge, which is when they matter.
         if (!ssid.isNullOrEmpty() || !pw.isNullOrEmpty()) credsResolved = true
+    }
+
+    /**
+     * #2524: a car without the persist.sys.ap.* properties (DiLink 5) still has Android's own hotspot
+     * settings, which the daemon (shell UID) can read and this app process cannot. Asks it over loopback
+     * with short timeouts; null when it can't say. Never from the daemon itself.
+     */
+    private fun daemonCredentials(): SoftApCredentials.Result? {
+        if (android.os.Process.myUid() == 2000) return null
+        return try {
+            val c = java.net.URL("http://127.0.0.1:8080/api/hotspot").openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 2_000
+            c.readTimeout = 3_000
+            try {
+                if (c.responseCode != 200) null
+                else SoftApCredentials.fromHotspotStatus(c.inputStream.bufferedReader().use { it.readText() })
+            } finally {
+                c.disconnect()
+            }
+        } catch (t: Throwable) {
+            null
+        }
     }
 
     /**
