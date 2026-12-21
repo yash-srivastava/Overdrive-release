@@ -8852,6 +8852,7 @@ public class CameraDaemon {
         }
 
         log("ACC state changed: " + (accIsOff ? "OFF (entering sentry)" : "ON (exiting sentry)"));
+        DaemonThreads.accChanged(accIsOff);
         com.overdrive.app.telenav.DeferredNavManager.onAccStateChanged(accIsOff);
         try {
             com.overdrive.app.briefing.daemon.TripBriefingService.get().onAccChanged(!accIsOff);
