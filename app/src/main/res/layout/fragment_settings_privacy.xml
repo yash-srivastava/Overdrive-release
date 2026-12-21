@@ -210,6 +210,12 @@
             android:textAppearance="@style/TextAppearance.Material3.LabelMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
+        <ViewStub
+            android:id="@+id/debugModeCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout="@layout/card_debug_capture" />
+
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
