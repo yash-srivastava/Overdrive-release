@@ -790,6 +790,19 @@ html.video-modal-open #bydThemePicker {
 .video-player.one-camera.zoom-rear  video,
 .video-player.one-camera.zoom-left  video { transform: none; }
 
+/* The preview is never cropped by the quadrant zoom. */
+.clip-frame {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+    z-index: 4;
+    pointer-events: none;
+}
+
 /* Playback-time lens dewarp canvas. events.js adds .lens-dewarp on the
    wrap when a raw CPU-engine clip is open; the canvas then covers the
    <video>, which stays visible underneath so taps reach it and an

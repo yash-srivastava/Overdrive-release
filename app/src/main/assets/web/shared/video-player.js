@@ -33,6 +33,7 @@
                 <video id="videoPlayer" muted playsinline webkit-playsinline preload="auto"></video>
                 <!-- Playback-time lens dewarp canvas. Hidden by default; events.js shows it for raw clips. -->
                 <canvas id="videoDewarpCanvas" aria-hidden="true"></canvas>
+                <img id="clipFrame" class="clip-frame" alt="" hidden>
                 <!-- Quadrant selector. The four AVM cameras are baked into a
                      single MP4 as a 2x2 mosaic (Front=TL, Right=TR, Rear=BL,
                      Left=BR by GpuMosaicRecorder convention). Tapping a
