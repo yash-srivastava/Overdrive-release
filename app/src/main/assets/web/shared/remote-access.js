@@ -656,6 +656,14 @@ var RemoteAccess = (function () {
                 proximityStateName(signal.state) +
                     (el('raAdvancedMode').checked ? ' · ' + signalText(signal.filteredRssi) + ' RSSI' : '');
             name.appendChild(title); name.appendChild(detail); name.addEventListener('click', function () { selectPhone(profile.address); });
+            if (profile.enabled && collectorLive && signal.reconnect && signal.reconnect.beaconRegistered) {
+                var beacon = document.createElement('span');
+                var ageMs = signal.reconnect.beaconAgeMs;
+                beacon.textContent = finite(ageMs) ?
+                    tr('beacon_seen', 'Phone signal: last seen {seconds}s ago', { seconds: Math.floor(ageMs / 1000) }) :
+                    tr('beacon_registered', 'Phone signal: registered');
+                name.appendChild(beacon);
+            }
             var toggle = document.createElement('label'); toggle.className = 'ra-switch';
             var input = document.createElement('input'); input.type = 'checkbox'; input.checked = profile.enabled; input.disabled = state.saving;
             input.setAttribute('aria-label', tr('phone_enable_aria', 'Enable {name}', { name: profile.name || tr('approved_phone', 'Approved phone') }));
