@@ -109,6 +109,18 @@ public final class VehicleSnapshot implements Parcelable {
     /** applang: {@link #appLanguage} while OverDrive follows the system's language. */
     public static final String LANGUAGE_AUTO = "auto";
 
+    /**
+     * climate-vents: {@link #airVentMode}: BYD's front vent modes. Swing sweeps them side to side, Free holds where each
+     * was pointed ({@link #airVentH}, {@link #airVentV}), Focus aims them at the side's occupant, Avoid away, Off closes.
+     */
+    public static final int AIR_VENT_OFF = 0, AIR_VENT_SWING = 1, AIR_VENT_FREE = 2, AIR_VENT_FOCUS = 3,
+            AIR_VENT_AVOID = 4;
+    /** climate-vents: the front vents' index: each seat's left and right vent, as the car numbers them. */
+    public static final int AIR_VENT_DRIVER_LEFT = 0, AIR_VENT_DRIVER_RIGHT = 1, AIR_VENT_PASSENGER_LEFT = 2,
+            AIR_VENT_PASSENGER_RIGHT = 3;
+    /** climate-vents: a vent's direction runs from -this to this degrees on both axes (a vent's own reach is less). */
+    public static final int AIR_VENT_DEGREES = 40;
+
     // ── Header ───────────────────────────────────────────────────────────────────────────────────────────────────
     /** Core's send sequence; grows by one per parcel. */
     public long seq;
@@ -248,6 +260,27 @@ public final class VehicleSnapshot implements Parcelable {
     public final int[] seatHeatTop = new int[2];
     /** seat-levels (appended on the wire): the same for each front seat's ventilation. */
     public final int[] seatVentTop = new int[2];
+    /**
+     * climate-vents (appended on the wire): whether the car's front vents are electric, so core can set their mode and
+     * point them: YES, NO (none, or no route for them on this car, as DiLink 5), UNKNOWN (not known yet, an older core).
+     * Core reads the vents only while a launcher's climate panel shows them (WidgetsContract.INTEREST_AIR_VENTS) and the
+     * car is on; between those reads these fields keep what was read last.
+     */
+    public int airVents;
+    /** climate-vents: each side's vent mode (AIR_VENT_OFF … AIR_VENT_AVOID), UNKNOWN; indexed SEAT_DRIVER, SEAT_PASSENGER. */
+    public final int[] airVentMode = new int[2];
+    /**
+     * climate-vents: each front vent's direction (indexed AIR_VENT_DRIVER_LEFT …): degrees right ({@link #airVentH}) and up
+     * ({@link #airVentV}) of straight ahead as the car reads it back, UNKNOWN where it gives no position.
+     */
+    public final int[] airVentH = new int[4];
+    public final int[] airVentV = new int[4];
+    /**
+     * climate-vents: each vent's reach, four per vent in vent order: the most degrees left (negative), right, down
+     * (negative) and up it points, for this car's drive side; UNKNOWN where the car has no electric vents. Core clamps a
+     * direction to it.
+     */
+    public final int[] airVentRange = new int[16];
 
     // ── ADAS ─────────────────────────────────────────────────────────────────────────────────────────────────────
     /** Adaptive cruise engaged. */
@@ -378,6 +411,8 @@ public final class VehicleSnapshot implements Parcelable {
             fill(seatHeatFitted, UNKNOWN); fill(seatVentFitted, UNKNOWN); // seatcaps
             maxCool = UNKNOWN; // climate-parity
             fill(seatHeatTop, UNKNOWN); fill(seatVentTop, UNKNOWN); // seat-levels
+            airVents = UNKNOWN; fill(airVentMode, UNKNOWN); fill(airVentH, UNKNOWN); fill(airVentV, UNKNOWN); // climate-vents
+            fill(airVentRange, UNKNOWN);
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = UNKNOWN; accSetKmh = UNKNOWN; laneAssist = UNKNOWN; laneWarn = UNKNOWN;
@@ -445,6 +480,9 @@ public final class VehicleSnapshot implements Parcelable {
             maxCool = o.maxCool; // climate-parity
             System.arraycopy(o.seatHeatTop, 0, seatHeatTop, 0, 2); // seat-levels
             System.arraycopy(o.seatVentTop, 0, seatVentTop, 0, 2);
+            airVents = o.airVents; System.arraycopy(o.airVentMode, 0, airVentMode, 0, 2); // climate-vents
+            System.arraycopy(o.airVentH, 0, airVentH, 0, 4); System.arraycopy(o.airVentV, 0, airVentV, 0, 4);
+            System.arraycopy(o.airVentRange, 0, airVentRange, 0, 16);
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = o.accActive; accSetKmh = o.accSetKmh; laneAssist = o.laneAssist; laneWarn = o.laneWarn;
@@ -521,7 +559,9 @@ public final class VehicleSnapshot implements Parcelable {
                 || pm25Out != o.pm25Out || climateZones != o.climateZones
                 || !same(seatHeatFitted, o.seatHeatFitted) || !same(seatVentFitted, o.seatVentFitted) // seatcaps
                 || maxCool != o.maxCool // climate-parity
-                || !same(seatHeatTop, o.seatHeatTop) || !same(seatVentTop, o.seatVentTop)) { // seat-levels
+                || !same(seatHeatTop, o.seatHeatTop) || !same(seatVentTop, o.seatVentTop) // seat-levels
+                || airVents != o.airVents || !same(airVentMode, o.airVentMode) || !same(airVentH, o.airVentH) // climate-vents
+                || !same(airVentV, o.airVentV) || !same(airVentRange, o.airVentRange)) {
             mask |= GROUP_CLIMATE;
         }
         if (accActive != o.accActive || accSetKmh != o.accSetKmh || laneAssist != o.laneAssist
@@ -628,6 +668,9 @@ public final class VehicleSnapshot implements Parcelable {
                 ParcelGroups.writeInts(p, seatHeatFitted); ParcelGroups.writeInts(p, seatVentFitted); // seatcaps: appended
                 p.writeInt(maxCool); // climate-parity: appended
                 ParcelGroups.writeInts(p, seatHeatTop); ParcelGroups.writeInts(p, seatVentTop); // seat-levels: appended
+                p.writeInt(airVents); ParcelGroups.writeInts(p, airVentMode); // climate-vents: appended
+                ParcelGroups.writeInts(p, airVentH); ParcelGroups.writeInts(p, airVentV);
+                ParcelGroups.writeInts(p, airVentRange);
                 break;
             case GROUP_ADAS:
                 p.writeInt(accActive); p.writeInt(accSetKmh); p.writeInt(laneAssist); p.writeInt(laneWarn);
@@ -710,6 +753,10 @@ public final class VehicleSnapshot implements Parcelable {
                 maxCool = ParcelGroups.readInt(p, end, u); // climate-parity: appended; an older writer leaves it unknown
                 // seat-levels: appended; an older writer leaves them unknown
                 ParcelGroups.readInts(p, end, seatHeatTop, u); ParcelGroups.readInts(p, end, seatVentTop, u);
+                // climate-vents: appended; an older writer leaves them unknown
+                airVents = ParcelGroups.readInt(p, end, u); ParcelGroups.readInts(p, end, airVentMode, u);
+                ParcelGroups.readInts(p, end, airVentH, u); ParcelGroups.readInts(p, end, airVentV, u);
+                ParcelGroups.readInts(p, end, airVentRange, u);
                 break;
             case GROUP_ADAS:
                 accActive = ParcelGroups.readInt(p, end, u); accSetKmh = ParcelGroups.readInt(p, end, u);
