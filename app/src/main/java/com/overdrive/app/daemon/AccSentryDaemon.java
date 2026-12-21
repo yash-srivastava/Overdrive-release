@@ -5349,7 +5349,7 @@ public class AccSentryDaemon {
             if (dataAtStart != null) {
                 keepAliveDataOffLogged = !dataAtStart.isAllOn();
                 cellularGate = "; gate: " + dataAtStart + (dataAtStart.isAllOn()
-                        ? ", blind every 30 ticks" : ", runs every tick until both read 1");
+                        ? ", blind every 90 ticks" : ", runs every tick until both read 1");
             }
             log("Cellular keep-alive " + (!cellularKeepAliveEnabled
                     ? "disabled (setting off — default)"
@@ -5360,7 +5360,7 @@ public class AccSentryDaemon {
             keepAliveWifiOffLogged = !WifiKeepAliveGate.isOnOrEnabling(wifiAtStart);
             log("Wi-Fi keep-alive gate: state " + WifiKeepAliveGate.stateName(wifiAtStart)
                     + (wifiAtStart == WifiKeepAliveGate.STATE_UNREADABLE
-                    ? ", fail-open" : ", blind every 30 ticks"));
+                    ? ", fail-open" : ", blind every 90 ticks"));
             long tick = 0;
 
             while (running && isKeepAliveCommitCurrent(transitionGeneration)) {
@@ -6788,7 +6788,7 @@ public class AccSentryDaemon {
             return;
         }
         // svc forks a shell (on Android 10 also a fresh ART VM): run it when Wi-Fi is not
-        // on or unreadable, plus blindly on the first tick and every 30 ticks.
+        // on or unreadable, plus blindly on the first tick and every 90 ticks.
         int wifiState = readKeepAliveWifiState();
         if (!WifiKeepAliveGate.isOnOrEnabling(wifiState) && !keepAliveWifiOffLogged) {
             keepAliveWifiOffLogged = true;
@@ -6869,7 +6869,7 @@ public class AccSentryDaemon {
      *   settings put global mobile_data_always_on 1   — keep the bearer up even when
      *                                                    the framework would drop it
      * Both are no-ops while already on, and svc cold-starts an ART VM, so they run only
-     * when a read says not on or is unreadable, plus blindly every 30 ticks.
+     * when a read says not on or is unreadable, plus blindly every 90 ticks.
      *
      * <p>Only called when the session was ARMED — the user opted in via the
      * "Keep mobile data awake while parked" setting AND mobile data was ON at sentry
