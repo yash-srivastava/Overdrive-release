@@ -11,7 +11,7 @@ const file = { id, videoUrl: '/video/id/' + id, size: 40000000, mp4Mtime: 700, t
 const playlist = '/hls/id/' + id + '/40000000-700/main.m3u8';
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function create({ native = true, media = file } = {}) {
+function create({ native = true, mse = !native, media = file } = {}) {
     const timers = new Map(), elements = {};
     const context = {
         BYD: { i18n: { t: key => key } },
@@ -22,6 +22,7 @@ function create({ native = true, media = file } = {}) {
         setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
         clearTimeout(fn) { timers.delete(fn); }
     };
+    if (mse) context.MediaSource = class {};
     context.window = context;
     vm.runInNewContext(source, context);
     const video = Object.assign(new EventTarget(), {
@@ -58,6 +59,14 @@ async function test() {
         video.dispatchEvent(new Event('loadeddata'));
         assert(elements.clipStatus.hidden);
         assert(!video.poster);
+        video.seeking = true;
+        video.dispatchEvent(new Event('waiting'));
+        assert(elements.clipStatus.hidden);
+        video.seeking = false;
+        video.dispatchEvent(new Event('waiting'));
+        assert.equal(elements.clipMessage.textContent, 'events.clip_buffering');
+        video.dispatchEvent(new Event('playing'));
+        assert(elements.clipStatus.hidden);
         stream.destroy();
         assert(!video.src);
         assert.equal(timers.size, 0);
@@ -79,6 +88,44 @@ async function test() {
         assert.equal(video.currentTime, 3);
         assert.equal(video.playbackRate, 1.5);
         assert(video.muted);
+        stream.destroy();
+    }
+    for (const action of ['resume', 'close', 'metadata']) {
+        const { video, tick, stream } = create();
+        video.paused = true;
+        tick(3000);
+        assert.equal(video.src, file.videoUrl);
+        if (action === 'close') stream.destroy();
+        if (action === 'metadata') video.dispatchEvent(new Event('loadedmetadata'));
+        video.paused = false;
+        video.dispatchEvent(new Event('play'));
+        assert.equal(video.src, action === 'resume' ? playlist : action === 'close' ? undefined : file.videoUrl);
+        stream.destroy();
+    }
+    // Android can report "maybe" for native HLS even when MediaSource works.
+    for (const pauseDuringLoad of [false, true]) {
+        const { context, video, tick, stream } = create({ mse: true });
+        const sources = [];
+        tick(3000);
+        assert(context.script);
+        video.paused = pauseDuringLoad;
+        context.Hls = class {
+            static isSupported() { return true; }
+            on() {}
+            attachMedia(element) { assert.equal(element, video); }
+            loadSource(url) { sources.push(url); }
+            destroy() {}
+        };
+        context.Hls.Events = { ERROR: 'error' };
+        context.script.onload();
+        await flush();
+        if (pauseDuringLoad) {
+            assert.deepEqual(sources, []);
+            video.paused = false;
+            video.dispatchEvent(new Event('play'));
+            await flush();
+        }
+        assert.deepEqual(sources, [playlist]);
         stream.destroy();
     }
     for (const action of ['close', 'pause', 'metadata']) {

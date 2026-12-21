@@ -61,10 +61,15 @@ BYD.clipPlayback = (function () {
             if (retry.hidden) retryTimer = setTimeout(() => { retry.hidden = false; }, RETRY_AFTER_MS);
         }
 
+        function cancelWatchdog() {
+            clearTimeout(watchdog);
+            video.removeEventListener('play', trySegments);
+        }
+
         function reset() {
             generation++;
             hasFrame = false;
-            clearTimeout(watchdog);
+            cancelWatchdog();
             if (hls) {
                 hls.destroy();
                 hls = null;
@@ -74,7 +79,7 @@ BYD.clipPlayback = (function () {
         }
 
         function metadata() {
-            clearTimeout(watchdog);
+            cancelWatchdog();
             if (target > 0) video.currentTime = Math.min(target, video.duration || target);
             if (rate) video.playbackRate = rate;
         }
@@ -89,7 +94,7 @@ BYD.clipPlayback = (function () {
         }
 
         function waiting() {
-            if (!video.paused && video.readyState < 3 && panel.hidden) status('clip_buffering');
+            if (!video.paused && !video.seeking && video.readyState < 3 && panel.hidden) status('clip_buffering');
         }
 
         function play() {
@@ -114,7 +119,7 @@ BYD.clipPlayback = (function () {
                 startOriginal();
                 return;
             }
-            clearTimeout(watchdog);
+            cancelWatchdog();
             if (hls) hls.stopLoad();
             status('clip_failed');
         }
@@ -128,14 +133,24 @@ BYD.clipPlayback = (function () {
             play();
         }
 
+        // After the deadline, wait for an actual play request without resuming a paused clip.
+        function canSwitch(id) {
+            if (generation !== id || mode !== 'progressive' || video.readyState || video.error) return false;
+            if (!video.paused) return true;
+            video.addEventListener('play', trySegments, { once: true });
+            return false;
+        }
+
         async function trySegments() {
             const id = generation;
-            if (video.readyState || video.paused || video.error || mode !== 'progressive') return;
-            const native = video.canPlayType('application/vnd.apple.mpegurl');
-            const Hls = native ? null : await loadHls();
-            // The MP4 can start, be paused, or be replaced while the script is in flight.
-            if (generation !== id || video.readyState || video.paused || video.error) return;
-            if (!native && (!Hls || !Hls.isSupported())) return;
+            if (!canSwitch(id)) return;
+            // Chromium can advertise native HLS even when the bundled player is available.
+            const mse = window.MediaSource || window.ManagedMediaSource || window.WebKitMediaSource;
+            const Hls = mse ? await loadHls() : null;
+            if (!canSwitch(id)) return;
+            if (mse) {
+                if (!Hls || !Hls.isSupported()) return;
+            } else if (!video.canPlayType('application/vnd.apple.mpegurl')) return;
             const url = '/hls/id/' + file.id + '/' + fp + '/main.m3u8';
             mode = 'segments';
             rate = video.playbackRate;
@@ -143,7 +158,7 @@ BYD.clipPlayback = (function () {
             status('clip_segments');
             const current = generation;
             try {
-                if (native) {
+                if (!Hls) {
                     video.src = url;
                 } else {
                     hls = new Hls({
