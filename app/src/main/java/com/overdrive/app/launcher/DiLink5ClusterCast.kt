@@ -2738,8 +2738,10 @@ object DiLink5ClusterCast {
                     publishActive()
                 }
             }
-            // #1687: yield to CarPlay's cluster map (focus_map=2) and reclaim when it leaves.
+            // #1687: yield to CarPlay's cluster map (focus_map=2) and reclaim when it leaves. Custom Layouts keeps the
+            // cluster instead: a phone map is reclaimed at once, at the arbiter's pace.
             if (live.sealion7Hdmi) {
+                val customLayouts = target.kind == SessionKind.CUSTOM
                 CarPlayClusterArbiter.start(
                     expectedGeneration,
                     isLive = { phase == SessionPhase.ACTIVE && isCurrent(expectedGeneration, pkg) },
@@ -2749,6 +2751,7 @@ object DiLink5ClusterCast {
                                 DiLink5InstrumentFullSession.reassert(context, expectedGeneration)
                         }
                     },
+                    keep = { CarPlayClusterArbiter.keepsCluster(customLayouts) },
                 )
             }
             completeStart(expectedGeneration, success = true, reason = "")
@@ -5736,14 +5739,28 @@ object DiLink5ClusterCast {
         return response
     }
 
+    /**
+     * Custom Layouts keeping the Sealion 7 cluster in the hosted view ([expectedGeneration]): its window goes back on top
+     * of the panel, the way the hosted service re-adds a window it hid. The session's task lives on its own content
+     * display, which the task guardian keeps; a phone map can only cover the panel window. False without such a live
+     * session, or when the request could not be sent.
+     */
+    @JvmStatic
+    fun raiseCustomLayoutsHosted(expectedGeneration: Long): Boolean {
+        val live = liveSealion7CarPlaySession()?.takeIf {
+            it.kind == SessionKind.CUSTOM && it.generation == expectedGeneration && it.projectionTransport == "hosted"
+        } ?: return false
+        return DiLink5HostedProjectionBridge.raise(live.hostedResourceGeneration)
+    }
+
     private fun liveSealion7CarPlaySession(): Session? = session?.takeIf {
         it.sealion7Hdmi && phase == SessionPhase.ACTIVE && isCurrent(it.generation, it.pkg)
     }
 
     private fun releaseInstrumentMode(live: Session?): Boolean {
         if (live?.sealion7Hdmi != true) return true
-        // Read before stop() drops the watch: yielded means CarPlay's map holds the cluster (#1687).
-        val carPlayHoldsCluster = CarPlayClusterArbiter.status(live.generation)?.yielded == true
+        // Read before stop() drops the watch: a yield, or a kept session's phone map, means that map holds the cluster (#1687).
+        val carPlayHoldsCluster = CarPlayClusterArbiter.status(live.generation)?.phoneHoldsCluster == true
         CarPlayClusterArbiter.stop(live.generation)
         val context = CameraDaemon.getAppContext() ?: return false
         return DiLink5InstrumentFullSession.release(context, live.generation, readCurrentBootId(), carPlayHoldsCluster)
