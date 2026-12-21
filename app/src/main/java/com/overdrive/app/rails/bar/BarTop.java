@@ -95,6 +95,12 @@ final class BarTop {
         int displayHeight();
 
         /**
+         * projbands: the framework's status_bar_height at display 0's density, the top strip BYD's receivers whose
+         * strips are known leave free above the phone's picture; 0 when unreadable.
+         */
+        int statusStripPx();
+
+        /**
          * The band's window at frame (display px): added, or moved, taking touches or not, showing its debug cover or
          * not. A refusal comes back as {@link #onWindowFailed}.
          */
@@ -158,6 +164,12 @@ final class BarTop {
     @Nullable private String fg;
     /** Our home is in front, or nothing known is: the home draws its own strip. */
     private boolean home = true;
+    /**
+     * projbands: the app in front is one of BYD's receivers whose strips are known
+     * ({@link com.overdrive.rails.ProjectionApps#knownBands}): the band is exactly its top strip and never steps aside
+     * for its fullscreen flag.
+     */
+    private boolean receiver;
     /** The visibility's fullscreen flag, as last said (whichever app it was for). */
     private boolean visFull;
     /** Since the app in front came: its visibility said the status bar is hidden. */
@@ -312,6 +324,7 @@ final class BarTop {
             boolean fromHome = this.home || leaving;
             fg = pkg;
             this.home = homeNow;
+            receiver = !homeNow && com.overdrive.rails.ProjectionApps.knownBands(pkg); // projbands
             visFull = hint;
             visChangedAt = -1L;
             hintFull = hintNew && hint;
@@ -335,6 +348,7 @@ final class BarTop {
         }
         boolean changed = homeNow != this.home;
         this.home = homeNow;
+        receiver = !homeNow && com.overdrive.rails.ProjectionApps.knownBands(pkg); // projbands
         if (homeNow) leaving = false;
         if (hint != visFull) {
             visFull = hint;
@@ -445,7 +459,7 @@ final class BarTop {
         s.topSupport = support;
         s.topPhase = phase;
         s.topAside = aside;
-        Rect f = frame;
+        Rect f = bandFrame();
         s.topLeft = f != null ? f.left : 0;
         s.topTop = f != null ? f.top : 0;
         s.topRight = f != null ? f.right : 0;
@@ -620,6 +634,21 @@ final class BarTop {
         return windowCouldShow() && frame != null;
     }
 
+    /**
+     * projbands: the band's window: the status bar's frame, or over a receiver whose strips are known exactly its top
+     * strip ({@link Platform#statusStripPx} from the frame's top), so ours fills the strip and never reaches the
+     * phone's picture under it. The self-check reads our window back against the status bar's own frame, so it keeps
+     * that one while it runs.
+     */
+    @Nullable
+    private Rect bandFrame() {
+        Rect f = frame;
+        if (f == null || !receiver || checking) return f;
+        int strip = p.statusStripPx();
+        if (strip <= 0 || f.bottom - f.top == strip) return f;
+        return TopDumps.rect(f.left, f.top, f.right, f.top + strip);
+    }
+
     private TopDecision.TopInputs inputs() {
         TopDecision.TopInputs in = new TopDecision.TopInputs();
         in.enabled = on();
@@ -629,6 +658,7 @@ final class BarTop {
         in.overlay = overlay;
         in.homeFront = home || leavingNow();
         in.fullscreen = fullscreen;
+        in.knownBands = receiver; // projbands
         // The band is exactly the status bar's frame, and heads-ups sit below it (AOSP): it covers none.
         in.headsUpCovered = false;
         in.support = support;
@@ -668,7 +698,7 @@ final class BarTop {
         }
         boolean want = windowWanted();
         if (want) {
-            Rect f = frame;
+            Rect f = bandFrame();
             boolean touch = a == BarContract.TOP_ASIDE_NONE && !replayHold;
             boolean cover = debugCover && a == BarContract.TOP_ASIDE_NONE;
             boolean fresh = !windowShown;
@@ -676,6 +706,11 @@ final class BarTop {
                 if (fresh) {
                     drawn = false;
                     trustedSeen = false;
+                }
+                if (f != frame && !TopDumps.same(windowFrame, f)) {
+                    p.log("Bar top: over " + fg + " the band is its top strip, " + (f.bottom - f.top)
+                            + " px (the framework's status_bar_height; the status bar " + TopDumps.describe(frame)
+                            + ")");
                 }
                 windowShown = true;
                 windowFrame = TopDumps.copy(f);
