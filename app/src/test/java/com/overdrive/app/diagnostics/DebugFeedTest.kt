@@ -107,6 +107,20 @@ class DebugFeedTest {
         assertEquals("query", next.poll()!!.getString("event"))
     }
 
+    @Test fun onlyDefiniteWritesAndCommitsReportIncompleteWrites() {
+        DebugTrace.active = capture
+        for (method in listOf("executeQuery", "prepareStatement", "close", "rollback", "execute", "setAutoCommit",
+                "executeUpdate", "executeLargeUpdate", "executeBatch", "executeLargeBatch", "commit")) {
+            WorkTrace.end(WorkTrace.database(method), IOException("failure"), false)
+            val row = capture.poll()!!
+            assertFalse(row.getBoolean("success"))
+            val write = method.endsWith("Update") || method.endsWith("Batch") || method == "commit"
+            assertEquals(method, if (write) "write_incomplete" else "operation_incomplete", row.getString("anomaly"))
+        }
+        DebugTrace.tripResult(DebugTrace.tripStart(false), Any(), null, 0)
+        assertEquals("write_incomplete", capture.poll()!!.getString("anomaly"))
+    }
+
     @Test fun supervisorMetadataOnlyFollowsTheObservedPeer() {
         val first = "CameraDaemon: [2026-01-01 01:02:03.004] PID: 42, UID: 2000\n"
         val next = first.replace("PID: 42", "PID: 79")

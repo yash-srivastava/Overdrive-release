@@ -111,7 +111,7 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
             if (slow) flag("slow_operation")
             if (span.queueNs > 250_000_000) flag("queue_delay")
             if (span.outcome?.let { it != "written" } == true) flag(
-                if (span.kind == "database") "write_incomplete" else "operation_incomplete")
+                if (span.kind == "database" && span.operation in writes) "write_incomplete" else "operation_incomplete")
             span.trip?.let { put("trip", it) }
             span.outcome?.let { put("outcome", it) }
             span.link?.let { put("link", it) }
@@ -191,6 +191,8 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         if (waitMs == 0L) queue.poll() else queue.poll(waitMs, TimeUnit.MILLISECONDS)
 
     companion object {
+        // JDBC execute() is ambiguous without inspecting SQL. Only classify known writes.
+        private val writes = setOf("INSERT", "UPDATE", "update", "batch", "commit")
         private val critical = setOf("session", "metrics", "watchdog", "overhead", "frames")
     }
 }
