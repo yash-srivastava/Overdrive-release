@@ -5326,6 +5326,24 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
 
             override fun onLaunched() {
                 val verified = TrafficMonitorPolicy.stateAfterApply(shellOutput)
+                if (TrafficMonitorPolicy.isChangeBlocked(shellOutput)) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        trafficMonitorEnabled = when (verified) {
+                            TrafficMonitorPolicy.STATE_ENABLED -> true
+                            TrafficMonitorPolicy.STATE_DISABLED -> false
+                            else -> null
+                        }
+                        trafficMonitorEnabled?.let { updateTrafficMonitorMenuItem(it) }
+                        com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity, R.style.Theme_Overdrive_M3_Dialog)
+                            .setIcon(R.drawable.ic_warning)
+                            .setTitle(getString(R.string.dialog_traffic_blocked_title))
+                            .setMessage(getString(R.string.dialog_traffic_blocked_message))
+                            .setPositiveButton(getString(R.string.dialog_ok), null)
+                            .show()
+                    }
+                    return
+                }
                 val expected = if (wantDisabled) TrafficMonitorPolicy.STATE_DISABLED
                                else TrafficMonitorPolicy.STATE_ENABLED
                 if (verified != expected) {

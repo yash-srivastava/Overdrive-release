@@ -894,6 +894,9 @@
     <string name="dialog_traffic_cannot_check_title">Cannot Check Status</string>
     <string name="dialog_traffic_cannot_check_message">ADB connection is not ready yet.\n\nThe app needs ADB access to manage system packages. Please ensure:\n\n• USB Debugging is enabled in Developer Options\n• The ADB authorization prompt has been accepted\n\nThe status will update automatically once connected.</string>
 
+    <string name="dialog_traffic_blocked_title">Not Possible on This Head Unit</string>
+    <string name="dialog_traffic_blocked_message">This head unit\'s firmware does not allow OverDrive to enable or disable the BYD Traffic Monitor app. Traffic Monitor stays as it is.</string>
+
     <string name="dialog_traffic_disable_title">Disable BYD Traffic Monitor?</string>
     <string name="dialog_traffic_disable_message">The BYD Traffic Monitor (com.byd.trafficmonitor) is a built-in system app that controls which apps may use mobile data. It blocks third-party apps, including OverDrive, from using the car\'s built-in SIM.\n\nWhy disable it?\n\n• Lets OverDrive and other apps you install use the internet over the BYD SIM\n• Required to reach your car remotely over the BYD SIM\n\nYour navigation, Bluetooth, and all other car functions remain unaffected.\n\nA hard reboot is required after disabling (hold center console button 5 seconds).</string>
 
