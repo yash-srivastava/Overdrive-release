@@ -181,6 +181,8 @@ the dashboard over WireGuard is optional and disabled by default.
 | Tailscale | Devices connected to the same tailnet | Available through Tailscale |
 | WireGuard | The car reaching services on a private network (such as MQTT) | Off by default; enable dashboard access in WireGuard settings if needed |
 
+When a recording takes more than three seconds to load its metadata, the web player can switch to segmented playback. **Retry** opens the original MP4. Both options use the recording's original bitrate.
+
 ### Local Network (LAN)
 Access at `http://<car-ip>:8080` when on the same WiFi. Zero setup, fastest streaming.
 

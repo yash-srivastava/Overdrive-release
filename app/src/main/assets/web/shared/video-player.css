@@ -695,6 +695,42 @@ html.video-modal-open #bydThemePicker {
 .video-container.is-video-only::before,
 .video-container.is-video-only::after { display: none !important; }
 
+.clip-status:not([hidden]) {
+    position: absolute;
+    z-index: 6;
+    top: 56%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    display: flex;
+    align-items: center;
+    max-width: 90%;
+    width: max-content;
+    border-radius: 20px;
+    padding: 8px 14px;
+    background: rgba(0, 0, 0, .8);
+    color: #fff;
+    font-size: 14px;
+    pointer-events: none;
+}
+.clip-status button {
+    pointer-events: auto;
+    border: 0;
+    border-radius: 16px;
+    margin: 0 4px;
+    padding: 8px 14px;
+    background: #fff;
+    color: #111;
+    font: inherit;
+    cursor: pointer;
+}
+.clip-status progress {
+    width: 40px;
+    height: 6px;
+    margin: 0 8px;
+    accent-color: #fff;
+}
+.clip-status [hidden] { display: none; }
+
 .video-player video {
     position: absolute;
     top: 0;
