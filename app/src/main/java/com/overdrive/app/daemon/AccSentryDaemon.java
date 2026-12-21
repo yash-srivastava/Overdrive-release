@@ -6864,7 +6864,7 @@ public class AccSentryDaemon {
      * (reported on Seal 2025 / system 2506) the system flips the mobile-data master
      * switch off at ACC-OFF even though the sentry rail hold keeps the modem powered —
      * so parked recording works but cellular connectivity (Tailscale etc.) drops while
-     * WiFi survives. Re-asserts, as one shell invocation:
+     * WiFi survives. Re-asserts, within one bounded maintenance budget:
      *   svc data enable                                — repair the master switch
      *   settings put global mobile_data_always_on 1   — keep the bearer up even when
      *                                                    the framework would drop it
@@ -6897,13 +6897,22 @@ public class AccSentryDaemon {
             keepAliveDataOffLogged = false;
         }
         if (state.shouldRunEnable(tick)) {
-            ShellResult result = execShellResult(
-                    CMD_DATA_ENABLE() + "; " + CMD_DATA_ALWAYS_ON(),
-                    DEFAULT_SHELL_TIMEOUT_MS,
-                    () -> isKeepAliveCommitCurrent(transitionGeneration));
+            long deadline = android.os.SystemClock.elapsedRealtime() + DEFAULT_SHELL_TIMEOUT_MS;
+            ShellOwnership ownership = () -> isKeepAliveCommitCurrent(transitionGeneration)
+                    && !com.overdrive.app.config.UnifiedConfigManager.isDataKeepAliveSuppressed();
+            ShellResult enable = execShellResult(CMD_DATA_ENABLE(), DEFAULT_SHELL_TIMEOUT_MS, ownership);
             alwaysOnReadOneAtMs = 0L;
-            if (!result.success && !result.canceled) {
-                log("Mobile-data keepalive command failed: " + result.describeFailure());
+            if (!enable.success && !enable.canceled) {
+                log("Mobile-data keepalive (svc data enable) failed: " + enable.describeFailure());
+            }
+            // A normal failure of the first command must not hide or skip the second.
+            long remaining = deadline - android.os.SystemClock.elapsedRealtime();
+            if (!enable.canceled && remaining > 0L && isShellOwnershipCurrent(ownership)) {
+                ShellResult alwaysOn = execShellResult(CMD_DATA_ALWAYS_ON(), remaining, ownership);
+                if (!alwaysOn.success && !alwaysOn.canceled) {
+                    log("Mobile-data keepalive (mobile_data_always_on) failed: "
+                            + alwaysOn.describeFailure());
+                }
             }
         }
     }
