@@ -2264,6 +2264,8 @@
     <!-- RoadSense Map (native MapLibre map view + tap-to-verify sheet). -->
     <!-- ============================================================== -->
     <string name="roadsense_map_title">Map</string>
+    <!-- OverDrive Map opened from OverDrive Launcher: its name in recents. -->
+    <string name="navmap_home_label">OverDrive Map</string>
     <string name="roadsense_map_route_clear">Clear</string>
     <string name="roadsense_map_route_unmapped">Not mapped yet</string>
     <string name="roadsense_map_back">Back</string>
