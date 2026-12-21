@@ -1325,7 +1325,8 @@ public class HttpServer {
                 client.close();
                 return;
             }
-            if (pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+            if ((pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+                    || pathOnly.equals("/api/remote-access/beacon") && (method.equals("POST") || method.equals("DELETE")))
                     && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
                 HttpResponse.sendError(out, 403, "Forbidden origin");
                 client.close();

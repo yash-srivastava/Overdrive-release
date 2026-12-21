@@ -7530,6 +7530,8 @@
     "unsupported_on_car": "Unsupported on this car",
     "seconds_short": "{n}s",
     "phone_number": "Phone {n}",
+    "beacon_registered": "Phone signal: registered",
+    "beacon_seen": "Phone signal: last seen {seconds}s ago",
     "state_nearby": "Nearby",
     "state_away_title": "Away",
     "reason_disabled": "No background monitoring",
