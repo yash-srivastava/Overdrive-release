@@ -58,7 +58,7 @@ internal object PuckArt {
     }
 
     /** acc = mix(accent, glowAccent, .55). */
-    private fun acc(t: GlassTheme) = MapGlassPalette.of(t.night).puck
+    private fun acc(t: GlassTheme) = MapGlassPalette.of(t).puck
 
     /** od-puck (bearing-image): §4.4 glow on the car point, the side baked [SIDE_DY] behind, then the faceted chevron. */
     fun puck(t: GlassTheme, k: Float, dpi: Int): Bitmap {
