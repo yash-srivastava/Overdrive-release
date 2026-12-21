@@ -27,6 +27,9 @@ from pathlib import Path
 def bounds(event):
     end = event["monoNs"]
     start = event.get("startedNs", end - event.get("durationNs", event.get("windowMs", 0) * 1_000_000))
+    # Emission may follow completion. Keep serialization and queue delay out of the measured span.
+    if "startedNs" in event and "durationNs" in event:
+        end = start + event["durationNs"]
     return min(start, end), end
 
 

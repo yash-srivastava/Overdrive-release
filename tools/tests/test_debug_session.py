@@ -116,6 +116,9 @@ class DebugSessionTest(unittest.TestCase):
     def test_profile_counts_nested_and_parallel_time_once(self):
         intervals = [(10, 30), (11, 12), (13, 20), (28, 35), (28, 35), (40, 45)]
         rows = [dict(self.rows[1], epoch="a", startedNs=a, monoNs=b, durationNs=b-a) for a, b in intervals]
+        # Delay emission until long after the operations finished.
+        for row in rows:
+            row["monoNs"] += 500
         del rows[-1]["cpuNs"]
         with zipfile.ZipFile(self.archive, "a") as archive:
             archive.writestr("events-2.jsonl", "".join(json.dumps(row) + "\n" for row in reversed(rows)))
