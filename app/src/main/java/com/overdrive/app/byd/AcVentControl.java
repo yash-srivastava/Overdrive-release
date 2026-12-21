@@ -287,26 +287,76 @@ public final class AcVentControl {
         return BydFeatureIds.isResolved(id) ? hal.get(id) : Integer.MIN_VALUE;
     }
 
+    /**
+     * climate-vents: one look at the vents, for the vehicle state and the launcher's rails: whether the car has them
+     * ({@link #supportState}), then on a car that has them each side's mode ({@link #readMode}) and each vent's
+     * direction. Filled in place by {@link #read}.
+     */
+    public static final class Reading {
+        /** TRUE / FALSE as the car answered, null when it did not. */
+        public Boolean supported;
+        /** Each side's MODE_*, index 0 the driver's and 1 the passenger's; null when not read. */
+        public final String[] mode = new String[2];
+        /** Each vent's degrees right and up, in vent order; {@link Integer#MIN_VALUE} where the car gives no position. */
+        public final int[] h = new int[VENT_COUNT];
+        public final int[] v = new int[VENT_COUNT];
+    }
+
+    /** Fills {@code out} from the car; modes and directions only where it says it has the vents. */
+    public static void read(Hal hal, Reading out) {
+        out.supported = supportState(hal);
+        boolean has = Boolean.TRUE.equals(out.supported);
+        out.mode[0] = has ? readMode(hal, SIDE_DRIVER) : null;
+        out.mode[1] = has ? readMode(hal, SIDE_PASSENGER) : null;
+        for (int vent = 0; vent < VENT_COUNT; vent++) {
+            int[] ids = directionIds(vent, false);
+            out.h[vent] = has ? angleOrNone(read(hal, ids[0])) : Integer.MIN_VALUE;
+            out.v[vent] = has ? angleOrNone(read(hal, ids[1])) : Integer.MIN_VALUE;
+        }
+    }
+
+    /**
+     * climate-vents: one vent's direction now into {@code out} ({h, v}, {@link Integer#MIN_VALUE} where no position),
+     * for a command's read-back; false for no such vent.
+     */
+    public static boolean readDirection(Hal hal, int vent, int[] out) {
+        if (!isValidVent(vent)) return false;
+        return readDirection(hal, directionIds(vent, false), out);
+    }
+
+    static boolean readDirection(Hal hal, int[] ids, int[] out) {
+        if (ids == null || ids.length < 2 || out == null || out.length < 2) return false;
+        out[0] = angleOrNone(read(hal, ids[0]));
+        out[1] = angleOrNone(read(hal, ids[1]));
+        return true;
+    }
+
+    private static int angleOrNone(int raw) {
+        Integer degrees = decodeAngle(raw);
+        return degrees != null ? degrees.intValue() : Integer.MIN_VALUE;
+    }
+
     /** Vent block {@code {supported, mode{driver,passenger}, direction[]}}; null when the car did not answer. */
     public static JSONObject readState(Hal hal, boolean rightHandDrive) throws JSONException {
-        Boolean state = supportState(hal);
+        Reading reading = new Reading();
+        read(hal, reading);
+        Boolean state = reading.supported;
         if (state == null) return null;
         JSONObject vents = new JSONObject();
         vents.put("supported", state.booleanValue());
         if (!state.booleanValue()) return vents;
 
         JSONObject mode = new JSONObject();
-        putOrNull(mode, "driver", readMode(hal, SIDE_DRIVER));
-        putOrNull(mode, "passenger", readMode(hal, SIDE_PASSENGER));
+        putOrNull(mode, "driver", reading.mode[0]);
+        putOrNull(mode, "passenger", reading.mode[1]);
         vents.put("mode", mode);
 
         JSONArray direction = new JSONArray();
         for (int vent = 0; vent < VENT_COUNT; vent++) {
-            int[] ids = directionIds(vent, false);
             JSONObject d = new JSONObject();
             d.put("vent", VENT_NAMES[vent]);
-            putOrNull(d, "h", decodeAngle(read(hal, ids[0])));
-            putOrNull(d, "v", decodeAngle(read(hal, ids[1])));
+            putOrNull(d, "h", reading.h[vent] == Integer.MIN_VALUE ? null : Integer.valueOf(reading.h[vent]));
+            putOrNull(d, "v", reading.v[vent] == Integer.MIN_VALUE ? null : Integer.valueOf(reading.v[vent]));
             int[] r = angleRange(vent, rightHandDrive);
             d.put("range", new JSONArray().put(r[0]).put(r[1]).put(r[2]).put(r[3]));
             direction.put(d);

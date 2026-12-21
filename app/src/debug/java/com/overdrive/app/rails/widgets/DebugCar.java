@@ -35,6 +35,9 @@ import java.util.Calendar;
  * lv2-ambientaccent: {@code ambient1} … {@code ambient31} lights the car's ambient light in that colour of BYD's 31,
  * {@code ambientoff} switches it off (its colours stay known), {@code ambient7of7} is a 7-colour DiLink 5 car's colour 7
  * of its named seven, and {@code ambientunknown} a trim whose palette isn't known; without one, the real collector's.
+ * climate-vents: the car has electric front vents (the driver's in Free, the passenger's sweeping), set and pointed by
+ * the climate page's vent_mode and vent_direction within core's reach for its drive side; {@code noairvents} is a car
+ * without them.
  * It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
@@ -89,6 +92,13 @@ public final class DebugCar implements DebugCarHooks {
     private volatile boolean ambientOn = true;
     private volatile boolean sunroofOpen;
     private volatile boolean sunshadeOpen;
+    // climate-vents: each side's vent mode and each vent's direction (degrees right, up), as the car reads them back
+    private final java.util.concurrent.atomic.AtomicIntegerArray ventMode = new java.util.concurrent.atomic.AtomicIntegerArray(
+            new int[] {VehicleSnapshot.AIR_VENT_FREE, VehicleSnapshot.AIR_VENT_SWING});
+    private final java.util.concurrent.atomic.AtomicIntegerArray ventH =
+            new java.util.concurrent.atomic.AtomicIntegerArray(new int[] {-8, -14, 6, 2}); // inside each reach, either side
+    private final java.util.concurrent.atomic.AtomicIntegerArray ventV =
+            new java.util.concurrent.atomic.AtomicIntegerArray(new int[] {-4, 0, -10, -6});
 
     // the latest event's wall time, kept so the 20 Hz feed allocates no calendar
     private volatile long sentryAtMs;
@@ -237,6 +247,7 @@ public final class DebugCar implements DebugCarHooks {
         o.defrostFront = defrostFront ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.maxCool = maxCool ? VehicleSnapshot.YES : VehicleSnapshot.NO; // climate-parity
+        airVents(o); // climate-vents
         o.cabinTempC = 22.8f; o.outsideTempC = 8f; o.pm25In = 6; o.pm25Out = 14;
         o.accActive = drive ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.accSetKmh = drive ? 90 : VehicleSnapshot.UNKNOWN;
@@ -269,6 +280,20 @@ public final class DebugCar implements DebugCarHooks {
         o.recording = VehicleSnapshot.NO;
         o.thermalLevel = VehicleSnapshot.THERMAL_NORMAL;
         o.socTempC = 52f;
+    }
+
+    /** climate-vents: the vents as core would send them ("noairvents": a car without), the reach for the drive side. */
+    private void airVents(VehicleSnapshot o) {
+        boolean has = !has("noairvents");
+        boolean rhd = has("rhd");
+        o.airVents = has ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        for (int s = 0; s < 2; s++) o.airVentMode[s] = has ? ventMode.get(s) : VehicleSnapshot.UNKNOWN;
+        for (int vent = 0; vent < 4; vent++) {
+            o.airVentH[vent] = has ? ventH.get(vent) : VehicleSnapshot.UNKNOWN;
+            o.airVentV[vent] = has ? ventV.get(vent) : VehicleSnapshot.UNKNOWN;
+            int[] reach = has ? com.overdrive.app.byd.AcVentControl.angleRange(vent, rhd) : null;
+            for (int i = 0; i < 4; i++) o.airVentRange[vent * 4 + i] = reach != null ? reach[i] : VehicleSnapshot.UNKNOWN;
+        }
     }
 
     /** lv2-ambientaccent: the scene's ambient light ("ambient12", "ambientoff", "ambient3of7", "ambientunknown"). */
@@ -441,6 +466,39 @@ public final class DebugCar implements DebugCarHooks {
                 case "purify_on": case "purify_off":
                 case "fan_only_on": case "fan_only_off": case "sync_on": case "sync_off": case "set_airflow":
                     break;
+                // climate-vents: as the climate page's: a side's mode, and a vent clamped to its reach (the reply says
+                // what was sent)
+                case "vent_mode": {
+                    if (has("noairvents")) return reply(false, "not_supported", "No electric vents");
+                    String side = req.optString("side", "");
+                    int seat = "driver".equals(side) ? 0 : "passenger".equals(side) ? 1 : -1;
+                    int mode = ventModeCode(req.optString("mode", ""));
+                    if (seat < 0 || mode < 0) return reply(false, "failed", "side or mode");
+                    android.util.Log.i("DebugCar", "vent mode " + side + " " + req.optString("mode", ""));
+                    later(() -> ventMode.set(seat, mode));
+                    break;
+                }
+                case "vent_direction": {
+                    if (has("noairvents")) return reply(false, "not_supported", "No electric vents");
+                    int vent = com.overdrive.app.byd.AcVentControl.ventIndex(req.optString("vent", ""));
+                    if (vent < 0 || !req.has("h") || !req.has("v")) return reply(false, "failed", "vent, h and v");
+                    int[] reach = com.overdrive.app.byd.AcVentControl.angleRange(vent, has("rhd"));
+                    int h = Math.max(reach[0], Math.min(reach[1], req.optInt("h", 0)));
+                    int v = Math.max(reach[2], Math.min(reach[3], req.optInt("v", 0)));
+                    android.util.Log.i("DebugCar", "vent " + req.optString("vent", "") + " h=" + h + " v=" + v);
+                    later(() -> {
+                        ventH.set(vent, h);
+                        ventV.set(vent, v);
+                    });
+                    JSONObject r = reply(true, "success", "Vent");
+                    try {
+                        r.put("h", h);
+                        r.put("v", v);
+                    } catch (Throwable ignored) {
+                        // plain ints
+                    }
+                    return r;
+                }
                 default:
                     return reply(false, "not_supported", "Unknown action");
             }
@@ -673,12 +731,32 @@ public final class DebugCar implements DebugCarHooks {
             case VehicleCommand.CLIMATE_SET_MAX_COOL: return yes(maxCool == (c.intArg == 1)); // climate-parity
             case VehicleCommand.SEAT_SET_HEAT: return yes((c.intArg == 0 ? seatHeatDriver : seatHeatPassenger) == c.intArg2);
             case VehicleCommand.SEAT_SET_VENT: return yes((c.intArg == 0 ? seatVentDriver : seatVentPassenger) == c.intArg2);
+            // climate-vents
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_MODE: return yes(ventMode.get(c.intArg == 1 ? 1 : 0) == c.intArg2);
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_DIRECTION: {
+                if (reply == null || !reply.has("h") || !reply.has("v") || c.intArg < 0 || c.intArg > 3) {
+                    return VehicleSnapshot.UNKNOWN;
+                }
+                return yes(ventH.get(c.intArg) == reply.optInt("h") && ventV.get(c.intArg) == reply.optInt("v"));
+            }
             default: return VehicleSnapshot.UNKNOWN;
         }
     }
 
     private static int yes(boolean b) {
         return b ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+    }
+
+    /** climate-vents: the snapshot's code for a climate page vent mode, -1 for none. */
+    private static int ventModeCode(String mode) {
+        switch (mode) {
+            case "off": return VehicleSnapshot.AIR_VENT_OFF;
+            case "swing": return VehicleSnapshot.AIR_VENT_SWING;
+            case "free": return VehicleSnapshot.AIR_VENT_FREE;
+            case "focus": return VehicleSnapshot.AIR_VENT_FOCUS;
+            case "avoid": return VehicleSnapshot.AIR_VENT_AVOID;
+            default: return -1;
+        }
     }
 
     // ── the widgets extension ────────────────────────────────────────────────────────────────────────────────────

@@ -164,6 +164,7 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private int interest;
     private int signalsLogged; // lv2-widgetkeys
     private boolean powerLogged; // lv2-power
+    private boolean airVentsLogged; // climate-vents
 
     private final class Client implements IBinder.DeathRecipient {
         final IWidgetsCallback callback;
@@ -406,6 +407,13 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
             logger.info("Widgets: the home shows the car's power: the rails read it live while the car is on");
         }
         com.overdrive.app.rails.host.RailsHost.setPowerShown(power);
+        // climate-vents: a climate panel is open: the rails read the air vents while it is and the car is on
+        boolean vents = (i & WidgetsContract.INTEREST_AIR_VENTS) != 0;
+        if (vents && !airVentsLogged) {
+            airVentsLogged = true;
+            logger.info("Widgets: a climate panel shows the air vents: the rails read them while it is open and the car is on");
+        }
+        com.overdrive.app.rails.host.RailsHost.setAirVentsShown(vents);
         audio.interest(i); // audiosrc: the hub follows the car while a Music card is in sight
         interest = i;
     }

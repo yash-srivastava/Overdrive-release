@@ -41,7 +41,7 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * together on the same thread, so a seat command never waits behind another control's six-second read-back.
  *
  * <p>Extension point: {@link #route} maps a command type to its request and read-back. The full climate controls
- * (VehicleCommand 100..113) go to the same climate and seat actions as the app's vehicle controls, and read back
+ * (VehicleCommand 100..115) go to the same climate, seat and vent actions as the app's vehicle controls, and read back
  * through the live HAL reads vehicle control uses ({@link DaemonVehicle#readback(VehicleCommand, JSONObject)}).
  * Fan-only and max cooling have no verified read-back on these cars, nor DiLink 5's recirculation, defrost, Auto, Sync
  * and purification ({@link Vehicle#unreadable}): the path's acceptance confirms them.
@@ -497,6 +497,11 @@ final class RailsCommandRunner {
             case VehicleCommand.SEAT_MEMORY_SAVE:
                 // One seat memory: a recall and a save of either position are one request at a time.
                 return 70;
+            // climate-vents: each side's vent mode, and each vent's direction
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_MODE:
+                return 80 + (c.intArg == 1 ? 1 : 0);
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_DIRECTION:
+                return 90 + Math.max(0, Math.min(3, c.intArg));
             default:
                 // AUTO, SYNC, fan-only (A/C), max cooling, purify, recirculation, airflow, steering heat: one each.
                 return 1000 + c.type;
@@ -552,6 +557,7 @@ final class RailsCommandRunner {
         m.intArg = c.intArg;
         m.intArg2 = c.intArg2;
         m.floatArg = c.floatArg;
+        m.intArg3 = c.intArg3; // climate-vents
         return m;
     }
 
@@ -617,7 +623,7 @@ final class RailsCommandRunner {
                 return new Route("/api/vehicle/seat", String.format(Locale.ROOT, "{\"action\":\"%s\",\"position\":%d}",
                         c.type == VehicleCommand.SEAT_MEMORY_SAVE ? "save" : "position", c.intArg), null, 0L, false);
             }
-            // ── The full climate controls (100..113): the climate and seat actions the app's own vehicle controls
+            // ── The full climate controls (100..115): the climate, seat and vent actions the app's own vehicle controls
             // send, so VehicleCommandRouter keeps its driving gates, wake rules and the car's confirmations. ──
             case VehicleCommand.CLIMATE_SET_FAN: {
                 if (c.intArg < BydDataCollector.AC_FAN_LEVEL_MIN || c.intArg > BydDataCollector.AC_FAN_LEVEL_MAX) {
@@ -673,6 +679,24 @@ final class RailsCommandRunner {
                 return new Route("/api/vehicle/seat", String.format(Locale.ROOT,
                         "{\"action\":\"%s\",\"position\":%d,\"level\":%d}", action, c.intArg + 1, c.intArg2),
                         null, READBACK_MS, false);
+            }
+            // climate-vents: the front electric vents, as the climate page's vent_mode and vent_direction (the path
+            // clamps a direction to the vent's reach and answers with the degrees it sent); read back from the car
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_MODE: {
+                String side = c.intArg == 0 ? "driver" : c.intArg == 1 ? "passenger" : null;
+                String mode = AirVents.modeName(c.intArg2);
+                if (side == null || mode == null) throw new IllegalArgumentException("vent mode");
+                return climate("{\"action\":\"vent_mode\",\"side\":\"" + side + "\",\"mode\":\"" + mode + "\"}",
+                        READBACK_MS);
+            }
+            case VehicleCommand.CLIMATE_SET_AIR_VENT_DIRECTION: {
+                if (!com.overdrive.app.byd.AcVentControl.isValidVent(c.intArg)) throw new IllegalArgumentException("vent");
+                int span = com.overdrive.rails.VehicleSnapshot.AIR_VENT_DEGREES;
+                if (Math.abs(c.intArg2) > span || Math.abs(c.intArg3) > span) {
+                    throw new IllegalArgumentException("vent direction");
+                }
+                return climate(String.format(Locale.ROOT, "{\"action\":\"vent_direction\",\"vent\":\"%s\",\"h\":%d,\"v\":%d}",
+                        com.overdrive.app.byd.AcVentControl.VENT_NAMES[c.intArg], c.intArg2, c.intArg3), READBACK_MS);
             }
             default:
                 return null;
@@ -987,6 +1011,16 @@ final class RailsCommandRunner {
                 case VehicleCommand.SEAT_SET_HEAT:
                 case VehicleCommand.SEAT_SET_VENT:
                     return same(col.readSeatClimateNow(c.type == VehicleCommand.SEAT_SET_HEAT, c.intArg + 1), c.intArg2);
+                // climate-vents: the side's mode flags, live
+                case VehicleCommand.CLIMATE_SET_AIR_VENT_MODE:
+                    return AirVents.modeReadback(col.readAcVentModeNow(AirVents.side(c.intArg)), c.intArg2);
+                case VehicleCommand.CLIMATE_SET_AIR_VENT_DIRECTION: {
+                    // the path answered with the degrees it sent, clamped to the vent's reach: the vent reads them back
+                    if (reply == null || !reply.has("h") || !reply.has("v")) return UNKNOWN;
+                    int[] now = new int[2];
+                    if (!col.readAcVentDirectionNow(c.intArg, now)) return UNKNOWN;
+                    return AirVents.directionReadback(now[0], now[1], reply.optInt("h"), reply.optInt("v"));
+                }
                 default:
                     return UNKNOWN;
             }

@@ -18506,6 +18506,46 @@ public class BydDataCollector {
         }
     }
 
+    /**
+     * climate-vents: the front vents for the launcher's rails ({@link AcVentControl#read}) into {@code out}; false on
+     * DiLink 5 or without an AC device (nothing read).
+     */
+    public boolean readAcVentsNow(AcVentControl.Reading out) {
+        if (acDevice == null || isDiLink5Vehicle() || out == null) return false;
+        try {
+            AcVentControl.read(acVentHal(), out);
+            return true;
+        } catch (Exception e) {
+            logger.debug("readAcVentsNow failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** climate-vents: one side's vent mode now (AcVentControl.MODE_*), for a command's read-back; null when unread. */
+    public String readAcVentModeNow(int side) {
+        if (acDevice == null || isDiLink5Vehicle()) return null;
+        try {
+            return AcVentControl.readMode(acVentHal(), side);
+        } catch (Exception e) {
+            logger.debug("readAcVentModeNow failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * climate-vents: one vent's direction now into {@code out} ({h, v} degrees, Integer.MIN_VALUE where no position), for
+     * a command's read-back; false when unread.
+     */
+    public boolean readAcVentDirectionNow(int vent, int[] out) {
+        if (acDevice == null || isDiLink5Vehicle()) return false;
+        try {
+            return AcVentControl.readDirection(acVentHal(), vent, out);
+        } catch (Exception e) {
+            logger.debug("readAcVentDirectionNow failed: " + e.getMessage());
+            return false;
+        }
+    }
+
     /** Named-getter int read on the AC device, or UNAVAILABLE. */
     private int readAcGetterNow(String method, Integer arg) {
         if (acDevice == null || isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;

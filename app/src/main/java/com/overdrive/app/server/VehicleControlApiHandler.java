@@ -2983,7 +2983,7 @@ public class VehicleControlApiHandler {
                     }
                     VehicleCommandRouter.AcVentDirectionCommand dir =
                             new VehicleCommandRouter.AcVentDirectionCommand(
-                                    vent, h.intValue(), v.intValue(), isRightHandDrive());
+                                    vent, h.intValue(), v.intValue(), ventsRightHandDrive());
                     CommandResult dr = VehicleCommandRouter.getInstance().execute(dir);
                     invalidateClimateLiveReadbacks();
                     logger.info("Climate: action=vent_direction vent=" + vent + " h=" + h + " v=" + v
@@ -5430,7 +5430,7 @@ public class VehicleControlApiHandler {
             putIfKnown(live, "auto", collector.readAcAutoModeNow());
             putIfKnown(live, "defrostFront", collector.readAcDefrostNow(1));
             putIfKnown(live, "defrostRear", collector.readAcDefrostNow(2));
-            JSONObject vents = collector.readAcVentStateNow(isRightHandDrive());
+            JSONObject vents = collector.readAcVentStateNow(ventsRightHandDrive());
             if (vents != null) live.put("vents", vents);
             climateLiveCache = live;
             climateLiveAtMs = android.os.SystemClock.elapsedRealtime();
@@ -5462,6 +5462,15 @@ public class VehicleControlApiHandler {
      * — `message` is a localized user-facing string,
      * — `commandSuccess` mirrors `success` so legacy UI branches still work.
      */
+    /**
+     * climate-vents: the drive side a front vent's reach is taken for: the car's own (DriveSide), else the app's setting,
+     * as the launcher's snapshot lays the vents out. The setting alone defaults to right-hand drive, which gave a
+     * left-hand-drive car's vents each other's reach.
+     */
+    private static boolean ventsRightHandDrive() {
+        return com.overdrive.app.byd.DriveSide.rightHandDrive(isRightHandDrive());
+    }
+
     /** Same setting and default as DoorEventNotifier: anything but "lhd" is right-hand drive. */
     private static boolean isRightHandDrive() {
         try {
