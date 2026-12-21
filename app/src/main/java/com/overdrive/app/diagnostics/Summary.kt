@@ -80,7 +80,7 @@ internal class Summary {
             else integrity["sourceLimit"] = 1L
         }
         for (field in metrics) if (row.has(field)) {
-            val name = "$process/$field"
+            val name = if (field == "maxFrameNs") "$process/${row.optString("site")}/$field" else "$process/$field"
             peaks[name] = maxOf(peaks[name] ?: 0, row.optLong(field))
         }
     }

@@ -91,12 +91,26 @@ object DebugTrace {
         span.route = "$verb $group"
     }
 
+    @JvmStatic fun httpDisconnected(token: Any?) {
+        (token as? Capture.Span)?.peerDisconnected = true
+    }
+
+    /** Mark a successful upgrade or the start of a file body, never just an Upgrade header. */
+    @JvmStatic fun httpStream(upgraded: Boolean) {
+        val span = active?.currentSpan() ?: return
+        if (span.kind != "http" || span.streamStartNs >= 0L) return
+        runCatching {
+            span.streamStartNs = span.owner.clock.nanos()
+            span.upgraded = upgraded
+        }
+    }
+
     @JvmStatic fun httpEnd(token: Any?, status: Int, error: Throwable?, pending: Int) {
         val span = token as? Capture.Span ?: return
         if (pending > 0) span.owner.event("concurrency", "http_queue", if (pending > 16) 3 else 1, span.site) {
             put("pending", pending)
         }
-        finish(span, error, if (span.upgradeNs >= 0) 101 else status)
+        finish(span, error, if (span.upgraded) 101 else status)
     }
 
     @JvmStatic fun fatal(error: Throwable) {

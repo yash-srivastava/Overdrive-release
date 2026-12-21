@@ -51,7 +51,7 @@ internal class AndroidSampler(
     private val ui = TimingWindow("ui.MainActivity#draw")
     val pipeline = if (daemon) PipelineStats() else null
     val swaps = TimingWindow("camera.EGLCore#swapBuffers")
-    val inference = TimingWindow("ai.YoloDetector#detect")
+    val inference = TimingWindow.inference()
     private val windows = if (daemon) listOf(swaps, inference) else listOf(ui, swaps, inference)
     private var pingMs = 0L
     private var reported = false
@@ -126,8 +126,8 @@ internal class AndroidSampler(
                     put("sampleCpuNs", Debug.threadCpuTimeNanos() - cpu)
                 }
             }
-        } catch (e: Exception) {
-            event("metrics", "unavailable", 3) { put("type", e.javaClass.name) }
+        } catch (failure: Throwable) {
+            runCatching { event("metrics", "unavailable", 3) { put("type", failure.javaClass.name) } }
         } finally {
             if (!stopped) worker.postDelayed(::tick, 500)
         }

@@ -39,11 +39,6 @@ object WorkTrace {
         }
     }
 
-    @JvmStatic fun upgrade() {
-        val span = DebugTrace.active?.currentSpan() ?: return
-        if (span.kind == "http") span.upgradeNs = span.owner.clock.nanos()
-    }
-
     @JvmStatic fun rejected(token: Handoff?) {
         val c = DebugTrace.active ?: return
         if (token != null && token.epoch == c.epoch)

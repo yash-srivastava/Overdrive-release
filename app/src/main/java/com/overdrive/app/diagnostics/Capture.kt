@@ -70,7 +70,9 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         var route: String? = null
         var trip: Long? = null
         var outcome: String? = null
-        var upgradeNs = -1L
+        var streamStartNs = -1L
+        var upgraded = false
+        var peerDisconnected = false
         var queueNs = -1L
     }
 
@@ -86,21 +88,23 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
         if (span.parent == null) current.remove() else current.set(span.parent)
         if (closed) return
         val completed = clock.nanos()
-        val end = if (span.upgradeNs >= 0L) span.upgradeNs else completed
+        val end = if (span.streamStartNs >= 0L) span.streamStartNs else completed
         val duration = end - span.start
-        val slow = duration >= when (span.kind) {
+        val slow = !span.peerDisconnected && duration >= when (span.kind) {
             "database", "disk" -> 100_000_000L
             "render", "camera" -> 50_000_000L
             else -> 1_000_000_000L
         }
         val level = when {
+            span.peerDisconnected -> 2
             error != null || (status ?: 0) >= 500 -> 4
             slow || (status ?: 0) >= 400 || span.outcome?.let { it != "written" } == true -> 3
             else -> 1
         }
         event(span.kind, span.operation, level, span.site, error, span = span, force = true) {
             put("durationNs", duration)
-            if (span.upgradeNs < 0) put("cpuNs", (clock.threadCpuNanos() - span.cpu).coerceAtLeast(0))
+            if (span.peerDisconnected) put("peerDisconnected", true)
+            if (span.streamStartNs < 0) put("cpuNs", (clock.threadCpuNanos() - span.cpu).coerceAtLeast(0))
             else put("monoNs", end).put("streamNs", completed - end)
             if (span.queueNs >= 0) put("queueNs", span.queueNs)
             put("startedNs", span.start)
@@ -114,7 +118,7 @@ internal class Capture(val id: String, val detail: Detail, val role: String, val
             span.route?.let { put("route", it) }
             if (status != null) put("status", status)
             if (size != null) put("size", size)
-            put("success", error == null && (span.outcome == null || span.outcome == "written") && (status == null || status in 100..399))
+            put("success", !span.peerDisconnected && error == null && (span.outcome == null || span.outcome == "written") && (status == null || status in 100..399))
         }
     }
 

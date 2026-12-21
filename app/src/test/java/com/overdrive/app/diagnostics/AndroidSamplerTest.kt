@@ -32,6 +32,22 @@ class AndroidSamplerTest {
         assertFalse(next.has("maxGpuNs"))
     }
 
+    @Test fun normalCpuInferenceDoesNotTriggerFrameWarnings() {
+        val window = TimingWindow.inference()
+        for (ms in listOf(200, 250, 300, 350)) window.add(ms * 1_000_000L)
+        val ordinary = window.drain(2000)!!
+        assertFalse(ordinary.has("slow32ms"))
+        assertFalse(ordinary.has("anomaly"))
+        assertEquals(0, ordinary.getInt("slowCount"))
+        assertEquals(350, ordinary.getInt("slowThresholdMs"))
+        window.add(600_000_000)
+        val slow = window.drain(1000)!!
+        assertEquals(1, slow.getInt("slowCount"))
+        assertFalse(slow.has("anomaly"))
+        window.add(600_000_001)
+        assertEquals("slow_inference", window.drain(1000)!!.getString("anomaly"))
+    }
+
     @Test fun concurrentWindowsAccountForEverySwap() {
         val swaps = TimingWindow("egl")
         val writers = List(4) { thread { repeat(10000) { swaps.add(100) } } }

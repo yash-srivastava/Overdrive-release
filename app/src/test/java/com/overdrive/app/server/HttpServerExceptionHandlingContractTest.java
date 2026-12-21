@@ -33,6 +33,10 @@ public class HttpServerExceptionHandlingContractTest {
         String branch = source.substring(disconnect, ordinaryError);
         assertTrue(branch.contains("Level.DEBUG"));
         assertTrue(branch.contains("return;"));
+        assertTrue(branch.contains("DebugTrace.httpDisconnected(trace)"));
+        int handler = source.lastIndexOf("} catch (Exception e) {", disconnect);
+        int assignment = source.indexOf("traceError = e;", handler);
+        assertTrue(assignment > source.indexOf("return;", disconnect) && assignment < ordinaryError);
         int cleanup = source.indexOf("} finally {", ordinaryError);
         assertTrue(cleanup > ordinaryError);
         assertTrue(source.substring(cleanup, cleanup + 900).contains("client.close()"));
