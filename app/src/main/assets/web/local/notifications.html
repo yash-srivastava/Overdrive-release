@@ -1002,6 +1002,7 @@
         html[data-od-ui] .nx-recent { display: block; margin: 12px 4px 10px; color: var(--on-surface-variant); font-size: var(--fs-body); font-weight: 600; }
         .nx-note { margin: 0; padding: 0 20px 16px 96px; color: var(--on-surface-variant); font-size: var(--fs-body); line-height: 1.4; }
         [dir="rtl"] .nx-note { padding: 0 96px 16px 20px; }
+        .nx-sev-note { margin: 12px 0 0; color: var(--on-surface-variant); font-size: var(--fs-body); line-height: 1.4; }
         button.rec-row { width: 100%; border: 0; background: none; font: inherit; text-align: start; cursor: pointer; }
         html[data-od-ui] .nx-fold-head { cursor: pointer; }
         html[data-od-ui] .nx-chev:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 50%; }
@@ -1056,6 +1057,7 @@
                                     <label><input type="radio" name="nxSev" value="info" onchange="setMinSeverity(this.value)"><span data-i18n="notif.simple_everything">Everything</span></label>
                                     <label><input type="radio" name="nxSev" value="warn" onchange="setMinSeverity(this.value)"><span data-i18n="notif.simple_important">Important only</span></label>
                                 </div>
+                                <p class="nx-sev-note" id="nxSevNote" hidden data-i18n="notif.simple_critical_note">Set to Critical only in the advanced options.</p>
                             </div>
                         </section>
                         <section class="card">
@@ -3122,13 +3124,23 @@
                 if (!ORIGIN_OK) return 'secure';
                 if (typeof Notification === 'undefined') return isPwaInstalled() ? 'unsupported' : 'install';
                 if (Notification.permission === 'denied') return 'blocked';
-                try { return (await getPushSubscription()).sub ? 'on' : 'off'; } catch (e) { return 'off'; }
+                var sub = null;
+                try { sub = (await getPushSubscription()).sub; } catch (e) {}
+                if (!sub) return 'off';
+                // On only once the server knows this phone: if registering failed, the switch can turn it on again.
+                if (!subsDone) return null;
+                return state.currentSubscriptionId ? 'on' : 'off';
             }
             // Car: where alerts go, from the server. Phone: this phone's switch.
             function carLine() {
                 if (!tgDone || !subsDone) return '';
                 var ts = tgState(), n = phoneCount || 0;
-                if (n || ts === 'ok') return t((n > 1 ? 'simple_to_phones' : n ? 'simple_to_phone' : 'simple_to') + (ts === 'ok' ? '_tg' : ''), { n: n });
+                if (!n && ts === 'ok') return t('simple_to_tg');
+                if (n) {
+                    // plural() has no English fallback (same workaround as events.js _plural).
+                    var k = 'notif.simple_to_phones' + (ts === 'ok' ? '_tg' : ''), v = BYD.i18n.plural(k, n);
+                    return v !== k ? v : BYD.i18n.t(k + (n === 1 ? '.one' : '.other'), { count: n });
+                }
                 // No count (subscriptions call failed or skipped) or no Telegram status: don't claim "none".
                 return t(phoneCount === null || !tg ? 'simple_state_unknown' : 'simple_state_none');
             }
@@ -3157,6 +3169,7 @@
                 $('nxWhen').hidden = $('nxTest').hidden = !live;
                 var sev = (state.minSeverity || 'info').toLowerCase(), radios = document.getElementsByName('nxSev');
                 for (var i = 0; i < radios.length; i++) radios[i].checked = radios[i].value === sev;
+                $('nxSevNote').hidden = sev !== 'critical';
             }
             async function refresh() { phone = await phoneState(); render(); }
             async function toggle(on) {

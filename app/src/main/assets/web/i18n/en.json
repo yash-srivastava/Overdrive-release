@@ -1655,10 +1655,14 @@
     "simple_title": "Alerts",
     "simple_state_none": "No alerts set up yet.",
     "simple_state_unknown": "Can't check alerts right now.",
-    "simple_to_phone": "Alerts go to 1 phone.",
-    "simple_to_phones": "Alerts go to {n} phones.",
-    "simple_to_phone_tg": "Alerts go to 1 phone and Telegram.",
-    "simple_to_phones_tg": "Alerts go to {n} phones and Telegram.",
+    "simple_to_phones": {
+      "one": "Alerts go to {count} phone.",
+      "other": "Alerts go to {count} phones."
+    },
+    "simple_to_phones_tg": {
+      "one": "Alerts go to {count} phone and Telegram.",
+      "other": "Alerts go to {count} phones and Telegram."
+    },
     "simple_to_tg": "Alerts go to Telegram.",
     "simple_none_note": "Alerts go to your phone. Open OverDrive on your phone, then turn them on there.",
     "simple_tg_unset": "Not set up",
@@ -1676,6 +1680,7 @@
     "simple_question": "How much do you want to hear?",
     "simple_everything": "Everything",
     "simple_important": "Important only",
+    "simple_critical_note": "Set to Critical only in the advanced options.",
     "simple_test": "Send a test alert",
     "simple_recent": "Recent alerts",
     "tyre_limits": "Tyre pressure limits",

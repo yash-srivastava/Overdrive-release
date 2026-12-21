@@ -20,7 +20,7 @@ function el() {
 }
 
 function fixture(opts) {
-    const ids = ['nxDash', 'nxTitle', 'nxState', 'nxSwitch', 'nxOn', 'nxNote', 'nxWhen', 'nxTest', 'nxTgValue'];
+    const ids = ['nxDash', 'nxTitle', 'nxState', 'nxSwitch', 'nxOn', 'nxNote', 'nxWhen', 'nxTest', 'nxTgValue', 'nxSevNote'];
     const els = {};
     ids.forEach(id => { els[id] = el(); });
     const radios = ['info', 'warn'].map(value => ({ value, checked: false }));
@@ -30,10 +30,16 @@ function fixture(opts) {
         state: { currentSubscriptionId: opts.subId || null, minSeverity: opts.sev || 'info' },
         isPwaInstalled: () => true,
         getPushSubscription: async () => ({ sub: opts.subscribed ? {} : null }),
-        enablePush: () => new Promise(resolve => { opts.finish = resolve; }),
-        disablePush: () => new Promise(resolve => { opts.finish = resolve; }),
+        // Like the page: a successful enable leaves the server id in state, a disable clears it.
+        enablePush: () => new Promise(resolve => { opts.finish = () => { sandbox.state.currentSubscriptionId = opts.subscribed ? 'a' : null; resolve(); }; }),
+        disablePush: () => new Promise(resolve => { opts.finish = () => { sandbox.state.currentSubscriptionId = null; resolve(); }; }),
         localStorage: { getItem: () => null, setItem() {} },
-        BYD: { i18n: { t: (k, vars) => en[k.replace('notif.', '')].replace('{n}', vars && vars.n) } },
+        // Like core.js: plural() reads only the active catalog (here: none, as in a language without
+        // these keys) and returns the key; t() falls back to English and reads nested one/other paths.
+        BYD: { i18n: {
+            t: (k, vars) => k.replace('notif.', '').split('.').reduce((o, p) => o && o[p], en).replace('{count}', vars && vars.count),
+            plural: k => k
+        } },
         document: {
             documentElement: {
                 getAttribute: () => 'simple',
@@ -65,10 +71,10 @@ async function main() {
         [TG.unset, 0, en.simple_state_none, true],
         [TG.wait, 0, en.simple_state_none, true],
         [null, 0, en.simple_state_unknown, false],
-        [TG.unset, 1, en.simple_to_phone, false],
+        [TG.unset, 1, 'Alerts go to 1 phone.', false],
         [null, 3, 'Alerts go to 3 phones.', false],
         [TG.ok, 0, en.simple_to_tg, false],
-        [TG.ok, 1, en.simple_to_phone_tg, false],
+        [TG.ok, 1, 'Alerts go to 1 phone and Telegram.', false],
         [TG.ok, 2, 'Alerts go to 2 phones and Telegram.', false]
     ]) {
         const f = fixture({ car: true });
@@ -86,10 +92,11 @@ async function main() {
         assert.strictEqual(f.els.nxTgValue.textContent, tg ? en['simple_tg_' + (tg.paired ? 'ok' : tg.configured ? 'pending' : 'unset')] : '');
     }
 
-    // Phone: the switch shows this phone's state; the question and test only once the server knows it.
+    // Phone: on only when the server knows this phone. A browser subscription whose registration
+    // failed (no server id) reads off, so the switch can turn it on again.
     for (const [opts, line, checked, disabled, live] of [
         [{ subscribed: true, subId: 'a', sev: 'warn' }, en.simple_phone_on, true, false, true],
-        [{ subscribed: true }, en.simple_phone_on, true, false, false],
+        [{ subscribed: true }, en.simple_phone_off, false, false, false],
         [{}, en.simple_phone_off, false, false, false],
         [{ permission: 'denied' }, en.simple_phone_blocked, false, true, false],
         [{ origin: false }, en.simple_phone_secure, false, true, false]
@@ -127,11 +134,22 @@ async function main() {
         assert.strictEqual(f.els.nxOn.checked, on);
     }
 
-    // A stored "critical" level matches neither choice: none is checked.
+    // A stored "critical" level matches neither choice: none is checked, and a line says where it is set.
     const f = fixture({ subscribed: true, subId: 'a', sev: 'critical' });
     f.nx.ready();
     await settle();
     assert.deepStrictEqual(f.radios.map(r => r.checked), [false, false]);
+    assert.strictEqual(f.els.nxSevNote.hidden, false, 'critical note shown');
+    const g = fixture({ subscribed: true, subId: 'a', sev: 'warn' });
+    g.nx.ready();
+    await settle();
+    assert.strictEqual(g.els.nxSevNote.hidden, true, 'no note for a choice on the card');
+
+    // Before the subscriptions have loaded, a subscribed phone shows no state yet (no flash of "off").
+    const h = fixture({ subscribed: true, subId: null });
+    await h.nx.refresh();
+    assert.strictEqual(h.els.nxState.textContent, '');
+    assert.strictEqual(h.els.nxOn.disabled, true);
 
     console.log('notif simple state harness: ok');
 }
