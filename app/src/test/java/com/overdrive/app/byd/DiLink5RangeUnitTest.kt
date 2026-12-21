@@ -90,4 +90,33 @@ class DiLink5RangeUnitTest {
         // Unmarked data writes no mark.
         assertFalse(producerRange(479, carUnit = false).toBridgeJson().getJSONObject("range").has("carUnit"))
     }
+
+    private fun bev(elec: Int, soc: Double) =
+        BydVehicleData.Builder().elecRangeKm(elec).socPercent(soc).build()
+
+    @Test
+    fun aBatteryElectricCarWellAboveEmptyHasNotReadAZeroRange() {
+        // #2467: 0 mi at 90% on a Sealion 7 put "Car estimate 0 mi" and RANGE 0 on the cluster.
+        val dropped = BydDataCollector.withoutDiLink5ImpossibleZeroRange(bev(0, 90.0), false)
+        assertEquals(BydVehicleData.UNAVAILABLE, dropped.elecRangeKm)
+        assertEquals(90.0, dropped.socPercent, 0.0)
+    }
+
+    @Test
+    fun aZeroRangeStaysWhereItCanBeReal() {
+        // Near empty, on a hybrid at its battery floor, or with the drivetrain or charge unknown.
+        val nearEmpty = bev(0, 3.0)
+        assertSame(nearEmpty, BydDataCollector.withoutDiLink5ImpossibleZeroRange(nearEmpty, false))
+        val hybrid = bev(0, 30.0)
+        assertSame(hybrid, BydDataCollector.withoutDiLink5ImpossibleZeroRange(hybrid, true))
+        val unknownDrivetrain = bev(0, 90.0)
+        assertSame(unknownDrivetrain, BydDataCollector.withoutDiLink5ImpossibleZeroRange(unknownDrivetrain, null))
+        val unknownCharge = bev(0, Double.NaN)
+        assertSame(unknownCharge, BydDataCollector.withoutDiLink5ImpossibleZeroRange(unknownCharge, false))
+        // A real range, or none at all, is untouched.
+        val real = bev(431, 90.0)
+        assertSame(real, BydDataCollector.withoutDiLink5ImpossibleZeroRange(real, false))
+        val none = bev(BydVehicleData.UNAVAILABLE, 90.0)
+        assertSame(none, BydDataCollector.withoutDiLink5ImpossibleZeroRange(none, false))
+    }
 }
