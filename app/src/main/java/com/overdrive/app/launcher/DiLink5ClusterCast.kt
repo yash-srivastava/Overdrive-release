@@ -5739,6 +5739,20 @@ object DiLink5ClusterCast {
         return response
     }
 
+    /**
+     * Custom Layouts keeping the Sealion 7 cluster in the hosted view ([expectedGeneration]): its window goes back on top
+     * of the panel, the way the hosted service re-adds a window it hid. The session's task lives on its own content
+     * display, which the task guardian keeps; a phone map can only cover the panel window. False without such a live
+     * session, or when the request could not be sent.
+     */
+    @JvmStatic
+    fun raiseCustomLayoutsHosted(expectedGeneration: Long): Boolean {
+        val live = liveSealion7CarPlaySession()?.takeIf {
+            it.kind == SessionKind.CUSTOM && it.generation == expectedGeneration && it.projectionTransport == "hosted"
+        } ?: return false
+        return DiLink5HostedProjectionBridge.raise(live.hostedResourceGeneration)
+    }
+
     private fun liveSealion7CarPlaySession(): Session? = session?.takeIf {
         it.sealion7Hdmi && phase == SessionPhase.ACTIVE && isCurrent(it.generation, it.pkg)
     }

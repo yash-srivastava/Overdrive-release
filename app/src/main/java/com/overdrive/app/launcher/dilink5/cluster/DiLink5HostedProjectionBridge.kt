@@ -43,6 +43,10 @@ object DiLink5HostedProjectionBridge {
     const val ACTION_PROBE_DISPLAY = "com.overdrive.app.action.PROBE_HOSTED_PROJECTION_DISPLAY"
     const val ACTION_CREATE = "com.overdrive.app.action.CREATE_HOSTED_PROJECTION"
     const val ACTION_RELEASE = "com.overdrive.app.action.RELEASE_HOSTED_PROJECTION"
+    /** Sealion 7: the hosted window goes back on top of its panel (removed and added again). */
+    const val ACTION_RAISE = "com.overdrive.app.action.RAISE_HOSTED_PROJECTION"
+    /** The hosted window's title, which its SurfaceFlinger layers carry (the window's, and its SurfaceView's). */
+    const val WINDOW_TITLE = "OverDrive cluster projection"
     const val EXTRA_BRIDGE = "hosted_projection_bridge"
     const val EXTRA_RESULT_RECEIVER = "hosted_projection_result_receiver"
     const val EXTRA_GENERATION = "hosted_projection_generation"
@@ -527,6 +531,31 @@ object DiLink5HostedProjectionBridge {
             synchronized(lock) {
                 retainedDisplays.putIfAbsent(generation, display)
             }
+            false
+        }
+    }
+
+    /**
+     * Sealion 7: asks the app to put [generation]'s live hosted window back on top of its panel, as it re-adds one it
+     * hid (its new Surface backs the same content display). Only the bridge that created it is obeyed. False without a
+     * live Sealion 7 session, or when the request could not be sent.
+     */
+    @JvmStatic
+    fun raise(generation: Long): Boolean {
+        val live = synchronized(lock) { sessions[generation]?.takeIf { it.sealion7Hdmi && !it.surfaceLost } } != null
+        val appContext = context
+        if (generation <= 0 || !live || appContext == null) return false
+        return try {
+            val request = Intent(appContext, DiLink5HostedProjectionService::class.java)
+                .setAction(ACTION_RAISE)
+                .putExtras(Bundle().apply { putBinder(EXTRA_BRIDGE, binder) })
+                .putExtra(EXTRA_GENERATION, generation)
+                .putExtra(EXTRA_SEALION7_HDMI, true)
+            dispatchService(request, sealion7Hdmi = true, diagnostic = "Sealion 7 hosted raise generation=$generation")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: Throwable) {
             false
         }
     }

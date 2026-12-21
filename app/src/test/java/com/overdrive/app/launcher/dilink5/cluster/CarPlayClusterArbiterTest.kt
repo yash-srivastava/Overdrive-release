@@ -309,6 +309,24 @@ class CarPlayClusterArbiterTest {
         // Only a Custom Layouts session keeps the cluster; the property is read at each poll.
         assertTrue(cast.contains("keep = { CarPlayClusterArbiter.keepsCluster(customLayouts) },"))
         assertTrue(cast.contains("CarPlayClusterArbiter.reclaimNow(it.generation)"))
+        // The hosted view's window goes back on top only for a live hosted Custom Layouts session, by its own bridge.
+        val raise = cast.substringAfter("fun raiseCustomLayoutsHosted(").substringBefore("\n    }")
+        assertTrue(raise.contains("it.kind == SessionKind.CUSTOM && it.generation == expectedGeneration && " +
+            "it.projectionTransport == \"hosted\""))
+        assertTrue(raise.contains("DiLink5HostedProjectionBridge.raise(live.hostedResourceGeneration)"))
+        val bridge = read("app/src/main/java/com/overdrive/app/launcher/dilink5/cluster/DiLink5HostedProjectionBridge.kt")
+            .substringAfter("fun raise(").substringBefore("\n    }")
+        assertTrue(bridge.contains("sessions[generation]?.takeIf { it.sealion7Hdmi && !it.surfaceLost }"))
+        assertTrue(bridge.contains(".setAction(ACTION_RAISE)"))
+        assertTrue(bridge.contains("putBinder(EXTRA_BRIDGE, binder)"))
+        val service = read("app/src/main/java/com/overdrive/app/launcher/dilink5/cluster/DiLink5HostedProjectionService.kt")
+        val raised = service.substringAfter("private fun raiseSealion(").substringBefore("\n    }")
+        assertTrue(raised.contains("bridge == null || bridge != overlay.bridge || !state.published || state.hidden"))
+        // Hidden before it is taken down, so its lost Surface hides nothing and no hide is counted; re-added at once.
+        assertTrue(raised.indexOf("state.hidden = true") in 0 until raised.indexOf("removeViewImmediate(overlay.view)"))
+        assertTrue(raised.contains("scheduleReadd(0L)"))
+        for (never in listOf("state.hides", "hideSealion(", "misses")) assertFalse(never, raised.contains(never))
+        assertTrue(service.contains("params.title = DiLink5HostedProjectionBridge.WINDOW_TITLE"))
         val server = read("app/src/main/java/com/overdrive/app/server/HttpServer.java")
         assertTrue(server.contains("return ClusterReclaimApiHandler.handle(method, path, out);"))
         assertTrue(server.contains("if (clean.equals(\"/api/cluster/reclaim\")) return true;"))
