@@ -4,9 +4,14 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 
 import com.overdrive.app.daemon.CameraDaemon;
+
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Daemon-side watcher that recovers gracefully when the app currently cast onto the driver
@@ -41,12 +46,18 @@ import com.overdrive.app.daemon.CameraDaemon;
  * MUST be registered at runtime on the daemon's app context — a manifest-declared receiver
  * for {@code PACKAGE_REMOVED} does not fire on API 26+ (implicit-broadcast restrictions).
  * {@link #register(Context)} / {@link #unregister(Context)} are called from CameraDaemon
- * startup / shutdown. No-op if the context is null (headless daemon).
+ * startup / shutdown. If the daemon context cannot register broadcasts, a small polling
+ * fallback checks only packages referenced by active cast and projection settings.
+ * No-op if the context is null (headless daemon).
  */
 public final class CastPackageWatcher extends BroadcastReceiver {
 
     private static final String TAG = "CastPackageWatcher";
+    private static final long FALLBACK_POLL_INTERVAL_MS = 30_000L;
+    private static final Set<String> missingPackages = ConcurrentHashMap.newKeySet();
     private static volatile CastPackageWatcher instance;
+    private static volatile boolean fallbackRunning;
+    private static Thread fallbackThread;
 
     private CastPackageWatcher() {}
 
@@ -62,14 +73,98 @@ public final class CastPackageWatcher extends BroadcastReceiver {
             filter.addDataScheme("package");
             ctx.getApplicationContext().registerReceiver(r, filter);
             instance = r;
+            stopFallbackPolling();
             CameraDaemon.log(TAG + ": registered (PACKAGE_REMOVED / FULLY_REMOVED)");
         } catch (Throwable t) {
             CameraDaemon.log(TAG + ": register failed: " + t.getMessage());
+            startFallbackPolling(ctx);
         }
+    }
+
+    /** Poll only when the daemon context cannot register package broadcasts. */
+    private static void startFallbackPolling(Context ctx) {
+        if (fallbackRunning) return;
+        Context app = ctx.getApplicationContext();
+        if (app == null) app = ctx;
+        final Context pollContext = app;
+        fallbackRunning = true;
+        fallbackThread = new Thread(() -> {
+            CameraDaemon.log(TAG + ": package broadcasts unavailable; polling tracked packages");
+            while (fallbackRunning) {
+                try {
+                    pollTrackedPackages(pollContext);
+                } catch (Throwable t) {
+                    CameraDaemon.log(TAG + ": package poll failed: " + t.getMessage());
+                }
+                try {
+                    Thread.sleep(FALLBACK_POLL_INTERVAL_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }, "CastPkgPoll");
+        fallbackThread.setDaemon(true);
+        fallbackThread.start();
+    }
+
+    private static void stopFallbackPolling() {
+        fallbackRunning = false;
+        if (fallbackThread != null) {
+            fallbackThread.interrupt();
+            fallbackThread = null;
+        }
+        missingPackages.clear();
+    }
+
+    private static void pollTrackedPackages(Context ctx) {
+        Set<String> tracked = new HashSet<>();
+        addTrackedPackage(tracked, com.overdrive.app.launcher.ClusterCast.getCastPackage());
+
+        org.json.JSONObject projection = com.overdrive.app.config.UnifiedConfigManager
+                .forceReload().optJSONObject("projection");
+        if (projection != null) {
+            addTrackedPackage(tracked, projection.optString("autoStartPackage", ""));
+            org.json.JSONObject windows = projection.optJSONObject("windows");
+            if (windows != null) {
+                java.util.Iterator<String> keys = windows.keys();
+                while (keys.hasNext()) addTrackedPackage(tracked, keys.next());
+            }
+        }
+
+        PackageManager packageManager = ctx.getPackageManager();
+        for (String pkg : tracked) {
+            boolean installed;
+            try {
+                packageManager.getPackageInfo(pkg, 0);
+                installed = true;
+            } catch (PackageManager.NameNotFoundException missing) {
+                installed = false;
+            }
+            if (shouldHandleMissingPackage(pkg, installed)) {
+                CameraDaemon.log(TAG + ": package " + pkg
+                        + " is missing; running removal recovery");
+                handleRemoval(pkg, false);
+            }
+        }
+    }
+
+    private static void addTrackedPackage(Set<String> tracked, String pkg) {
+        if (pkg != null && !pkg.isEmpty()) tracked.add(pkg);
+    }
+
+    static boolean shouldHandleMissingPackage(String pkg, boolean installed) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        if (installed) {
+            missingPackages.remove(pkg);
+            return false;
+        }
+        return missingPackages.add(pkg);
     }
 
     /** Unregister on daemon shutdown. Best-effort; never throws. */
     public static synchronized void unregister(Context ctx) {
+        stopFallbackPolling();
         CastPackageWatcher r = instance;
         if (r == null || ctx == null) return;
         try {
