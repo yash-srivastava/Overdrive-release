@@ -88,7 +88,8 @@ public final class BydCarTypeCodes {
         return m.equals("byd auto") || m.matches("dilink[0-9]\\.[0-9] for byd auto");
     }
 
-    static int parseCode(String raw) {
+    /** The numeric code in {@code raw}, or -1. */
+    public static int parseCode(String raw) {
         if (raw == null) return -1;
         String s = raw.trim();
         if (s.isEmpty() || s.length() > 6) return -1;

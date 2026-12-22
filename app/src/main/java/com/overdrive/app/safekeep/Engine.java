@@ -101,6 +101,8 @@ final class Engine {
         try {
             Future<Boolean> opened = ctl.submit(() -> {
                 if (!ledger.open()) return false;
+                String lost = ledger.kv(Ledger.RESET_BUDGET);
+                lostPeriodPending = lost != null && !lost.isEmpty();
                 int reset = ledger.resetActive();
                 if (reset > 0) logger.info("Resuming " + reset + " interrupted transfer(s)");
                 restoreParked();
@@ -108,7 +110,16 @@ final class Engine {
                 sweepStaging();
                 return true;
             });
-            if (!Boolean.TRUE.equals(opened.get(20, TimeUnit.SECONDS))) {
+            Boolean ok;
+            try {
+                ok = opened.get(20, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.TimeoutException slow) {
+                // Interrupting a running salvage would leave an empty ledger: wait for it instead.
+                if (!ledger.replacing()) throw slow;
+                logger.warn("Ledger salvage running; waiting for it");
+                ok = opened.get(10, TimeUnit.MINUTES);
+            }
+            if (!Boolean.TRUE.equals(ok)) {
                 shutdownExecutors();
                 return false;
             }
@@ -430,7 +441,7 @@ final class Engine {
                     mediaBp == null && !wholeFileHold ? 2 : 0, now, true, 20, eventActive)) {
                 SafeKeepConfig.Route mr = c.route(SafeKeepConfig.Lane.parse(manual.lane), d.id);
                 Policy.Verdict v = manualVerdict(manual, mr, c, s, lan);
-                if (v.ok && capHit && !manual.meta().optBoolean("mobileOk", false)) v = Policy.no("mobile_cap");
+                if (v.ok && capHit && !manual.meta().optBoolean("mobileOk", false)) v = Policy.no(mobileCapReason());
                 if (v.ok) {
                     Candidate cand = new Candidate(manual, d, mr);
                     if (cand.beats(best)) best = cand;
@@ -439,7 +450,7 @@ final class Engine {
                 whyOut[0] = v.reason;
             }
             if (capHit) {
-                whyOut[0] = "mobile_cap";
+                whyOut[0] = mobileCapReason();
                 continue;
             }
             for (SafeKeepConfig.Route r : c.routes) {
@@ -608,7 +619,7 @@ final class Engine {
         t.setMetered(metered);
         if (metered && !mobileOk && mobileCapHit(c)) {
             notifier.mobileCap();
-            return "mobile_cap";
+            return mobileCapReason();
         }
         // Link-wide cap is shared by all transfers; a route's own cap binds only its transfer.
         governor.bucket().setRate(Policy.rateBytesPerSec(c, s, null));
@@ -662,9 +673,65 @@ final class Engine {
         }
     }
 
+    /**
+     * The budget period of the ledger loss in {@code pending}: that of its time, or of now when the loss came
+     * with an unset clock ("1"). "" when there is no loss; null while the clock is unset.
+     */
+    static String lostPeriod(String pending, long now, int resetDay, boolean clockValid) {
+        if (pending == null || pending.isEmpty()) return "";
+        if (!clockValid) return null;
+        if ("1".equals(pending)) return Budgets.periodKey(resetDay, now);
+        try {
+            return Budgets.periodKey(resetDay, Long.parseLong(pending));
+        } catch (NumberFormatException e) {
+            return "";
+        }
+    }
+
+    /** Whether {@code period} is held as used up for the loss in {@code pending}: TRUE holds, FALSE clears it. */
+    static boolean lostPeriodHold(String pending, String period, long now, int resetDay, boolean clockValid) {
+        String lost = lostPeriod(pending, now, resetDay, clockValid);
+        return lost == null || lost.equals(period);
+    }
+
+    /** Set while a lost ledger's period may still be current; checked under lostPeriodLock. */
+    private volatile boolean lostPeriodPending;
+    private final Object lostPeriodLock = new Object();
+
     long mobileUsed() {
-        return ledger.budget(Budgets.periodKey(cfg.limits.mobileResetDay, System.currentTimeMillis()), "mobile")
-                + mobilePending.get();
+        long now = System.currentTimeMillis();
+        String period = Budgets.periodKey(cfg.limits.mobileResetDay, now);
+        long used = ledger.budget(period, "mobile") + mobilePending.get();
+        if (!lostPeriodPending) return used;
+        synchronized (lostPeriodLock) {
+            return lostPeriodActive(now, period) ? Math.max(used, cfg.limits.mobileCapMb * 1024L * 1024L) : used;
+        }
+    }
+
+    /**
+     * Whether the period of a ledger loss is still current: its mobile data counts as used up until the
+     * reset day, since what was sent before the loss is unknown. An unset clock counts as that period.
+     */
+    private boolean lostPeriodActive(long now, String period) {
+        String pending = ledger.kv(Ledger.RESET_BUDGET);
+        if (lostPeriodHold(pending, period, now, cfg.limits.mobileResetDay, UploadSignals.validClock(now))) return true;
+        ledger.putKv(Ledger.RESET_BUDGET, "");
+        lostPeriodPending = false;
+        return false;
+    }
+
+    /** The hold reason at the mobile cap: a ledger loss reads differently from data spent. */
+    String mobileCapReason() {
+        return mobileHeldAfterLoss() ? "mobile_repair" : "mobile_cap";
+    }
+
+    /** Whether mobile uploads wait because of a ledger loss rather than data spent. */
+    boolean mobileHeldAfterLoss() {
+        if (!lostPeriodPending) return false;
+        long now = System.currentTimeMillis();
+        synchronized (lostPeriodLock) {
+            return lostPeriodActive(now, Budgets.periodKey(cfg.limits.mobileResetDay, now));
+        }
     }
 
     private final com.overdrive.app.safekeep.util.TokenBucket diskBucket =
@@ -1021,10 +1088,10 @@ final class Engine {
             ds.put(j);
         }
         o.put("destinations", ds);
-        String period = Budgets.periodKey(c.limits.mobileResetDay, now);
         o.put("mobile", new JSONObject()
-                .put("usedBytes", ledger.budget(period, "mobile"))
+                .put("usedBytes", mobileUsed())
                 .put("capMb", c.limits.mobileCapMb)
+                .put("heldAfterRepair", c.limits.mobileCapMb > 0 && mobileHeldAfterLoss())
                 .put("resetsOn", Budgets.nextReset(c.limits.mobileResetDay, now)));
         o.put("retention", new JSONObject()
                 .put("pinned", retention.pinCount())

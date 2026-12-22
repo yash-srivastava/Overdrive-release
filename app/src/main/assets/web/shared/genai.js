@@ -391,6 +391,10 @@
             this.setValue('genAiSttModel', s.sttModel || '');
             this.setValue('genAiTtsModel', s.ttsModel || '');
             this.setValue('genAiTtsVoice', s.ttsVoice || '');
+            this.setValue('genAiTtsInstructions', s.ttsInstructions || '');
+            this.setValue('genAiChatTemperature',
+                (s.chatTemperature === '' || s.chatTemperature == null)
+                    ? '' : String(s.chatTemperature));
             this.setValue('genAiSttBaseUrl', s.sttBaseUrl || '');
             this.setValue('genAiTtsBaseUrl', s.ttsBaseUrl || '');
             this.applyVoiceKey('genAiSttApiKey', 'genAiSttKeyHint',
@@ -713,6 +717,8 @@
                 payload.sttBaseUrl = this.value('genAiSttBaseUrl');
                 payload.ttsModel = this.value('genAiTtsModel');
                 payload.ttsVoice = this.value('genAiTtsVoice');
+                payload.ttsInstructions = this.value('genAiTtsInstructions');
+                payload.chatTemperature = this.value('genAiChatTemperature').trim();
                 payload.ttsBaseUrl = this.value('genAiTtsBaseUrl');
                 var sttKey = this.value('genAiSttApiKey').trim();
                 if (sttKey) payload.sttApiKey = sttKey;

@@ -560,6 +560,54 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v73.2: Faster Recording Playback, OverDrive Map in the Launcher & DiLink 5 Fixes
+
+#### 🏠 OverDrive Launcher
+
+- **OverDrive Map** — Opens from the dock, the app drawer and the Maps key, full screen in the launcher's look and accent colour, with the traffic colours kept clear of the route. Modes keep it under OverDrive's lock.
+- **CarPlay and Android Auto** — Full screen, the top band and the bar fill BYD's two empty strips and never cover the phone's picture. In a pane, the phone's picture shows without the receiver's strips, fitted, and touches go through.
+- **OverDrive bar** — Maps and full-screen apps end exactly at the bar, with no black strip under them, and over apps the bar is as tall as BYD's.
+- **Full-width home** — Cards and app panes reach the bar's edge; turn it off in Customise → Layouts & panes → Use the full width.
+- **Music card** — Play starts the source that played last, also after a restart.
+- **Launcher editor** — The tray moves fully aside for the bottom rows, and Shortcuts keys are chosen from the editor in any view.
+- **Modes** — A Mode's end PIN pad closes once that Mode is off or replaced.
+- **Seat widget** — On DiLink 3 cars it no longer says "The seat didn't move" when the seat moved.
+
+##### 🎛️ Custom Layouts
+
+- **Sealion 7** — A Custom Layouts session keeps the cluster: it takes it back from CarPlay or Android Auto at once, in any gear, and a covered layout comes back on top. On Android 11 screens the layout window is no longer lost.
+- **DiLink 5 in miles** — The cluster's odometer and speed use the car's own unit.
+
+#### 🚗 OverDrive Core
+
+- **Faster recording playback** — Recordings start playing much sooner over a slow remote link. A clip that stalls switches to segmented streaming by itself, and dragging the timeline shows a preview frame before it jumps.
+- **Download one camera, save an excerpt** — Choose the 360° recording, a windshield recording or the whole event to download, with each size shown. **Save excerpt** keeps just the part you need in Replays.
+- **DiLink 5**
+  - Auto-start is set again by itself after an update once it was set up before; the setup guide only shows if that fails.
+  - The Trips distance unit stays on miles after an update.
+  - The hotspot name and password show on the Network page.
+  - A charged battery-electric car no longer shows 0 km range.
+  - Sport steering works in automations without the DiLink 5 camera mode.
+  - Folding and unfolding the mirrors checks that they moved.
+- **Voice** — Can switch the car off through the BYD cloud when the car has no local way to do it. Cloud voice gets an optional speaking style and chat temperature, and car commands now also work with providers that are strict about a command's fields.
+- **Automations** — A new "Seat position applied" trigger (from the page or a widget), and "Send command to app" can send a text, such as a profile name.
+- **Debug recorder** — An opt-in debug mode in Settings records timing and resource data on the car while you reproduce a problem, and exports it as a ZIP. Off by default.
+- **Trips storage** — The **No Limit** option is back.
+- **BYD Qin L DM-i** — New in Vehicle Setup, with its 15.9 kWh pack (10.08 kWh selectable).
+- **Traffic Monitor** — Says so when the head unit's firmware doesn't allow the change, instead of a confusing result.
+- **GPS** — Live positions no longer look hours old after the head unit sleeps.
+- **More robust storage** — The notification log, data usage, RoadSense, parking, SafeKeep and watched-recordings stores recover from a file that no longer opens, without losing clips. When the SD card drops, a recording already moved to internal storage keeps going.
+- **Phones** — A swipe that starts on a map scrolls the page; two fingers move the map.
+- **New interface** — Notifications is one simple page.
+- **Less work while parked** — Fewer background checks while the car is off.
+- **Plain wording** — Clearer messages for background services and Proximity.
+- **Companion apps** — A phone app can now read the car's 360 camera calibration and the radar's objects around the car, and a paired phone can send a signed Bluetooth signal so a parked car reconnects it sooner.
+- **Translations** — Hebrew is complete, Thai grows a lot, Russian is updated, and Spanish wording is corrected.
+
+#### 🙏 Thanks
+
+Thanks to [JSanchezFDZ](https://github.com/JSanchezFDZ) for faster playback, scrub previews, camera downloads and excerpts, the debug recorder, the Qin L DM-i, the DiLink 5 steering fix, Trips No Limit and the Spanish wording, [K02ncha1K0](https://github.com/K02ncha1K0) for the DiLink 5 mirrors, the cloud switch-off, the cloud voice settings and the Thai translation, [Kiroha](https://github.com/Kiroha) for the parked savings, the map swipe, the Notifications page and the plain wording, [Mackess1](https://github.com/Mackess1) for the companion app features, [paalkr](https://github.com/paalkr) for the seat position trigger and widget fix, [HTTPS1121](https://github.com/HTTPS1121) for completing Hebrew, [codeineget](https://github.com/codeineget) for the Russian update, and [Obegg](https://github.com/Obegg) for the background fixes.
+
 ### v73.1: Update Notice in the Launcher, Air Vents & Automation Run History
 
 #### 🏠 OverDrive Launcher

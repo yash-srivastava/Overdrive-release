@@ -252,6 +252,7 @@ window.SafeKeepBadges = (function () {
             outside_window: t('safekeep.r_outside_window', 'Outside the upload time window'),
             manual_only: t('safekeep.r_manual_only', 'Uploads only when you ask'),
             mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
+            mobile_repair: t('safekeep.r_mobile_repair', 'Mobile data waits for Wi-Fi: the upload record was repaired'),
             waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for local network (Wi-Fi or VPN)'),
             live_view: t('safekeep.r_live_view', 'Paused while live view is open'),
             event_recording: t('safekeep.r_event', 'Paused while an event is recording'),

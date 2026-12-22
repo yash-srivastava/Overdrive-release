@@ -159,4 +159,14 @@ public class RetrofittedVariableDefaultTest {
         assertEquals("the allowlisted value is used, not merely whichever option is first",
                 "both", a.getVariables().get("zone"));
     }
+
+    /** "Send command to app" saved before it had a text: loads, and sends no text extra. */
+    @Test
+    public void appCommandWithoutTextLoadsWithEmptyText() throws Exception {
+        AppCommandAction action = new AppCommandAction(new Label(AppCommandAction.TYPE, "x"), "x");
+        AutomationAction a = action.fromJson(new JSONObject(
+                "{\"type\":\"appCommand\",\"variables\":{\"package\":\"com.example.app\",\"action\":\"com.example.app.GO\"}}"));
+        assertNotNull(a);
+        assertEquals("", a.getVariables().get("text"));
+    }
 }

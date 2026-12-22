@@ -78,7 +78,7 @@ final class RecordingsWatchHistory {
         } catch (SQLException e) {
             close();
             // Do not move files for lock, disk-full, or generic I/O errors.
-            if (e.getErrorCode() != 90030 || !url.startsWith("jdbc:h2:file:")) throw e;
+            if (!com.overdrive.app.storage.H2StoreSalvage.isCorruption(e) || !url.startsWith("jdbc:h2:file:")) throw e;
             String path = url.substring("jdbc:h2:file:".length()).split(";", 2)[0];
             String backup = ".corrupt-" + System.nanoTime();
             logger.warn("Corrupt watch history; preserving artifacts and restoring from index");
@@ -117,7 +117,7 @@ final class RecordingsWatchHistory {
     }
 
     private void unavailable(Exception e) {
-        if (e instanceof SQLException && ((SQLException) e).getErrorCode() == 90030) {
+        if (com.overdrive.app.storage.H2StoreSalvage.isCorruption(e)) {
             validateOnRetry = true;
         }
         close();

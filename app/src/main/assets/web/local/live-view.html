@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/theme.js?v=15"></script>
     <script src="../shared/skeleton.js?v=4"></script>
     <script src="../shared/app-shell.js?v=42"></script>
     <script>
@@ -1947,7 +1947,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/cabin-audio.js?v=5"></script>
     <script src="../shared/stream.js?v=index12"></script>
-    <script src="../shared/map.js?v=14"></script>
+    <script src="../shared/map.js?v=15"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
     <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2"></script>
     <script>
@@ -2212,6 +2212,10 @@
                 this.syncHeaderHeight();
                 panel.classList.toggle('map-expanded', expanded);
                 document.body.classList.toggle('live-map-active', expanded);
+                // Phones move the inline map with two fingers (theme.js); the full-panel map has no page to scroll.
+                if (BYD.map && BYD.map.map && BYD.theme.isPhoneTouch && BYD.theme.isPhoneTouch()) {
+                    BYD.map.map.dragging[expanded ? 'enable' : 'disable']();
+                }
                 if (button) button.setAttribute('aria-expanded', expanded ? 'true' : 'false');
                 if (label) {
                     label.textContent = expanded

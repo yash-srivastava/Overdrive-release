@@ -515,7 +515,7 @@ public class NavMapApiHandler {
         return "global";
     }
 
-    private static String systemProperty(String key) {
+    static String systemProperty(String key) {
         try {
             Object value = Class.forName("android.os.SystemProperties")
                     .getMethod("get", String.class, String.class)

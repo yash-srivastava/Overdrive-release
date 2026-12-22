@@ -157,7 +157,8 @@ public final class CloudVoiceConversation {
         VoiceCommandRunner commands = new VoiceCommandRunner(sessionId, language, stepUpExempt);
         VoiceChat chat = new VoiceChat(
                 body -> runtime.postChat(body, cancellation),
-                commands, config.model, config.maxOutputTokens, instructions);
+                commands, config.model, config.maxOutputTokens,
+                config.cloudVoice.chatTemperature, instructions);
         Replier replier = new Replier() {
             @Override
             public Reply reply(String heard, GenAiRuntime.Cancellation token)

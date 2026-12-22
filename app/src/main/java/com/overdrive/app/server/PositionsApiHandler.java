@@ -752,6 +752,9 @@ public final class PositionsApiHandler {
         com.overdrive.app.automation.Automations.update(
                 com.overdrive.app.automation.condition.BydEvent.SEAT_POSITION_GOOGLE_ACCOUNT,
                 googleAccount != null ? googleAccount : "", true);
+        // The driver chose this position: automations react now, whether or not the car then
+        // moves the seat (a gear or power refusal still counts as the choice).
+        com.overdrive.app.automation.condition.SeatPositionAppliedTrigger.publish(id);
         JSONObject res = new JSONObject();
 
         // Geometry, when the position carries it. applyFull writes both batches and returns one
@@ -800,7 +803,8 @@ public final class PositionsApiHandler {
         if (hasGeometry && geometryOk) applied.put("geometry");
         if (hasAmbient && ambientOk) applied.put("ambient");
         res.put("appliedParts", applied);
-        if (diLink5) res.put("success", geometryOk && ambientOk);
+        // Every car: the launcher's seat widget reads success, and without it reports "didn't move".
+        res.put("success", geometryOk && ambientOk);
         // Report the honest outcome: the HAL refusing the write, and the HAL accepting a write
         // the unpowered motors cannot act on, are both "the seat did not move".
         if (hasGeometry && !geometryOk && !res.has("error") && !res.has("skipped")) {

@@ -23,8 +23,8 @@ class CarSignalsAutomationTest {
         "safeKeepState", "safeKeepBacklog", "safeKeepLastError", "safeKeepClipSaved",
         // Read live from Android and other apps, not from the car.
         "appWindow", "appRunning", "audioMode", "mediaSession", "clusterProjection",
-        // OverDrive's own seat positions.
-        "seatPositionGoogleAccount")
+        // OverDrive's own seat positions and their apply.
+        "seatPositionGoogleAccount", "seatPositionApplied")
 
     @Suppress("UNCHECKED_CAST")
     private fun advertised(): List<EventCondition> {

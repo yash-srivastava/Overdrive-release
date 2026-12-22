@@ -506,6 +506,9 @@ window.SK = (function () {
                 + '<div class="storage-bar"><div class="storage-fill" style="width:' + pctm + '%"></div></div>'
                 + '<div class="storage-info"><span>' + esc(fmtBytes(used)) + '</span><span>'
                 + esc(cap > 0 ? t('safekeep.of_cap_resets', 'of {cap} · resets {date}', { cap: fmtBytes(cap), date: fmtDay(mob.resetsOn) }) : t('safekeep.no_mobile', 'mobile data off')) + '</span></div>';
+            if (mob.heldAfterRepair) {
+                mh += '<div class="sk-sub">' + esc(t('safekeep.mobile_held_repair', 'The upload record was repaired, so mobile-data uploads wait until {date}.', { date: fmtDay(mob.resetsOn) })) + '</div>';
+            }
         }
         $('skMobile').innerHTML = mh;
 
