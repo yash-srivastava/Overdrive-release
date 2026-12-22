@@ -1,6 +1,7 @@
 package com.overdrive.app.safekeep;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.storage.H2StoreSalvage;
 
 import org.json.JSONObject;
 
@@ -8,6 +9,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,6 +28,13 @@ public final class Ledger {
             + ";FILE_LOCK=FS;TRACE_LEVEL_FILE=0;DB_CLOSE_ON_EXIT=FALSE"
             + ";WRITE_DELAY=0;AUTO_COMPACT_FILL_RATE=50";
 
+    /** kv after a ledger loss: the loss time (ms) driving footage restarts from; "1" when the clock was unset. */
+    public static final String RESET_ARCHIVE = "reset.pending.archive";
+    /** kv after a ledger loss: the loss time (ms) whose period counts as used up; "1" unknown; "" done. */
+    public static final String RESET_BUDGET = "reset.pending.budget";
+    /** kv: the corrupt copies (comma-separated names) whose loss the marks above already answer for. */
+    public static final String RESET_SEEN = "reset.seen";
+
     public static final String PENDING = "PENDING";
     public static final String ACTIVE = "ACTIVE";
     public static final String DONE = "DONE";
@@ -43,6 +52,9 @@ public final class Ledger {
     private final Object lock = new Object();
     private final String jdbcUrl;
     private Connection conn;
+    // A ledger file that no longer opens is replaced at open; the original stays in <db>.corrupt-<ms>/.
+    private final H2StoreSalvage storeSalvage;
+    private final String dbPath;
 
     public Ledger() {
         this(JDBC_URL);
@@ -50,6 +62,9 @@ public final class Ledger {
 
     Ledger(String jdbcUrl) {
         this.jdbcUrl = jdbcUrl;
+        String prefix = "jdbc:h2:file:";
+        dbPath = jdbcUrl.startsWith(prefix) ? jdbcUrl.substring(prefix.length()).split(";", 2)[0] : null;
+        storeSalvage = dbPath != null ? new H2StoreSalvage(dbPath, logger) : null;
     }
 
     public static final class Item {
@@ -102,66 +117,124 @@ public final class Ledger {
             if (conn != null) return true;
             try {
                 Class.forName("org.h2.Driver");
-                conn = DriverManager.getConnection(jdbcUrl, "sa", "");
-                try (Statement st = conn.createStatement()) {
-                    st.execute("SET CACHE_SIZE 1024");
-                    st.execute("CREATE TABLE IF NOT EXISTS sync_item ("
-                            + "id BIGINT AUTO_INCREMENT PRIMARY KEY,"
-                            + "dest_id VARCHAR(64) NOT NULL,"
-                            + "lane VARCHAR(16) NOT NULL,"
-                            + "kind VARCHAR(24) NOT NULL,"
-                            + "logical_key VARCHAR(512) NOT NULL,"
-                            + "generation INT NOT NULL DEFAULT 0,"
-                            + "group_key VARCHAR(256),"
-                            + "local_path VARCHAR(1024),"
-                            + "size_bytes BIGINT NOT NULL DEFAULT 0,"
-                            + "mtime BIGINT NOT NULL DEFAULT 0,"
-                            + "remote_path VARCHAR(1024),"
-                            + "state VARCHAR(16) NOT NULL,"
-                            + "pclass INT NOT NULL DEFAULT 1,"
-                            + "pscore BIGINT NOT NULL DEFAULT 0,"
-                            + "attempts INT NOT NULL DEFAULT 0,"
-                            + "error_class VARCHAR(24),"
-                            + "last_error VARCHAR(512),"
-                            + "next_attempt_at BIGINT NOT NULL DEFAULT 0,"
-                            + "session_json CLOB,"
-                            + "bytes_confirmed BIGINT NOT NULL DEFAULT 0,"
-                            + "encrypted BOOLEAN NOT NULL DEFAULT FALSE,"
-                            + "crypt_json VARCHAR(4096),"
-                            + "md5 VARCHAR(32),"
-                            + "sha256 VARCHAR(64),"
-                            + "remote_ref VARCHAR(1024),"
-                            + "meta_json VARCHAR(4096),"
-                            + "created_at BIGINT NOT NULL,"
-                            + "completed_at BIGINT NOT NULL DEFAULT 0,"
-                            + "missing_since BIGINT NOT NULL DEFAULT 0,"
-                            + "manual BOOLEAN NOT NULL DEFAULT FALSE,"
-                            + "attempt_class VARCHAR(24),"
-                            + "total_attempts INT NOT NULL DEFAULT 0,"
-                            + "CONSTRAINT uq_item UNIQUE (dest_id, logical_key, generation))");
-                    st.execute("ALTER TABLE sync_item ADD COLUMN IF NOT EXISTS attempt_class VARCHAR(24)");
-                    st.execute("ALTER TABLE sync_item ADD COLUMN IF NOT EXISTS total_attempts INT NOT NULL DEFAULT 0");
-                    st.execute("CREATE INDEX IF NOT EXISTS ix_item_sched ON sync_item(state, dest_id, pclass, pscore)");
-                    st.execute("CREATE INDEX IF NOT EXISTS ix_item_key ON sync_item(logical_key)");
-                    st.execute("CREATE INDEX IF NOT EXISTS ix_item_path ON sync_item(local_path)");
-                    st.execute("CREATE TABLE IF NOT EXISTS dest_state ("
-                            + "dest_id VARCHAR(64) PRIMARY KEY, state VARCHAR(16), backoff_until BIGINT,"
-                            + "quota_used BIGINT, quota_total BIGINT, last_ok_at BIGINT,"
-                            + "last_error VARCHAR(512), updated_at BIGINT)");
-                    st.execute("CREATE TABLE IF NOT EXISTS budget ("
-                            + "period_key VARCHAR(16), transport VARCHAR(12), bytes BIGINT,"
-                            + "PRIMARY KEY(period_key, transport))");
-                    st.execute("CREATE TABLE IF NOT EXISTS remote_folder ("
-                            + "dest_id VARCHAR(64), path VARCHAR(1024), remote_id VARCHAR(512),"
-                            + "PRIMARY KEY(dest_id, path))");
-                    st.execute("CREATE TABLE IF NOT EXISTS kv (k VARCHAR(64) PRIMARY KEY, v VARCHAR(4096))");
-                }
+                H2StoreSalvage.Opener<Connection> opener = () -> {
+                    conn = DriverManager.getConnection(jdbcUrl, "sa", "");
+                    createSchema();
+                    return conn;
+                };
+                conn = storeSalvage != null ? storeSalvage.open(opener, this::closeQuietly) : opener.open();
+                if (dbPath != null) markLoss(H2StoreSalvage.incidentFiles(dbPath));
                 return true;
             } catch (Throwable t) {
                 logger.error("Ledger open failed", t);
                 closeQuietly();
                 return false;
             }
+        }
+    }
+
+    /** Whether the ledger file is being salvaged: an open that is interrupted then would lose it. */
+    public boolean replacing() {
+        return storeSalvage != null && storeSalvage.replacing();
+    }
+
+    /**
+     * Any open after a corrupt copy was set aside, by whichever instance or process, marks the loss once for
+     * the reset policy (Maintenance, Engine): the marks and the copies they answer for, in one transaction.
+     * Copies are acknowledged by name, since an unset clock can name a newer copy with an older time.
+     */
+    private void markLoss(List<java.io.File> present) throws SQLException {
+        String seenKv = kv(RESET_SEEN);
+        java.util.Set<String> seen = new java.util.HashSet<>(
+                java.util.Arrays.asList(seenKv == null ? new String[0] : seenKv.split(",")));
+        boolean fresh = false;
+        boolean unsetClock = false;
+        long lossMs = 0L;
+        StringBuilder names = new StringBuilder();
+        for (java.io.File incident : present) {
+            if (names.length() > 0) names.append(',');
+            names.append(incident.getName());
+            if (seen.contains(incident.getName())) continue;
+            fresh = true;
+            long t = H2StoreSalvage.incidentTimeOf(incident);
+            if (UploadSignals.validClock(t)) lossMs = Math.max(lossMs, t);
+            else unsetClock = true;
+        }
+        if (!fresh) return;
+        // A copy named under an unset clock may be the newest one: its loss is timed later, when the clock is set.
+        String at = lossMs > 0 && !unsetClock ? Long.toString(lossMs) : "1";
+        boolean auto = conn.getAutoCommit();
+        conn.setAutoCommit(false);
+        try (PreparedStatement ps = conn.prepareStatement("MERGE INTO kv (k, v) KEY(k) VALUES (?, ?)")) {
+            String[][] marks = {{RESET_ARCHIVE, at}, {RESET_BUDGET, at}, {RESET_SEEN, names.toString()}};
+            for (String[] m : marks) {
+                ps.setString(1, m[0]);
+                ps.setString(2, m[1]);
+                ps.executeUpdate();
+            }
+            conn.commit();
+            logger.warn("Ledger was replaced; reset marks set for the loss at " + at);
+        } catch (SQLException e) {
+            conn.rollback();
+            throw e;
+        } finally {
+            conn.setAutoCommit(auto);
+        }
+    }
+
+    private void createSchema() throws SQLException {
+        try (Statement st = conn.createStatement()) {
+            st.execute("SET CACHE_SIZE 1024");
+            st.execute("CREATE TABLE IF NOT EXISTS sync_item ("
+                    + "id BIGINT AUTO_INCREMENT PRIMARY KEY,"
+                    + "dest_id VARCHAR(64) NOT NULL,"
+                    + "lane VARCHAR(16) NOT NULL,"
+                    + "kind VARCHAR(24) NOT NULL,"
+                    + "logical_key VARCHAR(512) NOT NULL,"
+                    + "generation INT NOT NULL DEFAULT 0,"
+                    + "group_key VARCHAR(256),"
+                    + "local_path VARCHAR(1024),"
+                    + "size_bytes BIGINT NOT NULL DEFAULT 0,"
+                    + "mtime BIGINT NOT NULL DEFAULT 0,"
+                    + "remote_path VARCHAR(1024),"
+                    + "state VARCHAR(16) NOT NULL,"
+                    + "pclass INT NOT NULL DEFAULT 1,"
+                    + "pscore BIGINT NOT NULL DEFAULT 0,"
+                    + "attempts INT NOT NULL DEFAULT 0,"
+                    + "error_class VARCHAR(24),"
+                    + "last_error VARCHAR(512),"
+                    + "next_attempt_at BIGINT NOT NULL DEFAULT 0,"
+                    + "session_json CLOB,"
+                    + "bytes_confirmed BIGINT NOT NULL DEFAULT 0,"
+                    + "encrypted BOOLEAN NOT NULL DEFAULT FALSE,"
+                    + "crypt_json VARCHAR(4096),"
+                    + "md5 VARCHAR(32),"
+                    + "sha256 VARCHAR(64),"
+                    + "remote_ref VARCHAR(1024),"
+                    + "meta_json VARCHAR(4096),"
+                    + "created_at BIGINT NOT NULL,"
+                    + "completed_at BIGINT NOT NULL DEFAULT 0,"
+                    + "missing_since BIGINT NOT NULL DEFAULT 0,"
+                    + "manual BOOLEAN NOT NULL DEFAULT FALSE,"
+                    + "attempt_class VARCHAR(24),"
+                    + "total_attempts INT NOT NULL DEFAULT 0,"
+                    + "CONSTRAINT uq_item UNIQUE (dest_id, logical_key, generation))");
+            st.execute("ALTER TABLE sync_item ADD COLUMN IF NOT EXISTS attempt_class VARCHAR(24)");
+            st.execute("ALTER TABLE sync_item ADD COLUMN IF NOT EXISTS total_attempts INT NOT NULL DEFAULT 0");
+            st.execute("CREATE INDEX IF NOT EXISTS ix_item_sched ON sync_item(state, dest_id, pclass, pscore)");
+            st.execute("CREATE INDEX IF NOT EXISTS ix_item_key ON sync_item(logical_key)");
+            st.execute("CREATE INDEX IF NOT EXISTS ix_item_path ON sync_item(local_path)");
+            st.execute("CREATE TABLE IF NOT EXISTS dest_state ("
+                    + "dest_id VARCHAR(64) PRIMARY KEY, state VARCHAR(16), backoff_until BIGINT,"
+                    + "quota_used BIGINT, quota_total BIGINT, last_ok_at BIGINT,"
+                    + "last_error VARCHAR(512), updated_at BIGINT)");
+            st.execute("CREATE TABLE IF NOT EXISTS budget ("
+                    + "period_key VARCHAR(16), transport VARCHAR(12), bytes BIGINT,"
+                    + "PRIMARY KEY(period_key, transport))");
+            st.execute("CREATE TABLE IF NOT EXISTS remote_folder ("
+                    + "dest_id VARCHAR(64), path VARCHAR(1024), remote_id VARCHAR(512),"
+                    + "PRIMARY KEY(dest_id, path))");
+            st.execute("CREATE TABLE IF NOT EXISTS kv (k VARCHAR(64) PRIMARY KEY, v VARCHAR(4096))");
         }
     }
 

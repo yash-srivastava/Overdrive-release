@@ -1030,13 +1030,18 @@ public class ParkingControllerLifecycleTest {
     }
 
     @Test
-    public void orphanAssetDirectoriesAreReclaimedByPrune() throws Exception {
+    public void foldersWithoutRowsAreReclaimedByRetentionNotOnSight() throws Exception {
         startEnabled();
-        File orphan = controller.sessionDir("park_20250101_101010");
-        assertTrue(orphan.mkdirs());
-        Files.write(new File(orphan, "arrived_front.jpg").toPath(), new byte[] {1});
+        // A store file replaced after corruption forgets rows, never folders: a row alone decides nothing.
+        File recent = controller.sessionDir("park_20231113_101010");
+        File old = controller.sessionDir("park_20220101_101010");
+        for (File d : new File[] {recent, old}) {
+            assertTrue(d.mkdirs());
+            Files.write(new File(d, "arrived_front.jpg").toPath(), new byte[] {1});
+        }
         controller.prune();
-        assertFalse("no row → the folder is unreachable garbage", orphan.exists());
+        assertTrue("inside the retention", recent.exists());
+        assertFalse("past the retention", old.exists());
     }
 
     @Test
