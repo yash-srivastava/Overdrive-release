@@ -68,11 +68,8 @@ final class VoiceChat {
     /** Goes up on every reply(), so a command id is unique even when provider ids repeat. */
     private int turnCounter;
     /**
-     * True once a provider refused a tool call's arguments, so later requests of this
-     * conversation require only {@code intent}. Groq checks the arguments against the schema's
-     * {@code required} list and its gpt-oss models leave out unused fields; only {@code intent}
-     * is really needed, since missing fields are treated as unused. It stays set for the rest of
-     * the conversation; the normal request is unchanged for every other provider until then.
+     * Set once a provider refused a tool call's missing fields; later requests of this
+     * conversation then require only {@code intent}, since missing fields count as unused.
      */
     private boolean intentOnlyTools;
 
@@ -213,12 +210,7 @@ final class VoiceChat {
         return transport.post(body);
     }
 
-    /**
-     * True when the provider refused the request because a tool call's arguments did not match
-     * the schema's {@code required} list, which Groq does and its gpt-oss models trigger by
-     * leaving out unused fields. The answer is to require only {@code intent} from then on; the
-     * normal request stays as it is until a provider actually asks for this.
-     */
+    /** True when the provider refused a tool call whose arguments left out a required field. */
     private boolean toolArgumentsRejected(GenAiRuntime.GenAiException e, JSONObject body) {
         if (e.status != 400 || intentOnlyTools || !body.has("tools")) return false;
         String message = e.getMessage();
@@ -380,9 +372,7 @@ final class VoiceChat {
 
     /**
      * The realtime tool declaration in chat-completions shape, keeping name, text and schema.
-     * When {@code intentOnly} is set, a copy of the schema requires only {@code intent}: Groq
-     * checks the call's arguments against {@code required}, and gpt-oss models leave out fields
-     * they do not use. The normal schema is untouched for every other provider.
+     * With {@code intentOnly}, a copy of the schema requires only {@code intent}.
      */
     private static JSONArray chatTools(boolean intentOnly) throws JSONException {
         JSONObject tool = GenAiVoiceCommand.openAiTool();
