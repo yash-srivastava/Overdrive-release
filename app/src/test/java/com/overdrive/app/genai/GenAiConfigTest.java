@@ -280,7 +280,7 @@ public class GenAiConfigTest {
     private static CloudVoiceSettings voice(String sttModel, String ttsModel,
             String ttsVoice) {
         return new CloudVoiceSettings(sttModel, "", "",
-                ttsModel, ttsVoice, "", "");
+                ttsModel, ttsVoice, "", "", "", null);
     }
 
     private static GenAiConfig config(boolean enabled, String provider,
@@ -344,7 +344,8 @@ public class GenAiConfigTest {
     @Test
     public void publicJsonExposesCloudVoiceWithoutTheKeys() {
         CloudVoiceSettings withKeys = new CloudVoiceSettings(
-                "stt-model", "", "stt-secret", "tts-model", "Nova", "", "tts-secret");
+                "stt-model", "", "stt-secret", "tts-model", "Nova", "", "tts-secret",
+                "", null);
         JSONObject json = config(true, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
                 "text-model", "", "key", withKeys).toPublicJson();
         assertEquals("stt-model", json.optString("sttModel"));

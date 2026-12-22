@@ -26,11 +26,14 @@ public final class CloudVoiceSettings {
     public static final String TTS_VOICE = "ttsVoice";
     public static final String TTS_BASE_URL = "ttsBaseUrl";
     public static final String TTS_API_KEY = "ttsApiKey";
+    public static final String TTS_INSTRUCTIONS = "ttsInstructions";
+    public static final String CHAT_TEMPERATURE = "chatTemperature";
 
     private static final int MAX_CLOUD_VOICE_CHARS = 80;
+    private static final int MAX_SPEAKING_STYLE_CHARS = 500;
 
     public static final CloudVoiceSettings EMPTY =
-            new CloudVoiceSettings("", "", "", "", "", "", "");
+            new CloudVoiceSettings("", "", "", "", "", "", "", "", null);
 
     public final String sttModel;
     public final String sttBaseUrl;
@@ -39,16 +42,23 @@ public final class CloudVoiceSettings {
     public final String ttsVoice;
     public final String ttsBaseUrl;
     public final String ttsApiKey;
+    /** Optional speaking style sent with the speech request; "" when not set. */
+    public final String ttsInstructions;
+    /** Optional chat temperature, 0 to 2; null when not set. */
+    public final Double chatTemperature;
 
     /**
      * Validates and stores the values. A base URL is normalised the way an
-     * openai_compatible base URL is, a model through {@code cleanModel}, and
-     * the voice through {@link #cleanCloudVoice}; each throws
-     * {@link GenAiConfig.InvalidSetting} on an invalid value.
+     * openai_compatible base URL is, a model through {@code cleanModel}, the
+     * voice through {@link #cleanCloudVoice}, the speaking style through
+     * {@link #cleanSpeakingStyle} and the temperature through
+     * {@link #parseTemperature}; each throws {@link GenAiConfig.InvalidSetting}
+     * on an invalid value.
      */
     CloudVoiceSettings(String sttModel, String sttBaseUrl, String sttApiKey,
                        String ttsModel, String ttsVoice, String ttsBaseUrl,
-                       String ttsApiKey) {
+                       String ttsApiKey, String ttsInstructions,
+                       Double chatTemperature) {
         this.sttModel = GenAiConfig.cleanModel(sttModel);
         this.sttBaseUrl = normalize(sttBaseUrl);
         this.sttApiKey = sttApiKey == null ? "" : sttApiKey;
@@ -56,6 +66,8 @@ public final class CloudVoiceSettings {
         this.ttsVoice = cleanCloudVoice(ttsVoice);
         this.ttsBaseUrl = normalize(ttsBaseUrl);
         this.ttsApiKey = ttsApiKey == null ? "" : ttsApiKey;
+        this.ttsInstructions = cleanSpeakingStyle(ttsInstructions);
+        this.chatTemperature = parseTemperature(chatTemperature);
     }
 
     /**
@@ -73,7 +85,9 @@ public final class CloudVoiceSettings {
                 lenientModel(s.optString(TTS_MODEL, "")),
                 lenientVoice(s.optString(TTS_VOICE, "")),
                 lenientUrl(s.optString(TTS_BASE_URL, "")),
-                decrypt.apply(s.optString(TTS_API_KEY, "")));
+                decrypt.apply(s.optString(TTS_API_KEY, "")),
+                lenientStyle(s.optString(TTS_INSTRUCTIONS, "")),
+                lenientTemperature(s.opt(CHAT_TEMPERATURE)));
     }
 
     /**
@@ -112,6 +126,12 @@ public final class CloudVoiceSettings {
         String ttsVoice = in.has(TTS_VOICE)
                 ? cleanCloudVoice(in.optString(TTS_VOICE, ""))
                 : stored.ttsVoice;
+        String ttsInstructions = in.has(TTS_INSTRUCTIONS)
+                ? cleanSpeakingStyle(in.optString(TTS_INSTRUCTIONS, ""))
+                : stored.ttsInstructions;
+        Double chatTemperature = in.has(CHAT_TEMPERATURE)
+                ? parseTemperature(in.opt(CHAT_TEMPERATURE))
+                : stored.chatTemperature;
 
         String sttStoredKey = resolveStoredKey(in, ex, STT_API_KEY,
                 "clearSttApiKey", sttBaseUrl, sttOriginMoved, encrypt, decrypt);
@@ -122,7 +142,8 @@ public final class CloudVoiceSettings {
                 sttModel, sttBaseUrl,
                 sttStoredKey == null ? "" : decrypt.apply(sttStoredKey),
                 ttsModel, ttsVoice, ttsBaseUrl,
-                ttsStoredKey == null ? "" : decrypt.apply(ttsStoredKey));
+                ttsStoredKey == null ? "" : decrypt.apply(ttsStoredKey),
+                ttsInstructions, chatTemperature);
         return new MergeResult(settings, sttStoredKey, ttsStoredKey);
     }
 
@@ -159,7 +180,7 @@ public final class CloudVoiceSettings {
         return encrypted;
     }
 
-    /** Write all seven values; the section writer merges per key. */
+    /** Write all nine values; the section writer merges per key. */
     public void putInto(JSONObject section, String sttStoredKey, String ttsStoredKey)
             throws JSONException {
         section.put(STT_MODEL, sttModel);
@@ -169,6 +190,13 @@ public final class CloudVoiceSettings {
         section.put(TTS_VOICE, ttsVoice);
         section.put(TTS_BASE_URL, ttsBaseUrl);
         section.put(TTS_API_KEY, ttsStoredKey);
+        section.put(TTS_INSTRUCTIONS, ttsInstructions);
+        // "" rather than omitting it, so a cleared temperature overwrites the old one.
+        if (chatTemperature == null) {
+            section.put(CHAT_TEMPERATURE, "");
+        } else {
+            section.put(CHAT_TEMPERATURE, chatTemperature.doubleValue());
+        }
     }
 
     /**
@@ -182,6 +210,12 @@ public final class CloudVoiceSettings {
             out.put(TTS_MODEL, ttsModel);
             out.put(TTS_VOICE, ttsVoice);
             out.put(TTS_BASE_URL, ttsBaseUrl);
+            out.put(TTS_INSTRUCTIONS, ttsInstructions);
+            if (chatTemperature == null) {
+                out.put(CHAT_TEMPERATURE, "");
+            } else {
+                out.put(CHAT_TEMPERATURE, chatTemperature.doubleValue());
+            }
             out.put(STT_API_KEY + "Configured", !sttApiKey.isEmpty());
             out.put(TTS_API_KEY + "Configured", !ttsApiKey.isEmpty());
         } catch (Exception ignored) {
@@ -235,6 +269,83 @@ public final class CloudVoiceSettings {
             }
         }
         return value;
+    }
+
+    /** Load path: a stored speaking style that no longer validates loads as blank. */
+    private static String lenientStyle(String raw) {
+        try {
+            return cleanSpeakingStyle(raw);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** Load path: a stored temperature that no longer validates loads as not set. */
+    private static Double lenientTemperature(Object raw) {
+        try {
+            return parseTemperature(raw);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Trimmed, line breaks normalised to {@code \n}, at most 500 characters, and
+     * no other ISO control character. Line breaks are allowed: the owner may write
+     * a few lines.
+     */
+    static String cleanSpeakingStyle(String raw) {
+        String value = raw == null ? "" : raw.trim();
+        value = value.replace("\r\n", "\n").replace('\r', '\n');
+        if (value.length() > MAX_SPEAKING_STYLE_CHARS) {
+            throw new GenAiConfig.InvalidSetting("config_style_too_long",
+                    "Speaking style is too long.");
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c != '\n' && Character.isISOControl(c)) {
+                throw new GenAiConfig.InvalidSetting("config_style_invalid_chars",
+                        "Speaking style contains invalid characters.");
+            }
+        }
+        return value;
+    }
+
+    /**
+     * A chat temperature from 0 to 2, or null when it is not set. "Not set" is a
+     * missing value, JSON null, or a blank string. Anything else that is not a
+     * finite number in range is refused; a value is never clamped.
+     */
+    static Double parseTemperature(Object raw) {
+        // JSON null is written as the JSONObject.NULL sentinel, not a Java null.
+        if (raw == null || raw == JSONObject.NULL) return null;
+        Double value;
+        if (raw instanceof Number) {
+            value = ((Number) raw).doubleValue();
+        } else if (raw instanceof String) {
+            String text = ((String) raw).trim();
+            if (text.isEmpty()) return null;
+            try {
+                value = Double.parseDouble(text);
+            } catch (NumberFormatException e) {
+                throw invalidTemperature();
+            }
+        } else {
+            throw invalidTemperature();
+        }
+        if (!isFinite(value) || value < 0.0 || value > 2.0) {
+            throw invalidTemperature();
+        }
+        return value;
+    }
+
+    private static boolean isFinite(double value) {
+        return !Double.isNaN(value) && !Double.isInfinite(value);
+    }
+
+    private static GenAiConfig.InvalidSetting invalidTemperature() {
+        return new GenAiConfig.InvalidSetting("config_temperature_invalid",
+                "Temperature must be a number from 0 to 2.");
     }
 
     /** A resolved save: the plain settings for the candidate plus the stored key texts. */

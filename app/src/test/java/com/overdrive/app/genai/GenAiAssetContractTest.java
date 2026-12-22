@@ -155,6 +155,37 @@ public class GenAiAssetContractTest {
     }
 
     @Test
+    public void speakingStyleAndTemperatureAreWiredToTheVoiceForm() throws Exception {
+        String html = readProjectFile(
+                "src/main/assets/web/local/assistant.html");
+        String javascript = readProjectFile(
+                "src/main/assets/web/shared/genai.js");
+
+        // The speaking style is a 500-character textarea.
+        assertTrue(html.contains("id=\"genAiTtsInstructions\""));
+        assertTrue(html.contains(
+                "<textarea class=\"md-input md-textarea\" id=\"genAiTtsInstructions\""
+                        + " rows=\"3\" maxlength=\"500\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_style\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_style_hint\""));
+        // The temperature is a 0..2 number input.
+        assertTrue(html.contains("id=\"genAiChatTemperature\""));
+        assertTrue(html.contains(
+                "<input class=\"md-input\" id=\"genAiChatTemperature\" type=\"number\""
+                        + " min=\"0\" max=\"2\" step=\"0.1\""));
+        assertTrue(html.contains("data-i18n=\"genai.chat_temperature\""));
+        assertTrue(html.contains("data-i18n=\"genai.chat_temperature_hint\""));
+        // Both are loaded and sent only with the visible voice section.
+        assertTrue(javascript.contains(
+                "this.setValue('genAiTtsInstructions', s.ttsInstructions || '')"));
+        assertTrue(javascript.contains("this.setValue('genAiChatTemperature',"));
+        assertTrue(javascript.contains(
+                "payload.ttsInstructions = this.value('genAiTtsInstructions')"));
+        assertTrue(javascript.contains(
+                "payload.chatTemperature = this.value('genAiChatTemperature').trim()"));
+    }
+
+    @Test
     public void theClearButtonRemovesTheSpeechKeysToo() throws Exception {
         // DELETE /api/genai/config disables GenAI and clears the main key; it
         // must clear the speech keys as well, or they would be left behind.

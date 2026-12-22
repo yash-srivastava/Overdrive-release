@@ -49,6 +49,8 @@ final class VoiceChat {
     private final Commands commands;
     private final String model;
     private final int maxTokens;
+    /** The optional chat temperature; the key is omitted when it is null. */
+    private final Double temperature;
     private final String instructions;
 
     private final List<JSONObject> history = new ArrayList<>();
@@ -67,10 +69,16 @@ final class VoiceChat {
 
     VoiceChat(Transport transport, Commands commands, String model, int maxTokens,
               String instructions) {
+        this(transport, commands, model, maxTokens, null, instructions);
+    }
+
+    VoiceChat(Transport transport, Commands commands, String model, int maxTokens,
+              Double temperature, String instructions) {
         this.transport = transport;
         this.commands = commands;
         this.model = model == null ? "" : model;
         this.maxTokens = maxTokens;
+        this.temperature = temperature;
         this.instructions = instructions == null ? "" : instructions;
     }
 
@@ -218,6 +226,9 @@ final class VoiceChat {
                     .put("model", model)
                     .put("messages", messages)
                     .put("max_tokens", maxTokens);
+            if (temperature != null) {
+                body.put("temperature", temperature.doubleValue());
+            }
             if (allowTools) {
                 body.put("tools", chatTools());
                 body.put("tool_choice", "auto");

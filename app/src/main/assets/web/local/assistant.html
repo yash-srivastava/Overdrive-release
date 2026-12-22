@@ -1068,6 +1068,20 @@
                                                 <label class="md-label" for="genAiTtsVoice" data-i18n="genai.voice_name">Voice</label>
                                             </div>
                                         </div>
+                                        <div class="md-field wide">
+                                            <div class="md-field-box">
+                                                <textarea class="md-input md-textarea" id="genAiTtsInstructions" rows="3" maxlength="500" placeholder=" "></textarea>
+                                                <label class="md-label" for="genAiTtsInstructions" data-i18n="genai.voice_style">Speaking style (optional)</label>
+                                            </div>
+                                            <span class="md-supporting" data-i18n="genai.voice_style_hint">How the voice should speak, for example calm and a little slower, or with a local accent. Up to 500 characters. Some speech models ignore it, such as tts-1.</span>
+                                        </div>
+                                        <div class="md-field">
+                                            <div class="md-field-box">
+                                                <input class="md-input" id="genAiChatTemperature" type="number" min="0" max="2" step="0.1" inputmode="decimal" placeholder=" ">
+                                                <label class="md-label" for="genAiChatTemperature" data-i18n="genai.chat_temperature">Chat temperature (optional)</label>
+                                            </div>
+                                            <span class="md-supporting" data-i18n="genai.chat_temperature_hint">From 0 to 2. Lower gives steadier answers and car commands, higher gives more varied chat. Leave blank to use the model's default. Some models refuse it, and the provider's error then shows as it does for a wrong model name.</span>
+                                        </div>
                                         <span class="md-supporting" data-i18n="genai.voice_hint">Fill in all three to talk with the assistant hands-free in the car through this provider. Your recorded speech is sent to it.</span>
                                     </div>
                                     <details class="ai-voice-advanced">
@@ -1437,7 +1451,7 @@
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/genai.js?v=25"></script>
+    <script src="../shared/genai.js?v=26"></script>
     <script src="../shared/voice-assistant.js?v=17"></script>
     <script src="../shared/trip-briefing.js?v=3"></script>
     <script>
