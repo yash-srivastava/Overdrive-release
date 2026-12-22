@@ -498,11 +498,35 @@ public final class Ledger {
         return exec("UPDATE sync_item SET state='" + PENDING + "' WHERE state='" + ACTIVE + "'");
     }
 
-    /** Re-queue FAILED rows (user "Retry all"), optionally only one destination. */
-    public int retryFailed(String destId) {
-        String reset = "UPDATE sync_item SET state='" + PENDING + "', attempts=0, attempt_class=NULL,"
-                + " total_attempts=0, next_attempt_at=0 WHERE state='" + FAILED + "'";
-        return destId == null ? exec(reset) : exec(reset + " AND dest_id=?", destId);
+    /**
+     * Re-queue FAILED rows (user "Retry all"), optionally only one destination. Rows of a storage turned off,
+     * or of content no longer sent there, stay FAILED: queued, they would wait for nothing, then be skipped.
+     */
+    public int retryFailed(SafeKeepConfig c, String destId) {
+        int n = 0;
+        for (SafeKeepConfig.Destination d : c.destinations) {
+            if (!d.enabled || (destId != null && !destId.equals(d.id))) continue;
+            for (SafeKeepConfig.Lane lane : SafeKeepConfig.Lane.values()) {
+                n += exec("UPDATE sync_item SET state='" + PENDING + "', attempts=0, attempt_class=NULL,"
+                        + " total_attempts=0, next_attempt_at=0 WHERE " + failedWhere(c, lane, d.id), lane.id, d.id);
+            }
+        }
+        return n;
+    }
+
+    /** FAILED rows of a lane that {@link #retryFailed} would queue again. */
+    public int countFailed(SafeKeepConfig c, SafeKeepConfig.Lane lane) {
+        int n = 0;
+        for (SafeKeepConfig.Destination d : c.destinations) {
+            if (d.enabled) n += countWhere(failedWhere(c, lane, d.id), lane.id, d.id);
+        }
+        return n;
+    }
+
+    /** A row the user asked for by hand goes without a rule. */
+    private static String failedWhere(SafeKeepConfig c, SafeKeepConfig.Lane lane, String destId) {
+        return "state='" + FAILED + "' AND lane=? AND dest_id=?" + (c.route(lane, destId) == null ? " AND manual=TRUE" : "")
+                + (c.includesSentryThumbnails(destId) ? "" : " AND NOT (" + SENTRY_THUMBNAILS + ")");
     }
 
     public int retryItem(long id) {
@@ -640,8 +664,8 @@ public final class Ledger {
         return exec(sql, args);
     }
 
-    private static final String PENDING_SENTRY_THUMBNAILS = "dest_id=? AND state='" + PENDING + "'"
-            + " AND kind='EVENT_SIDECAR' AND LOWER(logical_key) LIKE '%.jpg'";
+    private static final String SENTRY_THUMBNAILS = "kind='EVENT_SIDECAR' AND LOWER(logical_key) LIKE '%.jpg'";
+    private static final String PENDING_SENTRY_THUMBNAILS = "dest_id=? AND state='" + PENDING + "' AND " + SENTRY_THUMBNAILS;
 
     List<Item> sentryThumbnailSessions(String destId) {
         return query("SELECT * FROM sync_item WHERE " + PENDING_SENTRY_THUMBNAILS

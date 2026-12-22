@@ -7088,6 +7088,8 @@
     "simple_resume": "Resume",
     "simple_nothing": "Nothing is set to be copied.",
     "simple_copy_defaults": "Copy my clips and trips",
+    "simple_orphans": "Some of your files have no storage to go to.",
+    "simple_copy_again": "Copy them again",
     "simple_failed": {
       "one": "{count} file could not be copied.",
       "other": "{count} files could not be copied."
@@ -7100,12 +7102,13 @@
     "simple_wifi_hint": "{reason}. Turn on mobile data below to copy sooner.",
     "simple_rest_copied": "Everything else is copied.",
     "simple_done": "All copied. Last copy {ago}.",
-    "simple_ready": "Ready. New clips are copied as they are saved.",
+    "simple_ready": "Ready. New files are copied as they are saved.",
     "simple_copy_to": "Copy to",
     "simple_not_chosen": "Not chosen yet",
     "simple_mobile": "Use mobile data too",
     "simple_mobile_value": "Up to {size} a month",
     "simple_wifi_only": "Wi-Fi only",
+    "simple_wifi_snapshots": "Wi-Fi only, except Sentry snapshots",
     "simple_set_advanced": "Set in advanced options",
     "simple_dashcam": "Also copy dashcam recordings",
     "simple_dashcam_hint": "About 1.3 GB an hour.",

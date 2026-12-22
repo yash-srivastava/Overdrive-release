@@ -72,6 +72,8 @@ jobs:
         run: node app/src/test/js/safekeep_badge_request_harness.js
       - name: SafeKeep dashboard status and polling
         run: node app/src/test/js/safekeep_dashboard_harness.js
+      - name: SafeKeep switches keep rules and unsaved edits
+        run: node app/src/test/js/safekeep_simple_harness.js
       - name: Parking drain dashboard lifecycle
         run: node app/src/test/js/parking_drain_dashboard_harness.js
       - name: Vehicle state hydration

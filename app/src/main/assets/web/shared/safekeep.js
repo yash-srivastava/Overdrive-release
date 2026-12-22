@@ -18,7 +18,8 @@ window.SK = (function () {
         webhooks: [],
         busy: false,
         loadFailed: false,
-        lanesDirty: false,
+        lanesSeen: null,
+        limitsSeen: null,
         simpleWrites: Promise.resolve()
     };
 
@@ -83,7 +84,6 @@ window.SK = (function () {
         var el = ev.target;
         while (el && el.nodeType === 1 && !el.getAttribute('data-sk')) el = el.parentNode;
         if (!el || el.nodeType !== 1) return;
-        if (el.closest('#skLanes')) state.lanesDirty = true;
         var fn = window.SK && window.SK[el.getAttribute('data-sk')];
         if (typeof fn !== 'function') return;
         var b = el.getAttribute('data-b');
@@ -358,14 +358,18 @@ window.SK = (function () {
 
     function load() {
         return Promise.all([api('GET', '/api/safekeep/config'), api('GET', '/api/safekeep/status')]).then(function (r) {
-            var c = r[0] || {};
-            state.cfg = c.config || {};
+            var c = r[0] || {}, s = r[1] || {};
+            // An error reply is not an empty config: nothing may be shown or saved from it.
+            if (!c.config || typeof s.enabled !== 'boolean') throw new Error('not loaded');
+            var ids = destIds(), keepLanes = lanesUnsaved(), keepLimits = limitsUnsaved();
+            state.cfg = c.config;
+            // Adding or removing a storage makes the car change the rules: show those.
+            if (ids !== destIds()) keepLanes = false;
             state.apps = c.oauthApps || {};
-            state.status = r[1] || { enabled: false };
+            state.status = s;
             state.loadFailed = false;
-            state.lanesDirty = false;
-            buildLaneState();
-            renderAll();
+            if (!keepLanes) buildLaneState();
+            renderAll(keepLanes, keepLimits);
         }).catch(function () {
             state.loadFailed = true;
             renderSimple();
@@ -375,7 +379,10 @@ window.SK = (function () {
 
     function refreshStatus() {
         return api('GET', '/api/safekeep/status').then(function (s) {
-            state.status = s || { enabled: false };
+            if (!s || typeof s.enabled !== 'boolean') return; // an error reply says nothing about the state
+            // Switched from another device: without its config, "turned off" would read as "could not start".
+            if (!state.busy && state.status && s.enabled !== state.status.enabled) return load();
+            state.status = s;
             renderOverview();
             renderDestinations();
         }).catch(function () { /* transient */ });
@@ -414,11 +421,6 @@ window.SK = (function () {
             schedulePoll();
         });
         document.addEventListener('click', onDelegatedClick);
-        var lanes = $('skLanes');
-        if (lanes) {
-            lanes.addEventListener('change', function () { state.lanesDirty = true; });
-            lanes.addEventListener('input', function () { state.lanesDirty = true; });
-        }
         foldInNewUi();
         var hash = (window.location.hash || '').replace('#', '');
         if (hash) state.tab = hash;
@@ -446,13 +448,32 @@ window.SK = (function () {
         if (id) state.tab = id;
     }
 
-    function renderAll() {
+    /** A reload after any other action keeps the edits not saved yet in the lane and Limits cards. */
+    function renderAll(keepLanes, keepLimits) {
         renderOverview();
         renderDestinations();
         renderLanes();
-        renderLimits();
+        if (!keepLanes) state.lanesSeen = lanesForm();
+        if (!keepLimits) {
+            renderLimits();
+            state.limitsSeen = limitsForm();
+        }
         renderRestoreDests();
     }
+
+    function lanesForm() {
+        captureAllLanes();
+        // Storages in any order: a chip tapped off and on again is not a change.
+        return JSON.stringify(state.lanes, function (k, v) { return k === 'dest' && v ? v.slice().sort() : v; });
+    }
+
+    function limitsForm() { return JSON.stringify(limitsBody()); }
+
+    function destIds() { return destinations().map(function (d) { return d.id; }).join(); }
+
+    function lanesUnsaved() { return state.lanesSeen !== null && lanesForm() !== state.lanesSeen; }
+
+    function limitsUnsaved() { return state.limitsSeen !== null && limitsForm() !== state.limitsSeen; }
 
     // ── overview ─────────────────────────────────────────────────────────────
 
@@ -575,7 +596,11 @@ window.SK = (function () {
                 else if (state.status && state.status.enabled) openAddStorage();
             }
             schedulePoll();
-        }, done);
+        }, function () {
+            done();
+            renderOverview(); // back to what the car last said
+            toast(t('safekeep.toggle_failed', 'Could not change SafeKeep'), 'error');
+        });
     }
 
     function requireOn() {
@@ -655,7 +680,22 @@ window.SK = (function () {
             else other++;
         });
         if (other || (on && off)) return 'custom';
-        return on ? 'on' : (off ? 'off' : '');
+        if (on) return 'on';
+        // "Wi-Fi only" would be false while the dashcam's own rule uses mobile data.
+        if (off && archiveRoute() && usesMobile(archiveRoute().rule || {})) return 'custom';
+        return off ? 'off' : '';
+    }
+
+    function usesMobile(rule) {
+        var m = rule.network && rule.network.mobile;
+        return rule.preset === 'wifi_or_mobile' || (rule.preset === 'custom' && !!m && m !== 'off');
+    }
+
+    /** Set in advanced: Sentry snapshots go over mobile data, the video waits for Wi-Fi. */
+    function snapshotsOnMobile() {
+        return routes().some(function (r) {
+            return r.lane === 'evidence' && r.rule && r.rule.network && r.rule.network.mobile === 'snapshots';
+        });
     }
 
     function archiveRoute() {
@@ -665,26 +705,56 @@ window.SK = (function () {
     }
 
     /** A route still sends somewhere only if one of its storages exists. */
-    function hasLiveRoute() {
-        return routes().some(function (r) { return (r.dest || []).some(function (id) { return !!findDest(id); }); });
+    function hasLiveRoute() { return routes().some(isLive); }
+
+    function isLive(r) { return (r.dest || []).some(function (id) { return !!findDest(id); }); }
+
+    /** Removing a storage leaves its rules without one (the dashcam then reads off on its own switch). */
+    function hasOrphanRoute() {
+        return routes().some(function (r) { return SIMPLE_LANES[r.lane] && !isLive(r); });
     }
 
-    /** Taps write one after another, each from the config the last write loaded. */
+    /** Where Simple sends new rules: the storages in use, or all when the driver turned every one off. */
+    function activeDests() {
+        var ds = destinations(), on = ds.filter(isOn);
+        return on.length ? on : ds;
+    }
+
+    function isUsed(d) { return routes().some(function (r) { return (r.dest || []).indexOf(d.id) >= 0; }); }
+
+    function isOn(d) { return !!d && d.enabled !== false; }
+
+    /** Nothing is written from a config the car has not sent, or could not send again after the last write. */
+    function simpleLoaded() { return !!state.cfg && !state.loadFailed; }
+
+    function simplePost(url, body) {
+        return api('POST', url, body).then(function (r) {
+            if (!r.success) toast(r.message || r.error || t('common.error', 'Error'), 'error');
+        }, function () {
+            toast(t('common.error', 'Error'), 'error');
+        }).then(load);
+    }
+
+    /** Taps write one after another. */
     function writeRoutes(change) {
         function run() {
-            // The reload after the write would drop edits typed in the advanced lane cards.
-            if (state.lanesDirty) {
+            if (!simpleLoaded()) { renderSimple(); return; }
+            // Saving the lane cards later would put the old rules back over this tap.
+            if (lanesUnsaved()) {
                 toast(t('safekeep.simple_save_lanes_first', 'Save or undo your changes in What to copy first.'), 'warning');
                 renderSimple();
                 return;
             }
-            var next = JSON.parse(JSON.stringify(routes()));
-            next = change(next) || next;
-            return api('POST', '/api/safekeep/config', { routes: next }).then(function (r) {
-                if (!r.success) toast(r.message || r.error || t('common.error', 'Error'), 'error');
-            }, function () {
+            // The routes are replaced as a whole: start from what the car has now, not from what this page loaded.
+            return api('GET', '/api/safekeep/config').then(function (c) {
+                if (!c.config) throw new Error('not loaded');
+                state.cfg = c.config;
+                var next = JSON.parse(JSON.stringify(routes()));
+                return simplePost('/api/safekeep/config', { routes: change(next) || next });
+            }).catch(function () {
                 toast(t('common.error', 'Error'), 'error');
-            }).then(load);
+                return load();
+            });
         }
         state.simpleWrites = state.simpleWrites.then(run, run);
         return state.simpleWrites;
@@ -701,25 +771,54 @@ window.SK = (function () {
 
     function simpleDashcam(on) {
         writeRoutes(function (rs) {
-            rs = rs.filter(function (r) { return r.lane !== 'archive'; });
+            var rule = null;
+            rs = rs.filter(function (r) {
+                if (r.lane !== 'archive') return true;
+                rule = r;
+                return false;
+            });
+            // Off then on again on this page brings back the same rule and options.
+            if (!on) { state.dashcamRule = rule || state.dashcamRule; return rs; }
             // Same storages and rule as the classic lane switch: home Wi-Fi while parked, a NAS before a cloud account.
-            if (on) rs.push(laneDefaults(laneById('archive')));
+            var def = laneDefaults(laneById('archive'), activeDests());
+            rule = rule || state.dashcamRule || def;
+            rule.dest = (rule.dest || []).filter(findDest);
+            if (!rule.dest.map(findDest).some(isOn)) rule.dest = def.dest;
+            rs.push(rule);
             return rs;
         });
     }
 
-    /** Copies Sentry clips, trips and settings again when no rule sends anywhere (as a first storage does). */
+    /**
+     * Point the rules left without a storage at the ones in use, with their options. When none sends anywhere,
+     * also add the clips and trips rules if missing (all three defaults when there is no rule, as a first storage does).
+     */
     function simpleDefaults() {
-        writeRoutes(function () {
-            return ['evidence', 'trips', 'settings'].map(function (id) { return laneDefaults(laneById(id)); });
+        writeRoutes(function (rs) {
+            var have = {}, wanted = hasLiveRoute() ? [] : rs.length ? ['evidence', 'trips'] : ['evidence', 'trips', 'settings'];
+            rs.forEach(function (r) {
+                have[r.lane] = true;
+                if (!isLive(r)) r.dest = laneDefaults(laneById(r.lane) || {}, activeDests()).dest;
+            });
+            wanted.forEach(function (id) { if (!have[id]) rs.push(laneDefaults(laneById(id), activeDests())); });
         });
+    }
+
+    /** A turned-off storage matters only when some content is sent nowhere else. */
+    function neededOffDest() {
+        var rs = routes();
+        for (var i = 0; i < rs.length; i++) {
+            var ds = (rs[i].dest || []).map(findDest).filter(Boolean);
+            if (ds.length && ds.every(function (d) { return d.enabled === false; })) return ds[0];
+        }
+        return null;
     }
 
     function simpleFix() {
         if (simpleAction) simpleAction();
     }
 
-    /** First problem a driver can act on: [text, button label, action], or null. */
+    /** First problem a driver can act on: [text, button label, action, only failed files], or null. */
     function simpleProblem(s, c) {
         var ds = destinations();
         if (c.enabled && !s.enabled) {
@@ -729,13 +828,15 @@ window.SK = (function () {
         if (!ds.length) {
             return [t('safekeep.simple_choose_text', 'Choose where to keep your copies.'), t('safekeep.simple_choose_where', 'Choose where'), openAddStorage];
         }
+        var off = neededOffDest();
+        if (off) {
+            return [t('safekeep.simple_dest_off', '{name} is turned off.', { name: off.name }), t('safekeep.simple_turn_on', 'Turn on'), function () {
+                simplePost('/api/safekeep/dest/update', { id: off.id, enabled: true });
+            }];
+        }
         for (var i = 0; i < ds.length; i++) {
             var d = ds[i], st = destState(d.id) || {};
-            if (d.enabled === false) {
-                return [t('safekeep.simple_dest_off', '{name} is turned off.', { name: d.name }), t('safekeep.simple_turn_on', 'Turn on'), (function (id) {
-                    return function () { api('POST', '/api/safekeep/dest/update', { id: id, enabled: true }).then(load); };
-                })(d.id)];
-            }
+            if (!isOn(d) || !isUsed(d)) continue; // nothing waits for it
             if (st.state === 'needs_auth') {
                 var relink = CONSUMER[d.type] || (d.params && d.params.mode === 'nextcloud');
                 return [t('safekeep.simple_signin', 'Sign in again to keep copying to {name}.', { name: d.name }),
@@ -746,11 +847,12 @@ window.SK = (function () {
         }
         if (s.paused) return [t('safekeep.simple_paused_note', 'Nothing is copied while paused.'), t('safekeep.simple_resume', 'Resume'), resume];
         if (!hasLiveRoute()) return [t('safekeep.simple_nothing', 'Nothing is set to be copied.'), t('safekeep.simple_copy_defaults', 'Copy my clips and trips'), simpleDefaults];
+        if (hasOrphanRoute()) return [t('safekeep.simple_orphans', 'Some of your files have no storage to go to.'), t('safekeep.simple_copy_again', 'Copy them again'), simpleDefaults];
         var failed = 0, b = s.backlog || {};
         for (var lane in b) if (b.hasOwnProperty(lane)) failed += (b[lane] && b[lane].failed) || 0;
         if (failed) {
             return [plural('simple_failed', failed, ['{count} file could not be copied.', '{count} files could not be copied.']),
-                t('safekeep.simple_try_again', 'Try again'), function () { retryAll(); setTimeout(refreshStatus, 800); }];
+                t('safekeep.simple_try_again', 'Try again'), function () { retryAll(); setTimeout(refreshStatus, 800); }, true];
         }
         return null;
     }
@@ -762,13 +864,11 @@ window.SK = (function () {
         if (!s.enabled) return ds.length ? t('safekeep.simple_off', 'Off. Nothing is copied.') : t('safekeep.simple_off_new', 'Off. Turn on to copy your Sentry clips and trips to storage you choose.');
         if (!ds.length) return t('safekeep.simple_no_storage', 'On. No storage chosen yet.');
         if (s.paused) return s.pausedUntil ? t('safekeep.st_paused_until', 'Paused until {time}', { time: fmtTime(s.pausedUntil) }) : t('safekeep.st_paused', 'Paused');
-        var pending = 0, failed = 0, b = s.backlog || {};
-        var simplePending = 0;
         // count holds pending and active files only; failed ones are counted apart.
+        var pending = 0, simplePending = 0, b = s.backlog || {};
         for (var lane in b) {
             if (!b.hasOwnProperty(lane) || !b[lane]) continue;
             pending += b[lane].count || 0;
-            failed += b[lane].failed || 0;
             if (lane !== 'archive') simplePending += b[lane].count || 0;
         }
         if (s.state === 'uploading') {
@@ -779,14 +879,14 @@ window.SK = (function () {
         if (s.state === 'waiting' || pending) {
             var r = s.reason ? reasonText(s.reason) : '';
             if (!r || r === String(s.reason).replace(/_/g, ' ')) return t('safekeep.simple_waiting', 'Waiting. It will continue by itself.');
-            if (WIFI_REASONS[s.reason] && mobileMode() === 'off' && mobileAllowed() && !(s.reason === 'waiting_wifi' && archiveRoute())) return t('safekeep.simple_wifi_hint', '{reason}. Turn on mobile data below to copy sooner.', { reason: r });
+            if (WIFI_REASONS[s.reason] && mobileMode() === 'off' && mobileAllowed() && simplePending) return t('safekeep.simple_wifi_hint', '{reason}. Turn on mobile data below to copy sooner.', { reason: r });
             return r;
         }
-        if (problem && !failed) return t('safekeep.simple_attention', 'Needs your attention.');
+        if (problem && !problem[3]) return t('safekeep.simple_attention', 'Needs your attention.');
         var last = s.lastOkAt || 0;
         (s.destinations || []).forEach(function (d) { if (d.lastOkAt > last) last = d.lastOkAt; });
-        if (failed) return t('safekeep.simple_rest_copied', 'Everything else is copied.');
-        return last ? t('safekeep.simple_done', 'All copied. Last copy {ago}.', { ago: fmtAgo(last) }) : t('safekeep.simple_ready', 'Ready. New clips are copied as they are saved.');
+        if (problem) return t('safekeep.simple_rest_copied', 'Everything else is copied.');
+        return last ? t('safekeep.simple_done', 'All copied. Last copy {ago}.', { ago: fmtAgo(last) }) : t('safekeep.simple_ready', 'Ready. New files are copied as they are saved.');
     }
 
     function mobileAllowed() {
@@ -798,15 +898,17 @@ window.SK = (function () {
         var dash = $('skDash');
         if (!dash || !ui()) return;
         var s = state.status || {}, c = state.cfg, on = !!s.enabled;
-        var sw = $('skSimpleOn');
-        if (!c) {
-            if (sw) sw.disabled = !state.loadFailed;
+        var sw = $('skSimpleOn'), mob = $('skSimpleMobile'), cam = $('skSimpleDashcam');
+        // A class, not [hidden]: app-tabs shows every card without a data-tab when the page is ready.
+        $('skSimpleRows').classList.toggle('sk-hidden', !simpleLoaded());
+        if (!simpleLoaded()) {
+            sw.disabled = mob.disabled = cam.disabled = true;
             $('skSimpleState').textContent = '';
-            showFix(state.loadFailed ? [t('safekeep.simple_load_failed', 'Could not load SafeKeep.'), t('safekeep.simple_try_again', 'Try again'), load] : null);
-            $('skSimpleRows').hidden = true;
+            showFix(state.loadFailed ? [t('safekeep.simple_load_failed', 'Could not load SafeKeep.'), t('safekeep.simple_try_again', 'Try again'), function () { load().then(schedulePoll); }] : null);
+            dash.classList.remove('is-on', 'is-fault');
             return;
         }
-        if (sw && !state.busy) { sw.checked = on; sw.disabled = false; }
+        if (!state.busy) { sw.checked = on; sw.disabled = false; }
         var problem = simpleProblem(s, c);
         $('skSimpleState').textContent = simpleLine(s, c, problem);
         showFix(problem);
@@ -814,21 +916,22 @@ window.SK = (function () {
         dash.classList.toggle('is-fault', !!problem && !s.paused && destinations().length > 0); // no storage yet is a step, not a fault
 
         var ds = destinations();
-        $('skSimpleRows').hidden = false;
-        $('skSimpleDest').textContent = ds.length ? ds.map(function (d) { return d.name; }).join(', ') : t('safekeep.simple_not_chosen', 'Not chosen yet');
+        var used = ds.filter(isUsed), shown = used.some(isOn) ? used.filter(isOn) : used.length ? used : activeDests();
+        $('skSimpleDest').textContent = ds.length ? shown.map(function (d) { return d.name; }).join(', ') : t('safekeep.simple_not_chosen', 'Not chosen yet');
         var full = on && ds.length > 0;
         // A cap of 0 is read two ways (the engine: no limit; the advanced text: none): only advanced turns it on.
         var mode = mobileMode(), fixed = mode === 'custom' || (mode !== 'on' && !mobileAllowed());
         $('skSimpleMobileRow').hidden = !full || !mode;
-        var mob = $('skSimpleMobile');
         mob.checked = mode === 'on';
         mob.disabled = fixed;
         var cap = ((c.limits || {}).mobileCapMb == null ? 500 : c.limits.mobileCapMb) * 1024 * 1024;
         $('skSimpleMobileValue').textContent = fixed || !mobileAllowed() ? t('safekeep.simple_set_advanced', 'Set in advanced options')
-            : (mode === 'on' ? t('safekeep.simple_mobile_value', 'Up to {size} a month', { size: fmtBytes(cap) }) : t('safekeep.simple_wifi_only', 'Wi-Fi only'));
+            : (mode === 'on' ? t('safekeep.simple_mobile_value', 'Up to {size} a month', { size: fmtBytes(cap) })
+                : snapshotsOnMobile() ? t('safekeep.simple_wifi_snapshots', 'Wi-Fi only, except Sentry snapshots') : t('safekeep.simple_wifi_only', 'Wi-Fi only'));
         var arch = archiveRoute();
         $('skSimpleDashcamRow').hidden = !full;
-        $('skSimpleDashcam').checked = !!arch;
+        cam.checked = !!arch;
+        cam.disabled = false;
         $('skSimpleDashcamNote').hidden = !full || !arch || !arch.dest.some(function (id) { var d = findDest(id); return d && CONSUMER[d.type]; });
     }
 
@@ -1645,10 +1748,11 @@ window.SK = (function () {
         });
     }
 
-    function laneDefaults(l) {
-        var ids = destinations().map(function (d) { return d.id; });
+    function laneDefaults(l, among) {
+        var ds = among || destinations();
+        var ids = ds.map(function (d) { return d.id; });
         if (l.id === 'archive') {
-            var non = destinations().filter(function (d) { return !CONSUMER[d.type]; }).map(function (d) { return d.id; });
+            var non = ds.filter(function (d) { return !CONSUMER[d.type]; }).map(function (d) { return d.id; });
             if (non.length) ids = non;
         }
         return { lane: l.id, dest: ids, rule: { preset: l.preset }, backfillDays: l.id === 'evidence' ? 7 : 0 };
@@ -1862,6 +1966,8 @@ window.SK = (function () {
                 return;
             }
             toast(t('safekeep.saved', 'Saved'), 'success');
+            if (state.cfg) state.cfg.routes = routes;
+            state.lanesSeen = null;
             load();
         });
     }
@@ -1975,7 +2081,7 @@ window.SK = (function () {
         });
     }
 
-    function saveLimits() {
+    function limitsBody() {
         var limits = {
             mobileCapMb: Math.max(0, parseInt(val('skMobileCap'), 10) || 0),
             mobileResetDay: parseInt(val('skResetDay'), 10) || 1,
@@ -1991,9 +2097,18 @@ window.SK = (function () {
             lockMaxGb: Math.max(0.5, parseFloat(val('skLockGb')) || 8)
         };
         var notify = { needsAuth: checked('skNotifyAuth'), quota: checked('skNotifyQuota'), mobileCap: checked('skNotifyMobile'), evidenceSaved: checked('skNotifySaved') };
-        api('POST', '/api/safekeep/config', { limits: limits, notify: notify, vehicleName: val('skVehicleName').trim() || 'My Car', webhooks: state.webhooks }).then(function (r) {
+        return { limits: limits, notify: notify, vehicleName: val('skVehicleName').trim() || 'My Car', webhooks: state.webhooks };
+    }
+
+    function saveLimits() {
+        // The form is blank until the car has sent its config.
+        if (!state.cfg) { toast(t('safekeep.load_failed', 'Could not load SafeKeep'), 'error'); return; }
+        var body = limitsBody(), sent = JSON.stringify(body);
+        api('POST', '/api/safekeep/config', body).then(function (r) {
             toast(r.success ? t('safekeep.saved', 'Saved') : (r.message || r.error || t('common.error', 'Error')), r.success ? 'success' : 'error');
-            if (r.success) load();
+            if (!r.success) return;
+            state.limitsSeen = sent;
+            load();
         });
     }
 
