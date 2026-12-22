@@ -27,4 +27,7 @@
     <string name="notif_channel_remote_voice">遠端語音</string>
     <string name="notif_channel_status_overlay">狀態懸浮視窗</string>
     <string name="notif_channel_status_overlay_desc">錄製和行程狀態懸浮視窗</string>
+    <string name="notif_channel_proximity_collector">近距離上鎖</string>
+    <string name="notif_proximity_collector_title">近距離</string>
+    <string name="notif_proximity_collector_text">駐車時偵測您的手機</string>
 </resources>
