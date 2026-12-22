@@ -60,4 +60,24 @@ public class SentryControlSocketTest {
         String source = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
         assertTrue(source.contains("try (java.net.Socket client = controlSocket.accept()) {"));
     }
+
+    @Test public void singletonSocketIsClaimedBeforeContextInitialization() throws Exception {
+        String rel = "app/src/main/java/com/overdrive/app/daemon/SentryDaemon.java";
+        File f = new File(rel).exists() ? new File(rel) : new File("..", rel);
+        String source = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        int mainStart = source.indexOf("public static void main(String[] args)");
+        int mainEnd = source.indexOf("private static String uidToName", mainStart);
+        assertTrue("SentryDaemon main method must be present", mainStart >= 0 && mainEnd > mainStart);
+
+        String main = source.substring(mainStart, mainEnd);
+        int socketClaim = main.indexOf("if (!startControlSocket())");
+        assertTrue("The control socket must be claimed before daemon initialization", socketClaim >= 0);
+        assertTrue("The PID must be written only after the socket is claimed",
+                main.indexOf("writePidFile();") > socketClaim);
+        assertTrue("The app context must be created only after the socket is claimed",
+                main.indexOf("Context context = createAppContext()") > socketClaim);
+        assertTrue("Device state must not change before the socket is claimed",
+                main.indexOf("enableWifi();") > socketClaim);
+    }
+
 }
