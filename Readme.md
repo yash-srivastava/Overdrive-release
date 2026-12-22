@@ -566,6 +566,7 @@ The latest releases in full, then earlier highlights. APKs and per-release notes
 
 - **OverDrive Map** — Opens from the dock, the app drawer and the Maps key, full screen in the launcher's look and accent colour, with the traffic colours kept clear of the route. Modes keep it under OverDrive's lock.
 - **CarPlay and Android Auto** — Full screen, the top band and the bar fill BYD's two empty strips and never cover the phone's picture. In a pane, the phone's picture shows without the receiver's strips, fitted, and touches go through.
+- **OverDrive bar** — Maps and full-screen apps end exactly at the bar, with no black strip under them, and over apps the bar is as tall as BYD's.
 - **Music card** — Play starts the source that played last, also after a restart.
 - **Launcher editor** — The tray moves fully aside for the bottom rows, and Shortcuts keys are chosen from the editor in any view.
 - **Modes** — A Mode's end PIN pad closes once that Mode is off or replaced.
@@ -594,7 +595,7 @@ The latest releases in full, then earlier highlights. APKs and per-release notes
 - **BYD Qin L DM-i** — New in Vehicle Setup, with its 15.9 kWh pack (10.08 kWh selectable).
 - **Traffic Monitor** — Says so when the head unit's firmware doesn't allow the change, instead of a confusing result.
 - **GPS** — Live positions no longer look hours old after the head unit sleeps.
-- **More robust storage** — The notification log, data usage and RoadSense stores replace a file that no longer opens. When the SD card drops, a recording already moved to internal storage keeps going.
+- **More robust storage** — The notification log, data usage, RoadSense, parking, SafeKeep and watched-recordings stores recover from a file that no longer opens, without losing clips. When the SD card drops, a recording already moved to internal storage keeps going.
 - **Phones** — A swipe that starts on a map scrolls the page; two fingers move the map.
 - **New interface** — Notifications is one simple page.
 - **Less work while parked** — Fewer background checks while the car is off.
