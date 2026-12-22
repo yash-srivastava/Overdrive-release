@@ -567,6 +567,7 @@ The latest releases in full, then earlier highlights. APKs and per-release notes
 - **OverDrive Map** — Opens from the dock, the app drawer and the Maps key, full screen in the launcher's look and accent colour, with the traffic colours kept clear of the route. Modes keep it under OverDrive's lock.
 - **CarPlay and Android Auto** — Full screen, the top band and the bar fill BYD's two empty strips and never cover the phone's picture. In a pane, the phone's picture shows without the receiver's strips, fitted, and touches go through.
 - **OverDrive bar** — Maps and full-screen apps end exactly at the bar, with no black strip under them, and over apps the bar is as tall as BYD's.
+- **Full-width home** — Cards and app panes reach the bar's edge; turn it off in Customise → Layouts & panes → Use the full width.
 - **Music card** — Play starts the source that played last, also after a restart.
 - **Launcher editor** — The tray moves fully aside for the bottom rows, and Shortcuts keys are chosen from the editor in any view.
 - **Modes** — A Mode's end PIN pad closes once that Mode is off or replaced.
@@ -588,7 +589,7 @@ The latest releases in full, then earlier highlights. APKs and per-release notes
   - A charged battery-electric car no longer shows 0 km range.
   - Sport steering works in automations without the DiLink 5 camera mode.
   - Folding and unfolding the mirrors checks that they moved.
-- **Voice** — Can switch the car off through the BYD cloud when the car has no local way to do it. Cloud voice gets an optional speaking style and chat temperature.
+- **Voice** — Can switch the car off through the BYD cloud when the car has no local way to do it. Cloud voice gets an optional speaking style and chat temperature, and car commands now also work with providers that are strict about a command's fields.
 - **Automations** — A new "Seat position applied" trigger (from the page or a widget), and "Send command to app" can send a text, such as a profile name.
 - **Debug recorder** — An opt-in debug mode in Settings records timing and resource data on the car while you reproduce a problem, and exports it as a ZIP. Off by default.
 - **Trips storage** — The **No Limit** option is back.
