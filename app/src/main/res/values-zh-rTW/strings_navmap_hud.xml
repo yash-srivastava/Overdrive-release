@@ -99,4 +99,5 @@
     <string name="nav_hud_cd_trip">預計 %1$s 抵達，剩餘 %2$s，%3$s</string>
     <!-- %1$s is a duration such as "4 min". -->
     <string name="nav_hud_cd_delay">塞車延誤 %1$s</string>
+    <string name="nav_hud_attribution">© OpenFreeMap · © OpenMapTiles · © OpenStreetMap 貢獻者</string>
 </resources>
