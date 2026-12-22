@@ -10,6 +10,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * One cloud voice turn after transcription: the heard text goes to the text model, which may
@@ -66,6 +67,14 @@ final class VoiceChat {
     private final List<String> turnStatuses = new ArrayList<>();
     /** Goes up on every reply(), so a command id is unique even when provider ids repeat. */
     private int turnCounter;
+    /**
+     * True once a provider refused a tool call's arguments, so later requests of this
+     * conversation require only {@code intent}. Groq checks the arguments against the schema's
+     * {@code required} list and its gpt-oss models leave out unused fields; only {@code intent}
+     * is really needed, since missing fields are treated as unused. It stays set for the rest of
+     * the conversation; the normal request is unchanged for every other provider until then.
+     */
+    private boolean intentOnlyTools;
 
     VoiceChat(Transport transport, Commands commands, String model, int maxTokens,
               String instructions) {
@@ -174,6 +183,20 @@ final class VoiceChat {
         try {
             return transport.post(body);
         } catch (GenAiRuntime.GenAiException e) {
+            if (toolArgumentsRejected(e, body)) {
+                intentOnlyTools = true;
+                logger.info("Provider rejected the tool call's missing fields; sending again "
+                        + "with only intent required");
+                JSONObject copy;
+                try {
+                    copy = new JSONObject(body.toString()).put("tools", chatTools(true));
+                } catch (JSONException json) {
+                    throw new GenAiRuntime.GenAiException(400, "chat_body_failed",
+                            "Could not build the chat request.");
+                }
+                if (cancelled(cancellation)) throw cancelledFailure();
+                return transport.post(copy);
+            }
             long tookMs = (System.nanoTime() - startedAt) / 1_000_000L;
             boolean temporary = e.status == 503 && "provider_error".equals(e.code);
             if (!temporary || retriedThisTurn || tookMs > RETRY_WITHIN_MS) throw e;
@@ -188,6 +211,19 @@ final class VoiceChat {
         }
         if (cancelled(cancellation)) throw cancelledFailure();
         return transport.post(body);
+    }
+
+    /**
+     * True when the provider refused the request because a tool call's arguments did not match
+     * the schema's {@code required} list, which Groq does and its gpt-oss models trigger by
+     * leaving out unused fields. The answer is to require only {@code intent} from then on; the
+     * normal request stays as it is until a provider actually asks for this.
+     */
+    private boolean toolArgumentsRejected(GenAiRuntime.GenAiException e, JSONObject body) {
+        if (e.status != 400 || intentOnlyTools || !body.has("tools")) return false;
+        String message = e.getMessage();
+        return message != null
+                && message.toLowerCase(Locale.ROOT).contains("tool call validation failed");
     }
 
     /**
@@ -230,7 +266,7 @@ final class VoiceChat {
                 body.put("temperature", temperature.doubleValue());
             }
             if (allowTools) {
-                body.put("tools", chatTools());
+                body.put("tools", chatTools(intentOnlyTools));
                 body.put("tool_choice", "auto");
             }
             return body;
@@ -342,10 +378,19 @@ final class VoiceChat {
         return CloudSpeech.cut(text, MAX_REPLY_CHARS).trim();
     }
 
-    /** The realtime tool declaration in chat-completions shape, keeping name, text and schema. */
-    private static JSONArray chatTools() throws JSONException {
+    /**
+     * The realtime tool declaration in chat-completions shape, keeping name, text and schema.
+     * When {@code intentOnly} is set, a copy of the schema requires only {@code intent}: Groq
+     * checks the call's arguments against {@code required}, and gpt-oss models leave out fields
+     * they do not use. The normal schema is untouched for every other provider.
+     */
+    private static JSONArray chatTools(boolean intentOnly) throws JSONException {
         JSONObject tool = GenAiVoiceCommand.openAiTool();
         JSONObject parameters = tool.optJSONObject("parameters");
+        if (intentOnly && parameters != null) {
+            parameters = new JSONObject(parameters.toString())
+                    .put("required", new JSONArray().put("intent"));
+        }
         JSONArray tools = new JSONArray().put(new JSONObject()
                 .put("type", "function")
                 .put("function", new JSONObject()

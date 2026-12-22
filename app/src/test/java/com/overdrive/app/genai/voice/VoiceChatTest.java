@@ -372,6 +372,94 @@ public class VoiceChatTest {
     }
 
     @Test
+    public void aGroqToolValidationErrorIsSentAgainWithOnlyIntentRequired() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(answer("unused"));
+        transport.responses.add(answer("ok"));
+        transport.failAt = 0;
+        transport.failStatus = 400;
+        transport.failMessage = "Tool call validation failed: tool call validation failed: "
+                + "parameters for tool run_overdrive_command did not match schema: errors: "
+                + "[missing properties: 'goal', 'channel', 'feature']";
+        VoiceChat chat = chat(transport, new FakeCommands());
+        assertEquals("ok", chat.reply("hi", null));
+        assertEquals(2, transport.bodies.size());
+        JSONObject first = runToolParameters(transport.body(0));
+        JSONObject second = runToolParameters(transport.body(1));
+        assertEquals(22, first.getJSONArray("required").length());
+        JSONArray required = second.getJSONArray("required");
+        assertEquals(1, required.length());
+        assertEquals("intent", required.getString(0));
+        assertEquals("the properties are unchanged",
+                first.getJSONObject("properties").toString(),
+                second.getJSONObject("properties").toString());
+    }
+
+    @Test
+    public void afterTheFallbackLaterRequestsInTheConversationStayIntentOnly() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(answer("unused"));
+        transport.responses.add(answer("ok"));
+        transport.failAt = 0;
+        transport.failStatus = 400;
+        transport.failMessage = "tool call validation failed: missing properties: 'goal'";
+        VoiceChat chat = chat(transport, new FakeCommands());
+        assertEquals("ok", chat.reply("hi", null));
+
+        transport.reset();
+        transport.responses.add(answer("again"));
+        assertEquals("again", chat.reply("more", null));
+        assertEquals(1, transport.bodies.size());
+        JSONArray required = runToolParameters(transport.body(0)).getJSONArray("required");
+        assertEquals(1, required.length());
+        assertEquals("intent", required.getString(0));
+    }
+
+    @Test
+    public void anotherBadRequestIsNotSentAgain() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.failAt = 0;
+        transport.failStatus = 400;
+        transport.failMessage = "model not found";
+        VoiceChat chat = chat(transport, new FakeCommands());
+        try {
+            chat.reply("hi", null);
+            fail("Expected the failed request to come up");
+        } catch (GenAiRuntime.GenAiException e) {
+            assertEquals(400, e.status);
+        }
+        assertEquals(1, transport.bodies.size());
+    }
+
+    @Test
+    public void theFallbackIsTriedOnlyOnce() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.failStatus = 400;
+        transport.failMessage = "tool call validation failed: missing properties: 'goal'";
+        transport.failAlways = true;
+        VoiceChat chat = chat(transport, new FakeCommands());
+        try {
+            chat.reply("hi", null);
+            fail("Expected the failed request to come up");
+        } catch (GenAiRuntime.GenAiException e) {
+            assertEquals(400, e.status);
+        }
+        assertEquals(2, transport.bodies.size());
+    }
+
+    @Test
+    public void theNormalRequestStillRequiresEveryField() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(answer("ok"));
+        assertEquals("ok", chat(transport, new FakeCommands()).reply("hi", null));
+        assertEquals(1, transport.bodies.size());
+        String expected = GenAiVoiceCommand.openAiTool()
+                .getJSONObject("parameters").getJSONArray("required").toString();
+        assertEquals(expected,
+                runToolParameters(transport.body(0)).getJSONArray("required").toString());
+    }
+
+    @Test
     public void historyIsCutAtWholeTurns() throws Exception {
         FakeTransport transport = new FakeTransport();
         FakeCommands commands = new FakeCommands();
@@ -771,6 +859,12 @@ public class VoiceChatTest {
                 .getString("content")).getString("detail");
     }
 
+    /** The car-command tool's parameters, as a provider sees them in a request body. */
+    private static JSONObject runToolParameters(JSONObject body) throws JSONException {
+        return body.getJSONArray("tools").getJSONObject(0).getJSONObject("function")
+                .getJSONObject("parameters");
+    }
+
     private static boolean hasRole(JSONArray messages, String role) {
         for (int i = 0; i < messages.length(); i++) {
             if (role.equals(messages.optJSONObject(i).optString("role", ""))) return true;
@@ -784,6 +878,7 @@ public class VoiceChatTest {
         final List<JSONObject> bodies = new ArrayList<>();
         int failAt = -1;
         int failStatus = 429;
+        String failMessage = "scripted failure";
         boolean failAlways;
         Runnable afterPost;
         private int next;
@@ -799,6 +894,7 @@ public class VoiceChatTest {
             next = 0;
             failAt = -1;
             failStatus = 429;
+            failMessage = "scripted failure";
             failAlways = false;
             afterPost = null;
         }
@@ -809,7 +905,7 @@ public class VoiceChatTest {
             int at = next++;
             if (at == failAt || failAlways) {
                 throw new GenAiRuntime.GenAiException(failStatus, "provider_error",
-                        "scripted failure");
+                        failMessage);
             }
             if (afterPost != null) afterPost.run();
             if (at >= responses.size()) {
