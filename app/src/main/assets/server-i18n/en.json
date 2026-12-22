@@ -1114,6 +1114,7 @@
     "app_command_description": "Sends the app a broadcast with this action, limited to that app, from OverDrive's daemon (shell user), so the app can accept only commands from OverDrive (receiver permission android.permission.DUMP). Takes milliseconds. Needs the automation shell switch; the action must start with the app's package name, and system apps are refused.",
     "app_command_package": "App",
     "app_command_action": "Action (e.g. com.example.phone.UP)",
+    "app_command_text": "Text (optional, sent as the extra \"text\"; ${var:…} and ${signal:…} work)",
     "open_app_window": "Open app window",
     "open_app_window_description": "Opens the app on the driver cluster while a projection is shown there (on top of it, the projection keeps running), otherwise on the head unit. Over a layout it covers only the projection area. During a single-app cast it opens on the head unit. While the car moves it is refused on the cluster unless the driving-safety guard \"App window on the cluster\" is off.",
     "open_app_window_package": "App",
@@ -2055,6 +2056,10 @@
     "wireless_charging_right": "Wireless Charger (Right)",
     "wireless_charging_right_description": "Turn the right wireless charging pad on or off. (Only on cars with two pads.)",
     "apply_seat_position": "Apply Seat & Mirror Position",
+    "seat_position_applied": "Seat Position Applied",
+    "seat_position_applied_description": "A saved seat position was applied from the page or a widget (not by an automation), also when the car could not move the seat.",
+    "seat_position_applied_position": "Position",
+    "seat_position_applied_state": "Applied",
     "apply_seat_position_description": "Move the driver seat and both door mirrors to a position saved in OverDrive. Positions are captured from the car's own memory slots by holding a position button in the car, or saved on the Seat Positions page. The car must be on."
   },
   "messages": {

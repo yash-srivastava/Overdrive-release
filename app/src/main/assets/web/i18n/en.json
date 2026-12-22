@@ -2703,6 +2703,7 @@
     "wireless_charging_right": "Wireless charger (right)",
     "wireless_charging_right_description": "Turn the right wireless charging pad on or off. (Only on cars with two pads.)",
     "position_missing": "missing",
+    "position_any": "Any position",
     "positions_mine": "My positions",
     "positions_from_car": "From the car",
     "reading_unavailable": "No readable vehicle state is exposed for this action."
