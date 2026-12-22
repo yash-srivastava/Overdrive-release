@@ -54,6 +54,8 @@ class AdasCanMonitor internal constructor(
     private var accOn = false
     private var switchOn = true
     private val demands = HashMap<String, Set<AdasCanGroup>>()
+    // When the demands made with demandFor end, by owner.
+    private val demandEndsAtMs = HashMap<String, Long>()
 
     private val table = tableFor { context }
     internal val state = AdasCanState(lampProof, log)
@@ -188,6 +190,12 @@ class AdasCanMonitor internal constructor(
         if (wake) post()
     }
 
+    /** [demand] that ends by itself [forMs] after the latest call, for a reader that polls and may just stop. */
+    fun demandFor(owner: String, groups: Set<AdasCanGroup>, forMs: Long) {
+        synchronized(lock) { demandEndsAtMs[owner] = clock.asLong + forMs }
+        demand(owner, groups)
+    }
+
     fun release(owner: String) {
         val wake = synchronized(lock) { wakeLocked(demands.remove(owner) != null) }
         if (wake) post()
@@ -274,9 +282,12 @@ class AdasCanMonitor internal constructor(
         }
     }
 
-    internal fun reconcile() = synchronized(io) {
+    internal fun reconcile(): Unit = synchronized(io) {
         val now = clock.asLong
         val (wanted, groups, boundContext) = synchronized(lock) {
+            val ended = demandEndsAtMs.filterValues { it <= now }.keys
+            demands -= ended
+            demandEndsAtMs -= ended
             Triple(wantedLocked(), demands.values.flatten().toSet() + AdasCanGroup.BSD, context)
         }
         if (!wanted) return@synchronized deactivate()
@@ -310,7 +321,7 @@ class AdasCanMonitor internal constructor(
         }
     }
 
-    internal fun tick() = synchronized(io) {
+    internal fun tick(): Unit = synchronized(io) {
         if (!live) return@synchronized
         val now = clock.asLong
         if (reportsFailed && now >= attachRetryAtMs) attach(context, now)
@@ -327,6 +338,7 @@ class AdasCanMonitor internal constructor(
             logDiagnostics(clock.asLong)
         }
         captureControl?.tick(now)
+        if (synchronized(lock) { demandEndsAtMs.values.any { it <= now } }) reconcile()
     }
 
     // An on-change 0x418 has no timer watchdog. An occupied state that brings no frame

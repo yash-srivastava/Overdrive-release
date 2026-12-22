@@ -2575,6 +2575,9 @@ public class HttpServer {
             return AdasDebugApiHandler.handle(method, path, body, out);
         }
 
+        // The radar's objects around the car, live. Read-only.
+        if (AdasObjectsApiHandler.handle(method, path, out)) return true;
+
         // Performance API
         if (path.startsWith("/api/performance")) {
             return PerformanceApiHandler.handle(method, path, body, out);
