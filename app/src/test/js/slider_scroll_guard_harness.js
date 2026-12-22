@@ -9,11 +9,10 @@ const vm = require('vm');
 const web = path.join(__dirname, '../../main/assets/web');
 const core = fs.readFileSync(path.join(web, 'shared/core.js'), 'utf8');
 const from = core.indexOf('// Sliders: the browser moves the thumb');
-const to = core.indexOf('// Auto-load the language picker', from);
-assert.ok(from > 0 && to > from, 'slider guard not found in core.js');
-const guard = core.slice(from, to);
+assert.ok(from > 0, 'slider guard not found at the end of core.js');
+const guard = core.slice(from);
 
-function page() {
+function page(touchAction) {
     const listeners = {};
     const timers = [];
     const heard = [];
@@ -34,12 +33,18 @@ function page() {
         for (const fn of listeners[e.type] || []) { fn(e); if (stopped) return; }
         if (e.type === 'input' || e.type === 'change') heard.push(e.type + ':' + el.value);
     };
-    vm.runInNewContext(guard, { window, Event, Date: { now: () => now }, setTimeout: fn => timers.push(fn) });
-    const slider = { tagName: 'INPUT', type: 'range', value: '40', disabled: false, dispatchEvent: e => fire(slider, e) };
+    vm.runInNewContext(guard, {
+        window, Event, Date: { now: () => now }, setTimeout: fn => timers.push(fn),
+        getComputedStyle: el => ({ touchAction: el.touchAction || 'auto' })
+    });
+    const slider = { tagName: 'INPUT', type: 'range', value: '40', disabled: false, touchAction, dispatchEvent: e => fire(slider, e) };
     // What the browser does by itself: the thumb follows the finger, then the event fires.
     const native = v => { if (slider.value !== v) { slider.value = v; fire(slider, { type: 'input' }); } };
-    const touch = (type, x, y, fingers = 1, el = slider) =>
-        fire(el, { type, touches: Array.from({ length: fingers }, () => ({ clientX: x, clientY: y })) });
+    // elsewhere: fingers on the screen but not on this element.
+    const touch = (type, x, y, fingers = 1, el = slider, elsewhere = 0) => {
+        const at = n => Array.from({ length: n }, () => ({ clientX: x, clientY: y }));
+        fire(el, { type, targetTouches: at(fingers), touches: at(fingers + elsewhere) });
+    };
     return {
         slider, heard, native, touch, fire,
         flush: () => { while (timers.length) timers.shift()(); },
@@ -118,13 +123,45 @@ p.native('60');
 p.lift();
 assert.strictEqual(p.slider.value, '60', 'a page at rest takes taps again');
 
-// Second finger (pinch): no value change.
+// Two fingers on the slider: no value change.
 p = page();
 p.touch('touchstart', 100, 300);
 p.native('15');
 p.touch('touchstart', 200, 300, 2);
 p.lift();
 assert.strictEqual(p.slider.value, '40');
+assert.deepStrictEqual(p.heard, []);
+
+// A second finger landing on it during a slide doesn't lose the final change.
+p = page();
+p.touch('touchstart', 100, 300);
+p.touch('touchmove', 120, 300);
+p.native('50');
+p.touch('touchstart', 120, 300, 2);
+p.lift();
+assert.deepStrictEqual(p.heard, ['input:50', 'change:50']);
+
+// A thumb already resting on the page: a scroll from the slider is still a scroll, a tap still a tap.
+p = page();
+p.touch('touchstart', 100, 300, 1, p.slider, 1);
+p.native('15');
+p.touch('touchmove', 101, 240, 1, p.slider, 1);
+p.native('16');
+p.touch('touchend', 0, 0, 0, p.slider, 1);
+p.fire(p.slider, { type: 'change' });
+p.flush();
+assert.strictEqual(p.slider.value, '40');
+assert.deepStrictEqual(p.heard, []);
+p.touch('touchstart', 200, 300, 1, p.slider, 1);
+p.native('80');
+p.touch('touchend', 0, 0, 0, p.slider, 1);
+assert.deepStrictEqual(p.heard, ['input:80']);
+
+// The page can't scroll from a touch-action: none slider (video player): the browser keeps it all.
+p = page('none');
+p.touch('touchstart', 100, 300);
+p.native('15');
+assert.deepStrictEqual(p.heard, ['input:15']);
 
 // Other fields are left alone.
 p = page();
