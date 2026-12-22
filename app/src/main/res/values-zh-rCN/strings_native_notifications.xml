@@ -27,4 +27,7 @@
     <string name="notif_channel_remote_voice">远程语音</string>
     <string name="notif_channel_status_overlay">状态悬浮窗</string>
     <string name="notif_channel_status_overlay_desc">录制和行程状态悬浮窗</string>
+    <string name="notif_channel_proximity_collector">近距离锁定</string>
+    <string name="notif_proximity_collector_title">近距离</string>
+    <string name="notif_proximity_collector_text">驻车时检测您的手机</string>
 </resources>

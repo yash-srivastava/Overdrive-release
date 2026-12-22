@@ -142,4 +142,27 @@
     <string name="glass_last_seen_min">%1$d 分钟前在线</string>
     <string name="glass_last_seen_h">%1$d 小时前在线</string>
     <string name="glass_drive_5min_ago">5 分钟前</string>
+    <string name="glass_tpl_charge_ring">充电环</string>
+    <string name="glass_tpl_tyres_regen">轮胎与能量回收</string>
+    <string name="glass_tpl_hazard_ahead">前方危险</string>
+    <string name="glass_tpl_battery_pack">电池包</string>
+    <string name="glass_tpl_speed_power">车速与功率</string>
+    <string name="glass_tpl_efficiency">行程能耗</string>
+    <string name="glass_tpl_battery_rebuilt">电池电芯</string>
+    <string name="glass_dyn_rpm">%1$d 转/分</string>
+    <string name="glass_unit_rpm">转/分</string>
+    <string name="glass_dyn_slowing">减速中</string>
+    <string name="glass_dyn_speeding_up">加速中</string>
+    <string name="glass_eff_vs_usual">较平时 %1$s</string>
+    <string name="glass_seats_empty">尚无已保存的座椅位置</string>
+    <string name="glass_seats_empty_hint">请在“座椅位置”页面保存</string>
+    <string name="glass_seats_waiting">正在等待车辆</string>
+    <string name="glass_seats_park">请驻车后调整座椅</string>
+    <string name="glass_seats_unnamed">座椅位置</string>
+    <string name="glass_seats_position_n">位置 %1$d</string>
+    <string name="glass_seats_car_off">请先启动车辆</string>
+    <string name="glass_seats_unreachable">无法连接车辆</string>
+    <string name="glass_seats_not_moved">座椅未移动</string>
+    <string name="glass_seats_confirm">请在“座椅位置”页面确认</string>
+    <string name="glass_seats_pick_hint">点击一项以移动座椅</string>
 </resources>
