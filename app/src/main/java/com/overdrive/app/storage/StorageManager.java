@@ -8580,8 +8580,15 @@ public class StorageManager {
      * <p>Resets the two-strikes watchdog counters + one-shot internal-fallback
      * latches so a successful remount here is treated as a clean session (a
      * later drop re-runs the watchdog's recovery once more) and the watchdog
-     * doesn't immediately re-log a stale failure streak. Blocking (up to the
-     * per-class mount ceiling) — callers on a latency-sensitive path (the ACC-ON
+     * doesn't immediately re-log a stale failure streak.
+     *
+     * <p>A volume that mounts is then write-tested: after a parked night a card
+     * can answer statfs while every open returns EIO, and only the drive's first
+     * clip would have found out (#2551). One that came online under a minute ago
+     * keeps the usual settle rule: a refusal latches it only if it persists.
+     *
+     * <p>Blocking (up to the per-class mount ceiling, plus the bounded write
+     * test) — callers on a latency-sensitive path (the ACC-ON
      * handler) MUST invoke this off-thread; the ACC-OFF handler already blocks on
      * the equivalent call so the cost is well-characterised.
      *
@@ -8622,7 +8629,7 @@ public class StorageManager {
                 if (isWriteFaulted(StorageType.SD_CARD)) {
                     logWarn("ACC ON: SD card is mounted but still refuses writes (" + sdCardPath + ")");
                     retestWriteFaultNow(StorageType.SD_CARD);
-                } else {
+                } else if (!reportWriteFault(sdCardRecordingsDir)) {  // true = latched, already logged
                     logInfo("ACC ON: SD card remounted (" + sdCardPath + ")");
                 }
             } else {
@@ -8639,7 +8646,7 @@ public class StorageManager {
                 if (isWriteFaulted(StorageType.USB)) {
                     logWarn("ACC ON: USB drive is mounted but still refuses writes (" + usbPath + ")");
                     retestWriteFaultNow(StorageType.USB);
-                } else {
+                } else if (!reportWriteFault(usbRecordingsDir)) {
                     logInfo("ACC ON: USB drive remounted (" + usbPath + ")");
                 }
             } else {
