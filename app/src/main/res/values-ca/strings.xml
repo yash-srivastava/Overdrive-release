@@ -2094,7 +2094,7 @@
     <string name="adb_preset_ping_test">Prova de Ping</string>
     <string name="adb_preset_proxy_settings">Paràmetres del servidor intermediari</string>
     <string name="adb_preset_reset_proxy">Restableix el servidor intermediari</string>
-    <string name="adb_preset_acc_props">Propietats del ACC</string>
+    <string name="adb_preset_acc_props">Propietats de l\'ACC</string>
     <string name="action_safekeep_lock_event">Bloca l\'esdeveniment</string>
     <string name="action_safekeep_unlock_event">Desbloca l\'esdeveniment</string>
     <string name="action_safekeep_lock_360_too">Bloca també el vídeo 360°</string>
@@ -2140,7 +2140,7 @@
     <string name="logs_when_to_send_prefix">"Envia aquest registre si: "</string>
     <string name="logs_desc_telegram_send_when">el bot no respon, les ordres fallen o falten les notificacions del Telegram.</string>
     <string name="logs_desc_cloudflared_component">Túnel d\'accés remot Cloudflare.</string>
-    <string name="logs_desc_cloudflared_send_when">El túnel de Cloudflare no començarà, la seva URL no està disponible, o falla l\'accés remot a través de Cloudflare.</string>
+    <string name="logs_desc_cloudflared_send_when">el túnel de Cloudflare no començarà, la seva URL no està disponible, o falla l\'accés remot a través de Cloudflare.</string>
     <string name="evidence_pack_error_create">El servei OverDrive no ha respost correctament</string>
     <string name="evidence_pack_error_download">Ha fallat la baixada des del servei OverDrive</string>
     <string name="evidence_pack_error_invalid">El fitxer baixat no és vàlid</string>
@@ -2214,7 +2214,7 @@
     <string name="settings_bar_margins_title">Marge inferior</string>
     <string name="settings_bar_margins_all">Totes les aplicacions</string>
     <string name="settings_bar_margins_add">Afegeix una aplicació</string>
-    <string name="settings_bar_margins_note">Els canvis s\'apliquen la propera vegada que l\'aplicació passi a la primer pla.</string>
+    <string name="settings_bar_margins_note">Els canvis s\'apliquen la propera vegada que l\'aplicació passi al primer pla.</string>
     <string name="settings_bar_margins_same">Igual que la barra</string>
     <string name="settings_bar_margins_more_fmt">%1$d px més</string>
     <string name="settings_bar_margins_less_fmt">%1$d px menys</string>
@@ -2258,7 +2258,7 @@
     <string name="home_recovery_reset">Restableix el llançador</string>
     <string name="home_recovery_reset_confirm_title">Voleu restablir el llançador d\'OverDrive?</string>
     <string name="home_recovery_keep">Mantén %1$s com a pantalla d\'inici</string>
-    <string name="home_recovery_keep_unset">No tornis a posar OverDrive a casa</string>
+    <string name="home_recovery_keep_unset">No tornis a posar l\'inici d\'OverDrive</string>
     <string name="launcher_optin_point_climate">Climatització</string>
     <string name="launcher_optin_point_music">Música</string>
     <string name="launcher_optin_point_car">El vostre cotxe en 3D</string>
@@ -2288,14 +2288,14 @@
     <string name="network_hotspot_err_data_limit">s\'ha arribat al límit de dades</string>
     <string name="network_hotspot_err_start_failed">ha fallat l\'inici</string>
     <string name="settings_dilink5_adb_classic_confirm_title">Voleu reiniciar ADB en el mode clàssic?</string>
-    <string name="settings_dilink5_adb_classic_confirm_body">OverDrive demanarà al servei de configuració de BYD que engegui l\'ADB sense fil clàssic al port 5555, després que reiniciï l\'ADB i torni a connectar-se. La configuració es manté encesa després que el cotxe es reiniciï. El port 5555 pot ser accessible des d\'altres dispositius de la xarxa de vehicles; l\'autenticació de la clau ADB es manté activada. Altres aplicacions ADB poden desconnectar breument.</string>
+    <string name="settings_dilink5_adb_classic_confirm_body">OverDrive demanarà al servei de configuració de BYD que engegui l\'ADB sense fil clàssic al port 5555 i després reiniciarà l\'ADB i s\'hi tornarà a connectar. La configuració es manté activada després que el cotxe es reiniciï. El port 5555 pot ser accessible des d\'altres dispositius de la xarxa del vehicle; l\'autenticació de la clau ADB es manté activada. Altres aplicacions ADB poden desconnectar-se breument.</string>
     <string name="settings_dilink5_adb_classic_denied">El servei de configuració de BYD ha rebutjat la sol·licitud.</string>
     <string name="settings_dilink5_adb_classic_failed">Ha fallat la sol·licitud (%1$s).</string>
     <string name="projection_path_factory_mini">Minimapa de fàbrica</string>
     <string name="aaos_map_area_button">Comprova l\'àrea del mapa de la pantalla del conductor</string>
     <string name="aaos_map_cast_idle">Obre el mapa original en la pantalla del conductor. Confirmeu l\'àrea del mapa en ambdues disposicions abans de projectar.</string>
-    <string name="aaos_map_cast_active">L\'aplicació s\'està executant a l\'àrea fixa del mapa de la pantalla del conductor. Comproveu la pantalla del conductor d\'instruments per a veure\'n la sortida.</string>
-    <string name="projection_sealion7_hdmi_active">La projecció usa tota la regió de navegació. Comproveu-ne la sortida a la pantalla del conductor d\'instruments.</string>
+    <string name="aaos_map_cast_active">L\'aplicació s\'està executant a l\'àrea fixa del mapa de la pantalla del conductor. Comproveu el quadre d\'instruments per a veure\'n la sortida.</string>
+    <string name="projection_sealion7_hdmi_active">La projecció usa tota la regió de navegació. Comproveu-ne la sortida al quadre d\'instruments.</string>
     <string name="projection_di5_hdmi_experiment_title">Experimental: projecció HDMI completa en la pantalla del conductor</string>
     <string name="aaos_map_area_permission">A la configuració d\'Android, obriu Aplicacions → Accés especial a les aplicacions → Mostra sobre altres aplicacions i doneu permís a l\'OverDrive. Després torneu aquí per a executar la comprovació.</string>
     <string name="aaos_map_area_change">Canvia l\'àrea de prova</string>
@@ -2309,7 +2309,7 @@
     <string name="aaos_map_area_manual_confirm">P i fre d\'estacionament confirmat</string>
     <string name="aaos_map_area_map_required">OverDrive no ha pogut verificar que el mapa de fàbrica estigui a la pantalla del conductor. Obriu el mapa de fàbrica, manteniu-lo visible i torneu a provar la comprovació.</string>
     <string name="aaos_map_area_unavailable">OverDrive no ha pogut mostrar el contorn complet de la prova a la pantalla del clúster. Torna a obrir el mapa de fàbrica i torna-ho a provar.</string>
-    <string name="aaos_map_area_result">Què veureu en la pantalla del conductor d\'instruments?</string>
+    <string name="aaos_map_area_result">Què heu vist al quadre d\'instruments?</string>
     <string name="aaos_map_area_edges">He vist les quatre vores del contorn groc completament dins del mapa de fàbrica.</string>
     <string name="aaos_map_area_unconfirmed">Deixa sense confirmar</string>
     <string name="aaos_map_area_confirm">Confirma la disposició</string>
