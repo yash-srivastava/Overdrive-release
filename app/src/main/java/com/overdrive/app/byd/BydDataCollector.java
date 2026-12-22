@@ -11357,6 +11357,7 @@ public class BydDataCollector {
                     .seatClimateAtMs(0L);
         }
         if (settingDevice == null) return;
+        SeatbeltReminderCheck.maybeLog(settingDevice, accIsOn); // TEST BUILD ONLY (#2212): read-only
         try {
             int seatClimateReadCount = 0;
             // SDK returns 1=off, 2=low, 3=high, and 4 on a seat with a third level — normalize to
