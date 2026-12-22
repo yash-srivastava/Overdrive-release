@@ -1393,18 +1393,25 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
         File base = env.parkingBaseDir();
         File[] dirs = RemovableStorageFs.listFiles(base, File::isDirectory);
         if (dirs == null) return;
-        // Orphan directories (row deleted by the API or retention while a late
-        // signage / geocode write recreated the folder; crash between the two
-        // deletes) hold nothing the UI can reach: drop them.
+        // A folder without a row goes once its session was deleted or is past retention. Until then it counts
+        // toward the cap like a session: a replaced store file loses rows, never folders.
         List<File> live = new ArrayList<>();
         for (File d : dirs) {
             if (d.getName().equals(keep)) { live.add(d); continue; }
             Boolean exists = st.sessionExists(d.getName());
             // A store that cannot answer must not turn every session into an orphan; retry next prune.
             if (exists == null) return;
-            if (!exists) deleteRecursively(d);
-            else live.add(d);
+            if (exists) { live.add(d); continue; }
+            Boolean deleted = st.isDeleted(d.getName());
+            if (deleted == null) return;
+            long startedMs = startedMsOf(d.getName());
+            if (deleted || (startedMs >= ParkingSession.CLOCK_FLOOR_MS && startedMs < cutoff)) {
+                deleteRecursively(d);
+            } else {
+                live.add(d);
+            }
         }
+        st.forgetDeletedBefore(cutoff);
         // Storage cap: oldest assets first, never the open session.
         long capBytes = cfg.storageCapMb * 1024L * 1024L;
         long total = 0;
@@ -1479,8 +1486,25 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
         String base = sessionIdFor(nowMs);
         String id = base;
         int n = 2;
-        while (store.getSession(id) != null) id = base + "_" + (n++);
+        // Nor a folder kept without its row, nor a deleted session's id (its folder would go at the next prune).
+        while (store.getSession(id) != null || sessionDir(id).exists()
+                || Boolean.TRUE.equals(store.isDeleted(id))) {
+            id = base + "_" + (n++);
+        }
         return id;
+    }
+
+    /** When a {@link #sessionIdFor} id says its session started, or 0 when it does not parse. */
+    static long startedMsOf(String sessionId) {
+        if (sessionId == null || sessionId.length() < 20 || !sessionId.startsWith("park_")) return 0L;
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);
+            f.setLenient(false);
+            Date d = f.parse(sessionId.substring(5, 20));
+            return d == null ? 0L : d.getTime();
+        } catch (Exception e) {
+            return 0L;
+        }
     }
 
     /** {@code park_yyyyMMdd_HHmmss} in local time — sorts chronologically and reads as a timestamp. */

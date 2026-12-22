@@ -50,6 +50,7 @@ window.SafeKeepCommon = (function () {
             live_view: t('safekeep.r_live_view', 'Paused while live view is open'),
             interactive: t('safekeep.r_interactive', 'Paused for blind spot / voice / remote view'),
             mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
+            mobile_repair: t('safekeep.r_mobile_repair', 'Mobile data waits for Wi-Fi: the upload record was repaired'),
             waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for local network (Wi-Fi or VPN)'),
             paused_by_user: t('safekeep.r_paused', 'Paused by you'),
             backoff: t('safekeep.r_backoff', 'Retrying shortly'),

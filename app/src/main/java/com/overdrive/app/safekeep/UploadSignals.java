@@ -50,6 +50,11 @@ public final class UploadSignals {
     private static final long LATCH_RELEASE_MS = 10_000L;
     private static final long RECORDER_REFRESH_MS = 100L;
     private static Snap lastRecorder;
+
+    /** Whether {@code nowMs} is past the head unit's pre-NTP boot clock. */
+    static boolean validClock(long nowMs) {
+        return nowMs > MIN_VALID_CLOCK_MS;
+    }
     private static long recorderAtElapsed = -1L;
     private static final String[] DAYS =
             {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"};
@@ -169,7 +174,7 @@ public final class UploadSignals {
         Snap s = new Snap();
         s.at = now;
         s.net = NetRoute.probe();
-        s.clockValid = now > MIN_VALID_CLOCK_MS;
+        s.clockValid = validClock(now);
         Calendar c = Calendar.getInstance();
         s.minuteOfDay = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
         s.day = DAYS[c.get(Calendar.DAY_OF_WEEK) - 1];
