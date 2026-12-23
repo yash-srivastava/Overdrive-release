@@ -150,4 +150,78 @@ public class SocHistoryDatabaseKmSinceLastChargeTest {
         field.setAccessible(true);
         field.set(target, value);
     }
+
+    private int odometer(long start, String column) throws Exception {
+        try (Statement st = connection.createStatement();
+             java.sql.ResultSet rs = st.executeQuery(
+                     "SELECT " + column + " FROM charging_sessions WHERE start_time = " + start)) {
+            assertTrue(rs.next());
+            return rs.getInt(1);
+        }
+    }
+
+    private static com.overdrive.app.trips.TripOdometers trips(double... timeThenKm) {
+        java.util.List<double[]> readings = new java.util.ArrayList<>();
+        for (int i = 0; i < timeThenKm.length; i += 2) {
+            readings.add(new double[] {timeThenKm[i], timeThenKm[i + 1]});
+        }
+        return new com.overdrive.app.trips.TripOdometers(readings);
+    }
+
+    /** #2598: a miles car's older sessions said 930 and 958 "km"; the one after the update says 1574. */
+    @Test
+    public void sessionsSavedInMilesBecomeKmOnceAndTheDistancesFollow() throws Exception {
+        long t = System.currentTimeMillis() - 40 * HOUR;
+        long a = t, b = t + 10 * HOUR, c = t + 20 * HOUR, d = t + 30 * HOUR;
+        migrateLegacyDatabase(a, b, c, d);
+        setOdometer(a, 930, 930);
+        setOdometer(b, 958, -1);
+        setOdometer(c, 1574, 1574);
+        setOdometer(d, -1, -1);
+        com.overdrive.app.trips.TripOdometers trips =
+                trips(a - HOUR, 1496.7, b - HOUR, 1541.7, c - HOUR, 1573.9);
+
+        assertEquals(2, database.repairMilesChargeOdometers(trips));
+        assertEquals(1497, odometer(a, "start_odometer_km"));
+        assertEquals(1497, odometer(a, "end_odometer_km"));
+        assertEquals(1542, odometer(b, "start_odometer_km"));
+        assertEquals(-1, odometer(b, "end_odometer_km"));
+        assertEquals(1574, odometer(c, "start_odometer_km"));
+        assertEquals(-1, odometer(d, "start_odometer_km"));
+
+        JSONArray rows = database.getChargingSessionsV2RangeStrict(0L, Long.MAX_VALUE, 20, 0);
+        assertEquals(32, rows.getJSONObject(1).getInt("kmSinceLastCharge")); // c - b, not 616
+        assertEquals(45, rows.getJSONObject(2).getInt("kmSinceLastCharge")); // b - a, not 28
+
+        // Once per database.
+        setOdometer(a, 930, 930);
+        assertEquals(-1, database.repairMilesChargeOdometers(trips));
+        assertEquals(930, odometer(a, "start_odometer_km"));
+    }
+
+    @Test
+    public void withoutTripsTheRepairWaitsForAStartThatHasThem() throws Exception {
+        long a = System.currentTimeMillis() - 10 * HOUR;
+        migrateLegacyDatabase(a);
+        setOdometer(a, 978, 978);
+        assertEquals(-1, database.repairMilesChargeOdometers(trips()));
+        assertEquals(978, odometer(a, "start_odometer_km"));
+        assertEquals(1, database.repairMilesChargeOdometers(trips(a - HOUR, 1573.9)));
+        assertEquals(1574, odometer(a, "start_odometer_km"));
+    }
+
+    @Test
+    public void tripsThatAreReadyFirstAreKeptUntilTheDatabaseOpens() throws Exception {
+        long a = System.currentTimeMillis() - 10 * HOUR;
+        assertEquals(-1, database.repairMilesChargeOdometers(trips(a - HOUR, 1573.9)));
+        Field waiting = SocHistoryDatabase.class.getDeclaredField("waitingOdometerRepair");
+        waiting.setAccessible(true);
+        assertTrue(waiting.get(database) != null);
+        migrateLegacyDatabase(a);
+        setOdometer(a, 978, 978);
+        assertEquals(1, database.repairMilesChargeOdometers(
+                (com.overdrive.app.trips.TripOdometers) waiting.get(database)));
+        assertTrue(waiting.get(database) == null);
+        assertEquals(1574, odometer(a, "start_odometer_km"));
+    }
 }

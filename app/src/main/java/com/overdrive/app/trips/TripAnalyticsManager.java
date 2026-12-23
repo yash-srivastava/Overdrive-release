@@ -559,6 +559,7 @@ public class TripAnalyticsManager {
             final TripDatabase db = database;
             Thread recoveryThread = new Thread(() -> {
                 boolean recoveryRan = false;
+                shareTripOdometers(db, false); // recovery can take a while; the last finished trip is enough
                 try {
                     if (haveAnyDir) {
                         TripDatabase.RecoveryResult r = db.recoverTripsFromDisk(tripsDirs);
@@ -587,6 +588,7 @@ public class TripAnalyticsManager {
                 } catch (Throwable t) {
                     logger.warn("Orphaned trip cleanup failed: " + t.getMessage());
                 }
+                if (recoveryRan) shareTripOdometers(db, true);
                 // Journal-dir janitor: a journal that recovery could neither
                 // finalize nor insert (below the trip floors with no row,
                 // unreadable) would otherwise sit on /data forever. Anything
@@ -750,6 +752,23 @@ public class TripAnalyticsManager {
             } catch (Throwable ignored) {}
         }
         return null;
+    }
+
+    /**
+     * DiLink 5 (#2598): trips are in km, so they show whether the car's raw odometer counts miles and, once
+     * {@code settled} (recovery is done), which charging sessions were saved in miles.
+     */
+    private static void shareTripOdometers(TripDatabase db, boolean settled) {
+        try {
+            if (!com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) return;
+            TripOdometers odometers = new TripOdometers(db.odometerReadings());
+            com.overdrive.app.byd.BydDataCollector.getInstance().setTripOdometers(odometers);
+            if (settled) {
+                com.overdrive.app.monitor.SocHistoryDatabase.getInstance().repairMilesChargeOdometers(odometers);
+            }
+        } catch (Throwable t) {
+            logger.warn("Trip odometer check failed: " + t.getMessage());
+        }
     }
 
     /** Delete journal-dir files older than {@code olderThanMs}, sparing the in-flight one. */
