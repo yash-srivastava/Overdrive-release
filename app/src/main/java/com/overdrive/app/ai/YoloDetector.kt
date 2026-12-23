@@ -101,6 +101,7 @@ class YoloDetector(private val context: Context) {
     // snapshot in the engine guards null-deref but not use-after-free
     // inside the native run.
     private val interpLock = Any()
+    private var rgbResizeSampled = false
 
     // SOTA: Pre-allocate all buffers to avoid GC
     private var inputImageBuffer: TensorImage? = null
@@ -617,6 +618,21 @@ class YoloDetector(private val context: Context) {
     private fun letterbox(src: TensorImage, geom: LetterboxGeometry): ByteBuffer {
         val resized = letterboxProcessor!!.process(src).buffer
         resized.rewind()
+        if (com.overdrive.app.BuildConfig.FOVEATED_COUNTS && !rgbResizeSampled &&
+            letterboxSrcW == 320 && letterboxSrcH == 240) {
+            rgbResizeSampled = true
+            val reusable = geom.canReuseResizedArray(inputWidth, inputHeight, inputIsQuantized, resized)
+            val quantizedFlag = if (inputIsQuantized) 1 else 0
+            val reusableFlag = if (reusable) 1 else 0
+            val sample = "targetWidth=$inputWidth targetHeight=$inputHeight quantized=$quantizedFlag reusable=$reusableFlag"
+            try {
+                android.util.Log.i("RgbResizeSample", sample)
+            } catch (_: RuntimeException) {
+                // Diagnostics must not interrupt inference.
+            } catch (_: LinkageError) {
+                // The platform logger may be unavailable in host tests.
+            }
+        }
         val canvas = letterboxBytes!!
         val rowBytes = geom.contentW * 3
         val padX = geom.padX.toInt()
@@ -1283,6 +1299,13 @@ class YoloDetector(private val context: Context) {
  * a live TFLite asset, this does not.
  */
 internal class LetterboxGeometry(val padX: Float, val padY: Float, val contentW: Int, val contentH: Int) {
+    fun canReuseResizedArray(canvasW: Int, canvasH: Int, quantized: Boolean, resized: ByteBuffer): Boolean {
+        val elements = canvasW * canvasH * 3
+        return !quantized && padX == 0f && padY == 0f && contentW == canvasW && contentH == canvasH &&
+            resized.remaining() == elements && resized.hasArray() && resized.arrayOffset() == 0 &&
+            resized.array().size == elements
+    }
+
     companion object {
         fun fit(srcW: Int, srcH: Int, dstW: Int, dstH: Int): LetterboxGeometry {
             val scale = minOf(dstW.toFloat() / srcW, dstH.toFloat() / srcH)

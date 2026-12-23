@@ -559,6 +559,7 @@ android {
         // OFF/empty by default (release/debug); braveheart flips them on. Restored from
         // the working build's generated BuildConfig (default-config fields).
         buildConfigField("boolean", "LOG_CAPTURE", "false")
+        buildConfigField("boolean", "FOVEATED_COUNTS", "false")
         buildConfigField("String", "SOURCE_SHA", "\"$sourceSha\"")
         buildConfigField("String", "PRIVATE_SHA", "\"$privateSha\"")
         // #1700: VLESS proxy credentials (Safe-encrypted) come only from the private overlay's
@@ -601,6 +602,7 @@ android {
     }
 
     buildTypes {
+        val foveatedCounts = providers.gradleProperty("foveatedCounts").orNull == "true"
         release {
             // Enable minification and shrinking for release builds
             isMinifyEnabled = true
@@ -646,6 +648,7 @@ android {
             buildConfigField("String", "UPDATE_CHANNEL", "\"alpha\"")
         }
         debug {
+            buildConfigField("boolean", "FOVEATED_COUNTS", foveatedCounts.toString())
             isMinifyEnabled = false
             // lv2-contribcore: the contributor key when it is set up locally (see contributorSigning above)
             if (contributorSigning) signingConfig = signingConfigs.getByName("contributor")
@@ -674,6 +677,7 @@ android {
             // Rolling channel + diagnostics on.
             buildConfigField("String", "UPDATE_CHANNEL", "\"braveheart\"")
             buildConfigField("boolean", "LOG_CAPTURE", "true")
+            buildConfigField("boolean", "FOVEATED_COUNTS", foveatedCounts.toString())
             // Cloudflare Worker that stashes an uploaded daemon log and returns a short
             // retrieval code. Supplied at build time (-PoverdriveLogUploadUrl=…) rather
             // than hardcoded, so this tree carries no deployment-specific endpoint.

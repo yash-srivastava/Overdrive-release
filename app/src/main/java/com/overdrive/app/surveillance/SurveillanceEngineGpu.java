@@ -1244,6 +1244,8 @@ public class SurveillanceEngineGpu {
     private final float[] foveatedReqCentroidX = new float[FOVEATED_NUM_QUADRANTS];
     private final float[] foveatedReqCentroidY = new float[FOVEATED_NUM_QUADRANTS];
     private final Object foveatedRequestLock = new Object();
+    private static final boolean FOVEATED_COUNTS = com.overdrive.app.BuildConfig.FOVEATED_COUNTS;
+    private volatile FoveatedExposure foveatedExposure;
     /** Most-recent foveated crop result per quadrant. Slot value is immutable;
      *  publication replaces the AtomicReference. AI worker reads without lock. */
     @SuppressWarnings("unchecked")
@@ -2168,7 +2170,7 @@ public class SurveillanceEngineGpu {
      * Non-blocking. Safe from any thread.
      */
     public byte[] pollFoveatedSlot(int quadrant) {
-        FoveatedSlot slot = pollFoveatedSlotFresh(quadrant);
+        FoveatedSlot slot = pollFoveatedSlotFresh(quadrant, null);
         return slot == null ? null : slot.rgb;
     }
 
@@ -2180,17 +2182,27 @@ public class SurveillanceEngineGpu {
      * publication B that landed in between — this method reads the
      * AtomicReference exactly once to keep them coherent.
      */
-    private FoveatedSlot pollFoveatedSlotFresh(int quadrant) {
-        if (quadrant < 0 || quadrant >= FOVEATED_NUM_QUADRANTS) return null;
+    private FoveatedSlot pollFoveatedSlotFresh(int quadrant, FoveatedExposure exposure) {
+        if (quadrant < 0 || quadrant >= FOVEATED_NUM_QUADRANTS) {
+            if (FOVEATED_COUNTS && exposure != null) exposure.increment(FoveatedExposure.POLL_NULL);
+            return null;
+        }
         FoveatedSlot slot = foveatedSlots[quadrant].get();
-        if (slot == null) return null;
+        if (slot == null) {
+            if (FOVEATED_COUNTS && exposure != null) exposure.increment(FoveatedExposure.POLL_NULL);
+            return null;
+        }
         // Age against CAPTURE time when known (audit R4 ExtB-8): the PBO
         // ring's 150-300ms+ lag was invisible to a publish-time age, letting
         // ~0.8s-old pixels pass the "500ms" budget — fast subjects then
         // seeded background templates and missed the motion-overlap window.
         long ageAnchor = slot.captureNanos > 0 ? slot.captureNanos : slot.publishedNanos;
         long age = System.nanoTime() - ageAnchor;
-        if (age > FOVEATED_SLOT_STALE_NANOS) return null;
+        if (age > FOVEATED_SLOT_STALE_NANOS) {
+            if (FOVEATED_COUNTS && exposure != null) exposure.increment(FoveatedExposure.POLL_STALE);
+            return null;
+        }
+        if (FOVEATED_COUNTS && exposure != null) exposure.increment(FoveatedExposure.POLL_HIT);
         return slot;
     }
 
@@ -2220,10 +2232,17 @@ public class SurveillanceEngineGpu {
     public static final class FoveatedServiceResult {
         public final boolean attempted;
         private final FoveatedCropper.Result result;
+        private final FoveatedExposure exposure;
 
         public FoveatedServiceResult(boolean attempted, FoveatedCropper.Result result) {
+            this(attempted, result, null);
+        }
+
+        private FoveatedServiceResult(boolean attempted, FoveatedCropper.Result result,
+                                     FoveatedExposure exposure) {
             this.attempted = attempted;
             this.result = result;
+            this.exposure = exposure;
         }
     }
 
@@ -2244,10 +2263,12 @@ public class SurveillanceEngineGpu {
         // call. Round-robin via a per-instance cursor so no quadrant starves.
         int qToServe = -1;
         float cx = 0f, cy = 0f;
+        FoveatedExposure exposure = null;
         synchronized (foveatedRequestLock) {
             for (int i = 0; i < FOVEATED_NUM_QUADRANTS; i++) {
                 int q = (foveatedRoundRobin + i) % FOVEATED_NUM_QUADRANTS;
                 if (foveatedRequested[q]) {
+                    if (FOVEATED_COUNTS) exposure = foveatedExposure;
                     qToServe = q;
                     cx = foveatedReqCentroidX[q];
                     cy = foveatedReqCentroidY[q];
@@ -2261,6 +2282,7 @@ public class SurveillanceEngineGpu {
 
         lastFoveatedServiceNs = nowNs;
 
+        if (FOVEATED_COUNTS && exposure != null) exposure.increment(FoveatedExposure.SERVICE_ATTEMPT);
         FoveatedCropper.Result result;
         try {
             // Async readback: this submits the CURRENT quadrant's render and
@@ -2279,7 +2301,8 @@ public class SurveillanceEngineGpu {
         // Do not copy or publish here: the caller may still hold the camera
         // texture lifetime lock. The borrowed bytes remain stable until the
         // next crop() call, which is serialized on the same AI GL handler.
-        return new FoveatedServiceResult(true, result);
+        if (FOVEATED_COUNTS && exposure != null) exposure.increment(FoveatedExposure.SERVICE_RETURNED);
+        return new FoveatedServiceResult(true, result, exposure);
     }
 
     /** Copy and publish a completed crop after the camera-texture lock is released. */
@@ -2289,15 +2312,22 @@ public class SurveillanceEngineGpu {
         // Deep-copy: cropper.rgb is borrowed internal storage and the next
         // service call overwrites it. Keep the copy outside cameraTextureLock
         // so a 0.9 MB CPU memcpy cannot delay SurfaceTexture buffer turnover.
+        if (FOVEATED_COUNTS && pending.exposure != null && result.captureNanos > 0) {
+            pending.exposure.beforeCopy(System.nanoTime(), result.captureNanos, FOVEATED_SLOT_STALE_NANOS);
+        }
         byte[] copy = new byte[result.rgb.length];
         System.arraycopy(result.rgb, 0, copy, 0, result.rgb.length);
         // Publish pixels and their affine in one immutable slot swap.
+        long publishedNanos = System.nanoTime();
         foveatedSlots[result.quadrant].set(new FoveatedSlot(
-                copy, System.nanoTime(),
+                copy, publishedNanos,
                 result.width, result.height,
                 result.mapAx, result.mapBx, result.mapAy, result.mapBy,
                 result.hasAffine(), result.captureNanos,
                 result.topAtEdge, result.bottomAtEdge));
+        if (FOVEATED_COUNTS && pending.exposure != null) {
+            pending.exposure.published(publishedNanos, result.captureNanos, FOVEATED_SLOT_STALE_NANOS);
+        }
     }
 
     private int foveatedRoundRobin = 0;
@@ -5672,6 +5702,7 @@ public class SurveillanceEngineGpu {
                     && preYoloProx.tier == DistanceEstimator.Tier.NEAR);
         }
 
+        final FoveatedExposure exposure = FOVEATED_COUNTS ? foveatedExposure : null;
         if (!heartbeatRunEarly
                 && !preferWideForClose
                 && !lightProbe
@@ -5697,12 +5728,13 @@ public class SurveillanceEngineGpu {
                     ? motionResult.centroidX : trackerCentroidX;
             float centroidY = (motionResult != null && motionResult.componentSize > 0)
                     ? motionResult.centroidY : trackerCentroidY;
+            if (FOVEATED_COUNTS && exposure != null) exposure.increment(FoveatedExposure.ELIGIBLE);
             requestFoveatedCrop(quadrant, centroidX, centroidY);
 
             // Single atomic slot read: rgb + the affine that maps THIS crop's
             // 640-pixel bboxes back into the 320×240 block grid must come from
             // the SAME publication.
-            FoveatedSlot fovSlot = pollFoveatedSlotFresh(quadrant);
+            FoveatedSlot fovSlot = pollFoveatedSlotFresh(quadrant, exposure);
             byte[] foveatedRgb = (fovSlot != null) ? fovSlot.rgb : null;
             if (foveatedRgb != null) {
                 qW = FoveatedCropper.CROP_WIDTH;
@@ -5734,6 +5766,7 @@ public class SurveillanceEngineGpu {
                 fovTopAtEdge = true; fovBottomAtEdge = true;
             }
         } else {
+            if (FOVEATED_COUNTS && exposure != null) exposure.miss(heartbeatRunEarly, preferWideForClose, lightProbe);
             // Mosaic 320×240 path. Reached when: no foveated cropper (legacy),
             // a heartbeat run (stationary subject — mosaic detail suffices),
             // preferWideForClose (a NEAR subject whose full body must stay in
@@ -5834,6 +5867,9 @@ public class SurveillanceEngineGpu {
         final byte[] mosaicQuadCrop = MosaicRgbCrop.trackerSnapshot(
                 mosaicRgb, quadrant, THUMBNAIL_WIDTH / 2, THUMBNAIL_HEIGHT / 2,
                 cropData, usedFoveated);
+        if (FOVEATED_COUNTS && exposure != null && usedFoveated && mosaicQuadCrop != null) {
+            exposure.trackerSnapshot(fovMapValid, fovAgeAtDispatchNanos, FOVEATED_SEED_MAX_AGE_NANOS);
+        }
 
         // Stamp identifying THIS occupancy of the AI lane. If the watchdog ever
         // force-releases the lane while this task is still running (a genuinely
@@ -5938,6 +5974,7 @@ public class SurveillanceEngineGpu {
                         : FisheyeDewarp.dewarpForDetector(cropData, qW, qH, qIdx);
                 final boolean dewarpApplied = (dewarpedInput != null);
 
+                if (FOVEATED_COUNTS && exposure != null) exposure.detectorInput(qW, qH);
                 java.util.List<com.overdrive.app.ai.Detection> detections = detectorSnap.detect(
                         dewarpApplied ? dewarpedInput : cropData,
                         qW, qH, aiConfidence, detectPerson, detectCar, detectAnimal, detectBike, minObjectSizeFor(qIdx));
@@ -13078,6 +13115,7 @@ public class SurveillanceEngineGpu {
         // Publication LAST (audit R3b Ext-1): every reset and native init
         // above happens-before the frame lane's first isActive()==true read.
         armEpoch++;  // new arm session (see armEpoch field doc — R3b Ext-2)
+        if (FOVEATED_COUNTS) foveatedExposure = new FoveatedExposure();
         resetFrozenFeedDetector();
         active = true;
 
@@ -13320,6 +13358,18 @@ public class SurveillanceEngineGpu {
             // resident until the next session replaces it.
         }
 
+        if (FOVEATED_COUNTS) {
+            FoveatedExposure exposure = foveatedExposure;
+            foveatedExposure = null;
+            if (exposure != null) {
+                try {
+                    String summary = exposure.close();
+                    if (summary != null) android.util.Log.i("FoveatedCounts", summary);
+                } catch (RuntimeException | LinkageError ignored) {
+                    // Local diagnostics must not interrupt disarm.
+                }
+            }
+        }
         logger.info("Surveillance disabled");
     }
     
@@ -13330,6 +13380,15 @@ public class SurveillanceEngineGpu {
      */
     public boolean isActive() {
         return active;
+    }
+
+    /** Called by the camera daemon's existing maintenance task on diagnostic builds. */
+    public void logFoveatedPartialOnMaintenance() {
+        if (!FOVEATED_COUNTS || !active) return;
+        FoveatedExposure exposure = foveatedExposure;
+        if (exposure == null) return;
+        String summary = exposure.partial(System.nanoTime());
+        if (summary != null) android.util.Log.i("FoveatedCountsPartial", summary);
     }
 
     /**
