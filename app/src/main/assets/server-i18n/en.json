@@ -2966,7 +2966,6 @@
     "cluster_background_only": "OverDrive found the cluster background. A visible app or map display is needed to cast. For turn arrows, send a RoadSense destination to car navigation.",
     "container_unavailable": "DI5 OEM container service unavailable and no production projection display exists",
     "select_instrument_mode": "Select Off, Simple or Full in the vehicle instrument navigation settings",
-    "instrument_park_only": "Shift to P so OverDrive can set the instrument navigation to Full",
     "custom_layouts_no_hdmi": "Custom Layouts cannot use the HDMI map area",
     "open_factory_map": "Open the factory navigation map on the instrument cluster",
     "sealion7_activation_failed": "Could not activate the Sealion 7 instrument display",
