@@ -855,8 +855,12 @@ public final class VehicleCommandRouter {
         public final boolean enabled;
         public BatteryHeatCommand(boolean on) { this.enabled = on; }
         public String name() { return "battery-heat"; }
-        public Capability cloudCapability() { return Capability.REQUIRED; }
-        public RoutePreference defaultPreference() { return RoutePreference.CLOUD_ONLY; }
+        public Capability cloudCapability() { return Capability.AVAILABLE; }
+        // The head unit's own switch while the car is awake; BYD Cloud when it is asleep.
+        public Capability sdkCapability() { return Capability.AVAILABLE; }
+        public RoutePreference defaultPreference() { return RoutePreference.CLOUD_FIRST; }
+        public boolean preferLocalWhenOccupiedOrAwake() { return true; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setBatteryPreheat(enabled); }
         public CloudOutcome executeViaCloud(BydCloudClient client, String vin) throws Exception {
             JSONObject extra = new JSONObject();
             extra.put("batteryHeatSwitch", enabled ? 1 : 0);

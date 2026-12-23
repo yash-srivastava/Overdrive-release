@@ -9932,6 +9932,28 @@ public class BydDataCollector {
         return state;
     }
 
+    /**
+     * Battery preheating on the head unit itself, as the stock Charging settings switch does
+     * it: CHARGING_PREHEAT_SET 1 (on) or 2 (off), on only while CHARGING_PREHEAT_PERMIT is 0.
+     */
+    public boolean setBatteryPreheat(boolean on) {
+        if (chargingDevice == null || isDiLink5Vehicle()
+                || !BydFeatureIds.isResolved(BydFeatureIds.CHARGING_PREHEAT_SET)) {
+            logger.info("setBatteryPreheat(" + on + "): no local preheat switch on this car");
+            return false;
+        }
+        if (on && BydFeatureIds.isResolved(BydFeatureIds.CHARGING_PREHEAT_PERMIT)) {
+            int permit = BydManagerChannel.getInt(context, chargingDevice, BydFeatureIds.CHARGING_PREHEAT_PERMIT);
+            if (permit != 0) {
+                logger.info("setBatteryPreheat(true): refused, CHARGING_PREHEAT_PERMIT=" + permit);
+                return false;
+            }
+        }
+        int code = BydDeviceHelper.sendSetCommandRaw(chargingDevice, BydFeatureIds.CHARGING_PREHEAT_SET, on ? 1 : 2);
+        logger.info("setBatteryPreheat(" + on + "): CHARGING_PREHEAT_SET -> " + code);
+        return code >= 0;
+    }
+
     private int readPreheatFeature(Object device, int featureId) {
         if (device == null || !BydFeatureIds.isResolved(featureId)) return BydVehicleData.UNAVAILABLE;
         int value = BydManagerChannel.getInt(context, device, featureId);
