@@ -1498,6 +1498,16 @@
                                     <span class="toggle-slider"></span>
                                 </label>
                             </div>
+                            <div class="notif-row">
+                                <div class="notif-row-text setting-stack">
+                                    <div class="notif-row-label" data-i18n="telegram.split_large_videos">Split large videos</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.split_large_videos_desc">Send clips over 50 MB as sequential parts instead of a text notice. Uses more bandwidth and temporary storage.</div>
+                                </div>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="tgPrefSplitLargeVideos" onchange="TelegramPrefs.save()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
                             <!-- Tyre pressure gets its own toggle, matching the
                                  per-category control Web Push already has.
                                  Previously the only way to silence tyre alerts
@@ -1703,7 +1713,7 @@
             // visual state always matches what we just sent / what we're
             // reverting to.
             function _repaint(state) {
-                var ids = ['tgPrefCriticalAlerts','tgPrefConnectivity','tgPrefMotionText','tgPrefVideoUploads','tgPrefTyreAlerts','tgPrefLoginAlerts','tgPrefParkingMessages'];
+                var ids = ['tgPrefCriticalAlerts','tgPrefConnectivity','tgPrefMotionText','tgPrefVideoUploads','tgPrefSplitLargeVideos','tgPrefTyreAlerts','tgPrefLoginAlerts','tgPrefParkingMessages'];
                 ids.forEach(function (id) {
                     if (!(id in state)) return;
                     var el = $(id); if (!el) return;
@@ -1732,6 +1742,7 @@
                             tgPrefConnectivity:   !!s.connectivityUpdates,
                             tgPrefMotionText:     s.motionText !== false,
                             tgPrefVideoUploads:   !!s.videoUploads,
+                            tgPrefSplitLargeVideos: !!s.splitLargeVideos,
                             // Default ON (matches UnifiedTelegramConfig), so an
                             // older daemon that omits the field doesn't paint
                             // the toggle off and imply alerts are disabled.
@@ -1751,6 +1762,7 @@
                     tgPrefConnectivity:   $('tgPrefConnectivity')   && $('tgPrefConnectivity').checked,
                     tgPrefMotionText:     $('tgPrefMotionText')     && $('tgPrefMotionText').checked,
                     tgPrefVideoUploads:   $('tgPrefVideoUploads')   && $('tgPrefVideoUploads').checked,
+                    tgPrefSplitLargeVideos: $('tgPrefSplitLargeVideos') && $('tgPrefSplitLargeVideos').checked,
                     tgPrefTyreAlerts:     $('tgPrefTyreAlerts')     && $('tgPrefTyreAlerts').checked,
                     tgPrefLoginAlerts:    $('tgPrefLoginAlerts')    && $('tgPrefLoginAlerts').checked,
                     tgPrefParkingMessages: $('tgPrefParkingMessages') && $('tgPrefParkingMessages').checked
@@ -1760,6 +1772,7 @@
                     connectivityUpdates: pending.tgPrefConnectivity,
                     motionText:          pending.tgPrefMotionText,
                     videoUploads:        pending.tgPrefVideoUploads,
+                    splitLargeVideos:    pending.tgPrefSplitLargeVideos,
                     tyreAlerts:          pending.tgPrefTyreAlerts,
                     loginAlerts:         pending.tgPrefLoginAlerts,
                     parkingMessages:     pending.tgPrefParkingMessages
