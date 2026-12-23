@@ -56,7 +56,7 @@ import java.util.Map;
  *   POST /api/vehicle/setting       — SDK_ONLY
  *   POST /api/vehicle/media         — media volume (AudioManager) + screen brightness (setting HAL)
  *   POST /api/system/ivi-reboot     — parked-only Android head-unit reboot
- *   POST /api/vehicle/battery-heat  — CLOUD_ONLY
+ *   POST /api/vehicle/battery-heat  — CLOUD_FIRST (SDK while awake)
  *   GET  /api/vehicle/charging-schedule  — cloud state with local last-known fallback
  *   POST /api/vehicle/charging-schedule  — { startChargeTime, endChargeTime, chargeWay, enabled } cloud-first, local fallback
  *   POST /api/vehicle/start-charging      — CLOUD_ONLY, terminally confirmed
@@ -2183,7 +2183,7 @@ public class VehicleControlApiHandler {
         if (observedAt > 0L) response.put("batteryHeat", "on".equals(status));
     }
 
-    /** Dispatch the manual preheating request through the existing cloud route. */
+    /** Dispatch the manual preheating request: the head unit's own switch while awake, else BYD Cloud. */
     private static void handleBatteryHeat(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
         try {
