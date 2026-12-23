@@ -562,11 +562,7 @@ The latest releases in full, then earlier highlights. APKs and per-release notes
 
 ### v73.3: Sealion 7 Cluster in Any Gear, One-Page SafeKeep & Chinese Translations
 
-#### 🏠 OverDrive Launcher
-
-- **Reminders** — Trial and renewal reminders wait until the home screen is showing, so they no longer pass unseen behind another app.
-
-##### 🎛️ Custom Layouts
+#### 🎛️ Custom Layouts
 
 - **Sealion 7** — Custom Layouts can start in any gear, not only in P, and keep the cluster at the Full navigation size while they run. Your own size comes back when they end. The screen tells you while the car hasn't switched to Full yet.
 
