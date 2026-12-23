@@ -85,7 +85,7 @@ public class Actions {
         addAction(new ApiAction(
                 new Label("powerOff", "automation.power_off"), "automation.power_off_description",
                 "POST", "/api/vehicle/power-off", ""));
-        // The Vehicle control page's battery preheating button, through BYD Cloud.
+        // The Vehicle control page's battery preheating.
         addAction(new ApiAction(
                 new Label("batteryPreheat", "automation.battery_preheat"), "automation.battery_preheat_description",
                 "POST", "/api/vehicle/battery-heat", "{\"enabled\":true}"));
