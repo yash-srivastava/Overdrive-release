@@ -31,6 +31,15 @@ public class VehicleArtCoverageTest {
     }
 
     @Test
+    public void aQinShowsTheHanAsItsThreeDViewsDo() {
+        int han = VehicleArt.INSTANCE.drawableFor("han");
+        for (String id : new String[] {"qin", "qin-l-dmi", "seal6-ev", "Seal 6 EV"}) {
+            assertTrue(id, VehicleArt.INSTANCE.drawableFor(id) == han);
+        }
+        assertTrue(VehicleArt.INSTANCE.drawableFor("seal") != han);
+    }
+
+    @Test
     public void m6RenderIsBundledForBothArtConsumers() throws Exception {
         Path render = repositoryPath(
                 "app/src/main/res/drawable-nodpi/vehicle_m6.webp");
