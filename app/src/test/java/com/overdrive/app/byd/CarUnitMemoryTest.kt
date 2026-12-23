@@ -1,6 +1,5 @@
 package com.overdrive.app.byd
 
-import com.overdrive.app.trips.TripOdometers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -9,34 +8,68 @@ import org.junit.Test
 class CarUnitMemoryTest {
     private var stored: Boolean? = null
     private var writes = 0
-    private fun start() = CarUnitMemory(read = { stored }, write = { stored = it; writes++ })
+    private val logged = mutableListOf<String>()
+    private fun start() = CarUnitMemory(read = { stored }, write = { stored = it; writes++ }, log = { logged += it })
 
     @Test
     fun aRestartWhileParkedKeepsTheUnitTheCarLastReported() {
         val driving = start()
-        assertNull(driving.remember(null))
-        assertEquals(true, driving.remember(true))
-        assertEquals(true, driving.remember(true))
+        assertNull(driving.unit(null))
+        assertEquals(true, driving.unit(true))
+        assertEquals(true, driving.unit(true))
         assertEquals("stored once, not per message", 1, writes)
-        assertEquals(true, start().remember(null))
+        assertEquals(true, start().unit(null))
     }
 
     @Test
-    fun theCarsOwnReadingAlwaysWins() {
+    fun theCarsOwnReportAlwaysWins() {
         stored = true
         val memory = start()
-        assertEquals(true, memory.remember(null))
-        assertEquals(false, memory.remember(false)) // the owner switched the car to km
-        assertEquals(false, memory.remember(null))
-        assertEquals(false, start().remember(null))
+        assertEquals(true, memory.unit(null))
+        assertEquals(false, memory.unit(false)) // the owner switched the car to km
+        assertEquals(false, memory.unit(null))
+        assertEquals(false, start().unit(null))
+        // Neither a range nor its reading is needed once the car has reported a unit.
+        assertEquals(false, start().unit(null, 285) { throw AssertionError("not read") })
+        assertEquals(false, start().unit(false, 285) { 459 })
+    }
+
+    @Test
+    fun beforeTheCarReportedAUnitItsRangeTells() {
+        val parked = start()
+        assertNull("no range yet", parked.unit(null, BydVehicleData.UNAVAILABLE) { 459 })
+        assertNull("no fresh car_service reading", parked.unit(null, 285) { -1 })
+        assertEquals(true, parked.unit(null, 285) { 459 }) // the reporter's parked car
+        assertEquals("kept while a reading is missing", true, parked.unit(null, 285) { -1 })
+        assertEquals(true, parked.unit(null))
+        assertEquals(listOf("miles, by its range (285 = 459 km)"), logged)
+        assertEquals("only the car's own report is stored", 0, writes)
+        assertEquals(false, parked.unit(false)) // and it wins when it comes
+        assertEquals(false, parked.unit(null, 285) { 459 })
+    }
+
+    @Test
+    fun aRangeCountsInMilesOrKmOrTellsNothing() {
+        assertEquals(true, CarUnitMemory.unitByRange(298, 479)) // the reporter's other reading
+        // Every whole-mile range is told apart from km.
+        for (miles in 20..600) {
+            val km = Math.round(miles * 1.60934).toInt()
+            assertEquals(true, CarUnitMemory.unitByRange(miles, km))
+            assertEquals(false, CarUnitMemory.unitByRange(km, km))
+            assertEquals(false, CarUnitMemory.unitByRange(km, km - 1))
+        }
+        assertNull(CarUnitMemory.unitByRange(285, 430))
+        assertNull(CarUnitMemory.unitByRange(-1, 459))
+        assertNull(CarUnitMemory.unitByRange(285, -1))
+        assertNull(CarUnitMemory.unitByRange(3, 5))
     }
 
     @Test
     fun aStoreThatFailsStillWorksInMemory() {
         val memory = CarUnitMemory(read = { throw IllegalStateException() }, write = { throw IllegalStateException() })
-        assertNull(memory.remember(null))
-        assertEquals(true, memory.remember(true))
-        assertEquals(true, memory.remember(null))
+        assertNull(memory.unit(null))
+        assertEquals(true, memory.unit(true))
+        assertEquals(true, memory.unit(null))
     }
 
     @Test
@@ -45,34 +78,9 @@ class CarUnitMemoryTest {
         lateinit var memory: CarUnitMemory
         memory = CarUnitMemory(read = { null }, write = {
             // A config listener on another thread may ask for the unit while it is being stored.
-            Thread { answered = memory.remember(null) }.apply { start(); join(5_000) }
+            Thread { answered = memory.unit(null) }.apply { start(); join(5_000) }
         })
-        assertEquals(true, memory.remember(true))
+        assertEquals(true, memory.unit(true))
         assertEquals(true, answered)
-    }
-
-    private val trips = TripOdometers(listOf(doubleArrayOf(1_000.0, 1541.7), doubleArrayOf(2_000.0, 1573.9)))
-    private fun raw(odometer: Int, range: Int = 285, carUnit: Boolean = true) = BydVehicleData.Builder()
-        .totalMileageKm(odometer).mileageInCarUnit(carUnit).elecRangeKm(range).rangeInCarUnit(carUnit).build()
-
-    @Test
-    fun beforeAnyUnitIsKnownTheLastTripTellsMiles() {
-        val incoming = raw(978)
-        val miles = BydDataCollector.milesByTrips(null, incoming, trips, 9_000L)
-        assertEquals(true, miles)
-        val shown = BydDataCollector.withDiLink5CarDistanceUnit(incoming, miles)
-        assertEquals(1574, shown.totalMileageKm)
-        assertEquals(459, shown.elecRangeKm) // 285 mi
-    }
-
-    @Test
-    fun theTripsNeverOverruleAKnownUnitOrGuess() {
-        assertEquals(false, BydDataCollector.milesByTrips(false, raw(978), trips, 9_000L))
-        assertNull(BydDataCollector.milesByTrips(null, raw(1574), trips, 9_000L))           // a km car
-        assertNull(BydDataCollector.milesByTrips(null, raw(978), null, 9_000L))             // trips not settled yet
-        assertNull(BydDataCollector.milesByTrips(null, raw(978), TripOdometers(null), 9_000L))
-        assertNull(BydDataCollector.milesByTrips(null, raw(978, carUnit = false), trips, 9_000L))
-        val km = raw(1574)
-        assertEquals(1574, BydDataCollector.withDiLink5CarDistanceUnit(km, null).totalMileageKm)
     }
 }
