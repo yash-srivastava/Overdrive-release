@@ -18,6 +18,7 @@ class CarSignalsTest {
     /** Every key shipped: a key is never renamed or dropped (a layout, a community design, a widget reads it). */
     private val shipped = listOf(
         "soc", "ev_range_km", "electric_range_km", "calibrated_range_km", "fuel_pct", "is_phev", "battery_soh",
+        "battery_temp", "battery_preheat",
         "aux_12v_v", "aux_12v_state", "key_battery", "powertrain_mode", "is_charging", "charge_power",
         "charge_limit", "soc_target", "charging_eta_minutes", "is_dcfc", "charge_added_kwh", "charge_cost",
         "charge_cable", "driving", "reversing", "speed", "power", "accel_pct", "brake_pct", "motor_front_rpm",
