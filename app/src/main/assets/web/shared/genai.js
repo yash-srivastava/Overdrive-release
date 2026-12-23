@@ -373,6 +373,11 @@
             if (routines) {
                 routines.checked = !!s.routineLearningEnabled;
             }
+            var grounding =
+                document.getElementById('genAiGeminiTextGroundingEnabled');
+            if (grounding) {
+                grounding.checked = !!s.geminiTextGroundingEnabled;
+            }
             var key = document.getElementById('genAiApiKey');
             if (key) {
                 key.value = '';
@@ -564,6 +569,12 @@
             if (voiceSection) {
                 voiceSection.hidden = provider !== 'openai_compatible';
             }
+            var groundingRow =
+                document.getElementById('genAiGeminiGroundingRow');
+            if (groundingRow) {
+                groundingRow.style.display =
+                    provider === 'gemini' ? '' : 'none';
+            }
             this.fillVoiceSelect(provider, allowDefault
                 ? '' : (this.status && this.status.realtimeVoice) || '');
             var modelHint = document.getElementById('genAiModelHint');
@@ -704,6 +715,9 @@
                 realtimeModel: this.value('genAiRealtimeModel'),
                 realtimeVoice: this.value('genAiRealtimeVoice'),
                 maxOutputTokens: parseInt(this.value('genAiMaxTokens'), 10) || 4096,
+                geminiTextGroundingEnabled:
+                    !!document.getElementById(
+                        'genAiGeminiTextGroundingEnabled').checked,
                 customHeaders: headers
             };
             var key = this.value('genAiApiKey').trim();
@@ -2084,6 +2098,7 @@
                     response.communityResults || null;
                 reply.actionProposal =
                     response.actionProposal || null;
+                reply.grounding = response.grounding || null;
                 reply.usage = response.usage || null;
             }
             this.selectedMode = response.needsInput
@@ -2258,6 +2273,10 @@
                     message.contextRequest));
             }
             if (!pending && role === 'assistant'
+                    && message && message.grounding) {
+                bubble.appendChild(this.groundingCard(message.grounding));
+            }
+            if (!pending && role === 'assistant'
                     && message && message.usage) {
                 var usageText = this.usageLabel(message.usage);
                 if (usageText) {
@@ -2269,6 +2288,51 @@
             }
             row.appendChild(bubble);
             host.appendChild(row);
+        },
+
+        groundingCard: function (grounding) {
+            var card = document.createElement('div');
+            card.className = 'ai-grounding';
+            var citations = grounding.citations || [];
+            if (citations.length) {
+                var sources = document.createElement('div');
+                sources.className = 'ai-grounding-sources';
+                for (var i = 0; i < citations.length; i++) {
+                    var citation = citations[i] || {};
+                    var url = String(citation.url || '');
+                    if (!/^https?:\/\//.test(url)) continue;
+                    var link = document.createElement('a');
+                    link.href = url;
+                    link.target = '_blank';
+                    link.rel = 'noopener noreferrer';
+                    link.textContent = citation.title || url;
+                    sources.appendChild(link);
+                }
+                if (sources.firstChild) card.appendChild(sources);
+            }
+            // Google requires its Search Suggestions shown unmodified with the
+            // grounded answer. A scriptless sandboxed frame embeds that HTML
+            // exactly as received without letting it run in this page.
+            var suggestions = grounding.searchSuggestions || [];
+            for (var j = 0; j < suggestions.length; j++) {
+                var frame = document.createElement('iframe');
+                frame.className = 'ai-search-suggestions';
+                frame.title = t('genai.search_suggestions');
+                frame.setAttribute('sandbox',
+                    'allow-same-origin allow-popups '
+                    + 'allow-popups-to-escape-sandbox');
+                frame.srcdoc = String(suggestions[j] || '');
+                frame.onload = function () {
+                    try {
+                        var doc = this.contentDocument;
+                        var height = doc && doc.documentElement
+                            ? doc.documentElement.scrollHeight : 0;
+                        if (height > 0) this.style.height = height + 'px';
+                    } catch (error) {}
+                };
+                card.appendChild(frame);
+            }
+            return card;
         },
 
         renderRichText: function (container, value) {
