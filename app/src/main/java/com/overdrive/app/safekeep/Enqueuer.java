@@ -76,7 +76,7 @@ final class Enqueuer {
     }
 
     int enqueueMedia(File anchor, Naming.Kind kind, boolean manual, boolean mobileOk, boolean locked) {
-        return enqueueMedia(anchor, kind, manual, mobileOk, locked, null);
+        return enqueueMedia(anchor, kind, manual, mobileOk, locked, null, manual);
     }
 
     /**
@@ -88,6 +88,11 @@ final class Enqueuer {
      */
     int enqueueMedia(File anchor, Naming.Kind kind, boolean manual, boolean mobileOk, boolean locked,
                      java.util.Set<String> onlyDests) {
+        return enqueueMedia(anchor, kind, manual, mobileOk, locked, onlyDests, false);
+    }
+
+    private int enqueueMedia(File anchor, Naming.Kind kind, boolean manual, boolean mobileOk, boolean locked,
+                             java.util.Set<String> onlyDests, boolean freshManualRequest) {
         if (anchor == null || !RemovableStorageFs.isFile(anchor) || RemovableStorageFs.length(anchor) == 0) return 0;
         SafeKeepConfig c = e.cfg;
         SafeKeepConfig.Lane lane;
@@ -172,6 +177,7 @@ final class Enqueuer {
                 if (d == null || !d.enabled || !destsDone.add(destId)) continue;
                 if (onlyDests != null && !onlyDests.contains(destId)) continue;
                 boolean enc = d.encrypt && r.encrypt != 0;
+                int before = created;
                 List<File> files = new ArrayList<>(sidecars);
                 files.add(anchor);
                 for (File f : files) {
@@ -216,6 +222,7 @@ final class Enqueuer {
                     // Queued again: keep it on the card until it uploads (a promoted row may have been unpinned).
                     if (changed > 0) e.retention.pin(it.localPath, it.sizeBytes, now);
                 }
+                if (freshManualRequest && created > before) e.clearManualNetworkBackoff(destId);
             }
         }
         if (sidecarMissing && created > 0 && onlyDests == null) {

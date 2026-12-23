@@ -120,7 +120,10 @@ When SafeKeep is enabled, the web Dashboard shows its status, queued backups and
 live transfer progress in a reorderable card. Select its SafeKeep button to open
 the full backup page. The card is hidden and stops polling when SafeKeep is off.
 Queued backups waiting for connectivity are re-planned when the active network route changes;
-local-network destinations still need a reachable local route or VPN.
+local-network destinations still need a reachable local route or VPN. Repeated destination connection
+failures can pause that destination for up to 10 minutes. While SafeKeep is running, a detected
+route change releases the current network hold and its queued network retries; a new manual upload request also releases the shared
+network hold. Neither action overrides a server rate limit or the usual upload safety rules.
 
 ### SafeKeep SMB backups
 
