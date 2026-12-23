@@ -310,11 +310,11 @@ internal object CarPlayClusterArbiter {
     /** The same for a session that is about to start. */
     fun mayOpenMap(keeps: Boolean, focus: () -> Int? = ::focusNow): Boolean = keeps || focus()?.let(::isPhoneMap) != true
 
-    /** [readFocus] in process, for a request that must not wait for a shell; null when unset or unreadable. */
+    /** [readFocus] in process, for a request that must not wait for a shell; the shell only when that fails. */
     private fun focusNow(): Int? = try {
         BarSystem.globalGet(FOCUS_SETTING)?.trim()?.toIntOrNull()
     } catch (_: Exception) {
-        null
+        readFocus()
     }
 
     fun status(generation: Long): Status? = synchronized(lock) {

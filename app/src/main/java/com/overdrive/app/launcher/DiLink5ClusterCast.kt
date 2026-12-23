@@ -89,6 +89,7 @@ object DiLink5ClusterCast {
      * asked back.
      */
     private const val SEALION7_SIZE_LOOK_MS = 100L
+    private const val OPEN_RETRY_MS = 5_000L
     /** [sealion7PanelProblem]: the dash reads another size than Full. */
     private const val INSTRUMENT_MODE = "instrument_mode"
     private const val SPEED_MAX_AGE_MS = 1_000L
@@ -265,7 +266,7 @@ object DiLink5ClusterCast {
         } else null
         @Volatile var miniMapBounds: DiLink5ProjectionBounds? = null
         /** Sealion 7: Full asked back while the dash reads another size ([holdInstrumentFull]). */
-        val instrumentHold = InstrumentSizeHold(DiLink5InstrumentFullSession.settleMs())
+        val instrumentHold = InstrumentSizeHold(straight = DiLink5InstrumentFullSession.opensMap())
         val sizeLooks = InstrumentSizeTrace.Looks()
 
         fun customLayoutsPanel() = diLink5CustomLayoutsPanel(
@@ -3519,12 +3520,19 @@ object DiLink5ClusterCast {
     private fun watchSealion7Panel(context: Context, live: Session) {
         Thread({
             var bad = 0
+            var openTriedAt = 0L
             while (isCurrent(live.generation, live.pkg) && session === live) {
                 var mode: Int? = null
                 val problem = sealion7PanelProblem(context, live) { mode = it }
                 when {
                     problem == null && live.instrumentHold.settled(mode) -> {
                         bad = 0
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        // The start's word that a map is open did not go out: without it the instrument keeps its own picture.
+                        if (DiLink5InstrumentFullSession.openOwed(live.generation) && now - openTriedAt >= OPEN_RETRY_MS) {
+                            openTriedAt = now
+                            openInstrumentAgain(context, live)
+                        }
                         live.instrumentHold.full(android.os.SystemClock.elapsedRealtime(), mode)?.let { logger.info(it) }
                     }
                     problem == Sealion7HdmiProjection.UNREAD -> Unit
@@ -3569,17 +3577,29 @@ object DiLink5ClusterCast {
             // (a start still raises the size: it reads another one until then)
             if (!isLiveSession(live)) continue
             val mode = DiLink5InstrumentFullSession.sizeNow() ?: continue
-            if (!live.instrumentHold.calls(mode, android.os.SystemClock.elapsedRealtime())) continue
-            if (mode == DiLink5InstrumentFullSession.FULL) return
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!live.instrumentHold.calls(mode, now)) continue
+            if (mode == DiLink5InstrumentFullSession.FULL && !live.instrumentHold.repeats(now)) return
             // The panel look's own condition: with the ignition off, or not known to be on, the car chooses the size.
             if (!AccMonitor.isAccStateAuthoritative() || !AccMonitor.isAccOn()) return
             holdInstrumentFull(context, live, mode)
         } while (android.os.SystemClock.elapsedRealtime() < until)
     }
 
+    private fun openInstrumentAgain(context: Context, live: Session) {
+        if (!CarPlayClusterArbiter.mayOpenMap(live.generation)) return
+        val sent = synchronized(taskMutationLock.lock) {
+            isLiveSession(live) && DiLink5InstrumentFullSession.take(context, live.generation, readCurrentBootId(), opens = true) {
+                isLiveSession(live)
+            }
+        }
+        logger.info("Instrument told again that a map is open: sent=$sent")
+    }
+
     /**
      * The dash reads [mode] under a running projection (log F39WD8AC: the size left Full in D and ended it for the
-     * drive). A projection that is on keeps the cluster: Full is asked for again, in any gear, for as long as it runs.
+     * drive). A projection that is on keeps the cluster: Full is asked for again, in any gear, for as long as it runs. At
+     * Full it is our own request that reads back: once more, for an instrument that was still closing.
      */
     private fun holdInstrumentFull(context: Context, live: Session, mode: Int) {
         val gear = GearMonitor.getInstance().currentGearIfFresh
@@ -3588,8 +3608,9 @@ object DiLink5ClusterCast {
         // A new loss: what took the size away is in the car's own log now.
         val fullAt = live.instrumentHold.fullAt.takeIf { live.instrumentHold.status == null }
         val askedAt = live.instrumentHold.askedAt
-        val due = live.instrumentHold.lost(mode, gear, yielded, now)
-        fullAt?.let { InstrumentSizeTrace.lost(live.sizeLooks, it, now, askedAt) { line -> logger.info(line) } }
+        val again = mode == DiLink5InstrumentFullSession.FULL
+        val due = if (again) live.instrumentHold.repeats(now) else live.instrumentHold.lost(mode, gear, yielded, now)
+        if (!again) fullAt?.let { InstrumentSizeTrace.lost(live.sizeLooks, it, now, askedAt) { line -> logger.info(line) } }
         if (!due) return
         val opens = CarPlayClusterArbiter.mayOpenMap(live.generation) && DiLink5InstrumentFullSession.opensMap()
         // Under the lock a stop moves the generation on: no request for Full follows the size it puts back.
@@ -3602,11 +3623,11 @@ object DiLink5ClusterCast {
         // (for the log only: the request does not wait for it)
         val speed = try { BydDataCollector.getInstance().readSpeedNowKmh(SPEED_MAX_AGE_MS) } catch (_: Throwable) { Double.NaN }
         val line = live.instrumentHold.took(sent, at, if (speed.isFinite()) "${speed.roundToInt()} km/h" else null, opens)
-        if (isLiveSession(live)) logger.info(line)
+        if (!again && isLiveSession(live)) logger.info(line)
     }
 
     /** What the dash reads while the running session [expectedGeneration] asks it back to Full; null at Full or without one. */
-    internal fun instrumentHold(expectedGeneration: Long): InstrumentSizeHold.Status? = holdOf(expectedGeneration)?.status
+    internal fun instrumentHold(expectedGeneration: Long): InstrumentSizeHold.Status? = holdOf(expectedGeneration)?.waiting
 
     /** The owner asked for the running session [expectedGeneration] again: a lost size is asked back at the next look. */
     internal fun askInstrumentNow(expectedGeneration: Long) {
@@ -5853,7 +5874,7 @@ object DiLink5ClusterCast {
         CarPlayClusterArbiter.stop(live.generation)
         val context = CameraDaemon.getAppContext() ?: return false
         return DiLink5InstrumentFullSession.release(
-            context, live.generation, readCurrentBootId(), carPlayHoldsCluster, lost = live.instrumentHold.status?.mode,
+            context, live.generation, readCurrentBootId(), carPlayHoldsCluster, lost = live.instrumentHold.waiting?.mode,
         ).also { Di5HdmiExperimentDiagnostics.state(context, "stopped generation=${live.generation} restored=$it") }
     }
 

@@ -10,7 +10,7 @@ import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_INSTRUMENT_MO
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_SENT
 import com.overdrive.app.navmap.cluster.ClusterCommDispatcher.Reply
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Lifecycle
-import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MAP_FOCUS_ONLY
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MAP_OPENED
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Owner
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Reclaim
@@ -149,7 +149,7 @@ class DiLink5InstrumentFullSessionTest {
 
         val unmeasured = FakeIo()
         assertTrue(Lifecycle(unmeasured) { logs += it }.reclaim(Reclaim.MAP_FOCUS, 7L, openGeneration = 7L))
-        assertEquals(listOf(MAP_FOCUS_ONLY), unmeasured.sends)
+        assertEquals(listOf(MAP_OPENED), unmeasured.sends)
         assertTrue("no owner open, nothing journaled", unmeasured.commands.isEmpty() && unmeasured.writes.isEmpty())
         assertEquals(listOf("Instrument map focus request on an unmeasured build generation=7 sent=true result=sent"), logs)
     }
@@ -188,19 +188,19 @@ class DiLink5InstrumentFullSessionTest {
             io.nextReply = reply
             assertFalse(lifecycle.reassertMapFocus(7L, 7L))
         }
-        assertEquals(List(4) { MAP_FOCUS_ONLY }, io.sends)
+        assertEquals(List(4) { MAP_OPENED }, io.sends)
         assertEquals(listOf("app_unavailable", "broadcast_denied", "expired", "sent"),
             logs.takeLast(4).map { it.substringAfter(" generation=7 sent=false result=") })
         assertTrue(io.commands.isEmpty() && io.writes.isEmpty())
     }
 
-    /** The map focus sent alone is the measured open's own last message (its content: DiLink5InstrumentFullCommandsTest). */
+    /** The reclaim says what a measured build's open says of its map (its content: DiLink5InstrumentFullCommandsTest). */
     @Test
-    fun mapFocusReclaimSendsTheMeasuredOpensOwnMapFocusMessageAndNothingElse() {
+    fun theReclaimSaysThatTheMapIsUpAndHasTheFocusAndNothingElse() {
         for (open in listOf(owner, owner.copy(savedFullWake = true), owner.copy(savedSimple = true))) {
             val builders = commandBuilders(open)
             assertEquals(open.expectedCommandCount, builders.size)
-            assertSame(builders.last(), MAP_FOCUS_ONLY.single())
+            assertEquals(listOf(builders[1], builders.last()), MAP_OPENED)
         }
     }
 

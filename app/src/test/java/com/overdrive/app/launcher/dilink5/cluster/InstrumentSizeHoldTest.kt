@@ -40,19 +40,82 @@ class InstrumentSizeHoldTest {
             assertTrue("$lostAt", hold.lost(1, GEAR_D, yielded = false, now = lostAt))
             assertTrue(hold.took(sent = true, now = lostAt).endsWith("(request 1, next in 1 s)"))
             assertFalse(hold.lost(1, GEAR_D, yielded = false, now = lostAt + 200L))
-            hold.full(lostAt + 300L, 4)
+            assertFalse("back, but once more all the same", hold.calls(4, lostAt + 300L))
+            assertTrue(hold.repeats(lostAt + 1_000L))
+            hold.took(sent = true, now = lostAt + 1_000L)
+            assertEquals("Instrument navigation is at Full again after 0.3 s and 1 request(s)", hold.full(lostAt + 1_100L, 4))
         }
     }
 
     @Test
-    fun aMeasuredBuildLeavesTheCarsOwnChangeASecondFirst() {
-        val hold = InstrumentSizeHold(settleMs = 1_000L)
+    fun aSettingBackAtFullIsOurOwnWordUntilFullWasAskedForTwice() {
+        // BYD's request writes the setting itself. An instrument that was still closing missed it, and nothing would say so.
+        val hold = InstrumentSizeHold()
+        hold.lost(1, GEAR_D, yielded = false, now = 0L)
+        hold.took(sent = true, now = 0L)
+        assertFalse(hold.calls(4, 100L))
+        assertFalse(hold.repeats(999L))
+        assertNull("the loss stays open", hold.full(500L, 4))
+        assertEquals(1, hold.status?.asks)
+        assertTrue("whatever the setting reads", hold.calls(4, 1_000L))
+        assertTrue(hold.repeats(1_000L))
+        hold.took(sent = true, now = 1_000L)
+        assertFalse("only once", hold.repeats(5_000L))
+        assertTrue("now it counts", hold.calls(4, 1_100L))
+        assertEquals("Instrument navigation is at Full again after 0.1 s and 1 request(s)", hold.full(1_100L, 4))
+        assertNull(hold.status)
+        // Yielded to a phone's map meanwhile: not even the repeat.
+        val yields = InstrumentSizeHold()
+        yields.lost(1, GEAR_D, yielded = false, now = 0L)
+        yields.took(sent = true, now = 0L)
+        yields.lost(1, GEAR_D, yielded = true, now = 500L)
+        assertFalse(yields.repeats(1_000L))
+    }
+
+    @Test
+    fun anInstrumentThatRefusesFullIsNotAskedEverySecondForever() {
+        // It takes each request for a moment and drops it: the dash would flicker once a second.
+        val hold = InstrumentSizeHold()
+        val asked = mutableListOf<Long>()
+        var fullUntil = -1L
+        for (now in 0L..120_000L step 100L) {
+            val mode = if (now <= fullUntil) 4 else 1
+            val due = if (mode == 4) hold.repeats(now) else hold.lost(1, GEAR_D, yielded = false, now = now)
+            if (due) {
+                hold.took(sent = true, now = now)
+                asked += now
+                fullUntil = now + 200L
+            } else if (mode == 4) hold.full(now, 4)
+        }
+        assertTrue("at first at once: $asked", asked.count { it <= 7_000L } in 8..12)
+        assertTrue("then at the pace: $asked", asked.count { it > 20_000L } in 1..3)
+        // A Full that holds ends that.
+        val steady = InstrumentSizeHold()
+        for (lostAt in 0L..90_000L step 10_000L) {
+            assertTrue("$lostAt", steady.lost(1, GEAR_D, yielded = false, now = lostAt))
+            steady.took(sent = true, now = lostAt)
+            steady.calls(4, lostAt + 100L)
+            steady.took(sent = true, now = lostAt + 1_000L)
+            steady.full(lostAt + 1_100L, 4)
+        }
+    }
+
+    @Test
+    fun whereTheInstrumentIsNotAskedStraightTheCarsOwnChangeComesFirstAndTheSettingIsBelieved() {
+        val back = InstrumentSizeHold(straight = false)
+        assertFalse(back.lost(1, GEAR_D, yielded = false, now = 0L))
+        assertTrue(back.lost(1, GEAR_D, yielded = false, now = 1_000L))
+        back.took(sent = true, now = 1_000L)
+        assertTrue(back.calls(4, 1_300L))
+        assertFalse(back.repeats(5_000L))
+        assertEquals("Instrument navigation is at Full again after 1.3 s and 1 request(s)", back.full(1_300L, 4))
+        val hold = InstrumentSizeHold(straight = false)
         assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 0L))
         assertFalse(hold.calls(1, 999L))
         assertEquals(listOf(1_000L, 2_000L, 7_000L), hold.lostReads(1_000L, 10_000L, GEAR_D))
-        assertTrue(cast.contains("InstrumentSizeHold(DiLink5InstrumentFullSession.settleMs())"))
-        val session = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/DiLink5InstrumentFullSession.kt").readText()
-        assertTrue(session.contains("fun settleMs(): Long = if (NaviSize.applies()) 0L else 1_000L"))
+        // A measured build's request is its whole open. Another HDMI car hears of the size only through the setting, where a
+        // request right behind the car's own change could pass for no change.
+        assertTrue(cast.contains("InstrumentSizeHold(straight = DiLink5InstrumentFullSession.opensMap())"))
     }
 
     @Test
@@ -99,8 +162,8 @@ class InstrumentSizeHoldTest {
     fun onlyRequestsThatDoNotBringFullBackSlowThePaceDown() {
         val hold = InstrumentSizeHold()
         assertEquals(listOf(0L, 1_000L, 6_000L, 21_000L), hold.lostReads(0L, 25_000L, GEAR_D))
-        // Back, by the last request or by the driver: the next loss starts over.
-        hold.full(26_000L, 4)
+        // Back, by the last request or by the driver, and there for a while: the next loss starts over.
+        hold.full(25_500L, 4)
         assertEquals(listOf(27_000L, 28_000L, 33_000L, 48_000L), hold.lostReads(27_000L, 50_000L, GEAR_D))
     }
 
@@ -113,10 +176,11 @@ class InstrumentSizeHoldTest {
         assertTrue(hold.lost(1, GEAR_D, yielded = false, now = 100L))
         hold.took(sent = true, now = 150L)
         assertFalse("asked: on its way", hold.calls(1, 300L))
-        assertTrue("the car took it", hold.calls(4, 300L))
-        assertTrue("it did not: once more", hold.calls(1, 1_150L))
+        assertFalse("back: once more all the same", hold.calls(4, 300L))
+        assertTrue(hold.calls(1, 1_150L))
         hold.took(sent = true, now = 1_150L)
         assertFalse("from here the pace decides", hold.calls(1, 2_200L))
+        assertTrue("or the car", hold.calls(4, 2_200L))
         assertTrue(hold.calls(1, 6_150L))
     }
 
@@ -157,6 +221,7 @@ class InstrumentSizeHoldTest {
         // A gear change starts the pace over, not the count of what this loss took.
         hold.lostReads(5_500L, 5_500L, GEAR_P, mode = 1)
         assertEquals(3, hold.status?.asks)
+        hold.took(sent = true, now = 6_500L)
         hold.full(8_000L, 4)
         assertNull(hold.status)
     }
@@ -167,7 +232,9 @@ class InstrumentSizeHoldTest {
         assertTrue(hold.lost(1, GEAR_D, yielded = false, now = 1_000L))
         assertEquals("Instrument navigation reads 1 (Off), not Full: gear D, 54 km/h; asked for Full, sent=true " +
             "(request 1, next in 1 s)", hold.took(sent = true, now = 1_040L, speed = "54 km/h"))
-        assertEquals("Instrument navigation is at Full again after 0.3 s and 1 request(s)", hold.full(1_300L, 4))
+        hold.calls(4, 1_300L)
+        hold.took(sent = true, now = 2_040L)
+        assertEquals("Instrument navigation is at Full again after 0.3 s and 1 request(s)", hold.full(2_100L, 4))
         assertNull("said once", hold.full(5_000L, 4))
         assertNull("nothing was lost", InstrumentSizeHold().full(1_000L, 4))
         val opened = InstrumentSizeHold()
@@ -229,7 +296,8 @@ class InstrumentSizeHoldTest {
         // lost size is asked back from here, ten times a second and with no whole panel look before it, but never at ACC off.
         val quick = method("awaitPanelLook")
         val order = listOf("Thread.sleep(SEALION7_SIZE_LOOK_MS)", "if (!isLiveSession(live)) continue",
-            "DiLink5InstrumentFullSession.sizeNow()", "live.instrumentHold.calls(mode, ", "AccMonitor.isAccStateAuthoritative()",
+            "DiLink5InstrumentFullSession.sizeNow()", "live.instrumentHold.calls(mode, ",
+            "if (mode == DiLink5InstrumentFullSession.FULL && !live.instrumentHold.repeats(", "AccMonitor.isAccStateAuthoritative()",
             "AccMonitor.isAccOn()", "holdInstrumentFull(context, live, mode)")
         assertEquals(order, order.sortedBy { quick.indexOf(it).also { at -> assertTrue(it, at >= 0) } })
         assertTrue(cast.contains("private const val SEALION7_SIZE_LOOK_MS = 100L"))
@@ -254,6 +322,23 @@ class InstrumentSizeHoldTest {
         val started = cast.indexOf("DiLink5InstrumentFullSession.start(context, expectedGeneration, readCurrentBootId(), opens)")
         assertTrue(started in 0 until cast.indexOf("phase = SessionPhase.ACTIVE\n                    return true"))
         assertTrue(cast.contains("InstrumentSizeTrace.answered(live.sizeLooks, "))
+        assertTrue(cast.contains("CarPlayClusterArbiter.mayOpenMap(CarPlayClusterArbiter.keepsCluster(target.kind == SessionKind.CUSTOM))"))
+        // The start's own word, and one that did not go out is said again while the session runs.
+        assertTrue(session.contains("NaviSize.openOwed = !NaviSize.take(context, opens = true)"))
+        assertTrue(method("watchSealion7Panel").contains("DiLink5InstrumentFullSession.openOwed(live.generation)"))
+        for (line in listOf("Message.SIZE -> ClusterCommContract.displayMode(mode)", "Message.SIZE_STRAIGHT -> displayModeDirect(mode)",
+                "Message.MAP_UP -> mapUp()", "Message.MAP_FOCUS -> mapFocus()", "mapUp: () -> Bundle = { presentation(OPEN_FULL) }")) {
+            assertTrue(line, session.contains(line))
+        }
+    }
+
+    @Test
+    fun theWheelsReturnButtonIsAlwaysInTheLog() {
+        // Everything else the wheel sends stops being logged after 30 events.
+        val keys = File(root, "app/src/main/java/com/overdrive/app/byd/dilink5/Dilink5KeySource.java").readText()
+        assertTrue(keys.contains("KEY_CLUSTER_RETURN = 13"))
+        assertTrue(keys.contains("keyValue == KEY_CLUSTER_RETURN);"))
+        assertTrue(keys.contains("if (!always) {"))
     }
 
     @Test
@@ -269,10 +354,10 @@ class InstrumentSizeHoldTest {
     @Test
     fun aStopHandsOverWhatTheDashLastReadForThePutBack() {
         // An ACC-off reads nothing itself, and a dash the car left at Off would pass for a size the owner picked since.
-        assertTrue(method("releaseInstrumentMode").contains("lost = live.instrumentHold.status?.mode"))
+        assertTrue(method("releaseInstrumentMode").contains("lost = live.instrumentHold.waiting?.mode"))
         val session = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/DiLink5InstrumentFullSession.kt").readText()
-        assertTrue(session.contains("if (NaviSize.applies()) NaviSize.close(context, lost)"))
-        assertTrue(session.contains("worker.execute { size.putBack(lost) { !wanted } }"))
+        assertTrue(session.contains("if (NaviSize.applies()) NaviSize.close(context, lost, phoneMap = carPlayHoldsCluster)"))
+        assertTrue(session.contains("worker.execute { size.putBack(lost, phoneMap) { !wanted } }"))
     }
 
     @Test
