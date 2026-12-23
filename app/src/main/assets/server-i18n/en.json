@@ -486,6 +486,8 @@
     "storage_write_error_title_usb": "USB drive error",
     "storage_write_error_body_sd": "The SD card is refusing to save files. New recordings and trips meant for it are being saved to internal storage until it works again. If it stays like this, restart the head unit; if it keeps happening, check or replace the card.",
     "storage_write_error_body_usb": "The USB drive is refusing to save files. New recordings and trips meant for it are being saved to internal storage until it works again. If it stays like this, restart the head unit; if it keeps happening, check or replace the drive.",
+    "storage_stuck_title_sd": "Restart the head unit to use the SD card",
+    "storage_stuck_body_sd": "The SD card has stopped responding and won't recover until the head unit restarts. Until then, new recordings and trips meant for it are saved to internal storage.",
     "safekeep_needs_auth": "SafeKeep: sign-in to {0} expired. Open SafeKeep on the car to reconnect — clips stay queued until then.",
     "safekeep_quota": "SafeKeep: {0} is {1}% full. Oldest backups are deleted according to your retention settings.",
     "safekeep_mobile_cap": "SafeKeep: this month's mobile-data allowance ({0} MB) is used up. Uploads continue on Wi-Fi.",
