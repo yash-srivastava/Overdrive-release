@@ -72,6 +72,8 @@ jobs:
         run: node app/src/test/js/safekeep_badge_request_harness.js
       - name: SafeKeep dashboard status and polling
         run: node app/src/test/js/safekeep_dashboard_harness.js
+      - name: SafeKeep switches keep rules and unsaved edits
+        run: node app/src/test/js/safekeep_simple_harness.js
       - name: Parking drain dashboard lifecycle
         run: node app/src/test/js/parking_drain_dashboard_harness.js
       - name: Vehicle state hydration
@@ -88,6 +90,8 @@ jobs:
         run: node app/src/test/js/automation_async_picker_harness.js
       - name: Connectionless BLE monitoring lifecycle
         run: node app/src/test/js/proximity_ble_monitor_harness.js
+      - name: Proximity rules are not sent before they load
+        run: node app/src/test/js/remote_access_save_guard_harness.js
       - name: Recording settings hydration and refresh
         run: node app/src/test/js/recording_config_reload_harness.js
       - name: Service Mode start hides only the apps shown selected

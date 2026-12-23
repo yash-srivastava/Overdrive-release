@@ -313,6 +313,10 @@ html[data-app-shell="1"] .ra-page .page-header {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
 }
+/* That header scrolls away, so the fixed new-interface strip takes the top and its room comes first. */
+html[data-app-shell="1"] .od-ui-strip { top: 0; }
+html[data-app-shell="1"][data-od-ui] .ra-page .page-header { padding-top: 44px; }
+html[data-app-shell="1"][data-od-ui] .od-ui-gap { display: none; }
 html[data-app-shell="1"] .ra-page .page-title,
 html[data-app-shell="1"] .ra-page .ra-clock-badge { display: none; }
 html[data-app-shell="1"] .ra-page .header-actions { margin-left: 0; }

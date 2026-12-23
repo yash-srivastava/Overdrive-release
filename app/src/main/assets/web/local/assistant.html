@@ -1330,7 +1330,7 @@
                                 </div>
                                 <div class="md-field wide">
                                     <div class="md-field-box">
-                                        <select class="md-input" id="voiceMicSource" disabled>
+                                        <select class="md-input" id="voiceMicSource" aria-describedby="voiceMicSourceHint voiceMicSourceRecordingHint" disabled>
                                             <option value="mic" data-i18n="voice_assistant.mic_source_mic">Standard microphone</option>
                                             <option value="voice_recognition" data-i18n="voice_assistant.mic_source_voice_recognition">Voice recognition</option>
                                             <option value="voice_communication" data-i18n="voice_assistant.mic_source_voice_communication">Voice communication (echo cancelling)</option>
@@ -1338,7 +1338,8 @@
                                         </select>
                                         <label class="md-label" for="voiceMicSource" data-i18n="voice_assistant.mic_source">Microphone input (experimental)</label>
                                     </div>
-                                    <span class="md-supporting" data-i18n="voice_assistant.mic_source_hint">Voice communication may let the car cancel its own speakers so the wake word is heard over music. Try it if OverDrive misses you while media plays.</span>
+                                    <span class="md-supporting" id="voiceMicSourceHint" data-i18n="voice_assistant.mic_source_hint">Voice communication may let the car cancel its own speakers so the wake word is heard over music. Try it if OverDrive misses you while media plays.</span>
+                                    <span class="md-supporting" id="voiceMicSourceRecordingHint" data-i18n="voice_assistant.mic_source_recording_hint">Voice recognition and Voice communication share their microphone input with Cabin Audio recordings. Voice processing may change how saved clips sound. If recordings sound muffled, try Standard microphone while parked and compare; this also changes the shared input for the assistant and live listening.</span>
                                 </div>
                             </div>
 
@@ -1478,7 +1479,7 @@
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/genai.js?v=27"></script>
-    <script src="../shared/voice-assistant.js?v=17"></script>
+    <script src="../shared/voice-assistant.js?v=18"></script>
     <script src="../shared/trip-briefing.js?v=3"></script>
     <script>
         function toggleSidebar() {

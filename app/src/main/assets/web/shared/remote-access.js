@@ -18,7 +18,7 @@ var RemoteAccess = (function () {
         modelPosterValid: false, offRenderTried: false, modelTimer: null,
         bluetoothSaving: false, bluetooth: null, bluetoothReceivedAt: 0, bluetoothTransportStale: false,
         safeZones: [], safeZoneIds: [], safeZonesReady: false, safeZonesError: '', safeZonesRequest: null,
-        safeZonesValidationError: false
+        safeZonesValidationError: false, startFailed: false
     };
     var bleProbeSession = null, bleProbePending = false;
     var fields = [
@@ -164,6 +164,7 @@ var RemoteAccess = (function () {
         // beside its button until the next attempt, without discarding the draft.
         text('raSaveError', message || '');
         el('raSaveError').hidden = !message;
+        state.startFailed = false;
         if (message) text('raSaveState', tr('save_failed', 'Not saved · Your changes are kept'));
     }
     function toast(message) {
@@ -560,6 +561,7 @@ var RemoteAccess = (function () {
             tr('calibration_detail', 'Captures fill this phone\'s draft thresholds. Edit them as needed, then Save rules.'));
     }
     function toggleAdvanced() {
+        if (!state.ready) return;
         var advanced = el('raAdvancedMode').checked;
         if (advanced) {
             var custom = state.advancedDraft || state.savedConfig || state.config || {};
@@ -806,6 +808,8 @@ var RemoteAccess = (function () {
         return config;
     }
     function markDirty() {
+        // The first status owns the form: an earlier edit must not keep it on the HTML defaults.
+        if (!state.ready) return;
         syncSafeZoneSelection();
         storeProfileThresholds();
         state.dirty = true;
@@ -1856,8 +1860,19 @@ var RemoteAccess = (function () {
         return Promise.all([refresh(), refreshDevices().catch(function (err) { error(err.message); }), refreshSafeZones()])
             .then(function () { el('raRefreshBtn').disabled = state.saving; });
     }
+    // The car's own reason when it did not apply the master switch.
+    function failureText(data) {
+        var failure = '';
+        (data.events || []).some(function (event) {
+            if (event.type === 'error' || event.type === 'failed' || event.result === 'failed') {
+                failure = event.message ? serverText(event, 'message') : ''; return true;
+            }
+            return false;
+        });
+        return failure;
+    }
     function save() {
-        if (state.saving) return;
+        if (!state.ready || state.saving) return;
         var config;
         saveError('');
         try { config = draft(); } catch (err) {
@@ -1868,7 +1883,12 @@ var RemoteAccess = (function () {
         error(''); setBusy(true); state.mutation++;
         api('/config', config).then(function (data) {
             acceptStatus(data, true); state.dirty = false; state.advancedDraft = null;
-            text('raSaveState', tr('saved_on_vehicle', 'Saved on the vehicle')); toast(tr('rules_saved', 'Proximity rules saved'));
+            if (config.enabled && !data.config.enabled) {
+                // The Save button is far below the banner: repeat the reason beside it.
+                var failure = failureText(data) || tr('master_start_failed', 'Proximity access could not start and remains disabled.');
+                error(failure); saveError(failure); state.startFailed = true;
+            } else toast(tr('rules_saved', 'Proximity rules saved'));
+            text('raSaveState', tr('saved_on_vehicle', 'Saved on the vehicle'));
         }).catch(function (err) {
             state.dirty = true;
             saveError(err.message);
@@ -1898,7 +1918,7 @@ var RemoteAccess = (function () {
         }).then(function () { setBusy(false); });
     }
     function toggleMaster() {
-        if (state.saving) return;
+        if (!state.ready || state.saving) return;
         var requested = el('raMasterToggle').checked;
         if (requested) { stopBleProbe(); syncSafeZoneSelection(); }
         var device = selectedDevice();
@@ -1938,16 +1958,11 @@ var RemoteAccess = (function () {
             acceptStatus(data, false);
             var enabled = !!(data.config && data.config.enabled);
             if (enabled !== requested) {
-                var failure = '';
-                (data.events || []).some(function (event) {
-                    if (event.type === 'error' || event.type === 'failed' || event.result === 'failed') {
-                        failure = event.message ? serverText(event, 'message') : ''; return true;
-                    }
-                    return false;
-                });
-                error(failure || (requested ? tr('master_start_failed', 'Proximity access could not start and remains disabled.') :
+                error(failureText(data) || (requested ? tr('master_start_failed', 'Proximity access could not start and remains disabled.') :
                     tr('master_stop_failed', 'Proximity access is still enabled. The disable request was not applied.')));
             } else {
+                // Only the start failure is now out of date; a failed Save keeps its reason.
+                if (enabled && state.startFailed) saveError('');
                 toast(enabled ? tr('master_enabled_toast', 'Proximity access enabled') :
                     data.runtime && data.runtime.cleanupPending ? tr('master_cleanup_toast', 'Settings disabled · collector cleanup pending') :
                         tr('master_disabled_toast', 'Proximity access disabled'));

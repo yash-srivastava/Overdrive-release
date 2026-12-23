@@ -2499,8 +2499,9 @@ public final class GenAiRuntime implements Closeable {
                         if (!partText.isEmpty()) {
                             JSONObject textPart = new JSONObject()
                                     .put("type", "text").put("text", partText);
-                            JSONArray annotations = part.optJSONArray("annotations");
-                            if (annotations != null) textPart.put("annotations", annotations);
+                            // On the text only: the step goes back to Gemini in the next round.
+                            Object annotations = part.remove("annotations");
+                            if (annotations instanceof JSONArray) textPart.put("annotations", annotations);
                             part.put("content", new JSONArray().put(textPart));
                         }
                     }

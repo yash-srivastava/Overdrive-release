@@ -1,0 +1,468 @@
+package com.overdrive.app.navmap.cluster
+
+import com.overdrive.app.navmap.cluster.InstrumentNaviSize.Kept
+import com.overdrive.app.navmap.cluster.InstrumentNaviSize.Raised
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Unmeasured HDMI builds (log F39WD8AC): the instrument's size through BYD's own request. A projection that is on takes
+ * the cluster in any gear (owner, 2026-12-22), so nothing here can ask for one: [InstrumentNaviSize.Io] has no gear.
+ */
+class InstrumentNaviSizeTest {
+    private val lines = mutableListOf<String>()
+
+    /** The car: the setting, which follows a request [followMs] after it went out ([follows]), on a clock only [sleep] moves. */
+    private inner class Car(var mode: Int, var followMs: Long = 200L) : InstrumentNaviSize.Io {
+        var at = 10_000L
+        var accOff = false
+        var follows: (Int) -> Boolean = { true }
+        var delivers = true
+        /** What the next reads answer instead of the setting. */
+        val unread = ArrayDeque<Int>()
+        var reads = 0
+        var saved: Kept? = null
+        var savable = true
+        val sent = mutableListOf<Pair<Long, Int>>()
+        private val due = mutableListOf<Pair<Long, Int>>()
+        val size = InstrumentNaviSize(this) { lines += it }
+
+        val asked get() = sent.map { it.second }
+        val own get() = saved?.own
+
+        override fun readMode(): Int = (unread.removeFirstOrNull() ?: mode).also { reads++ }
+        override fun send(mode: Int): Boolean {
+            if (!delivers) return false
+            sent += at to mode
+            if (follows(mode)) due += (at + followMs) to mode
+            return true
+        }
+        override fun readSaved() = saved
+        override fun writeSaved(kept: Kept?): Boolean = savable.also { if (it) saved = kept }
+        override fun accOff() = accOff
+        override fun now() = at
+        override fun sleep(ms: Long): Boolean {
+            at += ms
+            due.filter { it.first <= at }.forEach { mode = it.second }
+            due.removeAll { it.first <= at }
+            return true
+        }
+    }
+
+    @Test
+    fun anySmallerSizeIsKeptForLaterAndRaisedToFull() {
+        for (own in 1..3) {
+            val car = Car(own)
+            assertEquals(Raised.FULL, car.size.raise { true })
+            assertEquals(listOf(4), car.asked)
+            assertEquals(own, car.own)
+            assertEquals(4, car.mode)
+        }
+    }
+
+    @Test
+    fun aSizeThatCannotBeKeptForLaterIsNotChanged() {
+        for (before in listOf(1, 4)) {
+            val car = Car(before).apply { savable = false }
+            assertEquals(Raised.FAILED, car.size.raise { true })
+            assertEquals(emptyList<Int>(), car.asked)
+        }
+    }
+
+    @Test
+    fun aStartTheCarDoesNotFollowIsAskedForAndGoesOn() {
+        val car = Car(1).apply { follows = { false } }
+        val from = car.at
+        assertEquals(Raised.ASKED, car.size.raise { true })
+        assertEquals(listOf(4, 4, 4), car.asked)
+        assertTrue("${car.at - from} ms", car.at - from <= 6_000L)
+        // The size from before the projection is still the one to put back.
+        assertEquals(1, car.own)
+    }
+
+    @Test
+    fun aStartWhoseRequestNeverLeavesFailsAfterTheAppHadTimeToComeUp() {
+        // ACC-on: the app that sends the request can take several seconds to start.
+        val late = Car(1).apply { delivers = false }
+        val from = late.at
+        val slow = object : InstrumentNaviSize.Io by late {
+            override fun sleep(ms: Long): Boolean = late.sleep(ms).also { if (late.at - from >= 12_000L) late.delivers = true }
+        }
+        assertEquals(Raised.FULL, InstrumentNaviSize(slow) { lines += it }.raise { true })
+        val never = Car(1).apply { delivers = false }
+        assertEquals(Raised.FAILED, never.size.raise { true })
+        assertTrue(never.at - from >= 30_000L)
+    }
+
+    @Test
+    fun fullTheDashAlreadyReadsIsSteppedThroughOffBecauseTheCarPassesOnlyAChange() {
+        val car = Car(4)
+        val from = car.at
+        assertEquals(Raised.FULL, car.size.raise { true })
+        assertEquals(listOf(1, 4), car.asked)
+        assertTrue("both sizes must reach the instrument", car.sent[1].first - car.sent[0].first >= 1_000L)
+        assertTrue("${car.at - from} ms", car.at - from <= 3_000L)
+        // Full was the owner's own size: it is there already when the projection ends.
+        assertEquals(Kept(4), car.saved)
+        car.size.putBack { true }
+        assertEquals(listOf(1, 4), car.asked)
+        assertNull(car.saved)
+    }
+
+    @Test
+    fun theStepKeepsTheSizeAnEarlierDriveSaved() {
+        // Left at Full, or at Off with the last request for Full still answered after the car was switched off.
+        for (left in listOf(4, 1)) {
+            val car = Car(4).apply { saved = Kept(3, left) }
+            assertEquals(Raised.FULL, car.size.raise { true })
+            assertEquals(Kept(3), car.saved)
+        }
+    }
+
+    @Test
+    fun aHandOverAtFullIsSteppedTooBecauseTheNextWindowIsNew() {
+        // The owner's own size is Full, so nothing was put back between the two sessions.
+        val car = Car(4)
+        car.size.raise { true }
+        car.size.putBack { true }
+        car.sent.clear()
+        assertEquals(Raised.FULL, car.size.raise { true })
+        assertEquals(listOf(1, 4), car.asked)
+        assertEquals(Kept(4), car.saved)
+    }
+
+    @Test
+    fun aStartAtFullStandsWhenTheStepCannotBeSent() {
+        val car = Car(4).apply { delivers = false }
+        assertEquals(Raised.FULL, car.size.raise { true })
+        // A car that ignores the step to Off still reads Full.
+        val deaf = Car(4).apply { follows = { false } }
+        assertEquals(Raised.FULL, deaf.size.raise { true })
+    }
+
+    @Test
+    fun anUnreadableSettingIsReadAgainBeforeAnythingIsSent() {
+        val car = Car(2).apply { unread += listOf(-1, -1) }
+        assertEquals(Raised.FULL, car.size.raise { true })
+        assertEquals(2, car.own)
+        val blind = Car(-1)
+        assertEquals(Raised.FAILED, blind.size.raise { true })
+        assertEquals(emptyList<Int>(), blind.asked)
+        assertNull(blind.saved)
+    }
+
+    @Test
+    fun aSizeTheCarMovesToOnTheWayIsAskedForFullToo() {
+        // Off to Small instead of Full: whatever it reads, Full is what the projection needs.
+        val car = Car(1)
+        var first = true
+        val moved = object : InstrumentNaviSize.Io by car {
+            override fun send(mode: Int): Boolean = if (first) { first = false; car.mode = 3; true } else car.send(mode)
+        }
+        assertEquals(Raised.FULL, InstrumentNaviSize(moved) { lines += it }.raise { true })
+        assertEquals(1, car.own)
+    }
+
+    @Test
+    fun aSupersededStartOrAKnownAccOffSendsNothing() {
+        val superseded = Car(1)
+        assertEquals(Raised.FAILED, superseded.size.raise { false })
+        assertEquals(emptyList<Int>(), superseded.asked)
+        assertNull(superseded.saved)
+        val off = Car(1).apply { accOff = true }
+        assertEquals(Raised.FAILED, off.size.raise { true })
+        assertEquals(emptyList<Int>(), off.asked)
+    }
+
+    @Test
+    fun aTakeIsOneRequestForFullAndKeepsTheSizeToPutBack() {
+        val car = Car(1).apply { saved = Kept(3) }
+        assertTrue(car.size.take())
+        assertEquals(listOf(4), car.asked)
+        assertEquals(Kept(3), car.saved)
+        assertFalse(Car(1).apply { delivers = false }.size.take())
+        assertFalse(Car(1).apply { accOff = true }.size.take())
+    }
+
+    @Test
+    fun theSizeFromBeforeGoesBackOnceAndIsForgotten() {
+        val car = Car(4).apply { saved = Kept(2) }
+        car.size.putBack { true }
+        assertEquals(listOf(2), car.asked)
+        assertEquals(2, car.mode)
+        assertNull(car.saved)
+        car.size.putBack { true }
+        assertEquals(listOf(2), car.asked)
+    }
+
+    @Test
+    fun aSizePickedSinceIsLeftAlone() {
+        val car = Car(3).apply { saved = Kept(1) }
+        car.size.putBack { true }
+        assertEquals(emptyList<Int>(), car.asked)
+        assertNull(car.saved)
+        // Nothing saved, or an unreadable setting: nothing is touched.
+        val none = Car(4)
+        none.size.putBack { true }
+        assertEquals(emptyList<Int>(), none.asked)
+        val blind = Car(-1).apply { saved = Kept(1) }
+        blind.size.putBack { true }
+        assertEquals(1, blind.own)
+    }
+
+    @Test
+    fun aPutBackWaitsForARequestStillOnItsWay() {
+        // Custom Layouts turned off right after a take: the car has not followed yet, and would land on Full afterwards.
+        val car = Car(1, followMs = 900L).apply { saved = Kept(1) }
+        assertTrue(car.size.take())
+        car.size.putBack { true }
+        assertEquals(listOf(4, 1), car.asked)
+        assertEquals(1, car.mode)
+        assertNull(car.saved)
+    }
+
+    @Test
+    fun aStartStoppedInsideItsStepPutsTheOwnersFullBack() {
+        // Custom Layouts turned off, or another cast, in the second between Off and Full: Off just asked for, Off read
+        // back, Full just asked for.
+        val stops = listOf<(Car) -> Boolean>({ it.asked == listOf(1) }, { it.mode == 1 }, { it.asked == listOf(1, 4) })
+        for ((n, stop) in stops.withIndex()) {
+            val car = Car(4, followMs = 900L)
+            assertEquals("stop $n", Raised.FAILED, car.size.raise { !stop(car) })
+            car.size.putBack { true }
+            car.sleep(5_000L)
+            assertEquals("stop $n", 4, car.mode)
+            // The next start still knows Full as the owner's.
+            car.size.raise { true }
+            car.size.putBack { true }
+            assertEquals("stop $n", 4, car.mode)
+        }
+    }
+
+    @Test
+    fun aStartStoppedInsideItsStepStillOwesAnEarlierDrivesSize() {
+        val car = Car(4).apply { saved = Kept(3) }
+        car.size.raise { car.mode != 1 }
+        car.size.putBack { true }
+        assertEquals(3, car.mode)
+        assertNull(car.saved)
+    }
+
+    @Test
+    fun aRestartInsideTheStepStillKnowsTheOwnersSize() {
+        for (startsAgain in listOf(false, true)) {
+            val car = Car(4)
+            car.size.raise { car.mode != 1 }
+            // The process died there: the next one knows only what was saved.
+            val next = InstrumentNaviSize(car) { lines += it }
+            if (startsAgain) assertEquals(Raised.FULL, next.raise { true })
+            next.putBack { true }
+            assertEquals("starts again $startsAgain", 4, car.mode)
+            assertNull(car.saved)
+        }
+    }
+
+    @Test
+    fun aDashTheCarTookOffFullStillGetsTheOwnersSizeBack() {
+        // Log F39WD8AC: Full to Off in D, and Full refused after that. Nobody picked that Off.
+        val car = Car(2)
+        car.size.raise { true }
+        car.mode = 1
+        car.follows = { it != 4 }
+        car.size.take()
+        car.size.putBack { true }
+        assertEquals(2, car.mode)
+        assertNull(car.saved)
+    }
+
+    @Test
+    fun accOffWhileTheDashIsNotAtFullPutsTheOwnersSizeBackAtTheNextAccOn() {
+        // Parked and switched off in the second before the car took Full back in P.
+        for (restarted in listOf(false, true)) {
+            val car = Car(2)
+            car.size.raise { true }
+            car.mode = 1
+            car.accOff = true
+            car.reads = 0
+            car.size.putBack(lost = 1) { true }
+            assertEquals("no shell read as the car goes to sleep", 0, car.reads)
+            car.accOff = false
+            val next = if (restarted) InstrumentNaviSize(car) { lines += it } else car.size
+            next.putBack { true }
+            assertEquals("restarted $restarted", 2, car.mode)
+            assertNull(car.saved)
+        }
+    }
+
+    @Test
+    fun aHandOverWhileTheDashIsNotAtFullKeepsTheOwnersSize() {
+        val car = Car(2)
+        car.size.raise { true }
+        car.mode = 1
+        // The next projection is already starting, so nothing is put back in between.
+        car.size.putBack(lost = 1) { false }
+        assertEquals(Raised.FULL, car.size.raise { true })
+        assertEquals(Kept(2), car.saved)
+        car.size.putBack { true }
+        assertEquals(2, car.mode)
+    }
+
+    @Test
+    fun aSizePickedAfterTheProjectionIsTheOwnersNow() {
+        // An ACC-off at Full, or with the dash at Off; Small is picked before the put-back or the next start runs.
+        for (lost in listOf(null, 1)) for (startsAgain in listOf(false, true)) {
+            val car = Car(2)
+            car.size.raise { true }
+            lost?.let { car.mode = it }
+            car.accOff = true
+            car.size.putBack(lost) { true }
+            car.accOff = false
+            car.mode = 3
+            car.sent.clear()
+            if (startsAgain) car.size.raise { true }
+            car.size.putBack { true }
+            assertEquals("lost $lost, starts again $startsAgain", if (startsAgain) listOf(4, 3) else emptyList(), car.asked)
+            assertEquals(3, car.mode)
+            assertNull(car.saved)
+        }
+    }
+
+    @Test
+    fun offPickedAfterARestartIsNotTakenForTheStepsOff() {
+        // The process died with the projection at Full; the start before it had stepped through Off.
+        val car = Car(4)
+        car.size.raise { true }
+        car.mode = 1
+        car.sent.clear()
+        InstrumentNaviSize(car) { lines += it }.putBack { true }
+        assertEquals(emptyList<Int>(), car.asked)
+        assertEquals(1, car.mode)
+        assertNull(car.saved)
+    }
+
+    @Test
+    fun whatTheDashReadsAtTheEndIsKeptWhenTheCarRefusesTheSizeForNow() {
+        // Turned off in D, where the car takes no size: the next ACC-on puts it back, whoever turned the dash to Off.
+        val car = Car(2)
+        car.size.raise { true }
+        car.mode = 1
+        car.follows = { false }
+        car.size.putBack { true }
+        assertEquals(Kept(2, left = 1), car.saved)
+        car.follows = { true }
+        InstrumentNaviSize(car) { lines += it }.putBack { true }
+        assertEquals(2, car.mode)
+        assertNull(car.saved)
+    }
+
+    @Test
+    fun aSizePickedWhileTheOwnersGoesBackStays() {
+        val car = Car(4).apply { saved = Kept(2) }
+        val picked = object : InstrumentNaviSize.Io by car {
+            override fun send(mode: Int): Boolean = true.also { car.sent += car.at to mode; car.mode = 3 }
+        }
+        InstrumentNaviSize(picked) { lines += it }.putBack { true }
+        assertEquals(listOf(2), car.asked)
+        assertEquals(3, car.mode)
+        assertNull(car.saved)
+    }
+
+    @Test
+    fun aChangeSeenOnTheWayGetsItsSecondToo() {
+        // The dash leaves Full by itself just as the start looks at it: no step is needed, but the instrument needs its time.
+        val car = Car(2).apply { unread += 4 }
+        val from = car.at
+        assertEquals(Raised.FULL, car.size.raise { true })
+        assertEquals(listOf(4), car.asked)
+        assertTrue("${car.sent[0].first - from} ms", car.sent[0].first - from >= 1_000L)
+    }
+
+    @Test
+    fun theSizeToPutBackIsSavedAsOlderBuildsReadIt() {
+        for (own in 1..3) assertEquals("$own", Kept(own).encode())
+        for (own in 1..4) for (left in 1..4) assertEquals(Kept(own, left), Kept.decode(Kept(own, left).encode()))
+        for (bad in listOf(null, "", "0", "5", "x", "2:", "2:x", "2:7", ":1")) assertNull("$bad", Kept.decode(bad))
+    }
+
+    @Test
+    fun aPutBackRightAfterATakeLeavesTheInstrumentTimeForBoth() {
+        val car = Car(2)
+        car.size.raise { true }
+        car.sleep(60_000L)
+        car.mode = 1
+        car.size.take()
+        car.size.putBack { true }
+        assertEquals(2, car.mode)
+        val (take, back) = car.sent.takeLast(2)
+        assertEquals(listOf(4, 2), listOf(take.second, back.second))
+        assertTrue("${back.first - take.first} ms", back.first - take.first >= 1_000L)
+    }
+
+    @Test
+    fun aNewStartStopsAPutBackAndKeepsWhatItWouldHavePutBack() {
+        val car = Car(4).apply { saved = Kept(1); follows = { false } }
+        var looks = 0
+        car.size.putBack { looks++ < 3 }
+        assertEquals(1, car.own)
+        assertTrue(car.at < 13_000L)
+        // One that never began leaves the hand-over's instrument as it is.
+        val idle = Car(4).apply { saved = Kept(1) }
+        idle.size.putBack { false }
+        assertEquals(emptyList<Int>(), idle.asked)
+        assertEquals(1, idle.own)
+        val moved = Car(3).apply { saved = Kept(1) }
+        moved.size.putBack { false }
+        assertEquals(1, moved.own)
+    }
+
+    @Test
+    fun accOffStopsAPutBackForTheNextAccOn() {
+        val car = Car(4).apply { saved = Kept(1); accOff = true }
+        car.size.putBack { true }
+        assertEquals(emptyList<Int>(), car.asked)
+        assertEquals(1, car.own)
+        assertEquals("no shell read as the car goes to sleep", 0, car.reads)
+    }
+
+    @Test
+    fun aPutBackAndTheStartBehindItLeaveTheInstrumentTimeForBoth() {
+        // ACC-on with Custom Layouts on (log F39WD8AC, 16:09): 4.7 s before, one second apart now.
+        val car = Car(4).apply { saved = Kept(1) }
+        val from = car.at
+        car.size.putBack { true }
+        assertEquals(Raised.FULL, car.size.raise { true })
+        assertEquals(listOf(1, 4), car.asked)
+        assertTrue(car.sent[1].first - car.sent[0].first >= 1_000L)
+        assertTrue("${car.at - from} ms", car.at - from <= 3_000L)
+        assertEquals(1, car.own)
+    }
+
+    @Test
+    fun anInterruptedStartEndsAtOnce() {
+        val car = Car(1).apply { follows = { false } }
+        val interrupted = object : InstrumentNaviSize.Io by car {
+            override fun sleep(ms: Long) = false
+        }
+        assertEquals(Raised.FAILED, InstrumentNaviSize(interrupted) { lines += it }.raise { true })
+        assertEquals(1, car.sent.size)
+    }
+
+    @Test
+    fun whatItAskedForAndReadIsLoggedInNumbers() {
+        Car(1).size.raise { true }
+        assertEquals(listOf("Instrument navigation size reads 4 after 1 request(s) for 4"), lines)
+        lines.clear()
+        Car(1).apply { follows = { false } }.size.raise { true }
+        assertEquals(listOf("Instrument navigation size reads 1 after 3 request(s) for 4; the projection goes on and asks again"), lines)
+        // The owner's own Full, put back after a stopped start: no projection goes on there.
+        val car = Car(4)
+        car.size.raise { car.mode != 1 }
+        car.follows = { false }
+        lines.clear()
+        car.size.putBack { true }
+        assertEquals(listOf("Instrument navigation size reads 1 after 3 request(s) for 4"), lines)
+    }
+}

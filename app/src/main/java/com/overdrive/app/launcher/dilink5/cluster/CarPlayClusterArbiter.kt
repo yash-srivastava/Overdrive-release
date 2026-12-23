@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
  * [YIELD_PROPERTY] set, **yields**: it stops re-asserting its own map focus, so it never fights CarPlay
  * (or Android Auto, focus 3). It **reclaims** (re-sends its Instrument Full open, which asks QNX for
  * map focus 1; where BYD's size request opened the instrument, that map focus alone) when the setting
- * leaves 2, in Park only. The user can also request reclaim if the setting gets stuck at 2. In saved
+ * leaves 2, in any gear. The user can also request reclaim if the setting gets stuck at 2. In saved
  * Full mode a CarPlay window can sit above OverDrive's overlay even after a reclaim is sent.
  */
 internal object CarPlayClusterArbiter {
@@ -138,10 +138,10 @@ internal object CarPlayClusterArbiter {
         val pace = Backoff()
 
         /**
-         * A failed read breaks the streak and leaves arbitration unchanged; [parked] gates only the yield's automatic
-         * reclaim. [keep]: this session keeps the cluster, so a phone map is reclaimed at [now] when [pace] allows.
+         * A failed read breaks the streak and leaves arbitration unchanged. [keep]: this session keeps the cluster, so a
+         * phone map is reclaimed at [now] when [pace] allows.
          */
-        fun onFocus(focus: Int?, keep: Boolean = false, now: Long = 0L, parked: () -> Boolean = { true }): Action {
+        fun onFocus(focus: Int?, keep: Boolean = false, now: Long = 0L): Action {
             streak = if (focus == null) 0 else if (focus == candidate) minOf(streak + 1, 2) else 1
             candidate = focus
             if (focus == null || streak < 2) return Action.NONE
@@ -162,8 +162,7 @@ internal object CarPlayClusterArbiter {
             if (!carPlay) armed = true
             return when {
                 carPlay && armed && !yielded -> { yielded = true; Action.YIELD }
-                // Out of Park it stays yielded: a later poll in Park reclaims.
-                !carPlay && yielded && parked() -> { yielded = false; Action.RECLAIM }
+                !carPlay && yielded -> { yielded = false; Action.RECLAIM }
                 else -> Action.NONE
             }
         }
@@ -197,7 +196,7 @@ internal object CarPlayClusterArbiter {
 
         /**
          * The phone map stayed on top after a manual reclaim (or one that could not be sent): yielded again, so the
-         * automatic reclaim follows once the setting leaves 2/3 (in Park). The value it stayed at raises no second yield.
+         * automatic reclaim follows once the setting leaves 2/3. The value it stayed at raises no second yield.
          */
         fun onKept() {
             yielded = true
@@ -324,17 +323,13 @@ internal object CarPlayClusterArbiter {
             }
             val keeps = keeps(current)
             val focus = readFocus()
-            // Read only when a yield's reclaim may follow (a phone map left while yielded), and outside the lock.
-            val parked = if (!keeps && focus != null && !isPhoneMap(focus) && current.decider.yielded) {
-                DiLink5InstrumentFullSession.parked()
-            } else true
             val now = SystemClock.elapsedRealtime()
             var wait = 0L
             val action = synchronized(lock) {
                 if (!isCurrentLocked(current)) return
                 current.focus = focus
                 current.keeps = keeps
-                current.decider.onFocus(focus, keeps, now) { parked }.also {
+                current.decider.onFocus(focus, keeps, now).also {
                     if (it == Action.RECLAIM && keeps) wait = current.decider.pace.waitMs(now)
                 }
             }

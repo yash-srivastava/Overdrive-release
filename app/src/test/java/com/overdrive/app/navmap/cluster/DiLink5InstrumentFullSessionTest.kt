@@ -17,10 +17,12 @@ import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Reclaim
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.SIMPLE_MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.WAKE_MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.commandBuilders
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.evidence
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.loadOwner
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.ownerJournalValues
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.readDaemonSavedMode
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.reclaimKind
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.sizeDoes
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,6 +69,60 @@ class DiLink5InstrumentFullSessionTest {
         io.acc = true
         assertTrue(lifecycle.release(owner.generation, owner.bootId))
         assertFalse("released", lifecycle.reassert(owner.generation))
+    }
+
+    /** A running session whose dash left the size (log F39WD8AC): its open goes out again until the app confirms it. */
+    @Test
+    fun aLostSizeIsOpenedAgainAndAnUnconfirmedOpenGoesOutOnceMoreUnderItsOwnEntry() {
+        val unanswered = Reply(true, false, -1, "", 0, "app_unavailable")
+        for (reply in listOf(unanswered, answered(RESULT_EXPIRED, 1), answered(RESULT_SENT, 3))) {
+            val io = FakeIo()
+            val lifecycle = Lifecycle(io)
+            assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+            // Off to Simple under the projection: the watch's read lets go of the old entry, the take opens under a new one.
+            io.mode = 2
+            assertFalse(lifecycle.isSelectionCurrent(owner.generation))
+            assertNull(io.marker)
+            io.nextReply = reply
+            assertFalse(lifecycle.take(owner.generation, owner.bootId) { true })
+            val reopened = owner.copy(savedSimple = true)
+            assertEquals(reopened, io.marker)
+            // The setting stays at Simple, so only the reply said that nothing arrived.
+            assertTrue(lifecycle.isSelectionCurrent(owner.generation))
+            io.nextReply = null
+            assertTrue(lifecycle.take(owner.generation, owner.bootId) { true })
+            assertEquals(listOf(owner, reopened, reopened), io.commands)
+            assertEquals(reopened, io.marker)
+        }
+    }
+
+    @Test
+    fun aTakeSendsNothingForASessionThatIsStoppingOrOnceTheCarIsOff() {
+        val io = FakeIo()
+        val lifecycle = Lifecycle(io)
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertFalse("stopping", lifecycle.take(owner.generation, owner.bootId) { false })
+        assertFalse("another session's entry", lifecycle.take(owner.generation + 1, owner.bootId) { true })
+        io.acc = false
+        assertFalse("ACC off", lifecycle.take(owner.generation, owner.bootId) { true })
+        io.acc = true
+        io.marker = owner.copy(closing = true)
+        assertFalse("closing", lifecycle.take(owner.generation, owner.bootId) { true })
+        assertEquals(listOf(owner), io.commands)
+    }
+
+    /** What the panel watch makes of a reading: only a definite other size is asked back. */
+    @Test
+    fun aRunningProjectionNeedsFullAndOnlyADefiniteOtherSizeIsALoss() {
+        // Live, BYD's own request needs the setting at Full; before that any size will do, since it is about to be raised.
+        assertEquals(listOf(4), (-1..5).filter { sizeDoes(byd = true, active = true, mode = it) })
+        assertEquals(listOf(1, 2, 3, 4), (-1..5).filter { sizeDoes(byd = true, active = false, mode = it) })
+        assertEquals("a direct open refuses Small", listOf(1, 2, 4), (-1..5).filter { sizeDoes(byd = false, active = false, mode = it) })
+
+        assertEquals("a measured build's open leaves the setting at Off", true, evidence(current = true, active = true, mode = 1))
+        for (mode in 1..3) assertEquals(false, evidence(current = false, active = true, mode = mode))
+        for (unread in listOf(null, -1, 0, 5)) assertNull("$unread", evidence(current = false, active = true, mode = unread))
+        assertNull("a Full the driver picked", evidence(current = false, active = true, mode = 4))
     }
 
     /** The reclaim's gate: the measured builds re-send the open as before; BYD's size request gets map focus alone. */

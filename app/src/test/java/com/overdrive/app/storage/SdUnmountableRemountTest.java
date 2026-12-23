@@ -319,6 +319,24 @@ public class SdUnmountableRemountTest {
         assertTrue(accOn > 0 && request > accOn && mount > request);
     }
 
+    /** #2551: a mounted card can refuse every write; ACC ON finds out before the drive's first clip. */
+    @Test
+    public void accOnWriteTestsAMountedVolumeBeforeCallingItRemounted() throws Exception {
+        String src = read("app/src/main/java/com/overdrive/app/storage/StorageManager.java");
+        int accOn = src.indexOf("public boolean remountExternalOnAccOn()");
+        String[][] volumes = {
+                {"boolean sdOk = ensureSdCardMounted(true, true);", "reportWriteFault(sdCardRecordingsDir, false)",
+                        "ACC ON: SD card remounted ("},
+                {"boolean usbOk = ensureUsbMounted(true);", "reportWriteFault(usbRecordingsDir, false)",
+                        "ACC ON: USB drive remounted ("}};
+        for (String[] v : volumes) {
+            int mount = src.indexOf(v[0], accOn);
+            int test = src.indexOf("} else if (!" + v[1] + ") {", mount);
+            int remounted = src.indexOf(v[2], mount);
+            assertTrue(v[1], accOn > 0 && mount > accOn && test > mount && remounted > test);
+        }
+    }
+
     @Test
     public void sdComingOnlineByAnyPathResetsTheRetry() throws Exception {
         String src = read("app/src/main/java/com/overdrive/app/storage/StorageManager.java");

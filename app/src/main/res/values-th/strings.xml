@@ -419,7 +419,7 @@
     <string name="toast_camera_set_to_auto">ตั้งค่ากล้องเป็น \'อัตโนมัติ\' เรียบร้อยแล้ว</string>
     <string name="toast_failed_to_save_short">บันทึกไม่สำเร็จ</string>
     <string name="toast_failed_with_message">ล้มเหลว: %1$s</string>
-    <string name="toast_camera_id_set">กำหนดกล้องเป็นหมายเลข %1$d แล้ว — จะมีผลเมื่อสตาร์ทรถ (ACC ON) ในครั้งถัดไป</string>
+    <string name="toast_camera_id_set">กำหนดกล้องเป็นหมายเลข %1$d แล้ว — จะมีผลเมื่อเปิดรถ (ACC ON) ในครั้งถัดไป</string>
     <string name="toast_clearing_camera_config">กำลังล้างการตั้งค่ากล้อง…</string>
     <string name="toast_restarting_camera_daemon">กำลังรีสตาร์ทระบบกล้อง…</string>
     <string name="toast_camera_daemon_restarting">ระบบกล้องกำลังรีสตาร์ทเพื่อตรวจสอบระบบใหม่ทั้งหมด</string>
@@ -493,7 +493,7 @@
     <!-- Daemon names — shown on the Daemons list and dashboard. -->
     <string name="daemon_name_camera">ระบบกล้อง</string>
     <string name="daemon_name_surveillance">ระบบเฝ้าระวัง</string>
-    <string name="daemon_name_acc_surveillance">ระบบเฝ้าระวัง (เมื่อสตาร์ทรถ)</string>
+    <string name="daemon_name_acc_surveillance">ระบบเฝ้าระวัง (เมื่อเปิดรถ)</string>
     <string name="daemon_name_singbox">Sing-box Proxy</string>
     <string name="daemon_name_cloudflared">Cloudflared Tunnel</string>
     <string name="daemon_name_zrok">Zrok Tunnel</string>
@@ -1298,7 +1298,7 @@
     <string name="onboarding_expert_menu_title">ทัวร์แนะนำ</string>
     <string name="onboarding_authorize_retry_button">ลองอีกครั้ง</string>
     <string name="onboarding_mode_title">Overdrive ควรทำงานเมื่อใด?</string>
-    <string name="onboarding_mode_body">เลือกวิธีที่ Overdrive ทำงานหลังจากคุณดับเครื่องยนต์\n\n<b>เปิด &amp; ปิด</b> จะเฝ้าดูต่อขณะจอด — การเฝ้าระวังและการตรวจสอบเบื้องหลังยังคงทำงานอยู่ รถจึงใช้ไฟเล็กน้อยตลอดคืน\n\n<b>เปิดเท่านั้น</b> จะปิด Overdrive ทั้งหมดทันทีที่คุณลงจากรถ กล้องหน้ารถ ทริป และการชาร์จยังคงทำงานขณะที่คุณขับขี่ และทุกอย่างจะเริ่มทำงานใหม่โดยอัตโนมัติเมื่อคุณสตาร์ทรถ คุณเปลี่ยนค่านี้ได้ทุกเมื่อในการตั้งค่า</string>
+    <string name="onboarding_mode_body">เลือกวิธีที่ Overdrive ทำงานหลังจากคุณดับรถ\n\n<b>เปิด &amp; ปิด</b> จะเฝ้าดูต่อขณะจอด — การเฝ้าระวังและการตรวจสอบเบื้องหลังยังคงทำงานอยู่ รถจึงใช้ไฟเล็กน้อยตลอดคืน\n\n<b>เปิดเท่านั้น</b> จะปิด Overdrive ทั้งหมดทันทีที่คุณลงจากรถ กล้องหน้ารถ ทริป และการชาร์จยังคงทำงานขณะที่คุณขับขี่ และทุกอย่างจะเริ่มทำงานใหม่โดยอัตโนมัติเมื่อคุณเปิดรถ คุณเปลี่ยนค่านี้ได้ทุกเมื่อในการตั้งค่า</string>
     <string name="onboarding_mode_on_off_button">เปิด &amp; ปิด</string>
     <string name="onboarding_mode_on_only_button">เปิดเท่านั้น</string>
     <string name="onboarding_expert_trips_title">ประวัติการเดินทาง</string>
@@ -1552,7 +1552,7 @@
     <string name="camera_dilink4_passive_apa_label">อ่านภาพ 360 โดยไม่ควบคุมกล้อง</string>
     <string name="camera_dilink4_passive_apa_subtitle">ไม่ยุ่งกับภาพ 360 ของรถ และบันทึกตามที่รถส่งมาทุกอย่าง ใช้เมื่อการที่ OverDrive ควบคุมภาพ 360 ทำให้หน้าจอปรับเทียบสีแดงขึ้นมา บางรุ่นจะส่งมาแค่สองมุมแทนสี่มุม</string>
     <string name="camera_decoupled_lane_label">แยกเส้นทางการบันทึก (แก้กล้องถอยหลัง)</string>
-    <string name="camera_decoupled_lane_subtitle">คัดลอกภาพกล้องแต่ละเฟรมก่อนบันทึก เพื่อไม่ให้การบันทึกที่ค้างไปแย่งภาพกล้องถอยหลังของรถ ใช้ได้เฉพาะโหมดกล้องค่าเริ่มต้น ใช้หน่วยความจำ GPU ประมาณ 60 MB และเพิ่มงาน GPU หนึ่งขั้นต่อเฟรม มีผลเมื่อระบบกล้องเริ่มใหม่ครั้งถัดไป (ดับแล้วสตาร์ทรถใหม่ หรือรีสตาร์ทระบบกล้อง)</string>
+    <string name="camera_decoupled_lane_subtitle">คัดลอกภาพกล้องแต่ละเฟรมก่อนบันทึก เพื่อไม่ให้การบันทึกที่ค้างไปแย่งภาพกล้องถอยหลังของรถ ใช้ได้เฉพาะโหมดกล้องค่าเริ่มต้น ใช้หน่วยความจำ GPU ประมาณ 60 MB และเพิ่มงาน GPU หนึ่งขั้นต่อเฟรม มีผลเมื่อระบบกล้องเริ่มใหม่ครั้งถัดไป (ดับแล้วเปิดรถใหม่ หรือรีสตาร์ทระบบกล้อง)</string>
     <string name="camera_recording_engine_title">ตัวบันทึกวิดีโอ</string>
     <string name="camera_recording_engine_label">บันทึกด้วย CPU ขณะรถติดอยู่</string>
     <string name="camera_recording_engine_hint">CPU: หน้าจอลื่นที่สุดขณะขับ\nGPU: วิดีโอคุณภาพดีที่สุด การแก้ความโค้งของเลนส์และข้อมูลรถที่ซ้อนบนภาพจะถูกบันทึกไว้ในคลิปเสมอ</string>
@@ -2338,8 +2338,8 @@
     <string name="network_behaviour_section">การทำงาน</string>
     <string name="network_keepalive_title">เปิด Hotspot ค้างไว้</string>
     <string name="network_keepalive_desc">ถ้า Access Point หลุดเอง ให้เปิดใหม่</string>
-    <string name="network_autostart_title">เปิดเมื่อสตาร์ทรถ</string>
-    <string name="network_autostart_desc">เปิด Hotspot หนึ่งครั้งทุกครั้งที่สตาร์ทรถ</string>
+    <string name="network_autostart_title">เปิดเมื่อเปิดรถ</string>
+    <string name="network_autostart_desc">เปิด Hotspot หนึ่งครั้งทุกครั้งที่เปิดรถ</string>
     <string name="network_proxy_section">Proxy</string>
     <string name="network_proxy_system_title">ส่งข้อมูลของรถคันนี้ผ่าน Proxy</string>
     <string name="network_proxy_system_desc">ตั้ง HTTP Proxy ทั้งระบบ เพื่อให้แอปบนหน้าจอรถใช้ Tunnel ที่เข้ารหัส ต้องเปิดระบบ Proxy อยู่</string>

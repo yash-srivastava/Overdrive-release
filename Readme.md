@@ -120,7 +120,9 @@ When SafeKeep is enabled, the web Dashboard shows its status, queued backups and
 live transfer progress in a reorderable card. Select its SafeKeep button to open
 the full backup page. The card is hidden and stops polling when SafeKeep is off.
 Queued backups waiting for connectivity are re-planned when the active network route changes;
-local-network destinations still need a reachable local route or VPN.
+local-network destinations still need a reachable local route or VPN. When a destination can't be
+reached, SafeKeep waits longer between tries, up to 10 minutes. It tries again at once when the
+network changes or when you start an upload yourself.
 
 ### SafeKeep SMB backups
 
@@ -559,6 +561,27 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v73.3: Sealion 7 Cluster in Any Gear, One-Page SafeKeep & Chinese Translations
+
+#### 🎛️ Custom Layouts
+
+- **Sealion 7** — Custom Layouts can start in any gear, not only in P, and keep the cluster at the Full navigation size while they run. Your own size comes back when they end. The screen tells you while the car hasn't switched to Full yet.
+
+#### 🚗 OverDrive Core
+
+- **Cluster projection on Sealion 7** — Casting an app to the cluster also starts in any gear and keeps the Full size until you stop it.
+- **SafeKeep in the new interface** — One simple page: keep a safe copy, where it goes, mobile data, and dashcam recordings. One line says what it's doing, and a button appears when it needs you. Everything else is under advanced options.
+- **SD card and USB drive** — When the car turns on, OverDrive checks that the card or drive really accepts writes. If it doesn't, recordings go to internal storage from the start instead of losing the first clip.
+- **DiLink 5 in miles** — The assistant, ABRP, charging history, MQTT and distance alerts no longer read the miles odometer as km.
+- **Hotspot** — Switching it off checks that it really went off, and tries another way if Android refused.
+- **Proximity** — Changes made before the page has loaded no longer overwrite your saved rules, and Save tells you when monitoring couldn't start.
+- **Seat positions** — A position can carry the driver's Google account, which automations can pass on to an app.
+- **Translations** — Simplified and Traditional Chinese and Thai grow a lot, and Thai no longer says "engine" where it means the car.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the SafeKeep page, the Proximity fixes and the storage check, [paalkr](https://github.com/paalkr) for the Google account on seat positions, [EpailXi](https://github.com/EpailXi) for both Chinese translations, and [K02ncha1K0](https://github.com/K02ncha1K0) for the Thai translation.
 
 ### v73.2: Faster Recording Playback, OverDrive Map in the Launcher & DiLink 5 Fixes
 

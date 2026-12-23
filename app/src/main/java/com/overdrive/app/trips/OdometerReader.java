@@ -270,13 +270,8 @@ public class OdometerReader {
             com.overdrive.app.byd.BydVehicleData vd = collector.getData();
             if (vd != null && vd.totalMileageKm != com.overdrive.app.byd.BydVehicleData.UNAVAILABLE
                     && vd.totalMileageKm > 0) {
-                double applied = collector.getAppliedStatisticDistanceFactor();
                 // Undo the collector's applied factor, then apply the raw-register one.
-                // Guard the divisor so a pathological 0 can't produce Infinity.
-                if (applied > 0) {
-                    return vd.totalMileageKm / applied * unitFactor();
-                }
-                return vd.totalMileageKm;
+                return collector.odometerRegister(vd.totalMileageKm) * unitFactor();
             }
         } catch (Exception e) {
             logger.debug("Snapshot odometer unavailable: " + e.getMessage());
