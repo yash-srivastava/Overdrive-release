@@ -22,6 +22,7 @@ function el() {
         // A row built with innerHTML: one stable node per selector.
         querySelector(selector) { return this.parts[selector] || (this.parts[selector] = el()); },
         querySelectorAll(selector) { return selector === 'input' ? this.children.map(child => child.querySelector('input')) : []; },
+        closest(selector) { return this.row || (this.row = Object.assign(el(), { rowOf: this, selector })); },
         setAttribute() {}, removeAttribute() {}, getAttribute: () => null };
     node.classList = { toggle(name, on) { node.classes[name] = on; }, add(name) { node.classes[name] = true; }, remove(name) { node.classes[name] = false; },
         contains: name => !!node.classes[name] };
@@ -39,7 +40,7 @@ function fixture() {
         node.disabled = /\sdisabled\b/.test(tag.replace(/="[^"]*"/g, ''));
     }
     const get = id => nodes[id] || (nodes[id] = el());
-    const f = { get, asked, answer: true,
+    const f = { get, asked, answer: true, custom: [],
         posts: () => requests.filter(r => r.options.method === 'POST').map(r => JSON.parse(r.options.body)),
         state: () => get('raSimpleState').textContent,
         async respond(url, data) {
@@ -72,6 +73,7 @@ function fixture() {
         setTimeout: run => f.timers.push(run), clearTimeout() {}, setInterval: () => 1, clearInterval() {},
         XMLHttpRequest: function () { this.open = this.abort = this.setRequestHeader = () => {}; this.send = () => polls.push(this); },
         BYD: { utils: { toast() {}, confirmDialog(options) { asked.push(options); return Promise.resolve(f.answer); } } },
+        OverdriveAppShell: { setCustomized: (source, rows) => { f.custom = rows; } },
         fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve }))
     };
     context.window = context;
@@ -131,6 +133,9 @@ async function dialogs() {
         ['key', {}, (f, now) => f.tap('raSimpleKey', true, now), [near]],
         ['key off beside a phone', { keyFobEnabled: true }, (f, now) => f.tap('raSimpleKey', false, now), [people, away]],
         ['last phone off', {}, (f, now) => f.tap(f.phone(0), false, now), [/also turns automatic/]],
+        // With proximity live, the parked radio is all that holds the phones back.
+        ['keep Bluetooth on', { keepBluetoothOn: false }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, near, away]],
+        ['keep Bluetooth on, lock only', { keepBluetoothOn: false, unlockEnabled: false }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, away], near],
         // The first phone arms the lock by phone, even where the Lock switch showed off.
         ['first phone on', keyOnly, (f, now) => f.tap(f.phone(0), true, now), [people, dies, near, away]],
         ['first phone on, no unlock', Object.assign({}, keyOnly, { unlockEnabled: false, keyFobLockEnabled: true }),
@@ -148,6 +153,42 @@ async function dialogs() {
     f.answer = false;
     await f.tap('raSimpleLock', true, status({ lockEnabled: false }));
     assert.strictEqual(f.get('raSimpleLock').checked, false, 'Cancel puts the switch back');
+}
+
+// No dialog while it cannot act yet, but the car is read first: it may have been turned on since.
+async function keepBluetoothOn() {
+    for (const extra of [{ enabled: false }, { dryRun: true }]) {
+        const config = Object.assign({ keepBluetoothOn: false }, extra), f = await loaded(config);
+        await f.press('raSimpleFixBtn', status(config));
+        assert.strictEqual(f.asked.length, 0);
+        same(f.posts(), [{ keepBluetoothOn: true }]);
+    }
+    let f = await loaded({ keepBluetoothOn: false, enabled: false });
+    f.answer = false;
+    await f.press('raSimpleFixBtn', status({ keepBluetoothOn: false }));
+    assert.strictEqual(f.asked.length, 1, 'turned on elsewhere: asks');
+    assert.strictEqual(f.posts().length, 0);
+
+    f = await loaded({ keepBluetoothOn: false });
+    await f.press('raSimpleFixBtn', status({ keepBluetoothOn: false }));
+    same(f.posts(), [{ keepBluetoothOn: true }]);
+}
+
+// The shell looks for the row's name, so it needs the row and not its switch.
+async function changedRowsAreTagged() {
+    const f = await loaded({ cloudFallback: false, notifyPush: true });
+    assert.deepStrictEqual(Array.from(f.custom, row => row.rowOf), [f.get('raCloudFallback'), f.get('raNotifyPush')]);
+}
+
+// A server that answers with a reason: say it instead of "Changes are paused."
+async function offlineReason() {
+    const f = await loaded({ keepBluetoothOn: false });
+    await f.press('raSimpleFixBtn');
+    await f.respond('status', { success: false, error: 'Proximity is starting' });
+    await f.respond('status', { success: false, error: 'Proximity is starting' });
+    assert.strictEqual(f.state(), "Can't reach the car.");
+    assert.strictEqual(f.get('raSimpleFixText').textContent, 'Proximity is starting');
+    assert.strictEqual(f.posts().length, 0);
 }
 
 // The page does not poll while off: another screen may have turned it on since.
@@ -267,7 +308,7 @@ async function lastCommand() {
 }
 
 (async () => {
-    for (const test of [beforeFirstStatus, ownKeysOnly, dialogs, changedElsewhere, backAfterAnOutage,
+    for (const test of [beforeFirstStatus, ownKeysOnly, dialogs, keepBluetoothOn, changedRowsAreTagged, offlineReason, changedElsewhere, backAfterAnOutage,
         phonesKeepTheirCalibration, refusedByTheCar, unsavedEditsAreKept, cannotAct, keyLockedInside, lastCommand]) await test();
     console.log('remote access simple harness: ok');
 })().catch(e => { console.error(e); process.exit(1); });

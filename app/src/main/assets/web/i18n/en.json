@@ -7990,6 +7990,7 @@
     "simple_warn_lost": "It also locks if your phone's battery dies or its Bluetooth is off.",
     "simple_warn_away": "If you are already away, it can lock now.",
     "simple_ask_lock": "Lock as you walk away?",
+    "simple_ask_keep_on": "Keep Bluetooth on while parked?",
     "simple_ask_key": "Use your car key?",
     "simple_ask_key_off": "Stop using your car key?",
     "simple_warn_last": "This also turns automatic unlock and lock off.",

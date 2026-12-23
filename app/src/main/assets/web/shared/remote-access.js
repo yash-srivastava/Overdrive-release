@@ -1596,7 +1596,7 @@ var RemoteAccess = (function () {
     }
     function acceptStatus(data, forceConfig) {
         if (!data || !data.config) throw new Error(tr('status_incomplete', 'Vehicle returned an incomplete proximity status.'));
-        simple.offline = false;
+        simple.offline = false; simple.reason = '';
         if (typeof data.sessionId === 'string' && data.sessionId) {
             if (state.retiredSessions.indexOf(data.sessionId) !== -1) return;
             if (state.serverSessionId && state.serverSessionId !== data.sessionId) {
@@ -1866,7 +1866,7 @@ var RemoteAccess = (function () {
             // The new interface says it on its own line, with Try again.
             if (!uiMode()) error(err.message);
             setStreamLabel('stream_status_unavailable', 'Status unavailable', false);
-            simple.offline = true; renderSimple();
+            simple.offline = true; simple.reason = err.status ? err.message : ''; renderSimple();
         });
     }
     function refreshAll() {
@@ -2119,7 +2119,7 @@ var RemoteAccess = (function () {
 
     // ── New interface (#1944): one switch, one line, who opens the car, what it does. ──
     // Every tap posts only its own keys and shows what the car answered; Save rules stays the advanced form's.
-    var simple = { offline: false, stopped: '', staleSince: 0, adding: false, addState: '', action: null, phonesDrawn: '', custom: '', reading: false, focus: '' };
+    var simple = { offline: false, reason: '', stopped: '', staleSince: 0, adding: false, addState: '', action: null, phonesDrawn: '', custom: '', reading: false, focus: '' };
     var SIMPLE_FAULT_MS = 8000;
     // Blocked commands that leave the car open. The other reasons are routine (expired reading, cooldown, phone near).
     var SIMPLE_BLOCKED = { close_all_doors: 1, doors_unavailable: 1, lock_state_unknown: 1, lock_state_expired_before_command: 1,
@@ -2214,7 +2214,7 @@ var RemoteAccess = (function () {
             return { line: line, text: text || '', button: button ? button[0] : '', action: button ? button[1] : null, fault: !!fault };
         }
         if (simple.offline || state.failures > 1)
-            return view(tr('simple_unreachable', "Can't reach the car."), tr('simple_paused', 'Changes are paused.'), retry);
+            return view(tr('simple_unreachable', "Can't reach the car."), simple.reason || tr('simple_paused', 'Changes are paused.'), retry);
         if (!state.ready) return view(tr('simple_checking', 'Checking…'));
         if (state.saving) return view(simple.reading ? tr('simple_checking', 'Checking…') : tr('simple_saving', 'Saving…'));
         if (f.unavailable) return view(f.on ? tr('simple_detect_only', 'Detection only. This car does not lock or unlock by itself.') :
@@ -2225,7 +2225,7 @@ var RemoteAccess = (function () {
             tr('simple_stopped', 'This switched off. Your car will not lock or unlock.'), unpaired || failureText(state.status),
             [tr('simple_turn_on_again', 'Turn on again'), function () { simpleMaster(true); }], true);
         var config = state.config, status = state.status, zones = status.safeZones || {};
-        var keepOn = [tr('simple_keep_on', 'Keep it on'), function () { simpleWrite({ keepBluetoothOn: true }); }];
+        var keepOn = [tr('simple_keep_on', 'Keep it on'), simpleKeepOn];
         var keepText = tr('simple_bluetooth_ask', "Keep the car's Bluetooth on while parked? Calls and music may stay connected.");
         var phoneReady = f.phone && !f.lost && config.keepBluetoothOn === true && !f.radioOff && !(zones.unlock && zones.unlock.allowed === false) && !!(status.runtime && status.runtime.collectorFresh);
         if (f.keyInside) return view(f.live && f.unlock && phoneReady && !status.blockedBy ?
@@ -2399,6 +2399,16 @@ var RemoteAccess = (function () {
         simple.focus = '';
         if (lost) (target && !target.hidden ? target : el('raSimpleOn')).focus();
     }
+    /** The row of a setting, with a place for the shell's "Changed from default" tag: the classic names have none. */
+    function customRow(id) {
+        var row = el(id).closest('.ra-rule, .ra-view-controls');
+        if (!row.querySelector('.setting-name')) {
+            var copy = row.querySelector('strong').parentNode, slot = document.createElement('span');
+            slot.className = 'setting-name ra-custom-slot';
+            copy.insertBefore(slot, copy.lastElementChild);
+        }
+        return row;
+    }
     /** "Custom settings active": hidden settings that still act. */
     function reportCustomized(f) {
         var shell = window.OverdriveAppShell, c = state.config;
@@ -2421,7 +2431,7 @@ var RemoteAccess = (function () {
         check('raNotifyTelegram', c.notifyTelegram === true);
         if (ids.join() === simple.custom) return;
         simple.custom = ids.join();
-        shell.setCustomized('remoteAccess', ids.map(el));
+        shell.setCustomized('remoteAccess', ids.map(customRow));
     }
     /** The reply is already on screen; keep it in an advanced form with unsaved edits too, or Save rules would undo the tap. */
     function keepInDraft(patch, address) {
@@ -2517,6 +2527,17 @@ var RemoteAccess = (function () {
             if (f.keyOnly) patch.keyFobLockEnabled = true;
             if (f.live) words.push(tr('simple_warn_away', 'If you are already away, it can lock now.'));
             return askThenWrite(tr('simple_ask_lock', 'Lock as you walk away?'), words, tr('simple_turn_on', 'Turn on'), patch);
+        });
+    }
+    /** The radio can be the last thing that holds the phones back: turning it on arms them. */
+    function simpleKeepOn() {
+        return simpleFresh(function () {
+            if (state.config.keepBluetoothOn === true) return null;
+            var f = simpleFacts(), patch = { keepBluetoothOn: true };
+            var words = f.live && f.phone && !f.unavailable ? warnings(f.lock, f.unlock, true) : [];
+            if (!words.length) return simpleWrite(patch);
+            if (f.lock) words.push(tr('simple_warn_away', 'If you are already away, it can lock now.'));
+            return askThenWrite(tr('simple_ask_keep_on', 'Keep Bluetooth on while parked?'), words, tr('simple_keep_on', 'Keep it on'), patch);
         });
     }
     function simpleKey(on) {

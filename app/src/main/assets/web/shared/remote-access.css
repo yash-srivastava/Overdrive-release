@@ -419,6 +419,10 @@ html[data-app-shell="1"] .ra-body { padding-top: 16px; }
 
 /* New interface (#1944): .rec-new (one-page.css), then the classic cards as advanced options. */
 html:not([data-od-ui]) .ra-new-only { display: none; }
+/* Holds the "Changed from default" tag, shown only with it. */
+.ra-custom-slot { display: none; }
+html[data-od-ui="simple"] .ra-custom-slot.od-custom-named { display: flex; }
+.ra-page .ra-custom-slot > .setting-badge { margin-left: 0; margin-right: 0; }
 /* A foldable group there; in classic it is not a box at all. */
 html:not([data-od-ui]) .ra-body > .ra-fold { margin: 0; padding: 0; overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
 html:not([data-od-ui]) .ra-fold > .card-header { display: none; }
