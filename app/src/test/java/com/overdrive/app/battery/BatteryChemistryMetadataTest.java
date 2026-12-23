@@ -21,7 +21,7 @@ import java.util.Set;
 public class BatteryChemistryMetadataTest {
     private static final Set<String> EXPECTED_MODELS = new HashSet<>(Arrays.asList(
             "seal", "sealion7", "seal-u", "seal-u-dmi", "dolphin", "atto3",
-            "atto3-evo", "atto2", "han", "tang", "m6", "seagull", "destroyer",
+            "atto3-evo", "atto2", "atto2-dmi-7-8", "atto2-dmi-18", "han", "tang", "m6", "seagull", "destroyer",
             "shark", "seal6-ev", "qin-l-dmi", "song-plus-ev"));
     private static final Map<String, String> EXPECTED_MODEL_SOURCES = new HashMap<>();
 
@@ -34,6 +34,9 @@ public class BatteryChemistryMetadataTest {
         EXPECTED_MODEL_SOURCES.put("atto3", "https://www.byd.com/content/dam/byd-site/eu/product/atto3/BYD%20ATTO%203%20Leaflet.pdf");
         EXPECTED_MODEL_SOURCES.put("atto3-evo", "https://media.byd.com/byd-launches-the-new-atto-3-evo-in-europe-more-range-more-power-and-more-technology/?lang=eng");
         EXPECTED_MODEL_SOURCES.put("atto2", "https://www.byd.com/es-es/vehiculos-electricos/atto-2.html");
+        String atto2DmiSpec = "https://www.byd.com/material/byd-site/eu/pdfs/atto2-dmi/ATTO%202%20DM-i-1125-BPS-EN-V1.pdf";
+        EXPECTED_MODEL_SOURCES.put("atto2-dmi-7-8", atto2DmiSpec);
+        EXPECTED_MODEL_SOURCES.put("atto2-dmi-18", atto2DmiSpec);
         EXPECTED_MODEL_SOURCES.put("han", "https://www.byd.com/content/dam/byd-site/de/product/han/BYD%20HAN%20.pdf");
         EXPECTED_MODEL_SOURCES.put("tang", "https://media.byd.com/all-new-pure-electric-suv-byd-tang-advances-sustainable-goals-at-uefa-euro-2024tm/?lang=eng");
         EXPECTED_MODEL_SOURCES.put("m6", "https://www.byd.com/material/byd-site/sg/2025-m6/BYD-M6-SPEC-SHEET.pdf");
@@ -48,7 +51,7 @@ public class BatteryChemistryMetadataTest {
     @Test
     public void everySupportedConfigurationHasManufacturerEvidenceAndResolvesLfp() throws Exception {
         JSONObject manifest = manifest();
-        assertEquals(22, manifest.getInt("version"));
+        assertEquals(23, manifest.getInt("version"));
 
         JSONArray models = manifest.getJSONArray("models");
         Set<String> actual = new HashSet<>();
