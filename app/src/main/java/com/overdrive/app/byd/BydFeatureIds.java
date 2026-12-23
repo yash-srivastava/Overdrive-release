@@ -290,6 +290,11 @@ public final class BydFeatureIds {
             resolveOrFallback("Charging.CHARGING_PREHEAT_STATUS", UNRESOLVED_ID);
     public static final int CHARGING_PREHEAT_FUNCTION_CONFIG =
             resolveOrFallback("Charging.CHARGING_PREHEAT_FUNCTION_CONFIG", UNRESOLVED_ID);
+    // The stock Charging preheat switch writes SET (1 on, 2 off) and offers it only while PERMIT is 0.
+    public static final int CHARGING_PREHEAT_SET =
+            resolveOrFallback("Charging.CHARGING_PREHEAT_SET", UNRESOLVED_ID);
+    public static final int CHARGING_PREHEAT_PERMIT =
+            resolveOrFallback("Charging.CHARGING_PREHEAT_PERMIT", UNRESOLVED_ID);
     public static final int BODYWORK_PREHEAT_REPORT_ONLINE =
             resolveOrFallback("Bodywork.BODYWORK_ONLINE_HAS_0x034700", UNRESOLVED_ID);
     public static final int CHARGING_WIRELESS_STATE = resolveOrFallback("Charging.WIRELESS_CHARGING_STATE", 1105199113);

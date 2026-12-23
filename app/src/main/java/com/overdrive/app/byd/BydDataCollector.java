@@ -9932,6 +9932,38 @@ public class BydDataCollector {
         return state;
     }
 
+    /**
+     * Battery preheating on the head unit itself, where the stock Charging settings offer it: CHARGING_PREHEAT_SET 1 (on)
+     * or 2 (off), on only while CHARGING_PREHEAT_PERMIT is 0. False sends the request on to BYD Cloud.
+     */
+    public boolean setBatteryPreheat(boolean on) {
+        String refused = batteryPreheatRefusal(on);
+        if (refused != null) {
+            logger.info("setBatteryPreheat(" + on + "): not on the head unit, " + refused);
+            return false;
+        }
+        int code = BydDeviceHelper.sendSetCommandRaw(chargingDevice, BydFeatureIds.CHARGING_PREHEAT_SET, on ? 1 : 2);
+        logger.info("setBatteryPreheat(" + on + "): CHARGING_PREHEAT_SET -> " + code);
+        return code == 0;
+    }
+
+    private String batteryPreheatRefusal(boolean on) {
+        if (chargingDevice == null || isDiLink5Vehicle() || isPhevPublic()
+                || !BydFeatureIds.isResolved(BydFeatureIds.CHARGING_PREHEAT_SET)) return "no switch on this car";
+        // A car without the feature reads 0 for all of it, the permit too: the status is what tells them apart.
+        int state = readBatteryPreheatState();
+        if (state < 0 || state > 3) return "no switch on this car (status " + state + ")";
+        BydVehicleData now = getData();
+        boolean awake = now != null && now.powerLevel >= 2
+                || com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                && com.overdrive.app.monitor.AccMonitor.isAccOn();
+        if (!awake) return "the car is asleep";
+        if (now != null && now.chargingGunState >= 2 && now.chargingGunState <= 4) return "a charging cable is connected";
+        if (!on) return null;
+        int permit = readPreheatFeature(chargingDevice, BydFeatureIds.CHARGING_PREHEAT_PERMIT);
+        return permit == 0 ? null : "CHARGING_PREHEAT_PERMIT=" + permit;
+    }
+
     private int readPreheatFeature(Object device, int featureId) {
         if (device == null || !BydFeatureIds.isResolved(featureId)) return BydVehicleData.UNAVAILABLE;
         int value = BydManagerChannel.getInt(context, device, featureId);
