@@ -26,7 +26,16 @@ class LocationStarterActivity : Activity() {
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
+        startLocationServiceAndFinish()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // singleTask launches can deliver the restart to the existing activity.
+        startLocationServiceAndFinish()
+    }
+
+    private fun startLocationServiceAndFinish() {
         Log.i(TAG, "Location starter activity launched")
         
         // Start location sidecar service

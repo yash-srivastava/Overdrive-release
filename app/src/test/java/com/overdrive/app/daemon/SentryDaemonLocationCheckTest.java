@@ -62,6 +62,25 @@ public class SentryDaemonLocationCheckTest {
         assertFalse(SentryDaemon.isActivityManagerUnavailable("Error: Activity not started"));
     }
 
+    @Test public void silentStarterHandlesBothCreationAndRedeliveredIntents() throws Exception {
+        String rel = "app/src/main/java/com/overdrive/app/ui/LocationStarterActivity.kt";
+        File f = new File(rel).exists() ? new File(rel) : new File("..", rel);
+        String src = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+
+        int create = src.indexOf("override fun onCreate(");
+        int redelivery = src.indexOf("override fun onNewIntent(", create);
+        int start = src.indexOf("private fun startLocationServiceAndFinish()", redelivery);
+        int pause = src.indexOf("override fun onPause()", start);
+        assertTrue(create >= 0 && redelivery > create && start > redelivery && pause > start);
+        assertTrue(src.substring(create, redelivery).contains("startLocationServiceAndFinish()"));
+        assertTrue(src.substring(redelivery, start).contains("super.onNewIntent(intent)"));
+        assertTrue(src.substring(redelivery, start).contains("startLocationServiceAndFinish()"));
+        String helper = src.substring(start, pause);
+        assertTrue(helper.contains("startForegroundService(serviceIntent)"));
+        assertTrue(helper.contains("startService(serviceIntent)"));
+        assertTrue(helper.contains("finish()"));
+    }
+
     @Test public void controlSocketIsClaimedBeforePidAndDeviceSideEffects() throws Exception {
         String rel = "app/src/main/java/com/overdrive/app/daemon/SentryDaemon.java";
         File f = new File(rel).exists() ? new File(rel) : new File("..", rel);
