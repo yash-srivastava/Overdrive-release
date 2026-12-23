@@ -436,6 +436,10 @@ public class AccMonitor {
             // ACC-on starts the start-up hold for non-critical work; ACC-off ends every hold (posts and returns).
             com.overdrive.app.priority.ReversePriority.onAcc(isAccOn);
         } catch (Throwable ignored) {}
+        // Camp mode puts back what it switched off as soon as the car comes on.
+        try {
+            com.overdrive.app.byd.CampMode.onAccEdge(isAccOn);
+        } catch (Throwable ignored) {}
         if (!isAccOn) {
             // Load-bearing ordering for BOTH legacy and DI5: every map/app stop
             // below may physically retire the OEM projection source. Detach
