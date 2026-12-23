@@ -526,6 +526,8 @@ public class StorageManager {
     private boolean writeFaultRemountLoaded = false;          // under writeFaultLock
     // "SD"/"USB" while that volume is being remounted: other mount callers fail fast.
     private volatile String writeFaultRemountClass = null;
+    // Reader request count when the SD card was found stuck; -1 = not stuck. It stays frozen until a re-enumeration.
+    private volatile long sdStuckAtRequests = -1;
     private final java.util.concurrent.atomic.AtomicReferenceArray<WriteTest> writeTests =
             new java.util.concurrent.atomic.AtomicReferenceArray<>(2);
 
@@ -1403,6 +1405,7 @@ public class StorageManager {
         if (sdCameOnline || sdMoved) {
             unreadableSdRetry.reset();  // a later drop starts the back-off over
             sdUnreadableVolumeId = null;
+            sdStuckAtRequests = -1;
         }
         if (sdCameOnline || usbCameOnline || sdMoved || usbMoved) {
             if (sdCameOnline || sdMoved) onVolumeOnlineForWriteFault(StorageType.SD_CARD);
@@ -2356,6 +2359,11 @@ public class StorageManager {
                     }
                     if (unreadable == null) {
                         unreadableSdRetry.onNoCandidate(android.os.SystemClock.elapsedRealtime());
+                    } else if (isSdStillStuck(sdIoCounters(unreadable[0]))) {
+                        // `sm mount` can't help; it only makes Android report the card unmountable again.
+                        unreadableSdRetry.startTry();
+                        unreadableSdRetry.onFailure(android.os.SystemClock.elapsedRealtime());
+                        logDebug("SD volume " + unreadable[0] + " is still stuck — not remounted");
                     } else {
                         int tryNumber = unreadableSdRetry.startTry();
                         unreadableSdRetryRunning = true;
@@ -2403,6 +2411,7 @@ public class StorageManager {
                 // loops ran UNBOUNDED before waitForBounded, so a vold that
                 // hung without closing its pipe blocked here forever while
                 // holding mountLock.
+                long[] ioBefore = uuidlessSdVolume != null ? sdIoCounters(volumeId) : null;
                 Process mountProcess = Runtime.getRuntime().exec(new String[]{"sm", "mount", volumeId});
                 ProcessLines mountOut = readProcessLinesBounded(
                     mountProcess, true, 8_000, "sm mount " + volumeId);
@@ -2418,6 +2427,8 @@ public class StorageManager {
                     volumeUuid = smRefusedMount(exitCode) ? null : awaitUuidAfterMount(volumeId);
                     if (volumeUuid != null) {
                         logInfo("SD volume " + volumeId + ": vold read filesystem UUID " + volumeUuid);
+                    } else {
+                        checkSdStuck(volumeId, ioBefore);
                     }
                 }
 
@@ -2482,8 +2493,10 @@ public class StorageManager {
         }
         if (uuidlessSdVolume != null) {  // the retry above did not mount it
             long delayMs = unreadableSdRetry.onFailure(android.os.SystemClock.elapsedRealtime());
-            logWarn("SD volume " + uuidlessSdVolume + " still can't be mounted — next try in "
-                + (delayMs / 1000) + "s");
+            if (!isSdStillStuck(sdIoCounters(uuidlessSdVolume))) {
+                logWarn("SD volume " + uuidlessSdVolume + " still can't be mounted — next try in "
+                    + (delayMs / 1000) + "s");
+            }
         }
 
         // TODO: USB has no analogous kernel-level fallback. /sys/class/mmc_host
@@ -3199,8 +3212,7 @@ public class StorageManager {
     static String sdAbsentWatchdogMessage(int attempt, String unreadableVolumeId) {
         if (unreadableVolumeId != null) {
             return "SD card watchdog: card " + unreadableVolumeId + " is in the reader but Android can't"
-                + " read it (attempt #" + attempt + ") — asking vold to read it again with back-off;"
-                + " restarting the head unit also makes it re-read the card";
+                + " read it (attempt #" + attempt + ") — restarting the head unit makes it re-read the card";
         }
         return "SD card watchdog: card is not on the bus (attempt #" + attempt + ") — remounting every"
             + " ~5 min until it reappears; restarting the head unit usually brings it back";
@@ -6066,6 +6078,10 @@ public class StorageManager {
             clearWriteFault(type, f, card + " path changed", false);
             return;
         }
+        String uuid = new File(f.volumePath).getName();
+        String[] sdRow = type == StorageType.SD_CARD ? publicVolumeRow(p -> p[2].equalsIgnoreCase(uuid)) : null;
+        // Counted from before the write test: the read probe alone may be served from the page cache.
+        long[] ioBefore = sdRow != null ? sdIoCounters(sdRow[0]) : null;
         String[] failure = new String[1];
         int result = writeTest(type, f.testDir, failure);
         if (failure[0] != null) f.reason = failure[0];
@@ -6107,9 +6123,71 @@ public class StorageManager {
         }
         logWarn(card + " still refuses writes (" + f.testDir + writeTestReason(failure[0])
             + "); next re-test in " + delayMs / 1000 + " s");
+        if (conclusive && ioBefore != null && probeSdStuck(f, sdRow[0], ioBefore)) return;  // the driver was told; a remount can't help
         // Alert only once a re-test confirms it, so a one-off glitch stays silent.
         if (alert) notifyWriteFault(type, f);
         if (conclusive) requestWriteFaultRecovery(type, "re-test");
+    }
+
+    /** Whether the failed write test, or else a read, shows I/O that never reaches the reader. */
+    private boolean probeSdStuck(WriteFault f, String volumeId, long[] before) {
+        if (!isIoClassWriteFailure(f.reason)) return false;
+        if (isSdStillStuck(sdIoCounters(volumeId)) || checkSdStuck(volumeId, before)) return true;
+        readProbe(f.testDir, f.volumePath);
+        return checkSdStuck(volumeId, before);
+    }
+
+    private boolean isSdStillStuck(long[] io) {
+        return io != null && io[1] == sdStuckAtRequests;
+    }
+
+    /** True when the I/O since {@code before} failed inside the kernel; tells the driver once per outage. */
+    private boolean checkSdStuck(String volumeId, long[] before) {
+        long[] after = sdIoCounters(volumeId);
+        if (!failedBeforeReader(before, after)) return false;
+        boolean first = sdStuckAtRequests == -1;
+        sdStuckAtRequests = after[1];
+        logWarn("SD volume " + volumeId + " is stuck: " + (after[0] - before[0])
+            + " I/Os ended without a request to the card reader — not remounting it; only a head unit"
+            + " restart brings it back");
+        if (first) notifySdStuck();
+        return true;
+    }
+
+    /** I/O counters of the disk behind an SD volume id, or null (see {@link #scsiIoCounters}). */
+    private static long[] sdIoCounters(String volumeId) {
+        int[] dev = parsePublicVolumeDevice(volumeId);
+        if (dev == null) return null;
+        try {
+            File node = new File("/sys/dev/block/" + dev[0] + ":" + dev[1]).getCanonicalFile();
+            return scsiIoCounters(new File(node, "partition").exists() ? node.getParentFile() : node);
+        } catch (java.io.IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * {I/Os the block layer completed, requests sent to the device, requests it answered}, or null when
+     * unknown (not a SCSI disk) or when the kernel can clear a media change itself (it has an events
+     * file): a remount may work there.
+     */
+    static long[] scsiIoCounters(File disk) {
+        String[] names = disk.list();
+        if (names == null || java.util.Arrays.asList(names).contains("events")) return null;
+        try {
+            long requests = Long.decode(readSysfsLine(disk, "device/iorequest_cnt"));
+            long answered = Long.decode(readSysfsLine(disk, "device/iodone_cnt"));
+            String[] stat = readSysfsLine(disk, "stat").split("\\s+");  // [0] reads, [4] writes
+            return new long[]{Long.parseLong(stat[0]) + Long.parseLong(stat[4]), requests, answered};
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** I/Os completed while the device neither got nor answered a request: the kernel failed them itself. */
+    static boolean failedBeforeReader(long[] before, long[] after) {
+        return before != null && after != null
+                && after[0] - before[0] >= 2 && after[1] == before[1] && after[2] == before[2];
     }
 
     /** Clears type's latch iff it is still {@code f}; a passed re-test arms flap detection. */
@@ -6120,6 +6198,7 @@ public class StorageManager {
             int i = type == StorageType.USB ? 1 : 0;
             writeFaultClearedAtMs[i] = passedRetest ? android.os.SystemClock.elapsedRealtime() : 0;
             writeFaultClearedDelayMs[i] = f.retestDelayMs;
+            if (passedRetest && i == 0) sdStuckAtRequests = -1;
         }
         logInfo("Write fault cleared (" + why + "): " + f.testDir);
         markStorageDirty();  // idle gate: the pools rescope back to the card
@@ -6263,12 +6342,14 @@ public class StorageManager {
                 logRemountSkip(i, card + " remount skipped: the mounted volumes changed");
                 return;
             }
+            long[] ioBefore = sd ? sdIoCounters(volumeId) : null;
             readable = readProbe(f.testDir, f.volumePath);
             if (readable == null || readable) {
                 logRemountSkip(i, card + " remount skipped: "
                     + readProbeSkipReason(readable));
                 return;
             }
+            if (isSdStillStuck(ioBefore) || checkSdStuck(volumeId, ioBefore)) return;
             holder = findOverdriveFileHolderBounded(uuid);
             if (holder != null) {
                 logRemountSkip(i, card + " remount skipped: " + holder);
@@ -6773,6 +6854,23 @@ public class StorageManager {
                     data));
         } catch (Throwable t) {
             logDebug("Write-fault notification failed: " + t.getMessage());
+        }
+    }
+
+    /** Same type and tag as the write-fault alert, which it replaces. */
+    private void notifySdStuck() {
+        try {
+            com.overdrive.app.notifications.NotificationBus.get().publish(
+                new com.overdrive.app.notifications.NotificationEvent(
+                    "storage.write.error",
+                    com.overdrive.app.notifications.NotificationEvent.Severity.WARN,
+                    com.overdrive.app.server.Messages.get("notifications.storage_stuck_title_sd"),
+                    com.overdrive.app.server.Messages.get("notifications.storage_stuck_body_sd"),
+                    "storage-write-fault-sd",
+                    "/storage.html",
+                    new JSONObject().put("volume", StorageType.SD_CARD.name())));
+        } catch (Throwable t) {
+            logDebug("Stuck-card notification failed: " + t.getMessage());
         }
     }
 
