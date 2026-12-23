@@ -160,6 +160,9 @@ public class BydEvent {
     // condition can match a specific phone — the BT analogue of WIFI_SSID.
     public static final EventData BT_STATE = new EventData("btState");
     public static final EventData BT_DEVICE_NAME = new EventData("btDeviceName");
+    // The Google account of the seat position applied last ("" when it has none), published by
+    // PositionsApiHandler on every apply, so an automation can forward it to apps.
+    public static final EventData SEAT_POSITION_GOOGLE_ACCOUNT = new EventData("seatPositionGoogleAccount");
     // Published by SafeLocationManager on a geofence transition: the name of the
     // zone the car is currently inside, or "none" when outside every zone. Lets an
     // automation trigger on entering/leaving a map-picked location (the same zones

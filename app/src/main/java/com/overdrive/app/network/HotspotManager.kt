@@ -615,7 +615,7 @@ object HotspotManager {
             onResult?.invoke(false, "not initialised")
             return
         }
-        val ok = stopTethering(ctx)
+        val ok = stopAccessPoint(ctx)
         // Order matters: drop the tunnel inbound BEFORE the relay goes away, so the
         // config is rewritten while its detour target still exists.
         syncClientTunnelOff()
@@ -695,15 +695,49 @@ object HotspotManager {
         }
     }
 
-    private fun stopTethering(ctx: Context): Boolean {
+    /**
+     * Turns the access point off and checks that it went. Android 11 and later drop a refused stop without
+     * saying so, so a hotspot still up afterwards is stopped by the daemon: its shell user holds the
+     * tethering permission (#2524).
+     */
+    private fun stopAccessPoint(ctx: Context): Boolean {
+        // The same app-op the start needs; a hotspot the car itself turned on may never have asked for it.
+        grantWriteSettingsAppop()
+        return HotspotStop.run(
+            stop = { stopTethering(ctx) },
+            stopAsShell = { log.warn(TAG, "hotspot still on after stopTethering; daemon: ${stopThroughDaemon()}") },
+            awaitOff = {
+                HotspotStop.awaitOff(::readApState, STOP_WAIT_MS, android.os.SystemClock::elapsedRealtime, Thread::sleep)
+            },
+        )
+    }
+
+    private fun stopTethering(ctx: Context) {
         try {
-            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) ?: return false
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) ?: return
             val method = cm.javaClass.getMethod("stopTethering", Int::class.javaPrimitiveType)
             method.invoke(cm, TETHERING_WIFI)
-            return true
         } catch (t: Throwable) {
-            log.warn(TAG, "stopTethering failed: ${t.message}")
-            return false
+            log.warn(TAG, "stopTethering failed: ${(t.cause ?: t).message}")
+        }
+    }
+
+    /** The daemon's answer to POST /api/hotspot/stop-as-shell, or why there was none. */
+    private fun stopThroughDaemon(): String {
+        return try {
+            val c = java.net.URL("http://127.0.0.1:8080/api/hotspot/stop-as-shell").openConnection() as java.net.HttpURLConnection
+            c.requestMethod = "POST"
+            c.connectTimeout = 2_000
+            c.readTimeout = 6_000
+            try {
+                val body = (if (c.responseCode == 200) c.inputStream else c.errorStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                "HTTP ${c.responseCode} ${body.take(200)}"
+            } finally {
+                c.disconnect()
+            }
+        } catch (t: Throwable) {
+            "no answer (${t.javaClass.simpleName})"
         }
     }
 
@@ -1692,4 +1726,6 @@ object HotspotManager {
 
     const val AP_GATEWAY = "192.168.43.1"
     private const val DEFAULT_AP_IFACE = "wlan0"
+    /** How long the access point may take to go down before the stop counts as refused. */
+    private const val STOP_WAIT_MS = 4_000L
 }

@@ -712,7 +712,7 @@ public final class SafeKeepApi {
     private static boolean retry(Engine e, String body, OutputStream out) throws Exception {
         JSONObject j = new JSONObject(safe(body));
         int n;
-        if (j.optBoolean("all", false)) n = e.ledger.retryFailed(j.optString("dest", "").isEmpty() ? null : j.optString("dest"));
+        if (j.optBoolean("all", false)) n = e.ledger.retryFailed(e.cfg, j.optString("dest", "").isEmpty() ? null : j.optString("dest"));
         else n = e.ledger.retryItem(j.optLong("id"));
         e.wake();
         return json(out, new JSONObject().put("success", true).put("count", n));

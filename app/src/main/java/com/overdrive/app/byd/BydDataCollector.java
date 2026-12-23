@@ -901,15 +901,6 @@ public class BydDataCollector {
     }
 
     /**
-     * DiLink 5 keeps the statistic distances (odometer, EV/HEV split) in the car's display unit:
-     * km per reported unit from car_service MILEAGE_UNIT, 1 off DiLink 5 or while the car names none.
-     */
-    public static double diLink5StatisticKmPerUnit() {
-        Boolean miles = CarSvcTelemetry.distanceUnitMilesForIngress(SystemClock.elapsedRealtime());
-        return Boolean.TRUE.equals(miles) ? MILES_TO_KM : 1.0;
-    }
-
-    /**
      * #2288: the producer's DiLink 5 statistic ranges are in the car's display unit, and car_service names that
      * unit (MILEAGE_UNIT, 2 = miles). Converts them to km once, at the ingress, and clears the mark. A range
      * from elsewhere (the cloud) carries no mark, and an unknown unit leaves the reading as it was (km).
@@ -922,18 +913,44 @@ public class BydDataCollector {
             d = d.toBuilder().currentTripMileageKm(Double.NaN).tripDistanceUnit(0)
                     .buildPreservingTimestamp();
         }
-        if (d == null || !d.rangeInCarUnit) return d;
-        BydVehicleData.Builder b = d.toBuilder().rangeInCarUnit(false);
+        if (d == null || (!d.rangeInCarUnit && !d.mileageInCarUnit)) return d;
+        BydVehicleData.Builder b = d.toBuilder().rangeInCarUnit(false).mileageInCarUnit(false);
         if (Boolean.TRUE.equals(miles)) {
-            if (d.elecRangeKm != BydVehicleData.UNAVAILABLE && d.elecRangeKm >= 0) {
-                b.elecRangeKm((int) Math.round(d.elecRangeKm * MILES_TO_KM));
+            if (d.rangeInCarUnit) {
+                b.elecRangeKm(milesToKm(d.elecRangeKm)).fuelRangeKm(milesToKm(d.fuelRangeKm));
             }
-            if (d.fuelRangeKm != BydVehicleData.UNAVAILABLE && d.fuelRangeKm >= 0) {
-                b.fuelRangeKm((int) Math.round(d.fuelRangeKm * MILES_TO_KM));
+            // #2598: the odometer and its EV/HEV split come from the same statistic device.
+            if (d.mileageInCarUnit) {
+                b.totalMileageKm(milesToKm(d.totalMileageKm)).evMileageKm(milesToKm(d.evMileageKm))
+                        .hevMileageKm(milesToKm(d.hevMileageKm));
             }
         }
         return b.build();
     }
+
+    /** Whole miles as whole km; an unavailable (or negative) reading stays as it is. */
+    private static int milesToKm(int miles) {
+        return miles == BydVehicleData.UNAVAILABLE || miles < 0 ? miles : (int) Math.round(miles * MILES_TO_KM);
+    }
+
+    /**
+     * The odometer register's own count behind a snapshot's {@code totalMileageKm}, for readers that
+     * compare it with other readings in the register's unit. A DiLink 5 register counts whole units, and
+     * a mile is longer than a km, so rounding gets the exact count back from the rounded km.
+     */
+    static double odometerRegister(int totalMileageKm, double appliedFactor, boolean wholeUnits) {
+        double count = totalMileageKm / appliedFactor;
+        return wholeUnits ? Math.rint(count) : count;
+    }
+
+    /** {@link #odometerRegister(int, double, boolean)} with the factor this car's odometer was converted with. */
+    public double odometerRegister(int totalMileageKm) {
+        double applied = getAppliedStatisticDistanceFactor();
+        return applied > 0 ? odometerRegister(totalMileageKm, applied, isDiLink5Vehicle()) : totalMileageKm;
+    }
+
+    // DiLink 5: km per unit the last accepted producer message's odometer was converted with.
+    private volatile double diLink5OdometerFactor = 1.0;
 
     /** Below this state of charge a battery-electric car may really show 0 km electric range. */
     static final double DILINK5_ZERO_RANGE_MIN_SOC_PERCENT = 5.0;
@@ -982,12 +999,13 @@ public class BydDataCollector {
                         && isDiLink5DynamicObservationFresh(
                                 nowElapsed, dynamicsObservedAtElapsedMs)
                         ? dynamicsObservedAtElapsedMs : 0L;
+        Boolean carMiles = incoming.rangeInCarUnit || incoming.mileageInCarUnit || incoming.tripDistanceUnit != 0
+                ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null;
         BydVehicleData acceptedIncoming = withoutDiLink5ImpossibleZeroRange(
                 withDiLink5CarDistanceUnit(withDiLink5CloudCabinFallback(
                         acceptedDynamicsObservedAt > 0L
                                 ? incoming : clearStaleDiLink5DrivingFields(incoming)),
-                        incoming.rangeInCarUnit || incoming.tripDistanceUnit != 0
-                                ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null),
+                        carMiles),
                 fuelCapableHybridAsProbed());
         int[] normalizedDoorStates = normalizeDiLink5DoorStates(doorStates);
         DiLink5DoorSafetySnapshot doorSafety = DiLink5DoorSafetySnapshot.fromBridge(
@@ -1067,6 +1085,9 @@ public class BydDataCollector {
             diLink5TelemetrySequence = sequence;
             diLink5BridgeReceivedAtElapsedMs = sampleElapsed;
             diLink5DynamicsObservedAtElapsedMs = acceptedDynamicsObservedAt;
+            if (incoming.mileageInCarUnit) {
+                diLink5OdometerFactor = Boolean.TRUE.equals(carMiles) ? MILES_TO_KM : 1.0;
+            }
             previous = snapshot.getAndSet(acceptedIncoming);
             observeDiLink5CabinCpd(acceptedIncoming, sampleElapsed);
             diLink5BridgeConsumer = true;
@@ -3641,7 +3662,8 @@ public class BydDataCollector {
      * applied.
      */
     public double getAppliedStatisticDistanceFactor() {
-        return statisticDistanceFactor(isDiLink5Vehicle(), distanceToKmFactor);
+        return isDiLink5Vehicle() ? diLink5OdometerFactor
+                : statisticDistanceFactor(false, distanceToKmFactor);
     }
 
     /**
@@ -8368,6 +8390,13 @@ public class BydDataCollector {
                     double phm = ((Number) fuelPhm).doubleValue();
                     if (!Double.isNaN(phm) && phm >= 0 && phm <= 51.1) b.avgFuelConPer100Km(phm);
                 }
+            }
+
+            // The odometer and its split, in the car's unit on DiLink 5 (#2598); the daemon converts them.
+            if (diLink5 && (b.totalMileageKm != BydVehicleData.UNAVAILABLE
+                    || b.evMileageKm != BydVehicleData.UNAVAILABLE
+                    || b.hevMileageKm != BydVehicleData.UNAVAILABLE)) {
+                b.mileageInCarUnit(true);
             }
 
             // ==================== ELECTRIC DRIVING RANGE ====================
@@ -15208,7 +15237,8 @@ public class BydDataCollector {
             }
 
             // Odometer — only if SDK returned UNAVAILABLE
-            if (b.totalMileageKm == BydVehicleData.UNAVAILABLE && cs.hasTotalMileage())
+            // (and never beside an EV/HEV split still in the car's own unit, #2598).
+            if (b.totalMileageKm == BydVehicleData.UNAVAILABLE && !b.mileageInCarUnit && cs.hasTotalMileage())
                 b.totalMileageKm(cs.totalMileageKm);
 
             // Air quality — only if SDK returned UNAVAILABLE, and only the cabin's: the cloud's
@@ -16253,7 +16283,8 @@ public class BydDataCollector {
                                 isDiLink5Vehicle(), distanceToKmFactor);
                         publishNonChargingSnapshot(current.toBuilder()
                                 .totalMileageKm((int) Math.round(
-                                        normalizeRawTotalMileage(raw) * factor)).build());
+                                        normalizeRawTotalMileage(raw) * factor))
+                                .mileageInCarUnit(isDiLink5Vehicle() || current.mileageInCarUnit).build());
                     }
                 }
             } catch (Exception ignored) {}
@@ -16269,7 +16300,8 @@ public class BydDataCollector {
                         double factor = statisticDistanceFactor(
                                 isDiLink5Vehicle(), distanceToKmFactor);
                         publishNonChargingSnapshot(current.toBuilder()
-                                .evMileageKm((int) Math.round(raw * factor)).build());
+                                .evMileageKm((int) Math.round(raw * factor))
+                                .mileageInCarUnit(isDiLink5Vehicle() || current.mileageInCarUnit).build());
                     }
                 }
             } catch (Exception ignored) {}
