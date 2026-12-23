@@ -1073,6 +1073,7 @@ final class Engine {
                     }
                 }
             }
+            if (failed > 0) failed = ledger.countFailed(c, SafeKeepConfig.Lane.parse(lane));
             backlog.put(lane, new JSONObject().put("count", n).put("bytes", bytes).put("failed", failed));
         }
         o.put("backlog", backlog);
