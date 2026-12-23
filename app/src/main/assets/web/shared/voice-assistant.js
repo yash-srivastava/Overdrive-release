@@ -56,6 +56,7 @@
         mic_source_voice_recognition: 'Voice recognition',
         mic_source_voice_communication: 'Voice communication (echo cancelling)',
         mic_source_hint: 'Voice communication may let the car cancel its own speakers so the wake word is heard over music. Try it if OverDrive misses you while media plays.',
+        mic_source_recording_hint: 'Voice recognition and Voice communication share their microphone input with Cabin Audio recordings. Voice processing may change how saved clips sound. If recordings sound muffled, try Standard microphone while parked and compare; this also changes the shared input for the assistant and live listening.',
         enroll_untrained: 'Not trained yet.',
         enroll_trained: 'Trained to your voice {when}.',
         enroll_requested: 'Starting… watch the car screen.',
