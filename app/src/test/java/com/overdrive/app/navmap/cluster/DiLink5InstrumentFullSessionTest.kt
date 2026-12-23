@@ -10,7 +10,7 @@ import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_INSTRUMENT_MO
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_SENT
 import com.overdrive.app.navmap.cluster.ClusterCommDispatcher.Reply
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Lifecycle
-import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MAP_FOCUS_ONLY
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MAP_OPENED
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Owner
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Reclaim
@@ -149,7 +149,7 @@ class DiLink5InstrumentFullSessionTest {
 
         val unmeasured = FakeIo()
         assertTrue(Lifecycle(unmeasured) { logs += it }.reclaim(Reclaim.MAP_FOCUS, 7L, openGeneration = 7L))
-        assertEquals(listOf(MAP_FOCUS_ONLY), unmeasured.sends)
+        assertEquals(listOf(MAP_OPENED), unmeasured.sends)
         assertTrue("no owner open, nothing journaled", unmeasured.commands.isEmpty() && unmeasured.writes.isEmpty())
         assertEquals(listOf("Instrument map focus request on an unmeasured build generation=7 sent=true result=sent"), logs)
     }
@@ -188,19 +188,19 @@ class DiLink5InstrumentFullSessionTest {
             io.nextReply = reply
             assertFalse(lifecycle.reassertMapFocus(7L, 7L))
         }
-        assertEquals(List(4) { MAP_FOCUS_ONLY }, io.sends)
+        assertEquals(List(4) { MAP_OPENED }, io.sends)
         assertEquals(listOf("app_unavailable", "broadcast_denied", "expired", "sent"),
             logs.takeLast(4).map { it.substringAfter(" generation=7 sent=false result=") })
         assertTrue(io.commands.isEmpty() && io.writes.isEmpty())
     }
 
-    /** The map focus sent alone is the measured open's own last message (its content: DiLink5InstrumentFullCommandsTest). */
+    /** The reclaim says what a measured build's open says of its map (its content: DiLink5InstrumentFullCommandsTest). */
     @Test
-    fun mapFocusReclaimSendsTheMeasuredOpensOwnMapFocusMessageAndNothingElse() {
+    fun theReclaimSaysThatTheMapIsUpAndHasTheFocusAndNothingElse() {
         for (open in listOf(owner, owner.copy(savedFullWake = true), owner.copy(savedSimple = true))) {
             val builders = commandBuilders(open)
             assertEquals(open.expectedCommandCount, builders.size)
-            assertSame(builders.last(), MAP_FOCUS_ONLY.single())
+            assertEquals(listOf(builders[1], builders.last()), MAP_OPENED)
         }
     }
 
@@ -1070,17 +1070,31 @@ class DiLink5InstrumentFullSessionTest {
 
     @Test
     fun theSizeBetweenTwoPanelLooksIsReadOnlyWhereItSaysSomething() {
-        val read = mutableListOf<String>()
-        fun now(applies: Boolean, value: () -> String?) =
-            DiLink5InstrumentFullSession.sizeNow(applies) { read += it; value() }
+        var reads = 0
+        fun now(applies: Boolean, value: () -> String?) = DiLink5InstrumentFullSession.sizeNow(applies) { reads++; value() }
         // A measured build's open leaves the setting as it was: it would read as lost all the time.
         assertNull(now(applies = false) { "1" })
-        assertEquals(emptyList<String>(), read)
+        assertEquals(0, reads)
         assertEquals(4, now(applies = true) { "4" })
         assertEquals(1, now(applies = true) { " 1\n" })
         assertNull(now(applies = true) { null })
         assertNull(now(applies = true) { "null" })
         assertNull(now(applies = true) { throw IllegalStateException("no settings") })
-        assertEquals(setOf("moet_extension_navi_display_mode"), read.toSet())
+        assertEquals(5, reads)
+    }
+
+    @Test
+    fun anUnmeasuredSealion7HearsTheSizeTwiceAndThatAMapIsOpen() {
+        val size = DiLink5InstrumentFullSession.Message.SIZE
+        val straight = DiLink5InstrumentFullSession.Message.SIZE_STRAIGHT
+        val up = DiLink5InstrumentFullSession.Message.MAP_UP
+        val focus = DiLink5InstrumentFullSession.Message.MAP_FOCUS
+        assertEquals(listOf(size, straight, up, focus), DiLink5InstrumentFullSession.messages(sealion7 = true, opens = true))
+        // The owner's size going back, a step on the way, or a phone's map that keeps the cluster: the size alone.
+        assertEquals(listOf(size, straight), DiLink5InstrumentFullSession.messages(sealion7 = true, opens = false))
+        // Any other HDMI car keeps to BYD's own request.
+        for (opens in listOf(true, false)) {
+            assertEquals(listOf(size), DiLink5InstrumentFullSession.messages(sealion7 = false, opens = opens))
+        }
     }
 }

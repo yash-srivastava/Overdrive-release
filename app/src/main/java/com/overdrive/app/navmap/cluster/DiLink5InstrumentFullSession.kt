@@ -36,6 +36,8 @@ internal object DiLink5InstrumentFullSession {
     private const val OFF = 1
     private const val SIMPLE = 2
     internal const val FULL = 4
+    /** [presentation]: a map is up in full. */
+    private const val OPEN_FULL = 6
     private val lock = Any()
     private val logger by lazy { DaemonLogger.getInstance("DiLink5InstrumentFull") }
 
@@ -174,8 +176,8 @@ internal object DiLink5InstrumentFullSession {
         }
 
         /**
-         * The CarPlay reclaim where BYD's size request opened the instrument ([NaviSize]): only the open's map focus
-         * ([MAP_FOCUS_ONLY]), for the session [generation] whose open is live ([openGeneration]), on [reassert]'s
+         * The CarPlay reclaim where BYD's size request opened the instrument ([NaviSize]): only what the open says of its map
+         * ([MAP_OPENED]), for the session [generation] whose open is live ([openGeneration]), on [reassert]'s
          * rules. Such an open records no owner, so one in the journal is an older direct open still to be restored.
          */
         fun reassertMapFocus(generation: Long, openGeneration: Long): Boolean {
@@ -185,8 +187,8 @@ internal object DiLink5InstrumentFullSession {
                 !io.accOn() -> "acc_off"
                 else -> null
             }
-            val reply = if (skipped == null) io.dispatch(MAP_FOCUS_ONLY) else null
-            val sent = reply != null && reply.ok() && reply.sent == MAP_FOCUS_ONLY.size
+            val reply = if (skipped == null) io.dispatch(MAP_OPENED) else null
+            val sent = reply != null && reply.ok() && reply.sent == MAP_OPENED.size
             log("Instrument map focus request on an unmeasured build generation=$generation sent=$sent " +
                 "result=${reply?.name() ?: skipped}")
             return sent
@@ -402,9 +404,18 @@ internal object DiLink5InstrumentFullSession {
         return current
     }
 
-    fun start(context: Context, generation: Long, bootId: String, current: () -> Boolean = { true }): Boolean {
+    /** [opens] ([opensMap]): the instrument hears that the session's map is open, which the raised size alone does not say. */
+    fun start(
+        context: Context, generation: Long, bootId: String, opens: Boolean = false, current: () -> Boolean = { true },
+    ): Boolean {
         // BYD's request opened the instrument for this session, or goes on asking ([take]); its close forgets it.
-        if (NaviSize.applies()) return current().also { if (it) NaviSize.openGeneration = generation }
+        if (NaviSize.applies()) return current().also {
+            if (!it) return@also
+            NaviSize.openGeneration = generation
+            if (!opens) return@also
+            NaviSize.openOwed = !NaviSize.take(context, opens = true)
+            logger.info("Instrument told that a map is open: sent=${!NaviSize.openOwed}")
+        }
         if (!Sealion7HdmiProjection.mayOpenInstrumentMode()) return false
         return synchronized(lock) {
             attempt { Lifecycle(RuntimeIo(context)).start(generation, bootId, current) }
@@ -413,23 +424,48 @@ internal object DiLink5InstrumentFullSession {
 
     /**
      * The dash left Full under the running session [generation]: one request for it, in any gear ([Lifecycle.take]). With
-     * [claimMap] ([claimsMap]) the map focus is asked for too, as in a measured build's open: the car that kept leaving
-     * Full had no map with the focus.
+     * [opens] ([opensMap]) the instrument also hears again that a map is open, as in a measured build's open.
      */
-    fun take(context: Context, generation: Long, bootId: String, claimMap: Boolean, current: () -> Boolean): Boolean = when {
-        NaviSize.applies() -> current() && NaviSize.take(context, claimMap)
+    fun take(context: Context, generation: Long, bootId: String, opens: Boolean, current: () -> Boolean): Boolean = when {
+        NaviSize.applies() -> current() && NaviSize.take(context, opens)
         !Sealion7HdmiProjection.mayOpenInstrumentMode() -> false
         else -> synchronized(lock) { attempt { Lifecycle(RuntimeIo(context)).take(generation, bootId, current) } }
     }
 
-    /** Outside the measured builds a Sealion 7's [take] can ask for the map focus too, as its phone-map reclaim does ([reclaimKind]). */
-    fun claimsMap(): Boolean = NaviSize.applies() && Sealion7HdmiProjection.isUnmeasuredSealion7()
+    /** What goes to the instrument outside the measured builds, in this order ([InstrumentNaviSize.Io.send]). */
+    internal enum class Message { SIZE, SIZE_STRAIGHT, MAP_UP, MAP_FOCUS }
+
+    /**
+     * [Message.SIZE] is BYD's own request: it changes the saved setting, which reaches the instrument only when it changes. An
+     * unmeasured Sealion 7 hears the size straight as well, so one asked back right behind the car's own change is never
+     * taken for no change. With [opens] it also hears that a map is up in full and has the focus, as a measured build's open
+     * says. The car's navigation app says so for its own map; where none runs, nobody does, and the instrument keeps its own
+     * picture whatever the setting reads (#1381).
+     */
+    internal fun messages(sealion7: Boolean, opens: Boolean): List<Message> = when {
+        !sealion7 -> listOf(Message.SIZE)
+        opens -> listOf(Message.SIZE, Message.SIZE_STRAIGHT, Message.MAP_UP, Message.MAP_FOCUS)
+        else -> listOf(Message.SIZE, Message.SIZE_STRAIGHT)
+    }
+
+    private fun bundle(message: Message, mode: Int): Bundle = when (message) {
+        Message.SIZE -> ClusterCommContract.displayMode(mode)
+        Message.SIZE_STRAIGHT -> displayModeDirect(mode)
+        Message.MAP_UP -> mapUp()
+        Message.MAP_FOCUS -> mapFocus()
+    }
+
+    /** Outside the measured builds a Sealion 7's [start] and [take] can say that a map is open ([messages]). */
+    fun opensMap(): Boolean = NaviSize.applies() && NaviSize.sealion7()
+
+    /** The word of [start] that a map is open did not reach the instrument, and no later [take] said so. */
+    fun openOwed(generation: Long): Boolean = NaviSize.openOwed && NaviSize.openGeneration == generation
 
     /** [lost]: what the dash last read when that was not Full; outside the measured builds the put-back needs it. */
     fun release(
         context: Context, generation: Long, bootId: String, carPlayHoldsCluster: Boolean = false, lost: Int? = null,
     ): Boolean = restore(context, generation, bootId, carPlayHoldsCluster).also {
-        if (NaviSize.applies()) NaviSize.close(context, lost)
+        if (NaviSize.applies()) NaviSize.close(context, lost, phoneMap = carPlayHoldsCluster)
     }
 
     /** Outside the measured builds: a size an earlier projection still owes goes back, unless another was picked since. */
@@ -442,8 +478,8 @@ internal object DiLink5InstrumentFullSession {
 
     /**
      * The measured builds re-send the direct open ([mayOpen]). Where BYD's size request opens the instrument
-     * ([naviSize]) there is no open to re-send: an unmeasured Android 11 Sealion 7 asks for its map focus alone, any
-     * other head unit for nothing.
+     * ([naviSize]) there is no open to re-send: an unmeasured Android 11 Sealion 7 says again that its map is up and has
+     * the focus ([MAP_OPENED]), any other head unit nothing.
      */
     internal fun reclaimKind(naviSize: Boolean, unmeasuredSealion7: () -> Boolean, mayOpen: () -> Boolean): Reclaim =
         when {
@@ -620,12 +656,14 @@ internal object DiLink5InstrumentFullSession {
      * The size between two panel looks, read in process: no shell, so it can be looked at often. Null where it says nothing
      * (a measured build's open leaves the setting as it was) or could not be read.
      */
-    internal fun sizeNow(applies: Boolean = NaviSize.applies(), read: (String) -> String? = BarSystem::globalGet): Int? =
+    internal fun sizeNow(applies: Boolean = NaviSize.applies(), read: () -> String? = sizeReader::read): Int? =
         if (!applies) null else try {
-            read(ClusterCommContract.INSTRUMENT_MODE_SETTING)?.trim()?.toIntOrNull()
+            read()?.trim()?.toIntOrNull()
         } catch (_: Exception) {
             null
         }
+
+    private val sizeReader = BarSystem.GlobalReader(ClusterCommContract.INSTRUMENT_MODE_SETTING)
 
     private fun readAppSavedMode(context: Context): Int = try {
         Settings.Global.getInt(context.contentResolver, ClusterCommContract.INSTRUMENT_MODE_SETTING, UNKNOWN)
@@ -664,15 +702,16 @@ internal object DiLink5InstrumentFullSession {
     @JvmStatic
     fun commands(owner: Owner): List<Bundle> = commandBuilders(owner).map { it() }
 
-    // The open's map focus; alone, the whole reclaim where BYD's size request opened the instrument.
+    // What the open says of its map; alone, the whole reclaim where BYD's size request opened the instrument.
+    private val mapUp: () -> Bundle = { presentation(OPEN_FULL) }
     private val mapFocus: () -> Bundle = { mapFocusDirect(1) }
-    internal val MAP_FOCUS_ONLY: List<() -> Bundle> = listOf(mapFocus)
+    internal val MAP_OPENED: List<() -> Bundle> = listOf(mapUp, mapFocus)
 
     // The close sends nothing on the car navigation's behalf; finishSavedOff / finishSavedFull restore the mode.
     internal fun commandBuilders(owner: Owner): List<() -> Bundle> = if (owner.closing) {
         listOfNotNull(if (owner.legacyMapFocus) ::abandonMapFocus else null)
     } else {
-        listOf({ displayModeDirect(FULL) }, { presentation(6) }, { naviState(0) }, mapFocus)
+        listOf({ displayModeDirect(FULL) }, mapUp, { naviState(0) }, mapFocus)
     }
 
     /**
@@ -691,13 +730,21 @@ internal object DiLink5InstrumentFullSession {
         @Volatile private var wanted = false
         /** The session the size was raised for ([start]); 0 once closed. */
         @Volatile var openGeneration = 0L
+        /** [openOwed]. */
+        @Volatile var openOwed = false
+
+        /** As read at the last start: a request for a lost size does not wait for the config. */
+        @Volatile private var sealion7: Boolean? = null
 
         fun applies(): Boolean = Sealion7HdmiProjection.isExperimentHeadUnit()
+
+        fun sealion7(): Boolean = sealion7 ?: Sealion7HdmiProjection.isUnmeasuredSealion7().also { sealion7 = it }
 
         /** False only when nothing could be asked: a car that does not follow yet is asked again by the running session. */
         fun raise(context: Context, current: () -> Boolean): Boolean {
             app = context
             wanted = true
+            sealion7 = Sealion7HdmiProjection.isUnmeasuredSealion7()
             // Behind any put-back still running, so the job's own read decides.
             val job = worker.submit<InstrumentNaviSize.Raised> { size.raise { wanted && current() } }
             return try {
@@ -712,24 +759,24 @@ internal object DiLink5InstrumentFullSession {
             }
         }
 
-        fun take(context: Context, claimMap: Boolean): Boolean {
+        fun take(context: Context, opens: Boolean): Boolean {
             app = context
-            return size.take(claimMap)
+            return size.take(opens).also { if (it && opens) openOwed = false }
         }
 
-        fun close(context: Context, lost: Int? = null) {
+        fun close(context: Context, lost: Int? = null, phoneMap: Boolean = false) {
             app = context
             wanted = false
             openGeneration = 0L
+            openOwed = false
             // ACC-off does no shell work; the next ACC-on puts the size back while idle.
-            worker.execute { size.putBack(lost) { !wanted } }
+            worker.execute { size.putBack(lost, phoneMap) { !wanted } }
         }
 
         override fun readMode(): Int = readDaemonSavedMode()
 
-        override fun send(mode: Int, claimMap: Boolean): Boolean =
-            ClusterCommDispatcher.dispatch(app,
-                listOfNotNull(ClusterCommContract.displayMode(mode), if (claimMap) mapFocus() else null), REQUEST_MS, null).ok()
+        override fun send(mode: Int, opens: Boolean, waitMs: Long): Boolean =
+            ClusterCommDispatcher.dispatch(app, messages(sealion7(), opens).map { bundle(it, mode) }, waitMs, null).ok()
 
         override fun readSaved(): InstrumentNaviSize.Kept? = try {
             InstrumentNaviSize.Kept.decode(

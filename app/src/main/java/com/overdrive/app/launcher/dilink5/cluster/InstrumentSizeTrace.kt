@@ -6,81 +6,93 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * What took the instrument's navigation size away from Full, from the car's own log. The setting only says what it reads
- * now; the head unit's link to the instrument logs every message both ways by number: the instrument reports a size of its
- * own (its button on the wheel, or by itself) as message 1 and what it shows as 5, the head unit sends a size as 3/3. Only
- * those numbers and times come out of it, never a line's text. Not seen on a car yet: a log in another shape says so.
+ * What the instrument says itself, from the car's own log: who took its navigation size away from Full, and whether it lets
+ * our picture through. The setting only says what was asked for. The head unit's link to the instrument logs every message
+ * both ways by number: the instrument reports a size of its own (a button on the wheel, or by itself) as message 1 and what
+ * it shows as 5; the head unit sends a size as 3/3, whose map it is as 3/14 and what that map shows as 3/15. Only numbers,
+ * times and the map's known states come out of it, never a line's text.
  */
 internal object InstrumentSizeTrace {
-    enum class By { INSTRUMENT, HEAD_UNIT, UNKNOWN }
-
     private const val TAG = "QnxMessageCenter"
-    private const val SETTING = "moet_extension_navi_display_mode"
     private const val FULL = 4
-    /** The report comes a moment before the setting reads it, and the panel's first look a moment after. */
-    private const val BEFORE_MS = 300L
+    /** The report comes a moment before the setting reads it. */
+    private const val BEFORE_MS = 700L
+    /** A request right behind the loss, and what came of it, are in the log by then. */
     private const val AFTER_MS = 500L
-    private const val MAX_EVENTS = 8
+    /** Our own request's messages, which are no change of somebody else's. */
+    private const val OURS_MS = 300L
+    private const val ANSWER_MS = 1_200L
+    private const val MAX_EVENTS = 12
     private const val READ_MS = 2_000L
 
     private val AT = Regex("""^\s*(\d{9,12})\.(\d{3})\d*\s""")
     private val FROM_INSTRUMENT = Regex("""\bonInvoke\b\D*(\d{1,3})\D*\[(-?\d{1,3})\b""")
     private val TO_INSTRUMENT = Regex("""\bsendMessage\b.*?\bmsgType: 3 subType: (\d{1,3})\b""")
+    private val MAP = Regex("""\bnavigation_pop_info: ([A-Z_]{4,20})$""")
     /** Of the head unit's messages: the route's state, the size, whose map it is and what that map shows. */
     private val SENT = setOf(2, 3, 14, 15)
-    private val WRITER = Regex("""\bpkg:([A-Za-z0-9._]{1,80})""")
+    private val MAP_STATES = setOf("CLOSE_NAVI", "CLOSE_SAMLL_NAVI", "CLOSE_FULL_NAVI", "CLOSE_SIMPLE_NAVI", "OPEN_NAVI_SMALL",
+        "OPEN_NAVI_FULL", "OPEN_NAVI_SIMPLE", "MAP_NOT_ATTIVE", "MAP_NOT_AGREED", "MAP_NOT_SUPPORT")
+    /** The instrument's message 5. Shown: the picture of the head unit comes through. */
+    private val SHOWS = mapOf(1 to "map shown", 2 to "map hidden", 3 to "small map shown", 4 to "small map hidden",
+        5 to "simple map shown", 6 to "simple map hidden", 7 to "map closed")
 
-    /** [value] is null for a message to the instrument, whose value the car does not log. */
-    private class Event(val at: Long, val code: Int, val value: Int?) {
-        fun text(lostAt: Long): String {
-            val ago = String.format(Locale.US, "%+.1f s", (at - lostAt) / 1_000.0)
-            return if (value != null) "instrument $code=$value $ago" else "head unit 3/$code $ago"
+    /** [value] is null for a message to the instrument, whose value the car does not log; [map] for all but a map's state. */
+    private class Event(val at: Long, val code: Int, val value: Int?, val map: String? = null) {
+        fun text(from: Long): String {
+            val what = when {
+                map != null -> "map $map"
+                value == null -> "head unit 3/$code"
+                else -> "instrument $code=$value" + SHOWS[value].takeIf { code == 5 }?.let { " ($it)" }.orEmpty()
+            }
+            return what + String.format(Locale.US, " %+.1f s", (at - from) / 1_000.0)
         }
     }
 
-    class Trace internal constructor(val by: By, private val events: List<String>, private val read: Int) {
-        /** [writer]: the package that wrote the setting last, when the head unit did it. */
-        fun line(writer: String?): String = "Instrument navigation left Full: " + when (by) {
-            By.INSTRUMENT -> "the instrument changed it (its button on the wheel, or by itself)"
-            By.HEAD_UNIT -> "the head unit sent another size" + writer?.let { " (setting written by $it)" }.orEmpty()
-            By.UNKNOWN -> "the car's log does not say why ($read lines read)"
-        } + if (events.isEmpty()) "" else events.joinToString(", ", prefix = "; ")
-    }
-
-    /** The car's log [lines] around a loss: last read at Full at [fullAt], first read at another size at [lostAt] (wall clock). */
-    fun of(lines: List<String>, fullAt: Long, lostAt: Long): Trace {
-        val window = fullAt - BEFORE_MS..lostAt + AFTER_MS
-        var read = 0
+    /** The car's log [lines]: how many are the link's, and what they say within [window]. */
+    private class Read(lines: List<String>, window: LongRange) {
+        var count = 0
+            private set
         val events = lines.mapNotNull { line ->
-            val at = AT.find(line)?.let { (s, ms) -> s.toLong() * 1_000L + ms.toLong() }
+            val at = AT.find(line)?.let { it.groupValues[1].toLong() * 1_000L + it.groupValues[2].toLong() }
             if (at == null || !line.contains(TAG)) return@mapNotNull null
-            read++
-            if (at !in window) null else eventOf(at, line)
+            count++
+            if (at in window) eventOf(at, line) else null
         }
-        val first = events.firstOrNull { if (it.value != null) it.code == 1 && it.value != FULL else it.code == 3 }
-        val by = when {
-            first == null -> By.UNKNOWN
-            first.value != null -> By.INSTRUMENT
-            else -> By.HEAD_UNIT
-        }
-        return Trace(by, events.take(MAX_EVENTS).map { it.text(lostAt) }, read)
-    }
 
-    private operator fun MatchResult.component1() = groupValues[1]
-    private operator fun MatchResult.component2() = groupValues[2]
+        fun tail(from: Long) =
+            if (events.isEmpty()) "" else events.take(MAX_EVENTS).joinToString(", ", prefix = "; ") { it.text(from) }
+    }
 
     private fun eventOf(at: Long, line: String): Event? {
-        FROM_INSTRUMENT.find(line)?.let { (code, value) -> return Event(at, code.toInt(), value.toInt()) }
+        FROM_INSTRUMENT.find(line)?.let { return Event(at, it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
+        MAP.find(line)?.let { m -> return m.groupValues[1].takeIf { it in MAP_STATES }?.let { Event(at, 15, null, it) } }
         return TO_INSTRUMENT.find(line)?.let { Event(at, it.groupValues[1].toInt(), null) }?.takeIf { it.code in SENT }
     }
 
-    fun command(fullAt: Long): String {
-        val since = fullAt - BEFORE_MS
-        return String.format(Locale.US, "exec logcat -d -v epoch -t '%d.%03d' -s $TAG:V", since / 1_000L, since % 1_000L)
+    /**
+     * Around a loss: last read at Full at [fullAt], first read at another size at [lostAt], Full last asked for at [askedAt]
+     * (all wall clock).
+     */
+    fun lost(lines: List<String>, fullAt: Long, lostAt: Long, askedAt: Long): String {
+        val read = Read(lines, maxOf(fullAt - BEFORE_MS, askedAt + OURS_MS)..lostAt + AFTER_MS)
+        val first = read.events.firstOrNull { if (it.value != null) it.code == 1 && it.value != FULL else it.code == 3 }
+        return "Instrument navigation left Full: " + when {
+            first == null -> "the car's log does not say why (${read.count} lines read)"
+            first.value != null -> "the instrument changed it (its button on the wheel, or by itself)"
+            else -> "the head unit sent another size"
+        } + read.tail(lostAt)
     }
 
-    /** The package in the settings service's line for the size. */
-    fun writer(line: String?): String? = line?.let { WRITER.find(it)?.groupValues?.get(1) }
+    /** What the instrument did with a start's messages, sent at [askedAt] (wall clock). */
+    fun answered(lines: List<String>, askedAt: Long): String {
+        val read = Read(lines, askedAt - 50L..askedAt + ANSWER_MS)
+        return "The instrument after the start: " +
+            read.tail(askedAt).removePrefix("; ").ifEmpty { "nothing in the car's log (${read.count} lines read)" }
+    }
+
+    fun command(since: Long): String =
+        String.format(Locale.US, "exec logcat -d -v epoch -t '%d.%03d' -s $TAG:V", since / 1_000L, since % 1_000L)
 
     /** One projection's: a size lost every second is not looked up every second. */
     class Looks {
@@ -95,25 +107,30 @@ internal object InstrumentSizeTrace {
         }
 
         private companion object {
-            const val GAP_MS = 3_000L
+            const val GAP_MS = 1_500L
             const val MAX = 40
         }
     }
 
     private val looking = AtomicBoolean()
 
-    /** Looks it up on a thread of its own and hands over the log line. [fullAt] and [lostAt] as [SystemClock.elapsedRealtime]. */
-    fun look(looks: Looks, fullAt: Long, lostAt: Long, log: (String) -> Unit) {
-        if (!looks.allowed(lostAt) || !looking.compareAndSet(false, true)) return
+    /** [lost] on a thread of its own, once what came with the loss is in the log. Times as [SystemClock.elapsedRealtime]. */
+    fun lost(looks: Looks, fullAt: Long, lostAt: Long, askedAt: Long, log: (String) -> Unit) =
+        look(looks, lostAt, AFTER_MS, fullAt - BEFORE_MS, log) { lines, wall -> lost(lines, wall + fullAt, wall + lostAt, wall + askedAt) }
+
+    /** [answered] on a thread of its own, once the instrument had its time. */
+    fun answered(looks: Looks, askedAt: Long, log: (String) -> Unit) =
+        look(looks, askedAt, ANSWER_MS, askedAt - 50L, log) { lines, wall -> answered(lines, wall + askedAt) }
+
+    private fun look(
+        looks: Looks, at: Long, waitMs: Long, since: Long, log: (String) -> Unit, read: (lines: List<String>, wall: Long) -> String,
+    ) {
+        if (!looks.allowed(at) || !looking.compareAndSet(false, true)) return
         val wall = System.currentTimeMillis() - SystemClock.elapsedRealtime()
         Thread({
             try {
-                // First: our own request writes the setting again a second after the loss.
-                val writer = writer(BoundedShell.run("dumpsys settings | grep -m 1 'name:$SETTING '", READ_MS).output)
-                // What came with the change is in the log by then.
-                Thread.sleep(AFTER_MS)
-                val lines = BoundedShell.run(command(wall + fullAt), READ_MS).output.lines()
-                log(of(lines, wall + fullAt, wall + lostAt).line(writer))
+                Thread.sleep(waitMs)
+                log(read(BoundedShell.run(command(wall + since), READ_MS).output.lines(), wall))
             } catch (_: Throwable) {
                 // Only a log line.
             } finally {

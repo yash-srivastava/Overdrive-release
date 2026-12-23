@@ -27,7 +27,8 @@ class InstrumentNaviSizeTest {
         var saved: Kept? = null
         var savable = true
         val sent = mutableListOf<Pair<Long, Int>>()
-        val claims = mutableListOf<Boolean>()
+        val opens = mutableListOf<Boolean>()
+        val waits = mutableListOf<Long>()
         private val due = mutableListOf<Pair<Long, Int>>()
         val size = InstrumentNaviSize(this) { lines += it }
 
@@ -35,10 +36,11 @@ class InstrumentNaviSizeTest {
         val own get() = saved?.own
 
         override fun readMode(): Int = (unread.removeFirstOrNull() ?: mode).also { reads++ }
-        override fun send(mode: Int, claimMap: Boolean): Boolean {
+        override fun send(mode: Int, opens: Boolean, waitMs: Long): Boolean {
+            waits += waitMs
             if (!delivers) return false
             sent += at to mode
-            claims += claimMap
+            this.opens += opens
             if (follows(mode)) due += (at + followMs) to mode
             return true
         }
@@ -162,8 +164,8 @@ class InstrumentNaviSizeTest {
         val car = Car(1)
         var first = true
         val moved = object : InstrumentNaviSize.Io by car {
-            override fun send(mode: Int, claimMap: Boolean): Boolean =
-                if (first) { first = false; car.mode = 3; true } else car.send(mode, claimMap)
+            override fun send(mode: Int, opens: Boolean, waitMs: Long): Boolean =
+                if (first) { first = false; car.mode = 3; true } else car.send(mode, opens, waitMs)
         }
         assertEquals(Raised.FULL, InstrumentNaviSize(moved) { lines += it }.raise { true })
         assertEquals(1, car.own)
@@ -191,14 +193,62 @@ class InstrumentNaviSizeTest {
     }
 
     @Test
-    fun onlyATakeCanAskForTheMapFocusToo() {
+    fun onlyATakeCanSayThatAMapIsOpen() {
+        // The raise comes before the window is up, and the size that goes back is no map's.
         val car = Car(1)
         car.size.raise { true }
-        assertTrue(car.size.take(claimMap = true))
-        assertTrue(car.size.take(claimMap = false))
+        assertTrue(car.size.take(opens = true))
+        assertTrue(car.size.take(opens = false))
         car.size.putBack { true }
         assertEquals(listOf(4, 4, 4, 1), car.asked)
-        assertEquals(listOf(false, true, false, false), car.claims)
+        assertEquals(listOf(false, true, false, false), car.opens)
+        // A running projection's request holds up a stop while it waits for the app.
+        assertEquals(listOf(4_000L, 1_500L, 1_500L, 4_000L), car.waits)
+    }
+
+    @Test
+    fun anOwnerAtFullGetsItBackThroughOffOnceAMapWasOpened() {
+        // The instrument still takes our map for open: its picture would stay, empty. The size that changes ends that, and the
+        // car's own navigation says again what it shows.
+        val car = Car(4)
+        assertEquals(Raised.FULL, car.size.raise { true })
+        car.size.take(opens = true)
+        car.sent.clear()
+        car.size.putBack { true }
+        assertEquals(listOf(1, 4), car.asked)
+        assertEquals(4, car.mode)
+        assertNull(car.saved)
+        // A phone's map has the cluster: the step would take it from that map.
+        val phone = Car(4)
+        phone.size.raise { true }
+        phone.size.take(opens = true)
+        phone.sent.clear()
+        phone.size.putBack(phoneMap = true) { true }
+        assertEquals(emptyList<Int>(), phone.asked)
+        assertNull(phone.saved)
+        // Nothing was opened: nothing to end.
+        val plain = Car(4)
+        plain.size.raise { true }
+        plain.sent.clear()
+        plain.size.putBack { true }
+        assertEquals(emptyList<Int>(), plain.asked)
+    }
+
+    @Test
+    fun aStepBackThroughOffThatIsCutShortStillKnowsTheOwnersSize() {
+        for (startsAgain in listOf(false, true)) {
+            val car = Car(4)
+            car.size.raise { true }
+            car.size.take(opens = true)
+            car.size.putBack { car.mode != 1 }
+            assertEquals(1, car.mode)
+            assertEquals(4, car.own)
+            val next = InstrumentNaviSize(car) { lines += it }
+            if (startsAgain) assertEquals(Raised.FULL, next.raise { true })
+            next.putBack { true }
+            assertEquals("starts again $startsAgain", 4, car.mode)
+            assertNull(car.saved)
+        }
     }
 
     @Test
@@ -376,7 +426,8 @@ class InstrumentNaviSizeTest {
     fun aSizePickedWhileTheOwnersGoesBackStays() {
         val car = Car(4).apply { saved = Kept(2) }
         val picked = object : InstrumentNaviSize.Io by car {
-            override fun send(mode: Int, claimMap: Boolean): Boolean = true.also { car.sent += car.at to mode; car.mode = 3 }
+            override fun send(mode: Int, opens: Boolean, waitMs: Long): Boolean =
+                true.also { car.sent += car.at to mode; car.mode = 3 }
         }
         InstrumentNaviSize(picked) { lines += it }.putBack { true }
         assertEquals(listOf(2), car.asked)

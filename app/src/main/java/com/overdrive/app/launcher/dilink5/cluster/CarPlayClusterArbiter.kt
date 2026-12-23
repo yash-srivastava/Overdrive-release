@@ -4,6 +4,7 @@ import android.os.SystemClock
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.monitor.BoundedShell
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession
+import com.overdrive.app.rails.bar.BarSystem
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
@@ -301,12 +302,20 @@ internal object CarPlayClusterArbiter {
     }
 
     /**
-     * The session [generation] may ask for the map focus now: not over a phone's map unless it keeps the cluster. It is
-     * read here because the yield to a phone's map takes this watch two looks.
+     * The session [generation] may tell the instrument now that its map is open: not over a phone's map unless it keeps the
+     * cluster. The focus is read here because the yield to a phone's map takes this watch two looks.
      */
-    fun mayClaimMap(generation: Long): Boolean = mayClaimMap(status(generation)?.keeps == true) { readFocus() }
+    fun mayOpenMap(generation: Long): Boolean = mayOpenMap(status(generation)?.keeps == true)
 
-    internal fun mayClaimMap(keeps: Boolean, focus: () -> Int?): Boolean = keeps || focus()?.let(::isPhoneMap) != true
+    /** The same for a session that is about to start. */
+    fun mayOpenMap(keeps: Boolean, focus: () -> Int? = ::focusNow): Boolean = keeps || focus()?.let(::isPhoneMap) != true
+
+    /** [readFocus] in process, for a request that must not wait for a shell; the shell only when that fails. */
+    private fun focusNow(): Int? = try {
+        BarSystem.globalGet(FOCUS_SETTING)?.trim()?.toIntOrNull()
+    } catch (_: Exception) {
+        readFocus()
+    }
 
     fun status(generation: Long): Status? = synchronized(lock) {
         val current = watch?.takeIf { it.generation == generation && it.isLive() } ?: return null

@@ -10,8 +10,8 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
     internal interface Io {
         /** The setting, or anything outside [OFF]..[FULL] when it could not be read. */
         fun readMode(): Int
-        /** BYD's request for [mode], in one message with the one for the map focus when [claimMap]; true when it went out. */
-        fun send(mode: Int, claimMap: Boolean): Boolean
+        /** BYD's request for [mode], and with [opens] word that a map is open in full; true when it went out within [waitMs]. */
+        fun send(mode: Int, opens: Boolean, waitMs: Long): Boolean
         /** The size to put back, kept across a restart; null without one. */
         fun readSaved(): Kept?
         fun writeSaved(kept: Kept?): Boolean
@@ -49,6 +49,8 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
     @Volatile private var askedAt = -ON_ITS_WAY_MS
     /** Raised and not put back since: what the dash reads is the projection's doing, not a size picked since. */
     private var ours = false
+    /** The instrument was told that our map is open ([take]), and nothing has ended that since. */
+    private var opened = false
 
     /**
      * Full for a start. The owner's size is kept first, so a start stopped anywhere on the way still gives it back.
@@ -79,13 +81,14 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
      * A running projection's size is not Full: one request for it, at the caller's pace. The size kept for later stays:
      * what the dash reads now is the car's or the wheel button's, not the one from before the projection.
      */
-    fun take(claimMap: Boolean = false): Boolean = !io.accOff() && send(FULL, claimMap)
+    fun take(opens: Boolean = false): Boolean = !io.accOff() && send(FULL, opens, TAKE_MS)
 
     /**
      * No projection any more: the owner's size goes back; one picked since then stays. [lost] is what the dash last read
      * when that was not Full: an ACC-off reads nothing (the next ACC-on puts it back), nor does a start right behind.
+     * [phoneMap]: a phone's map has the cluster now.
      */
-    fun putBack(lost: Int? = null, active: () -> Boolean) {
+    fun putBack(lost: Int? = null, phoneMap: Boolean = false, active: () -> Boolean) {
         var kept = io.readSaved() ?: return
         fun leftAt(mode: Int) {
             if (mode != kept.left) kept = kept.copy(left = mode).also { io.writeSaved(it) }
@@ -106,14 +109,22 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
         if (mode != kept.own && (mode == FULL || mode == kept.left)) {
             val back = settle(kept.own, PUT_BACK_WAIT_MS, active) { it != mode }
             if (back.stopped || back.mode == mode) return
+        } else if (mode == FULL && kept.own == FULL && opened && !phoneMap) {
+            // The instrument still takes our map for open and would go on showing its picture, empty now. A size that changes
+            // ends that, and the car's own navigation says again what it shows.
+            leftAt(OFF)
+            if (settle(OFF, STEP_WAIT_MS, active) { it != FULL }.stopped) return
+            if (settle(FULL, PUT_BACK_WAIT_MS, active) { it == FULL }.stopped) return
         }
+        opened = false
         io.writeSaved(null)
     }
 
-    private fun send(mode: Int, claimMap: Boolean = false): Boolean = io.send(mode, claimMap).also {
+    private fun send(mode: Int, opens: Boolean = false, waitMs: Long = SEND_MS): Boolean = io.send(mode, opens, waitMs).also {
         if (it) {
             asked = mode
             askedAt = io.now()
+            if (opens) opened = true
         }
     }
 
@@ -167,6 +178,9 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
         const val OFF = 1
         const val FULL = 4
         private const val SENDS = 3
+        /** How long a request waits for the app to pass it on; a running projection's holds up a stop meanwhile. */
+        private const val SEND_MS = 4_000L
+        private const val TAKE_MS = 1_500L
         private const val LOOK_MS = 300L
         private const val SLOW_LOOK_MS = 500L
         private const val QUICK_LOOKS_MS = 1_500L
