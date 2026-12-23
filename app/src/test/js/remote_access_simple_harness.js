@@ -61,6 +61,7 @@ function fixture() {
             f.timers.splice(0).forEach(run => run());
             const request = polls.pop();
             if (!data) request.onerror();
+            else if (data.success === false) { request.status = 503; request.responseText = JSON.stringify(data); request.onload(); }
             else { request.status = 200; request.responseText = JSON.stringify(data); request.onload(); }
             await settle();
         },
@@ -77,6 +78,11 @@ function fixture() {
         fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve }))
     };
     context.window = context;
+    // The page's own clock can be moved.
+    const RealDate = Date;
+    let fixed = 0;
+    f.clock = ms => { fixed = ms; };
+    context.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [fixed || RealDate.now()])); } static now() { return fixed || RealDate.now(); } };
     vm.runInNewContext(source, context);
     context.RemoteAccess.init();
     return f;
@@ -132,6 +138,8 @@ async function dialogs() {
         ['start for real', { dryRun: true }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, near]],
         ['key', {}, (f, now) => f.tap('raSimpleKey', true, now), [near]],
         ['key off beside a phone', { keyFobEnabled: true }, (f, now) => f.tap('raSimpleKey', false, now), [people, away]],
+        ['last phone off, it held the key back', { keyFobEnabled: true, keyFobLockEnabled: true, phonePriority: true },
+            (f, now) => f.tap(f.phone(0), false, now), [people, away], dies],
         ['last phone off', {}, (f, now) => f.tap(f.phone(0), false, now), [/also turns automatic/]],
         // With proximity live, the parked radio is all that holds the phones back.
         ['keep Bluetooth on', { keepBluetoothOn: false }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, near, away]],
@@ -189,6 +197,24 @@ async function offlineReason() {
     assert.strictEqual(f.state(), "Can't reach the car.");
     assert.strictEqual(f.get('raSimpleFixText').textContent, 'Proximity is starting');
     assert.strictEqual(f.posts().length, 0);
+
+    const g = await loaded();
+    for (let i = 0; i < 2; i++) await g.poll({ success: false, error: 'Proximity is starting' });
+    assert.strictEqual(g.get('raSimpleFixText').textContent, 'Proximity is starting');
+    await g.poll(null);
+    assert.strictEqual(g.get('raSimpleFixText').textContent, 'Changes are paused.', 'no old reason once the link is gone');
+}
+
+// Off in between: turning it on again gets the few seconds the car app needs, not an old fault.
+async function graceStartsAgain() {
+    const stale = { runtime: { collectorFresh: false } }, f = await loaded({}, stale);
+    assert.strictEqual(f.state(), 'Checking…');
+    await f.tap('raSimpleOn', false);
+    await f.respond('config', status({ enabled: false }));
+    f.clock(Date.now() + 3600000);
+    await f.tap('raSimpleOn', true, status({ enabled: false }));
+    await f.respond('config', status({}, stale));
+    assert.strictEqual(f.state(), 'Checking…');
 }
 
 // The page does not poll while off: another screen may have turned it on since.
@@ -308,7 +334,7 @@ async function lastCommand() {
 }
 
 (async () => {
-    for (const test of [beforeFirstStatus, ownKeysOnly, dialogs, keepBluetoothOn, changedRowsAreTagged, offlineReason, changedElsewhere, backAfterAnOutage,
+    for (const test of [beforeFirstStatus, ownKeysOnly, dialogs, keepBluetoothOn, changedRowsAreTagged, offlineReason, graceStartsAgain, changedElsewhere, backAfterAnOutage,
         phonesKeepTheirCalibration, refusedByTheCar, unsavedEditsAreKept, cannotAct, keyLockedInside, lastCommand]) await test();
     console.log('remote access simple harness: ok');
 })().catch(e => { console.error(e); process.exit(1); });

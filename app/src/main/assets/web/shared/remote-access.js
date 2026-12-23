@@ -1828,6 +1828,8 @@ var RemoteAccess = (function () {
                 schedulePoll(250, generation);
             } else {
                 state.failures++;
+                // The server's own reason, when it gave one.
+                try { simple.reason = serverText(JSON.parse(request.responseText), 'error', ''); } catch (ignored) { simple.reason = ''; }
                 setStreamLabel('stream_reconnecting', 'Reconnecting', false);
                 renderSignal();
                 renderSafeZoneStatus();
@@ -2350,6 +2352,7 @@ var RemoteAccess = (function () {
         if (!uiMode() || !el('raSimpleOn')) return;
         var f = state.ready && state.status ? simpleFacts() : null;
         if (f && f.on) simple.stopped = '';
+        else simple.staleSince = 0;
         var view = simpleView(f), locked = !f || state.saving || simple.offline || state.failures > 1;
         // Announced by screen readers: write it only when it changes.
         if (el('raSimpleState').textContent !== view.line) text('raSimpleState', view.line);
@@ -2570,6 +2573,9 @@ var RemoteAccess = (function () {
                 if (f.live && arms) words.push(tr('simple_warn_away', 'If you are already away, it can lock now.'));
             } else if (stops) words = [tr('simple_warn_last', 'This also turns automatic unlock and lock off.')];
             else if (last && state.config.lockEnabled === true && !f.keyLocks) words = [tr('simple_warn_key_no_lock', 'Your car will stop locking by itself: your car key only unlocks it.')];
+            // This phone's priority can be all that holds the lock by key back.
+            else if (last && f.live && f.lock && state.config.phonePriority === true) words =
+                warnings(true, false, false).concat(tr('simple_warn_away', 'If you are already away, it can lock now.'));
             else if (!last && f.live && f.lock) words = [tr('simple_warn_others', 'If your other phones are away, the car can lock now.')];
             // The list is replaced as a whole: always start from the car's own, just read.
             function write() {
