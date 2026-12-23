@@ -26,9 +26,11 @@ final class FourDoorUnlockPolicy {
         void sleep(long millis) throws InterruptedException;
         void log(String message);
         void warn(String message);
-        /** True once the four-door write has unlocked this car's locked driver door. */
+        /** True once the four-door write has unlocked this car's locked driver door in this situation. */
         boolean leadsUnlock();
-        void setLeadsUnlock(boolean leads);
+        void worked();
+        /** It went first and the door stayed locked. True when it no longer goes first. */
+        boolean missed();
     }
 
     private volatile long lastAcceptedUnlockMs = NONE;
@@ -51,19 +53,21 @@ final class FourDoorUnlockPolicy {
      * its own. The four-door write follows it when it fails; for an unconfirmed ({@code confirm=false})
      * re-send of an accepted unlock the door still reads locked after, it goes first instead. Once it has
      * unlocked this car's locked door, a confirmed unlock sends it first; if the door then stays locked
-     * the lead is dropped and the regular order runs as before, so a car that was asleep for the first
-     * write gets it again after the regular unlock has woken it.
+     * the regular order runs as before, so a car that was asleep for the first write gets it again after
+     * the regular unlock has woken it. Two misses in a row drop the lead.
      */
     boolean unlock(Port port, boolean confirm, int primaryIntents, BooleanSupplier primary) {
         long intent = port.doorIntent();
         if (confirm && leads(port)) {
             Sent first = send(port, intent, "first (it unlocked this car before)");
             if (first != null) {
-                if (await(port, first.intent) != Landing.STILL_LOCKED) {
+                Landing landing = await(port, first.intent);
+                if (landing != Landing.STILL_LOCKED) {
+                    if (landing == Landing.UNLOCKED && first.before == DOOR_LOCK) recordWorked(port);
                     lastAcceptedUnlockMs = port.elapsedMs();
                     return true;
                 }
-                setLeads(port, false, "four-door: no longer goes first (driver door still locked)");
+                recordMissed(port);
                 intent = first.intent;
             }
         }
@@ -81,9 +85,7 @@ final class FourDoorUnlockPolicy {
     /** False only when the door stayed locked. Turning a locked door unlocked makes the write go first. */
     private static boolean landed(Port port, Sent write) {
         Landing landing = await(port, write.intent);
-        if (landing == Landing.UNLOCKED && write.before == DOOR_LOCK && !leads(port)) {
-            setLeads(port, true, "four-door: unlocked this car; it goes first from now on");
-        }
+        if (landing == Landing.UNLOCKED && write.before == DOOR_LOCK) recordWorked(port);
         return landing != Landing.STILL_LOCKED;
     }
 
@@ -95,10 +97,18 @@ final class FourDoorUnlockPolicy {
         }
     }
 
-    private static void setLeads(Port port, boolean leads, String message) {
+    private static void recordWorked(Port port) {
         try {
-            port.setLeadsUnlock(leads);
-            port.log(message);
+            if (!port.leadsUnlock()) port.log("four-door: unlocked this car; it goes first from now on");
+            port.worked();
+        } catch (Throwable unavailable) {
+            port.warn("four-door: could not record the unlock order: " + unavailable.getClass().getSimpleName());
+        }
+    }
+
+    private static void recordMissed(Port port) {
+        try {
+            if (port.missed()) port.log("four-door: no longer goes first (driver door still locked)");
         } catch (Throwable unavailable) {
             port.warn("four-door: could not record the unlock order: " + unavailable.getClass().getSimpleName());
         }

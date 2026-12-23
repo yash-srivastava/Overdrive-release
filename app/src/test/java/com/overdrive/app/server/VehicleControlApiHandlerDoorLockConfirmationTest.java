@@ -75,10 +75,10 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         int sdkLeg = helper.indexOf("router.executeSdkOnly(cmd)");
         int blocked = helper.indexOf("VehicleCommandRouter.Outcome.BLOCKED_DRIVING");
         int firstWindow = helper.indexOf("confirmDoorLockLocally(");
-        int setting = helper.indexOf("RemoteAccessSettings.cloudFallback(");
-        int cloudLeg = helper.indexOf("router.executeCloudOnly(cmd)");
+        int setting = helper.indexOf("boolean cloudLegDue = cloudFirst == null && (");
+        int cloudLeg = helper.indexOf("cloud = cloudCommand.get();");
         int secondWindow = helper.indexOf("cloudFallbackSecondWindowMs(");
-        int verdict = helper.indexOf("manualDoorLockVerdict(");
+        int verdict = helper.indexOf("manualDoorLockVerdict(", secondWindow);
         assertTrue(sdkLeg >= 0 && blocked > sdkLeg && firstWindow > blocked && setting > firstWindow
                 && cloudLeg > setting && secondWindow > cloudLeg && verdict > secondWindow);
         // BLOCKED_DRIVING from the local leg: today's routed response, before any readback.
@@ -89,9 +89,9 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         assertEquals(2, count(helper, "confirmDoorLockLocally("));
         // The cloud leg is due after a refused local leg whatever the setting, and after an accepted
         // but unconfirmed one only with the switch on; never after a local confirmation.
-        assertTrue(helper.contains("boolean cloudLegDue = !sdkAccepted || (cloudFallbackOn\n"
-                + "                && first != com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED);"));
-        assertTrue(helper.contains("if (cloudLegDue) {\n            cloud = router.executeCloudOnly(cmd);"));
+        assertTrue(helper.contains("boolean cloudLegDue = cloudFirst == null && (!sdkAccepted || (cloudFallbackOn\n"
+                + "                && first != com.overdrive.app.remoteaccess.DiLink5GateActuationPolicy.Confirmation.CONFIRMED));"));
+        assertTrue(helper.contains("} else if (cloudLegDue) {\n            cloud = cloudCommand.get();"));
         // The second window only follows an acknowledged cloud command and is cut to the decision budget.
         assertTrue(helper.contains("if (cloud.outcome == VehicleCommandRouter.Outcome.SUCCESS) {\n"
                 + "                second = confirmDoorLockLocally("));
@@ -102,12 +102,27 @@ public class VehicleControlApiHandlerDoorLockConfirmationTest {
         // The verdict gets the router outcome NAMES, both windows, the timeout flag and the cloud's
         // onlineState label (read only when the cloud leg failed).
         assertTrue(helper.contains("sdk.outcome.name(), first, cloudFallbackOn,"));
-        assertTrue(helper.contains("cloud == null ? null : cloud.outcome.name(), second,"));
+        assertTrue(helper.contains("cloud == null ? null : cloudLanded ? \"SUCCESS\" : cloud.outcome.name(), second,"));
         assertTrue(helper.contains("cloud.error instanceof java.util.concurrent.TimeoutException"));
         assertTrue(helper.contains("? cloudOnlineStateLabel() : \"unknown\""));
         String online = method(source, "private static String cloudOnlineStateLabel()");
         assertTrue(online.contains(".optString(\"onlineState\", \"unknown\")"));
         assertEquals(1, count(source, "\"onlineState\""));
+    }
+
+    @Test
+    public void aRememberedCloudUnlockGoesFirstOnlyOnALockedLegacyDoorAndTheLocalLegStillFollows() throws IOException {
+        String helper = method(readRepositoryFile(HANDLER),
+                "private static JSONObject routeDoorLockWithLocalConfirmation(");
+        assertTrue(helper.contains("String situation = lock || diLink5 ? null : "));
+        int first = helper.indexOf("if (situation != null && cloudFallbackOn\n");
+        int locked = helper.indexOf("collector.readDoorLockState() == BydDataCollector.DOOR_STATE_LOCK) {", first);
+        int leg = helper.indexOf("cloudFirst = unlockByCloud(", locked);
+        // An unlocked door ends the request, and so does a lock asked for meanwhile.
+        int done = helper.indexOf("if (cloudFirst.landed || cloudFirst.superseded) {", leg);
+        int missed = helper.indexOf("memory.missed(situation, ", done);
+        assertTrue(first >= 0 && locked > first && leg > locked && done > leg && missed > done
+                && helper.indexOf("router.executeSdkOnly(cmd)") > missed);
     }
 
     @Test

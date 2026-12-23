@@ -510,6 +510,7 @@ public final class VehicleCommandRouter {
             return remoteCommand(client, vin, "LOCKDOOR", null);
         }
         public boolean executeViaSdk(BydDataCollector c) {
+            UnlockCloudLeg.noteLockRequested();
             if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
                 return c.setDiLink5AllDoorsLocked(true);
             }
