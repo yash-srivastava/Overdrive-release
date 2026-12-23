@@ -2156,6 +2156,17 @@ public class VehicleControlApiHandler {
         }
     }
 
+    /** Whether the traction battery is being preheated, as the vehicle page shows it; null when nothing fresh says. */
+    public static Boolean batteryHeating(BydVehicleData data, VehicleCloudSnapshot cloud, long nowMs) {
+        try {
+            JSONObject status = new JSONObject();
+            putBatteryHeatStatus(status, data, cloud, nowMs);
+            return status.has("batteryHeat") ? (Boolean) status.getBoolean("batteryHeat") : null;
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
     static void putBatteryHeatStatus(JSONObject response, BydVehicleData data,
                                      VehicleCloudSnapshot cloud, long nowMs) throws org.json.JSONException {
         String status = "unknown";
