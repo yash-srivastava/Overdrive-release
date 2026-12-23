@@ -125,17 +125,21 @@ class DiLink5InstrumentFullSessionTest {
         assertNull("a Full the driver picked", evidence(current = false, active = true, mode = 4))
     }
 
-    /** The reclaim's gate: the measured builds re-send the open as before; BYD's size request gets map focus alone. */
+    /** The reclaim's gate: the measured builds re-send the open as before; an unmeasured Sealion 7 only says that its map is up. */
     @Test
-    fun reclaimGateResendsTheOpenOnMeasuredBuildsAndOnlyItsMapFocusOnAnUnmeasuredSealion7() {
+    fun reclaimGateResendsTheOpenOnMeasuredBuildsAndSaysThatTheMapIsUpOnAnUnmeasuredSealion7() {
         val unasked: () -> Boolean = { throw AssertionError("not asked") }
         // Measured builds: the open; whether this is an unmeasured Sealion 7 is never read.
-        assertEquals(Reclaim.OPEN, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked) { true })
+        assertEquals(Reclaim.OPEN, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked, straight = false) { true })
         // D50F and head units outside the HDMI family: nothing.
-        assertEquals(Reclaim.NONE, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked) { false })
-        // BYD's size request: map focus alone on a Sealion 7, nothing on another head unit; no direct open is asked.
-        assertEquals(Reclaim.MAP_FOCUS, reclaimKind(naviSize = true, unmeasuredSealion7 = { true }, mayOpen = unasked))
-        assertEquals(Reclaim.NONE, reclaimKind(naviSize = true, unmeasuredSealion7 = { false }, mayOpen = unasked))
+        assertEquals(Reclaim.NONE, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked, straight = true) { false })
+        // BYD's size request: the map on a Sealion 7, nothing on another head unit; no direct open is asked. A build that
+        // must not hear more straight (#1426) keeps to the focus it always got.
+        assertEquals(Reclaim.MAP_OPEN, reclaimKind(naviSize = true, unmeasuredSealion7 = { true }, straight = true, mayOpen = unasked))
+        assertEquals(Reclaim.MAP_FOCUS, reclaimKind(naviSize = true, unmeasuredSealion7 = { true }, straight = false, mayOpen = unasked))
+        for (straight in listOf(true, false)) {
+            assertEquals(Reclaim.NONE, reclaimKind(naviSize = true, unmeasuredSealion7 = { false }, straight = straight, mayOpen = unasked))
+        }
 
         val logs = mutableListOf<String>()
         val measured = FakeIo()
@@ -148,8 +152,9 @@ class DiLink5InstrumentFullSessionTest {
         assertTrue(logs.isEmpty())
 
         val unmeasured = FakeIo()
-        assertTrue(Lifecycle(unmeasured) { logs += it }.reclaim(Reclaim.MAP_FOCUS, 7L, openGeneration = 7L))
-        assertEquals(listOf(MAP_OPENED), unmeasured.sends)
+        assertTrue(Lifecycle(unmeasured) { logs += it }.reclaim(Reclaim.MAP_OPEN, 7L, openGeneration = 7L))
+        assertTrue(Lifecycle(unmeasured).reclaim(Reclaim.MAP_FOCUS, 7L, openGeneration = 7L))
+        assertEquals(listOf(MAP_OPENED, listOf(MAP_OPENED.last())), unmeasured.sends)
         assertTrue("no owner open, nothing journaled", unmeasured.commands.isEmpty() && unmeasured.writes.isEmpty())
         assertEquals(listOf("Instrument map focus request on an unmeasured build generation=7 sent=true result=sent"), logs)
     }
@@ -1084,17 +1089,17 @@ class DiLink5InstrumentFullSessionTest {
     }
 
     @Test
-    fun anUnmeasuredSealion7HearsTheSizeTwiceAndThatAMapIsOpen() {
+    fun anInstrumentThatTakesStraightMessagesHearsTheSizeTwiceAndThatAMapIsOpen() {
         val size = DiLink5InstrumentFullSession.Message.SIZE
         val straight = DiLink5InstrumentFullSession.Message.SIZE_STRAIGHT
         val up = DiLink5InstrumentFullSession.Message.MAP_UP
         val focus = DiLink5InstrumentFullSession.Message.MAP_FOCUS
-        assertEquals(listOf(size, straight, up, focus), DiLink5InstrumentFullSession.messages(sealion7 = true, opens = true))
+        assertEquals(listOf(size, straight, up, focus), DiLink5InstrumentFullSession.messages(straight = true, opens = true))
         // The owner's size going back, a step on the way, or a phone's map that keeps the cluster: the size alone.
-        assertEquals(listOf(size, straight), DiLink5InstrumentFullSession.messages(sealion7 = true, opens = false))
-        // Any other HDMI car keeps to BYD's own request.
+        assertEquals(listOf(size, straight), DiLink5InstrumentFullSession.messages(straight = true, opens = false))
+        // Any other HDMI car, and a Sealion 7 older than June 2026 (#1426), keeps to BYD's own request.
         for (opens in listOf(true, false)) {
-            assertEquals(listOf(size), DiLink5InstrumentFullSession.messages(sealion7 = false, opens = opens))
+            assertEquals(listOf(size), DiLink5InstrumentFullSession.messages(straight = false, opens = opens))
         }
     }
 }

@@ -235,6 +235,102 @@ class InstrumentNaviSizeTest {
     }
 
     @Test
+    fun aFullTheCarDoesNotTakeBackAfterTheStepIsStillOwed() {
+        for (restarted in listOf(false, true)) {
+            val car = Car(4)
+            car.size.raise { true }
+            car.size.take(opens = true)
+            car.follows = { it != 4 }
+            car.size.putBack { true }
+            assertEquals(1, car.mode)
+            assertEquals("restarted $restarted", 4, car.own)
+            // The next ACC-on.
+            car.follows = { true }
+            (if (restarted) InstrumentNaviSize(car) { lines += it } else car.size).putBack { true }
+            assertEquals("restarted $restarted", 4, car.mode)
+            assertNull(car.saved)
+        }
+        // A car that ignores the step reads Full all along: nothing is owed.
+        val deaf = Car(4)
+        deaf.size.raise { true }
+        deaf.size.take(opens = true)
+        deaf.follows = { false }
+        deaf.size.putBack { true }
+        assertEquals(4, deaf.mode)
+        assertNull(deaf.saved)
+    }
+
+    @Test
+    fun aRestartStillEndsTheMapThatWasOpened() {
+        for (opens in listOf(false, true)) {
+            val car = Car(4)
+            car.size.raise { true }
+            repeat(3) { car.size.take(opens) }
+            assertEquals(Kept(4, opened = opens), car.saved)
+            car.sent.clear()
+            // The process died with the projection running: the next one knows only what was saved.
+            InstrumentNaviSize(car) { lines += it }.putBack { true }
+            assertEquals("opens $opens", if (opens) listOf(1, 4) else emptyList(), car.asked)
+            assertEquals(4, car.mode)
+            assertNull(car.saved)
+        }
+    }
+
+    @Test
+    fun aMapIsEndedOnceByASizeThatChanges() {
+        // The next projection's own step already ended the last one's map, and this one never opened its own.
+        val car = Car(4)
+        car.size.raise { true }
+        car.size.take(opens = true)
+        assertEquals(Raised.FULL, car.size.raise { true })
+        assertEquals(Kept(4), car.saved)
+        car.sent.clear()
+        car.size.putBack { true }
+        assertEquals(emptyList<Int>(), car.asked)
+        // Stopped before that step went out: the last one's map is still open.
+        val stopped = Car(4)
+        stopped.size.raise { true }
+        stopped.size.take(opens = true)
+        stopped.delivers = false
+        var looks = 0
+        assertEquals(Raised.FAILED, stopped.size.raise { looks++ < 3 })
+        stopped.delivers = true
+        stopped.sent.clear()
+        stopped.size.putBack { true }
+        assertEquals(listOf(1, 4), stopped.asked)
+        assertNull(stopped.saved)
+    }
+
+    @Test
+    fun theWordThatAMapIsOpenIsOwedUntilItWentOut() {
+        val car = Car(1)
+        assertFalse("before a projection", car.size.openOwed)
+        car.size.raise { true }
+        assertTrue(car.size.open(now = true))
+        assertFalse(car.size.openOwed)
+        assertEquals(listOf(false, true), car.opens)
+        // A phone's map has the cluster at the start, or the app did not answer: the running projection says so later.
+        for (phoneMap in listOf(true, false)) {
+            val later = Car(1)
+            later.size.raise { true }
+            later.delivers = phoneMap
+            later.opens.clear()
+            assertFalse(later.size.open(now = !phoneMap))
+            assertEquals(emptyList<Boolean>(), later.opens)
+            assertTrue(later.size.openOwed)
+            later.delivers = true
+            later.size.take(opens = false)
+            assertTrue("a size alone does not say it", later.size.openOwed)
+            later.size.take(opens = true)
+            assertFalse(later.size.openOwed)
+            assertEquals(Kept(1, opened = true), later.saved)
+            // Whoever lost the link to the instrument cannot know what became of it.
+            later.size.oweAgain()
+            assertTrue(later.size.openOwed)
+        }
+    }
+
+    @Test
     fun aStepBackThroughOffThatIsCutShortStillKnowsTheOwnersSize() {
         for (startsAgain in listOf(false, true)) {
             val car = Car(4)
@@ -448,7 +544,11 @@ class InstrumentNaviSizeTest {
     @Test
     fun theSizeToPutBackIsSavedAsOlderBuildsReadIt() {
         for (own in 1..3) assertEquals("$own", Kept(own).encode())
-        for (own in 1..4) for (left in 1..4) assertEquals(Kept(own, left), Kept.decode(Kept(own, left).encode()))
+        // (they read the first two numbers and pass over a third)
+        assertEquals(listOf("3:1", "3:4:1", "3:1:1"), listOf(Kept(3, 1), Kept(3, opened = true), Kept(3, 1, opened = true)).map { it.encode() })
+        for (own in 1..4) for (left in 1..4) for (opened in listOf(false, true)) {
+            assertEquals(Kept(own, left, opened), Kept.decode(Kept(own, left, opened).encode()))
+        }
         for (bad in listOf(null, "", "0", "5", "x", "2:", "2:x", "2:7", ":1")) assertNull("$bad", Kept.decode(bad))
     }
 

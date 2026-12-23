@@ -646,7 +646,7 @@ public class CameraDaemon {
         try {
             log("Cluster transport: "
                     + com.overdrive.app.camera.dilink5.ClusterTransport
-                            .refresh());
+                            .refresh() + ", build " + android.os.Build.VERSION.INCREMENTAL);
         } catch (Throwable t) {
             log("Cluster transport resolution failed: " + t.getMessage());
         }

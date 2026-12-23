@@ -9,8 +9,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * What the instrument says itself, from the car's own log: who took its navigation size away from Full, and whether it lets
  * our picture through. The setting only says what was asked for. The head unit's link to the instrument logs every message
  * both ways by number: the instrument reports a size of its own (a button on the wheel, or by itself) as message 1 and what
- * it shows as 5; the head unit sends a size as 3/3, whose map it is as 3/14 and what that map shows as 3/15. Only numbers,
- * times and the map's known states come out of it, never a line's text.
+ * it shows as 5; the head unit sends a route's state as 3/2, a size as 3/3, whose map it is as 3/14 and what that map shows
+ * as 3/15. Only numbers, times and the states listed here come out of it, never a line's text.
  */
 internal object InstrumentSizeTrace {
     private const val TAG = "QnxMessageCenter"
@@ -27,24 +27,31 @@ internal object InstrumentSizeTrace {
 
     private val AT = Regex("""^\s*(\d{9,12})\.(\d{3})\d*\s""")
     private val FROM_INSTRUMENT = Regex("""\bonInvoke\b\D*(\d{1,3})\D*\[(-?\d{1,3})\b""")
-    private val TO_INSTRUMENT = Regex("""\bsendMessage\b.*?\bmsgType: 3 subType: (\d{1,3})\b""")
-    private val MAP = Regex("""\bnavigation_pop_info: ([A-Z_]{4,20})$""")
-    /** Of the head unit's messages: the route's state, the size, whose map it is and what that map shows. */
-    private val SENT = setOf(2, 3, 14, 15)
-    private val MAP_STATES = setOf("CLOSE_NAVI", "CLOSE_SAMLL_NAVI", "CLOSE_FULL_NAVI", "CLOSE_SIMPLE_NAVI", "OPEN_NAVI_SMALL",
-        "OPEN_NAVI_FULL", "OPEN_NAVI_SIMPLE", "MAP_NOT_ATTIVE", "MAP_NOT_AGREED", "MAP_NOT_SUPPORT")
-    /** The instrument's message 5. Shown: the picture of the head unit comes through. */
-    private val SHOWS = mapOf(1 to "map shown", 2 to "map hidden", 3 to "small map shown", 4 to "small map hidden",
-        5 to "simple map shown", 6 to "simple map hidden", 7 to "map closed")
+    private val TO_INSTRUMENT = Regex("""\bsendFDbusMessageToQnx broadcast : msg_code:(\d{1,3})\b""")
+    /** A message's first state stands on its own line, any other on a line of its own. */
+    private val STATE = Regex("""\b\w+: ([A-Z_]{3,30})\b""")
+    private val NEXT_STATE = Regex("""$TAG\s*: (navigation_pop_info|nCurrMedNaviStat): ([A-Z_]{3,30})$""")
+    private const val ROUTE_CODE = 2
+    private const val SIZE_CODE = 3
+    private const val FOCUS_CODE = 14
+    private const val MAP_CODE = 15
+    private val SENT = setOf(ROUTE_CODE, SIZE_CODE, FOCUS_CODE, MAP_CODE)
+    private const val SIZE = "VEHNAVITYPE_"
+    private val STATES = setOf("${SIZE}CLOSED", "${SIZE}SIMPLE", "${SIZE}SMALL", "${SIZE}FULL",
+        "LOCAL_MAP", "CARPLAY_MAP", "ANDROIDAUTO_MAP", "MAP_TYPE_INVALID",
+        "CLOSE_NAVI", "CLOSE_SAMLL_NAVI", "CLOSE_FULL_NAVI", "CLOSE_SIMPLE_NAVI", "OPEN_NAVI_SMALL", "OPEN_NAVI_FULL",
+        "OPEN_NAVI_SIMPLE", "MAP_NOT_ATTIVE", "MAP_NOT_AGREED", "MAP_NOT_SUPPORT",
+        "NAVITYPESTATE_INVALID", "NAVITYPESTATE_OPENN", "NAVITYPESTATE_CLOSE")
 
-    /** [value] is null for a message to the instrument, whose value the car does not log; [map] for all but a map's state. */
-    private class Event(val at: Long, val code: Int, val value: Int?, val map: String? = null) {
+    /** [value] is the instrument's own; a message to it has its [states] instead. */
+    private class Event(val at: Long, val code: Int, val value: Int?) {
+        val states = mutableListOf<String>()
+        val otherSize: Boolean get() =
+            if (value != null) code == 1 && value != FULL else states.any { it.startsWith(SIZE) && it != "${SIZE}FULL" }
+
         fun text(from: Long): String {
-            val what = when {
-                map != null -> "map $map"
-                value == null -> "head unit 3/$code"
-                else -> "instrument $code=$value" + SHOWS[value].takeIf { code == 5 }?.let { " ($it)" }.orEmpty()
-            }
+            val what = if (value == null) "head unit 3/$code ${states.joinToString(" ")}"
+                else "instrument $code=$value" + InstrumentPicture.NAMES[value].takeIf { code == 5 }?.let { " ($it)" }.orEmpty()
             return what + String.format(Locale.US, " %+.1f s", (at - from) / 1_000.0)
         }
     }
@@ -53,30 +60,51 @@ internal object InstrumentSizeTrace {
     private class Read(lines: List<String>, window: LongRange) {
         var count = 0
             private set
-        val events = lines.mapNotNull { line ->
-            val at = AT.find(line)?.let { it.groupValues[1].toLong() * 1_000L + it.groupValues[2].toLong() }
-            if (at == null || !line.contains(TAG)) return@mapNotNull null
-            count++
-            if (at in window) eventOf(at, line) else null
+        val events: List<Event>
+
+        init {
+            val found = mutableListOf<Event>()
+            for (line in lines) {
+                val at = AT.find(line)?.let { it.groupValues[1].toLong() * 1_000L + it.groupValues[2].toLong() }
+                if (at == null || !line.contains(TAG)) continue
+                count++
+                if (at in window) add(found, at, line)
+            }
+            events = found.filter { it.value != null || it.states.isNotEmpty() }
+        }
+
+        private fun add(found: MutableList<Event>, at: Long, line: String) {
+            FROM_INSTRUMENT.find(line)?.let {
+                found += Event(at, it.groupValues[1].toInt(), it.groupValues[2].toInt())
+                return
+            }
+            val next = NEXT_STATE.find(line)
+            if (next != null) {
+                val code = if (next.groupValues[1] == "navigation_pop_info") MAP_CODE else ROUTE_CODE
+                // The rest of the message right before it, or of one the log does not show.
+                val event = found.lastOrNull()?.takeIf { it.value == null && it.code == code } ?: Event(at, code, null).also { found += it }
+                event.states += STATES.intersect(setOf(next.groupValues[2]))
+                return
+            }
+            val code = TO_INSTRUMENT.find(line)?.groupValues?.get(1)?.toInt() ?: return
+            // (a message of another kind still ends the one before it)
+            val sent = Event(at, code, null).also { found += it }
+            if (code in SENT) sent.states += STATE.findAll(line).map { it.groupValues[1] }.filter { it in STATES }
         }
 
         fun tail(from: Long) =
             if (events.isEmpty()) "" else events.take(MAX_EVENTS).joinToString(", ", prefix = "; ") { it.text(from) }
     }
 
-    private fun eventOf(at: Long, line: String): Event? {
-        FROM_INSTRUMENT.find(line)?.let { return Event(at, it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
-        MAP.find(line)?.let { m -> return m.groupValues[1].takeIf { it in MAP_STATES }?.let { Event(at, 15, null, it) } }
-        return TO_INSTRUMENT.find(line)?.let { Event(at, it.groupValues[1].toInt(), null) }?.takeIf { it.code in SENT }
-    }
-
     /**
      * Around a loss: last read at Full at [fullAt], first read at another size at [lostAt], Full last asked for at [askedAt]
-     * (all wall clock).
+     * (all wall clock). [hidden]: the size stayed, but the instrument went back to its own picture.
      */
-    fun lost(lines: List<String>, fullAt: Long, lostAt: Long, askedAt: Long): String {
+    fun lost(lines: List<String>, fullAt: Long, lostAt: Long, askedAt: Long, hidden: Boolean = false): String {
         val read = Read(lines, maxOf(fullAt - BEFORE_MS, askedAt + OURS_MS)..lostAt + AFTER_MS)
-        val first = read.events.firstOrNull { if (it.value != null) it.code == 1 && it.value != FULL else it.code == 3 }
+        if (hidden) return "The instrument went back to its own picture at Full" +
+            read.tail(lostAt).ifEmpty { "; nothing in the car's log (${read.count} lines read)" }
+        val first = read.events.firstOrNull { it.otherSize }
         return "Instrument navigation left Full: " + when {
             first == null -> "the car's log does not say why (${read.count} lines read)"
             first.value != null -> "the instrument changed it (its button on the wheel, or by itself)"
@@ -115,8 +143,10 @@ internal object InstrumentSizeTrace {
     private val looking = AtomicBoolean()
 
     /** [lost] on a thread of its own, once what came with the loss is in the log. Times as [SystemClock.elapsedRealtime]. */
-    fun lost(looks: Looks, fullAt: Long, lostAt: Long, askedAt: Long, log: (String) -> Unit) =
-        look(looks, lostAt, AFTER_MS, fullAt - BEFORE_MS, log) { lines, wall -> lost(lines, wall + fullAt, wall + lostAt, wall + askedAt) }
+    fun lost(looks: Looks, fullAt: Long, lostAt: Long, askedAt: Long, hidden: Boolean, log: (String) -> Unit) =
+        look(looks, lostAt, AFTER_MS, fullAt - BEFORE_MS, log) { lines, wall ->
+            lost(lines, wall + fullAt, wall + lostAt, wall + askedAt, hidden)
+        }
 
     /** [answered] on a thread of its own, once the instrument had its time. */
     fun answered(looks: Looks, askedAt: Long, log: (String) -> Unit) =

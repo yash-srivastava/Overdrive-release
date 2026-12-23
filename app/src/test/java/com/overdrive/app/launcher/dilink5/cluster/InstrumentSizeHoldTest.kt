@@ -48,6 +48,37 @@ class InstrumentSizeHoldTest {
     }
 
     @Test
+    fun aFullWithTheInstrumentsOwnPictureOnItIsALossLikeAnyOther() {
+        // The car's navigation closed its map, a phone's map ended, or the word that ours is open was lost: the size stays Full.
+        val hidden = InstrumentPicture.HIDDEN
+        val hold = InstrumentSizeHold()
+        assertTrue(hold.calls(hidden, 0L))
+        assertTrue(hold.lost(hidden, GEAR_D, yielded = false, now = 0L))
+        assertEquals("Instrument navigation is at Full with the instrument's own picture: gear D, 42 km/h; asked for Full with the " +
+            "map open, sent=true (request 1, next in 1 s)", hold.took(sent = true, now = 0L, speed = "42 km/h", opens = true))
+        assertFalse("no answer yet", hold.calls(null, 500L))
+        // An instrument that goes on keeping it is asked at the pace.
+        val asked = (700L..60_000L step 100L).filter { now ->
+            hold.calls(hidden, now) && hold.lost(hidden, GEAR_D, yielded = false, now = now).also { if (it) hold.took(sent = true, now = now) }
+        }
+        assertEquals(listOf(1_000L, 6_000L, 21_000L, 51_000L), asked)
+        assertEquals(hidden, hold.waiting?.mode)
+        // The size goes as well, then all is back.
+        assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 60_500L))
+        assertEquals("Instrument navigation is at Full again after 61.0 s and 5 request(s)", hold.full(61_000L, 4))
+        assertNull(hold.status)
+        // Let through at the first request: once more all the same, and done.
+        val back = InstrumentSizeHold()
+        back.lost(hidden, GEAR_D, yielded = false, now = 0L)
+        back.took(sent = true, now = 0L)
+        assertFalse(back.calls(4, 200L))
+        assertTrue(back.repeats(1_000L))
+        back.took(sent = true, now = 1_000L)
+        assertEquals("Instrument navigation is at Full again after 0.2 s and 1 request(s)", back.full(1_100L, 4))
+        assertFalse("a phone's map it stepped aside for", InstrumentSizeHold().lost(hidden, GEAR_D, yielded = true, now = 0L))
+    }
+
+    @Test
     fun aSettingBackAtFullIsOurOwnWordUntilFullWasAskedForTwice() {
         // BYD's request writes the setting itself. An instrument that was still closing missed it, and nothing would say so.
         val hold = InstrumentSizeHold()
@@ -282,7 +313,10 @@ class InstrumentSizeHoldTest {
         val lost = watch.lastIndexOf(" -> {", hold)
         assertTrue(watch.substring(0, lost).endsWith("problem == null || problem == INSTRUMENT_MODE && isLiveSession(live)"))
         // At Full for good only once the dash reads it, or a measured build's open was confirmed.
-        assertTrue(watch.indexOf("problem == null && live.instrumentHold.settled(mode) -> ") in 0 until lost)
+        assertTrue(watch.indexOf("problem == null && mode != InstrumentPicture.HIDDEN && live.instrumentHold.settled(mode) -> ") in 0 until lost)
+        // At Full, only a live session asks what is on it; no answer yet neither opens nor ends a loss.
+        assertTrue(watch.indexOf("if (problem == null && isLiveSession(live)) mode?.let { read ->") in 0 until lost)
+        assertTrue(watch.contains("problem == Sealion7HdmiProjection.UNREAD || unanswered -> Unit"))
         val take = method("holdInstrumentFull")
         // One request at a time, never against a stop: under the lock a stop takes to move the generation on.
         val lock = take.indexOf("synchronized(taskMutationLock.lock)")
@@ -296,7 +330,7 @@ class InstrumentSizeHoldTest {
         // lost size is asked back from here, ten times a second and with no whole panel look before it, but never at ACC off.
         val quick = method("awaitPanelLook")
         val order = listOf("Thread.sleep(SEALION7_SIZE_LOOK_MS)", "if (!isLiveSession(live)) continue",
-            "DiLink5InstrumentFullSession.sizeNow()", "live.instrumentHold.calls(mode, ",
+            "DiLink5InstrumentFullSession.shown(DiLink5InstrumentFullSession.sizeNow() ?: continue)", "live.instrumentHold.calls(mode, ",
             "if (mode == DiLink5InstrumentFullSession.FULL && !live.instrumentHold.repeats(", "AccMonitor.isAccStateAuthoritative()",
             "AccMonitor.isAccOn()", "holdInstrumentFull(context, live, mode)")
         assertEquals(order, order.sortedBy { quick.indexOf(it).also { at -> assertTrue(it, at >= 0) } })
@@ -314,7 +348,10 @@ class InstrumentSizeHoldTest {
         // keeps its own picture (#1381). A measured build's open says so itself.
         val session = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/DiLink5InstrumentFullSession.kt").readText()
         assertTrue(session.contains("NaviSize.applies() -> current() && NaviSize.take(context, opens)"))
-        assertTrue(session.contains("messages(sealion7(), opens).map { bundle(it, mode) }"))
+        assertTrue(session.contains("messages(straight(), opens).map { bundle(it, mode) }"))
+        // Never to a build it left with a stuck cluster (#1426), whatever else is asked for.
+        val straight = session.substringAfter("private fun hearsStraight(): Boolean =").substringBefore("\n\n")
+        assertTrue(straight, straight.contains("Sealion7HdmiProjection.takesStraightMessages() && Sealion7HdmiProjection.isUnmeasuredSealion7()"))
         val take = method("holdInstrumentFull")
         assertTrue(take.indexOf("val opens = CarPlayClusterArbiter.mayOpenMap(live.generation)") in 0 until
             take.indexOf("DiLink5InstrumentFullSession.take(context, live.generation, readCurrentBootId(), opens)"))
@@ -323,12 +360,56 @@ class InstrumentSizeHoldTest {
         assertTrue(started in 0 until cast.indexOf("phase = SessionPhase.ACTIVE\n                    return true"))
         assertTrue(cast.contains("InstrumentSizeTrace.answered(live.sizeLooks, "))
         assertTrue(cast.contains("CarPlayClusterArbiter.mayOpenMap(CarPlayClusterArbiter.keepsCluster(target.kind == SessionKind.CUSTOM))"))
-        // The start's own word, and one that did not go out is said again while the session runs.
-        assertTrue(session.contains("NaviSize.openOwed = !NaviSize.take(context, opens = true)"))
-        assertTrue(method("watchSealion7Panel").contains("DiLink5InstrumentFullSession.openOwed(live.generation)"))
+        // The start's own word; one that did not go out, or that a phone's map held back, is said while the session runs.
+        assertTrue(session.contains("NaviSize.open(context, now = opens)"))
+        val watch = method("watchSealion7Panel")
+        assertTrue(watch.contains("DiLink5InstrumentFullSession.openOwed(live.generation)"))
+        val again = method("openInstrumentAgain")
+        assertTrue(again.indexOf("if (!CarPlayClusterArbiter.mayOpenMap(live.generation)) return") in 0 until again.indexOf("opens = true"))
+        assertTrue("its answer is in the log too", again.contains("InstrumentSizeTrace.answered(live.sizeLooks, "))
+        // The second request of a loss, where the size cannot be read between two looks.
+        val second = watch.indexOf("if (mode == DiLink5InstrumentFullSession.FULL && live.instrumentHold.repeats(now)) {")
+        assertTrue(second in 0 until watch.indexOf("live.instrumentHold.full("))
         for (line in listOf("Message.SIZE -> ClusterCommContract.displayMode(mode)", "Message.SIZE_STRAIGHT -> displayModeDirect(mode)",
                 "Message.MAP_UP -> mapUp()", "Message.MAP_FOCUS -> mapFocus()", "mapUp: () -> Bundle = { presentation(OPEN_FULL) }")) {
             assertTrue(line, session.contains(line))
+        }
+    }
+
+    @Test
+    fun whatTheInstrumentShowsIsHeardOverTheLinkTheRequestsGo() {
+        val session = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/DiLink5InstrumentFullSession.kt").readText()
+        val send = session.substringAfter("override fun send(mode: Int, opens: Boolean, waitMs: Long): Boolean =").substringBefore("\n\n")
+        // Only where messages may go straight: elsewhere nobody asks the instrument anything new.
+        assertTrue(send, send.contains("if (straight()) events else null"))
+        assertTrue("its answer is awaited from here", send.contains("if (it && opens) picture.asked(now())"))
+        val receiver = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/ClusterCommReceiver.java").readText()
+        val run = receiver.substringAfter("void run(Context context,")
+        // Before the messages, so that the answer to them is heard; only from the interface it is known to be.
+        assertTrue(run.indexOf("if (events != null && confirmedGeneration == target.generation) subscribe(") in 0 until
+            run.indexOf("for (Bundle command : commands)"))
+        // BYD's service or our app can restart in a drive, and the subscription with it: looked after while a projection runs.
+        val watch = method("watchSealion7Panel")
+        assertTrue(watch.contains("if (isLiveSession(live) && at - heardAt >= INSTRUMENT_LISTEN_MS) {"))
+        assertTrue(watch.contains("DiLink5InstrumentFullSession.listen(context)"))
+        assertTrue(cast.contains("private const val INSTRUMENT_LISTEN_MS = 30_000L"))
+        assertTrue(session.contains("fun listen(context: Context) {\n        if (opensMap()) NaviSize.listen(context)"))
+        val dispatcher = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/ClusterCommDispatcher.java").readText()
+        // The watch does not wait for it: a lost size would go unseen meanwhile.
+        assertFalse(dispatcher.substringAfter("static void listen(").substringBefore("\n    }").contains("await"))
+        assertTrue(receiver.contains("if (raw == null || raw.isEmpty()) return listens ? new ArrayList<>() : null;"))
+        assertTrue("asked again until it is known", run.contains(
+            "(instrumentOwner != null || events != null) && confirmedGeneration != target.generation"))
+        // New: what was said in between is lost. A start begins with nothing said at all.
+        assertTrue(session.substringAfter("ClusterCommContract.RESULT_SUBSCRIBED -> {").substringBefore("logger.info").let {
+            it.contains("picture.forget()") && it.contains("size.oweAgain()") })
+        assertTrue(session.substringAfter("fun raise(context: Context, current: () -> Boolean): Boolean {").substringBefore("worker.submit")
+            .contains("picture.forget()"))
+        // As BYD's own software registers for it.
+        val contract = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/ClusterCommContract.java").readText()
+        for (line in listOf("COMMAND_FROM_INSTRUMENT = 64", "TRANSACTION_REGISTER_CALLBACK = 2", "TRANSACTION_RECEIVE_COMMAND = 1",
+                "\"com.ts.lib.cluster.common.IClusterCommCallback\"", "DATA_UI_STATE = 36", "KEY_UI_STATE = \"uiState\"")) {
+            assertTrue(line, contract.contains(line))
         }
     }
 
@@ -354,10 +435,14 @@ class InstrumentSizeHoldTest {
     @Test
     fun aStopHandsOverWhatTheDashLastReadForThePutBack() {
         // An ACC-off reads nothing itself, and a dash the car left at Off would pass for a size the owner picked since.
-        assertTrue(method("releaseInstrumentMode").contains("lost = live.instrumentHold.waiting?.mode"))
+        // (what the instrument has on a Full is no size)
+        assertTrue(method("releaseInstrumentMode").contains(
+            "lost = live.instrumentHold.waiting?.mode?.takeIf { it != InstrumentPicture.HIDDEN }"))
         val session = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/DiLink5InstrumentFullSession.kt").readText()
         assertTrue(session.contains("if (NaviSize.applies()) NaviSize.close(context, lost, phoneMap = carPlayHoldsCluster)"))
         assertTrue(session.contains("worker.execute { size.putBack(lost, phoneMap) { !wanted } }"))
+        // At the next ACC-on there is no session to ask whether a phone's map has the cluster.
+        assertTrue(session.contains("if (NaviSize.applies()) NaviSize.close(context, phoneMap = !CarPlayClusterArbiter.mayOpenMap(keeps = false))"))
     }
 
     @Test
