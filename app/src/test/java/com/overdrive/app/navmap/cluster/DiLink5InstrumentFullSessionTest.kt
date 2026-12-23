@@ -1070,17 +1070,31 @@ class DiLink5InstrumentFullSessionTest {
 
     @Test
     fun theSizeBetweenTwoPanelLooksIsReadOnlyWhereItSaysSomething() {
-        val read = mutableListOf<String>()
-        fun now(applies: Boolean, value: () -> String?) =
-            DiLink5InstrumentFullSession.sizeNow(applies) { read += it; value() }
+        var reads = 0
+        fun now(applies: Boolean, value: () -> String?) = DiLink5InstrumentFullSession.sizeNow(applies) { reads++; value() }
         // A measured build's open leaves the setting as it was: it would read as lost all the time.
         assertNull(now(applies = false) { "1" })
-        assertEquals(emptyList<String>(), read)
+        assertEquals(0, reads)
         assertEquals(4, now(applies = true) { "4" })
         assertEquals(1, now(applies = true) { " 1\n" })
         assertNull(now(applies = true) { null })
         assertNull(now(applies = true) { "null" })
         assertNull(now(applies = true) { throw IllegalStateException("no settings") })
-        assertEquals(setOf("moet_extension_navi_display_mode"), read.toSet())
+        assertEquals(5, reads)
+    }
+
+    @Test
+    fun anUnmeasuredSealion7HearsTheSizeTwiceAndThatAMapIsOpen() {
+        val size = DiLink5InstrumentFullSession.Message.SIZE
+        val straight = DiLink5InstrumentFullSession.Message.SIZE_STRAIGHT
+        val up = DiLink5InstrumentFullSession.Message.MAP_UP
+        val focus = DiLink5InstrumentFullSession.Message.MAP_FOCUS
+        assertEquals(listOf(size, straight, up, focus), DiLink5InstrumentFullSession.messages(sealion7 = true, opens = true))
+        // The owner's size going back, a step on the way, or a phone's map that keeps the cluster: the size alone.
+        assertEquals(listOf(size, straight), DiLink5InstrumentFullSession.messages(sealion7 = true, opens = false))
+        // Any other HDMI car keeps to BYD's own request.
+        for (opens in listOf(true, false)) {
+            assertEquals(listOf(size), DiLink5InstrumentFullSession.messages(sealion7 = false, opens = opens))
+        }
     }
 }

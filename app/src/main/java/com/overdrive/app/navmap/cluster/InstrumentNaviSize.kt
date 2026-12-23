@@ -10,8 +10,8 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
     internal interface Io {
         /** The setting, or anything outside [OFF]..[FULL] when it could not be read. */
         fun readMode(): Int
-        /** BYD's request for [mode], in one message with the one for the map focus when [claimMap]; true when it went out. */
-        fun send(mode: Int, claimMap: Boolean): Boolean
+        /** BYD's request for [mode], and with [opens] word that a map is open in full; true when it went out. */
+        fun send(mode: Int, opens: Boolean): Boolean
         /** The size to put back, kept across a restart; null without one. */
         fun readSaved(): Kept?
         fun writeSaved(kept: Kept?): Boolean
@@ -79,7 +79,7 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
      * A running projection's size is not Full: one request for it, at the caller's pace. The size kept for later stays:
      * what the dash reads now is the car's or the wheel button's, not the one from before the projection.
      */
-    fun take(claimMap: Boolean = false): Boolean = !io.accOff() && send(FULL, claimMap)
+    fun take(opens: Boolean = false): Boolean = !io.accOff() && send(FULL, opens)
 
     /**
      * No projection any more: the owner's size goes back; one picked since then stays. [lost] is what the dash last read
@@ -110,7 +110,7 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
         io.writeSaved(null)
     }
 
-    private fun send(mode: Int, claimMap: Boolean = false): Boolean = io.send(mode, claimMap).also {
+    private fun send(mode: Int, opens: Boolean = false): Boolean = io.send(mode, opens).also {
         if (it) {
             asked = mode
             askedAt = io.now()
