@@ -20,6 +20,13 @@ public class TelegramVideoSplitterTest {
     }
 
     @Test
+    public void keepsAReserveFreeOnInternalStorage() {
+        assertTrue(TelegramVideoSplitter.hasRoom(2_500_000_000L, 500_000_000L));
+        assertFalse(TelegramVideoSplitter.hasRoom(2_499_999_999L, 500_000_000L));
+        assertFalse(TelegramVideoSplitter.hasRoom(0L, 60_000_000L));
+    }
+
+    @Test
     public void estimatesPartsWithHeadroom() {
         assertEquals(0, TelegramVideoSplitter.estimatedParts(0));
         assertEquals(1, TelegramVideoSplitter.estimatedParts(45_000_000L));

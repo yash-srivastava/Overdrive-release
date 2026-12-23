@@ -3212,20 +3212,21 @@ public class TelegramBotDaemon {
                         try {
                             log("Video " + videoFile.getName() + " split into "
                                     + parts.size() + " Telegram parts");
-                            for (int i = 0; i < parts.size(); i++) {
-                                String partCaption = TelegramVideoSplitter.partCaption(
-                                        caption, i + 1, parts.size());
-                                if (!uploadVideoFile(chatId, parts.get(i), partCaption)) {
-                                    return false;
-                                }
+                            int sent = 0;
+                            while (sent < parts.size() && uploadVideoFile(chatId, parts.get(sent),
+                                    TelegramVideoSplitter.partCaption(caption, sent + 1, parts.size()))) {
+                                sent++;
                             }
-                            return true;
+                            if (sent == parts.size()) return true;
+                            log("Part " + (sent + 1) + "/" + parts.size() + " of " + videoFile.getName()
+                                    + " was not sent; sending text notice instead");
                         } finally {
                             TelegramVideoSplitter.deleteParts(parts);
                         }
                     }
-                    log("Video splitting failed for " + videoFile.getName()
-                            + "; sending text notice instead");
+                    if (parts.isEmpty()) {
+                        log("Video " + videoFile.getName() + " could not be split");
+                    }
                 }
                 // Over Telegram's bot upload limit — the multipart POST would
                 // 400 "file is too big" and silently drop. Send a text notice

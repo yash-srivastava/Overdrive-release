@@ -5,6 +5,7 @@ import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaMuxer;
+import android.os.StatFs;
 
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 import com.overdrive.app.util.ScratchRoot;
@@ -29,11 +30,27 @@ public final class TelegramVideoSplitter {
     static final long MAX_PART_BYTES = 50L * 1000L * 1000L;
     static final int MAX_PARTS = 12;
     private static final int MIN_BUFFER_BYTES = 1 << 20;
+    /** Internal storage left free on top of the parts, for recordings and the system. */
+    static final long FREE_RESERVE_BYTES = 2_000_000_000L;
+    private static boolean leftoversCleared;
 
     private TelegramVideoSplitter() {}
 
     static boolean shouldSplit(long partBytes, boolean syncFrame, int videoFrames) {
         return syncFrame && videoFrames > 0 && partBytes >= TARGET_PART_BYTES;
+    }
+
+    /** The parts together are about as large as the clip. */
+    static boolean hasRoom(long freeBytes, long sourceBytes) {
+        return freeBytes - sourceBytes >= FREE_RESERVE_BYTES;
+    }
+
+    /** Once per process: parts a killed daemon left behind. */
+    private static synchronized void clearLeftovers(File root) {
+        if (leftoversCleared) return;
+        leftoversCleared = true;
+        File[] old = root.listFiles();
+        if (old != null) for (File dir : old) deleteDir(dir);
     }
 
     static int estimatedParts(long sourceBytes) {
@@ -55,13 +72,18 @@ public final class TelegramVideoSplitter {
             return parts;
         }
 
-        File dir = new File(ScratchRoot.path("telegram_video_parts"),
-                String.valueOf(System.currentTimeMillis()));
+        File root = new File(ScratchRoot.path("telegram_video_parts"));
+        clearLeftovers(root);
+        File dir = new File(root, String.valueOf(System.nanoTime()));
         MediaExtractor video = new MediaExtractor();
         MediaExtractor audio = null;
         PartWriter writer = null;
         try {
             if (!dir.mkdirs() && !dir.isDirectory()) return parts;
+            if (!hasRoom(new StatFs(dir.getAbsolutePath()).getAvailableBytes(), sourceBytes)) {
+                deleteDir(dir);
+                return parts;
+            }
             RemovableStorageFs.setDataSource(video, source);
             int videoTrack = track(video, "video/");
             if (videoTrack < 0) return parts;

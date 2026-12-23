@@ -5213,7 +5213,7 @@
     "video_uploads": "Send videos",
     "video_uploads_desc": "Upload short clips on Critical events. Costs more bandwidth — disable if you're on a slow tunnel.",
     "split_large_videos": "Split large videos",
-    "split_large_videos_desc": "Send clips over 50 MB as sequential parts instead of a text notice. Uses more bandwidth and temporary storage.",
+    "split_large_videos_desc": "Send clips over 50 MB in parts instead of a text notice, up to about 540 MB per clip. This also happens over mobile data, and needs free internal storage while it sends.",
     "tiers_pointer": "Per-tier severity filter (Notice / Alert / Critical) lives on the Notifications → Telegram tab.",
     "prefs_saved": "Preferences saved",
     "prefs_save_failed": "Could not save preferences",

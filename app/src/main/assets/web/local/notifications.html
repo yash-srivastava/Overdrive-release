@@ -1501,7 +1501,7 @@
                             <div class="notif-row">
                                 <div class="notif-row-text setting-stack">
                                     <div class="notif-row-label" data-i18n="telegram.split_large_videos">Split large videos</div>
-                                    <div class="notif-row-note setting-desc" data-i18n="telegram.split_large_videos_desc">Send clips over 50 MB as sequential parts instead of a text notice. Uses more bandwidth and temporary storage.</div>
+                                    <div class="notif-row-note setting-desc" data-i18n="telegram.split_large_videos_desc">Send clips over 50 MB in parts instead of a text notice, up to about 540 MB per clip. This also happens over mobile data, and needs free internal storage while it sends.</div>
                                 </div>
                                 <label class="toggle-switch">
                                     <input type="checkbox" id="tgPrefSplitLargeVideos" onchange="TelegramPrefs.save()">
