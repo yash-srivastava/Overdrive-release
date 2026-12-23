@@ -21,6 +21,7 @@ import com.overdrive.app.launcher.dilink5.cluster.DiLink5HostedProjectionBridge
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionConfig
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionOwnership
 import com.overdrive.app.launcher.dilink5.cluster.HostedProjectionGeometry
+import com.overdrive.app.launcher.dilink5.cluster.InstrumentPicture
 import com.overdrive.app.launcher.dilink5.cluster.InstrumentSizeHold
 import com.overdrive.app.launcher.dilink5.cluster.InstrumentSizeTrace
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
@@ -90,6 +91,8 @@ object DiLink5ClusterCast {
      */
     private const val SEALION7_SIZE_LOOK_MS = 100L
     private const val OPEN_RETRY_MS = 5_000L
+    /** How often a running projection makes sure that it still hears what the instrument shows. */
+    private const val INSTRUMENT_LISTEN_MS = 30_000L
     /** [sealion7PanelProblem]: the dash reads another size than Full. */
     private const val INSTRUMENT_MODE = "instrument_mode"
     private const val SPEED_MAX_AGE_MS = 1_000L
@@ -3521,21 +3524,37 @@ object DiLink5ClusterCast {
         Thread({
             var bad = 0
             var openTriedAt = 0L
+            var heardAt = android.os.SystemClock.elapsedRealtime()
             while (isCurrent(live.generation, live.pkg) && session === live) {
+                val at = android.os.SystemClock.elapsedRealtime()
+                if (isLiveSession(live) && at - heardAt >= INSTRUMENT_LISTEN_MS) {
+                    heardAt = at
+                    DiLink5InstrumentFullSession.listen(context)
+                }
                 var mode: Int? = null
                 val problem = sealion7PanelProblem(context, live) { mode = it }
+                // At Full the instrument itself says whether the driver sees our picture, a moment after it was asked to show it.
+                var unanswered = false
+                if (problem == null && isLiveSession(live)) mode?.let { read ->
+                    mode = DiLink5InstrumentFullSession.shown(read)
+                    unanswered = mode == null
+                }
                 when {
-                    problem == null && live.instrumentHold.settled(mode) -> {
+                    problem == Sealion7HdmiProjection.UNREAD || unanswered -> Unit
+                    problem == null && mode != InstrumentPicture.HIDDEN && live.instrumentHold.settled(mode) -> {
                         bad = 0
                         val now = android.os.SystemClock.elapsedRealtime()
-                        // The start's word that a map is open did not go out: without it the instrument keeps its own picture.
+                        // (a loss's second request, where the size could not be read between two looks)
+                        if (mode == DiLink5InstrumentFullSession.FULL && live.instrumentHold.repeats(now)) {
+                            holdInstrumentFull(context, live, DiLink5InstrumentFullSession.FULL)
+                        }
+                        // Not told at the start that a map is open: without that the instrument keeps its own picture.
                         if (DiLink5InstrumentFullSession.openOwed(live.generation) && now - openTriedAt >= OPEN_RETRY_MS) {
                             openTriedAt = now
                             openInstrumentAgain(context, live)
                         }
                         live.instrumentHold.full(android.os.SystemClock.elapsedRealtime(), mode)?.let { logger.info(it) }
                     }
-                    problem == Sealion7HdmiProjection.UNREAD -> Unit
                     problem == null || problem == INSTRUMENT_MODE && isLiveSession(live) -> {
                         bad = 0
                         mode?.let { holdInstrumentFull(context, live, it) }
@@ -3576,7 +3595,7 @@ object DiLink5ClusterCast {
             Thread.sleep(SEALION7_SIZE_LOOK_MS)
             // (a start still raises the size: it reads another one until then)
             if (!isLiveSession(live)) continue
-            val mode = DiLink5InstrumentFullSession.sizeNow() ?: continue
+            val mode = DiLink5InstrumentFullSession.shown(DiLink5InstrumentFullSession.sizeNow() ?: continue) ?: continue
             val now = android.os.SystemClock.elapsedRealtime()
             if (!live.instrumentHold.calls(mode, now)) continue
             if (mode == DiLink5InstrumentFullSession.FULL && !live.instrumentHold.repeats(now)) return
@@ -3588,12 +3607,14 @@ object DiLink5ClusterCast {
 
     private fun openInstrumentAgain(context: Context, live: Session) {
         if (!CarPlayClusterArbiter.mayOpenMap(live.generation)) return
+        val askedAt = android.os.SystemClock.elapsedRealtime()
         val sent = synchronized(taskMutationLock.lock) {
             isLiveSession(live) && DiLink5InstrumentFullSession.take(context, live.generation, readCurrentBootId(), opens = true) {
                 isLiveSession(live)
             }
         }
-        logger.info("Instrument told again that a map is open: sent=$sent")
+        logger.info("Instrument told that a map is open, after the start: sent=$sent")
+        if (sent) InstrumentSizeTrace.answered(live.sizeLooks, askedAt) { logger.info(it) }
     }
 
     /**
@@ -3610,7 +3631,8 @@ object DiLink5ClusterCast {
         val askedAt = live.instrumentHold.askedAt
         val again = mode == DiLink5InstrumentFullSession.FULL
         val due = if (again) live.instrumentHold.repeats(now) else live.instrumentHold.lost(mode, gear, yielded, now)
-        if (!again) fullAt?.let { InstrumentSizeTrace.lost(live.sizeLooks, it, now, askedAt) { line -> logger.info(line) } }
+        val hidden = mode == InstrumentPicture.HIDDEN
+        if (!again) fullAt?.let { InstrumentSizeTrace.lost(live.sizeLooks, it, now, askedAt, hidden) { line -> logger.info(line) } }
         if (!due) return
         val opens = CarPlayClusterArbiter.mayOpenMap(live.generation) && DiLink5InstrumentFullSession.opensMap()
         // Under the lock a stop moves the generation on: no request for Full follows the size it puts back.
@@ -5874,7 +5896,8 @@ object DiLink5ClusterCast {
         CarPlayClusterArbiter.stop(live.generation)
         val context = CameraDaemon.getAppContext() ?: return false
         return DiLink5InstrumentFullSession.release(
-            context, live.generation, readCurrentBootId(), carPlayHoldsCluster, lost = live.instrumentHold.waiting?.mode,
+            context, live.generation, readCurrentBootId(), carPlayHoldsCluster,
+            lost = live.instrumentHold.waiting?.mode?.takeIf { it != InstrumentPicture.HIDDEN },
         ).also { Di5HdmiExperimentDiagnostics.state(context, "stopped generation=${live.generation} restored=$it") }
     }
 

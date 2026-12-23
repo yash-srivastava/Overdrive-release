@@ -24,15 +24,16 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
 
     /**
      * The owner's size from before the projection, and what the dash was left at. While it still reads that, or Full,
-     * nobody picked a size since and [own] goes back.
+     * nobody picked a size since and [own] goes back. [opened]: the instrument was told that our map is open.
      */
-    data class Kept(val own: Int, val left: Int = FULL) {
-        fun encode(): String = if (left == FULL) "$own" else "$own:$left"
+    data class Kept(val own: Int, val left: Int = FULL, val opened: Boolean = false) {
+        fun encode(): String = if (opened) "$own:$left:1" else if (left == FULL) "$own" else "$own:$left"
 
         companion object {
             fun decode(raw: String?): Kept? {
                 val sizes = raw.orEmpty().split(':').map { it.toIntOrNull() ?: return null }
-                return Kept(sizes[0], sizes.getOrElse(1) { FULL }).takeIf { it.own in OFF..FULL && it.left in OFF..FULL }
+                return Kept(sizes[0], sizes.getOrElse(1) { FULL }, opened = sizes.getOrNull(2) == 1)
+                    .takeIf { it.own in OFF..FULL && it.left in OFF..FULL }
             }
         }
     }
@@ -49,8 +50,11 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
     @Volatile private var askedAt = -ON_ITS_WAY_MS
     /** Raised and not put back since: what the dash reads is the projection's doing, not a size picked since. */
     private var ours = false
-    /** The instrument was told that our map is open ([take]), and nothing has ended that since. */
+    /** The instrument was told that our map is open ([take]), and no size that changed has ended that since. */
     private var opened = false
+    /** Nobody has told the instrument yet that the running projection's map is open ([open]). */
+    @Volatile var openOwed = false
+        private set
 
     /**
      * Full for a start. The owner's size is kept first, so a start stopped anywhere on the way still gives it back.
@@ -59,16 +63,20 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
     fun raise(active: () -> Boolean): Raised {
         val before = firstReading(active) ?: return Raised.FAILED
         // Still owed from an earlier projection (a hand-over, an ACC-off, a restart), unless another was picked since.
-        val own = io.readSaved()?.takeIf { before == FULL || before == it.left }?.own ?: before
-        if (!io.writeSaved(Kept(own, left = if (before == FULL) OFF else before))) return Raised.FAILED
+        val earlier = io.readSaved()
+        val own = earlier?.takeIf { before == FULL || before == it.left }?.own ?: before
+        opened = before == FULL && (opened || earlier?.opened == true)
+        if (!io.writeSaved(Kept(own, left = if (before == FULL) OFF else before, opened))) return Raised.FAILED
         ours = true
         if (before == FULL) {
             // The car passes a size on to the instrument only when it changes, and this projection's window is new to it.
             log("Instrument navigation already reads Full; stepping it through Off so the instrument gets it")
-            if (settle(OFF, STEP_WAIT_MS, active) { it != FULL }.stopped) return Raised.FAILED
+            val step = settle(OFF, STEP_WAIT_MS, active) { it != FULL }
+            if (step.stopped) return Raised.FAILED
+            if (step.mode != FULL) opened = false
         }
         val raised = settle(FULL, START_WAIT_MS, active) { it == FULL }
-        if (raised.mode == FULL) io.writeSaved(Kept(own))
+        if (raised.mode == FULL) io.writeSaved(Kept(own, opened = opened))
         return when {
             raised.stopped -> Raised.FAILED
             raised.mode == FULL -> Raised.FULL
@@ -81,7 +89,30 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
      * A running projection's size is not Full: one request for it, at the caller's pace. The size kept for later stays:
      * what the dash reads now is the car's or the wheel button's, not the one from before the projection.
      */
-    fun take(opens: Boolean = false): Boolean = !io.accOff() && send(FULL, opens, TAKE_MS)
+    fun take(opens: Boolean = false): Boolean = !io.accOff() && send(FULL, opens, TAKE_MS).also { if (it && opens) told() }
+
+    /**
+     * The projection's window is up. The instrument hears that its map is open, [now] or (a phone's map has the cluster, or
+     * the word did not go out) with a later [take]; true once it did.
+     */
+    fun open(now: Boolean): Boolean {
+        openOwed = true
+        if (now) take(opens = true)
+        return !openOwed
+    }
+
+    /** The link to the instrument was cut meanwhile, so what became of our map is unknown: the running projection says it again. */
+    fun oweAgain() {
+        openOwed = true
+    }
+
+    /** Kept with the size: after a restart in between, the put-back still has a map to end. */
+    private fun told() {
+        openOwed = false
+        if (opened) return
+        opened = true
+        io.readSaved()?.let { io.writeSaved(it.copy(opened = true)) }
+    }
 
     /**
      * No projection any more: the owner's size goes back; one picked since then stays. [lost] is what the dash last read
@@ -109,7 +140,7 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
         if (mode != kept.own && (mode == FULL || mode == kept.left)) {
             val back = settle(kept.own, PUT_BACK_WAIT_MS, active) { it != mode }
             if (back.stopped || back.mode == mode) return
-        } else if (mode == FULL && kept.own == FULL && opened && !phoneMap) {
+        } else if (mode == FULL && kept.own == FULL && (opened || kept.opened) && !phoneMap) {
             // The instrument still takes our map for open and would go on showing its picture, empty now. A size that changes
             // ends that, and the car's own navigation says again what it shows.
             leftAt(OFF)
@@ -126,7 +157,6 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
         if (it) {
             asked = mode
             askedAt = io.now()
-            if (opens) opened = true
         }
     }
 

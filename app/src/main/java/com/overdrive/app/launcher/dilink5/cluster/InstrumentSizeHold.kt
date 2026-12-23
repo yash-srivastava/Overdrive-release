@@ -12,13 +12,15 @@ import java.util.Locale
  * starts it over: the car may take in one gear what it refused in another. While the session yielded to a phone map nothing
  * is asked.
  *
+ * A Full with the instrument's own picture on it ([InstrumentPicture.HIDDEN]) is a loss like any other size.
+ *
  * [straight]: the instrument hears a request directly. It is then asked at once, and once more a second later whatever the
  * setting reads: our own request writes that, and an instrument that was still closing has missed it. Elsewhere the car's
  * own change is left alone for a second first, and the setting is believed. Pure; the panel watch's thread only, [status],
  * [waiting] and [askNow] apart.
  */
 internal class InstrumentSizeHold(private val straight: Boolean = true) {
-    /** The dash reads [mode], not Full, after [asks] requests; whether the last one went out ([sent], null before one). */
+    /** The dash reads [mode], no Full with our picture on it, after [asks] requests; [sent]: the last one went out (null before one). */
     data class Status(val mode: Int, val asks: Int, val sent: Boolean?)
 
     private val pace = CarPlayClusterArbiter.Backoff()
@@ -57,7 +59,7 @@ internal class InstrumentSizeHold(private val straight: Boolean = true) {
     fun calls(mode: Int?, now: Long): Boolean {
         if (mode == FULL) seenFull(now)
         return when {
-            mode == null || mode !in OFF..FULL -> false
+            mode == null || mode !in OFF..FULL && mode != InstrumentPicture.HIDDEN -> false
             status == null -> mode != FULL
             mode == FULL -> !owesRepeat() || repeats(now)
             else -> !yielded && due(now)
@@ -130,7 +132,9 @@ internal class InstrumentSizeHold(private val straight: Boolean = true) {
         status = asked
         val where = "gear ${if (GearMonitor.isValidGearMode(gear)) GearMonitor.gearToString(gear) else "unknown"}" +
             speed?.let { ", $it" }.orEmpty()
-        return "Instrument navigation reads ${asked.mode} (${name(asked.mode)}), not Full: $where; asked for Full" +
+        val reads = if (asked.mode == InstrumentPicture.HIDDEN) "is at Full with the instrument's own picture"
+            else "reads ${asked.mode} (${name(asked.mode)}), not Full"
+        return "Instrument navigation $reads: $where; asked for Full" +
             (if (opens) " with the map open" else "") + ", sent=$sent (request ${asked.asks}, next in ${wait / 1_000L} s)"
     }
 

@@ -27,6 +27,13 @@ object Sealion7HdmiProjection {
      * They keep the direct QNX instrument messages and the ignition evidence; the window itself needs no build list.
      */
     private val SUPPORTED_FIRMWARE = setOf("eng.scm.20260603.212028", "eng.scm.20260920.214554")
+    /**
+     * The first build whose instrument is known to come back from messages that BYD's cluster service passes straight to it.
+     * After such messages the April build kept the car's own map in the middle band, through Android's restarts and until the
+     * car had been off for long (#1426).
+     */
+    private const val STRAIGHT_SINCE = 20260603
+    private val BUILD_DAY = Regex("""^eng\.scm\.(20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))\.\d+$""")
     /** [windowProblem]'s answer when the durable config could not be read: no evidence either way. */
     internal const val UNREAD = "unread"
     // The admission texts [notReadyReason] names; the other two are the untested-firmware ones.
@@ -99,7 +106,7 @@ object Sealion7HdmiProjection {
 
     /**
      * An unmeasured Android 11 build of the family with an owner-picked Sealion 7, whose instrument BYD's size request
-     * opens: its CarPlay reclaim asks for map focus alone. False when the durable config cannot be read.
+     * raises. False when the durable config cannot be read.
      */
     @JvmStatic
     fun isUnmeasuredSealion7(): Boolean = try {
@@ -109,6 +116,10 @@ object Sealion7HdmiProjection {
     } catch (_: Exception) {
         false
     }
+
+    /** Whether this build may get messages straight to its instrument at all; one that does not say its day may not. */
+    internal fun takesStraightMessages(incremental: String? = Build.VERSION.INCREMENTAL): Boolean =
+        (BUILD_DAY.find(incremental.orEmpty())?.groupValues?.get(1)?.toInt() ?: 0) >= STRAIGHT_SINCE
 
     /** [config] is read only for an unmeasured Android 11 build of the family. */
     internal fun isUnmeasuredSealion7(
