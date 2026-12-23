@@ -114,7 +114,9 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
             // ends that, and the car's own navigation says again what it shows.
             leftAt(OFF)
             if (settle(OFF, STEP_WAIT_MS, active) { it != FULL }.stopped) return
-            if (settle(FULL, PUT_BACK_WAIT_MS, active) { it == FULL }.stopped) return
+            val back = settle(FULL, PUT_BACK_WAIT_MS, active) { it == FULL }
+            // Refused for now (in D): the next ACC-on puts it back.
+            if (back.stopped || back.mode != FULL) return
         }
         opened = false
         io.writeSaved(null)
