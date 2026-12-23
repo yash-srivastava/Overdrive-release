@@ -2652,6 +2652,27 @@ public class TripDatabase {
     }
 
     /**
+     * The odometer readings of every finished trip as {time in ms, km}, for checking readings that other
+     * stores kept (#2598). Empty when there are none or the database is unavailable.
+     */
+    public synchronized List<double[]> odometerReadings() {
+        List<double[]> out = new ArrayList<>();
+        if (!ensureConnection()) return out;
+        try (PreparedStatement pstmt = connection.prepareStatement(
+                "SELECT start_time, end_time, odometer_start_km, odometer_end_km FROM trips"
+                        + " WHERE end_time > 0 AND (odometer_start_km > 0 OR odometer_end_km > 0)");
+             ResultSet rs = pstmt.executeQuery()) {
+            while (rs.next()) {
+                if (rs.getDouble(3) > 0) out.add(new double[] {rs.getLong(1), rs.getDouble(3)});
+                if (rs.getDouble(4) > 0) out.add(new double[] {rs.getLong(2), rs.getDouble(4)});
+            }
+        } catch (Exception e) {
+            logger.warn("Failed to read trip odometers: " + e.getMessage());
+        }
+        return out;
+    }
+
+    /**
      * "count:maxId:km:lastEnd" of finalized trips started since {@code sinceMs}; any insert,
      * finalize, delete or reset changes it. Null when the table can't be read.
      */

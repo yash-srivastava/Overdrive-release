@@ -928,6 +928,32 @@ public class BydDataCollector {
         return b.build();
     }
 
+    private volatile com.overdrive.app.trips.TripOdometers tripOdometers;
+
+    /** The finished trips' odometers, once their database is open. */
+    public void setTripOdometers(com.overdrive.app.trips.TripOdometers odometers) {
+        tripOdometers = odometers;
+    }
+
+    /**
+     * {@code known} is the car's distance unit (true = miles). While neither the car nor an earlier drive has
+     * told it (null: the first start of this version with the car parked, #2598), the last trip can: it is in
+     * km, so a raw odometer that only fits it as miles is miles.
+     */
+    static Boolean milesByTrips(Boolean known, BydVehicleData incoming,
+            com.overdrive.app.trips.TripOdometers trips, long nowMs) {
+        if (known != null || trips == null || !incoming.mileageInCarUnit || incoming.totalMileageKm <= 0) return known;
+        return trips.inKm(incoming.totalMileageKm, nowMs) != incoming.totalMileageKm ? Boolean.TRUE : null;
+    }
+
+    /** The car's distance unit for this message (true = miles, null = never known). */
+    private Boolean diLink5CarMiles(BydVehicleData incoming, long nowElapsedMs) {
+        Boolean known = CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsedMs);
+        Boolean miles = milesByTrips(known, incoming, tripOdometers, System.currentTimeMillis());
+        if (known == null && miles != null) CarSvcTelemetry.keepDistanceUnit(miles);
+        return miles;
+    }
+
     /** Whole miles as whole km; an unavailable (or negative) reading stays as it is. */
     private static int milesToKm(int miles) {
         return miles == BydVehicleData.UNAVAILABLE || miles < 0 ? miles : (int) Math.round(miles * MILES_TO_KM);
@@ -951,6 +977,7 @@ public class BydDataCollector {
 
     // DiLink 5: km per unit the last accepted producer message's odometer was converted with.
     private volatile double diLink5OdometerFactor = 1.0;
+    private String diLink5OdometerUnitLogged; // diLink5IngressLock
 
     /** Below this state of charge a battery-electric car may really show 0 km electric range. */
     static final double DILINK5_ZERO_RANGE_MIN_SOC_PERCENT = 5.0;
@@ -1000,7 +1027,7 @@ public class BydDataCollector {
                                 nowElapsed, dynamicsObservedAtElapsedMs)
                         ? dynamicsObservedAtElapsedMs : 0L;
         Boolean carMiles = incoming.rangeInCarUnit || incoming.mileageInCarUnit || incoming.tripDistanceUnit != 0
-                ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null;
+                ? diLink5CarMiles(incoming, nowElapsed) : null;
         BydVehicleData acceptedIncoming = withoutDiLink5ImpossibleZeroRange(
                 withDiLink5CarDistanceUnit(withDiLink5CloudCabinFallback(
                         acceptedDynamicsObservedAt > 0L
@@ -1087,6 +1114,13 @@ public class BydDataCollector {
             diLink5DynamicsObservedAtElapsedMs = acceptedDynamicsObservedAt;
             if (incoming.mileageInCarUnit) {
                 diLink5OdometerFactor = Boolean.TRUE.equals(carMiles) ? MILES_TO_KM : 1.0;
+                // One line per change: a report about a wrong odometer then shows what was converted.
+                String unit = carMiles == null ? "unknown" : carMiles ? "miles" : "km";
+                if (incoming.totalMileageKm != BydVehicleData.UNAVAILABLE && !unit.equals(diLink5OdometerUnitLogged)) {
+                    diLink5OdometerUnitLogged = unit;
+                    logger.info("DI5 odometer: car unit " + unit + ", " + incoming.totalMileageKm + " -> "
+                            + acceptedIncoming.totalMileageKm + " km");
+                }
             }
             previous = snapshot.getAndSet(acceptedIncoming);
             observeDiLink5CabinCpd(acceptedIncoming, sampleElapsed);

@@ -727,12 +727,22 @@ object CarSvcTelemetry {
         else -> null
     }
 
+    private val unitMemory = CarUnitMemory(
+        read = {
+            com.overdrive.app.config.UnifiedConfigManager.getVehicle().opt("diLink5DistanceMiles") as? Boolean
+        },
+        write = {
+            com.overdrive.app.config.UnifiedConfigManager.updateValues("vehicle", mapOf("diLink5DistanceMiles" to it))
+            logger.info("DI5 car distance unit: ${if (it) "miles" else "km"} (kept for restarts while parked)")
+        })
     @Volatile private var unitDumpAtElapsedMs = Long.MIN_VALUE
     private const val UNIT_DUMP_INTERVAL_MS = 10 * 60_000L
 
     /**
      * [distanceUnitMiles] for the telemetry ingress: from the latest dump other readers took, and from a dump of
-     * its own at most once per 10 min, so the ingress never pays for a dump per message. Null off DiLink 5.
+     * its own at most once per 10 min, so the ingress never pays for a dump per message. car_service names the
+     * unit only once the car has reported it, so after a restart while parked the last known unit counts
+     * ([CarUnitMemory], #2598). Null off DiLink 5 and before the unit was ever known.
      */
     @JvmStatic
     fun distanceUnitMilesForIngress(nowElapsedMs: Long): Boolean? {
@@ -744,7 +754,13 @@ object CarSvcTelemetry {
         } else {
             cachedDump?.text
         }
-        return distanceUnitMiles(text)
+        return unitMemory.remember(distanceUnitMiles(text))
+    }
+
+    /** Keeps a unit proven in another way (the trips' odometer) until the car reports its own. */
+    @JvmStatic
+    fun keepDistanceUnit(miles: Boolean) {
+        unitMemory.remember(miles)
     }
 
     fun findPropertyIdByName(text: String?, name: String): Int? {

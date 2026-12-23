@@ -229,4 +229,20 @@ public class TripPersistenceCompatibilityTest {
         return trip;
     }
 
+    /** #2598: what other stores' odometers are checked against. */
+    @Test
+    public void odometerReadingsComeFromFinishedTripsOnly() throws Exception {
+        TripRecord done = trip(1_000_000L, 10, 2, 3, 10);
+        done.odometerStartKm = 1541.7;
+        done.odometerEndKm = 1573.9;
+        TripRecord noOdometer = trip(5_000_000L, 10, 2, 3, 10);
+        assertTrue(database.insertTrip(done) > 0);
+        assertTrue(database.insertTrip(noOdometer) > 0);
+        java.util.List<double[]> readings = database.odometerReadings();
+        assertEquals(2, readings.size());
+        assertEquals(done.startTime, readings.get(0)[0], 0);
+        assertEquals(1541.7, readings.get(0)[1], 0.01);
+        assertEquals(done.endTime, readings.get(1)[0], 0);
+        assertEquals(1573.9, readings.get(1)[1], 0.01);
+    }
 }
