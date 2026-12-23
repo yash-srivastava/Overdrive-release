@@ -533,7 +533,6 @@ public final class GenAiContext {
                 return unavailable("No vehicle snapshot is available yet.");
             }
             out = copyAllowed(snapshot.toJson(), VEHICLE_KEYS);
-            mileageToKm(out.optJSONObject("mileage"), BydDataCollector.diLink5StatisticKmPerUnit());
             long timestamp = out.optLong("timestamp", 0L);
             if (timestamp > 0L) {
                 out.put("snapshotAgeMs",
@@ -544,14 +543,6 @@ public final class GenAiContext {
             return unavailable("Vehicle snapshot is unavailable.");
         }
         return out;
-    }
-
-    /** The snapshot keeps the odometer in the car's display unit; the keys the model reads say km. */
-    private static void mileageToKm(JSONObject mileage, double kmPerUnit) throws org.json.JSONException {
-        if (mileage == null || kmPerUnit == 1.0) return;
-        for (String key : new String[] {"totalKm", "evKm", "hevKm"}) {
-            if (mileage.has(key)) mileage.put(key, Math.round(mileage.getInt(key) * kmPerUnit));
-        }
     }
 
     private static JSONObject overview() {

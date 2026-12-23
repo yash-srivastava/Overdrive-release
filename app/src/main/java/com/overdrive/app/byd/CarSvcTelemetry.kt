@@ -1126,7 +1126,8 @@ object CarSvcTelemetry {
         val range = elecRangeKm(text)
         if (range > 0) builder.elecRangeKm(range)
         val odometer = totalMileageKm(text)
-        if (odometer > 0) builder.totalMileageKm(odometer)
+        // Never over a statistic reading still in the car's own unit (#2598).
+        if (odometer > 0 && !builder.mileageInCarUnit) builder.totalMileageKm(odometer)
 
         if (includeDynamics) {
             val accel = heldInt(text, PROP_ACCEL_DEEPNESS, 0, 100)
