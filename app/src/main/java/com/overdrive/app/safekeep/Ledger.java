@@ -555,6 +555,12 @@ public final class Ledger {
                 destId);
     }
 
+    /** Route recovery only releases pending network retries covered by the old shared hold. */
+    int undeferNetworkRetries(String destId, long deadline) {
+        return exec("UPDATE sync_item SET next_attempt_at=0 WHERE dest_id=? AND state='" + PENDING + "'"
+                + " AND error_class='NETWORK' AND next_attempt_at>0 AND next_attempt_at<=?", destId, deadline);
+    }
+
     public List<String> destIds() {
         List<String> out = new ArrayList<>();
         synchronized (lock) {
@@ -845,6 +851,8 @@ public final class Ledger {
     public static final class DestState {
         public volatile String state = "ok";
         public volatile long backoffUntil;
+        // Process-local ownership; persisted holds without provenance are left alone.
+        long networkBackoffUntil;
         public long quotaUsed = -1;
         public long quotaTotal = -1;
         public long lastOkAt;
