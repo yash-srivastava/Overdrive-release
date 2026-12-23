@@ -1,5 +1,6 @@
 package com.overdrive.app.overlay
 
+import android.view.accessibility.AccessibilityWindowInfo
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,5 +53,27 @@ class GlassHomeRuleTest {
         assertFalse(GlassHomeRule.awayFromScreen(homeHidden = false, ourHomeInFront = false))
         // any app in Home Screen mode
         assertTrue(GlassHomeRule.awayFromScreen(homeHidden = true, ourHomeInFront = false))
+    }
+
+    private fun covers(type: Int, focused: Boolean, w: Int = 1920, h: Int = 1080) =
+        GlassHomeRule.coversHome(type, focused, w, h, 1920, 1080)
+
+    /** #2594: BYD's Wi-Fi popup and the keyboard over the home screen, both windows without an activity. */
+    @Test
+    fun aPopupWithTheFocusOrTheKeyboardCoversHome() {
+        assertTrue(covers(AccessibilityWindowInfo.TYPE_SYSTEM, focused = true))
+        assertTrue(covers(AccessibilityWindowInfo.TYPE_SYSTEM, focused = true, w = 700, h = 400)) // a system dialog
+        assertTrue(covers(AccessibilityWindowInfo.TYPE_INPUT_METHOD, focused = false, h = 420))
+    }
+
+    @Test
+    fun whatIsAlwaysAroundTheHomeScreenDoesNotCoverIt() {
+        assertFalse(covers(AccessibilityWindowInfo.TYPE_APPLICATION, focused = true))               // the launcher itself
+        assertFalse(covers(AccessibilityWindowInfo.TYPE_SYSTEM, focused = false))                   // our widgets, other overlays
+        assertFalse(covers(AccessibilityWindowInfo.TYPE_SYSTEM, focused = false, h = 90))           // status and navigation bar
+        assertFalse(covers(AccessibilityWindowInfo.TYPE_SYSTEM, focused = true, w = 120, h = 120))  // a floating button
+        assertFalse(covers(AccessibilityWindowInfo.TYPE_INPUT_METHOD, focused = false, h = 0))      // a hidden keyboard
+        assertFalse(covers(AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, focused = false))
+        assertFalse(GlassHomeRule.coversHome(AccessibilityWindowInfo.TYPE_SYSTEM, true, 1920, 1080, 0, 0)) // size unknown
     }
 }
