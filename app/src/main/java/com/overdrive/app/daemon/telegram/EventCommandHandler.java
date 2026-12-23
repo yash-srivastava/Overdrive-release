@@ -14,6 +14,10 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Handles sentry event commands: /events, /download
@@ -25,6 +29,14 @@ import java.util.Locale;
 public class EventCommandHandler implements TelegramCommandHandler {
     
     static final long MAX_VIDEO_SIZE_BYTES = 50L * 1000L * 1000L; // Telegram bot upload limit
+
+    /** Off the bot's poll thread, one at a time: a split clip can upload for many minutes, and other commands must answer. */
+    private static final ExecutorService UPLOADS = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "TelegramEventUpload");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final Set<String> UPLOADING = ConcurrentHashMap.newKeySet();
 
     static boolean canDownload(long fileSize, boolean splitLargeVideos) {
         return fileSize <= MAX_VIDEO_SIZE_BYTES || splitLargeVideos;
@@ -233,15 +245,23 @@ public class EventCommandHandler implements TelegramCommandHandler {
         
         // Send uploading message
         ctx.sendMessage(chatId, ctx.tr("events.uploading", filename, formatFileSize(fileSize, ctx)));
-        
+
+        // Already on its way: a second tap must not send it twice.
+        String name = filename;
+        if (!UPLOADING.add(name)) return;
+
         // Extract timestamp from filename for caption
-        String caption = ctx.tr("events.video_caption", extractEventInfo(filename));
-        
-        boolean success = ctx.sendVideo(chatId, videoFile.getAbsolutePath(), caption);
-        
-        if (!success) {
-            ctx.sendMessage(chatId, ctx.tr("events.upload_failed"));
-        }
+        String caption = ctx.tr("events.video_caption", extractEventInfo(name));
+        String path = videoFile.getAbsolutePath();
+        UPLOADS.execute(() -> {
+            try {
+                if (!ctx.sendVideo(chatId, path, caption)) {
+                    ctx.sendMessage(chatId, ctx.tr("events.upload_failed"));
+                }
+            } finally {
+                UPLOADING.remove(name);
+            }
+        });
     }
     
     /**
