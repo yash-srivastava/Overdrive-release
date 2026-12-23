@@ -372,7 +372,7 @@ class RecordingLibraryFragment : Fragment() {
 
         initViews(view)
         appToast = AppToast(view)
-        skeleton = Skeleton(view).apply { follow(R.id.initialLoadingContainer) }
+        skeleton = Skeleton(view)
         setupRecordingsList()
         restoreSelectionState(savedInstanceState)
 
@@ -1291,7 +1291,7 @@ class RecordingLibraryFragment : Fragment() {
         currentList = emptyList()
         recordingAdapter.submitList(emptyList())
         recyclerRecordings.visibility = View.GONE
-        initialLoadingContainer?.visibility = View.GONE
+        setInitialLoadingVisible(false)
         emptyStateContainer?.visibility = View.VISIBLE
         tvEmptyState.visibility = View.VISIBLE
         tvEmptyState.text = getString(R.string.recording_lib_index_down_title)
@@ -1325,7 +1325,7 @@ class RecordingLibraryFragment : Fragment() {
         currentList = emptyList()
         recordingAdapter.submitList(emptyList())
         recyclerRecordings.visibility = View.GONE
-        initialLoadingContainer?.visibility = View.GONE
+        setInitialLoadingVisible(false)
         emptyStateContainer?.visibility = View.VISIBLE
         tvEmptyState.visibility = View.VISIBLE
         tvEmptyState.text = getString(R.string.recording_lib_building_index_title)
@@ -1439,7 +1439,7 @@ class RecordingLibraryFragment : Fragment() {
 
         if (recordings.isEmpty()) {
             recyclerRecordings.visibility = View.GONE
-            initialLoadingContainer?.visibility = View.GONE
+            setInitialLoadingVisible(false)
             emptyStateContainer?.visibility = View.VISIBLE
             tvEmptyState.visibility = View.VISIBLE
 
@@ -1469,7 +1469,7 @@ class RecordingLibraryFragment : Fragment() {
             }
         } else {
             recyclerRecordings.visibility = View.VISIBLE
-            initialLoadingContainer?.visibility = View.GONE
+            setInitialLoadingVisible(false)
             emptyStateContainer?.visibility = View.GONE
             tvEmptyState.visibility = View.GONE
             recordingAdapter.submitList(recordings) {
@@ -1497,13 +1497,25 @@ class RecordingLibraryFragment : Fragment() {
         if (safeKeepActive) recyclerRecordings.post { refreshSafeKeepStates() }
     }
 
+    private fun setInitialLoadingVisible(visible: Boolean) {
+        val block = initialLoadingContainer ?: return
+        val visibility = if (visible) View.VISIBLE else View.GONE
+        if (block.visibility == visibility) return
+        block.visibility = visibility
+        if (visible) {
+            skeleton?.follow(R.id.initialLoadingContainer)
+        } else {
+            skeleton?.cancel()
+        }
+    }
+
     private fun showFirstPageLoading() {
         retryTarget = null
         btnEmptyRetry?.visibility = View.GONE
         if (currentList.isEmpty()) {
             recyclerRecordings.visibility = View.GONE
             emptyStateContainer?.visibility = View.GONE
-            initialLoadingContainer?.visibility = View.VISIBLE
+            setInitialLoadingVisible(true)
             hideLoadStatus()
         } else {
             showLoadStatus(
@@ -1524,7 +1536,7 @@ class RecordingLibraryFragment : Fragment() {
             )
             return
         }
-        initialLoadingContainer?.visibility = View.GONE
+        setInitialLoadingVisible(false)
         recyclerRecordings.visibility = View.GONE
         emptyStateContainer?.visibility = View.VISIBLE
         tvEmptyState.text = getString(R.string.recording_library_fatal_title)
@@ -2287,6 +2299,7 @@ class RecordingLibraryFragment : Fragment() {
         appToast = null
         skeleton?.cancel()
         skeleton = null
+        initialLoadingContainer = null
         pendingRestoredSelectionPaths = emptySet()
         pendingSelectAll = false
         allMatchingSelected = false
