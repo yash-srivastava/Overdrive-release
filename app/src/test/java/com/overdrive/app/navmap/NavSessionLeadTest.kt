@@ -125,4 +125,25 @@ class NavSessionLeadTest {
         assertTrue(NavSession.leads(full))
         assertEquals(0, turnsCleared)
     }
+
+    @Test
+    fun listenersCanTellAnEndedTripFromAMapThatOnlyWentAway() {
+        val ended = ArrayList<Boolean>()
+        val l = NavSession.Listener { if (it.route == null) ended.add(NavSession.tripEnded) }
+        NavSession.publishRoute(paneRoute, "Home", pane, home, takes = true)
+        NavSession.addListener(l)
+        try {
+            NavSession.release(pane)
+            assertEquals(listOf(false), ended)
+            NavSession.publishRoute(paneRoute, "Home", pane, home, takes = true)
+            NavSession.endTrip(pane)
+            assertEquals(listOf(false, true), ended)
+            // the next trip's map going away is no end either
+            NavSession.publishRoute(paneRoute, "Home", pane, home, takes = true)
+            NavSession.release(pane)
+            assertEquals(listOf(false, true, false), ended)
+        } finally {
+            NavSession.removeListener(l)
+        }
+    }
 }
