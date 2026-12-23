@@ -64,7 +64,7 @@ public final class GenAiRuntime implements Closeable {
     private static final int MAX_STREAM_BYTES = 8 * 1024 * 1024;
     private static final int MAX_STREAM_LINE_BYTES = 1024 * 1024;
     private static final int MAX_STREAM_TEXT_CHARS = 128_000;
-    private static final int MAX_CONTEXT_CHARS = 48_000;
+    private static final int MAX_CONTEXT_CHARS = 52_000;
 
     // The embedded-in-a-vehicle-app persona alone was enough to make models decline
     // general questions, so the scope is now stated outright. Nothing here may give the

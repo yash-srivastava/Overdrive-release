@@ -85,6 +85,13 @@ public class Actions {
         addAction(new ApiAction(
                 new Label("powerOff", "automation.power_off"), "automation.power_off_description",
                 "POST", "/api/vehicle/power-off", ""));
+        // The Vehicle control page's battery preheating.
+        addAction(new ApiAction(
+                new Label("batteryPreheat", "automation.battery_preheat"), "automation.battery_preheat_description",
+                "POST", "/api/vehicle/battery-heat", "{\"enabled\":true}"));
+        addAction(new ApiAction(
+                new Label("batteryPreheatStop", "automation.battery_preheat_stop"), "automation.battery_preheat_stop_description",
+                "POST", "/api/vehicle/battery-heat", "{\"enabled\":false}"));
         // Seal D50F (#1252): driver monitoring off now, as a fallback to the ignition opt-in.
         addAction(new ApiAction(
                 new Label("dmsOff", "automation.dms_off"), "automation.dms_off_description",
