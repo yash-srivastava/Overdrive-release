@@ -1,0 +1,273 @@
+'use strict';
+
+// Run with node app/src/test/js/remote_access_simple_harness.js.
+// New interface, real Proximity script: no write before the first status, each tap sends only its own keys,
+// a dialog guards what can lock or open the car, and the page shows only what the car confirmed.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const web = path.join(__dirname, '../../main/assets/web');
+const source = fs.readFileSync(path.join(web, 'shared/remote-access.js'), 'utf8');
+const html = fs.readFileSync(path.join(web, 'local/remote-access.html'), 'utf8');
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+const A = 'AA:BB:CC:DD:EE:01', B = 'AA:BB:CC:DD:EE:02';
+const phone = (address, enabled) => ({ address, name: 'Phone ' + address.slice(-1), enabled, nearThreshold: -40, awayThreshold: -60 });
+
+function el() {
+    const node = { checked: false, hidden: false, disabled: false, textContent: '', children: [], on: {}, style: {}, parts: {}, classes: {},
+        addEventListener(type, fn) { this.on[type] = fn; },
+        appendChild(child) { this.children.push(child); },
+        removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+        // A row built with innerHTML: one stable node per selector.
+        querySelector(selector) { return this.parts[selector] || (this.parts[selector] = el()); },
+        querySelectorAll(selector) { return selector === 'input' ? this.children.map(child => child.querySelector('input')) : []; },
+        setAttribute() {}, removeAttribute() {}, getAttribute: () => null };
+    node.classList = { toggle(name, on) { node.classes[name] = on; }, add(name) { node.classes[name] = true; }, remove(name) { node.classes[name] = false; },
+        contains: name => !!node.classes[name] };
+    let value = '';
+    Object.defineProperty(node, 'value', { get: () => value, set: next => { value = String(next); } });
+    Object.defineProperty(node, 'firstChild', { get: () => node.children[0] || null });
+    return node;
+}
+
+function fixture() {
+    const nodes = {}, requests = [], asked = [], polls = [];
+    for (const [tag, name] of html.matchAll(/<(input|select|button)\b[^>]*\bid="[^"]+"[^>]*>/g)) {
+        const node = nodes[tag.match(/\sid="([^"]+)"/)[1]] = el();
+        node.tagName = name.toUpperCase();
+        node.disabled = /\sdisabled\b/.test(tag.replace(/="[^"]*"/g, ''));
+    }
+    const get = id => nodes[id] || (nodes[id] = el());
+    const f = { get, asked, answer: true,
+        posts: () => requests.filter(r => r.options.method === 'POST').map(r => JSON.parse(r.options.body)),
+        state: () => get('raSimpleState').textContent,
+        async respond(url, data) {
+            const request = requests.filter(r => r.url === '/api/remote-access/' + url && !r.done).pop();
+            request.done = true;
+            request.resolve({ ok: true, status: 200, json: () => Promise.resolve(data) });
+            await settle();
+        },
+        // A risky tap reads the car first: answer with what the car has by then.
+        async tap(node, on, now) {
+            if (typeof node === 'string') node = get(node);
+            node.checked = on; node.on.change(); await settle();
+            if (now) await f.respond('status', now);
+        },
+        async press(id, now) { get(id).on.click(); await settle(); if (now) await f.respond('status', now); },
+        // The long poll: no answer (null) or a reply.
+        async poll(data) {
+            f.timers.splice(0).forEach(run => run());
+            const request = polls.pop();
+            if (!data) request.onerror();
+            else { request.status = 200; request.responseText = JSON.stringify(data); request.onload(); }
+            await settle();
+        },
+        timers: [],
+        phone: i => get('raSimplePhones').children[i].querySelector('input') };
+    const context = {
+        document: { hidden: false, getElementById: get, createElement: el, addEventListener() {},
+            documentElement: { getAttribute: name => name === 'data-od-ui' ? 'simple' : null } },
+        addEventListener() {},
+        setTimeout: run => f.timers.push(run), clearTimeout() {}, setInterval: () => 1, clearInterval() {},
+        XMLHttpRequest: function () { this.open = this.abort = this.setRequestHeader = () => {}; this.send = () => polls.push(this); },
+        BYD: { utils: { toast() {}, confirmDialog(options) { asked.push(options); return Promise.resolve(f.answer); } } },
+        fetch: (url, options) => new Promise(resolve => requests.push({ url, options, resolve }))
+    };
+    context.window = context;
+    vm.runInNewContext(source, context);
+    context.RemoteAccess.init();
+    return f;
+}
+
+function status(extra, top) {
+    const config = Object.assign({ enabled: true, dryRun: false, unlockEnabled: true, lockEnabled: true, keepBluetoothOn: true,
+        advancedMode: false, cloudFallback: true, keyFobEnabled: false, phones: [phone(A, true)], deviceAddress: A }, extra);
+    return Object.assign({ success: true, config, savedConfig: config, events: [], devices: [{ address: A }, { address: B }],
+        capabilities: { bluetooth: true, keyFob: true, keyFobLock: true }, runtime: { collectorFresh: true } }, top);
+}
+async function loaded(extra, top) {
+    const f = fixture();
+    await f.respond('status', status(extra, top));
+    return f;
+}
+const same = (actual, expected, message) => assert.deepStrictEqual(JSON.parse(JSON.stringify(actual)), expected, message);
+
+async function beforeFirstStatus() {
+    const f = fixture();
+    assert.strictEqual(f.state(), 'Checking…');
+    for (const id of ['raSimpleOn', 'raSimpleKey', 'raSimpleUnlock', 'raSimpleLock']) {
+        assert.strictEqual(f.get(id).disabled, true, id + ' waits for the car');
+    }
+    await f.tap('raSimpleUnlock', false);
+    assert.strictEqual(f.posts().length, 0, 'nothing is sent before the first status');
+}
+
+async function ownKeysOnly() {
+    let f = await loaded();
+    assert.strictEqual(f.state(), 'On. Unlocks and locks your parked car.');
+    await f.tap('raSimpleUnlock', false);
+    same(f.posts(), [{ unlockEnabled: false }]);
+    assert.strictEqual(f.state(), 'Saving…');
+    await f.respond('config', status({ unlockEnabled: false }));
+    assert.strictEqual(f.state(), 'On. Locks only.');
+
+    // With only the key, Lock stands for both engine settings.
+    f = await loaded({ keyFobEnabled: true, phones: [], lockEnabled: false });
+    await f.tap('raSimpleLock', true, status({ keyFobEnabled: true, phones: [], lockEnabled: false }));
+    same(f.posts(), [{ lockEnabled: true, keyFobLockEnabled: true }]);
+}
+
+// Cancel must send nothing, whichever tap can lock or open the car.
+async function dialogs() {
+    const people = /people or pets/, dies = /battery dies/, near = /may unlock now/, away = /can lock now/;
+    const keyOnly = { keyFobEnabled: true, phones: [phone(A, false)], keyFobLockEnabled: false };
+    for (const [name, config, act, expected, never] of [
+        ['lock', { lockEnabled: false }, (f, now) => f.tap('raSimpleLock', true, now), [people, dies, away]],
+        ['key-only lock', Object.assign({}, keyOnly, { lockEnabled: false }), (f, now) => f.tap('raSimpleLock', true, now), [people], dies],
+        ['unlock', { unlockEnabled: false }, (f, now) => f.tap('raSimpleUnlock', true, now), [near]],
+        ['main switch', { enabled: false }, (f, now) => f.tap('raSimpleOn', true, now), [people, dies, near]],
+        ['start for real', { dryRun: true }, (f, now) => f.press('raSimpleFixBtn', now), [people, dies, near]],
+        ['key', {}, (f, now) => f.tap('raSimpleKey', true, now), [near]],
+        ['key off beside a phone', { keyFobEnabled: true }, (f, now) => f.tap('raSimpleKey', false, now), [people, away]],
+        ['last phone off', {}, (f, now) => f.tap(f.phone(0), false, now), [/also turns automatic/]],
+        // The first phone arms the lock by phone, even where the Lock switch showed off.
+        ['first phone on', keyOnly, (f, now) => f.tap(f.phone(0), true, now), [people, dies, near, away]],
+        ['first phone on, no unlock', Object.assign({}, keyOnly, { unlockEnabled: false, keyFobLockEnabled: true }),
+            (f, now) => f.tap(f.phone(0), true, now), [people, dies, away], near]
+    ]) {
+        const f = await loaded(config);
+        f.answer = false;
+        await act(f, status(config));
+        assert.strictEqual(f.asked.length, 1, name + ' asks');
+        for (const words of expected) assert.ok(words.test(f.asked[0].body), name + ': ' + f.asked[0].body);
+        if (never) assert.ok(!never.test(f.asked[0].body), name + ': ' + f.asked[0].body);
+        assert.strictEqual(f.posts().length, 0, name + ': Cancel sends nothing');
+    }
+    const f = await loaded({ lockEnabled: false });
+    f.answer = false;
+    await f.tap('raSimpleLock', true, status({ lockEnabled: false }));
+    assert.strictEqual(f.get('raSimpleLock').checked, false, 'Cancel puts the switch back');
+}
+
+// The page does not poll while off: another screen may have turned it on since.
+async function changedElsewhere() {
+    const f = await loaded({ enabled: false, unlockEnabled: false });
+    f.answer = false;
+    await f.tap('raSimpleUnlock', true, status({ unlockEnabled: false }));
+    assert.strictEqual(f.asked.length, 1, 'asks for what the car has now');
+    assert.strictEqual(f.posts().length, 0);
+}
+
+async function backAfterAnOutage() {
+    const f = await loaded();
+    await f.poll(null);
+    await f.poll(null);
+    assert.strictEqual(f.state(), "Can't reach the car.");
+    assert.strictEqual(f.get('raSimpleUnlock').disabled, true);
+    await f.poll(status({ enabled: false }));
+    assert.strictEqual(f.state(), 'Off.');
+    assert.strictEqual(f.get('raSimpleUnlock').disabled, false);
+}
+
+// The phone list is replaced as a whole: it starts from the car's current one, not from what this page loaded.
+async function phonesKeepTheirCalibration() {
+    const f = await loaded();
+    const fresh = status({ phones: [Object.assign(phone(A, true), { nearThreshold: -33 }), phone(B, false)] });
+    await f.tap(f.phone(0), false, fresh);
+    assert.strictEqual(f.posts().length, 0, 'read again after the dialog');
+    await f.respond('status', fresh);
+    same(f.posts(), [{ phones: [Object.assign(phone(A, false), { nearThreshold: -33 }), phone(B, false)], enabled: false }]);
+}
+
+async function refusedByTheCar() {
+    let f = await loaded();
+    await f.tap('raSimpleUnlock', false);
+    await f.respond('config', status({ enabled: false, unlockEnabled: false }, { events: [{ type: 'error', message: 'Monitoring could not start' }] }));
+    assert.strictEqual(f.state(), 'This switched off. Your car will not lock or unlock.');
+    assert.strictEqual(f.get('raSimpleFixText').textContent, 'Monitoring could not start');
+    assert.strictEqual(f.get('raSimpleOn').checked, false);
+
+    f = await loaded();
+    await f.tap('raSimpleUnlock', false);
+    await f.respond('config', { success: false, error: 'link lost' });
+    await f.respond('status', status());
+    assert.strictEqual(f.get('raSimpleUnlock').checked, true, 'back to what the car has');
+    assert.strictEqual(f.get('raError').textContent, 'link lost');
+}
+
+// A tap here must survive a later Save rules, and must not drop the edits waiting in the advanced form.
+async function unsavedEditsAreKept() {
+    const f = await loaded();
+    f.get('raNotifyPush').checked = true;
+    f.get('raNotifyPush').on.change();
+    await f.tap('raSimpleUnlock', false);
+    await f.respond('config', status({ unlockEnabled: false }));
+    assert.strictEqual(f.get('raNotifyPush').checked, true, 'the unsaved edit is kept');
+    f.get('raSettingsForm').on.submit({ preventDefault() {} });
+    const sent = f.posts()[1];
+    same([sent.unlockEnabled, sent.notifyPush, sent.phones.length], [false, true, 1]);
+
+    // Applied, but the reply was lost: Save rules must not turn the lock on again.
+    const g = await loaded();
+    g.get('raNotifyPush').on.change();
+    await g.tap('raSimpleLock', false);
+    await g.respond('config', { success: false, error: 'link lost' });
+    await g.respond('status', status({ lockEnabled: false }));
+    g.get('raSettingsForm').on.submit({ preventDefault() {} });
+    assert.strictEqual(g.posts()[1].lockEnabled, false);
+
+    // No answer at all to "Start for real": the draft must not leave learning mode by itself.
+    const h = await loaded({ dryRun: true });
+    h.get('raNotifyPush').on.change();
+    await h.press('raSimpleFixBtn', status({ dryRun: true }));
+    await h.respond('config', { success: false, error: 'link lost' });
+    await h.respond('status', { success: false, error: 'link lost' });
+    assert.strictEqual(h.get('raLearningMode').checked, true);
+}
+
+async function cannotAct() {
+    for (const [reason, line] of [
+        ['service_mode', 'Paused by Service Mode. Your car will not lock or unlock.'],
+        ['low_battery', 'Paused: the battery is low. Your car will not lock or unlock.'],
+        ['car_on_only', 'Not working: Sentry is set to run only while the car is on.']
+    ]) assert.strictEqual((await loaded({}, { blockedBy: reason })).state(), line);
+    assert.ok(/^Practice only/.test((await loaded({ dryRun: true })).state()));
+    assert.strictEqual((await loaded({ keepBluetoothOn: false })).state(), "Your phone won't work yet.");
+    // The key cannot stand in for the phone when its detector stopped too.
+    assert.strictEqual((await loaded({ keepBluetoothOn: false, keyFobEnabled: true }, { keyFob: { reason: 'collector_stale' } })).state(), 'Not working right now.');
+    // Nor when it does nothing: practice only, or neither unlocks nor locks.
+    for (const extra of [{ dryRun: true }, { unlockEnabled: false }]) assert.strictEqual((await loaded(Object.assign({ keepBluetoothOn: false, keyFobEnabled: true }, extra),
+        { keyFob: { active: true } })).state(), "Your phone won't work yet.");
+    assert.strictEqual((await loaded({}, { runtime: { collectorFresh: true, bluetoothRuntime: { safeZoneDisabled: true } } })).state(),
+        'Unlocking is paused by your safe zones.');
+}
+
+async function keyLockedInside() {
+    const inside = { keyFob: { keyInsideLocked: true, active: true } };
+    let f = await loaded({ keyFobEnabled: true }, inside);
+    assert.strictEqual(f.state(), 'Your key is locked inside. Open the car with your phone.');
+    assert.strictEqual(f.get('raSimpleKey').disabled, true, 'turning the key off would erase the warning');
+    // The phone is offered only when it can open the car.
+    for (const top of [{ safeZones: { unlock: { allowed: false } } }, { devices: [{ address: B }] }, { blockedBy: 'service_mode' }]) {
+        f = await loaded({ keyFobEnabled: true }, Object.assign({}, inside, top));
+        assert.strictEqual(f.state(), 'Your key is locked inside. Use a spare key or the BYD app.');
+    }
+    // The car stops updating this once proximity is off.
+    assert.strictEqual((await loaded({ enabled: false, keyFobEnabled: true }, inside)).state(), 'Off.');
+}
+
+async function lastCommand() {
+    const tried = (action, result, reasonKey) => ({ lastAction: { action, status: result, reason: 'Why', reasonKey, timestampMs: Date.now() - 1 } });
+    let f = await loaded({}, tried('lock', 'blocked', 'phones_must_confirm_away'));
+    assert.ok(/^Not locked at/.test(f.state()), f.state());
+    assert.strictEqual(f.get('raSimpleFixText').textContent, 'Why. Check your car.');
+    f = await loaded({}, tried('lock', 'blocked', 'cooldown_active'));
+    assert.strictEqual(f.state(), 'On. Unlocks and locks your parked car.');
+}
+
+(async () => {
+    for (const test of [beforeFirstStatus, ownKeysOnly, dialogs, changedElsewhere, backAfterAnOutage,
+        phonesKeepTheirCalibration, refusedByTheCar, unsavedEditsAreKept, cannotAct, keyLockedInside, lastCommand]) await test();
+    console.log('remote access simple harness: ok');
+})().catch(e => { console.error(e); process.exit(1); });

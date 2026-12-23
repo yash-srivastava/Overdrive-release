@@ -42,7 +42,8 @@ function fixture() {
     const requests = [], toasts = [];
     const get = id => nodes[id] || (nodes[id] = el());
     const context = {
-        document: { hidden: false, getElementById: get, createElement: el, addEventListener() {} },
+        document: { hidden: false, getElementById: get, createElement: el, addEventListener() {},
+            documentElement: { getAttribute: () => null } },
         addEventListener() {},
         setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
         XMLHttpRequest: function () { this.open = this.send = this.abort = this.setRequestHeader = () => {}; },
