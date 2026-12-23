@@ -562,6 +562,28 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v73.4: Trip Maps in Your Cluster Layout, Google Search in the Assistant & DiLink 5 Fixes
+
+#### 🎛️ Custom Layouts
+
+- **Trip map in your layout** — A Trip Briefing's map goes inside your own layout when the layout has a place for a map. If it doesn't, OverDrive asks before the map takes over the cluster, and your layout comes back when the trip ends.
+- **Smoother road** — On a busy head unit the road keeps moving when the speed comes late, and the scene steps down to an even, lower frame rate instead of stuttering.
+- **Sealion 7** — When the car switches the cluster out of its Full size during a layout or a cast, OverDrive asks for it back at once, every time.
+
+#### 🚗 OverDrive Core
+
+- **DiLink 5 in miles** — The odometer and range stay right after OverDrive restarts while the car is parked. Before, miles could be read as km until the next drive.
+- **Google Search in the assistant** — Text chats with Gemini can look up current facts, like the weather, and show their sources. Off by default. Searches use your own Google key, and a free key may need billing turned on first.
+- **SD card** — When a card is stuck so badly that only a restart helps, OverDrive tells you to restart the head unit instead of trying to mount it again. Recordings go to internal storage until then.
+- **SafeKeep** — When a storage can't be reached, SafeKeep waits longer between tries. It tries again at once when the network changes or when you start an upload yourself.
+- **Glass widgets** — In Home Screen mode they hide while a popup, such as the Wi-Fi list, or the keyboard is open, and come back when it closes.
+- **Proximity** — In the car app, the "New interface / Back to classic" strip stays at the top when you scroll.
+- **Microphone input** — The setting now says that its voice-tuned options also change how cabin audio sounds in recordings.
+
+#### 🙏 Thanks
+
+Thanks to [urfankhaliq](https://github.com/urfankhaliq) for Google Search in the assistant and for testing the miles and hotspot fixes, [Kiroha](https://github.com/Kiroha) for the stuck SD card alert and the Proximity fix, and [Obegg](https://github.com/Obegg) for the SafeKeep retries and the microphone note.
+
 ### v73.3: Sealion 7 Cluster in Any Gear, One-Page SafeKeep & Chinese Translations
 
 #### 🎛️ Custom Layouts
