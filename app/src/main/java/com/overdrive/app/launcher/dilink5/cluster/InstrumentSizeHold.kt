@@ -4,7 +4,7 @@ import com.overdrive.app.monitor.GearMonitor
 
 /**
  * A running Sealion 7 projection keeps the instrument at Full (owner, 2026-12-22). A panel read that shows another size,
- * whether the car, the wheel's view button or the settings screen chose it, is asked back at once and then at the
+ * whether the car, the wheel's view button or the settings screen chose it, is asked back a second later and then at the
  * [CarPlayClusterArbiter.Backoff]'s pace, in any gear and without an end. A gear change starts the pace over: the car may
  * take in one gear what it refused in another. While the session yielded to a phone map nothing is asked. Pure; the panel
  * watch's thread only, [status] and [askNow] apart.
@@ -36,7 +36,7 @@ internal class InstrumentSizeHold {
         askNow = false
         if (yielded) return false
         pace.busy()
-        return pace.due(now)
+        return now - lostAt >= SETTLE_MS && pace.due(now)
     }
 
     /** The owner asked for the projection again: the next lost read is asked back at once. Any thread. */
@@ -54,6 +54,12 @@ internal class InstrumentSizeHold {
         return "Instrument navigation reads ${asked.mode} (${name(asked.mode)}), not Full: $where; asked for Full, " +
             "sent=$sent (request ${asked.asks}, next in ${wait / 1_000L} s)"
     }
+
+    /**
+     * The panel reports no problem while it reads [mode]: false when Full still has to be asked for. A measured build's
+     * open leaves the setting as it was, so there only the app's answer says that it arrived.
+     */
+    fun settled(mode: Int?): Boolean = mode == FULL || status?.sent != false
 
     /** The panel reads Full; the log line when it had been lost, else null. */
     fun full(now: Long): String? {
@@ -75,5 +81,8 @@ internal class InstrumentSizeHold {
     private companion object {
         const val UNKNOWN_GEAR = 0
         const val UNKNOWN_MODE = -1
+        const val FULL = 4
+        /** The instrument takes the car's own change first: a request right behind it could be missed, and never repeated. */
+        const val SETTLE_MS = 1_000L
     }
 }

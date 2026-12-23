@@ -3511,12 +3511,12 @@ object DiLink5ClusterCast {
                 var mode: Int? = null
                 val problem = sealion7PanelProblem(context, live) { mode = it }
                 when {
-                    problem == null -> {
+                    problem == null && live.instrumentHold.settled(mode) -> {
                         bad = 0
                         live.instrumentHold.full(android.os.SystemClock.elapsedRealtime())?.let { logger.info(it) }
                     }
                     problem == Sealion7HdmiProjection.UNREAD -> Unit
-                    problem == INSTRUMENT_MODE && isLiveSession(live) -> {
+                    problem == null || problem == INSTRUMENT_MODE && isLiveSession(live) -> {
                         bad = 0
                         mode?.let { holdInstrumentFull(context, live, it) }
                     }
@@ -5811,8 +5811,9 @@ object DiLink5ClusterCast {
         val carPlayHoldsCluster = CarPlayClusterArbiter.status(live.generation)?.phoneHoldsCluster == true
         CarPlayClusterArbiter.stop(live.generation)
         val context = CameraDaemon.getAppContext() ?: return false
-        return DiLink5InstrumentFullSession.release(context, live.generation, readCurrentBootId(), carPlayHoldsCluster)
-            .also { Di5HdmiExperimentDiagnostics.state(context, "stopped generation=${live.generation} restored=$it") }
+        return DiLink5InstrumentFullSession.release(
+            context, live.generation, readCurrentBootId(), carPlayHoldsCluster, lost = live.instrumentHold.status?.mode,
+        ).also { Di5HdmiExperimentDiagnostics.state(context, "stopped generation=${live.generation} restored=$it") }
     }
 
     private fun recoverInstrumentModeIfIdle(): Boolean {

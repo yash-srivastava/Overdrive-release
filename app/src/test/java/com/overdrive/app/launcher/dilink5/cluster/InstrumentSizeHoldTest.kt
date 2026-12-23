@@ -22,18 +22,47 @@ class InstrumentSizeHoldTest {
         (from..until step 1_000L).filter { now -> lost(mode, gear, yielded, now).also { if (it) took(sent = true, now = now) } }
 
     @Test
-    fun aLostSizeIsAskedBackAtOnceInAnyGearThenAtThePaceAndNeverGivenUp() {
+    fun aLostSizeIsAskedBackASecondLaterInAnyGearThenAtThePaceAndNeverGivenUp() {
+        // That second lets the instrument take the car's own change first: a Full right behind it could be missed, and is
+        // not asked for again once the setting reads Full.
         for (gear in listOf(GEAR_P, GEAR_R, GEAR_D, unknown)) {
             val hold = InstrumentSizeHold()
-            assertEquals("gear $gear", listOf(0L, 5_000L, 20_000L, 50_000L, 110_000L, 170_000L, 230_000L),
-                hold.lostReads(0L, 230_000L, gear))
+            assertEquals("gear $gear", listOf(1_000L, 6_000L, 21_000L, 51_000L, 111_000L, 171_000L, 231_000L),
+                hold.lostReads(0L, 231_000L, gear))
         }
+    }
+
+    @Test
+    fun eachNewLossIsLeftThatSecond() {
+        val hold = InstrumentSizeHold()
+        assertEquals(listOf(1_000L), hold.lostReads(0L, 1_000L, GEAR_D))
+        hold.full(2_000L)
+        // Lost again well after the pace allows the next request.
+        assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 60_000L))
+        assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 60_999L))
+        assertTrue(hold.lost(1, GEAR_D, yielded = false, now = 61_000L))
+    }
+
+    @Test
+    fun anOpenTheAppDidNotConfirmIsAskedForAgainThoughTheSettingStaysAsItWas() {
+        // A measured build's open leaves the setting where it was (Off here), so the setting says nothing of it.
+        val hold = InstrumentSizeHold()
+        assertTrue("nothing was lost", hold.settled(1))
+        assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 0L))
+        assertTrue("not asked yet: back by itself", hold.settled(1))
+        assertTrue(hold.lost(1, GEAR_D, yielded = false, now = 1_000L))
+        hold.took(sent = false, now = 1_000L)
+        assertFalse("asked, not confirmed", hold.settled(1))
+        assertTrue("the setting itself reads Full", hold.settled(4))
+        assertTrue(hold.lost(1, GEAR_D, yielded = false, now = 6_000L))
+        hold.took(sent = true, now = 6_000L)
+        assertTrue("confirmed", hold.settled(1))
     }
 
     @Test
     fun aGearChangeAsksAtOnceBecauseTheCarMayTakeItInTheNextGear() {
         val hold = InstrumentSizeHold()
-        assertEquals(listOf(0L, 5_000L, 20_000L), hold.lostReads(0L, 30_000L, GEAR_D))
+        assertEquals(listOf(1_000L, 6_000L, 21_000L), hold.lostReads(0L, 30_000L, GEAR_D))
         assertEquals(listOf(31_000L, 36_000L), hold.lostReads(31_000L, 40_000L, GEAR_P))
         // An unreadable gear is no change, and neither is the same gear after it.
         assertEquals(emptyList<Long>(), hold.lostReads(41_000L, 43_000L, unknown))
@@ -43,7 +72,7 @@ class InstrumentSizeHoldTest {
     @Test
     fun theOwnerAskingAgainIsAnsweredAtOnce() {
         val hold = InstrumentSizeHold()
-        assertEquals(listOf(0L, 5_000L, 20_000L), hold.lostReads(0L, 30_000L, unknown))
+        assertEquals(listOf(1_000L, 6_000L, 21_000L), hold.lostReads(0L, 30_000L, unknown))
         hold.askNow()
         assertEquals(listOf(31_000L, 36_000L), hold.lostReads(31_000L, 40_000L, unknown))
         // At Full there is nothing to ask: the next loss follows the pace it had.
@@ -74,7 +103,7 @@ class InstrumentSizeHoldTest {
                 mode = 4
             }
         }
-        assertEquals(listOf(0L, 5_000L, 20_000L, 50_000L, 110_000L, 170_000L, 230_000L), takes)
+        assertEquals(listOf(1_000L, 6_000L, 21_000L, 51_000L, 111_000L, 171_000L, 231_000L), takes)
     }
 
     @Test
@@ -82,18 +111,18 @@ class InstrumentSizeHoldTest {
         val hold = InstrumentSizeHold()
         hold.lostReads(0L, 25_000L, GEAR_D)
         for (now in 26_000L..150_000L step 1_000L) hold.full(now)
-        assertEquals(listOf(151_000L, 156_000L), hold.lostReads(151_000L, 160_000L, GEAR_D))
+        assertEquals(listOf(152_000L, 157_000L), hold.lostReads(151_000L, 160_000L, GEAR_D))
     }
 
     @Test
     fun aLossInBetweenStartsTheTwoQuietMinutesOver() {
         val hold = InstrumentSizeHold()
-        hold.lostReads(0L, 50_000L, GEAR_D)
-        hold.full(51_000L)
-        assertEquals(emptyList<Long>(), hold.lostReads(100_000L, 100_000L, GEAR_D))
-        for (now in 101_000L..172_000L step 1_000L) hold.full(now)
-        // Only 71 s at Full since: the pace goes on where it was, a minute between requests.
-        assertEquals(listOf(173_000L), hold.lostReads(173_000L, 200_000L, GEAR_D))
+        hold.lostReads(0L, 51_000L, GEAR_D)
+        hold.full(52_000L)
+        assertEquals(emptyList<Long>(), hold.lostReads(100_000L, 102_000L, GEAR_D))
+        for (now in 103_000L..172_000L step 1_000L) hold.full(now)
+        // Only 69 s at Full since: the pace goes on where it was, a minute between requests.
+        assertEquals(listOf(174_000L), hold.lostReads(173_000L, 200_000L, GEAR_D))
     }
 
     @Test
@@ -115,11 +144,12 @@ class InstrumentSizeHoldTest {
     @Test
     fun theLogSaysWhatLeftFullWhereAndWhatCameOfIt() {
         val hold = InstrumentSizeHold()
+        assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 0L))
         assertTrue(hold.lost(1, GEAR_D, yielded = false, now = 1_000L))
         assertEquals("Instrument navigation reads 1 (Off), not Full: gear D, 54 km/h; asked for Full, sent=true " +
             "(request 1, next in 5 s)", hold.took(sent = true, now = 1_000L, speed = "54 km/h"))
         assertNull(hold.took0(4_000L))
-        assertEquals("Instrument navigation is at Full again after 3 s and 1 request(s)", hold.full(4_000L))
+        assertEquals("Instrument navigation is at Full again after 4 s and 1 request(s)", hold.full(4_000L))
         assertNull("said once", hold.full(5_000L))
         assertNull("nothing was lost", InstrumentSizeHold().full(1_000L))
         val blind = InstrumentSizeHold()
@@ -158,14 +188,27 @@ class InstrumentSizeHoldTest {
     @Test
     fun aLostSizeIsHeldAndOnlyTheOtherPanelProblemsEndTheWindow() {
         val watch = method("watchSealion7Panel")
-        val hold = watch.indexOf("problem == INSTRUMENT_MODE && isLiveSession(live) -> ")
-        assertTrue(hold >= 0 && hold < watch.indexOf("withdrawMapArea("))
+        val hold = watch.indexOf("holdInstrumentFull(context, live, it)")
+        assertTrue(hold in 0 until watch.indexOf("withdrawMapArea("))
         assertTrue(hold < watch.indexOf("failGuardedSession("))
+        val lost = watch.lastIndexOf(" -> {", hold)
+        assertTrue(watch.substring(0, lost).endsWith("problem == null || problem == INSTRUMENT_MODE && isLiveSession(live)"))
+        // At Full for good only once the dash reads it, or a measured build's open was confirmed.
+        assertTrue(watch.indexOf("problem == null && live.instrumentHold.settled(mode) -> ") in 0 until lost)
         val take = method("holdInstrumentFull")
         // One request at a time, never against a stop: under the lock a stop takes to move the generation on.
         val lock = take.indexOf("synchronized(taskMutationLock.lock)")
         assertTrue(lock >= 0 && lock < take.indexOf("isLiveSession(live) && DiLink5InstrumentFullSession.take("))
         for (never in listOf("withdrawMapArea(", "failGuardedSession(", "stopInternal(")) assertFalse(never, take.contains(never))
+    }
+
+    @Test
+    fun aStopHandsOverWhatTheDashLastReadForThePutBack() {
+        // An ACC-off reads nothing itself, and a dash the car left at Off would pass for a size the owner picked since.
+        assertTrue(method("releaseInstrumentMode").contains("lost = live.instrumentHold.status?.mode"))
+        val session = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/DiLink5InstrumentFullSession.kt").readText()
+        assertTrue(session.contains("if (NaviSize.applies()) NaviSize.close(context, lost)"))
+        assertTrue(session.contains("worker.execute { size.putBack(lost) { !wanted } }"))
     }
 
     @Test

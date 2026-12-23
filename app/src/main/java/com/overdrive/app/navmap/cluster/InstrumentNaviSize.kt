@@ -13,8 +13,8 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
         /** BYD's request for [mode]; true when it went out. */
         fun send(mode: Int): Boolean
         /** The size to put back, kept across a restart; null without one. */
-        fun readSaved(): Int?
-        fun writeSaved(mode: Int?): Boolean
+        fun readSaved(): Kept?
+        fun writeSaved(kept: Kept?): Boolean
         /** The ignition is known to be off (not merely unknown). */
         fun accOff(): Boolean
         fun now(): Long
@@ -22,27 +22,51 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
         fun sleep(ms: Long): Boolean
     }
 
+    /**
+     * The owner's size from before the projection, and what the dash was left at. While it still reads that, or Full,
+     * nobody picked a size since and [own] goes back.
+     */
+    data class Kept(val own: Int, val left: Int = FULL) {
+        fun encode(): String = if (left == FULL) "$own" else "$own:$left"
+
+        companion object {
+            fun decode(raw: String?): Kept? {
+                val sizes = raw.orEmpty().split(':').map { it.toIntOrNull() ?: return null }
+                return Kept(sizes[0], sizes.getOrElse(1) { FULL }).takeIf { it.own in OFF..FULL && it.left in OFF..FULL }
+            }
+        }
+    }
+
     /** A start: Full was read back, it was asked for but does not read back yet, or no request went out. */
     enum class Raised { FULL, ASKED, FAILED }
 
     private class Outcome(val mode: Int, val sends: Int, val stopped: Boolean)
 
-    /** When a request of ours was last read back; the next one leaves the instrument [STEP_GAP_MS] for it. */
+    /** When the size was last seen to change; the next request leaves the instrument [STEP_GAP_MS] for it. */
     private var changedAt = -STEP_GAP_MS
-    @Volatile private var fullAskedAt = -ON_ITS_WAY_MS
+    /** The last request that went out, which may still be on its way for [ON_ITS_WAY_MS]. */
+    @Volatile private var asked = FULL
+    @Volatile private var askedAt = -ON_ITS_WAY_MS
+    /** Raised and not put back since: what the dash reads is the projection's doing, not a size picked since. */
+    private var ours = false
 
     /**
-     * Full for a start. The size from before is kept first. [Raised.ASKED] is no failure: the running projection's hold
-     * goes on asking ([take]).
+     * Full for a start. The owner's size is kept first, so a start stopped anywhere on the way still gives it back.
+     * [Raised.ASKED] is no failure: the running projection's hold goes on asking ([take]).
      */
     fun raise(active: () -> Boolean): Raised {
         val before = firstReading(active) ?: return Raised.FAILED
+        // Still owed from an earlier projection (a hand-over, an ACC-off, a restart), unless another was picked since.
+        val own = io.readSaved()?.takeIf { before == FULL || before == it.left }?.own ?: before
+        if (!io.writeSaved(Kept(own, left = if (before == FULL) OFF else before))) return Raised.FAILED
+        ours = true
         if (before == FULL) {
             // The car passes a size on to the instrument only when it changes, and this projection's window is new to it.
             log("Instrument navigation already reads Full; stepping it through Off so the instrument gets it")
             if (settle(OFF, STEP_WAIT_MS, active) { it != FULL }.stopped) return Raised.FAILED
-        } else if (!io.writeSaved(before)) return Raised.FAILED
+        }
         val raised = settle(FULL, START_WAIT_MS, active) { it == FULL }
+        if (raised.mode == FULL) io.writeSaved(Kept(own))
         return when {
             raised.stopped -> Raised.FAILED
             raised.mode == FULL -> Raised.FULL
@@ -57,24 +81,41 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
      */
     fun take(): Boolean = !io.accOff() && send(FULL)
 
-    /** No projection any more: the size from before goes back. One picked since then stays. */
-    fun putBack(active: () -> Boolean) {
-        if (!active() || io.accOff()) return
-        val saved = io.readSaved() ?: return
-        // A request for Full just before the stop may still be on its way; judged now, the dash would end at Full.
-        while (io.readMode() != FULL && io.now() - fullAskedAt < ON_ITS_WAY_MS) {
-            if (!active() || !io.sleep(LOOK_MS)) return
+    /**
+     * No projection any more: the owner's size goes back; one picked since then stays. [lost] is what the dash last read
+     * when that was not Full: an ACC-off reads nothing (the next ACC-on puts it back), nor does a start right behind.
+     */
+    fun putBack(lost: Int? = null, active: () -> Boolean) {
+        var kept = io.readSaved() ?: return
+        fun leftAt(mode: Int) {
+            if (mode != kept.left) kept = kept.copy(left = mode).also { io.writeSaved(it) }
         }
-        val mode = io.readMode()
+        val justEnded = ours
+        ours = false
+        lost?.let(::leftAt)
+        if (!active() || io.accOff()) return
+        // The last request may still be on its way (a take right before the stop); judged now, the dash would end there.
+        var mode = io.readMode()
+        while (mode != asked && io.now() - askedAt < ON_ITS_WAY_MS) {
+            if (!active() || !io.sleep(LOOK_MS)) return
+            mode = io.readMode()
+        }
         if (mode !in OFF..FULL) return
-        if (mode == FULL) {
-            val back = settle(saved, PUT_BACK_WAIT_MS, active) { it != FULL }
-            if (back.stopped || back.mode == FULL) return
+        if (io.now() - askedAt < ON_ITS_WAY_MS) changedAt = io.now()
+        if (justEnded) leftAt(mode)
+        if (mode != kept.own && (mode == FULL || mode == kept.left)) {
+            val back = settle(kept.own, PUT_BACK_WAIT_MS, active) { it != mode }
+            if (back.stopped || back.mode == mode) return
         }
         io.writeSaved(null)
     }
 
-    private fun send(mode: Int): Boolean = io.send(mode).also { if (it && mode == FULL) fullAskedAt = io.now() }
+    private fun send(mode: Int): Boolean = io.send(mode).also {
+        if (it) {
+            asked = mode
+            askedAt = io.now()
+        }
+    }
 
     /** The start's own reading: an unreadable setting (a busy ACC-on) is read again for [START_WAIT_MS]. */
     private fun firstReading(active: () -> Boolean): Int? {
@@ -98,17 +139,15 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
         while (true) {
             val mode = io.readMode()
             if (mode in OFF..FULL && done(mode)) {
-                if (sends > 0) {
-                    changedAt = io.now()
-                    log("Instrument navigation size reads $mode after $sends request(s) for $target")
-                }
+                changedAt = io.now()
+                if (sends > 0) log("Instrument navigation size reads $mode after $sends request(s) for $target")
                 return Outcome(mode, sends, stopped = false)
             }
             if (!active() || io.accOff()) return Outcome(mode, sends, stopped = true)
             val now = io.now()
             if (now >= if (sends > 0) firstSentAt + answerMs else startedAt + APP_WAIT_MS) {
                 log("Instrument navigation size reads $mode after $sends request(s) for $target" +
-                    if (target == FULL && sends > 0) "; the projection goes on and asks again" else "")
+                    if (ours && target == FULL && sends > 0) "; the projection goes on and asks again" else "")
                 return Outcome(mode, sends, stopped = false)
             }
             if (sends < SENDS && now - triedAt >= RESEND_MS && now - changedAt >= STEP_GAP_MS) {

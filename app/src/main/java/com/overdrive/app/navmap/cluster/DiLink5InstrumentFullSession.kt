@@ -145,6 +145,14 @@ internal object DiLink5InstrumentFullSession {
         }
 
         /**
+         * The running session [generation] lost its size: its open goes out again. [isSelectionCurrent] let go of the
+         * journal entry when it read the other size, so that is a new start; an open the app did not confirm kept its
+         * entry, and the same open goes out under it.
+         */
+        fun take(generation: Long, bootId: String, current: () -> Boolean): Boolean =
+            if (io.readOwner()?.generation == generation) current() && reassert(generation) else start(generation, bootId, current)
+
+        /**
          * Re-sends this session's open (Full, presentation, navi state, map focus 1) for the live,
          * non-closing owner [generation] — the CarPlay reclaim (#1687). Never starts a new session.
          */
@@ -364,18 +372,24 @@ internal object DiLink5InstrumentFullSession {
         val current = if (active && !byd) {
             isSelectionCurrent(context, generation) { mode = it }
         } else {
-            val read = readDaemonSavedMode().also { mode = it }
-            // Before the session is live any size will do: it is about to be raised.
-            if (byd) (if (active) read == FULL else read in OFF..FULL) else read == OFF || read == SIMPLE || read == FULL
+            sizeDoes(byd, active, readDaemonSavedMode().also { mode = it })
         }
-        val observed = mode
-        observeMode(observed)
-        return when {
-            current -> true
-            // Unreadable, or a Full the driver picked (its journal entry was just let go of): nothing to ask back.
-            observed == null || observed !in OFF..FULL || active && observed == FULL -> null
-            else -> false
-        }
+        observeMode(mode)
+        return evidence(current, active, mode)
+    }
+
+    /** A live session needs Full; before that any size will do, since it is about to be raised (a direct open refuses Small). */
+    internal fun sizeDoes(byd: Boolean, active: Boolean, mode: Int): Boolean = when {
+        active -> mode == FULL
+        byd -> mode in OFF..FULL
+        else -> mode == OFF || mode == SIMPLE || mode == FULL
+    }
+
+    internal fun evidence(current: Boolean, active: Boolean, mode: Int?): Boolean? = when {
+        current -> true
+        // Unreadable, or a Full the driver picked (its journal entry was just let go of): nothing to ask back.
+        mode == null || mode !in OFF..FULL || active && mode == FULL -> null
+        else -> false
     }
 
     fun isSelectionCurrent(context: Context, generation: Long, observeMode: (Int?) -> Unit): Boolean {
@@ -396,17 +410,21 @@ internal object DiLink5InstrumentFullSession {
         }.also { Di5HdmiExperimentDiagnostics.step(context, "instrument open generation=$generation started=$it") }
     }
 
-    /**
-     * The dash left Full under the running session [generation]: one request for it, in any gear. A measured build sends
-     * its open again under a new journal entry ([isSelectionCurrent] let go of the old one when it read the other size).
-     */
-    fun take(context: Context, generation: Long, bootId: String, current: () -> Boolean = { true }): Boolean =
-        if (NaviSize.applies()) current() && NaviSize.take(context) else start(context, generation, bootId, current)
+    /** The dash left Full under the running session [generation]: one request for it, in any gear ([Lifecycle.take]). */
+    fun take(context: Context, generation: Long, bootId: String, current: () -> Boolean): Boolean = when {
+        NaviSize.applies() -> current() && NaviSize.take(context)
+        !Sealion7HdmiProjection.mayOpenInstrumentMode() -> false
+        else -> synchronized(lock) { attempt { Lifecycle(RuntimeIo(context)).take(generation, bootId, current) } }
+    }
 
-    fun release(context: Context, generation: Long, bootId: String, carPlayHoldsCluster: Boolean = false): Boolean =
-        restore(context, generation, bootId, carPlayHoldsCluster).also { putBackSize(context) }
+    /** [lost]: what the dash last read when that was not Full; outside the measured builds the put-back needs it. */
+    fun release(
+        context: Context, generation: Long, bootId: String, carPlayHoldsCluster: Boolean = false, lost: Int? = null,
+    ): Boolean = restore(context, generation, bootId, carPlayHoldsCluster).also {
+        if (NaviSize.applies()) NaviSize.close(context, lost)
+    }
 
-    /** Outside the measured builds: the size from before the projection goes back, while the dash still reads Full. */
+    /** Outside the measured builds: a size an earlier projection still owes goes back, unless another was picked since. */
     fun putBackSize(context: Context) {
         if (NaviSize.applies()) NaviSize.close(context)
     }
@@ -680,12 +698,12 @@ internal object DiLink5InstrumentFullSession {
             return size.take()
         }
 
-        fun close(context: Context) {
+        fun close(context: Context, lost: Int? = null) {
             app = context
             wanted = false
             openGeneration = 0L
             // ACC-off does no shell work; the next ACC-on puts the size back while idle.
-            worker.execute { size.putBack { !wanted } }
+            worker.execute { size.putBack(lost) { !wanted } }
         }
 
         override fun readMode(): Int = readDaemonSavedMode()
@@ -693,15 +711,16 @@ internal object DiLink5InstrumentFullSession {
         override fun send(mode: Int): Boolean =
             ClusterCommDispatcher.dispatch(app, listOf(ClusterCommContract.displayMode(mode)), REQUEST_MS, null).ok()
 
-        override fun readSaved(): Int? = try {
-            UnifiedConfigManager.readDurableConfigStrict().optJSONObject("projection")
-                ?.optString(SAVED_SETTING)?.toIntOrNull()?.takeIf { it in OFF until FULL }
+        override fun readSaved(): InstrumentNaviSize.Kept? = try {
+            InstrumentNaviSize.Kept.decode(
+                UnifiedConfigManager.readDurableConfigStrict().optJSONObject("projection")?.optString(SAVED_SETTING),
+            )
         } catch (_: Exception) {
             null
         }
 
-        override fun writeSaved(mode: Int?): Boolean =
-            UnifiedConfigManager.updateValues("projection", mapOf(SAVED_SETTING to mode?.toString().orEmpty()))
+        override fun writeSaved(kept: InstrumentNaviSize.Kept?): Boolean =
+            UnifiedConfigManager.updateValues("projection", mapOf(SAVED_SETTING to kept?.encode().orEmpty()))
 
         override fun accOff(): Boolean = AccMonitor.isAccStateAuthoritative() && !AccMonitor.isAccOn()
 
