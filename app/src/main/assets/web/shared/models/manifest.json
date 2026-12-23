@@ -1,5 +1,5 @@
 {
-  "version": 21,
+  "version": 22,
   "default": "seal",
   "baseUrl": "https://github.com/yash-srivastava/Overdrive-release/releases/download/models-v1/",
   "batteryChemistryDefinitions": {
@@ -160,10 +160,10 @@
       "id": "seal6-ev",
       "forwardAxis": "+Z",
       "name": "BYD Seal 6 EV / Qin L EV",
-      "file": "seal.glb",
-      "sizeBytes": 1653240,
-      "sha256": "1030260cb7dc6b4483cc4f5fd2feb4746870234a87ee3ccf7f3d71e7bd0178fe",
-      "bundled": true,
+      "file": "han.glb",
+      "sizeBytes": 1548304,
+      "sha256": "844c1cead90c69a72b12cfed0d8824ba1c1e3540c67888a8e57d3329d7310185",
+      "bundled": false,
       "batteryChemistry": "lfp",
       "batteryChemistryEvidence": {
         "authority": "BYD",
@@ -180,10 +180,10 @@
       "id": "qin-l-dmi",
       "forwardAxis": "+Z",
       "name": "BYD Qin L DM-i",
-      "file": "seal.glb",
-      "sizeBytes": 1653240,
-      "sha256": "1030260cb7dc6b4483cc4f5fd2feb4746870234a87ee3ccf7f3d71e7bd0178fe",
-      "bundled": true,
+      "file": "han.glb",
+      "sizeBytes": 1548304,
+      "sha256": "844c1cead90c69a72b12cfed0d8824ba1c1e3540c67888a8e57d3329d7310185",
+      "bundled": false,
       "phev": true,
       "batteryChemistry": "lfp",
       "batteryChemistryEvidence": {
