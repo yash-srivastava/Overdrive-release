@@ -7366,14 +7366,32 @@ public class BydDataCollector {
      */
     private double phevGrossRemainKwh(double rawKwh, double socPercent,
                                       boolean assumeHalfWithoutNominal) {
-        double nominal = 0;
+        return resolvePhevGrossRemainKwh(
+                rawKwh, socPercent, nominalCapacityKwh(), assumeHalfWithoutNominal);
+    }
+
+    /** The pack size in use, or 0 when unknown. */
+    private static double nominalCapacityKwh() {
         try {
             com.overdrive.app.abrp.SohEstimator sohEst =
                 com.overdrive.app.monitor.SocHistoryDatabase.getInstance().getSohEstimator();
-            if (sohEst != null) nominal = sohEst.getNominalCapacityKwh();
-        } catch (Throwable ignored) { /* nominal stays 0 */ }
-        return resolvePhevGrossRemainKwh(
-                rawKwh, socPercent, nominal, assumeHalfWithoutNominal);
+            return sohEst != null ? sohEst.getNominalCapacityKwh() : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /**
+     * Whether a PHEV's kept gross {@code remainKwh} still fits the pack at this charge level. A getter that stopped
+     * moving fits at one level only (#2192). True when it can't be checked: no reading, or no usable SOC.
+     */
+    static boolean fitsPhevPack(double remainKwh, double socPercent, double nominalKwh) {
+        if (Double.isNaN(remainKwh) || Double.isNaN(socPercent) || socPercent <= 5) return true;
+        if (nominalKwh > 0) {
+            return resolvePhevGrossRemainKwh(remainKwh, socPercent, nominalKwh, false) == remainKwh;
+        }
+        double impliedCapacity = remainKwh / (socPercent / 100.0);
+        return impliedCapacity >= 6 && impliedCapacity <= 130;
     }
 
     static double resolvePhevGrossRemainKwh(double rawKwh, double socPercent, double nominal,
@@ -7556,7 +7574,8 @@ public class BydDataCollector {
                             boolean looksLikeSocPercent = !Double.isNaN(soc)
                                     && soc > 0 && Math.abs(hevVal - soc) < 3.0;
                             double hevKwh = phevGrossRemainKwh(hevVal, soc, false);
-                            if (!looksLikeSocPercent && !Double.isNaN(hevKwh)
+                            // Like the sources below, a PHEV reading waits for a SOC to check it against.
+                            if (soc > 5 && !looksLikeSocPercent && !Double.isNaN(hevKwh)
                                     && hevKwh > 1 && hevKwh < 120) {
                                 phevHevKwh = hevKwh;
                                 phevHevKwhUsable = true;
@@ -7787,12 +7806,20 @@ public class BydDataCollector {
                             : (capVal / 10.0);
                     // Plausible remaining energy range for any BYD model: 1-120 kWh
                     if (isPhevForKwh
-                            ? kwhFromCap > 1.0 && kwhFromCap < 120.0
+                            ? b.socPercent > 5 && kwhFromCap > 1.0 && kwhFromCap < 120.0
                             : isPlausibleBevRemainKwh(
                                     kwhFromCap, b.socPercent, bevNominalKwh)) {
                         b.remainKwh(kwhFromCap);
                     }
                 }
+            }
+
+            // Nothing fresh this cycle: a kept reading that no longer fits goes, and readers use SOC × pack size.
+            if (isPhevForKwh && !kwhWrittenThisCycle
+                    && !fitsPhevPack(b.remainKwh, b.socPercent, nominalCapacityKwh())) {
+                logger.debug("remainKwh " + String.format("%.1f", b.remainKwh) + " dropped: doesn't fit "
+                    + String.format("%.0f", b.socPercent) + "% SOC");
+                b.remainKwh(Double.NaN);
             }
 
             // ── PHEV energy diagnostic (INFO, throttled) ───────────────────
