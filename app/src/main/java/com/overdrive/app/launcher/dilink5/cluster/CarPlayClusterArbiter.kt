@@ -300,6 +300,14 @@ internal object CarPlayClusterArbiter {
         logger.info("Phone map kept the cluster after the reclaim; yielding generation=$generation")
     }
 
+    /**
+     * The session [generation] may ask for the map focus now: not over a phone's map unless it keeps the cluster. It is
+     * read here because the yield to a phone's map takes this watch two looks.
+     */
+    fun mayClaimMap(generation: Long): Boolean = mayClaimMap(status(generation)?.keeps == true) { readFocus() }
+
+    internal fun mayClaimMap(keeps: Boolean, focus: () -> Int?): Boolean = keeps || focus()?.let(::isPhoneMap) != true
+
     fun status(generation: Long): Status? = synchronized(lock) {
         val current = watch?.takeIf { it.generation == generation && it.isLive() } ?: return null
         val pace = current.decider.pace

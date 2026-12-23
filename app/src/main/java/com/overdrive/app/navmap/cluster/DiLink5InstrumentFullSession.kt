@@ -21,6 +21,7 @@ import com.overdrive.app.navmap.cluster.ClusterCommContract.mapFocusDirect
 import com.overdrive.app.navmap.cluster.ClusterCommContract.naviState
 import com.overdrive.app.navmap.cluster.ClusterCommContract.presentation
 import com.overdrive.app.navmap.cluster.ClusterCommDispatcher.Reply
+import com.overdrive.app.rails.bar.BarSystem
 import org.json.JSONObject
 
 /** Temporary Instrument Full for the verified Sealion 7 hosted HDMI path. */
@@ -372,7 +373,7 @@ internal object DiLink5InstrumentFullSession {
         val current = if (active && !byd) {
             isSelectionCurrent(context, generation) { mode = it }
         } else {
-            sizeDoes(byd, active, readDaemonSavedMode().also { mode = it })
+            sizeDoes(byd, active, (sizeNow() ?: readDaemonSavedMode()).also { mode = it })
         }
         observeMode(mode)
         return evidence(current, active, mode)
@@ -410,12 +411,19 @@ internal object DiLink5InstrumentFullSession {
         }.also { Di5HdmiExperimentDiagnostics.step(context, "instrument open generation=$generation started=$it") }
     }
 
-    /** The dash left Full under the running session [generation]: one request for it, in any gear ([Lifecycle.take]). */
-    fun take(context: Context, generation: Long, bootId: String, current: () -> Boolean): Boolean = when {
-        NaviSize.applies() -> current() && NaviSize.take(context)
+    /**
+     * The dash left Full under the running session [generation]: one request for it, in any gear ([Lifecycle.take]). With
+     * [claimMap] ([claimsMap]) the map focus is asked for too, as in a measured build's open: the car that kept leaving
+     * Full had no map with the focus.
+     */
+    fun take(context: Context, generation: Long, bootId: String, claimMap: Boolean, current: () -> Boolean): Boolean = when {
+        NaviSize.applies() -> current() && NaviSize.take(context, claimMap)
         !Sealion7HdmiProjection.mayOpenInstrumentMode() -> false
         else -> synchronized(lock) { attempt { Lifecycle(RuntimeIo(context)).take(generation, bootId, current) } }
     }
+
+    /** Outside the measured builds a Sealion 7's [take] can ask for the map focus too, as its phone-map reclaim does ([reclaimKind]). */
+    fun claimsMap(): Boolean = NaviSize.applies() && Sealion7HdmiProjection.isUnmeasuredSealion7()
 
     /** [lost]: what the dash last read when that was not Full; outside the measured builds the put-back needs it. */
     fun release(
@@ -608,6 +616,17 @@ internal object DiLink5InstrumentFullSession {
         BoundedShell.DEFAULT_DEADLINE_MS,
     )?.toIntOrNull() ?: UNKNOWN
 
+    /**
+     * The size between two panel looks, read in process: no shell, so it can be looked at often. Null where it says nothing
+     * (a measured build's open leaves the setting as it was) or could not be read.
+     */
+    internal fun sizeNow(applies: Boolean = NaviSize.applies(), read: (String) -> String? = BarSystem::globalGet): Int? =
+        if (!applies) null else try {
+            read(ClusterCommContract.INSTRUMENT_MODE_SETTING)?.trim()?.toIntOrNull()
+        } catch (_: Exception) {
+            null
+        }
+
     private fun readAppSavedMode(context: Context): Int = try {
         Settings.Global.getInt(context.contentResolver, ClusterCommContract.INSTRUMENT_MODE_SETTING, UNKNOWN)
     } catch (_: RuntimeException) {
@@ -693,9 +712,9 @@ internal object DiLink5InstrumentFullSession {
             }
         }
 
-        fun take(context: Context): Boolean {
+        fun take(context: Context, claimMap: Boolean): Boolean {
             app = context
-            return size.take()
+            return size.take(claimMap)
         }
 
         fun close(context: Context, lost: Int? = null) {
@@ -708,8 +727,9 @@ internal object DiLink5InstrumentFullSession {
 
         override fun readMode(): Int = readDaemonSavedMode()
 
-        override fun send(mode: Int): Boolean =
-            ClusterCommDispatcher.dispatch(app, listOf(ClusterCommContract.displayMode(mode)), REQUEST_MS, null).ok()
+        override fun send(mode: Int, claimMap: Boolean): Boolean =
+            ClusterCommDispatcher.dispatch(app,
+                listOfNotNull(ClusterCommContract.displayMode(mode), if (claimMap) mapFocus() else null), REQUEST_MS, null).ok()
 
         override fun readSaved(): InstrumentNaviSize.Kept? = try {
             InstrumentNaviSize.Kept.decode(

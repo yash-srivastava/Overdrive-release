@@ -1067,4 +1067,20 @@ class DiLink5InstrumentFullSessionTest {
     companion object {
         private fun answered(code: Int, sent: Int = 0) = Reply(true, true, code, "service/1", sent, "")
     }
+
+    @Test
+    fun theSizeBetweenTwoPanelLooksIsReadOnlyWhereItSaysSomething() {
+        val read = mutableListOf<String>()
+        fun now(applies: Boolean, value: () -> String?) =
+            DiLink5InstrumentFullSession.sizeNow(applies) { read += it; value() }
+        // A measured build's open leaves the setting as it was: it would read as lost all the time.
+        assertNull(now(applies = false) { "1" })
+        assertEquals(emptyList<String>(), read)
+        assertEquals(4, now(applies = true) { "4" })
+        assertEquals(1, now(applies = true) { " 1\n" })
+        assertNull(now(applies = true) { null })
+        assertNull(now(applies = true) { "null" })
+        assertNull(now(applies = true) { throw IllegalStateException("no settings") })
+        assertEquals(setOf("moet_extension_navi_display_mode"), read.toSet())
+    }
 }
