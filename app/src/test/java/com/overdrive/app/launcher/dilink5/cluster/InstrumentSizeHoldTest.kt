@@ -33,14 +33,18 @@ class InstrumentSizeHoldTest {
     }
 
     @Test
-    fun eachNewLossIsLeftThatSecond() {
+    fun aSizeThatLeavesFullAgainAndAgainIsAskedBackASecondLaterEachTime() {
+        // Log 63HHHVX5 (2026-12-23): the car took every request within about a second and left Full again 2 to 57 s later. The
+        // pace counted those requests as failed ones, so the layout stayed away for 11, 12 and at last 58 s.
         val hold = InstrumentSizeHold()
-        assertEquals(listOf(1_000L), hold.lostReads(0L, 1_000L, GEAR_D))
-        hold.full(2_000L)
-        // Lost again well after the pace allows the next request.
-        assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 60_000L))
-        assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 60_999L))
-        assertTrue(hold.lost(1, GEAR_D, yielded = false, now = 61_000L))
+        val losses = listOf(40_500L, 43_500L, 48_500L, 67_500L, 125_500L, 128_500L)
+        for (lostAt in losses) {
+            assertFalse(hold.lost(1, GEAR_D, yielded = false, now = lostAt))
+            assertFalse("$lostAt", hold.lost(1, GEAR_D, yielded = false, now = lostAt + 999L))
+            assertTrue("$lostAt", hold.lost(1, GEAR_D, yielded = false, now = lostAt + 1_000L))
+            assertTrue(hold.took(sent = true, now = lostAt + 1_000L).endsWith("(request 1, next in 5 s)"))
+            hold.full(lostAt + 1_500L, 4)
+        }
     }
 
     @Test
@@ -75,11 +79,11 @@ class InstrumentSizeHoldTest {
         assertEquals(listOf(1_000L, 6_000L, 21_000L), hold.lostReads(0L, 30_000L, unknown))
         hold.askNow()
         assertEquals(listOf(31_000L, 36_000L), hold.lostReads(31_000L, 40_000L, unknown))
-        // At Full there is nothing to ask: the next loss follows the pace it had.
-        hold.full(41_000L)
+        // At Full there is nothing to ask: the next loss is left its second.
+        hold.full(41_000L, 4)
         hold.askNow()
-        hold.full(42_000L)
-        assertEquals(emptyList<Long>(), hold.lostReads(43_000L, 45_000L, unknown))
+        hold.full(42_000L, 4)
+        assertEquals(listOf(44_000L), hold.lostReads(43_000L, 45_000L, unknown))
     }
 
     @Test
@@ -90,39 +94,54 @@ class InstrumentSizeHoldTest {
     }
 
     @Test
-    fun aDriverWhoKeepsPressingTheViewButtonIsNotFoughtEachSecond() {
+    fun onlyRequestsThatDoNotBringFullBackSlowThePaceDown() {
         val hold = InstrumentSizeHold()
-        val takes = mutableListOf<Long>()
-        var mode = 4
-        for (now in 0L..240_000L step 1_000L) {
-            // The button every three seconds.
-            if (now % 3_000L == 0L) mode = 1
-            if (mode == 4) hold.full(now) else if (hold.lost(mode, GEAR_D, yielded = false, now = now)) {
-                hold.took(sent = true, now = now)
-                takes += now
-                mode = 4
-            }
-        }
-        assertEquals(listOf(1_000L, 6_000L, 21_000L, 51_000L, 111_000L, 171_000L, 231_000L), takes)
+        assertEquals(listOf(1_000L, 6_000L, 21_000L), hold.lostReads(0L, 25_000L, GEAR_D))
+        // Back, by the third request or by the driver: the next loss starts over.
+        hold.full(26_000L, 4)
+        assertEquals(listOf(28_000L, 33_000L, 48_000L), hold.lostReads(27_000L, 50_000L, GEAR_D))
     }
 
     @Test
-    fun twoQuietMinutesAtFullStartThePaceOver() {
+    fun theSettingAloneEndsTheWaitForTheNextPanelLook() {
         val hold = InstrumentSizeHold()
-        hold.lostReads(0L, 25_000L, GEAR_D)
-        for (now in 26_000L..150_000L step 1_000L) hold.full(now)
-        assertEquals(listOf(152_000L, 157_000L), hold.lostReads(151_000L, 160_000L, GEAR_D))
+        assertFalse("at Full", hold.calls(4, 0L))
+        for (unread in listOf(null, -1, 0, 5)) assertFalse("$unread", hold.calls(unread, 0L))
+        for (size in 1..3) assertTrue("left for $size", hold.calls(size, 250L))
+        // The panel look it called for.
+        assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 300L))
+        assertFalse("the car's own change gets its second", hold.calls(1, 1_250L))
+        assertTrue("a request is due", hold.calls(1, 1_300L))
+        assertTrue("back by itself", hold.calls(4, 1_250L))
+        hold.took(sent = true, now = 1_350L)
+        assertFalse("asked: the pace decides", hold.calls(1, 1_600L))
+        assertTrue("the car took it", hold.calls(4, 1_600L))
+        assertTrue("it did not: the next request is due", hold.calls(1, 6_350L))
     }
 
     @Test
-    fun aLossInBetweenStartsTheTwoQuietMinutesOver() {
+    fun aPhoneMapWithTheClusterCallsForNoLook() {
         val hold = InstrumentSizeHold()
-        hold.lostReads(0L, 51_000L, GEAR_D)
-        hold.full(52_000L)
-        assertEquals(emptyList<Long>(), hold.lostReads(100_000L, 102_000L, GEAR_D))
-        for (now in 103_000L..172_000L step 1_000L) hold.full(now)
-        // Only 69 s at Full since: the pace goes on where it was, a minute between requests.
-        assertEquals(listOf(174_000L), hold.lostReads(173_000L, 200_000L, GEAR_D))
+        hold.lost(1, GEAR_D, yielded = true, now = 0L)
+        assertFalse("nothing is asked for", hold.calls(1, 5_000L))
+        assertTrue("back", hold.calls(4, 5_000L))
+    }
+
+    @Test
+    fun theLastReadingAtFullSaysWhenItWasStillThere() {
+        val hold = InstrumentSizeHold()
+        assertNull(hold.fullAt)
+        hold.full(1_000L, 4)
+        hold.calls(4, 1_250L)
+        hold.calls(null, 1_500L)
+        hold.calls(1, 1_750L)
+        hold.lost(1, GEAR_D, yielded = false, now = 1_800L)
+        assertEquals(1_250L, hold.fullAt)
+        // A panel with no problem is not one at Full: a measured build's open leaves the setting at Off.
+        val measured = InstrumentSizeHold()
+        measured.full(1_000L, 1)
+        measured.full(2_000L, null)
+        assertNull(measured.fullAt)
     }
 
     @Test
@@ -137,7 +156,7 @@ class InstrumentSizeHoldTest {
         // A gear change starts the pace over, not the count of what this loss took.
         hold.lostReads(7_000L, 7_000L, GEAR_P, mode = 1)
         assertEquals(3, hold.status?.asks)
-        hold.full(8_000L)
+        hold.full(8_000L, 4)
         assertNull(hold.status)
     }
 
@@ -148,10 +167,14 @@ class InstrumentSizeHoldTest {
         assertTrue(hold.lost(1, GEAR_D, yielded = false, now = 1_000L))
         assertEquals("Instrument navigation reads 1 (Off), not Full: gear D, 54 km/h; asked for Full, sent=true " +
             "(request 1, next in 5 s)", hold.took(sent = true, now = 1_000L, speed = "54 km/h"))
+        val mapped = InstrumentSizeHold()
+        mapped.lost(1, unknown, yielded = false, now = 0L)
+        assertEquals("Instrument navigation reads 1 (Off), not Full: gear unknown; asked for Full and the map focus, sent=true " +
+            "(request 1, next in 5 s)", mapped.took(sent = true, now = 1_000L, claimed = true))
         assertNull(hold.took0(4_000L))
-        assertEquals("Instrument navigation is at Full again after 4 s and 1 request(s)", hold.full(4_000L))
-        assertNull("said once", hold.full(5_000L))
-        assertNull("nothing was lost", InstrumentSizeHold().full(1_000L))
+        assertEquals("Instrument navigation is at Full again after 4 s and 1 request(s)", hold.full(4_000L, 4))
+        assertNull("said once", hold.full(5_000L, 4))
+        assertNull("nothing was lost", InstrumentSizeHold().full(1_000L, 4))
         val blind = InstrumentSizeHold()
         blind.lost(3, unknown, yielded = false, now = 0L)
         assertEquals("Instrument navigation reads 3 (Small), not Full: gear unknown; asked for Full, sent=false " +
@@ -200,6 +223,42 @@ class InstrumentSizeHoldTest {
         val lock = take.indexOf("synchronized(taskMutationLock.lock)")
         assertTrue(lock >= 0 && lock < take.indexOf("isLiveSession(live) && DiLink5InstrumentFullSession.take("))
         for (never in listOf("withdrawMapArea(", "failGuardedSession(", "stopInternal(")) assertFalse(never, take.contains(never))
+        // The setting is read between two looks, and what took the size away is looked up once a loss, off this thread.
+        // Only for the size: the looks that end the window for another problem stay a second apart.
+        assertTrue(watch.contains(
+            "if (problem == null || problem == INSTRUMENT_MODE) awaitPanelLook(live) else Thread.sleep(TASK_GUARD_POLL_MS)"))
+        // A start reads Off, Simple or Small until it raised the size: nothing to look at sooner before the session is live.
+        assertTrue(method("awaitPanelLook").contains(
+            "if (isLiveSession(live) && live.instrumentHold.calls(DiLink5InstrumentFullSession.sizeNow(), "))
+        assertTrue(method("awaitPanelLook").contains("Thread.sleep(SEALION7_SIZE_LOOK_MS)"))
+        assertTrue(cast.contains("private const val SEALION7_SIZE_LOOK_MS = 250L"))
+        assertTrue(take.indexOf("val fullAt = live.instrumentHold.fullAt.takeIf { live.instrumentHold.status == null }") in
+            0 until take.indexOf("instrumentHold.lost("))
+        assertTrue(take.contains("InstrumentSizeTrace.look(live.sizeLooks, "))
+    }
+
+    @Test
+    fun aLostSizeIsAskedBackTogetherWithTheMapFocus() {
+        // The Sealion 7 that kept Full for a whole hour of driving (log D6MDGD8A) had a map with the focus, ours and the
+        // phone's; the one that loses it again and again (F39WD8AC, 63HHHVX5) had none. A measured build's take is its whole
+        // open, the focus included.
+        // One message with both: a stop waits for no second one.
+        val session = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/DiLink5InstrumentFullSession.kt").readText()
+        assertTrue(session.contains("NaviSize.applies() -> current() && NaviSize.take(context, claimMap)"))
+        assertTrue(session.contains("listOfNotNull(ClusterCommContract.displayMode(mode), if (claimMap) mapFocus() else null)"))
+        val take = method("holdInstrumentFull")
+        assertTrue(take.indexOf("val claims = CarPlayClusterArbiter.mayClaimMap(live.generation)") in 0 until
+            take.indexOf("DiLink5InstrumentFullSession.take(context, live.generation, readCurrentBootId(), claims)"))
+    }
+
+    @Test
+    fun aPhonesMapKeepsItsFocusFromASessionThatStepsAsideForIt() {
+        // The yield takes two looks of the arbiter; the size can leave Full before that.
+        for (phone in listOf(2, 3)) {
+            assertFalse("$phone", CarPlayClusterArbiter.mayClaimMap(keeps = false) { phone })
+            assertTrue("$phone: Custom Layouts keeps the cluster", CarPlayClusterArbiter.mayClaimMap(keeps = true) { phone })
+        }
+        for (other in listOf(0, 1, null)) assertTrue("$other", CarPlayClusterArbiter.mayClaimMap(keeps = false) { other })
     }
 
     @Test
