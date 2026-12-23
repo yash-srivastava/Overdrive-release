@@ -9,6 +9,7 @@ import com.overdrive.app.daemon.telegram.CommandRouter;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.LocaleManager;
 import com.overdrive.app.telegram.TelegramMessages;
+import com.overdrive.app.telegram.TelegramVideoSplitter;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -3204,6 +3205,29 @@ public class TelegramBotDaemon {
                 return false;
             }
             if (len > TELEGRAM_MAX_UPLOAD_BYTES) {
+                if (com.overdrive.app.telegram.config.UnifiedTelegramConfig
+                        .isSplitLargeVideos()) {
+                    java.util.List<File> parts = TelegramVideoSplitter.split(videoFile, len);
+                    if (!parts.isEmpty()) {
+                        try {
+                            log("Video " + videoFile.getName() + " split into "
+                                    + parts.size() + " Telegram parts");
+                            int sent = 0;
+                            while (sent < parts.size() && uploadVideoFile(chatId, parts.get(sent),
+                                    TelegramVideoSplitter.partCaption(caption, sent + 1, parts.size()))) {
+                                sent++;
+                            }
+                            if (sent == parts.size()) return true;
+                            log("Part " + (sent + 1) + "/" + parts.size() + " of " + videoFile.getName()
+                                    + " was not sent; sending text notice instead");
+                        } finally {
+                            TelegramVideoSplitter.deleteParts(parts);
+                        }
+                    }
+                    if (parts.isEmpty()) {
+                        log("Video " + videoFile.getName() + " could not be split");
+                    }
+                }
                 // Over Telegram's bot upload limit — the multipart POST would
                 // 400 "file is too big" and silently drop. Send a text notice
                 // instead so the user learns the clip exists but is too large
@@ -3215,7 +3239,15 @@ public class TelegramBotDaemon {
                         videoFile.getName(), String.valueOf(mb));
                 return sendMessage(chatId, notice);
             }
+            return uploadVideoFile(chatId, videoFile, caption);
+        } catch (Exception e) {
+            log("sendVideo error: " + e.getMessage());
+            return false;
+        }
+    }
 
+    private static boolean uploadVideoFile(long chatId, File videoFile, String caption) {
+        try {
             String url = TELEGRAM_API_BASE() + botToken + "/sendVideo";
 
             for (int attempt = 0; attempt < 2; attempt++) {
@@ -3239,7 +3271,7 @@ public class TelegramBotDaemon {
                 // multi-MB clip on a slow uplink isn't cut off at 30s.
                 try (Response response = uploadHttpClient.newCall(request).execute()) {
                     if (response.isSuccessful()) {
-                        log("Video sent: " + videoPath);
+                        log("Video sent: " + videoFile.getAbsolutePath());
                         return true;
                     }
                     if (response.code() == 429 && attempt == 0) {
