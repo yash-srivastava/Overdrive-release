@@ -110,7 +110,7 @@ class DiLink5CustomProjectionParityTest {
             assertFalse("$gone is gone", cast.contains(gone))
         }
         assertOrdered(method("enableAndAwaitProjectionDisplay"), "if (Sealion7HdmiProjection.isEnabled(context))",
-            "DiLink5InstrumentFullSession.isSupportedSelection(expectedGeneration)", "DiLink5InstrumentFullSession.mayOpenNow()",
+            "DiLink5InstrumentFullSession.isSupportedSelection(expectedGeneration)",
             "if (directWindow) return target.copy(transport = \"window\")",
             "return configureHostedProjectionTarget(context, target, expectedGeneration, config)")
         assertOrdered(method("configureHostedProjectionTarget"), "DiLink5HostedProjectionBridge.probeAppDisplay(",
