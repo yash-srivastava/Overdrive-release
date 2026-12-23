@@ -439,6 +439,7 @@ public class StorageManager {
     // returns EIO (log_NPEYZRMQ). A writer's failed open + a failed write test latch
     // the volume; while latched every category on it writes to internal storage.
     private static final long WRITE_TEST_TIMEOUT_MS = 3_000L;
+    private static final String WRITE_TEST_NO_ANSWER = "no answer within " + WRITE_TEST_TIMEOUT_MS / 1000 + " s";
     // Just after a mount a card can be briefly unwritable: failures must persist
     // this long (with gaps under RUN_GAP) before latching.
     private static final long WRITE_FAULT_MOUNT_SETTLE_MS = 60_000L;
@@ -4621,6 +4622,11 @@ public class StorageManager {
      * category on it writes to internal. Returns true while the volume is latched.
      */
     public boolean reportWriteFault(File dir) {
+        return reportWriteFault(dir, true);
+    }
+
+    /** {@code slowIsFault} false: a test that got no answer in time latches nothing, only a refused write does. */
+    private boolean reportWriteFault(File dir, boolean slowIsFault) {
         StorageType type = externalVolumeOf(dir);
         if (type == null) return false;
         if (isWriteFaulted(type)) return true;
@@ -4640,6 +4646,10 @@ public class StorageManager {
             return false;
         }
         boolean passed = result == WRITE_TEST_PASS;
+        if (!passed && !slowIsFault && WRITE_TEST_NO_ANSWER.equals(why[0])) {
+            logInfo("Write test in " + dir + " got " + why[0] + " — a slow card is not treated as faulty here");
+            return false;
+        }
         long now = android.os.SystemClock.elapsedRealtime();
         int i = sd ? 0 : 1;
         boolean runStarted = false;
@@ -5978,7 +5988,7 @@ public class StorageManager {
         }
         try {
             if (!test.done.await(WRITE_TEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                why[0] = "no answer within " + WRITE_TEST_TIMEOUT_MS / 1000 + " s";
+                why[0] = WRITE_TEST_NO_ANSWER;
                 return WRITE_TEST_FAIL;  // stuck in the kernel: the card is not taking writes
             }
         } catch (InterruptedException e) {
@@ -8585,7 +8595,8 @@ public class StorageManager {
      * <p>A volume that mounts is then write-tested: after a parked night a card
      * can answer statfs while every open returns EIO, and only the drive's first
      * clip would have found out (#2551). One that came online under a minute ago
-     * keeps the usual settle rule: a refusal latches it only if it persists.
+     * keeps the usual settle rule: a refusal latches it only if it persists. One that is
+     * only slow to answer at wake is left alone; the first clip still reports a real hang.
      *
      * <p>Blocking (up to the per-class mount ceiling, plus the bounded write
      * test) — callers on a latency-sensitive path (the ACC-ON
@@ -8629,7 +8640,7 @@ public class StorageManager {
                 if (isWriteFaulted(StorageType.SD_CARD)) {
                     logWarn("ACC ON: SD card is mounted but still refuses writes (" + sdCardPath + ")");
                     retestWriteFaultNow(StorageType.SD_CARD);
-                } else if (!reportWriteFault(sdCardRecordingsDir)) {  // true = latched, already logged
+                } else if (!reportWriteFault(sdCardRecordingsDir, false)) {  // true = latched, already logged
                     logInfo("ACC ON: SD card remounted (" + sdCardPath + ")");
                 }
             } else {
@@ -8646,7 +8657,7 @@ public class StorageManager {
                 if (isWriteFaulted(StorageType.USB)) {
                     logWarn("ACC ON: USB drive is mounted but still refuses writes (" + usbPath + ")");
                     retestWriteFaultNow(StorageType.USB);
-                } else if (!reportWriteFault(usbRecordingsDir)) {
+                } else if (!reportWriteFault(usbRecordingsDir, false)) {
                     logInfo("ACC ON: USB drive remounted (" + usbPath + ")");
                 }
             } else {

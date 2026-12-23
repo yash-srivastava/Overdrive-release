@@ -325,9 +325,9 @@ public class SdUnmountableRemountTest {
         String src = read("app/src/main/java/com/overdrive/app/storage/StorageManager.java");
         int accOn = src.indexOf("public boolean remountExternalOnAccOn()");
         String[][] volumes = {
-                {"boolean sdOk = ensureSdCardMounted(true, true);", "reportWriteFault(sdCardRecordingsDir)",
+                {"boolean sdOk = ensureSdCardMounted(true, true);", "reportWriteFault(sdCardRecordingsDir, false)",
                         "ACC ON: SD card remounted ("},
-                {"boolean usbOk = ensureUsbMounted(true);", "reportWriteFault(usbRecordingsDir)",
+                {"boolean usbOk = ensureUsbMounted(true);", "reportWriteFault(usbRecordingsDir, false)",
                         "ACC ON: USB drive remounted ("}};
         for (String[] v : volumes) {
             int mount = src.indexOf(v[0], accOn);
