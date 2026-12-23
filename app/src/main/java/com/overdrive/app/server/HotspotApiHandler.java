@@ -45,6 +45,9 @@ public class HotspotApiHandler {
         if (path.equals("/api/hotspot/disable") && method.equals("POST")) {
             return handleToggle(false, out);
         }
+        if (path.equals("/api/hotspot/stop-as-shell") && method.equals("POST")) {
+            return handleStopAsShell(out);
+        }
         if (path.equals("/api/hotspot/settings") && method.equals("POST")) {
             return handleSettings(body, out);
         }
@@ -224,6 +227,33 @@ public class HotspotApiHandler {
             logger.error("status failed", t);
             resp.put("success", false);
             resp.put("error", String.valueOf(t.getMessage()));
+        }
+        HttpResponse.sendJson(out, resp.toString());
+        return true;
+    }
+
+    /**
+     * Stops the hotspot as the shell user (#2524). The app process asks for this when its own stop left the
+     * access point up, because Android doesn't tell it why; the result code goes into the log. Behind the same
+     * sign-in as {@code /disable}, and it can do nothing that route can't.
+     */
+    private static boolean handleStopAsShell(OutputStream out) throws Exception {
+        JSONObject resp = new JSONObject();
+        try {
+            int result = com.overdrive.app.network.ShellTethering.stopWifi(3_000L);
+            boolean stopped = result == com.overdrive.app.network.ShellTethering.STOPPED;
+            logger.info("Hotspot stop as the shell user: result=" + result
+                    + (stopped ? "" : result == com.overdrive.app.network.ShellTethering.NO_ANSWER
+                            ? " (no answer)" : " (refused)"));
+            resp.put("success", stopped);
+            resp.put("result", result);
+        } catch (Throwable t) {
+            Throwable cause = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null
+                    ? t.getCause() : t;
+            logger.warn("Hotspot stop as the shell user failed: " + cause.getClass().getSimpleName()
+                    + ": " + cause.getMessage());
+            resp.put("success", false);
+            resp.put("error", cause.getClass().getSimpleName());
         }
         HttpResponse.sendJson(out, resp.toString());
         return true;
