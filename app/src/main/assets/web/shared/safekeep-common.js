@@ -66,6 +66,7 @@ window.SafeKeepCommon = (function () {
             disabled: t('safekeep.disabled', 'Disabled'),
             dest_unavailable: t('safekeep.r_dest_unavailable', 'Storage settings need attention'),
             NETWORK: t('safekeep.r_network', 'Connection problem; retrying'),
+            connection_refused: t('safekeep.r_connection_refused', 'Storage connection refused; check the server address, port and firewall. Retrying automatically.'),
             SESSION_GONE: t('safekeep.r_restarting', 'Restarting the upload'),
             CLOCK_SKEW: t('safekeep.r_clock', 'Waiting for the car clock to be set'),
             PERMANENT: t('safekeep.r_refused', 'The storage refused the upload'),

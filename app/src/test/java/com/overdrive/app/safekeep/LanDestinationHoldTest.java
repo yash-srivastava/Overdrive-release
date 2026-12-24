@@ -76,7 +76,7 @@ public class LanDestinationHoldTest {
     @Test
     public void waitingForNetworkKeepsRouteWatchAliveWithoutActiveTransfers() {
         for (String reason : new String[]{"waiting_lan", "waiting_wifi", "waiting_home_wifi",
-                "waiting_mobile", "hotspot_is_mobile", "offline", "backoff"}) {
+                "waiting_mobile", "hotspot_is_mobile", "offline", "backoff", "NETWORK", "connection_refused"}) {
             assertTrue(reason, Engine.shouldWatchNetwork(false, reason));
         }
         for (String reason : new String[]{null, "paused_by_user", "waiting_parked", "too_hot",

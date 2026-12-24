@@ -32,8 +32,8 @@ assert.match(html, /\.dash-grid > \.dash-safekeep-card\s*\{\s*grid-column:\s*1 \
 assert.match(html, /\.dash-safekeep-card\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
 assert.match(cardMarkup, /class="dash-charge-chip" role="status"/);
 assert.match(cardMarkup, /class="dash-primary-btn dash-tile-link"/);
-assert.ok(html.includes('safekeep-common.js?v=3'));
-assert.ok(html.indexOf('safekeep-common.js?v=3') < html.indexOf('safekeep-dashboard.js?v=3'));
+assert.ok(html.includes('safekeep-common.js?v=4'));
+assert.ok(html.indexOf('safekeep-common.js?v=4') < html.indexOf('safekeep-dashboard.js?v=3'));
 assert.ok(html.includes('BYD.safeKeepDashboard.init()'));
 
 const timers = new Map();
@@ -130,6 +130,16 @@ function delay() {
     assert.equal(elements.dashSafeKeepState.textContent, 'CHECK');
     assert.match(elements.dashSafeKeepQueue.textContent, /1 failed/);
 
+    for (const [reason, text] of [
+        ['backoff', 'Retrying shortly'],
+        ['NETWORK', 'Connection problem; retrying'],
+        ['connection_refused', 'Storage connection refused; check the server address, port and firewall. Retrying automatically.']
+    ]) {
+        dash.refresh();
+        await reply({ ...active, state: 'waiting', reason, current: [] });
+        assert.equal(elements.dashSafeKeepState.textContent, 'Waiting');
+        assert.equal(elements.dashSafeKeepReason.textContent, text);
+    }
     dash.refresh();
     await reply({ ...active, state: 'waiting', reason: 'event_recording', current: [] });
     assert.equal(elements.dashSafeKeepReason.textContent, 'Paused while an event is recording');

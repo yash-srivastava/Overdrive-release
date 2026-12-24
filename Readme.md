@@ -135,7 +135,9 @@ the full backup page. The card is hidden and stops polling when SafeKeep is off.
 Queued backups waiting for connectivity are re-planned when the active network route changes;
 local-network destinations still need a reachable local route or VPN. When a destination can't be
 reached, SafeKeep waits longer between tries, up to 10 minutes. It tries again at once when the
-network changes or when you start an upload yourself.
+network changes or when you start an upload yourself. The Dashboard and SafeKeep page
+distinguish a connection problem from a generic retry wait. If the storage refuses a
+connection, check its address, listening port and firewall from the head unit.
 
 ### SafeKeep SMB backups
 
