@@ -2268,7 +2268,13 @@ public final class RemoteAccessApiHandler {
         com.overdrive.app.daemon.CameraDaemon.log("Proximity: phone=" + index
                 + " mode=" + com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveMode()
                 + " sdk=" + android.os.Build.VERSION.SDK_INT + " " + diagnostic
-                + reconnectErrorSuffix(reconnect));
+                + plainLinkSuffix(reconnect) + reconnectErrorSuffix(reconnect));
+    }
+
+    /** Which link holds the parked phone; appended only where phones may be linked without hands-free. */
+    private static String plainLinkSuffix(JSONObject reconnect) {
+        return reconnect == null || !reconnect.has("link") ? "" : " link=" + diagnosticCode(reconnect.optString("link"))
+                + " linkStatus=" + diagnosticInteger(reconnect, "linkStatus");
     }
 
     /** Appended only after a reconnect failure, so healthy log lines stay unchanged. */

@@ -129,6 +129,18 @@ final class ParkedPhoneAudioGuard {
         }
     }
 
+    /** Bluetooth work that must not run beside this guard's own. */
+    void enqueue(Runnable work) {
+        try {
+            worker.execute(() -> {
+                try { work.run(); }
+                finally { synchronized (this) { if (records().isEmpty()) platform.release(); } }
+            });
+        } catch (RuntimeException rejected) {
+            // Process shutdown; the car connects its phone itself.
+        }
+    }
+
     private void drain() {
         while (true) {
             Map<String, Tick> batch;

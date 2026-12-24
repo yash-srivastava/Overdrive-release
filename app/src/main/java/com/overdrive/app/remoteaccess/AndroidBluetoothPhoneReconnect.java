@@ -27,6 +27,8 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
     private final String connectionPermissionMethod;
     private final boolean modern;
     private final Object attributionSource;
+    /** Link parked phones without hands-free, for "Keep calls and music on the phone while parked". */
+    private final boolean plainLink;
     private HeadsetProfile pendingProfile;
     private final Set<String> pairing = new HashSet<>();
     private long pairingGraceUntil;
@@ -39,9 +41,13 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
     private long recoveryGeneration;
     private final BroadcastReceiver pairingReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            if (intent == null || !BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction()))
-                return;
+            if (intent == null) return;
             BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction())) {
+                if (device != null) ParkedPlainLink.answered(device.getAddress());
+                return;
+            }
+            if (!BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) return;
             int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE);
             synchronized (AndroidBluetoothPhoneReconnect.this) {
                 if (closed) return;
@@ -56,8 +62,9 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
         }
     };
 
-    AndroidBluetoothPhoneReconnect(Context context) {
+    AndroidBluetoothPhoneReconnect(Context context, boolean plainLink) {
         this.context = context.getApplicationContext();
+        this.plainLink = plainLink;
         modern = BluetoothPlatformSupport.modernPlatform(Build.VERSION.SDK_INT);
         boolean supported = BluetoothPlatformSupport.reconnectSupported();
         Object source = null;
@@ -79,9 +86,10 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
                 : null;
         if (platformSupported) {
             try {
-                // This protected system action is observed only while the master monitor exists.
-                this.context.registerReceiver(pairingReceiver,
-                        new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED));
+                // These protected system actions are observed only while the master monitor exists.
+                IntentFilter actions = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+                if (plainLink) actions.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+                this.context.registerReceiver(pairingReceiver, actions);
                 receiverRegistered = true;
             } catch (RuntimeException unavailable) {
                 // No pairing observation means recovery remains unavailable, never permissive.
@@ -231,7 +239,7 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
                 // callback ID is unexpected; the coordinator rejects such IDs.
                 listener.connected(id, new HeadsetProfile(
                         BluetoothPhoneReconnectController.PROFILE_ID, proxy,
-                        connectionPermissionMethod, modern, attributionSource));
+                        connectionPermissionMethod, modern, attributionSource, plainLink ? context : null));
             }
 
             @Override public void onServiceDisconnected(int id) { listener.disconnected(id); }
@@ -253,7 +261,8 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
             return proxy;
         });
         pendingProfile = new HeadsetProfile(BluetoothPhoneReconnectController.PROFILE_ID,
-                (BluetoothProfile) value, connectionPermissionMethod, modern, attributionSource);
+                (BluetoothProfile) value, connectionPermissionMethod, modern, attributionSource,
+                plainLink ? context : null);
         return true;
     }
 
@@ -267,6 +276,7 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
         if (closed) return;
         closed = true;
         cancelPendingProfile();
+        if (plainLink) ParkedPlainLink.closeAll();
         pairing.clear();
         if (receiverRegistered) {
             receiverRegistered = false;
@@ -288,9 +298,12 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
         private final String connectionPermissionMethod;
         private final boolean modern;
         private final Object attributionSource;
+        /** Null where phones are always linked as hands-free. */
+        private final Context plainLinks;
 
         HeadsetProfile(int id, BluetoothProfile proxy, String connectionPermissionMethod,
-                boolean modern, Object attributionSource) {
+                boolean modern, Object attributionSource, Context plainLinks) {
+            this.plainLinks = plainLinks;
             this.id = id;
             this.proxy = proxy;
             this.connectionPermissionMethod = connectionPermissionMethod;
@@ -301,6 +314,8 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
         @Override public Collection<?> busyDevices() throws Exception {
             // The public proxy returns an empty list on Binder failure. Query its service
             // directly so a failed read can never be mistaken for a free profile.
+            Collection<?> plain = plainLinks == null ? null : ParkedPlainLink.phones();
+            if (plain != null && !plain.isEmpty()) return plain;
             return phase("profile_busy_devices", () -> {
                 Object result = invokeService("getDevicesMatchingConnectionStates",
                         new Class<?>[]{int[].class}, new int[]{1, 2, 3});
@@ -310,17 +325,23 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
         }
 
         @Override public int connectionState(String address) throws Exception {
+            int plain = plainLinks == null ? BluetoothProfile.STATE_DISCONNECTED : ParkedPlainLink.state(address);
+            if (plain != BluetoothProfile.STATE_DISCONNECTED) return plain;
             return phase("profile_connection_state", () -> integer(invokeService("getConnectionState",
                     new Class<?>[]{BluetoothDevice.class}, device(address))));
         }
 
         @Override public int priority(String address) throws Exception {
+            // The car's own switch for this phone's calls doesn't matter to a link without calls.
+            if (plainLinks != null && ParkedPlainLink.accepted(address)) return 100;
             return phase("profile_priority", () -> integer(invokeService(connectionPermissionMethod,
                     new Class<?>[]{BluetoothDevice.class}, device(address))));
         }
 
         @Override public boolean connect(String address) throws Exception {
             return phase("profile_connect", () -> {
+                if (plainLinks != null && ParkedPlainLink.accepted(address))
+                    return ParkedPlainLink.connect(plainLinks, device(address));
                 Object accepted = invokeService("connect",
                         new Class<?>[]{BluetoothDevice.class}, device(address));
                 if (!(accepted instanceof Boolean)) throw new IllegalStateException();

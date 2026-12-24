@@ -66,9 +66,18 @@ Keep proximity monitoring and **Keep Bluetooth on while parked** enabled,
 select the intended bonded phones, enable the audio option and save the rules.
 Keep Learning mode on during acceptance.
 
-For a connected roster phone while vehicle power is confirmed off,
+With the option on, a parked car links to a roster phone with a plain classic
+Bluetooth connection (`ParkedPlainLink`) instead of hands-free. Phones move their
+calls to any hands-free device that connects, even during a call; this link carries
+neither calls nor music, and RSSI is read from it in the same way. When the car
+powers on, OverDrive asks for hands-free again and drops the plain link. A phone
+that refuses the plain link three times in a row is linked as hands-free until the
+car powers on.
+
+While hands-free is connected and vehicle power is confirmed off,
 `ParkedPhoneAudioGuard` attempts to refuse HFP call-audio routing without
 tearing down HFP itself, and to disconnect the media audio profile (A2DP).
+Many Android 10 to 12 head units do not implement the call-audio part.
 The guard requests restoration when power is on or unknown, the option is
 turned off or the collector stops. It also attempts to recover persisted
 restoration records after an app restart. These operations are best effort:

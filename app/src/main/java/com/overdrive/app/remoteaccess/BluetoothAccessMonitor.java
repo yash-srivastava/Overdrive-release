@@ -43,6 +43,8 @@ public final class BluetoothAccessMonitor {
     private final AtomicInteger activeWorkers = new AtomicInteger();
     private final BluetoothPhoneReconnectController reconnect;
     private final PhoneBeaconScan beacons;
+    /** Parked phones are linked without hands-free, so calls and music stay on them. */
+    private final boolean plainLink;
     private volatile boolean running = true;
 
     private BluetoothAccessMonitor(Context context, JSONObject config, PhoneBeaconScan beacons) {
@@ -57,8 +59,9 @@ public final class BluetoothAccessMonitor {
         activeWorkers.set(workers.size());
         List<String> approvedPhones = new ArrayList<>();
         for (PhoneWorker worker : workers) approvedPhones.add(worker.address);
+        plainLink = RemoteAccessSettings.parkedPhoneAudioOff(config);
         reconnect = new BluetoothPhoneReconnectController(approvedPhones,
-                new AndroidBluetoothPhoneReconnect(this.context), this::reconnectBlockReason,
+                new AndroidBluetoothPhoneReconnect(this.context, plainLink), this::reconnectBlockReason,
                 new BluetoothPhoneReconnectController.Clock() {
                     @Override public long elapsedRealtime() { return SystemClock.elapsedRealtime(); }
                     @Override public long wallTimeMillis() { return System.currentTimeMillis(); }
@@ -294,6 +297,8 @@ public final class BluetoothAccessMonitor {
                 .put("errorStage", value.errorStage).put("errorClass", value.errorClass)
                 .put("failures", reconnect.failures(address));
         beacons.describe(address, json);
+        if (plainLink) json.put("link", ParkedPlainLink.describe(address))
+                .put("linkStatus", ParkedPlainLink.lastStatus(address));
         if (!value.errorDetail.isEmpty()) json.put("errorDetail", value.errorDetail);
         return json;
     }
@@ -419,6 +424,7 @@ public final class BluetoothAccessMonitor {
                     reason = connectionProof.reason;
                     releaseReader();
                 }
+                if (plainLink) followPlainLink(connectionProof, connected, radioPower);
                 beacons.update(observedAdapter, radioPower);
                 boolean expedite = beacons.take(address, connectionProof.connectionReadKnown && !connected);
                 try { reconnect.tick(address, connected, expedite); }
@@ -487,6 +493,21 @@ public final class BluetoothAccessMonitor {
         }
     }
 
+    /** Drops a plain link Bluetooth no longer has, and gives the phone back to the car at power-on. */
+    private void followPlainLink(BluetoothConnectionStateReader.Snapshot proof, boolean connected, Integer knownPower) {
+        try {
+            if (proof.radioReadKnown && !proof.radioOn
+                    || proof.connectionReadKnown && !connected && !proof.unprovenLink) ParkedPlainLink.lost(address);
+            if (!ParkedPlainLink.inUse(address)) return;
+            int power = knownPower != null ? knownPower : VehiclePowerReader.readNow(context);
+            if (power <= 0 || AcParkedProximity.allowsUnlockFromAppProcess(power)) return;
+            ParkedPlainLink.forgetRefusals(address);
+            if (ParkedPlainLink.takeForHandBack(address)) AndroidParkedPhoneAudio.handBack(context, address);
+        } catch (Throwable unavailable) {
+            Log.w(TAG, "Plain phone link unavailable: " + unavailable.getClass().getSimpleName());
+        }
+    }
+
     /**
      * Hands this tick to the parked-audio guard, which works on its own thread. Its result never
      * feeds back into proximity: a failure here cannot block sampling, locking or unlocking.
@@ -497,7 +518,9 @@ public final class BluetoothAccessMonitor {
             AndroidParkedPhoneAudio.shared(context).submit(address,
                     RemoteAccessSettings.parkedPhoneAudioOff(persisted),
                     () -> running && instance == BluetoothAccessMonitor.this,
-                    () -> power != null ? power : VehiclePowerReader.readNow(context), connected);
+                    () -> power != null ? power : VehiclePowerReader.readNow(context),
+                    // A plain link has no call or media audio to refuse.
+                    connected && !(plainLink && ParkedPlainLink.held(address)));
         } catch (Throwable unavailable) {
             Log.w(TAG, "Parked phone audio unavailable: " + unavailable.getClass().getSimpleName());
         }

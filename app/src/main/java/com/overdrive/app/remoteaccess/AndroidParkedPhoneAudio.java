@@ -36,6 +36,7 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
     private static final String RECORDS_KEY = "records";
 
     private static ParkedPhoneAudioGuard shared;
+    private static AndroidParkedPhoneAudio platform;
 
     private final Context context;
     private final boolean modern;
@@ -58,7 +59,8 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
                         return thread;
                     });
             worker.setRemoveOnCancelPolicy(true);
-            shared = new ParkedPhoneAudioGuard(new AndroidParkedPhoneAudio(app), new PreferencesStore(app),
+            platform = new AndroidParkedPhoneAudio(app);
+            shared = new ParkedPhoneAudioGuard(platform, new PreferencesStore(app),
                     android.os.SystemClock::elapsedRealtime, message -> Log.i(TAG, message), worker);
         }
         return shared;
@@ -75,6 +77,22 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
         } catch (Throwable unavailable) {
             Log.w(TAG, "Startup restore unavailable: " + unavailable.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * The car powered on: asks for hands-free, then ends the plain link that held the parked phone. The phone adds
+     * music itself. If the request is refused, the car's own reconnect at power-on still finds a free phone.
+     */
+    static void handBack(Context context, String address) {
+        shared(context).enqueue(() -> {
+            try {
+                platform.headsetCall("connect", boolean.class, new Class<?>[]{BluetoothDevice.class}, device(address));
+            } catch (Throwable refused) {
+                Log.w(TAG, "Hands-free not requested at power-on: " + refused.getClass().getSimpleName());
+            } finally {
+                ParkedPlainLink.close(address);
+            }
+        });
     }
 
     @Override public boolean callAudioAllowed(String address) throws Exception {
