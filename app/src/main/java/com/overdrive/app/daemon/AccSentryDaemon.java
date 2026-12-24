@@ -10641,12 +10641,9 @@ public class AccSentryDaemon {
                 long totalMB = memInfo.totalMem / 1024 / 1024;
                 long usedMB = totalMB - availMB;
                 
-                log("=== MEMORY STATUS ===");
-                log("  Available: " + availMB + " MB");
-                log("  Total: " + totalMB + " MB");
-                log("  Used: " + usedMB + " MB");
-                log("  Low memory: " + memInfo.lowMemory);
-                log("  Threshold: " + (memInfo.threshold / 1024 / 1024) + " MB");
+                log("Memory status: available=" + availMB + " MB, total=" + totalMB
+                        + " MB, used=" + usedMB + " MB, lowMemory=" + memInfo.lowMemory
+                        + ", threshold=" + (memInfo.threshold / 1024 / 1024) + " MB");
             } else {
                 log("ActivityManager is null");
             }
@@ -10674,17 +10671,15 @@ public class AccSentryDaemon {
                     long uptimeSeconds = (System.currentTimeMillis() - startTime) / 1000;
                     long uptimeMinutes = uptimeSeconds / 60;
                     
-                    log("=== STATUS CHECK ===");
-                    log("  Uptime: " + uptimeMinutes + "m " + (uptimeSeconds % 60) + "s");
-                    log("  WakeLock: " + (wakeLock != null && wakeLock.isHeld()));
-                    log("  InSentryMode: " + inSentryMode);
-                    log("  Running: " + running);
-                    log("  KeepAlive thread: " + (systemKeepAliveThread != null && systemKeepAliveThread.isAlive()));
-                    // Charging thread replaced by BatteryVoltageMonitorV2 — handler-thread, no liveness probe needed.
-                    log("  Surveillance: " + surveillanceEnabled);
-                    log("  Last power level: " + powerLevelToString(lastPowerLevel));
-                    log("  Last MCU status: " + lastMcuStatus);
-                    
+                    String status = "Status check: uptime=" + uptimeMinutes + "m " + (uptimeSeconds % 60) + "s"
+                            + ", wakeLock=" + (wakeLock != null && wakeLock.isHeld())
+                            + ", inSentryMode=" + inSentryMode
+                            + ", running=" + running
+                            + ", keepAliveThread=" + (systemKeepAliveThread != null && systemKeepAliveThread.isAlive())
+                            + ", surveillance=" + surveillanceEnabled
+                            + ", lastPowerLevel=" + powerLevelToString(lastPowerLevel)
+                            + ", lastMcuStatus=" + lastMcuStatus;
+
                     // Check MCU status
                     BoundedCallResult<Integer> currentMcuStatus =
                             boundedDiagnosticHardwareLane.invoke(
@@ -10697,16 +10692,16 @@ public class AccSentryDaemon {
                             && currentMcuStatus.failure == null
                             && currentMcuStatus.value != null
                             && currentMcuStatus.value != -1) {
-                        log("  Current MCU status: "
-                                + currentMcuStatus.value);
+                        status += ", currentMcuStatus=" + currentMcuStatus.value;
+                    } else {
+                        status += ", currentMcuStatus=unavailable";
                     }
-                    
+                    log(status);
+
                     // Log memory every 5 minutes
                     if (uptimeMinutes % 5 == 0) {
                         logMemoryStatus();
                     }
-                    
-                    log("===================");
                     
                 } catch (Exception e) {
                     log("Status check error: " + e.getMessage());
