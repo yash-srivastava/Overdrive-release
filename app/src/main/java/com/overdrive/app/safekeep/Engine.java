@@ -432,7 +432,7 @@ final class Engine {
             Destination drv = dests.get(d.id);
             if (!d.enabled || drv == null) continue;
             boolean wholeFileHold = eventActive && !drv.caps().resumable;
-            String hold = destHold(destState(d.id), now);
+            String hold = destWaitReason(destState(d.id), now);
             if (hold != null) {
                 whyOut[0] = hold;
                 continue;
@@ -593,6 +593,12 @@ final class Engine {
         if (ds.backoffUntil > now) return "ok".equals(ds.state) ? "backoff" : "dest_" + ds.state;
         if ("ok".equals(ds.state) || "quota_full".equals(ds.state)) return null;
         return "dest_" + ds.state;
+    }
+
+    /** Explain a known network cooldown without changing the per-chunk gate. */
+    static String destWaitReason(Ledger.DestState ds, long now) {
+        String hold = destHold(ds, now);
+        return "backoff".equals(hold) && ownsNetworkBackoff(ds) ? ds.networkBackoffReason : hold;
     }
 
     private boolean mobileCapHit(SafeKeepConfig c) {
@@ -861,7 +867,8 @@ final class Engine {
         return "waiting_lan".equals(waitReason) || "waiting_wifi".equals(waitReason)
                 || "waiting_home_wifi".equals(waitReason) || "waiting_mobile".equals(waitReason)
                 || "hotspot_is_mobile".equals(waitReason) || "offline".equals(waitReason)
-                || "backoff".equals(waitReason);
+                || "backoff".equals(waitReason) || "NETWORK".equals(waitReason)
+                || "connection_refused".equals(waitReason);
     }
 
     /** Watch active transfers and queued work waiting for a usable network, not an empty queue. */
@@ -944,9 +951,17 @@ final class Engine {
         if (changed && "ok".equals(state)) ledger.undeferDestination(id);
     }
 
-    synchronized void deferUnavailableDestination(String id, long until) {
+    synchronized void deferUnavailableDestination(String id, long until, DestError error) {
         Ledger.DestState d = destState(id);
-        if (extendNetworkBackoff(d, until, System.currentTimeMillis())) ledger.saveDestState(id, d);
+        if (extendNetworkBackoff(d, until, System.currentTimeMillis(), networkWaitReason(error))) {
+            ledger.saveDestState(id, d);
+        }
+    }
+
+    static String networkWaitReason(DestError error) {
+        String message = String.valueOf(error.getMessage()).toLowerCase(java.util.Locale.ROOT);
+        return message.contains("econnrefused") || message.contains("connection refused")
+                ? "connection_refused" : "NETWORK";
     }
 
     synchronized void deferRateLimitedDestination(String id, long until) {
@@ -966,10 +981,11 @@ final class Engine {
                 ? Math.max(error.destinationBackoffMs, itemRetryDelayMs) : 0L;
     }
 
-    static boolean extendNetworkBackoff(Ledger.DestState d, long until, long now) {
+    static boolean extendNetworkBackoff(Ledger.DestState d, long until, long now, String waitReason) {
         if (!"ok".equals(d.state) || until <= d.backoffUntil) return false;
         // Never take ownership of an active hold of unknown or non-network origin.
         if (d.backoffUntil > now && !ownsNetworkBackoff(d)) return false;
+        d.networkBackoffReason = waitReason;
         d.networkBackoffUntil = until;
         d.backoffUntil = until;
         return true;

@@ -741,7 +741,7 @@ public final class SafeKeepApi {
                 if (e.pausedUntil > now) hold = "paused_by_user";
                 else if (!d.enabled) hold = "disabled";
                 else if (!e.dests.containsKey(d.id)) hold = "dest_unavailable";
-                else hold = Engine.destHold(e.destState(d.id), now);
+                else hold = Engine.destWaitReason(e.destState(d.id), now);
                 if (hold == null && !guards.ok) hold = guards.reason;
                 if (hold == null && capHit) hold = e.mobileCapReason();
                 if (hold == null) hold = tinyBp;

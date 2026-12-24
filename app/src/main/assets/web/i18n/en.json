@@ -7031,6 +7031,7 @@
     "day_sunday": "Sun",
     "r_dest_unavailable": "Storage settings need attention",
     "r_network": "Connection problem; retrying",
+    "r_connection_refused": "Storage connection refused; check the server address, port and firewall. Retrying automatically.",
     "r_restarting": "Restarting the upload",
     "r_refused": "The storage refused the upload",
     "r_conflict": "The file changed on the storage; retrying",
