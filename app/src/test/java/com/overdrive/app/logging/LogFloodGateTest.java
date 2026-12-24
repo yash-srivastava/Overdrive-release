@@ -46,6 +46,24 @@ public class LogFloodGateTest {
         assertTrue(src.contains("log(\"Backlight shell fallback failed:"));
     }
 
+    @Test
+    public void accStatusAndMemorySnapshotsUseOneLineEach() throws Exception {
+        String src = source("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
+        String memory = src.substring(src.indexOf("private static void logMemoryStatus()"),
+                src.indexOf("private static void startStatusMonitoring()"));
+        assertTrue(memory.contains("log(\"Memory status: available="));
+        assertTrue(memory.contains("lowMemory="));
+        assertFalse(memory.contains("=== MEMORY STATUS ==="));
+        String status = src.substring(src.indexOf("private static void startStatusMonitoring()"),
+                src.indexOf("private static void stopStatusMonitoring()"));
+        assertTrue(status.contains("Status check: uptime="));
+        assertTrue(status.contains("log(status);"));
+        assertTrue(status.contains("currentMcuStatus=unavailable"));
+        assertTrue(status.contains("pumpFallbackReconcilerRetries();"));
+        assertTrue(status.contains("serviceVisitTelegram.tick();"));
+        assertFalse(status.contains("=== STATUS CHECK ==="));
+    }
+
     private static String source(String relativePath) throws java.io.IOException {
         java.nio.file.Path current = Paths.get(System.getProperty("user.dir")).toAbsolutePath().normalize();
         while (current != null) {
