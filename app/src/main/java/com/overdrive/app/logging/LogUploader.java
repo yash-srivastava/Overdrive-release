@@ -301,6 +301,10 @@ public final class LogUploader {
     private static final Pattern TUNNEL_ID_REDACTOR = Pattern.compile(
             "(?i)(\"(?:serviceName|sessionId)\"\\s*:\\s*\")"
                     + "(?:[^\"\\\\\\r\\n]|\\\\.)*(\")");
+    // Go's JSON logger includes absolute source paths from the build machine.
+    // Keep the rest of the source path and line number, but not the home account name.
+    private static final Pattern SOURCE_HOME_REDACTOR = Pattern.compile(
+            "(\"file\"\\s*:\\s*\"/(?:Users|home)/)[^/\"\\\\\\r\\n]+(?=/)");
     // OpenZiti also writes the service name under "service" and repeats IDs in msg.
     private static final Pattern ZITI_SERVICE_REDACTOR = Pattern.compile(
             "(?m)^(?=[^\\r\\n]*\"func\"\\s*:\\s*\"github\\.com/openziti/)"
@@ -368,6 +372,7 @@ public final class LogUploader {
         out = ZROK_HOST_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
         out = CLOUD_TOPIC_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         out = TUNNEL_ID_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
+        out = SOURCE_HOME_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         out = ZITI_SERVICE_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
         out = ZITI_MESSAGE_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         // key=value → keep the key, mask the value.

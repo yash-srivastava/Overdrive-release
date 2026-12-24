@@ -114,6 +114,21 @@ public class LogUploaderRedactionTest {
     }
 
     @Test
+    public void masksBuildMachineHomeAccountInJsonSourcePaths() throws Exception {
+        String raw = "{\"file\":\"/Users/example-builder/Downloads/zrok/cmd/main.go:132\",\"msg\":\"started\"}\n"
+                + "{\"file\":\"/home/build-user/src/cmd/main.go:42\"}\n"
+                + "{\"file\":\"/usr/local/go/src/runtime/main.go:10\"}\n";
+        String expected = "{\"file\":\"/Users/[REDACTED]/Downloads/zrok/cmd/main.go:132\",\"msg\":\"started\"}\n"
+                + "{\"file\":\"/home/[REDACTED]/src/cmd/main.go:42\"}\n"
+                + "{\"file\":\"/usr/local/go/src/runtime/main.go:10\"}\n";
+        String redacted = LogUploader.redact(raw);
+        assertEquals(expected, redacted);
+        assertEquals(redacted, LogUploader.redact(redacted));
+        assertEquals("/Users/[REDACTED]/Downloads/zrok/cmd/main.go:132",
+                new org.json.JSONObject(redacted.split("\n")[0]).getString("file"));
+    }
+
+    @Test
     public void masksOpenZitiServiceAndSessionIdsInMessages() {
         String raw = "{\"func\":\"github.com/openziti/sdk-golang/ziti.refresh\","
                 + "\"msg\":\"failed to to refresh session sample-session\",\"service\":\"sample-share\","
