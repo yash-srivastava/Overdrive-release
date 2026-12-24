@@ -1877,6 +1877,24 @@ var CHARGING = {
         return this._t('charge.filter_all', 'All time');
     },
 
+    // Download finished sessions for the selected period as CSV. The app
+    // WebView drops downloads, so the native bridge saves into
+    // Download/OverDrive/ when present (same as the trip export).
+    exportCsv: function () {
+        var path = '/api/charging/export/sessions.csv?' + this._periodQuery();
+        var self = this;
+        if (window.AndroidBridge && typeof AndroidBridge.downloadToFile === 'function') {
+            setTimeout(function () {
+                var saved = '';
+                try { saved = AndroidBridge.downloadToFile('http://127.0.0.1:8080' + path, 'charging-sessions.csv'); } catch (e) { saved = ''; }
+                if (saved) self._toast(self._t('charge.export_saved', 'Saved to {path}', { path: saved }), 'success');
+                else self._toast(self._t('charge.export_failed', 'Could not save the file'), 'error');
+            }, 0);
+            return;
+        }
+        window.location.href = path;
+    },
+
     copyLocationSummary: function () {
         var tariffId = this.locationTariffFilter;
         if (!tariffId || this._locationSessions === null) return;

@@ -1474,6 +1474,7 @@
                     <div data-tab="sessions" id="chargeSummary">
                         <div class="ch-summary-actions" id="chargeSummaryActions" style="display:none;">
                             <button type="button" class="filter-tab ch-copy-summary-btn" id="copyLocationSummaryBtn" onclick="CHARGING.copyLocationSummary()" data-i18n="charge.copy_summary">Copy summary</button>
+                            <button type="button" class="filter-tab ch-copy-summary-btn" onclick="CHARGING.exportCsv()" data-i18n="charge.export_csv">Export CSV</button>
                         </div>
                         <div class="ch-stat-grid">
                             <div class="ch-stat ch-stat--sessions app-surface-card"><div class="ch-stat-head"><span class="ch-stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 12a4 4 0 0 1 4-4h3a4 4 0 0 1 0 8h-1"/><path d="M16 12a4 4 0 0 1-4 4H9a4 4 0 0 1 0-8h1"/></svg></span><div class="ch-stat-copy"><span data-i18n="charge.summary_sessions">Sessions</span><strong id="summarySessions">--</strong></div></div><small data-i18n="charge.summary_sessions_desc">Total charging sessions</small></div>
@@ -1827,7 +1828,7 @@
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/charging.js?v=61-tripdata1"></script>
+    <script src="../shared/charging.js?v=62-exportcsv1"></script>
     <script>
         function toggleSidebar() {
             var sb = document.getElementById('sidebar');
