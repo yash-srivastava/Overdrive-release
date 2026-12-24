@@ -66,15 +66,22 @@ Keep proximity monitoring and **Keep Bluetooth on while parked** enabled,
 select the intended bonded phones, enable the audio option and save the rules.
 Keep Learning mode on during acceptance.
 
-With the option on, a parked car links to a roster phone with a plain classic
-Bluetooth connection (`ParkedPlainLink`) instead of hands-free. Phones move their
-calls to any hands-free device that connects, even during a call; this link carries
-neither calls nor music, and RSSI is read from it in the same way. When the car
-powers on, OverDrive asks for hands-free again and drops the plain link. A phone
-that refuses the plain link three times in a row is linked as hands-free until the
-car powers on.
+On Android 10 head units, a parked car then links to a roster phone with a plain
+classic Bluetooth connection (`ParkedPlainLink`) instead of hands-free. Phones move
+their calls to any hands-free device that connects, even during a call; this link
+carries neither calls nor music, and RSSI is read from it in the same way.
 
-While hands-free is connected and vehicle power is confirmed off,
+The car connects hands-free by itself within seconds of its Bluetooth coming on, so
+the plain link is added beside it. Once that holds, `ParkedPhoneAudioGuard` turns off
+the car's own switches for the phone's calls and music (Android's profile priorities)
+and disconnects both, so they also stay away when the phone leaves and returns. At
+power-on it puts the switches back to what they were and asks for hands-free. A phone
+that refuses the plain link three times in a row gets hands-free back until the car
+powers on. What the switches were is saved before they change, and put back after a
+crash. Only removing OverDrive while the car is off leaves them off; pairing the phone
+again then brings its calls and music back.
+
+On other Android versions, and while hands-free holds the phone with vehicle power confirmed off,
 `ParkedPhoneAudioGuard` attempts to refuse HFP call-audio routing without
 tearing down HFP itself, and to disconnect the media audio profile (A2DP).
 Many Android 10 to 12 head units do not implement the call-audio part.

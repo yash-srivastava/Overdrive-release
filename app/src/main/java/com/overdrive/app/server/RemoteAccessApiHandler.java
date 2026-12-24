@@ -308,7 +308,7 @@ public final class RemoteAccessApiHandler {
         long sourceSequence;
         long stateSequence;
         long satisfiedEpisodeId;
-        String lastDiagnostic = "";
+        String lastDiagnostic = "", lastParkedLink = "";
         long nextDiagnosticAt;
         // 18 Oct multi-phone bookkeeping (daemon side; survives evaluator resets and signal revocation).
         long generationStartedElapsedMs = -1;   // first accepted observation of the current source instance
@@ -2257,8 +2257,13 @@ public final class RemoteAccessApiHandler {
                 + " connectionKnown=" + evaluated.connectionKnown
                 + " radioKnown=" + diagnosticBoolean(phone.signal, "radioReadKnown")
                 + " radioOn=" + evaluated.radioOn;
-        if (diagnostic.equals(phone.lastDiagnostic) || now < phone.nextDiagnosticAt) return;
+        String parkedLink = parkedLinkSuffix(sample), linkState = parkedLink.replace("plain_connecting", "plain_waiting");
+        // A phone that was linked, left or had its calls switched shows sooner than a change in signal.
+        boolean relinked = !linkState.equals(phone.lastParkedLink);
+        if (diagnostic.equals(phone.lastDiagnostic) && !relinked
+                || now < phone.nextDiagnosticAt - (relinked ? 20_000 : 0)) return;
         phone.lastDiagnostic = diagnostic;
+        phone.lastParkedLink = linkState;
         phone.nextDiagnosticAt = now + 30_000;
         int index = 1;
         for (PhoneState value : PHONES.values()) {
@@ -2268,13 +2273,19 @@ public final class RemoteAccessApiHandler {
         com.overdrive.app.daemon.CameraDaemon.log("Proximity: phone=" + index
                 + " mode=" + com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveMode()
                 + " sdk=" + android.os.Build.VERSION.SDK_INT + " " + diagnostic
-                + plainLinkSuffix(reconnect) + reconnectErrorSuffix(reconnect));
+                + parkedLink + reconnectErrorSuffix(reconnect));
     }
 
-    /** Which link holds the parked phone; appended only where phones may be linked without hands-free. */
-    private static String plainLinkSuffix(JSONObject reconnect) {
-        return reconnect == null || !reconnect.has("link") ? "" : " link=" + diagnosticCode(reconnect.optString("link"))
-                + " linkStatus=" + diagnosticInteger(reconnect, "linkStatus");
+    /** Which link holds the parked phone and whether its calls are off; only where phones are linked without hands-free. */
+    private static String parkedLinkSuffix(JSONObject sample) {
+        JSONObject reconnect = sample.optJSONObject("reconnect"), audio = sample.optJSONObject("parkedAudio");
+        if (reconnect == null || !reconnect.has("link")) return "";
+        String detail = audio == null ? "" : audio.optString("detail");
+        return " link=" + diagnosticCode(reconnect.optString("link"))
+                + " linkStatus=" + diagnosticInteger(reconnect, "linkStatus")
+                + " audio=" + diagnosticCode(audio == null ? "" : audio.optString("state"))
+                + " callsReturned=" + diagnosticInteger(audio, "callsReturned")
+                + (detail.matches("[A-Za-z0-9_:]{1,96}") ? " audioDetail=" + detail : "");
     }
 
     /** Appended only after a reconnect failure, so healthy log lines stay unchanged. */

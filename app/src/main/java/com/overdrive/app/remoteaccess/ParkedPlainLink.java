@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothProfile;
 import android.content.Context;
+import android.os.Build;
 import android.os.SystemClock;
 
 import java.util.ArrayList;
@@ -16,8 +17,10 @@ import java.util.Map;
 /**
  * The parked car's link to a trusted phone through a classic GATT client instead of hands-free (#2661). A phone
  * moves its calls to any hands-free device that connects, also during a call; this link carries neither calls nor
- * music, and signal strength reads from it the same way. A link lasts while its client is open, so it ends with the
- * process, and {@link AndroidParkedPhoneAudio#handBack} swaps it for hands-free when the car powers on.
+ * music, and signal strength reads from it the same way. The car mostly connects hands-free first, so this link
+ * joins it, and once it holds {@link ParkedPhoneAudioGuard} switches the phone's calls and music off. A link lasts
+ * while its client is open, so it ends with the process, and {@link AndroidParkedPhoneAudio#handBack} swaps it for
+ * hands-free when the car powers on.
  */
 final class ParkedPlainLink {
     /** Refusals in a row before a phone gets hands-free again for the rest of the park. */
@@ -25,12 +28,16 @@ final class ParkedPlainLink {
     static final long CONNECT_TIMEOUT_MS = 20_000L;
     /** Bluetooth may already report no link while ours is only just up; past this it really is gone. */
     private static final long SETTLE_MS = 5_000L;
-    /** HCI "remote user terminated connection": the phone closed the link itself. */
-    private static final int CLOSED_BY_PHONE = 0x13;
+    /** A link that ends sooner, other than by distance, was not wanted by the phone or the car. */
+    private static final long SHORT_MS = 10_000L;
+    private static final long RETRY_MS = BluetoothPhoneReconnectController.RETRY_INTERVAL_MS;
+    /** HCI "connection timeout": out of range. "Remote user terminated connection": the phone closed it. */
+    private static final int OUT_OF_RANGE = 0x08, CLOSED_BY_PHONE = 0x13;
 
     private static final Map<String, Link> LINKS = new HashMap<>();
     private static final Map<String, Integer> REFUSALS = new HashMap<>();
     private static final Map<String, Integer> LAST_STATUS = new HashMap<>();
+    private static final Map<String, Long> JOINED = new HashMap<>();
 
     private ParkedPlainLink() {}
 
@@ -56,27 +63,56 @@ final class ParkedPlainLink {
                     }
                     if (newState != BluetoothProfile.STATE_DISCONNECTED) return;
                     LAST_STATUS.put(address, status);
-                    ended(this, state == BluetoothProfile.STATE_CONNECTED ? status == CLOSED_BY_PHONE : answered);
+                    ended(this, refused(state == BluetoothProfile.STATE_CONNECTED, answered, status,
+                            SystemClock.elapsedRealtime() - connectedMs));
                 }
             }
             gatt.close();
         }
     }
 
+    /** Android 10 is the only version that lets an app switch a phone's calls and music off beside this link. */
+    static boolean supported() { return Build.VERSION.SDK_INT == Build.VERSION_CODES.Q; }
+
     /** Starts linking; false when Bluetooth refuses to start. The result shows in {@link #state}. */
-    static boolean connect(Context context, BluetoothDevice device) {
+    static boolean connect(Context context, BluetoothDevice device) { return connect(context, device, false); }
+
+    private static boolean connect(Context context, BluetoothDevice device, boolean present) {
         String address = key(device.getAddress());
         close(address);
         Link link = new Link(address);
+        link.answered = present;
         synchronized (LINKS) {
             LINKS.put(address, link);
             try {
                 link.client = device.connectGatt(context, false, link, BluetoothDevice.TRANSPORT_BREDR);
             } finally {
-                if (link.client == null) LINKS.remove(address);
+                if (link.client == null) ended(link, true);
             }
             return link.client != null;
         }
+    }
+
+    /** The car has this phone connected in another way, and it is time to try this link beside it. */
+    static boolean shouldJoin(String address) {
+        synchronized (LINKS) {
+            Long before = JOINED.get(key(address));
+            return !LINKS.containsKey(key(address)) && accepted(address)
+                    && (before == null || SystemClock.elapsedRealtime() - before >= RETRY_MS);
+        }
+    }
+
+    /** Links beside the connection the car already has: the phone is here, so a failure is a refusal. */
+    static void join(Context context, String address) {
+        synchronized (LINKS) { JOINED.put(key(address), SystemClock.elapsedRealtime()); }
+        BluetoothDevice device = BluetoothAccessMonitor.findBonded(address);
+        if (device != null) connect(context, device, true);
+    }
+
+    /** Whether a link that ended says it isn't wanted, rather than that the phone isn't here. */
+    static boolean refused(boolean wasConnected, boolean answered, int status, long heldMs) {
+        if (!wasConnected) return answered || status == BluetoothGatt.GATT_FAILURE;
+        return status == CLOSED_BY_PHONE || status != OUT_OF_RANGE && heldMs < SHORT_MS;
     }
 
     /** {@link BluetoothProfile} state of this phone's plain link; an attempt without an answer in time ends here. */
@@ -110,6 +146,14 @@ final class ParkedPlainLink {
             Link link = LINKS.get(key(address));
             if (link == null || link.handingBack) return false;
             return link.handingBack = true;
+        }
+    }
+
+    /** The phone's calls could not be switched on yet: hold it, and hand it back on a later tick. */
+    static void keep(String address) {
+        synchronized (LINKS) {
+            Link link = LINKS.get(key(address));
+            if (link != null) link.handingBack = false;
         }
     }
 
@@ -173,6 +217,7 @@ final class ParkedPlainLink {
             LINKS.clear();
             REFUSALS.clear();
             LAST_STATUS.clear();
+            JOINED.clear();
         }
         for (Link link : links) end(link);
     }
