@@ -178,6 +178,8 @@ final class Enqueuer {
                 if (onlyDests != null && !onlyDests.contains(destId)) continue;
                 boolean enc = d.encrypt && r.encrypt != 0;
                 int before = created;
+                // A layout change must not separate late sidecars from an already queued clip.
+                Ledger.Item existingAnchor = e.ledger.latest(destId, Naming.fileKey(anchor.getName()));
                 List<File> files = new ArrayList<>(sidecars);
                 files.add(anchor);
                 for (File f : files) {
@@ -197,6 +199,9 @@ final class Enqueuer {
                     it.sizeBytes = RemovableStorageFs.length(f);
                     it.mtime = RemovableStorageFs.lastModified(f);
                     it.remotePath = Naming.mediaPath(c, d, k, f.getName(), ts, folder, enc);
+                    if (!isAnchor && existingAnchor != null) {
+                        it.remotePath = Naming.alongsideClip(existingAnchor.remotePath, f.getName(), enc, it.remotePath);
+                    }
                     it.pclass = priority ? (isAnchor ? 1 : 0) : 2;
                     it.pscore = score(priority, ts, severity, isLocked);
                     it.encrypted = enc;

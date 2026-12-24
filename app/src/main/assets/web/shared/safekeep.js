@@ -1583,8 +1583,8 @@ window.SK = (function () {
             + field('skEdName', t('safekeep.name', 'Name'), d.name)
             + settingRow(t('safekeep.enabled', 'Enabled'), '', toggle('skEdEnabled', d.enabled !== false))
             + (d.type === 'smb' ? '' : settingRow(t('safekeep.proxy', 'Connection'), '', select('skEdProxy', proxyOptions(), d.proxyMode || 'auto')))
-            + settingRow(t('safekeep.layout', 'Folder layout'), t('safekeep.layout_desc', 'Readable: dated folders you can browse. Compact: lifecycle-friendly prefixes.'),
-                select('skEdLayout', [['human', t('safekeep.layout_human', 'Readable')], ['machine', t('safekeep.layout_machine', 'Compact')]], d.layout || (d.type === 's3' ? 'machine' : 'human')))
+            + settingRow(t('safekeep.layout', 'Folder layout'), t('safekeep.layout_choices_desc', 'Readable: dated folders. Flat media: three media folders without dates or event subfolders. Compact: lifecycle-friendly prefixes.'),
+                select('skEdLayout', [['human', t('safekeep.layout_human', 'Readable')], ['flat', t('safekeep.layout_flat', 'Flat media')], ['machine', t('safekeep.layout_machine', 'Compact')]], d.layout || (d.type === 's3' ? 'machine' : 'human')))
             + '<div class="sk-sub">' + esc(t('safekeep.retention', 'Keep in storage')) + '</div>'
             + settingRow(t('safekeep.keep_events', 'Events & saved clips'), '', select('skEdEvents', [['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['180', '180 ' + t('safekeep.days', 'days')], ['365', '1 ' + t('safekeep.year', 'year')], ['0', t('safekeep.forever', 'Forever')]], ret.eventsDays == null ? 90 : ret.eventsDays))
             + settingRow(t('safekeep.keep_loop', 'Dashcam recordings'), '', select('skEdArchive', [['7', '7 ' + t('safekeep.days', 'days')], ['14', '14 ' + t('safekeep.days', 'days')], ['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['0', t('safekeep.forever', 'Forever')]], ret.archiveDays == null ? 14 : ret.archiveDays))

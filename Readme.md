@@ -105,6 +105,12 @@ prevent starting a second upload worker. In continuous Sentry, the event-active 
 throughout the park, so healthy fresh resumable uploads may run throughout that period, while
 media resumes and whole-file uploads wait for continuous recording to end.
 
+In **SafeKeep → storage destination → Edit → Folder layout**, select **Flat media** to keep
+new media uploads directly in `Dashcam`, `Recordings` and `Events`, without date or event
+subfolders. Readable and Compact layouts retain their existing defaults. Previously queued
+paths and uploaded files are not moved; late sidecars stay beside their clip. Trips and settings
+keep their existing readable paths in Flat media mode.
+
 Under **SafeKeep → What & when → Events & saved clips → Include**, turn off **Sentry event thumbnails**
 to omit event photos from new uploads to the rule's destinations. The option is on by
 default. Sentry videos and timeline metadata are still backed up according to the rule.

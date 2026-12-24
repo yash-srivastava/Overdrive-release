@@ -41,6 +41,7 @@ public final class SafeKeepConfig {
         public final String name;
         public final boolean enabled;
         public final boolean humanLayout;
+        public final boolean flatMediaLayout;
         public final String proxyMode;
         public final boolean encrypt;
         public final List<String> recipients;
@@ -55,7 +56,9 @@ public final class SafeKeepConfig {
             type = j.optString("type", "").toLowerCase(Locale.ROOT);
             name = j.optString("name", type);
             enabled = j.optBoolean("enabled", true);
-            humanLayout = !"machine".equals(j.optString("layout", "s3".equals(type) ? "machine" : "human"));
+            String layout = j.optString("layout", "s3".equals(type) ? "machine" : "human");
+            humanLayout = !"machine".equals(layout);
+            flatMediaLayout = "flat".equals(layout);
             proxyMode = j.optString("proxyMode", "auto");
             JSONObject enc = j.optJSONObject("encryption");
             List<String> r = new ArrayList<>();
