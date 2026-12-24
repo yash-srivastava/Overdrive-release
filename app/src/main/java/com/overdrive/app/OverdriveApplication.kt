@@ -147,6 +147,7 @@ class OverdriveApplication : Application() {
             }
             // BYD's switch-off force-stop took the cluster keyboard's service out of the enabled list.
             com.overdrive.app.services.ClusterTextInputAccess.relistAfterStart(this)
+            com.overdrive.app.AppStartHook.onMainProcess(this)
         }
     }
 
