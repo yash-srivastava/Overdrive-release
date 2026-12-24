@@ -41,6 +41,8 @@ final class Engine {
             "evidence", "archive", "trips", "tripExports", "settings"));
     private static final long TICK_MS = 30_000;
     private static final long RECORDER_RECHECK_MS = 5_000;
+    /** Two minutes: in continuous Sentry an event lasts the whole park, and planning every 5 s then costs battery. */
+    static final int RECORDER_RECHECKS = 24;
     private static final long NET_WATCH_MS = 5_000;
     private static final long RECONCILE_DELAY_MS = 2 * 60_000L;
     private static final long RECONCILE_EVERY_MS = 6 * 3600_000L;
@@ -80,6 +82,9 @@ final class Engine {
     private ScheduledFuture<?> netWatch;
     private volatile NetRoute.Snapshot watchedRoute;
     private int idlePlans;
+    /** Plans in a row that waited on the recorder, counted anew when an event starts or ends. */
+    private int recorderWaits;
+    private boolean waitedInEvent;
 
     Engine(Retention retention) {
         this.retention = retention;
@@ -398,6 +403,9 @@ final class Engine {
             if (searched && best != null && slots <= 0) maybePreempt(best);
         }
         reason = running.isEmpty() ? why : null;
+        boolean inEvent = UploadSignals.recorderSnapshot().eventActive;
+        recorderWaits = !waitsOnRecorder(reason) ? 0 : inEvent == waitedInEvent ? recorderWaits + 1 : 1;
+        waitedInEvent = inEvent;
         idlePlans = running.isEmpty() && pending > 0 ? Math.min(idlePlans + 1, 8) : 0;
         SafeKeepSignals.publishState(running.isEmpty() ? (why == null ? "idle" : "paused") : "uploading",
                 pending + running.size());
@@ -820,7 +828,7 @@ final class Engine {
             tick = null;
         }
         if (!needed || stopping) return;
-        long delay = planDelayMs(idlePlans, reason);
+        long delay = planDelayMs(idlePlans, recorderWaits);
         long deferred = ledger.earliestDeferred(now);
         if (deferred > now) delay = Math.max(5_000, Math.min(delay, deferred - now + 250));
         if (pausedUntil > now && pausedUntil != Long.MAX_VALUE) delay = Math.min(delay, pausedUntil - now + 250);
@@ -830,12 +838,14 @@ final class Engine {
         }
     }
 
-    /** Recorder holds can clear in seconds; other idle reasons keep the normal backoff. */
-    static long planDelayMs(int idlePlans, String waitReason) {
-        if ("recorder_busy".equals(waitReason) || "event_recording".equals(waitReason)) {
-            return RECORDER_RECHECK_MS;
-        }
+    /** A recorder hold can clear in seconds, so look again soon for a while; everything else backs off to 2 min. */
+    static long planDelayMs(int idlePlans, int recorderWaits) {
+        if (recorderWaits > 0 && recorderWaits <= RECORDER_RECHECKS) return RECORDER_RECHECK_MS;
         return Math.min(120_000L, TICK_MS << Math.min(idlePlans, 2));
+    }
+
+    static boolean waitsOnRecorder(String reason) {
+        return "recorder_busy".equals(reason) || "event_recording".equals(reason);
     }
 
     private synchronized void cancelTick() {
