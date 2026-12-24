@@ -10601,16 +10601,8 @@ public class CameraDaemon {
     }
 
     private static void loadNativeLibraries() {
-        try {
-            try { System.loadLibrary("nativehelper"); } catch (Throwable t) {}
-            System.loadLibrary("cutils");
-            System.loadLibrary("utils");
-            System.loadLibrary("binder");
-            System.loadLibrary("gui");
-            System.loadLibrary("bmmcamera");
-        } catch (Throwable e) {
-            log("WARN: System lib warning: " + e.getMessage());
-        }
+        SystemLibraryPreloader.preload(System::loadLibrary, (library, error) ->
+                log("WARN: System lib warning (" + library + "): " + error.getMessage()));
 
         if (com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()) {
             boolean loaded =
