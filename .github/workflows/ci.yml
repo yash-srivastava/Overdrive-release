@@ -132,6 +132,8 @@ jobs:
         run: node app/src/test/js/clip_playback_harness.js
       - name: Muse page, setup text and token QR code
         run: node app/src/test/js/muse_page_harness.js
+      - name: Sliders keep their value while the page scrolls
+        run: node app/src/test/js/slider_scroll_guard_harness.js
 
   build:
     name: OSS build
