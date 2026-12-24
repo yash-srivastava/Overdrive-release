@@ -269,7 +269,9 @@ object DiLink5ClusterCast {
         } else null
         @Volatile var miniMapBounds: DiLink5ProjectionBounds? = null
         /** Sealion 7: Full asked back while the dash reads another size ([holdInstrumentFull]). */
-        val instrumentHold = InstrumentSizeHold(straight = DiLink5InstrumentFullSession.opensMap())
+        val instrumentHold = InstrumentSizeHold(
+            straight = DiLink5InstrumentFullSession.sizeGoesStraight(), again = DiLink5InstrumentFullSession.opensMap(),
+        )
         val sizeLooks = InstrumentSizeTrace.Looks()
 
         fun customLayoutsPanel() = diLink5CustomLayoutsPanel(
@@ -3634,6 +3636,7 @@ object DiLink5ClusterCast {
         val hidden = mode == InstrumentPicture.HIDDEN
         if (!again) fullAt?.let { InstrumentSizeTrace.lost(live.sizeLooks, it, now, askedAt, hidden) { line -> logger.info(line) } }
         if (!due) return
+        if (live.instrumentHold.steps()) DiLink5InstrumentFullSession.stepSize(context) { isLiveSession(live) }
         val opens = CarPlayClusterArbiter.mayOpenMap(live.generation) && DiLink5InstrumentFullSession.opensMap()
         // Under the lock a stop moves the generation on: no request for Full follows the size it puts back.
         val sent = synchronized(taskMutationLock.lock) {

@@ -35,6 +35,7 @@ class InstrumentNaviSizeTest {
         val asked get() = sent.map { it.second }
         val own get() = saved?.own
 
+        override var opensAfterSize = false
         override fun readMode(): Int = (unread.removeFirstOrNull() ?: mode).also { reads++ }
         override fun send(mode: Int, opens: Boolean, waitMs: Long): Boolean {
             waits += waitMs
@@ -207,6 +208,45 @@ class InstrumentNaviSizeTest {
     }
 
     @Test
+    fun whereOnlyBydsOwnWordsGoOutTheMapOpensOnceTheSizeIsThere() {
+        // The April cluster service passes a size on by way of its setting, and what a map shows at once: sent together, the
+        // instrument would hear of the map first, while it is still closed.
+        val car = Car(1).apply { opensAfterSize = true; saved = Kept(1) }
+        assertTrue(car.size.take(opens = true))
+        assertEquals(listOf(4 to false, 4 to true), car.asked zip car.opens)
+        val (size, map) = car.sent.map { it.first }
+        assertTrue("${map - size} ms", map - size in 300L..600L)
+        assertFalse(car.size.openOwed)
+        assertEquals(Kept(1, opened = true), car.saved)
+        // Already there, as at every start.
+        val ready = Car(4).apply { opensAfterSize = true; saved = Kept(1) }
+        assertTrue(ready.size.open(now = true))
+        assertEquals(listOf(false, true), ready.opens)
+        // The size alone is one request, and a restart or the owner's size say nothing of a map.
+        ready.opens.clear()
+        ready.size.take()
+        ready.size.putBack { true }
+        assertEquals(listOf(false, false), ready.opens)
+    }
+
+    @Test
+    fun aMapIsNotSaidToBeOpenWhereTheSizeDidNotCome() {
+        val refuses = Car(1).apply { opensAfterSize = true; saved = Kept(1); follows = { false } }
+        val from = refuses.at
+        assertTrue("the size was asked for", refuses.size.take(opens = true))
+        assertTrue("${refuses.at - from} ms", refuses.at - from <= 800L)
+        assertEquals(listOf(false), refuses.opens)
+        assertTrue("so it is still to be said", refuses.size.openOwed)
+        assertEquals(Kept(1), refuses.saved)
+        val silent = Car(1).apply { opensAfterSize = true; delivers = false }
+        assertFalse(silent.size.take(opens = true))
+        // Switched off meanwhile.
+        val off = Car(4).apply { opensAfterSize = true; accOff = true }
+        assertFalse(off.size.take(opens = true))
+        assertEquals(emptyList<Boolean>(), off.opens)
+    }
+
+    @Test
     fun anOwnerAtFullGetsItBackThroughOffOnceAMapWasOpened() {
         // The instrument still takes our map for open: its picture would stay, empty. The size that changes ends that, and the
         // car's own navigation says again what it shows.
@@ -274,6 +314,29 @@ class InstrumentNaviSizeTest {
             assertEquals(4, car.mode)
             assertNull(car.saved)
         }
+    }
+
+    @Test
+    fun theSizeRaisedAgainUnderARunningProjectionIsStillTheOwnersToGetBack() {
+        // The dash can leave Full between the look that asked for this and its own reading: the wheel's button, not a choice.
+        for (own in 1..4) for (reads in listOf(4, 1)) {
+            val car = Car(own)
+            car.size.raise { true }
+            car.size.take(opens = true)
+            car.mode = reads
+            assertEquals(Raised.FULL, car.size.raise { true })
+            car.size.take(opens = true)
+            assertEquals("own $own, reads $reads", own, car.own)
+            car.size.putBack { true }
+            assertEquals("own $own, reads $reads", own, car.mode)
+        }
+        // After the projection it is the owner's choice.
+        val picked = Car(2)
+        picked.size.raise { true }
+        picked.size.putBack { true }
+        picked.mode = 3
+        picked.size.raise { true }
+        assertEquals(3, picked.own)
     }
 
     @Test
