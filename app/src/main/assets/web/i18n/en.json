@@ -859,7 +859,8 @@
     "trigger_drive_away": "drove away",
     "energy_used": "Energy used",
     "energy_battery_delta": "{delta}% battery",
-    "soc_charged": "Charged while parked"
+    "soc_charged": "Charged while parked",
+    "battery_rise": "Battery level"
   },
   "communicate": {
     "listener_waiting": "Waiting for the car",
