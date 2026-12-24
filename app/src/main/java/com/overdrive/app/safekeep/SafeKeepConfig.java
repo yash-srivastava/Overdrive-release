@@ -49,6 +49,7 @@ public final class SafeKeepConfig {
         public final int settingsKeep;
         public final int maxQuotaPct;
         public final JSONObject params;
+        public final boolean videosOnly;
 
         Destination(JSONObject j) {
             id = j.optString("id", "");
@@ -76,6 +77,12 @@ public final class SafeKeepConfig {
             maxQuotaPct = Math.max(50, Math.min(99, ret.optInt("maxQuotaPct", 85)));
             JSONObject p = j.optJSONObject("params");
             params = p == null ? new JSONObject() : p;
+            videosOnly = j.optBoolean("videosOnly", false);
+        }
+
+        /** Media sidecars are optional per destination; video anchors are always eligible. */
+        boolean includesMediaFile(boolean isAnchor) {
+            return isAnchor || !videosOnly;
         }
     }
 

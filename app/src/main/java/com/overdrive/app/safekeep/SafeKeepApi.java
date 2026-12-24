@@ -433,7 +433,7 @@ public final class SafeKeepApi {
             throw new IllegalStateException("secure_store_failed");
         }
         JSONObject patch = new JSONObject();
-        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption"}) {
+        for (String k : new String[]{"name", "enabled", "proxyMode", "layout", "retention", "encryption", "videosOnly"}) {
             if (j.has(k)) patch.put(k, j.get(k));
         }
         JSONObject pins = pinParamsOnly(j.optJSONObject("params"));
