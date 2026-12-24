@@ -47,9 +47,16 @@ final class CloudVoiceWebSocket {
             + "Never give two forms of a word side by side, such as a masculine and a feminine "
             + "ending joined by a slash: use one form only, in the whole conversation. "
             + GenAiVoiceCommand.TOOL_NAME
-            + " is your only tool for the car here, and end_conversation ends the talk: "
-            + "there is no web search, no vehicle data tool and no "
-            + "saved-automation tool, so say briefly that you cannot do those here.";
+            + " runs car commands, end_conversation ends the talk, and "
+            + GenAiContext.REALTIME_TOOL_NAME + " gives only the weather where the car is, "
+            + "now, today and tomorrow. There is no web search, "
+            + "no other vehicle data tool and no saved-automation tool, and no weather for "
+            + "another place or a later day, so say briefly that you cannot do those here. "
+            + "Weather: call "
+            + GenAiContext.REALTIME_TOOL_NAME + " with mode " + GenAiContext.WEATHER
+            + " each time it is asked about, and never answer from memory. Say the conditions "
+            + "plainly instead of every figure; temperatures are Celsius and wind is km/h. "
+            + "When the weather is unavailable, say the reason it gives.";
 
     /**
      * The speaker-gender note for the chosen setting: a fixed form when male or female is set,
@@ -442,7 +449,8 @@ final class CloudVoiceWebSocket {
             VoiceAssistantConfig voice =
                     VoiceAssistantConfig.fromRoot(UnifiedConfigManager.loadConfig());
             String snapshot = liveSnapshot(voice.shareVehicleState, voice.shareLocationWithAi);
-            // Far-field, no web-search guidance: the cloud session has one tool and no screen.
+            // Far-field, no web-search guidance: the cloud session has no search tool and no
+            // screen.
             String instructions = GenAiContext.withResponseLanguage(
                     runtime.realtimeInstructions(true)
                             + "\n\n" + GenAiAction.realtimeInstructions(true)
@@ -475,8 +483,8 @@ final class CloudVoiceWebSocket {
                 }
             });
             conversation = CloudVoiceConversation.create(runtime, config, instructions,
-                    sessionId, language, stepUpExempt, GenAiVoiceWebSocket.geminiSilenceMs(),
-                    events);
+                    sessionId, language, stepUpExempt, voice.shareVehicleState,
+                    voice.shareLocationWithAi, GenAiVoiceWebSocket.geminiSilenceMs(), events);
 
             // No "listening" here: the voice engine reads it as the end of a reply.
             sendJson(new JSONObject()
