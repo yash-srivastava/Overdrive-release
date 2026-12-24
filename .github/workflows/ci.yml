@@ -124,6 +124,8 @@ jobs:
         run: node app/src/test/js/events_delete_front_harness.js
       - name: Events and Parking clip playback speed
         run: node app/src/test/js/events_playback_speed_harness.js
+      - name: Events marked Sentry playback
+        run: node app/src/test/js/events_marked_playback_harness.js
       - name: Recording clip startup, segment fallback and retry
         run: node app/src/test/js/clip_playback_harness.js
       - name: Muse page, setup text and token QR code

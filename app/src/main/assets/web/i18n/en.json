@@ -3247,6 +3247,7 @@
     "playlist_skip_event": "Skip event_*",
     "playlist_skip_cam": "Skip cam_*",
     "playlist_unwatched_only": "Skip watched clips",
+    "playlist_marked_only": "Play only marked Sentry moments",
     "playlist_no_unwatched": "No matching unwatched clips",
     "playlist_end": "End of playlist",
     "playlist_failed": "Could not continue playlist. Try again.",
