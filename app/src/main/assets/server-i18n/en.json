@@ -1725,6 +1725,8 @@
     "launcher_accent_silver": "Silver",
     "launcher_accent_paint": "Match car paint",
     "launcher_accent_car_colours": "The car's ambient colours",
+    "feature_action": "OverDrive Feature",
+    "feature_action_description": "Do something one of OverDrive's own features offers. If that feature is off when the automation runs, this step does nothing and the steps after it still run.",
     "set_media_volume": "Set Media Volume",
     "set_media_volume_description": "Set the media (music) volume as a percentage from 0 to 100.",
     "set_channel_volume": "Set Volume (Channel)",

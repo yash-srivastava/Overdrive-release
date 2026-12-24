@@ -3939,7 +3939,8 @@ BYD.automations = {
 
     automationValueToText(spec, rawVal) {
         const option = spec && spec.options && spec.options.find(o => o.id === rawVal);
-        if (option && option.label != null) return this.optionLabel(option);
+        // Escaped: a feature's options may carry names the owner typed.
+        if (option && option.label != null) return this._escVal(this.optionLabel(option));
         if (spec && spec.type === 'time' && rawVal != null && !isNaN(rawVal)) return this.timeToString(rawVal);
         // lv2-ambientaccent: a colour accent as its swatch and code (validated, so the style can't carry markup)
         if (spec && spec.type === 'accent' && typeof rawVal === 'string' && /^#[0-9A-Fa-f]{6}$/.test(rawVal)) {
@@ -3973,7 +3974,7 @@ BYD.automations = {
         // interpolates into an innerHTML string. Escape it so a shared automation whose
         // variable value contains markup can't inject script when its rule prose renders
         // (community detail preview AND the local card, which renders imported automations
-        // too). The schema option.label + computed time string above are trusted.
+        // too). The computed time string above is trusted.
         return this._escVal(rawVal);
     },
 
