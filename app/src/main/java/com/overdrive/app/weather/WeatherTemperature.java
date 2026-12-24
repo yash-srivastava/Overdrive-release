@@ -279,8 +279,9 @@ public final class WeatherTemperature {
 
     private static boolean forecastDue(double lat, double lon, long now, long maxAgeMs, long movedFloorMs) {
         WeatherForecast f = current();
-        boolean due = f == null || WeatherRefreshPolicy.due(f.fetchedAtMs, f.lat, f.lon, lat, lon, now, maxAgeMs, movedFloorMs);
-        return due && !WeatherRefreshPolicy.backedOff(now, lastFailureAtMs, failures);
+        return WeatherRefreshPolicy.forecastDue(f == null ? 0L : f.fetchedAtMs,
+                f == null ? Double.NaN : f.lat, f == null ? Double.NaN : f.lon,
+                lat, lon, now, maxAgeMs, movedFloorMs, lastFailureAtMs, failures);
     }
 
     private static boolean airDue(boolean wanted, double lat, double lon, long now) {
@@ -460,11 +461,12 @@ public final class WeatherTemperature {
             WeatherForecast f = current();
             if (f == null || WeatherRefreshPolicy.due(f.fetchedAtMs, f.lat, f.lon, lat, lon, now,
                     WeatherRefreshPolicy.ASSISTANT_MAX_AGE_MS, WeatherRefreshPolicy.ASSISTANT_MOVED_FLOOR_MS)) {
-                if (FETCH_LOCK.tryLock(8, TimeUnit.SECONDS)) {
+                // The assistant shares the same failure backoff as the other forecast callers.
+                if (forecastDue(lat, lon, now, WeatherRefreshPolicy.ASSISTANT_MAX_AGE_MS,
+                        WeatherRefreshPolicy.ASSISTANT_MOVED_FLOOR_MS)
+                        && FETCH_LOCK.tryLock(8, TimeUnit.SECONDS)) {
                     try {
-                        WeatherForecast again = current();
-                        if (again == null || WeatherRefreshPolicy.due(again.fetchedAtMs, again.lat, again.lon, lat, lon,
-                                System.currentTimeMillis(), WeatherRefreshPolicy.ASSISTANT_MAX_AGE_MS,
+                        if (forecastDue(lat, lon, System.currentTimeMillis(), WeatherRefreshPolicy.ASSISTANT_MAX_AGE_MS,
                                 WeatherRefreshPolicy.ASSISTANT_MOVED_FLOOR_MS)) {
                             fetchForecast(lat, lon, WEATHER_CLIENT, "assistant");
                         }

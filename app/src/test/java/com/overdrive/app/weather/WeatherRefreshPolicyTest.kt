@@ -100,6 +100,23 @@ class WeatherRefreshPolicyTest {
     }
 
     @Test
+    fun assistantForecastHonorsFailureBackoffEvenWithNoCacheOrAfterMoving() {
+        fun due(fetchedAt: Long, after: Long, toLat: Double = lat, failures: Int = 1) =
+            WeatherRefreshPolicy.forecastDue(fetchedAt, lat, lon, toLat, lon, t0 + after,
+                WeatherRefreshPolicy.ASSISTANT_MAX_AGE_MS, WeatherRefreshPolicy.ASSISTANT_MOVED_FLOOR_MS,
+                t0, failures)
+
+        assertFalse(due(0L, min))
+        assertTrue(due(0L, 2 * min))
+        assertFalse(due(t0 - 20 * min, min))
+        assertTrue(due(t0 - 20 * min, 2 * min))
+        assertFalse(due(t0 - min, min, toLat = lat + 0.1))
+        assertTrue(due(t0 - min, 2 * min, toLat = lat + 0.1))
+        assertFalse(due(t0 - min, 2 * min)) // still fresh
+        assertTrue(due(0L, 0L, failures = 0))
+    }
+
+    @Test
     fun noLocationIsNotAPlace() {
         assertFalse(WeatherRefreshPolicy.usable(0.0, 0.0))
         assertFalse(WeatherRefreshPolicy.usable(Double.NaN, 1.0))

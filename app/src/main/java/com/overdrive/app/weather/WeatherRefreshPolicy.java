@@ -58,6 +58,13 @@ final class WeatherRefreshPolicy {
         return movedFloorMs < maxAgeMs && age >= movedFloorMs && km(atLat, atLon, lat, lon) > MOVED_KM;
     }
 
+    /** Forecast freshness and the shared failure backoff, regardless of the caller. */
+    static boolean forecastDue(long fetchedAtMs, double atLat, double atLon, double lat, double lon, long now,
+                               long maxAgeMs, long movedFloorMs, long lastFailureAtMs, int failures) {
+        return due(fetchedAtMs, atLat, atLon, lat, lon, now, maxAgeMs, movedFloorMs)
+                && !backedOff(now, lastFailureAtMs, failures);
+    }
+
     /**
      * lv2-aqi: whether the card's air quality is due at [now]: only while the card shows it ([wanted]: the owner
      * hasn't hidden it), and then when there is none ([airAtMs] 0), it is [AIR_MAX_AGE_MS] old, or it is from 5 km
