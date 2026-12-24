@@ -110,9 +110,9 @@ public final class GenAiRuntime implements Closeable {
     private static final String WEB_SEARCH_FALLBACK_MODEL = "gpt-4.1-mini";
     private static final long WEB_SEARCH_TIMEOUT_MS = 20_000;
     private static final int MAX_WEB_SEARCH_ANSWER_CHARS = 1200;
-    // Free-tier keys get Google Search only on the 2.5 Flash family (one shared daily allowance);
-    // Gemini 3 and later have none there. Tried in order.
-    static final String[] GEMINI_SEARCH_MODELS = {"gemini-2.5-flash-lite", "gemini-2.5-flash"};
+    // 2.5 Flash-Lite still has free Google Search, but only for keys that used 2.5 before. Newer
+    // keys go on to 3.5 Flash-Lite, where search needs billing. Tried in order.
+    static final String[] GEMINI_SEARCH_MODELS = {"gemini-2.5-flash-lite", "gemini-3.5-flash-lite"};
     // Within the hands-free client's 12 s silence limit (VoiceEngine.CLOUD_STALL_MS).
     static final long GEMINI_SEARCH_BUDGET_MS = 10_000;
     static final long GEMINI_SEARCH_MIN_ATTEMPT_MS = 2_000;
@@ -671,7 +671,8 @@ public final class GenAiRuntime implements Closeable {
         if (last.status == 429) {
             try {
                 return new JSONObject().put("status", "failed")
-                        .put("detail", "The free web search allowance of this API key is used up for now.");
+                        .put("detail", "This API key has no web search allowance left for now, "
+                                + "or needs billing for web search.");
             } catch (Exception e) {
                 throw last;
             }
