@@ -81,7 +81,9 @@ public final class ChargingCsvExporter {
     }
 
     private static String csv(String s) {
-        if (s == null) return "";
+        if (s == null || s.isEmpty()) return "";
+        // Place names come from a public map: a spreadsheet must not run one as a formula.
+        if ("=+-@\t\r".indexOf(s.charAt(0)) >= 0) s = "'" + s;
         return s.contains(",") || s.contains("\"") || s.contains("\r") || s.contains("\n")
                 ? "\"" + s.replace("\"", "\"\"") + "\"" : s;
     }

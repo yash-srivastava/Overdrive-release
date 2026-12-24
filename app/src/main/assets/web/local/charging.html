@@ -130,6 +130,8 @@
         .charge-period-seg > * + * { margin-left: 2px; }
         [dir="rtl"] .charge-period-seg > * + * { margin-left: 0; margin-right: 2px; }
         .ch-summary-actions { margin: 0 0 12px; }
+        #chargeSummaryActions { margin-left: 4px; }
+        [dir="rtl"] #chargeSummaryActions { margin-left: 0; margin-right: 4px; }
         .ch-copy-summary-btn { min-height: 44px; background: var(--well); color: var(--on-surface); }
         #chargeCustomTab { min-height: 44px; padding: 0 16px 0 12px; background: var(--well); color: var(--on-surface); }
         #chargeCustomTab svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--primary); }
@@ -1474,9 +1476,9 @@
                     <div data-tab="sessions" id="chargeSummary">
                         <div class="ch-summary-actions">
                             <button type="button" class="filter-tab ch-copy-summary-btn" onclick="CHARGING.exportCsv()" data-i18n="charge.export_csv">Export CSV</button>
-                        </div>
-                        <div class="ch-summary-actions" id="chargeSummaryActions" style="display:none;">
-                            <button type="button" class="filter-tab ch-copy-summary-btn" id="copyLocationSummaryBtn" onclick="CHARGING.copyLocationSummary()" data-i18n="charge.copy_summary">Copy summary</button>
+                            <span id="chargeSummaryActions" style="display:none;">
+                                <button type="button" class="filter-tab ch-copy-summary-btn" id="copyLocationSummaryBtn" onclick="CHARGING.copyLocationSummary()" data-i18n="charge.copy_summary">Copy summary</button>
+                            </span>
                         </div>
                         <div class="ch-stat-grid">
                             <div class="ch-stat ch-stat--sessions app-surface-card"><div class="ch-stat-head"><span class="ch-stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 12a4 4 0 0 1 4-4h3a4 4 0 0 1 0 8h-1"/><path d="M16 12a4 4 0 0 1-4 4H9a4 4 0 0 1 0-8h1"/></svg></span><div class="ch-stat-copy"><span data-i18n="charge.summary_sessions">Sessions</span><strong id="summarySessions">--</strong></div></div><small data-i18n="charge.summary_sessions_desc">Total charging sessions</small></div>

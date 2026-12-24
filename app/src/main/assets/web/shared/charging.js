@@ -1877,11 +1877,12 @@ var CHARGING = {
         return this._t('charge.filter_all', 'All time');
     },
 
-    // Download finished sessions for the selected period as CSV. The app
-    // WebView drops downloads, so the native bridge saves into
+    // Download finished sessions for the selected period and location as CSV.
+    // The app WebView drops downloads, so the native bridge saves into
     // Download/OverDrive/ when present (same as the trip export).
     exportCsv: function () {
         var path = '/api/charging/export/sessions.csv?' + this._periodQuery();
+        if (this.locationTariffFilter) path += '&tariff=' + encodeURIComponent(this.locationTariffFilter);
         var self = this;
         if (window.AndroidBridge && typeof AndroidBridge.downloadToFile === 'function') {
             setTimeout(function () {
