@@ -1396,14 +1396,6 @@ public final class GenAiRuntime implements Closeable {
         }
     }
 
-    private ProviderRequest buildProviderRequest(
-            GenAiConfig config, JSONArray messages, String instructions,
-            boolean stream, String schemaName, JSONObject schema)
-            throws GenAiException {
-        return buildProviderRequest(config, messages, instructions, stream,
-                schemaName, schema, false, false, null);
-    }
-
     /**
      * {@code webSearch} attaches the provider's own web-search tool to a free-form request
      * (never to a structured one). Gemini's is opt-in because it can consume search
