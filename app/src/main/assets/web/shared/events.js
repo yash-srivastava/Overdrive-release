@@ -11,6 +11,8 @@ BYD.events = {
     currentFilter: 'all',
     recordings: [],
     _thumbnailBatch: null,
+    // The car makes missing thumbnails one by one and queues 17; a card gives up after about 30 s.
+    _THUMBS_AT_ONCE: 24,
     totalCount: 0,
     datesWithRecordings: new Map(),
     currentPage: 1,
@@ -2610,6 +2612,8 @@ BYD.events = {
         const batch = this._thumbnailBatch;
         if (!batch || !batch.run) return;
         batch.run = null;
+        if (batch.observer) batch.observer.disconnect();
+        batch.observer = null;
         if (batch.controller) batch.controller.abort();
         batch.timers.forEach(timer => clearTimeout(timer));
         batch.timers.clear();
@@ -2630,7 +2634,18 @@ BYD.events = {
         if (batch.run) return;
         batch.run = {};
         batch.controller = typeof AbortController === 'function' ? new AbortController() : null;
-        batch.pending.forEach((attempt, card) => this.loadSingleThumbnail(batch, card, card.dataset.thumb, attempt));
+        const run = batch.run;
+        const load = card => this.loadSingleThumbnail(batch, card, card.dataset.thumb, batch.pending.get(card) || 0);
+        if (batch.pending.size <= this._THUMBS_AT_ONCE || typeof IntersectionObserver !== 'function') {
+            batch.pending.forEach((attempt, card) => load(card));
+            return;
+        }
+        batch.observer = new IntersectionObserver((entries, observer) => entries.forEach(entry => {
+            if (!entry.isIntersecting) return;
+            observer.unobserve(entry.target);
+            if (batch.run === run && batch.pending.has(entry.target)) load(entry.target);
+        }), { rootMargin: '400px 0px' });
+        batch.pending.forEach((attempt, card) => batch.observer.observe(card));
     },
 
     _thumbnailUnavailable(container) {
@@ -3332,34 +3347,16 @@ BYD.events = {
             if (player && urls.indexOf(player.getAttribute('src')) >= 0) this.closeVideo();
         } catch (_) {}
         // The dashcam front videos on screen: one that joined after this list was drawn stays.
-        // One delete-events call takes at most 100 events; chunk larger picks,
-        // keeping each chunk's partner ids with it.
+        const partnerIds = [];
+        recs.forEach(r => this._eventPartners(r).forEach(p => { if (p.id) partnerIds.push(p.id); }));
         let data = null;
         try {
-            for (let i = 0; i < recs.length; i += 100) {
-                const chunk = recs.slice(i, i + 100);
-                const chunkPartners = [];
-                chunk.forEach(r => this._eventPartners(r).forEach(p => { if (p.id) chunkPartners.push(p.id); }));
-                const res = await fetch('/api/recordings/delete-events', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ ids: chunk.map(r => r.id), partnerIds: chunkPartners })
-                });
-                const part = await res.json();
-                if (!part || part.success !== true) {
-                    // Earlier chunks already deleted: report them, count the rest failed.
-                    if (data) data.failed = (data.failed || 0) + (recs.length - i);
-                    else data = part;
-                    break;
-                }
-                if (!data) data = part;
-                else {
-                    data.deleted = (data.deleted || 0) + (part.deleted || 0);
-                    data.gone = (data.gone || 0) + (part.gone || 0);
-                    data.failed = (data.failed || 0) + (part.failed || 0);
-                    data.results = (data.results || []).concat(part.results || []);
-                }
-            }
+            const res = await fetch('/api/recordings/delete-events', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids: recs.map(r => r.id), partnerIds: partnerIds })
+            });
+            data = await res.json();
         } catch (e) {
             console.error('Event delete failed:', e);
         }
@@ -3434,6 +3431,7 @@ BYD.events = {
     
     toggleSelectMode() {
         this.selectMode = !this.selectMode;
+        this._selectAllRun = null;
         this.selectedFiles.clear();
         this._selRows.clear();
         this.updateSelectUI();
@@ -3442,6 +3440,7 @@ BYD.events = {
     
     exitSelectMode() {
         this.selectMode = false;
+        this._selectAllRun = null;
         this.selectedFiles.clear();
         this._selRows.clear();
         this.updateSelectUI();
@@ -3482,51 +3481,55 @@ BYD.events = {
     },
     
     /**
-     * Select every recording matching the current filters, not just this page:
-     * walk the list API at the server page cap and add each row. Events mode
-     * keeps its 100-pick cap (one delete-events call); the toast says so when
-     * more matched than could be picked.
+     * Select every recording matching the current filters, not just this page: walk the list API at the
+     * server page cap, then add all rows at once. Events mode keeps its 100-pick cap (one delete-events
+     * call); the toast says so when more matched than could be picked.
      */
     async selectAllMatching() {
-        if (this._selectAllBusy) return;
-        this._selectAllBusy = true;
+        if (this._selectAllRun) return;
+        const run = this._selectAllRun = {};
         const btn = document.getElementById('selectAllMatchingBtn');
         if (btn) btn.disabled = true;
         try {
             const filters = this._recordingFilterParams();
+            const capped = this._isEventList();
+            const found = new Map();
             let page = 1, totalPages = 1, matched = 0;
             do {
                 const params = filters.concat(['page=' + page, 'pageSize=200']);
                 const res = await fetch('/api/recordings?' + params.join('&'), { cache: 'no-store' });
                 const data = await res.json();
-                if (!data || data.success !== true) throw new Error('list failed');
+                // A warming or rebuilding index answers with an empty list, which isn't "nothing matches".
+                if (!data || data.success !== true || data.warming || data.reconciling) throw new Error('list failed');
                 totalPages = data.totalPages || 1;
                 matched = data.totalCount || matched;
-                for (const rec of (data.recordings || [])) {
-                    const key = this.recordingKey(rec);
-                    if (!this.selectedFiles.has(key) && this._isEventList()
-                            && this.selectedFiles.size >= this._EVENT_SELECT_MAX) break;
-                    this.selectedFiles.add(key);
-                    this._selRows.set(key, rec);
-                }
+                (data.recordings || []).forEach(rec => found.set(this.recordingKey(rec), rec));
                 page++;
-            } while (page <= totalPages
-                && !(this._isEventList() && this.selectedFiles.size >= this._EVENT_SELECT_MAX));
-            if (this._isEventList() && matched > this.selectedFiles.size) {
+            } while (page <= totalPages && !(capped && found.size >= this._EVENT_SELECT_MAX));
+            // Deselect, Cancel or another filter while this ran: these rows are no longer wanted.
+            if (this._selectAllRun !== run
+                    || filters.join('&') !== this._recordingFilterParams().join('&')) return;
+            found.forEach((rec, key) => {
+                if (capped && !this.selectedFiles.has(key) && this.selectedFiles.size >= this._EVENT_SELECT_MAX) return;
+                this.selectedFiles.add(key);
+                this._selRows.set(key, rec);
+            });
+            if (capped && matched > this.selectedFiles.size) {
                 BYD.core.toast(BYD.i18n.t('events.select_limit', { max: this._EVENT_SELECT_MAX }), 'info');
             }
             this.updateSelectUI();
             this.renderRecordings();
         } catch (e) {
             console.error('Select all matching failed:', e);
-            BYD.core.toast(BYD.i18n.t('events.select_all_matching_failed'), 'error');
+            if (this._selectAllRun === run) BYD.core.toast(BYD.i18n.t('events.select_all_matching_failed'), 'error');
         } finally {
-            this._selectAllBusy = false;
-            if (btn) btn.disabled = false;
+            if (this._selectAllRun === run) this._selectAllRun = null;
+            if (btn) btn.disabled = !!this._selectAllRun;
         }
     },
 
     deselectAll() {
+        this._selectAllRun = null;
         this.selectedFiles.clear();
         this._selRows.clear();
         this.updateSelectUI();
@@ -3588,7 +3591,7 @@ BYD.events = {
 
     async batchDelete() {
         const count = this.selectedFiles.size;
-        if (count === 0) return;
+        if (count === 0 || this._deleteBusy) return;
         const picked = Array.from(this.selectedFiles).map(key => this.findRecording(key) || this._selRows.get(key)).filter(Boolean);
         if (picked.some(rec => this._eventPartners(rec).length) && picked.every(rec => rec.id)) {
             return this._deleteEvents(picked);
@@ -3596,52 +3599,62 @@ BYD.events = {
         
         if (!(await this._confirmDelete(BYD.i18n.plural('events.confirm_delete_n', count)))) return;
         
-        // Picks may span pages (select-all-matching): _selRows holds those rows.
+        // Picks can span pages: _selRows holds the rows this page doesn't show.
         const selected = Array.from(this.selectedFiles)
             .map(key => this.findRecording(key) || this._selRows.get(key)).filter(Boolean);
-
+        const button = document.getElementById('selectDeleteBtn');
+        const label = document.getElementById('selectedCount');
+        this._deleteBusy = true;
+        if (button) button.disabled = true;
+        let deleted = 0, failed = 0, error = '';
         try {
-            // The server caps one batch-delete call at 100; chunk larger picks.
-            let deleted = 0, failed = 0;
-            for (let i = 0; i < selected.length; i += 100) {
+            // The server takes at most 100 per call. Cancel stops before the next call.
+            for (let i = 0; i < selected.length && this.selectMode; i += 100) {
                 const chunk = selected.slice(i, i + 100);
-                const payload = {
-                    ids: chunk.map(rec => rec.id).filter(Boolean),
-                    filenames: chunk.filter(rec => !rec.id).map(rec => rec.filename)
-                };
-                const res = await fetch('/api/recordings/batch-delete', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(payload)
-                });
-                const data = await res.json();
-                if (data.success) {
-                    deleted += data.deleted || 0;
-                    failed += data.failed || 0;
-                } else {
-                    failed += chunk.length;
+                let data = null;
+                try {
+                    const res = await fetch('/api/recordings/batch-delete', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            ids: chunk.map(rec => rec.id).filter(Boolean),
+                            filenames: chunk.filter(rec => !rec.id).map(rec => rec.filename)
+                        })
+                    });
+                    data = await res.json();
+                } catch (e) {
+                    console.error('Batch delete failed:', e);
+                }
+                if (!data || data.success !== true) {
+                    // Refused (a cancelled passkey, for one): never ask again for every further 100.
+                    error = (data && data.error) || BYD.i18n.t('errors.generic');
+                    failed += selected.length - i;
+                    break;
+                }
+                deleted += data.deleted || 0;
+                failed += data.failed || 0;
+                if (label && this.selectMode && i + 100 < selected.length) {
+                    label.textContent = BYD.i18n.t('events.batch_deleted', { deleted: deleted });
                 }
             }
-
-            if (deleted > 0 || failed === 0) {
-                const msg = failed > 0
-                    ? BYD.i18n.t('events.batch_deleted_with_failures', {deleted: deleted, failed: failed})
-                    : BYD.i18n.t('events.batch_deleted', {deleted: deleted});
-                BYD.core.toast(msg, failed > 0 ? 'warning' : 'success');
-                // Same memo invalidation as single-delete — keeps the
-                // chip row in sync after a multi-clip purge.
-                this._invalidatePlaceMemo();
-                this.exitSelectMode();
-                await this.loadDatesWithRecordings();
-                await this.loadStorageStats();
-                await this.loadRecordings();
-            } else {
-                BYD.core.toast(BYD.i18n.t('events.batch_delete_failed_generic'), 'error');
-            }
-        } catch (e) {
-            console.error('Batch delete failed:', e);
-            BYD.core.toast(BYD.i18n.t('events.batch_delete_failed_generic'), 'error');
+        } finally {
+            this._deleteBusy = false;
+            if (button) button.disabled = false;
         }
+
+        if (error && !deleted) {
+            BYD.core.toast(BYD.i18n.t('events.batch_delete_failed', { error: error }), 'error');
+        } else {
+            BYD.core.toast(failed > 0
+                ? BYD.i18n.t('events.batch_deleted_with_failures', { deleted: deleted, failed: failed })
+                : BYD.i18n.t('events.batch_deleted', { deleted: deleted }), failed > 0 ? 'warning' : 'success');
+            this.exitSelectMode();
+        }
+        // Same memo invalidation as single-delete: keeps the chip row in sync after a multi-clip purge.
+        this._invalidatePlaceMemo();
+        await this.loadDatesWithRecordings();
+        await this.loadStorageStats();
+        await this.loadRecordings();
     },
     
     // ========================================================================

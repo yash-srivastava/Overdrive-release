@@ -97,12 +97,46 @@ const recs = (from, n) => Array.from({ length: n }, (_, i) => ({ id: 'id' + (fro
         ev.recordings = [];
         for (const rec of recs(0, 250)) { ev.selectedFiles.add(rec.id); ev._selRows.set(rec.id, rec); }
         ev._confirmDelete = async (title) => { seen.confirms.push(title); return true; };
+        ev.selectMode = true;
         ev.exitSelectMode = () => {};
         for (const fn of ['_invalidatePlaceMemo', 'loadDatesWithRecordings', 'loadStorageStats']) ev[fn] = async () => {};
         await ev.batchDelete();
         assert.deepStrictEqual(seen.confirms, ['events.confirm_delete_n:250']);
         assert.deepStrictEqual(sizes, [100, 100, 50]);
         assert.ok(seen.toasts.some(([m]) => m.includes('"deleted":250')), JSON.stringify(seen.toasts));
+    }
+
+    // A refused batch (a cancelled passkey) ends the delete: no further call, the server's text shown.
+    {
+        let calls = 0;
+        const { ev, seen } = load(async () => {
+            calls++;
+            return { json: async () => ({ success: false, error: 'Cancelled' }) };
+        }, {});
+        ev.recordings = [];
+        for (const rec of recs(0, 250)) { ev.selectedFiles.add(rec.id); ev._selRows.set(rec.id, rec); }
+        ev._confirmDelete = async () => true;
+        ev.selectMode = true;
+        for (const fn of ['_invalidatePlaceMemo', 'loadDatesWithRecordings', 'loadStorageStats']) ev[fn] = async () => {};
+        await ev.batchDelete();
+        assert.strictEqual(calls, 1);
+        assert.ok(seen.toasts.some(([m, k]) => k === 'error' && m.includes('Cancelled')), JSON.stringify(seen.toasts));
+        assert.strictEqual(ev.selectedFiles.size, 250, 'nothing deleted: the picks stay');
+    }
+
+    // Deselect while the pages are still being read wins; a warming index is a failure, not "none".
+    {
+        let release;
+        const { ev } = load(() => new Promise(r => { release = () => r({ json: async () =>
+            ({ success: true, recordings: recs(0, 5), totalPages: 1, totalCount: 5 }) }); }), {});
+        const run = ev.selectAllMatching();
+        ev.deselectAll();
+        release();
+        await run;
+        assert.strictEqual(ev.selectedFiles.size, 0);
+        const warm = load(async () => ({ json: async () => ({ success: true, warming: true, recordings: [], totalPages: 1 }) }), {});
+        await warm.ev.selectAllMatching();
+        assert.ok(warm.seen.toasts.some(([m]) => m === 'events.select_all_matching_failed'));
     }
 
     const en = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../main/assets/web/i18n/en.json'), 'utf8')).events;

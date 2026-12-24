@@ -2074,7 +2074,7 @@
                             <button class="select-action-btn" id="selectSafeKeepBtn" style="display:none;" disabled onclick="BYD.events.batchSafeKeep()" data-i18n="safekeep.queue_selected">Add to SafeKeep queue</button>
                             <button class="select-action-btn cancel" onclick="BYD.events.exitSelectMode()" data-i18n="common.cancel">Cancel</button>
                             <button class="select-action-btn" onclick="window.DashcamExport &amp;&amp; DashcamExport.joinSelected(Array.from(BYD.events.selectedFiles))" data-i18n="events.dv_join_selected">Save as one video</button>
-                            <button class="select-action-btn danger" onclick="BYD.events.batchDelete()" data-i18n="common.delete">
+                            <button class="select-action-btn danger" id="selectDeleteBtn" onclick="BYD.events.batchDelete()" data-i18n="common.delete">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <polyline points="3 6 5 6 21 6"/>
                                     <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
