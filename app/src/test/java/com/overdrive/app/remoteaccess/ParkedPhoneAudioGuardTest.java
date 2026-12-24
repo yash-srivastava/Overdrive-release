@@ -338,8 +338,8 @@ public class ParkedPhoneAudioGuardTest {
         platform.calls(100, true);
         platform.music(100, false);
         platform.disconnectFailure = new SecurityException("vehicle permission");
-        for (int i = 0; i < 6; i++) tick(0, true, Link.HELD);
-        assertEquals(ParkedPhoneAudioPolicy.MAX_APPLY_FAILURES, platform.callsDisconnects);
+        for (int i = 0; i < 9; i++) tick(0, true, Link.HELD);
+        assertEquals(1, platform.callsDisconnects);
         assertEquals(100, platform.callsPriority);
         assertEquals("then hands-free is handled as before", "blocked", state());
         // The next park tries again.
@@ -348,6 +348,33 @@ public class ParkedPhoneAudioGuardTest {
         platform.disconnectFailure = null;
         tick(0, true, Link.HELD);
         assertEquals("switched_off", state());
+    }
+
+    @Test public void bluetoothThatOnlyJustCameOnGetsMoreTries() {
+        platform.calls(100, true);
+        platform.disconnectFailure = new IllegalStateException("did not bind");
+        for (int i = 0; i < 8; i++) tick(0, true, Link.HELD);
+        assertEquals("ten seconds apart", 2, platform.callsDisconnects);
+        assertEquals("on again between the tries", 100, platform.callsPriority);
+        platform.disconnectFailure = null;
+        for (int i = 0; i < 4; i++) tick(0, true, Link.HELD);
+        assertEquals("switched_off", state());
+        assertFalse(platform.callsConnected);
+    }
+
+    @Test public void oneFailedCheckDoesNotSwitchCallsOnAgain() {
+        platform.calls(100, true);
+        tick(0, true, Link.HELD);
+        platform.callsConnected = true;
+        platform.disconnectFailure = new IllegalStateException("Bluetooth restarting");
+        tick(0, true, Link.HELD);
+        assertEquals(0, platform.callsPriority);
+        assertEquals("switched_off", state());
+        assertEquals("calls_check_failed:IllegalStateException", guard.snapshot(PHONE).optString("detail"));
+        platform.disconnectFailure = null;
+        tick(0, true, Link.HELD);
+        assertFalse(platform.callsConnected);
+        assertFalse(guard.snapshot(PHONE).has("detail"));
     }
 
     @Test public void switchThatIsIgnoredIsNotTakenForOff() {

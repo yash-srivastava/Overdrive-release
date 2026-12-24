@@ -19,6 +19,8 @@ final class ParkedPhoneAudioPolicy {
     static final long HOLD_INTERVAL_MS = 3_000L;
     /** Failed applies per park before giving up until the next power cycle. */
     static final int MAX_APPLY_FAILURES = 2;
+    /** Failed attempts per park to switch calls off, {@link #RETRY_INTERVAL_MS} apart: Bluetooth may only just be on. */
+    static final int MAX_SWITCH_FAILURES = 6;
     /** Media disconnects per park; more means something reconnects it, so stop fighting it. */
     static final int MAX_MEDIA_DISCONNECTS = 3;
 

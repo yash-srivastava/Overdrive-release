@@ -21,10 +21,10 @@ public class ParkedPlainLinkTest {
         assertFalse(ParkedPlainLink.refused(true, true, OUT_OF_RANGE, 3_600_000));
     }
 
-    @Test public void aLinkThePhoneClosesOrTheCarDropsAtOnceIs() {
-        assertTrue(ParkedPlainLink.refused(true, true, CLOSED_BY_PHONE, 3_600_000));
+    @Test public void aLinkThePhoneOrTheCarEndsSoonIs() {
+        assertTrue(ParkedPlainLink.refused(true, true, CLOSED_BY_PHONE, 60_000));
         assertTrue(ParkedPlainLink.refused(true, true, CLOSED_BY_CAR, 1_000));
-        assertFalse("held for long before the car's Bluetooth ended it",
-                ParkedPlainLink.refused(true, true, CLOSED_BY_CAR, 60_000));
+        assertFalse("the phone's Bluetooth went off", ParkedPlainLink.refused(true, true, CLOSED_BY_PHONE, 3_600_000));
+        assertFalse("the car's Bluetooth went off", ParkedPlainLink.refused(true, true, CLOSED_BY_CAR, 60_000));
     }
 }

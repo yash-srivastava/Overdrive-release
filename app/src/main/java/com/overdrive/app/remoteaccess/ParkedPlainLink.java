@@ -28,8 +28,11 @@ final class ParkedPlainLink {
     static final long CONNECT_TIMEOUT_MS = 20_000L;
     /** Bluetooth may already report no link while ours is only just up; past this it really is gone. */
     private static final long SETTLE_MS = 5_000L;
-    /** A link that ends sooner, other than by distance, was not wanted by the phone or the car. */
-    private static final long SHORT_MS = 10_000L;
+    /**
+     * A link that ends sooner, other than by distance, was not wanted by the phone or the car. Later, the phone
+     * closing it means its Bluetooth was switched off.
+     */
+    private static final long SHORT_MS = 10_000L, SHORT_BY_PHONE_MS = 5 * 60_000L;
     private static final long RETRY_MS = BluetoothPhoneReconnectController.RETRY_INTERVAL_MS;
     /** HCI "connection timeout": out of range. "Remote user terminated connection": the phone closed it. */
     private static final int OUT_OF_RANGE = 0x08, CLOSED_BY_PHONE = 0x13;
@@ -112,7 +115,7 @@ final class ParkedPlainLink {
     /** Whether a link that ended says it isn't wanted, rather than that the phone isn't here. */
     static boolean refused(boolean wasConnected, boolean answered, int status, long heldMs) {
         if (!wasConnected) return answered || status == BluetoothGatt.GATT_FAILURE;
-        return status == CLOSED_BY_PHONE || status != OUT_OF_RANGE && heldMs < SHORT_MS;
+        return status != OUT_OF_RANGE && heldMs < (status == CLOSED_BY_PHONE ? SHORT_BY_PHONE_MS : SHORT_MS);
     }
 
     /** {@link BluetoothProfile} state of this phone's plain link; an attempt without an answer in time ends here. */

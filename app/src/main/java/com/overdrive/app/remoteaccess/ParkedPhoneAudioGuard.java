@@ -269,6 +269,7 @@ final class ParkedPhoneAudioGuard {
             // The phone and the car also connect hands-free themselves.
             logger.log("Parked phone audio: " + stage("calls_request_failed", unavailable));
         }
+        if (phone.callRequests == 0 && records().isEmpty()) platform.release();
     }
 
     private void evaluate(String key, PhoneState phone, boolean settingOn, boolean monitorActive,
@@ -302,7 +303,7 @@ final class ParkedPhoneAudioGuard {
         boolean parked = ParkedPhoneAudioPolicy.wanted(settingOn, monitorActive, in.power);
         if (parked) phone.callRequests = 0;
         Record record = records().get(key);
-        if (parked && link == Link.HELD && phone.switchFailures < ParkedPhoneAudioPolicy.MAX_APPLY_FAILURES) {
+        if (parked && link == Link.HELD && phone.switchFailures < ParkedPhoneAudioPolicy.MAX_SWITCH_FAILURES) {
             switchOff(key, phone, record);
             return;
         }
@@ -386,7 +387,8 @@ final class ParkedPhoneAudioGuard {
      */
     private void switchOff(String key, PhoneState phone, Record record) {
         long now = clock.elapsedRealtime();
-        if (!ParkedPhoneAudioPolicy.due(now, phone.lastSwitchMs, ParkedPhoneAudioPolicy.HOLD_INTERVAL_MS)) return;
+        if (!ParkedPhoneAudioPolicy.due(now, phone.lastSwitchMs, phone.switchedOff || phone.switchFailures == 0
+                ? ParkedPhoneAudioPolicy.HOLD_INTERVAL_MS : ParkedPhoneAudioPolicy.RETRY_INTERVAL_MS)) return;
         phone.lastSwitchMs = now;
         String stage = "switch_read_failed";
         try {
@@ -404,7 +406,13 @@ final class ParkedPhoneAudioGuard {
                 platform.disconnectCalls(key);
             }
         } catch (Exception refused) {
-            phone.switchFailures++;
+            if (phone.switchedOff) {
+                // Still switched off, as far as anyone knows; looked at again in a moment.
+                phone.detail = stage("calls_check_failed", refused);
+                return;
+            }
+            phone.switchFailures = permanent(refused) ? ParkedPhoneAudioPolicy.MAX_SWITCH_FAILURES
+                    : phone.switchFailures + 1;
             restore(key, phone, false);
             phone.lastSwitchMs = now;
             phone.state = records().containsKey(key) ? "restore_pending" : "failed";
@@ -420,6 +428,8 @@ final class ParkedPhoneAudioGuard {
             logger.log("Parked phone audio: calls switched off for a trusted phone");
             try { if (record.musicPriority != null) turnOff(key, false); }
             catch (Exception refused) { phone.detail = stage("music_switch_off_failed", refused); }
+        } else if (phone.detail.startsWith("calls_check_failed")) {
+            phone.detail = "";
         }
         dropMedia(key, phone);
     }

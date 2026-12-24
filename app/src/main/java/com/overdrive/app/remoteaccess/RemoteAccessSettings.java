@@ -271,6 +271,23 @@ public final class RemoteAccessSettings {
         return settings != null && settings.optBoolean(PARKED_PHONE_AUDIO_OFF_KEY, false);
     }
 
+    /** Trusted phones a parked car may hold through {@link ParkedPlainLink}, where no profile shows them as connected. */
+    public static Set<String> phonesHeldWithoutCalls() {
+        return ParkedPlainLink.supported() ? phonesHeldWithoutCalls(read()) : new HashSet<>();
+    }
+
+    static Set<String> phonesHeldWithoutCalls(JSONObject settings) {
+        Set<String> held = new HashSet<>();
+        JSONArray phones = settings.optJSONArray("phones");
+        if (phones == null || !settings.optBoolean("enabled") || !parkedPhoneAudioOff(settings)) return held;
+        for (int i = 0; i < phones.length(); i++) {
+            JSONObject phone = phones.optJSONObject(i);
+            if (phone != null && phone.optBoolean("enabled"))
+                held.add(phone.optString("address").toUpperCase(Locale.US));
+        }
+        return held;
+    }
+
     /** #1860 D50F keyfob experiment opt-in as saved; false for a null object or anything but true. */
     public static boolean keyFobD50fExperiment(JSONObject settings) {
         return settings != null && Boolean.TRUE.equals(settings.opt(KEY_FOB_D50F_EXPERIMENT_KEY));

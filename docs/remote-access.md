@@ -79,7 +79,8 @@ power-on it puts the switches back to what they were and asks for hands-free. A 
 that refuses the plain link three times in a row gets hands-free back until the car
 powers on. What the switches were is saved before they change, and put back after a
 crash. Only removing OverDrive while the car is off leaves them off; pairing the phone
-again then brings its calls and music back.
+again then brings its calls and music back. Automations still see a phone that is held
+this way as connected.
 
 On other Android versions, and while hands-free holds the phone with vehicle power confirmed off,
 `ParkedPhoneAudioGuard` attempts to refuse HFP call-audio routing without
