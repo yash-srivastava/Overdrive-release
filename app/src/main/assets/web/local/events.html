@@ -1505,8 +1505,11 @@
             flex-wrap: wrap;
             justify-content: center;
             align-items: center;
-            padding: 16px 0 8px;
+            padding: 8px 0 0;
         }
+        /* Its margin is also the gap when it wraps under Prev and Next on a phone. */
+        .page-size { display: inline-flex; align-items: center; margin: 8px 0; }
+        .page-size .select-control { min-width: 84px; }
 
         .pagination-btn {
             display: inline-flex;
@@ -1817,6 +1820,7 @@
         :root[data-android-embed="1"] .select-action-btn,
         :root[data-android-embed="1"] .pagination-btn { min-height: 56px; padding: 0 24px; font-size: var(--fs-body); }
         :root[data-android-embed="1"] .pagination-info { font-size: var(--fs-body); }
+        :root[data-android-embed="1"] .page-size .select-control { min-height: 56px; font-size: var(--fs-body); }
         :root[data-android-embed="1"] .calendar-panel { max-width: 480px; }
         :root[data-android-embed="1"] .calendar-title { font-size: var(--fs-headline); }
         :root[data-android-embed="1"] .calendar-nav button { width: 56px; height: 56px; }
@@ -2055,17 +2059,28 @@
                                 <path d="M9 18l6-6-6-6"/>
                             </svg>
                         </button>
+                        <span class="page-size">
+                            <label class="pagination-info" for="pageSizeSelect" data-i18n="events.per_page">Per page</label>
+                            <select class="select-control" id="pageSizeSelect" onchange="BYD.events.setPageSize(this.value)">
+                                <option value="12">12</option>
+                                <option value="24">24</option>
+                                <option value="48">48</option>
+                                <option value="96">96</option>
+                                <option value="200">200</option>
+                            </select>
+                        </span>
                     </div>
                     <!-- Multi-select toolbar: after the list so it can hold to the bottom of the screen -->
                     <div class="select-toolbar" id="selectToolbar" style="display:none;">
                         <span class="selected-count" id="selectedCount" data-i18n="events.selected_count_initial">0 selected</span>
                         <div class="select-actions">
                             <button class="select-action-btn" onclick="BYD.events.selectAll()" data-i18n="common.select_all">Select All</button>
+                            <button class="select-action-btn" id="selectAllMatchingBtn" onclick="BYD.events.selectAllMatching()" data-i18n="events.select_all_matching">Select all matching</button>
                             <button class="select-action-btn" onclick="BYD.events.deselectAll()" data-i18n="events.deselect">Deselect</button>
                             <button class="select-action-btn" id="selectSafeKeepBtn" style="display:none;" disabled onclick="BYD.events.batchSafeKeep()" data-i18n="safekeep.queue_selected">Add to SafeKeep queue</button>
                             <button class="select-action-btn cancel" onclick="BYD.events.exitSelectMode()" data-i18n="common.cancel">Cancel</button>
                             <button class="select-action-btn" onclick="window.DashcamExport &amp;&amp; DashcamExport.joinSelected(Array.from(BYD.events.selectedFiles))" data-i18n="events.dv_join_selected">Save as one video</button>
-                            <button class="select-action-btn danger" onclick="BYD.events.batchDelete()" data-i18n="common.delete">
+                            <button class="select-action-btn danger" id="selectDeleteBtn" onclick="BYD.events.batchDelete()" data-i18n="common.delete">
                                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                     <polyline points="3 6 5 6 21 6"/>
                                     <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -2118,7 +2133,7 @@
     <script src="../shared/safekeep-badges.js?v=12"></script>
     <script src="../shared/dashcam-export.js?v=11"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/events.js?v=revamp54"></script>
+    <script src="../shared/events.js?v=revamp55"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
