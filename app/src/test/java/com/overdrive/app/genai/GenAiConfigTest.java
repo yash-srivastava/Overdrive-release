@@ -367,6 +367,11 @@ public class GenAiConfigTest {
                 new CloudSearchSettings(provider, apiKey));
     }
 
+    private static CloudVoiceSettings withSearxng(String baseUrl) {
+        return new CloudVoiceSettings("", "", "", "", "", "", "", "", null,
+                new CloudSearchSettings(CloudSearchSettings.PROVIDER_SEARXNG, baseUrl, ""));
+    }
+
     @Test
     public void searchTargetIsNullWhenOffOrWithoutAKey() {
         assertNull(config(true, GenAiConfig.PROVIDER_OPENAI, "example-model", "",
@@ -375,6 +380,15 @@ public class GenAiConfigTest {
                 "secret-value", withSearch("openai", "")).searchTarget());
         assertNull(config(true, GenAiConfig.PROVIDER_OPENAI, "example-model", "",
                 "secret-value", withSearch("", "search-secret")).searchTarget());
+    }
+
+    @Test
+    public void searchTargetIsNullForSearxng() {
+        // The owner's own search server is not an AI provider; cloudWebSearch talks to it.
+        assertNull(config(true, GenAiConfig.PROVIDER_OPENAI, "example-model", "",
+                "secret-value", withSearxng("https://search.example.org")).searchTarget());
+        assertNull(config(true, GenAiConfig.PROVIDER_OPENAI, "example-model", "",
+                "secret-value", withSearxng("")).searchTarget());
     }
 
     @Test

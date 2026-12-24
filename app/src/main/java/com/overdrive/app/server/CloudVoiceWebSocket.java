@@ -465,8 +465,8 @@ final class CloudVoiceWebSocket {
             VoiceAssistantConfig voice =
                     VoiceAssistantConfig.fromRoot(UnifiedConfigManager.loadConfig());
             String snapshot = liveSnapshot(voice.shareVehicleState, voice.shareLocationWithAi);
-            // Far-field and no screen: the tools and their limits are said in CLOUD_NOTE and
-            // toolsNote, which follow the share switches.
+            // Far-field and no screen: the tools and their limits are said in CLOUD_NOTE, and
+            // toolsNote follows the web search setting.
             String instructions = GenAiContext.withResponseLanguage(
                     runtime.realtimeInstructions(true)
                             + "\n\n" + GenAiAction.realtimeInstructions(true)
