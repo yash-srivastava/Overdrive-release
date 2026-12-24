@@ -550,7 +550,7 @@ Every line is checked before it ships (placeholders like `{name}` and `%s`, bran
 | Português (Portuguese, Brazil) | 80% | [OverDrive-pt-BR.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-pt-BR.xlsx) |
 | Русский (Russian) | 98% | [OverDrive-ru.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ru.xlsx) |
 | Español (Spanish) | 91% | [OverDrive-es.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-es.xlsx) |
-| ไทย (Thai) | 65% | [OverDrive-th.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-th.xlsx) |
+| ไทย (Thai) | 72% | [OverDrive-th.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-th.xlsx) |
 | Türkçe (Turkish) | 42% | [OverDrive-tr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-tr.xlsx) |
 | Tiếng Việt (Vietnamese) | 63% | [OverDrive-vi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-vi.xlsx) |
 

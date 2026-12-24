@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="glass_card_car_value">ข้อมูลจากรถ</string>
+    <string name="glass_card_car_control">ปุ่มควบคุมรถ</string>
+    <string name="ct_hold_to_confirm">กดค้างเพื่อยืนยัน</string>
+    <string name="ct_locked">ถูกล็อกโดยโหมดที่ใช้งานอยู่</string>
+    <string name="ct_needs_newer">จำเป็นต้องใช้ OverDrive เวอร์ชันที่ใหม่กว่า</string>
+    <string name="ct_not_known">ยังไม่ทราบสถานะ</string>
+    <string name="ct_at_limit">ถึงขีดจำกัดแล้ว</string>
+    <string name="ct_tap_to">แตะเพื่อ%1$s</string>
+</resources>
