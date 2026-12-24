@@ -3731,15 +3731,15 @@ BYD.events = {
             // The server takes at most 100 per call. Cancel stops before the next call.
             for (let i = 0; i < selected.length && this.selectMode; i += 100) {
                 const chunk = selected.slice(i, i + 100);
+                const ids = chunk.map(rec => rec.id).filter(Boolean);
+                const filenames = chunk.filter(rec => !rec.id).map(rec => rec.filename);
+                const payload = { ids: ids, filenames: filenames };
                 let data = null;
                 try {
                     const res = await fetch('/api/recordings/batch-delete', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            ids: chunk.map(rec => rec.id).filter(Boolean),
-                            filenames: chunk.filter(rec => !rec.id).map(rec => rec.filename)
-                        })
+                        body: JSON.stringify(payload)
                     });
                     data = await res.json();
                 } catch (e) {
