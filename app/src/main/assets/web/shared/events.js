@@ -161,7 +161,9 @@ BYD.events = {
         sync();
         document.getElementById('eventsPlaylistResume').addEventListener('click', () => this.seekPlaylist(true));
         player.addEventListener('ended', () => {
-            if (player.ended) this.seekPlaylist(false);
+            if (!player.ended) return;
+            this._markedWatched();
+            this.seekPlaylist(false);
         });
         ['loadedmetadata', 'durationchange', 'playing', 'timeupdate', 'seeked'].forEach(type => {
             player.addEventListener(type, () => this._updateMarkedPlayback(player));
@@ -236,14 +238,24 @@ BYD.events = {
         const now = player.currentTime;
         const next = state.ranges.find(range => now < range[1]);
         if (next) {
-            if (now < next[0]) player.currentTime = next[0];
+            // After a jump the browser can report a time just before the one asked for: don't jump again.
+            if (now < next[0] - 0.1) player.currentTime = next[0];
+            else state.shown = true;
         } else if (!beforePlay) {
             // Finish without seeking to the unmarked last frame. Use the
             // same playlist completion path as a natural media end.
             state.finished = true;
             player.pause();
+            this._markedWatched();
             this.seekPlaylist(false);
         }
+    },
+
+    // Marked moments can all be shorter than the watched threshold, so playing them through counts.
+    _markedWatched() {
+        const state = this._markedPlayback;
+        const rec = this._activeRecording;
+        if (state && state.shown && rec && rec.id && !document.hidden) this._persistWatched(rec, this.recordingKey(rec));
     },
 
     _playlistClipEnded(player) {
@@ -3759,7 +3771,7 @@ BYD.events = {
         if (!scrubber || !track || !playhead) return;
         const marked = this._markedPlayback = recording.type === 'sentry'
             && document.getElementById('eventsPlaylistSettings')
-            ? { data: null, duration: 0, ranges: [], finished: false, skip: false } : null;
+            ? { data: null, duration: 0, ranges: [], finished: false, skip: false, shown: false } : null;
 
         // Reset visual state but KEEP the scrubber visible — it's now the
         // primary seek surface, not just an event-marker overlay. Event-only
