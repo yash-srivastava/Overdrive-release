@@ -590,8 +590,8 @@ Your music, the way you like it. Set it once and it stays, drive after drive. Yo
 - **A sound for each app** — One sound for everything, or a different one for your music app, your videos and the radio.
 - **Tuned to your car** — Press Tune. Your car plays a soft hiss for up to half a minute, checks what really comes out of its speakers and corrects it.
 - **Always one tap away** — Open it from the Music card, the dock or a home tile. Modes, automations, steering-wheel keys and the hands-free assistant can change the sound too.
-- **Coming from another equalizer?** — Copy its curve in about 10 seconds and keep the sound you like.
-- **Good to know** — Changing the sound needs Launcher Pro or the free trial. Aiming, Tune and copying work where the car allows it. Turn Sound off, and your car's own settings are back.
+- **Coming from another equalizer?** — Copy its curve in a few seconds and keep the sound you like.
+- **Good to know** — Changing the sound needs Launcher Pro or the free trial. Aiming and copying work where the car allows it, and Tune works on DiLink 3 so far. Turn Sound off, and your car's own settings are back.
 
 #### 🚗 OverDrive Core
 
