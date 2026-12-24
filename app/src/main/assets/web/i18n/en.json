@@ -6779,6 +6779,8 @@
     "max_quota_desc": "Oldest dashcam footage goes first; events only when they have a keep period. If other files fill the account, nothing is deleted.",
     "quota_pct": "{n}% full",
     "encryption": "Encryption",
+    "videos_only": "Videos only",
+    "videos_only_desc": "New uploads send only the videos, without photos, subtitles and event timelines. Files already queued or uploaded stay as they are, and so do trips and settings.",
     "encrypt_uploads": "Encrypt uploads (age)",
     "encrypt_desc": "Only your secret key can open them; the car keeps just the public key. Encrypted videos can't be previewed in the storage app.",
     "recipient": "Public key (age1…)",

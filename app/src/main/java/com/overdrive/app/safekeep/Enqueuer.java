@@ -171,11 +171,13 @@ final class Enqueuer {
         int created = 0;
         long now = System.currentTimeMillis();
         java.util.Set<String> destsDone = new java.util.HashSet<>();
+        boolean wantsSidecars = false;
         for (SafeKeepConfig.Route r : routes) {
             for (String destId : r.destIds) {
                 SafeKeepConfig.Destination d = c.destination(destId);
                 if (d == null || !d.enabled || !destsDone.add(destId)) continue;
                 if (onlyDests != null && !onlyDests.contains(destId)) continue;
+                wantsSidecars |= !d.videosOnly;
                 boolean enc = d.encrypt && r.encrypt != 0;
                 int before = created;
                 // A layout change must not separate late sidecars from an already queued clip.
@@ -184,6 +186,7 @@ final class Enqueuer {
                 files.add(anchor);
                 for (File f : files) {
                     boolean isAnchor = f == anchor;
+                    if (!d.includesMediaFile(isAnchor)) continue;
                     Naming.Kind k = isAnchor ? kind : (kind == Naming.Kind.EVENT_CLIP
                             ? Naming.Kind.EVENT_SIDECAR : Naming.Kind.CLIP_SIDECAR);
                     if (Naming.isSentryThumbnail(k, f.getName()) && !c.includesSentryThumbnails(destId)) continue;
@@ -230,7 +233,7 @@ final class Enqueuer {
                 if (freshManualRequest && created > before) e.clearManualNetworkBackoff(destId);
             }
         }
-        if (sidecarMissing && created > 0 && onlyDests == null) {
+        if (sidecarMissing && wantsSidecars && created > 0 && onlyDests == null) {
             scheduleLateSidecars(anchor, kind, manual, mobileOk, locked);
         }
         if (created > 0) e.wake();

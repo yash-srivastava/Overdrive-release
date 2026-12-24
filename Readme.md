@@ -116,6 +116,11 @@ to omit event photos from new uploads to the rule's destinations. The option is 
 default. Sentry videos and timeline metadata are still backed up according to the rule.
 Local thumbnails and files already uploaded are not deleted by this setting.
 
+In **SafeKeep → storage destination → Edit**, enable **Videos only** to omit JSON, SRT and
+photo sidecars from new media queue entries for that destination, including manual uploads
+and backfill. It is off by default. Local files, already queued or uploaded files, and the
+separate trip and settings backups are unchanged. Encrypted video uploads remain encrypted.
+
 In the web Events list, select one or more recordings and choose **Add to SafeKeep queue**
 to request manual uploads, including the paired windshield videos of grouped events. SafeKeep
 must be enabled with storage connected. These requests use the existing manual-upload rules

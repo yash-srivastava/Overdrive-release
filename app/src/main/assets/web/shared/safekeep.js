@@ -1589,6 +1589,7 @@ window.SK = (function () {
             + settingRow(t('safekeep.keep_events', 'Events & saved clips'), '', select('skEdEvents', [['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['180', '180 ' + t('safekeep.days', 'days')], ['365', '1 ' + t('safekeep.year', 'year')], ['0', t('safekeep.forever', 'Forever')]], ret.eventsDays == null ? 90 : ret.eventsDays))
             + settingRow(t('safekeep.keep_loop', 'Dashcam recordings'), '', select('skEdArchive', [['7', '7 ' + t('safekeep.days', 'days')], ['14', '14 ' + t('safekeep.days', 'days')], ['30', '30 ' + t('safekeep.days', 'days')], ['90', '90 ' + t('safekeep.days', 'days')], ['0', t('safekeep.forever', 'Forever')]], ret.archiveDays == null ? 14 : ret.archiveDays))
             + settingRow(t('safekeep.max_quota', 'Make room when storage is'), t('safekeep.max_quota_desc', 'Oldest dashcam footage goes first; events only if their retention allows.'), select('skEdQuota', ['70', '80', '85', '90', '95'].map(function (n) { return [n, t('safekeep.quota_pct', '{n}% full', { n: n })]; }), ret.maxQuotaPct || 85))
+            + settingRow(t('safekeep.videos_only', 'Videos only'), t('safekeep.videos_only_desc', 'New uploads send only the videos, without photos, subtitles and event timelines. Files already queued or uploaded stay as they are, and so do trips and settings.'), toggle('skEdVideosOnly', d.videosOnly === true))
             + '<div class="sk-sub">' + esc(t('safekeep.encryption', 'Encryption')) + '</div>'
             + settingRow(t('safekeep.encrypt_uploads', 'Encrypt uploads (age)'), t('safekeep.encrypt_desc', 'Only your secret key can open them; the car keeps just the public key. Encrypted videos can\'t be previewed in the storage app.'), toggle('skEdEncrypt', encOn))
             + '<div id="skEdEncBox" style="' + (encOn ? '' : 'display:none;') + '">'
@@ -1607,6 +1608,7 @@ window.SK = (function () {
                             proxyMode: d.type === 'smb' ? 'direct' : val('skEdProxy'), layout: val('skEdLayout'),
                             retention: { eventsDays: parseInt(val('skEdEvents'), 10), archiveDays: parseInt(val('skEdArchive'), 10), maxQuotaPct: parseInt(val('skEdQuota'), 10), settingsKeep: (ret.settingsKeep || 10) }
                         };
+                        patch.videosOnly = checked('skEdVideosOnly');
                         if (checked('skEdEncrypt')) {
                             var rcp = val('skEdRecipient').trim();
                             if (rcp.indexOf('age1') !== 0) { toast(t('safekeep.err_recipient', 'Enter or generate an age public key'), 'warning'); return; }
