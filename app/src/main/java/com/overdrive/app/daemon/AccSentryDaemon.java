@@ -1889,10 +1889,8 @@ public class AccSentryDaemon {
     /**
      * Whitelist app package from ACC power management killing.
      * 
-     * Loads the real system IAccModeManager$Stub via Class.forName from the boot
-     * classloader, guaranteeing the correct transaction code is used.
-     * 
-     * Fallback: direct binder transact with TX code 2 (confirmed working).
+     * Calls BYD's own class by name, never by call number: the numbers belong to the
+     * firmware, and a wrong one can take the app off the list instead.
      */
     private static boolean whitelistAppPackageOld() {
         boolean appWhitelisted = whitelistAccPackage(APP_PACKAGE_NAME());
@@ -1913,11 +1911,8 @@ public class AccSentryDaemon {
             if (binder != null) {
                 log("Got accmodemanager binder: " + binder);
 
-                // === STRATEGY 1: Load real system stub via Class.forName ===
                 try {
-                    // Use the runtime descriptor and framework loader. A literal
-                    // Class.forName on the app's compile-time stub can be rewritten
-                    // by R8 to the obfuscated app class instead of the OEM class.
+                    // BYD's own class, from the framework.
                     String descriptor = binder.getInterfaceDescriptor();
                     if (!"android.os.IAccModeManager".equals(descriptor)) {
                         throw new ClassNotFoundException("Unexpected ACC manager interface");
@@ -1939,13 +1934,6 @@ public class AccSentryDaemon {
                     String msg = (e.getCause() != null) ? e.getCause().getMessage() : e.getMessage();
                     log("System stub method failed: " + msg);
                 }
-
-                // === STRATEGY 2: Direct binder transact with known TX code 2 ===
-                if (!success) {
-                    log("System stub failed, trying direct transact (TX code 2)...");
-                    success = whitelistViaDirectTransact(binder, pkg);
-                }
-
             } else {
                 log("accmodemanager service not found");
             }
@@ -1955,67 +1943,9 @@ public class AccSentryDaemon {
         }
 
         if (!success) {
-            log("WARNING: All whitelist strategies failed - app may be killed during ACC OFF");
+            log("WARNING: not whitelisted - app may be killed during ACC OFF");
         }
         return success;
-    }
-
-    /**
-     * DiLink 5 uses only the verified interface/code. Older firmware keeps its
-     * historical transaction scan because the whitelist code varies by build.
-     */
-    private static boolean whitelistViaDirectTransact(IBinder binder, String packageName) {
-        if (isDilink5CameraMode()) {
-            try {
-                if (!"android.os.IAccModeManager".equals(
-                        binder.getInterfaceDescriptor())) {
-                    log("Direct transact: unexpected binder interface");
-                    return false;
-                }
-            } catch (Exception e) {
-                log("Direct transact: could not verify binder interface");
-                return false;
-            }
-            return tryTransactCode(binder, packageName, 2);
-        }
-
-        if (tryTransactCode(binder, packageName, 2)) {
-            return true;
-        }
-        log("TX code 2 failed, scanning codes 1-5...");
-        for (int code = 1; code <= 5; code++) {
-            if (code != 2 && tryTransactCode(binder, packageName, code)) {
-                return true;
-            }
-        }
-        log("Direct transact: no working transaction code found");
-        return false;
-    }
-
-    private static boolean tryTransactCode(IBinder binder, String packageName, int code) {
-        try {
-            android.os.Parcel data = android.os.Parcel.obtain();
-            android.os.Parcel reply = android.os.Parcel.obtain();
-            try {
-                data.writeInterfaceToken("android.os.IAccModeManager");
-                data.writeString(packageName);
-
-                boolean transactSuccess = binder.transact(code, data, reply, 0);
-                if (transactSuccess) {
-                    reply.readException();
-                    log("Whitelist SUCCESS with transaction code " + code);
-                    return true;
-                }
-            } catch (Exception e) {
-                log("TX code " + code + ": " + e.getMessage());
-            } finally {
-                data.recycle();
-                reply.recycle();
-            }
-        } catch (Exception e) {
-            // Parcel obtain failed
-        }
-        return false;
     }
 
     // ==================== DATA-CACHE WHITELIST ====================
