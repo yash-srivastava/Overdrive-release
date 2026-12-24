@@ -1335,6 +1335,7 @@
     "map_cluster_bars_restart": "Restart needed · restart the cluster while parked to apply",
     "map_cluster_bars_active": "Active · OverDrive uses the whole cluster",
     "map_cluster_bars_error": "Error · couldn’t set up the full cluster. Try again.",
+    "map_cluster_bars_no_link": "Not available · the head unit has no connection to this car’s cluster",
     "map_cluster_bars_not_installed": "Not set up yet",
     "map_cluster_bars_foreign": "Another app’s cluster layout is selected · turn Full cluster off and on again to use OverDrive’s",
     "map_cluster_bars_working": "Setting up the cluster…",
