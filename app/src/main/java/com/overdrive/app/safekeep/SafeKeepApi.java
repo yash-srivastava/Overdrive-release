@@ -1012,32 +1012,61 @@ public final class SafeKeepApi {
         return true;
     }
 
+    /**
+     * GET /api/safekeep/export/trips.csv — finished trips as a CSV download.
+     * Period params mirror the Trips page: days(N) or a custom range via
+     * from/to epoch-ms (either side may be omitted for an open end).
+     */
     private static boolean exportTripsCsv(String query, OutputStream out) throws Exception {
-        int days = 30;
-        try {
-            days = Math.max(1, Math.min(36500, Integer.parseInt(param(query, "days"))));
-        } catch (Exception ignored) {
-        }
+        long[] period = tripsCsvPeriod(query);
+        boolean range = period[0] == 1;
+        long from = period[1], to = period[2];
+        int days = (int) period[3];
         TripDatabase db = Staging.tripDb();
         if (db == null) {
             HttpResponse.sendError(out, 503, "trips unavailable");
             return true;
         }
         List<TripRecord> all = new ArrayList<>();
-        int offset = 0;
-        while (all.size() < 20000) {
-            List<TripRecord> page = db.getTrips(days, 500, offset);
-            if (page.isEmpty()) break;
-            for (TripRecord t : page) if (t.endTime > 0) all.add(t);
-            offset += page.size();
-            if (page.size() < 500) break;
+        try {
+            int offset = 0;
+            while (all.size() < 20000) {
+                // Strict readers: a failed read must be an error, not a
+                // header-only file that looks like an empty period (#2659).
+                List<TripRecord> page = range
+                        ? db.getTripsBetweenStrict(Math.max(0, from), to, 500, offset)
+                        : db.getTripsStrict(days, 500, offset);
+                if (page.isEmpty()) break;
+                for (TripRecord t : page) if (t.endTime > 0) all.add(t);
+                offset += page.size();
+                if (page.size() < 500) break;
+            }
+        } catch (Exception e) {
+            logger.error("Error exporting trips", e);
+            HttpResponse.sendError(out, 503, "trips unavailable");
+            return true;
         }
         Collections.reverse(all);
         java.util.Map<String, String> h = new java.util.HashMap<>();
-        h.put("Content-Disposition", "attachment; filename=\"trips-last-" + days + "-days.csv\"");
+        String name = range ? "trips.csv" : "trips-last-" + days + "-days.csv";
+        h.put("Content-Disposition", "attachment; filename=\"" + name + "\"");
+        // The BOM makes Excel read currency signs (e.g. \u20ac) as UTF-8.
         HttpResponse.sendBinaryNoStore(out, "text/csv; charset=utf-8",
-                TripExporter.csv(all).getBytes(StandardCharsets.UTF_8), h);
+                ("\uFEFF" + TripExporter.csv(all)).getBytes(StandardCharsets.UTF_8), h);
         return true;
+    }
+
+    /** {range?1:0, fromMs, toMs, days} for the trips CSV export query. */
+    static long[] tripsCsvPeriod(String query) {
+        long from = -1, to = -1;
+        try { from = Long.parseLong(param(query, "from")); } catch (Exception ignored) {}
+        try { to = Long.parseLong(param(query, "to")); } catch (Exception ignored) {}
+        int days = 30;
+        try {
+            days = Math.max(1, Math.min(36500, Integer.parseInt(param(query, "days"))));
+        } catch (Exception ignored) {
+        }
+        return new long[]{from >= 0 || to >= 0 ? 1 : 0, from, to, days};
     }
 
     private static boolean restoreAppliesSettings(String body) {
