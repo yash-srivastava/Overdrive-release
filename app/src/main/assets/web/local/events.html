@@ -2048,6 +2048,15 @@
                             Prev
                         </button>
                         <span class="pagination-info" id="paginationInfo" data-i18n="events.page_initial">Page 1 of 1</span>
+                        <label class="pagination-info" for="pageSizeSelect" data-i18n="events.per_page">Per page</label>
+                        <select class="pagination-btn" id="pageSizeSelect" onchange="BYD.events.setPageSize(this.value)"
+                                aria-label="Recordings per page" data-i18n-attr="aria-label:events.per_page">
+                            <option value="12">12</option>
+                            <option value="24">24</option>
+                            <option value="48">48</option>
+                            <option value="96">96</option>
+                            <option value="200">200</option>
+                        </select>
                         <button class="pagination-btn" id="nextPageBtn" onclick="BYD.events.nextPage()" disabled data-i18n="events.next">
                             Next
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -2060,6 +2069,7 @@
                         <span class="selected-count" id="selectedCount" data-i18n="events.selected_count_initial">0 selected</span>
                         <div class="select-actions">
                             <button class="select-action-btn" onclick="BYD.events.selectAll()" data-i18n="common.select_all">Select All</button>
+                            <button class="select-action-btn" id="selectAllMatchingBtn" onclick="BYD.events.selectAllMatching()" data-i18n="events.select_all_matching">Select all matching</button>
                             <button class="select-action-btn" onclick="BYD.events.deselectAll()" data-i18n="events.deselect">Deselect</button>
                             <button class="select-action-btn" id="selectSafeKeepBtn" style="display:none;" disabled onclick="BYD.events.batchSafeKeep()" data-i18n="safekeep.queue_selected">Add to SafeKeep queue</button>
                             <button class="select-action-btn cancel" onclick="BYD.events.exitSelectMode()" data-i18n="common.cancel">Cancel</button>
@@ -2117,7 +2127,7 @@
     <script src="../shared/safekeep-badges.js?v=12"></script>
     <script src="../shared/dashcam-export.js?v=11"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/events.js?v=revamp53"></script>
+    <script src="../shared/events.js?v=revamp54"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');
