@@ -1105,6 +1105,132 @@ public class VoiceChatTest {
     }
 
     @Test
+    public void onlyTheSecondSearchIsMarkedAsTheLastOne() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"first\"}"));
+        transport.responses.add(toolCall("call_2", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"second\"}"));
+        transport.responses.add(answer("Here is what I found."));
+        FakeSearcher searcher = new FakeSearcher();
+        chat(transport, new FakeCommands(), new FakeContext(), searcher)
+                .reply("check this twice", null);
+        assertEquals(2, searcher.requests.size());
+
+        JSONObject first = new JSONObject(lastToolMessage(
+                transport.body(1).getJSONArray("messages")).getString("content"));
+        assertEquals("ok", first.getString("status"));
+        assertFalse("the first search is not the last one", first.has("next"));
+
+        JSONObject second = new JSONObject(lastToolMessage(
+                transport.body(2).getJSONArray("messages")).getString("content"));
+        assertEquals("ok", second.getString("status"));
+        assertEquals(VoiceChat.LAST_SEARCH_NEXT, second.getString("next"));
+    }
+
+    @Test
+    public void aThirdSearchIsRefusedWithoutReachingTheSearcher() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"first\"}"));
+        transport.responses.add(toolCall("call_2", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"second\"}"));
+        transport.responses.add(toolCall("call_3", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"third\"}"));
+        transport.responses.add(answer("Here is what I found."));
+        FakeSearcher searcher = new FakeSearcher();
+        chat(transport, new FakeCommands(), new FakeContext(), searcher)
+                .reply("check this three times", null);
+
+        assertEquals("only the first two reach the searcher", 2, searcher.requests.size());
+        assertEquals("first", searcher.requests.get(0).getString("query"));
+        assertEquals("second", searcher.requests.get(1).getString("query"));
+        assertEquals("rejected", lastToolStatus(transport.body(3)));
+        assertEquals(VoiceChat.NO_MORE_SEARCHES_DETAIL,
+                lastToolDetail(transport.body(3)));
+    }
+
+    @Test
+    public void searchesInOneMessageRunTwoAndTheThirdIsRefused() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCalls(
+                call("call_1", GenAiWebSearch.TOOL_NAME, "{\"query\":\"one\"}"),
+                call("call_2", GenAiWebSearch.TOOL_NAME, "{\"query\":\"two\"}"),
+                call("call_3", GenAiWebSearch.TOOL_NAME, "{\"query\":\"three\"}")));
+        transport.responses.add(answer("Here is what I found."));
+        FakeSearcher searcher = new FakeSearcher();
+        chat(transport, new FakeCommands(), new FakeContext(), searcher)
+                .reply("check three at once", null);
+
+        assertEquals("two run, the third does not", 2, searcher.requests.size());
+        List<JSONObject> results = toolResults(transport.body(1));
+        assertEquals(3, results.size());
+        assertEquals("ok", results.get(0).getString("status"));
+        assertFalse(results.get(0).has("next"));
+        assertEquals("ok", results.get(1).getString("status"));
+        assertEquals(VoiceChat.LAST_SEARCH_NEXT, results.get(1).getString("next"));
+        assertEquals("rejected", results.get(2).getString("status"));
+        assertEquals(VoiceChat.NO_MORE_SEARCHES_DETAIL, results.get(2).getString("detail"));
+    }
+
+    @Test
+    public void theSearchLimitResetsOnTheNextTurn() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"first\"}"));
+        transport.responses.add(toolCall("call_2", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"second\"}"));
+        transport.responses.add(answer("First answer."));
+        transport.responses.add(toolCall("call_3", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"third\"}"));
+        transport.responses.add(answer("Second answer."));
+        FakeSearcher searcher = new FakeSearcher();
+        VoiceChat chat = chat(transport, new FakeCommands(), new FakeContext(), searcher);
+
+        assertEquals("First answer.", chat.reply("check this twice", null));
+        assertEquals(2, searcher.requests.size());
+        assertEquals("Second answer.", chat.reply("and now this", null));
+        assertEquals("the next turn has its own searches", 3, searcher.requests.size());
+        assertEquals("third", searcher.requests.get(2).getString("query"));
+    }
+
+    @Test
+    public void aCarCommandAfterTwoSearchesStillRuns() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"first\"}"));
+        transport.responses.add(toolCall("call_2", GenAiWebSearch.TOOL_NAME,
+                "{\"query\":\"second\"}"));
+        transport.responses.add(toolCall("call_3", TOOL, "{\"intent\":\"climate.power\"}"));
+        transport.responses.add(answer("Done, and here is what I found."));
+        FakeCommands commands = new FakeCommands();
+        FakeSearcher searcher = new FakeSearcher();
+        VoiceChat chat = chat(transport, commands, new FakeContext(), searcher);
+        chat.reply("check this and turn it on", null);
+
+        assertEquals(2, searcher.requests.size());
+        assertEquals("only the search is limited", 1, commands.calls.size());
+        assertTrue(chat.commandRan());
+    }
+
+    @Test
+    public void theWeatherIsNotLimitedByTheSearchLimit() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiContext.REALTIME_TOOL_NAME,
+                "{\"mode\":\"current\"}"));
+        transport.responses.add(toolCall("call_2", GenAiContext.REALTIME_TOOL_NAME,
+                "{\"mode\":\"current\"}"));
+        transport.responses.add(toolCall("call_3", GenAiContext.REALTIME_TOOL_NAME,
+                "{\"mode\":\"current\"}"));
+        transport.responses.add(answer("It is clear."));
+        FakeContext weather = new FakeContext();
+        chat(transport, new FakeCommands(), weather, new FakeSearcher())
+                .reply("is it clear outside", null);
+
+        assertEquals("every weather call is read", 3, weather.requests.size());
+    }
+
+    @Test
     public void withoutASearchReaderTheToolsAreUnchanged() throws Exception {
         FakeTransport transport = new FakeTransport();
         transport.responses.add(answer("Hello."));
@@ -1170,6 +1296,39 @@ public class VoiceChatTest {
         return new JSONObject().put("choices", new JSONArray().put(new JSONObject()
                 .put("message", new JSONObject().put("content", JSONObject.NULL)
                         .put("tool_calls", new JSONArray().put(call(id, name, arguments))))));
+    }
+
+    /** One message carrying several tool calls at once. */
+    private static JSONObject toolCalls(JSONObject... calls) throws JSONException {
+        JSONArray all = new JSONArray();
+        for (JSONObject one : calls) all.put(one);
+        return new JSONObject().put("choices", new JSONArray().put(new JSONObject()
+                .put("message", new JSONObject().put("content", JSONObject.NULL)
+                        .put("tool_calls", all))));
+    }
+
+    /** Every tool result of the latest tool message in a request body, in order. */
+    private static List<JSONObject> toolResults(JSONObject body) throws JSONException {
+        JSONArray messages = body.getJSONArray("messages");
+        JSONObject assistant = null;
+        for (int i = messages.length() - 1; i >= 0; i--) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message != null && "assistant".equals(message.optString("role", ""))
+                    && message.has("tool_calls")) {
+                assistant = message;
+                break;
+            }
+        }
+        List<JSONObject> results = new ArrayList<>();
+        if (assistant == null) return results;
+        int wanted = assistant.getJSONArray("tool_calls").length();
+        for (int i = messages.length() - 1; i >= 0 && results.size() < wanted; i--) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message != null && "tool".equals(message.optString("role", ""))) {
+                results.add(0, new JSONObject(message.getString("content")));
+            }
+        }
+        return results;
     }
 
     private static JSONObject call(String id, String name, String arguments)

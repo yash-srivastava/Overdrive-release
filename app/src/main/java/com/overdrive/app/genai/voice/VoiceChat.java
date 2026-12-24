@@ -47,6 +47,15 @@ final class VoiceChat {
     static final int MAX_HISTORY_MESSAGES = 12;
     static final int MAX_TOOL_ROUNDS = 3;
     static final int MAX_REPLY_CHARS = 600;
+    /** Web searches per turn: more of them would spend the rounds on double-checking. */
+    static final int MAX_SEARCHES_PER_TURN = 2;
+    /** Sent with the last allowed search's result, so the model answers from what it has. */
+    static final String LAST_SEARCH_NEXT =
+            "This was the last search for this question. Answer now from the results you"
+                    + " have, and say it if they do not settle it.";
+    /** The result of a search call past the turn's limit; it is never run. */
+    static final String NO_MORE_SEARCHES_DETAIL =
+            "No more searches for this question. Answer now from the results you have.";
     /** The tool the model calls, alone, to end the conversation. */
     static final String END_TOOL_NAME = "end_conversation";
     /** A failure that took longer than this is not sent again: the driver has waited long enough. */
@@ -75,6 +84,8 @@ final class VoiceChat {
     private boolean endedThisTurn;
     /** A request was already sent a second time in the current reply(). */
     private boolean retriedThisTurn;
+    /** Web searches run in the current reply(); reset on every reply(). */
+    private int searchesThisTurn;
     /** The statuses of every command run in the current reply(), for the failure note. */
     private final List<String> turnStatuses = new ArrayList<>();
     /** Goes up on every reply(), so a command id is unique even when provider ids repeat. */
@@ -118,6 +129,7 @@ final class VoiceChat {
         commandRanThisTurn = false;
         endedThisTurn = false;
         retriedThisTurn = false;
+        searchesThisTurn = 0;
         lastToolRoundStatuses.clear();
         turnStatuses.clear();
         int turn = ++turnCounter;
@@ -320,6 +332,17 @@ final class VoiceChat {
                 return new ToolOutcome(refused("Arguments were not valid JSON."), false);
             }
             boolean weather = GenAiContext.REALTIME_TOOL_NAME.equals(name);
+            boolean nowSearch = GenAiWebSearch.TOOL_NAME.equals(name);
+            // A blank query is refused before a search counts, so it never uses one up.
+            boolean blankQuery = nowSearch && GenAiWebSearch.query(arguments).isEmpty();
+            if (nowSearch && !blankQuery && searchesThisTurn >= MAX_SEARCHES_PER_TURN) {
+                // The rounds must not all go on double-checking; the model answers now.
+                // "rejected" is the search reader's own status for a call it would not run.
+                return new ToolOutcome(result("rejected", NO_MORE_SEARCHES_DETAIL), false);
+            }
+            boolean lastSearch = nowSearch && !blankQuery
+                    && searchesThisTurn + 1 >= MAX_SEARCHES_PER_TURN;
+            if (nowSearch && !blankQuery) searchesThisTurn++;
             long startedAt = System.nanoTime();
             JSONObject result;
             try {
@@ -332,6 +355,9 @@ final class VoiceChat {
                         ? "The weather could not be read."
                         : "The search could not be completed.");
             }
+            // The last allowed search says so, whether it worked or failed. withNext copies,
+            // so a reader's own object never gains the field.
+            if (lastSearch) result = withNext(result, LAST_SEARCH_NEXT);
             long tookMs = (System.nanoTime() - startedAt) / 1_000_000L;
             logger.info("Voice chat read call: tool=" + (weather ? "weather" : "search")
                     + " status=" + result.optString("status", "") + " ms=" + tookMs);
@@ -601,6 +627,15 @@ final class VoiceChat {
 
     private static JSONObject refused(String detail) {
         return result(GenAiVoiceCommand.STATUS_REFUSED, detail);
+    }
+
+    /** A copy of {@code toolResult} with the last-search note, so the reader's own object stays as it is. */
+    private static JSONObject withNext(JSONObject toolResult, String next) {
+        try {
+            return new JSONObject(toolResult.toString()).put("next", next);
+        } catch (JSONException e) {
+            return toolResult;
+        }
     }
 
     private static JSONObject failed(String detail) {
