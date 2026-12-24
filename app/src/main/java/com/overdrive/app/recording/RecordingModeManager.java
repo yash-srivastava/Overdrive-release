@@ -3058,6 +3058,11 @@ public class RecordingModeManager {
         reconcileCameraProfile();
     }
 
+    /** The rear view in reverse wants moving pictures now, or no longer does. */
+    public void onRearViewDemandChanged() {
+        reconcileCameraProfile();
+    }
+
     /**
      * Pushed by the surveillance engine when its full-rate hold changes (an
      * event recording starts; the hold after the event runs out) so the
@@ -3395,10 +3400,12 @@ public class RecordingModeManager {
                     : UnifiedConfigManager.getBlindSpotIdleFps();
             int camDemand = camViewKeepWarmActive()
                     ? UnifiedConfigManager.getBlindSpotActiveFps() : 0;
-            int want = Math.max(bsFps, Math.max(camDemand, streamFps));
+            int rearDemand = com.overdrive.app.camera.rearview.ReverseRearView.wantsFrames()
+                    ? UnifiedConfigManager.getBlindSpotActiveFps() : 0;
+            int want = Math.max(Math.max(bsFps, rearDemand), Math.max(camDemand, streamFps));
             return new CameraIntent(false, want, false,
                     "blind-spot keep-warm (view " + (bsViewShown() ? "SHOWN" : "hidden") + ")"
-                    + (camDemand > 0 ? "+camview" : ""));
+                    + (camDemand > 0 ? "+camview" : "") + (rearDemand > 0 ? "+rear view" : ""));
         }
         // Rung 2b: camera-view overlay (show-camera) is the consumer. Renders the pano onto
         // the native SurfaceControl lane exactly like a shown blind-spot view, so it needs a

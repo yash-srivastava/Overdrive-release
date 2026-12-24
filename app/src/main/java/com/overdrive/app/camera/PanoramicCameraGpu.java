@@ -550,6 +550,12 @@ public class PanoramicCameraGpu {
     private volatile com.overdrive.app.streaming.GpuStreamScaler bsStreamScaler;
     private volatile HardwareEventRecorderGpu bsStreamEncoder;
     private volatile boolean bsLayerVisible = false;
+    // The rear view in reverse (camera.rearview, #2204): its own scaler and layer, drawn only while it shows. The
+    // counters say whether its picture moves; the GL thread alone writes them.
+    private volatile com.overdrive.app.streaming.GpuStreamScaler rearViewScaler;
+    private volatile boolean rearViewVisible = false;
+    private volatile long rearViewFrames = 0L;
+    private volatile long rearViewFrameAt = 0L;   // uptimeMillis
     // BS render diagnostics (throttled): counts PASS-1C drawFrame calls + records why
     // it was skipped, so a "card composites but stays BLACK" report can be triaged from
     // the log (is drawFrame even running? is the texture valid?) instead of guessing.
@@ -7221,6 +7227,7 @@ public class PanoramicCameraGpu {
         if (rec != null && !rec.isCpuEngine() && (recorderLaneEnabled || rec.isRecording())) return true;
         if (streamScaler != null && streamEncoder != null && streamClientProbe.getAsBoolean()) return true;
         if (bsStreamScaler != null && bsLayerVisible) return true;
+        if (rearViewScaler != null && rearViewVisible) return true;
         SurveillanceEngineGpu s = sentry;
         if (aiLaneGl != null || (s != null && s.isActive() && !s.isContinuousMode())) return true;
         return android.os.SystemClock.uptimeMillis() < gpuFrameDemandUntilMs;
@@ -8334,6 +8341,18 @@ public class PanoramicCameraGpu {
                 bsDiagSkipScaler++;
             } else {
                 bsDiagSkipUnbound++;
+            }
+            // PASS 1D: the rear view in reverse. As 1C: samples the same texture, straight to its own SurfaceControl
+            // layer, no encoder, and nothing is drawn while it's hidden. A frame counts when it could be shown.
+            com.overdrive.app.streaming.GpuStreamScaler localRearView = rearViewScaler;
+            boolean localRearVisible = rearViewVisible;
+            if (localRearView != null && (frameGpuBound || !localRearVisible)) {
+                if (localRearVisible) {
+                    if (USE_SURFACE_TEXTURE_CONSUMER) localRearView.setTextureMatrix(currentTexMatrix);
+                    localRearView.drawFrame(cameraTextureId);
+                }
+                rearViewFrames = rearViewFrames + 1L;
+                rearViewFrameAt = android.os.SystemClock.uptimeMillis();
             }
             // Throttled BS render diagnostic (~5s). Logs whether PASS 1C is actually
             // drawing the BS lane and, when not, WHY — so "card shows but black" is
@@ -12053,6 +12072,18 @@ public class PanoramicCameraGpu {
 
     /** @return the live blind-spot scaler, or null if the BS lane isn't active. */
     public com.overdrive.app.streaming.GpuStreamScaler getBsStreamScaler() { return bsStreamScaler; }
+
+    /** The rear view in reverse: what draws it (initialised on the GL thread already), or null to stop drawing it. */
+    public void setRearViewScaler(com.overdrive.app.streaming.GpuStreamScaler scaler) { this.rearViewScaler = scaler; }
+
+    /** The rear view in reverse is on the screen, so each frame is drawn into it. */
+    public void setRearViewVisible(boolean visible) { this.rearViewVisible = visible; }
+
+    /** Camera frames that could be shown in the rear view since it was set up. */
+    public long getRearViewFrames() { return rearViewFrames; }
+
+    /** When the last of {@link #getRearViewFrames} came (uptime ms). */
+    public long getRearViewFrameAt() { return rearViewFrameAt; }
 
     /** Called by GpuSurveillancePipeline when the blind-spot SurfaceControl layer
      *  transitions between shown (turn active / debug-preview) and hidden. PASS 1C
