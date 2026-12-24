@@ -1505,8 +1505,11 @@
             flex-wrap: wrap;
             justify-content: center;
             align-items: center;
-            padding: 16px 0 8px;
+            padding: 8px 0 0;
         }
+        /* Its margin is also the gap when it wraps under Prev and Next on a phone. */
+        .page-size { display: inline-flex; align-items: center; margin: 8px 0; }
+        .page-size .select-control { min-width: 84px; }
 
         .pagination-btn {
             display: inline-flex;
@@ -1817,6 +1820,7 @@
         :root[data-android-embed="1"] .select-action-btn,
         :root[data-android-embed="1"] .pagination-btn { min-height: 56px; padding: 0 24px; font-size: var(--fs-body); }
         :root[data-android-embed="1"] .pagination-info { font-size: var(--fs-body); }
+        :root[data-android-embed="1"] .page-size .select-control { min-height: 56px; font-size: var(--fs-body); }
         :root[data-android-embed="1"] .calendar-panel { max-width: 480px; }
         :root[data-android-embed="1"] .calendar-title { font-size: var(--fs-headline); }
         :root[data-android-embed="1"] .calendar-nav button { width: 56px; height: 56px; }
@@ -2049,21 +2053,22 @@
                             Prev
                         </button>
                         <span class="pagination-info" id="paginationInfo" data-i18n="events.page_initial">Page 1 of 1</span>
-                        <label class="pagination-info" for="pageSizeSelect" data-i18n="events.per_page">Per page</label>
-                        <select class="pagination-btn" id="pageSizeSelect" onchange="BYD.events.setPageSize(this.value)"
-                                aria-label="Recordings per page" data-i18n-attr="aria-label:events.per_page">
-                            <option value="12">12</option>
-                            <option value="24">24</option>
-                            <option value="48">48</option>
-                            <option value="96">96</option>
-                            <option value="200">200</option>
-                        </select>
                         <button class="pagination-btn" id="nextPageBtn" onclick="BYD.events.nextPage()" disabled data-i18n="events.next">
                             Next
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M9 18l6-6-6-6"/>
                             </svg>
                         </button>
+                        <span class="page-size">
+                            <label class="pagination-info" for="pageSizeSelect" data-i18n="events.per_page">Per page</label>
+                            <select class="select-control" id="pageSizeSelect" onchange="BYD.events.setPageSize(this.value)">
+                                <option value="12">12</option>
+                                <option value="24">24</option>
+                                <option value="48">48</option>
+                                <option value="96">96</option>
+                                <option value="200">200</option>
+                            </select>
+                        </span>
                     </div>
                     <!-- Multi-select toolbar: after the list so it can hold to the bottom of the screen -->
                     <div class="select-toolbar" id="selectToolbar" style="display:none;">
