@@ -226,10 +226,7 @@ class ServiceLauncher(
         val commands = listOf(
             // Method 1: setprop (persistent property)
             "setprop persist.sys.acc.whitelist '$packageName' 2>&1",
-            // Method 2: service call with different transaction codes
-            "service call accmodemanager 1 s16 '$packageName' 2>/dev/null",
-            "service call accmodemanager 2 s16 '$packageName' 2>/dev/null",
-            "service call accmodemanager 3 s16 '$packageName' 2>/dev/null",
+            // accmodemanager is AccSentryDaemon's: by number, one of these calls takes the app off the list again.
             // Method 3: appops
             "appops set ${com.overdrive.app.util.ShellUser.flag()} $packageName RUN_IN_BACKGROUND allow 2>/dev/null",
             "appops set ${com.overdrive.app.util.ShellUser.flag()} $packageName RUN_ANY_IN_BACKGROUND allow 2>/dev/null",
@@ -332,8 +329,8 @@ class ServiceLauncher(
     // ==================== HELPER METHODS ====================
 
     /**
-     * DiLink 5 drops commands that fail there: appops rejects the ACCESS_* names, accmodemanager and
-     * persist.sys.acc.whitelist are DiLink 3/4 only, and the appstartup/AUTO_START/BOOT_COMPLETED grants
+     * DiLink 5 drops commands that fail there: appops rejects the ACCESS_* names,
+     * persist.sys.acc.whitelist is DiLink 3/4 only, and the appstartup/AUTO_START/BOOT_COMPLETED grants
      * run daemon-side (AccSentryDaemon.applyBackgroundAccess) instead of blocking the shared ADB lane here.
      */
     private fun withoutDiLink5DeadCommands(commands: List<String>): List<String> {
@@ -341,7 +338,6 @@ class ServiceLauncher(
         val kept = commands.filterNot { command ->
             (command.startsWith("appops set ") && command.contains(" ACCESS_"))
                 || command.contains("persist.sys.acc.whitelist")
-                || command.contains("service call accmodemanager")
                 || command.contains("content://com.byd.appstartup/")
                 || command.contains(" AUTO_START allow")
                 || command.contains(" BOOT_COMPLETED allow")
