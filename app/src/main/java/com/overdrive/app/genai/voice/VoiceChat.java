@@ -1,5 +1,6 @@
 package com.overdrive.app.genai.voice;
 
+import com.overdrive.app.genai.GenAiContext;
 import com.overdrive.app.genai.GenAiRuntime;
 import com.overdrive.app.genai.GenAiVoiceCommand;
 import com.overdrive.app.logging.DaemonLogger;
@@ -14,7 +15,7 @@ import java.util.Locale;
 
 /**
  * One cloud voice turn after transcription: the heard text goes to the text model, which may
- * call the car-command tool, and a short reply comes back to be spoken.
+ * call the car-command tool or ask for the weather, and a short reply comes back to be spoken.
  *
  * <p>All HTTP goes through {@link Transport} so the JVM tests can script model replies; the
  * production transport is {@link GenAiRuntime#postChat}. A command runs at most once per call
@@ -34,6 +35,11 @@ final class VoiceChat {
         JSONObject run(JSONObject arguments, String callId);
     }
 
+    /** Answers a context request, read-only; it is not car work. */
+    interface Context {
+        JSONObject read(JSONObject arguments);
+    }
+
     private static final DaemonLogger logger = DaemonLogger.getInstance("CloudVoice");
 
     static final int MAX_HISTORY_MESSAGES = 12;
@@ -48,6 +54,8 @@ final class VoiceChat {
 
     private final Transport transport;
     private final Commands commands;
+    /** The weather tool's reader; null when the tool is not offered. */
+    private final Context context;
     private final String model;
     private final int maxTokens;
     /** The optional chat temperature; the key is omitted when it is null. */
@@ -80,8 +88,14 @@ final class VoiceChat {
 
     VoiceChat(Transport transport, Commands commands, String model, int maxTokens,
               Double temperature, String instructions) {
+        this(transport, commands, null, model, maxTokens, temperature, instructions);
+    }
+
+    VoiceChat(Transport transport, Commands commands, Context context, String model,
+              int maxTokens, Double temperature, String instructions) {
         this.transport = transport;
         this.commands = commands;
+        this.context = context;
         this.model = model == null ? "" : model;
         this.maxTokens = maxTokens;
         this.temperature = temperature;
@@ -128,7 +142,7 @@ final class VoiceChat {
                 }
                 List<String> historyIds = toolCallIds(toolCalls, turn, round);
                 history.add(assistantToolMessage(message, toolCalls, historyIds));
-                if (hasNonEndCall(toolCalls)) lastToolRoundStatuses.clear();
+                if (hasCarWork(toolCalls)) lastToolRoundStatuses.clear();
                 List<String> answeredIds = new ArrayList<>();
                 for (int i = 0; i < toolCalls.length(); i++) {
                     JSONObject call = toolCalls.optJSONObject(i);
@@ -141,8 +155,8 @@ final class VoiceChat {
                     ToolOutcome outcome = runTool(name, generatedId(turn, round, i), rawArgs,
                             providerId, answeredIds);
                     String status = outcome.result.optString("status", "");
-                    // The end call is not car work: it never decides whether the job is done.
-                    if (!END_TOOL_NAME.equals(name)) lastToolRoundStatuses.add(status);
+                    // An end call or a context call is not car work: it never decides job done.
+                    if (isCarWork(name)) lastToolRoundStatuses.add(status);
                     if (outcome.ran) {
                         commandRanThisTurn = true;
                         turnStatuses.add(status);
@@ -287,14 +301,30 @@ final class VoiceChat {
                             + "result first.";
             return new ToolOutcome(refused(detail), false);
         }
+        if (context != null && GenAiContext.REALTIME_TOOL_NAME.equals(name)) {
+            // A context call is read-only and never counted as car work.
+            JSONObject arguments = parseArguments(rawArgs);
+            if (arguments == null) {
+                return new ToolOutcome(refused("Arguments were not valid JSON."), false);
+            }
+            long startedAt = System.nanoTime();
+            JSONObject result;
+            try {
+                result = context.read(arguments);
+            } catch (RuntimeException e) {
+                result = null;
+            }
+            if (result == null) result = failed("The weather could not be read.");
+            long tookMs = (System.nanoTime() - startedAt) / 1_000_000L;
+            logger.info("Voice chat context call: status=" + result.optString("status", "")
+                    + " ms=" + tookMs);
+            return new ToolOutcome(result, false);
+        }
         if (!GenAiVoiceCommand.TOOL_NAME.equals(name)) {
             return new ToolOutcome(refused("Unknown tool."), false);
         }
-        JSONObject arguments;
-        try {
-            arguments = rawArgs == null || rawArgs.trim().isEmpty()
-                    ? new JSONObject() : new JSONObject(rawArgs);
-        } catch (JSONException e) {
+        JSONObject arguments = parseArguments(rawArgs);
+        if (arguments == null) {
             return new ToolOutcome(refused("Arguments were not valid JSON."), false);
         }
         JSONObject result;
@@ -309,6 +339,29 @@ final class VoiceChat {
         logger.info("Voice chat tool call: intent=" + (intent == null ? "unknown" : intent)
                 + " status=" + result.optString("status", ""));
         return new ToolOutcome(result, true);
+    }
+
+    /**
+     * The tool call's arguments; a blank value is an empty object, and invalid JSON is null, so
+     * the caller refuses it the same way for every tool.
+     */
+    private static JSONObject parseArguments(String rawArgs) {
+        try {
+            return rawArgs == null || rawArgs.trim().isEmpty()
+                    ? new JSONObject() : new JSONObject(rawArgs);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether a tool call is car work. The end call and the context call are not: neither
+     * decides whether the job is done.
+     */
+    private boolean isCarWork(String name) {
+        if (END_TOOL_NAME.equals(name)) return false;
+        if (context != null && GenAiContext.REALTIME_TOOL_NAME.equals(name)) return false;
+        return true;
     }
 
     /**
@@ -372,9 +425,10 @@ final class VoiceChat {
 
     /**
      * The realtime tool declaration in chat-completions shape, keeping name, text and schema.
-     * With {@code intentOnly}, a copy of the schema requires only {@code intent}.
+     * With {@code intentOnly}, a copy of the schema requires only {@code intent}. The weather
+     * tool is added last, and only when a context was given.
      */
-    private static JSONArray chatTools(boolean intentOnly) throws JSONException {
+    private JSONArray chatTools(boolean intentOnly) throws JSONException {
         JSONObject tool = GenAiVoiceCommand.openAiTool();
         JSONObject parameters = tool.optJSONObject("parameters");
         if (intentOnly && parameters != null) {
@@ -388,6 +442,7 @@ final class VoiceChat {
                         .put("description", tool.optString("description", ""))
                         .put("parameters", parameters == null ? new JSONObject() : parameters)));
         tools.put(endTool());
+        if (context != null) tools.put(VoiceContext.tool());
         return tools;
     }
 
@@ -435,14 +490,12 @@ final class VoiceChat {
         return arguments.optString("goodbye", "").trim();
     }
 
-    /** Whether the answer holds at least one call that is not the end call. */
-    private static boolean hasNonEndCall(JSONArray toolCalls) {
+    /** Whether the answer holds at least one call that is car work. */
+    private boolean hasCarWork(JSONArray toolCalls) {
         for (int i = 0; i < toolCalls.length(); i++) {
             JSONObject call = toolCalls.optJSONObject(i);
             JSONObject function = call == null ? null : call.optJSONObject("function");
-            if (function != null && !END_TOOL_NAME.equals(function.optString("name", ""))) {
-                return true;
-            }
+            if (function != null && isCarWork(function.optString("name", ""))) return true;
         }
         return false;
     }

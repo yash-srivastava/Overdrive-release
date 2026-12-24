@@ -358,6 +358,33 @@ public class CloudVoiceWebSocketTest {
     }
 
     @Test
+    public void theCloudNoteOffersTheWeatherAndKeepsTheSharingSwitches() throws Exception {
+        String source = readSource("src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java",
+                "app/src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java");
+        int note = source.indexOf("CLOUD_NOTE =");
+        int active = source.indexOf("ACTIVE =");
+        assertTrue("CLOUD_NOTE not found in the source", note >= 0);
+        assertTrue("the note must name the context tool",
+                source.indexOf("GenAiContext.REALTIME_TOOL_NAME", note) > note
+                        && source.indexOf("GenAiContext.REALTIME_TOOL_NAME", note) < active);
+        assertTrue("the note must name the weather mode",
+                source.indexOf("GenAiContext.WEATHER", note) > note);
+        assertTrue("the note must still say there is no web search",
+                source.indexOf("no web search", note) > note);
+        assertTrue("the note must say there is no vehicle data tool, not no vehicle data",
+                source.indexOf("no other vehicle data tool", note) > note);
+        int create = source.indexOf("conversation = CloudVoiceConversation.create(");
+        assertTrue("the create call not found", create > 0);
+        int createEnd = source.indexOf("events);", create);
+        int vehicleSwitch = source.indexOf("voice.shareVehicleState,", create);
+        int locationSwitch = source.indexOf("voice.shareLocationWithAi,", create);
+        assertTrue("voice.shareVehicleState must reach create",
+                vehicleSwitch > create && vehicleSwitch < createEnd);
+        assertTrue("voice.shareLocationWithAi must reach create",
+                locationSwitch > vehicleSwitch && locationSwitch < createEnd);
+    }
+
+    @Test
     public void speaksAsNotePicksTheGenderWording() {
         String male = CloudVoiceWebSocket.speaksAsNote("male");
         assertTrue(male.contains("male assistant"));

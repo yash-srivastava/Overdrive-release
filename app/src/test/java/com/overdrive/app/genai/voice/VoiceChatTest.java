@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import com.overdrive.app.genai.GenAiContext;
 import com.overdrive.app.genai.GenAiRuntime;
 import com.overdrive.app.genai.GenAiVoiceCommand;
 
@@ -820,12 +821,201 @@ public class VoiceChatTest {
         assertTrue(chat.jobDone());
     }
 
+    // ── the weather tool ────────────────────────────────────────────────────────
+
+    @Test
+    public void theWeatherToolIsOfferedOnlyWithAContext() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(answer("Hello."));
+        chat(transport, new FakeCommands()).reply("hi", null);
+        JSONArray tools = transport.body(0).getJSONArray("tools");
+        assertEquals("a chat without a context offers two tools", 2, tools.length());
+        assertEquals(TOOL, tools.getJSONObject(0).getJSONObject("function").getString("name"));
+        assertEquals(VoiceChat.END_TOOL_NAME,
+                tools.getJSONObject(1).getJSONObject("function").getString("name"));
+
+        transport.reset();
+        transport.responses.add(answer("Hello."));
+        chat(transport, new FakeCommands(), new FakeContext()).reply("hi", null);
+        tools = transport.body(0).getJSONArray("tools");
+        assertEquals(3, tools.length());
+        assertEquals(TOOL, tools.getJSONObject(0).getJSONObject("function").getString("name"));
+        assertEquals(VoiceChat.END_TOOL_NAME,
+                tools.getJSONObject(1).getJSONObject("function").getString("name"));
+        JSONObject weather = tools.getJSONObject(2).getJSONObject("function");
+        assertEquals(GenAiContext.REALTIME_TOOL_NAME, weather.getString("name"));
+        assertEquals("[\"weather\"]",
+                weather.getJSONObject("parameters").getJSONObject("properties")
+                        .getJSONObject("mode").getJSONArray("enum").toString());
+    }
+
+    @Test
+    public void aWeatherCallThenAnAnswerReadsTheContextOnceAndRunsNoCommand() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiContext.REALTIME_TOOL_NAME,
+                "{\"mode\":\"weather\"}"));
+        transport.responses.add(answer("It is sunny."));
+        FakeCommands commands = new FakeCommands();
+        FakeContext context = new FakeContext();
+        VoiceChat chat = chat(transport, commands, context);
+        assertEquals("It is sunny.", chat.reply("how is the weather", null));
+        assertEquals("the context is read once", 1, context.requests.size());
+        assertTrue("no car command runs", commands.calls.isEmpty());
+        assertFalse("a context call is not a command", chat.commandRan());
+        assertFalse("no car work and no end call", chat.jobDone());
+
+        JSONArray messages = transport.body(1).getJSONArray("messages");
+        JSONObject tool = lastToolMessage(messages);
+        assertNotNull("round 2 must carry the tool result", tool);
+        assertEquals("call_1", tool.getString("tool_call_id"));
+        assertEquals("ok", new JSONObject(tool.getString("content")).getString("status"));
+        assertEquals("the same id must be on the assistant call",
+                "call_1", assistantToolCallId(messages, 0));
+    }
+
+    @Test
+    public void aCommandThenTheWeatherIsJobDone() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", TOOL, "{\"intent\":\"climate.power\"}"));
+        transport.responses.add(toolCall("call_2", GenAiContext.REALTIME_TOOL_NAME,
+                "{\"mode\":\"weather\"}"));
+        transport.responses.add(answer("Done, and it is sunny."));
+        FakeCommands commands = new FakeCommands();
+        FakeContext context = new FakeContext();
+        VoiceChat chat = chat(transport, commands, context);
+        chat.reply("turn it on and how is the weather", null);
+        assertEquals(1, commands.calls.size());
+        assertEquals(1, context.requests.size());
+        assertTrue(chat.jobDone());
+    }
+
+    @Test
+    public void theWeatherThenACommandIsJobDone() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiContext.REALTIME_TOOL_NAME,
+                "{\"mode\":\"weather\"}"));
+        transport.responses.add(toolCall("call_2", TOOL, "{\"intent\":\"climate.power\"}"));
+        transport.responses.add(answer("It is sunny, and done."));
+        FakeCommands commands = new FakeCommands();
+        FakeContext context = new FakeContext();
+        VoiceChat chat = chat(transport, commands, context);
+        chat.reply("how is the weather and turn it on", null);
+        assertEquals(1, commands.calls.size());
+        assertEquals(1, context.requests.size());
+        assertTrue(chat.jobDone());
+    }
+
+    @Test
+    public void aRefusedCommandBesideTheWeatherIsNotDone() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", TOOL, "{\"intent\":\"climate.power\"}"));
+        transport.responses.add(toolCall("call_2", GenAiContext.REALTIME_TOOL_NAME,
+                "{\"mode\":\"weather\"}"));
+        transport.responses.add(answer("It is sunny; that did not work."));
+        FakeCommands commands = new FakeCommands();
+        commands.status = GenAiVoiceCommand.STATUS_REFUSED;
+        FakeContext context = new FakeContext();
+        VoiceChat chat = chat(transport, commands, context);
+        chat.reply("turn it on and how is the weather", null);
+        assertFalse("the last car work was refused", chat.jobDone());
+    }
+
+    @Test
+    public void aContextThatThrowsIsAFailedResultAndTheTurnStillAnswers() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiContext.REALTIME_TOOL_NAME,
+                "{\"mode\":\"weather\"}"));
+        transport.responses.add(answer("I cannot read the weather."));
+        FakeCommands commands = new FakeCommands();
+        FakeContext context = new FakeContext();
+        context.throwOnRead = true;
+        VoiceChat chat = chat(transport, commands, context);
+        assertEquals("I cannot read the weather.", chat.reply("how is the weather", null));
+        assertEquals(1, context.requests.size());
+        assertTrue(commands.calls.isEmpty());
+        assertEquals("failed", lastToolStatus(transport.body(1)));
+        assertEquals("The weather could not be read.", lastToolDetail(transport.body(1)));
+    }
+
+    @Test
+    public void invalidWeatherArgumentsAreRefusedAndTheContextIsNotRead() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiContext.REALTIME_TOOL_NAME, "not json"));
+        transport.responses.add(answer("Sorry."));
+        FakeCommands commands = new FakeCommands();
+        FakeContext context = new FakeContext();
+        chat(transport, commands, context).reply("go", null);
+        assertTrue("the context is never read", context.requests.isEmpty());
+        assertEquals("refused", lastToolStatus(transport.body(1)));
+        assertEquals("Arguments were not valid JSON.", lastToolDetail(transport.body(1)));
+    }
+
+    @Test
+    public void theWeatherToolWithoutAContextIsRefusedAsUnknown() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(toolCall("call_1", GenAiContext.REALTIME_TOOL_NAME,
+                "{\"mode\":\"weather\"}"));
+        transport.responses.add(answer("Sorry."));
+        FakeCommands commands = new FakeCommands();
+        chat(transport, commands).reply("go", null);
+        assertTrue(commands.calls.isEmpty());
+        assertEquals("refused", lastToolStatus(transport.body(1)));
+        assertEquals("Unknown tool.", lastToolDetail(transport.body(1)));
+    }
+
+    @Test
+    public void theFallbackStillOffersTheWeatherTool() throws Exception {
+        FakeTransport transport = new FakeTransport();
+        transport.responses.add(answer("unused"));
+        transport.responses.add(answer("ok"));
+        transport.failAt = 0;
+        transport.failStatus = 400;
+        transport.failMessage = "tool call validation failed: missing properties: 'goal'";
+        VoiceChat chat = chat(transport, new FakeCommands(), new FakeContext());
+        assertEquals("ok", chat.reply("hi", null));
+        assertEquals(2, transport.bodies.size());
+        JSONArray tools = transport.body(1).getJSONArray("tools");
+        assertEquals(3, tools.length());
+        assertEquals(GenAiContext.REALTIME_TOOL_NAME,
+                tools.getJSONObject(2).getJSONObject("function").getString("name"));
+        JSONArray required = runToolParameters(transport.body(1)).getJSONArray("required");
+        assertEquals(1, required.length());
+        assertEquals("intent", required.getString(0));
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────
 
     private static VoiceChat chat(FakeTransport transport, VoiceChat.Commands commands) {
         VoiceChat chat = new VoiceChat(transport, commands, "text-model", 512, INSTRUCTIONS);
         chat.retryPauseMs = 0;
         return chat;
+    }
+
+    private static VoiceChat chat(FakeTransport transport, VoiceChat.Commands commands,
+            VoiceChat.Context context) {
+        VoiceChat chat = new VoiceChat(transport, commands, context, "text-model", 512, null,
+                INSTRUCTIONS);
+        chat.retryPauseMs = 0;
+        return chat;
+    }
+
+    private static String assistantToolCallId(JSONArray messages, int index)
+            throws JSONException {
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject message = messages.optJSONObject(i);
+            if ("assistant".equals(message.optString("role", "")) && message.has("tool_calls")) {
+                return message.getJSONArray("tool_calls").getJSONObject(index).getString("id");
+            }
+        }
+        return null;
+    }
+
+    private static JSONObject lastToolMessage(JSONArray messages) {
+        for (int i = messages.length() - 1; i >= 0; i--) {
+            JSONObject message = messages.optJSONObject(i);
+            if ("tool".equals(message.optString("role", ""))) return message;
+        }
+        return null;
     }
 
     private static JSONObject answer(String text) throws JSONException {
@@ -912,6 +1102,27 @@ public class VoiceChatTest {
                 throw new GenAiRuntime.GenAiException(400, "provider_error", "no scripted reply");
             }
             return responses.get(at);
+        }
+    }
+
+    /** Records the arguments it was given and returns a settable weather context. */
+    private static final class FakeContext implements VoiceChat.Context {
+        final List<JSONObject> requests = new ArrayList<>();
+        boolean throwOnRead;
+        JSONObject result;
+
+        @Override
+        public JSONObject read(JSONObject arguments) {
+            requests.add(arguments);
+            if (throwOnRead) throw new IllegalStateException("scripted failure");
+            if (result != null) return result;
+            try {
+                return new JSONObject().put("status", "ok")
+                        .put("context", new JSONObject().put("mode", GenAiContext.WEATHER)
+                                .put("data", new JSONObject().put("summary", "Clear")));
+            } catch (JSONException e) {
+                throw new AssertionError(e);
+            }
         }
     }
 
