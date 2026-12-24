@@ -20,7 +20,7 @@ public final class BluetoothConnectionStateReader {
     private static final int STATE_OFF = 10, STATE_TURNING_ON = 11,
             STATE_ON = 12, STATE_TURNING_OFF = 13;
     // IBluetooth state is a mask: connected=1, encrypted BR/EDR=2, encrypted LE=4.
-    private static final int KNOWN_CONNECTION_MASK = 1 | 2 | 4;
+    private static final int ENCRYPTED_MASK = 2 | 4, KNOWN_CONNECTION_MASK = 1 | ENCRYPTED_MASK;
 
     private BluetoothConnectionStateReader() {}
 
@@ -28,11 +28,14 @@ public final class BluetoothConnectionStateReader {
         public final boolean connectionReadKnown, radioReadKnown, radioOn;
         public final String connectionState, connectionModeGeneration, reason;
         public final long connectionObservedAtElapsedMs;
+        /** A link is up but not encrypted yet, so nothing proves it is the phone. */
+        public final boolean unprovenLink;
         private final String committedMode;
 
-        private Snapshot(boolean known, String state, boolean radioKnown,
+        private Snapshot(boolean known, String state, boolean unprovenLink, boolean radioKnown,
                 boolean radioOn, long observed, String generation, String mode, String reason) {
             connectionReadKnown = known;
+            this.unprovenLink = unprovenLink;
             connectionState = state;
             radioReadKnown = radioKnown;
             this.radioOn = radioOn;
@@ -47,7 +50,7 @@ public final class BluetoothConnectionStateReader {
         }
 
         public static Snapshot unknown(String reason) {
-            return new Snapshot(false, "unknown", false, false, -1, "", "", reason);
+            return new Snapshot(false, "unknown", false, false, false, -1, "", "", reason);
         }
 
         public boolean matchesCommittedMode(DiLink5Platform.ActiveModeSnapshot mode) {
@@ -81,6 +84,9 @@ public final class BluetoothConnectionStateReader {
         Class<?> deviceType();
         String deviceAddress(Object device) throws Exception;
         long elapsedRealtime();
+        /** Whether this car's Bluetooth service has ever reported a link as encrypted. */
+        default boolean reportsEncryption() { return false; }
+        default void encryptionReported() {}
         default Object attributionSource() throws Exception { return null; }
         default Class<?> attributionType() throws Exception {
             return BluetoothNativeCall.frameworkAttributionType();
@@ -96,7 +102,7 @@ public final class BluetoothConnectionStateReader {
         int radioBefore = -1, radioAfter = -1;
         long observed = -1;
         String state = "unknown", reason = "connection_state_unavailable";
-        boolean nativeKnown = false, bindingHealthy = false;
+        boolean nativeKnown = false, bindingHealthy = false, unproven = false;
         try {
             if (!environment.authorized()) return Snapshot.unknown("monitor_disabled");
             if (trustedAddress == null
@@ -137,7 +143,11 @@ public final class BluetoothConnectionStateReader {
                     if (!(raw instanceof Integer)
                             || (Integer) raw < 0 || (((Integer) raw) & ~KNOWN_CONNECTION_MASK) != 0)
                         throw new IllegalStateException("Bluetooth connection state unavailable");
-                    state = ((Integer) raw) == 0 ? "disconnected" : "connected";
+                    boolean encrypted = (((Integer) raw) & ENCRYPTED_MASK) != 0;
+                    if (encrypted) environment.encryptionReported();
+                    // Only the pairing key makes a link encrypted; an address alone can be imitated.
+                    unproven = ((Integer) raw) != 0 && !encrypted && environment.reportsEncryption();
+                    state = ((Integer) raw) == 0 || unproven ? "disconnected" : "connected";
                     // Pairing can be revoked while the native query is in flight.
                     nativeKnown = trustedPeer(paired.invoke(service, source), peerType,
                             trustedAddress, environment) != null;
@@ -172,7 +182,7 @@ public final class BluetoothConnectionStateReader {
         else if (!sameMode) reason = "connection_mode_changed";
         else if (!radioOn) reason = radioKnown ? "radio_off" : "radio_state_unavailable";
         else if (!sameAdapter || !bindingHealthy) reason = "connection_binding_changed";
-        return new Snapshot(known, known ? state : "unknown", radioKnown, radioOn,
+        return new Snapshot(known, known ? state : "unknown", known && unproven, radioKnown, radioOn,
                 observed, sameMode ? before.generation : "", sameMode ? before.mode : "", reason);
     }
 
@@ -209,6 +219,8 @@ public final class BluetoothConnectionStateReader {
     }
 
     private static final class AndroidEnvironment implements Environment {
+        private static final String PREFS = "bluetooth_link_proof", REPORTED = "reportsEncryption";
+        private static volatile Boolean reportsEncryption;
         private final BluetoothAdapter adapter;
         private final Context context;
         private final BooleanSupplier authorized;
@@ -247,6 +259,16 @@ public final class BluetoothConnectionStateReader {
             return ((BluetoothDevice) device).getAddress();
         }
         @Override public long elapsedRealtime() { return SystemClock.elapsedRealtime(); }
+        @Override public boolean reportsEncryption() {
+            if (reportsEncryption == null && context != null) reportsEncryption = context
+                    .getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(REPORTED, false);
+            return Boolean.TRUE.equals(reportsEncryption);
+        }
+        @Override public void encryptionReported() {
+            if (reportsEncryption() || context == null) return;
+            reportsEncryption = true;
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(REPORTED, true).apply();
+        }
         @Override public Object attributionSource() throws Exception {
             return BluetoothNativeCall.attributionSource(context);
         }
