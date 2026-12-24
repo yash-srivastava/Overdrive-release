@@ -1915,7 +1915,15 @@ public class AccSentryDaemon {
 
                 // === STRATEGY 1: Load real system stub via Class.forName ===
                 try {
-                    Class<?> stubClass = Class.forName("android.os.IAccModeManager$Stub");
+                    // Use the runtime descriptor and framework loader. A literal
+                    // Class.forName on the app's compile-time stub can be rewritten
+                    // by R8 to the obfuscated app class instead of the OEM class.
+                    String descriptor = binder.getInterfaceDescriptor();
+                    if (!"android.os.IAccModeManager".equals(descriptor)) {
+                        throw new ClassNotFoundException("Unexpected ACC manager interface");
+                    }
+                    Class<?> stubClass = Class.forName(
+                            descriptor + "$Stub", false, IBinder.class.getClassLoader());
                     Method asInterface = stubClass.getMethod("asInterface", IBinder.class);
                     Object manager = asInterface.invoke(null, binder);
 
