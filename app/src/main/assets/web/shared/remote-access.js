@@ -220,6 +220,7 @@ var RemoteAccess = (function () {
         renderRoster();
         renderSafeZoneChoices();
         if (state.ready) renderSignal();
+        renderSimple();
     }
 
     function applyConfig(config) {
@@ -557,7 +558,8 @@ var RemoteAccess = (function () {
         el('remoteAccessPage').classList.toggle('ra-advanced-mode', advanced);
         if (!advanced) stopBleProbe();
         text('raCalibrationDetail', advanced && !(state.config && state.config.advancedMode) ?
-            tr('calibration_save_advanced', 'Save Advanced mode before capturing your phone signal.') :
+            uiMode() ? tr('calibration_save_own', 'Save your own signal settings before capturing your phone signal.') :
+                tr('calibration_save_advanced', 'Save Advanced mode before capturing your phone signal.') :
             tr('calibration_detail', 'Captures fill this phone\'s draft thresholds. Edit them as needed, then Save rules.'));
     }
     function toggleAdvanced() {
@@ -1594,6 +1596,7 @@ var RemoteAccess = (function () {
     }
     function acceptStatus(data, forceConfig) {
         if (!data || !data.config) throw new Error(tr('status_incomplete', 'Vehicle returned an incomplete proximity status.'));
+        simple.offline = false; simple.reason = '';
         if (typeof data.sessionId === 'string' && data.sessionId) {
             if (state.retiredSessions.indexOf(data.sessionId) !== -1) return;
             if (state.serverSessionId && state.serverSessionId !== data.sessionId) {
@@ -1608,6 +1611,8 @@ var RemoteAccess = (function () {
         // A pre-save status read can arrive after the newer config response.
         // Never let that older snapshot turn monitoring back on.
         if (finite(data.sequence) && finite(state.sequence) && data.sequence < state.sequence) return;
+        // Any accepted reply proves the car is reachable; with proximity off no poll follows to say so.
+        state.failures = 0;
         var wasEnabled = state.enabled;
         state.status = data; state.config = copy(data.config); state.savedConfig = data.savedConfig || data.config; state.receivedAt = Date.now();
         if (Object.prototype.hasOwnProperty.call(data, 'bluetooth')) updateBluetoothStatus(data.bluetooth, false);
@@ -1645,6 +1650,7 @@ var RemoteAccess = (function () {
         if (!state.enabled) stopLive();
         else if (visible()) startLive();
         syncVehiclePreview();
+        renderSimple();
     }
 
     function captureVehiclePoster(canvas) {
@@ -1715,6 +1721,10 @@ var RemoteAccess = (function () {
     function syncVehiclePreview(oneShot) {
         if (!window.OverdriveAppShell || !OverdriveAppShell.mountVehicleCanvas) return;
         if (!visible()) { abortVehicleArt(); disposeVehiclePreview(); return; }
+        if (!previewShown()) {
+            if (state.modelHandle) { abortVehicleArt(); disposeVehiclePreview(); state.cachePreviewTried = state.offRenderTried = false; }
+            return;
+        }
         if (!state.enabled && state.modelPosterValid) {
             if (state.modelHandle) disposeVehiclePreview();
             return;
@@ -1787,7 +1797,7 @@ var RemoteAccess = (function () {
         if (!isLive() || state.liveRequest || state.pollTimer !== null) return;
         syncVehiclePreview();
         if (state.ageTimer === null) state.ageTimer = setInterval(function () {
-            if (isLive()) { renderSignal(); renderSafeZoneStatus(); }
+            if (isLive()) { renderSignal(); renderSafeZoneStatus(); renderSimple(); }
         }, 1000);
         poll();
     }
@@ -1818,9 +1828,12 @@ var RemoteAccess = (function () {
                 schedulePoll(250, generation);
             } else {
                 state.failures++;
+                // The server's own reason, when it gave one.
+                try { simple.reason = serverText(JSON.parse(request.responseText), 'error', ''); } catch (ignored) { simple.reason = ''; }
                 setStreamLabel('stream_reconnecting', 'Reconnecting', false);
                 renderSignal();
                 renderSafeZoneStatus();
+                renderSimple();
                 schedulePoll(Math.min(10000, 1500 * state.failures), generation);
             }
         }
@@ -1852,12 +1865,18 @@ var RemoteAccess = (function () {
             if (mutation === state.mutation) acceptStatus(data, !state.dirty);
         }).catch(function (err) {
             if (mutation !== state.mutation) return;
-            error(err.message); setStreamLabel('stream_status_unavailable', 'Status unavailable', false);
+            // The new interface says it on its own line, with Try again.
+            if (!uiMode()) error(err.message);
+            setStreamLabel('stream_status_unavailable', 'Status unavailable', false);
+            simple.offline = true; simple.reason = err.status ? err.message : ''; renderSimple();
         });
     }
     function refreshAll() {
         el('raRefreshBtn').disabled = true;
-        return Promise.all([refresh(), refreshDevices().catch(function (err) { error(err.message); }), refreshSafeZones()])
+        return Promise.all([refresh(), refreshDevices().catch(function (err) {
+            // The new interface has its own line for no connection, and "Add a phone" shows its own reason.
+            if (!uiMode()) error(err.message);
+        }), refreshSafeZones()])
             .then(function () { el('raRefreshBtn').disabled = state.saving; });
     }
     // The car's own reason when it did not apply the master switch.
@@ -2014,6 +2033,7 @@ var RemoteAccess = (function () {
     function relocalize() {
         updateBleProbeControls();
         renderBluetoothStatus();
+        renderSimple();
         if (state.streamLabel) setStreamLabel(state.streamLabel[0], state.streamLabel[1], state.streamLabel[2]);
         if (!state.ready || !state.status) { drawChart(); return; }
         var data = state.status;
@@ -2099,6 +2119,514 @@ var RemoteAccess = (function () {
         scanBleProbe(bleProbeSession);
     }
 
+    // ── New interface (#1944): one switch, one line, who opens the car, what it does. ──
+    // Every tap posts only its own keys and shows what the car answered; Save rules stays the advanced form's.
+    var simple = { offline: false, reason: '', stopped: '', staleSince: 0, adding: false, addState: '', action: null, phonesDrawn: '', custom: '', reading: false, focus: '' };
+    var SIMPLE_FAULT_MS = 8000;
+    // Blocked commands that leave the car open. The other reasons are routine (expired reading, cooldown, phone near).
+    var SIMPLE_BLOCKED = { close_all_doors: 1, doors_unavailable: 1, lock_state_unknown: 1, lock_state_expired_before_command: 1,
+        phones_must_confirm_away: 1 };
+    var SIMPLE_DRAFT = { unlockEnabled: 'raUnlockOnArrival', lockEnabled: 'raLockOnDeparture', dryRun: 'raLearningMode',
+        keyFobEnabled: 'raKeyFobEnabled', keyFobLockEnabled: 'raKeyFobLockEnabled', lockWithKeyInside: 'raLockWithKeyInside',
+        phonePriority: 'raPhonePriority' };
+
+    function uiMode() { return document.documentElement.getAttribute('data-od-ui') || ''; }
+    /** The 3D preview is worth its GPU time only where it can be seen. */
+    function previewShown() {
+        var ui = uiMode(), fold = el('raLiveFold');
+        return !ui || ui === 'advanced' && !!fold && !fold.classList.contains('is-collapsed');
+    }
+    function savedPhones() {
+        return state.savedConfig && Array.isArray(state.savedConfig.phones) ? state.savedConfig.phones : [];
+    }
+    function sameAddress(a, b) { return String(a).toUpperCase() === String(b).toUpperCase(); }
+    function phoneLabel(phone, list) {
+        var name = phone.name || tr('approved_phone', 'Approved phone');
+        var twin = list.some(function (other) { return !sameAddress(other.address, phone.address) && (other.name || '') === (phone.name || ''); });
+        return twin ? name + ' (' + String(phone.address).slice(-5).replace(':', '') + ')' : name;
+    }
+    function simpleFacts() {
+        var config = state.config, status = state.status, caps = status.capabilities || {};
+        var on = supports('bluetooth') ? savedPhones().filter(function (phone) { return phone.enabled; }) : [];
+        var f = { on: state.enabled, phones: on, phone: on.length > 0, key: supports('keyFob') && config.keyFobEnabled === true };
+        f.live = f.on && config.dryRun === false;
+        f.keyCanLock = supports('keyFob') && supports('keyFobLock') &&
+            (caps.keyFobD50fExperiment !== true || config.keyFobD50fLock === true);
+        f.keyLocks = f.key && f.keyCanLock && config.keyFobLockEnabled === true;
+        // With only the key, the Lock switch stands for both engine settings.
+        f.keyOnly = f.key && !f.phone;
+        f.unlock = config.unlockEnabled === true;
+        f.lock = config.lockEnabled === true && (!f.keyOnly || f.keyLocks);
+        f.source = f.phone || f.key;
+        f.acts = f.unlock || f.lock;
+        f.unavailable = actionsLocked() || !supports('bluetooth') && !supports('keyFob');
+        f.radioOff = f.phone && !(status.runtime && status.runtime.bluetoothRuntime && status.runtime.bluetoothRuntime.safeZoneDisabled) &&
+            !!(window.BYD && BYD.utils && BYD.utils.bluetoothStatus) &&
+            BYD.utils.bluetoothStatus(state.bluetooth, Math.max(0, Date.now() - state.bluetoothReceivedAt), state.bluetoothTransportStale).state === 'off';
+        // The car clears this only while proximity is on.
+        f.keyInside = f.on && !!(status.keyFob && status.keyFob.keyInsideLocked);
+        var paired = Array.isArray(status.devices) && status.devices.length ? status.devices : state.devices;
+        f.lost = paired.length ? f.phones.filter(function (phone) {
+            return !paired.some(function (device) { return sameAddress(device.address, phone.address); });
+        })[0] : null;
+        return f;
+    }
+    function isToday(ms) { return finite(ms) && new Date(ms).toDateString() === new Date().toDateString(); }
+    function clockText(ms) {
+        var lang = window.BYD && BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : undefined;
+        var clock = window.BYD && BYD.clock ? BYD.clock.options : function (o) { return o; };
+        return new Date(ms).toLocaleTimeString(lang, clock({ hour: '2-digit', minute: '2-digit' }));
+    }
+    /** Today's last command, unless the settings changed since: an older result says nothing about them. */
+    function lastCommand() {
+        var action = state.status.lastAction, changed = 0;
+        if (!action || !action.status || !isToday(action.timestampMs)) return null;
+        (state.status.events || []).forEach(function (event) {
+            if (event.type === 'settings' && event.timestampMs > changed) changed = event.timestampMs;
+        });
+        return action.timestampMs > changed ? action : null;
+    }
+    function commandProblem(f) {
+        var action = lastCommand();
+        if (!action) return null;
+        var lock = action.action === 'lock', status = action.status, time = { time: clockText(action.timestampMs) };
+        if (!(lock ? f.lock : f.unlock)) return null;
+        var key = action.reasonKey;
+        var reason = serverText(action, 'reason');
+        if (status === 'failed' || status === 'blocked' && Object.prototype.hasOwnProperty.call(SIMPLE_BLOCKED, key)) return {
+            line: lock ? tr('simple_not_locked', 'Not locked at {time}.', time) : tr('simple_not_unlocked', 'Not unlocked at {time}.', time),
+            text: (reason ? reason.replace(/[.\s]+$/, '') + '. ' : '') + tr('simple_check_car', 'Check your car.') };
+        // The driver opened the car first: nothing to check.
+        if (key === 'unlocked_by_key_button' || key === 'unlocked_by_door_handle') return null;
+        if (status === 'unconfirmed' || status === 'cloud_acknowledged' || status === 'sent') return {
+            line: lock ? tr('simple_lock_unconfirmed', 'Lock not confirmed at {time}.', time) :
+                tr('simple_unlock_unconfirmed', 'Unlock not confirmed at {time}.', time),
+            text: tr('simple_check_car', 'Check your car.') };
+        return null;
+    }
+    function keyDetectorFailed() {
+        var fob = state.status.keyFob || {};
+        return fob.active !== true && ['receiver_unavailable', 'table_unavailable', 'registration_failed', 'cleanup_failed',
+            'unsupported_platform', 'unavailable', 'collector_stale', 'disabled', 'waiting_for_vehicle'].indexOf(fob.reason || fob.sourceStatus) !== -1;
+    }
+    /** First match wins: { line, text, button, action, fault }. */
+    function simpleView(f) {
+        var again = [tr('simple_check_again', 'Check again'), refreshAll], retry = [tr('simple_try_again', 'Try again'), refreshAll];
+        function view(line, text, button, fault) {
+            return { line: line, text: text || '', button: button ? button[0] : '', action: button ? button[1] : null, fault: !!fault };
+        }
+        if (simple.offline || state.failures > 1)
+            return view(tr('simple_unreachable', "Can't reach the car."), simple.reason || tr('simple_paused', 'Changes are paused.'), retry);
+        if (!state.ready) return view(tr('simple_checking', 'Checking…'));
+        if (state.saving) return view(simple.reading ? tr('simple_checking', 'Checking…') : tr('simple_saving', 'Saving…'));
+        if (f.unavailable) return view(f.on ? tr('simple_detect_only', 'Detection only. This car does not lock or unlock by itself.') :
+            tr('simple_unavailable', 'Not available on this car.'));
+        var unpaired = f.lost ? tr('simple_unpaired', 'Pair {name} with the car again, or switch it off here.', { name: phoneLabel(f.lost, savedPhones()) }) : '';
+        if (!f.on && simple.stopped) return view(simple.stopped === 'start' ?
+            tr('simple_not_started', 'Could not turn on. Your car will not lock or unlock.') :
+            tr('simple_stopped', 'This switched off. Your car will not lock or unlock.'), unpaired || failureText(state.status),
+            [tr('simple_turn_on_again', 'Turn on again'), function () { simpleMaster(true); }], true);
+        var config = state.config, status = state.status, zones = status.safeZones || {};
+        var keepOn = [tr('simple_keep_on', 'Keep it on'), simpleKeepOn];
+        var keepText = tr('simple_bluetooth_ask', "Keep the car's Bluetooth on while parked? Calls and music may stay connected.");
+        var phoneReady = f.phone && !f.lost && config.keepBluetoothOn === true && !f.radioOff && !(zones.unlock && zones.unlock.allowed === false) && !!(status.runtime && status.runtime.collectorFresh);
+        if (f.keyInside) return view(f.live && f.unlock && phoneReady && !status.blockedBy ?
+            tr('simple_key_inside_phone', 'Your key is locked inside. Open the car with your phone.') :
+            tr('simple_key_inside', 'Your key is locked inside. Use a spare key or the BYD app.'), '', null, true);
+        if (!f.on) {
+            if (!f.source) return view(supports('bluetooth') ? tr('simple_off_no_phone', 'Off. Choose a phone to start.') :
+                tr('simple_off_no_key', 'Off. Turn on “Use my car key” to start.'));
+            if (!f.acts) return view(tr('simple_off_no_action', 'Off. Choose unlock or lock below.'));
+            if (unpaired) return view(tr('simple_off', 'Off.'), unpaired, again);
+            return f.phone && config.keepBluetoothOn !== true ? view(tr('simple_off', 'Off.'), keepText, keepOn) : view(tr('simple_off', 'Off.'));
+        }
+        if (status.blockedBy === 'service_mode')
+            return view(tr('simple_service_mode', 'Paused by Service Mode. Your car will not lock or unlock.'), '', null, true);
+        if (status.blockedBy === 'low_battery')
+            return view(tr('simple_low_battery', 'Paused: the battery is low. Your car will not lock or unlock.'), '', null, true);
+        if (status.blockedBy) return view(tr('simple_car_on_only', 'Not working: Sentry is set to run only while the car is on.'), '', null, true);
+        if (!f.source) return view(tr('simple_no_source', 'Not working. Choose a phone or use your car key.'), '', null, true);
+        if (!f.acts) return view(tr('simple_nothing', 'On, but nothing to do. Choose below.'), '', null, true);
+        // What is left when the phones cannot work.
+        var rest = f.key && keyDetectorFailed() ? tr('simple_not_working', 'Not working right now.') :
+            !f.key || !f.live || !f.unlock && !f.keyLocks ? tr('simple_phone_not_working', "Your phone won't work yet.") :
+            config.lockEnabled === true && !f.keyLocks ? tr('simple_key_only_no_lock', 'Only your car key works. It does not lock.') :
+            tr('simple_key_only', 'Only your car key works.');
+        if (f.phone && config.keepBluetoothOn !== true) return view(rest, keepText, keepOn, true);
+        if (f.radioOff) return view(rest, tr('simple_radio_off', "Turn on the car's Bluetooth in its settings."), again, true);
+        // The other phones still work.
+        if (unpaired) return f.phones.length > 1 && status.runtime && status.runtime.collectorFresh ? view(unpaired, '', again, true) : view(rest, unpaired, again, true);
+        var broken = f.phone ? !(status.runtime && status.runtime.collectorFresh) : keyDetectorFailed();
+        if (!broken) simple.staleSince = 0;
+        else {
+            // The car app needs a few seconds after a change or a restart.
+            if (!simple.staleSince) simple.staleSince = Date.now();
+            if (Date.now() - simple.staleSince < SIMPLE_FAULT_MS) return view(tr('simple_checking', 'Checking…'));
+            if (!f.phone) return view(tr('simple_key_not_found', "Can't detect your car key right now."), '', again, true);
+            // The key is read by the same car app: claim it only while it reports.
+            return view(f.key && status.keyFob && status.keyFob.active === true ? rest : tr('simple_not_working', 'Not working right now.'),
+                window.AndroidBridge ? '' : tr('simple_open_on_car', 'Open OverDrive on the car.'), again, true);
+        }
+        if (!f.live) {
+            var tried = lastCommand(), done = tried && tried.status === 'dry_run' ? { time: clockText(tried.timestampMs) } : null;
+            return view(!done ? tr('simple_practice', 'Practice only. Your car will not lock or unlock.') : tried.action === 'lock' ?
+                tr('simple_practice_locked', 'Practice only. Your car would have locked at {time}.', done) :
+                tr('simple_practice_unlocked', 'Practice only. Your car would have unlocked at {time}.', done),
+                done ? tr('simple_practice_works', 'It works. Ready to use it?') : tr('simple_practice_how', 'Turn off the car, walk away, come back.'),
+                [tr('simple_start', 'Start for real'), simpleStart]);
+        }
+        var problem = commandProblem(f);
+        if (problem) return view(problem.line, problem.text, null, true);
+        // The parked-Bluetooth zone keeps the radio off: only the key could still unlock.
+        var zoneRadioOff = !f.key && !!(status.runtime && status.runtime.bluetoothRuntime && status.runtime.bluetoothRuntime.safeZoneDisabled);
+        var lockPaused = f.lock && !!zones.lock && zones.lock.allowed === false, unlockPaused = f.unlock && (zoneRadioOff || !!zones.unlock && zones.unlock.allowed === false);
+        if (lockPaused || unlockPaused) return view(lockPaused && unlockPaused ? tr('simple_zone_both', 'Paused by your safe zones.') :
+            lockPaused ? tr('simple_zone_lock', 'Locking is paused by your safe zones.') : tr('simple_zone_unlock', 'Unlocking is paused by your safe zones.'));
+        return view(f.unlock && f.lock ? tr('simple_on', 'On. Unlocks and locks your parked car.') :
+            f.unlock ? tr('simple_on_unlock', 'On. Unlocks only.') : tr('simple_on_lock', 'On. Locks only.'));
+    }
+    function simpleSwitch(label, address, checked, disabled, change) {
+        var row = document.createElement('label'); row.className = 'rec-row';
+        row.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>' +
+            '<span class="rec-row-text"><span class="setting-name"></span></span><span class="toggle-switch"><input type="checkbox"><span class="toggle-slider"></span></span>';
+        row.querySelector('.setting-name').textContent = label;
+        var input = row.querySelector('input'); input.checked = checked; input.disabled = disabled;
+        input.setAttribute('data-address', address);
+        input.addEventListener('change', function () { change(input.checked); });
+        return row;
+    }
+    function renderSimplePhones(locked) {
+        var phones = savedPhones(), candidates = state.devices.filter(function (device) {
+            return device.address && !phones.some(function (phone) { return sameAddress(phone.address, device.address); });
+        });
+        // Rebuilt only when something changed: a poll must not steal the focus.
+        var drawn = JSON.stringify([phones, candidates, simple.adding, simple.addState, locked, window.BYD && BYD.i18n && BYD.i18n.getLang ? BYD.i18n.getLang() : '']);
+        if (drawn === simple.phonesDrawn) {
+            // A cancelled dialog leaves the tapped switch in the wrong position.
+            Array.prototype.forEach.call(el('raSimplePhones').querySelectorAll('input'), function (input, i) { input.checked = !!phones[i].enabled; });
+            return;
+        }
+        simple.phonesDrawn = drawn;
+        var box = el('raSimplePhones'), list = el('raSimpleAddList');
+        while (box.firstChild) box.removeChild(box.firstChild);
+        while (list.firstChild) list.removeChild(list.firstChild);
+        phones.forEach(function (phone) {
+            box.appendChild(simpleSwitch(phoneLabel(phone, phones), phone.address, !!phone.enabled, locked, function (on) { simplePhone(phone, on); }));
+        });
+        el('raSimpleAdd').hidden = phones.length >= 8;
+        el('raSimpleAdd').disabled = locked;
+        el('raSimpleAdd').setAttribute('aria-expanded', simple.adding ? 'true' : 'false');
+        list.hidden = !simple.adding || phones.length >= 8;
+        if (list.hidden) return;
+        if (simple.addState || !candidates.length) {
+            var note = document.createElement('div'); note.className = 'rec-row rec-sub'; note.setAttribute('role', 'status');
+            var words = document.createElement('span'); words.className = 'rec-row-text';
+            words.textContent = simple.addState || tr('simple_pair_first', "Pair your phone in the car's Bluetooth settings first.");
+            note.appendChild(words); list.appendChild(note); return;
+        }
+        candidates.forEach(function (device) {
+            var add = document.createElement('button'); add.type = 'button'; add.className = 'rec-row rec-sub'; add.disabled = locked;
+            add.setAttribute('data-address', device.address);
+            var name = document.createElement('span'); name.className = 'rec-row-text';
+            name.textContent = phoneLabel({ address: device.address, name: device.name || tr('paired_device', 'Paired device') }, candidates);
+            add.appendChild(name); add.addEventListener('click', function () { simplePhone(device, true); });
+            list.appendChild(add);
+        });
+    }
+    /** A phone that dies or loses Bluetooth counts as gone, unless this car asks for an Away signal first. */
+    function lostPhoneLocks() {
+        return !(sealion7WalkAwayOffered() && state.config.sealion7RequireAwayBeforeDisconnect === true);
+    }
+    function lockDescription(f) {
+        var loses = !f.keyOnly && lostPhoneLocks(), byKey = f.keyLocks && state.config.phonePriority !== true;
+        var words = f.phones.length > 1 ? byKey ? loses ?
+            tr('simple_lock_desc_key_many', 'When your car key leaves, or once all phones are gone. A dead battery or lost Bluetooth counts as gone.') :
+            tr('simple_lock_desc_key_all', 'When your car key leaves, or once all phones are gone.') : loses ? tr('simple_lock_desc_many', 'Once all phones are gone. A dead battery or lost Bluetooth counts as gone.') :
+            tr('simple_lock_desc_all', 'Once all phones are gone.') :
+            loses ? tr('simple_lock_desc', 'Also locks if your phone dies or its Bluetooth is off.') : '';
+        if (f.key && !f.keyOnly && state.config.lockWithKeyInside === true) words += (words ? ' ' : '') + tr('simple_lock_key_inside', 'Even with your key inside.');
+        return words;
+    }
+    function renderSimple() {
+        // Hidden in the classic interface; od:ui-mode draws it on a switch.
+        if (!uiMode() || !el('raSimpleOn')) return;
+        var f = state.ready && state.status ? simpleFacts() : null;
+        if (f && f.on) simple.stopped = '';
+        else simple.staleSince = 0;
+        var view = simpleView(f), locked = !f || state.saving || simple.offline || state.failures > 1;
+        // Announced by screen readers: write it only when it changes.
+        if (el('raSimpleState').textContent !== view.line) text('raSimpleState', view.line);
+        text('raSimpleFixText', view.text); text('raSimpleFixBtn', view.button);
+        el('raSimpleFixBtn').hidden = !view.button;
+        el('raSimpleFixBtn').disabled = state.saving;
+        el('raSimpleFix').hidden = !view.text && !view.button;
+        simple.action = view.action;
+        // The chip is lit only while the car really locks or unlocks.
+        el('raSimpleDash').classList.toggle('is-on', view.fault || !!f && !locked && f.live && !f.unavailable);
+        el('raSimpleDash').classList.toggle('is-fault', view.fault);
+        // Advanced can also start detection alone, as the classic page does.
+        el('raSimpleOn').disabled = locked || !f.on && (!f.source || uiMode() !== 'advanced' && (f.unavailable || !f.acts));
+        el('raSimpleWho').hidden = el('raSimpleWhat').hidden = !f || f.unavailable;
+        if (!f) return;
+        // While a save is on its way the switches stay as tapped, disabled; the reply decides.
+        if (state.saving) {
+            var active = document.activeElement;
+            if (active && active !== document.body && el('raSimple').contains(active)) simple.focus = active.id || active.getAttribute('data-address');
+            Array.prototype.forEach.call(el('raSimple').querySelectorAll('.card input, .card button'), function (node) { node.disabled = true; });
+            simple.phonesDrawn = '';
+            return;
+        }
+        el('raSimpleOn').checked = f.on;
+        var phones = supports('bluetooth');
+        el('raSimplePhones').hidden = !phones;
+        if (phones) renderSimplePhones(locked);
+        else el('raSimpleAdd').hidden = el('raSimpleAddList').hidden = true;
+        el('raSimpleKeyRow').hidden = !supports('keyFob') && state.config.keyFobEnabled !== true;
+        el('raSimpleKey').checked = state.config.keyFobEnabled === true;
+        // Turning the key off would also erase the "locked inside" warning.
+        el('raSimpleKey').disabled = locked || f.keyInside;
+        el('raSimpleUnlock').checked = f.unlock; el('raSimpleUnlock').disabled = locked;
+        el('raSimpleLockRow').hidden = f.keyOnly && !f.keyCanLock;
+        el('raSimpleLock').checked = f.lock; el('raSimpleLock').disabled = locked;
+        text('raSimpleLockDesc', lockDescription(f));
+        reportCustomized(f);
+        restoreFocus();
+    }
+    /** Disabling or rebuilding the used control drops the keyboard focus to the page: give it back. */
+    function restoreFocus() {
+        if (!simple.focus) return;
+        var target = el(simple.focus), lost = document.activeElement === document.body;
+        if (!target) target = Array.prototype.filter.call(el('raSimple').querySelectorAll('[data-address]'), function (node) {
+            return node.getAttribute('data-address') === simple.focus;
+        })[0];
+        simple.focus = '';
+        if (lost) (target && !target.hidden ? target : el('raSimpleOn')).focus();
+    }
+    /** The row of a setting, with a place for the shell's "Changed from default" tag: the classic names have none. */
+    function customRow(id) {
+        var row = el(id).closest('.ra-rule, .ra-view-controls');
+        if (!row.querySelector('.setting-name')) {
+            var copy = row.querySelector('strong').parentNode, slot = document.createElement('span');
+            slot.className = 'setting-name ra-custom-slot';
+            copy.insertBefore(slot, copy.lastElementChild);
+        }
+        return row;
+    }
+    /** "Custom settings active": hidden settings that still act. */
+    function reportCustomized(f) {
+        var shell = window.OverdriveAppShell, c = state.config;
+        if (!shell || !shell.setCustomized) return;
+        var ids = [];
+        function check(id, custom) { if (custom) ids.push(id); }
+        check('raAdvancedMode', c.advancedMode === true);
+        check('raCloudFallback', c.cloudFallback === false);
+        check('raKeyFobLockEnabled', f.phone && f.keyLocks);
+        check('raPhonePriority', f.key && c.phonePriority === true);
+        check('raLockWithKeyInside', f.key && c.lockWithKeyInside === true);
+        check('raSealion7RequireAwayBeforeDisconnect', sealion7WalkAwayOffered() && c.sealion7RequireAwayBeforeDisconnect === true);
+        check('raRestrictLockSafeZones', c.restrictLockToOutsideSafeZones === true);
+        check('raRestrictUnlockSafeZones', c.restrictUnlockToOutsideSafeZones === true);
+        check('raParkedBluetoothSafeZones', c.parkedBluetoothSafeZoneEnabled === true);
+        check('raParkedPhoneAudioOff', c.parkedPhoneAudioOff === true);
+        check('raKeyFobD50fExperiment', d50fExperimentOffered() && c.keyFobD50fExperiment === true);
+        check('raKeyFobDi5Probe', di5ProbeOffered() && c.keyFobDi5Probe === true);
+        check('raNotifyPush', c.notifyPush === true);
+        check('raNotifyTelegram', c.notifyTelegram === true);
+        if (ids.join() === simple.custom) return;
+        simple.custom = ids.join();
+        shell.setCustomized('remoteAccess', ids.map(customRow));
+    }
+    /** The reply is already on screen; keep it in an advanced form with unsaved edits too, or Save rules would undo the tap. */
+    function keepInDraft(patch, address) {
+        if (!state.dirty) return;
+        // Without an answer the draft takes the safe side: off stays off, and learning mode stays on.
+        var unknown = simple.offline;
+        Object.keys(SIMPLE_DRAFT).forEach(function (key) {
+            if (Object.prototype.hasOwnProperty.call(patch, key)) el(SIMPLE_DRAFT[key]).checked =
+                unknown && patch[key] === false ? key === 'dryRun' : state.config[key] === true;
+        });
+        if (address) profilesFromConfig(state.config).forEach(function (phone) {
+            if (!sameAddress(phone.address, address)) return;
+            var kept = profileFor(phone.address);
+            var off = unknown && patch.phones.some(function (item) { return sameAddress(item.address, address) && !item.enabled; });
+            if (kept) kept.enabled = phone.enabled && !off; else state.phones.push(phone);
+        });
+        renderDevices(); updateRulesSummary();
+    }
+    function simpleFailed(err, patch, address) {
+        // The write may have reached the car: show what it has now, then the reason.
+        return refresh().then(function () {
+            if (patch) keepInDraft(patch, address);
+            error(err.message); renderSimple();
+        });
+    }
+    function simpleWrite(patch, address) {
+        if (!state.ready || state.saving) { renderSimple(); return Promise.resolve(); }
+        var wasOn = state.enabled, failure = null;
+        error(''); state.mutation++; setBusy(true);
+        return api('/config', patch).then(function (data) {
+            acceptStatus(data, false); keepInDraft(patch, address);
+            var config = data.savedConfig || data.config;
+            // The car switches everything off when it cannot apply a save, whatever was tapped.
+            if (config.enabled !== true && patch.enabled !== false && (wasOn || patch.enabled === true)) simple.stopped = wasOn ? 'stop' : 'start';
+            else if (Object.keys(patch).some(function (key) { return typeof patch[key] === 'boolean' && config[key] !== patch[key]; }))
+                failure = new Error(tr('simple_not_saved', 'Could not save. Try again.'));
+        }).catch(function (err) { failure = err; }).then(function () {
+            setBusy(false);
+            return failure ? simpleFailed(failure, patch, address) : null;
+        });
+    }
+    function simpleAsk(title, body, label) {
+        return BYD.utils.confirmDialog({ title: title, body: body, confirmLabel: label }).then(function (yes) {
+            if (!yes) renderSimple();
+            return yes;
+        });
+    }
+    /** What going live can do, in the order it matters. phone: a phone will be able to lock. */
+    function warnings(lock, unlock, phone) {
+        var words = [];
+        if (lock) words.push(tr('simple_warn_lock', 'Your car can lock with people or pets inside.'));
+        if (lock && phone && lostPhoneLocks()) words.push(tr('simple_warn_lost', "It also locks if your phone's battery dies or its Bluetooth is off."));
+        if (unlock) words.push(tr('simple_warn_near', 'If you are near, your car may unlock now.'));
+        return words;
+    }
+    /** Another screen may have changed the settings: read them before deciding what to ask or send. */
+    function simpleFresh(next) {
+        if (!state.ready || state.saving) { renderSimple(); return Promise.resolve(); }
+        error(''); simple.reading = true; setBusy(true);
+        function done() { simple.reading = false; setBusy(false); }
+        return api('/status').then(function (data) { acceptStatus(data, false); }).then(function () { done(); return next(); },
+            function (err) { done(); return simpleFailed(err); });
+    }
+    function askThenWrite(title, words, label, patch) {
+        return simpleAsk(title, words.join(' '), label).then(function (yes) { return yes ? simpleWrite(patch) : null; });
+    }
+    function simpleMaster(on) {
+        if (!on) return simpleWrite({ enabled: false });
+        return simpleFresh(function () {
+            var patch = { enabled: true }, f = simpleFacts();
+            if (f.phone && !state.savedConfig.deviceAddress) patch.deviceAddress = f.phones[0].address;
+            if (state.config.dryRun !== false || !f.acts || f.unavailable) return simpleWrite(patch);
+            return askThenWrite(tr('simple_ask_on', 'Turn on automatic unlock and lock?'), warnings(f.lock, f.unlock, f.phone), tr('simple_turn_on', 'Turn on'), patch);
+        });
+    }
+    function simpleStart() {
+        return simpleFresh(function () {
+            var f = simpleFacts();
+            return askThenWrite(tr('simple_ask_start', 'Start for real?'), warnings(f.lock, f.unlock, f.phone), tr('simple_start_yes', 'Start'), { dryRun: false });
+        });
+    }
+    function simpleUnlock(on) {
+        if (!on) return simpleWrite({ unlockEnabled: false });
+        return simpleFresh(function () {
+            if (!simpleFacts().live) return simpleWrite({ unlockEnabled: true });
+            return askThenWrite(tr('simple_ask_unlock', 'Unlock as you walk up?'), warnings(false, true), tr('simple_turn_on', 'Turn on'), { unlockEnabled: true });
+        });
+    }
+    function simpleLock(on) {
+        if (!on) return simpleWrite({ lockEnabled: false });
+        return simpleFresh(function () {
+            var f = simpleFacts(), patch = { lockEnabled: true }, words = warnings(true, false, !f.keyOnly);
+            if (f.keyOnly) patch.keyFobLockEnabled = true;
+            if (f.live) words.push(tr('simple_warn_away', 'If you are already away, it can lock now.'));
+            return askThenWrite(tr('simple_ask_lock', 'Lock as you walk away?'), words, tr('simple_turn_on', 'Turn on'), patch);
+        });
+    }
+    /** The radio can be the last thing that holds the phones back: turning it on arms them. */
+    function simpleKeepOn() {
+        return simpleFresh(function () {
+            if (state.config.keepBluetoothOn === true) return null;
+            var f = simpleFacts(), patch = { keepBluetoothOn: true };
+            var words = f.live && f.phone && !f.unavailable ? warnings(f.lock, f.unlock, true) : [];
+            if (!words.length) return simpleWrite(patch);
+            if (f.lock) words.push(tr('simple_warn_away', 'If you are already away, it can lock now.'));
+            return askThenWrite(tr('simple_ask_keep_on', 'Keep Bluetooth on while parked?'), words, tr('simple_keep_on', 'Keep it on'), patch);
+        });
+    }
+    function simpleKey(on) {
+        return simpleFresh(function () {
+            var f = simpleFacts(), patch = { keyFobEnabled: on };
+            if (on) {
+                // Lock was already chosen, and the key is the only thing that can do it.
+                if (!f.phone && state.config.lockEnabled === true && f.keyCanLock) patch.keyFobLockEnabled = true;
+                var words = f.live ? warnings(patch.keyFobLockEnabled, f.unlock, false) : [];
+                return words.length ? askThenWrite(tr('simple_ask_key', 'Use your car key?'), words, tr('simple_turn_on', 'Turn on'), patch) : simpleWrite(patch);
+            }
+            // Same as the classic switch: the settings that need the key go off with it.
+            patch.keyFobLockEnabled = patch.lockWithKeyInside = patch.phonePriority = false;
+            // A key left in the car holds the lock by phone back: without it the car can lock at once.
+            if (f.phone && f.live && f.lock) return askThenWrite(tr('simple_ask_key_off', 'Stop using your car key?'),
+                warnings(true, false, false).concat(tr('simple_warn_away', 'If you are already away, it can lock now.')), tr('simple_turn_off', 'Turn off'), patch);
+            if (!f.on || f.phone) return simpleWrite(patch);
+            patch.enabled = false;
+            return askThenWrite(tr('simple_ask_key_off', 'Stop using your car key?'), [tr('simple_warn_last', 'This also turns automatic unlock and lock off.')], tr('simple_turn_off', 'Turn off'), patch);
+        });
+    }
+    function simplePhone(phone, on) {
+        return simpleFresh(function () {
+            var f = simpleFacts(), name = phoneLabel(phone, savedPhones()), others = f.phones.filter(function (item) { return !sameAddress(item.address, phone.address); });
+            var last = !on && f.on && !others.length, stops = last && state.config.keyFobEnabled !== true, words = [];
+            if (on) {
+                // The first phone also brings the lock by phone, dead battery included.
+                var arms = !f.phone && state.config.lockEnabled === true;
+                if (f.live) words = warnings(arms, f.unlock, true);
+                if (f.live && arms) words.push(tr('simple_warn_away', 'If you are already away, it can lock now.'));
+            } else if (stops) words = [tr('simple_warn_last', 'This also turns automatic unlock and lock off.')];
+            else if (last && state.config.lockEnabled === true && !f.keyLocks) words = [tr('simple_warn_key_no_lock', 'Your car will stop locking by itself: your car key only unlocks it.')];
+            // This phone's priority can be all that holds the lock by key back.
+            else if (last && f.live && f.lock && state.config.phonePriority === true) words =
+                warnings(true, false, false).concat(tr('simple_warn_away', 'If you are already away, it can lock now.'));
+            else if (!last && f.live && f.lock) words = [tr('simple_warn_others', 'If your other phones are away, the car can lock now.')];
+            // The list is replaced as a whole: always start from the car's own, just read.
+            function write() {
+                var found = false, phones = savedPhones().map(function (item) {
+                    var next = copy(item);
+                    if (sameAddress(item.address, phone.address)) { found = true; next.enabled = on; }
+                    return next;
+                });
+                if (!found && !on) { renderSimple(); return null; }
+                if (!found) phones.push({ address: phone.address, name: phone.name || '', enabled: true });
+                var patch = { phones: phones };
+                if (on && !state.savedConfig.deviceAddress) patch.deviceAddress = phone.address;
+                if (stops) patch.enabled = false;
+                simple.adding = false;
+                return simpleWrite(patch, phone.address);
+            }
+            if (!words.length) return write();
+            return simpleAsk(on ? tr('simple_ask_phone', 'Use {name} for your car?', { name: name }) : tr('simple_ask_phone_off', 'Stop using {name}?', { name: name }),
+                words.join(' '), on ? tr('simple_turn_on', 'Turn on') : tr('simple_turn_off', 'Turn off'))
+                .then(function (yes) { return yes ? simpleFresh(write) : null; });
+        });
+    }
+    function simpleAdd() {
+        simple.adding = !simple.adding;
+        if (!simple.adding) { renderSimple(); return; }
+        simple.addState = tr('simple_checking', 'Checking…'); renderSimple();
+        refreshDevices().then(function () { simple.addState = ''; }, function (err) { simple.addState = err.message; }).then(renderSimple);
+    }
+    /** "Advanced mode" has another name in the new interface; the switch and its help follow. */
+    function nameSignalSwitch() {
+        var own = !!uiMode(), node = el('raSealion7WalkAwayDetail'), key = own ? 'bluetooth_walk_away_own' : 'bluetooth_walk_away_desc';
+        if (own) el('raAdvancedMode').setAttribute('aria-labelledby', 'raOwnSignalName'); else el('raAdvancedMode').removeAttribute('aria-labelledby');
+        if (node.getAttribute('data-i18n') === 'remote_access.' + key) return;
+        node.setAttribute('data-i18n', 'remote_access.' + key);
+        node.textContent = tr(key, own ? 'Calibrate Near and Away with your own signal settings. A disconnection only counts toward locking after repeated weak readings. Time spent Away and confirming the disconnect both count toward lock confirmation.' :
+            'Calibrate Near and Away in Advanced mode. A disconnection only counts toward locking after repeated weak readings. Time spent Away and confirming the disconnect both count toward lock confirmation.');
+    }
+    function initSimple() {
+        if (!el('raSimpleOn')) return;
+        function onSwitch(id, change) { el(id).addEventListener('change', function () { change(el(id).checked); }); }
+        onSwitch('raSimpleOn', simpleMaster); onSwitch('raSimpleKey', simpleKey);
+        onSwitch('raSimpleUnlock', simpleUnlock); onSwitch('raSimpleLock', simpleLock);
+        el('raSimpleAdd').addEventListener('click', simpleAdd);
+        el('raSimpleFixBtn').addEventListener('click', function () { if (simple.action) simple.action(); });
+        window.addEventListener('od:ui-mode', function () { syncVehiclePreview(); nameSignalSwitch(); updateAdvancedView(); renderSimple(); });
+        nameSignalSwitch();
+        // The card folds by tap, by keyboard and by "Show advanced options".
+        if (window.MutationObserver) new window.MutationObserver(function () { if (state.ready) syncVehiclePreview(); })
+            .observe(el('raLiveFold'), { attributes: true, attributeFilter: ['class'] });
+        renderSimple();
+    }
     function init() {
         state.paused = !!window.OverdriveNativePaused;
         fields.forEach(function (id) {
@@ -2145,6 +2673,7 @@ var RemoteAccess = (function () {
             el('raVehiclePlaceholder').hidden = false;
             syncVehiclePreview();
         });
+        initSimple();
         drawChart(); refreshAll();
     }
     return { init: init, pause: pause, resume: resume, updateBluetoothStatus: updateBluetoothStatus };

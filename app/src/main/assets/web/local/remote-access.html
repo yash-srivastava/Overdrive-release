@@ -8,8 +8,9 @@
     <script src="../shared/theme.js?v=15"></script>
     <script src="../shared/app-shell.js?v=42"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/one-page.css?v=1">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/remote-access.css?v=24">
+    <link rel="stylesheet" href="../shared/remote-access.css?v=25">
 </head>
 <body>
     <div class="app-layout">
@@ -25,7 +26,7 @@
             <header class="page-header">
                 <h1 class="page-title" data-i18n="remote_access.page_title">Proximity</h1>
                 <div class="header-actions">
-                    <div id="raBluetoothStatus" class="header-badge ra-bluetooth-status" data-state="unknown" role="status" aria-live="polite" aria-label="Car Bluetooth: Unknown" data-i18n-attr="aria-label:remote_access.bluetooth_status_initial">
+                    <div id="raBluetoothStatus" data-advanced class="header-badge ra-bluetooth-status" data-state="unknown" role="status" aria-live="polite" aria-label="Car Bluetooth: Unknown" data-i18n-attr="aria-label:remote_access.bluetooth_status_initial">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></svg>
                         <span data-i18n="remote_access.bluetooth_label">Bluetooth</span><strong id="raBluetoothState" data-i18n="remote_access.state_unknown">Unknown</strong>
                     </div>
@@ -37,7 +38,29 @@
             </header>
             <div class="page-body ra-body">
                 <div id="raError" class="ra-error" role="alert" hidden></div>
-                <section class="ra-master card" aria-labelledby="raMasterTitle">
+                <div class="rec-new" id="raSimple">
+                    <section class="card rec-dash" id="raSimpleDash">
+                        <label class="rec-row rec-main">
+                            <span class="rec-chip" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+                            <span class="rec-row-text"><span class="setting-name" id="raSimpleName" data-i18n="remote_access.simple_title">Automatic unlock and lock</span><span class="rec-state" id="raSimpleState" role="status"></span></span>
+                            <span class="toggle-switch"><input type="checkbox" id="raSimpleOn" aria-labelledby="raSimpleName" aria-describedby="raSimpleState" disabled><span class="toggle-slider"></span></span>
+                        </label>
+                        <div class="rec-fix" id="raSimpleFix" hidden><span id="raSimpleFixText"></span><button type="button" class="btn btn-primary" id="raSimpleFixBtn"></button></div>
+                    </section>
+                    <section class="card" id="raSimpleWho" hidden>
+                        <div id="raSimplePhones"></div>
+                        <button type="button" class="rec-row ra-simple-add" id="raSimpleAdd" aria-expanded="false" aria-controls="raSimpleAddList"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="rec-row-text" data-i18n="remote_access.simple_add_phone">Add a phone</span><svg class="rec-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+                        <div id="raSimpleAddList" hidden></div>
+                        <label class="rec-row" id="raSimpleKeyRow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="5"/><path d="m11.5 11.5 8-8M16 7l3 3"/></svg><span class="rec-row-text"><span class="setting-name" id="raSimpleKeyName" data-i18n="remote_access.simple_key">Use my car key</span><span class="setting-desc" id="raSimpleKeyDesc" data-i18n="remote_access.simple_key_desc">No button to press.</span></span><span class="toggle-switch"><input type="checkbox" id="raSimpleKey" aria-labelledby="raSimpleKeyName" aria-describedby="raSimpleKeyDesc" disabled><span class="toggle-slider"></span></span></label>
+                    </section>
+                    <section class="card" id="raSimpleWhat" hidden>
+                        <label class="rec-row" id="raSimpleUnlockRow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg><span class="rec-row-text"><span class="setting-name" id="raSimpleUnlockName" data-i18n="remote_access.simple_unlock">Unlock as you walk up</span></span><span class="toggle-switch"><input type="checkbox" id="raSimpleUnlock" aria-labelledby="raSimpleUnlockName" disabled><span class="toggle-slider"></span></span></label>
+                        <label class="rec-row" id="raSimpleLockRow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="rec-row-text"><span class="setting-name" id="raSimpleLockName" data-i18n="remote_access.simple_lock">Lock as you walk away</span><span class="setting-desc" id="raSimpleLockDesc"></span></span><span class="toggle-switch"><input type="checkbox" id="raSimpleLock" aria-labelledby="raSimpleLockName" aria-describedby="raSimpleLockDesc" disabled><span class="toggle-slider"></span></span></label>
+                    </section>
+                    <div data-od-custom-slot></div>
+                    <div data-od-advanced-slot></div>
+                </div>
+                <section class="ra-master card rec-classic" aria-labelledby="raMasterTitle">
                     <div class="ra-master-icon" aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v9"/><path d="M7.1 5.5a8 8 0 1 0 9.8 0"/></svg>
                     </div>
@@ -50,11 +73,16 @@
                         <span class="ra-switch-track"><span class="ra-switch-thumb"></span></span>
                     </label>
                 </section>
-                <div class="ra-view-controls">
-                    <div><strong data-i18n="remote_access.advanced_mode">Advanced mode</strong><span data-i18n="remote_access.advanced_mode_desc">Custom signal settings, calibration, and live diagnostics.</span></div>
+                <h2 class="rec-group" data-i18n="remote_access.group_signal">Signal settings</h2>
+                <div class="ra-view-controls" data-advanced>
+                    <div><strong class="rec-classic" data-i18n="remote_access.advanced_mode">Advanced mode</strong><strong class="ra-new-only" id="raOwnSignalName" data-i18n="remote_access.own_signal_settings">Use my own signal settings</strong><span data-i18n="remote_access.advanced_mode_desc">Custom signal settings, calibration, and live diagnostics.</span></div>
                     <label class="ra-switch"><input type="checkbox" id="raAdvancedMode" aria-label="Enable advanced settings" data-i18n-attr="aria-label:remote_access.advanced_mode_aria" disabled><span class="ra-switch-track"><span class="ra-switch-thumb"></span></span></label>
                 </div>
 
+                <h2 class="rec-group" data-i18n="remote_access.group_live">Phones and live view</h2>
+                <div class="card ra-fold" id="raLiveFold" data-advanced data-collapse-default="closed-new">
+                    <div class="card-header"><div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg><span data-i18n="remote_access.fold_live">Phones, distance and signal</span></div></div>
+                    <div class="card-body">
                 <div class="ra-dashboard">
                     <section class="ra-hero card" aria-labelledby="raSignalTitle">
                         <div class="ra-panel-heading">
@@ -132,7 +160,11 @@
                     <div class="ra-chart-footer"><span id="raChartStatus" data-i18n="remote_access.keyfob_monitoring_off">Monitoring off</span><span data-i18n="remote_access.chart_footer">Last 90 seconds · RSSI units</span></div>
                 </section>
 
-                <form id="raSettingsForm" novalidate>
+                </div>
+                </div>
+
+                <h2 class="rec-group" data-i18n="remote_access.group_rules">Rules</h2>
+                <form id="raSettingsForm" novalidate data-advanced>
                     <div class="ra-settings-grid ra-advanced">
                         <section class="card ra-calibration-card" aria-labelledby="raCalibrationTitle">
                             <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_calibration">CALIBRATION</div><h2 id="raCalibrationTitle" data-i18n="remote_access.calibration_title">Learn your signal</h2></div><span class="ra-step-tag">01</span></div>
@@ -354,7 +386,7 @@
                     </section>
                 </form>
 
-                <section class="card ra-phone-card ra-advanced" aria-labelledby="raBleProbeTitle">
+                <section class="card ra-phone-card ra-advanced" data-advanced aria-labelledby="raBleProbeTitle">
                     <div class="ra-panel-heading"><div><h2 id="raBleProbeTitle" data-i18n="remote_access.ble_probe_title">Connectionless BLE signal (experimental)</h2></div></div>
                     <p class="ra-radio-note" data-i18n="remote_access.ble_probe_fob_only_hint">Disable and save proximity monitoring, or use key-fob-only rules with every approved phone disabled. Keep the car Bluetooth radio on. On your phone, advertise a custom BLE service UUID without connecting and enter it below. These readings never lock or unlock the car; key-fob rules remain independent.</p>
                     <div class="ra-add-phone">
@@ -365,11 +397,17 @@
                     <p class="ra-radio-note" id="raBleProbeResult" role="status" aria-live="polite" data-i18n="remote_access.ble_probe_idle">No scan requested.</p>
                 </section>
 
+                <h2 class="rec-group" data-i18n="remote_access.group_activity">Activity</h2>
+                <div class="card ra-fold" id="raHistoryFold" data-advanced data-collapse-default="closed-new">
+                    <div class="card-header"><div class="card-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg><span data-i18n="remote_access.fold_events">Latest events</span></div></div>
+                    <div class="card-body">
                 <section class="card ra-history-card" aria-labelledby="raHistoryTitle">
                     <div class="ra-panel-heading"><div><div class="ra-eyebrow" data-i18n="remote_access.eyebrow_activity">ACTIVITY</div><h2 id="raHistoryTitle" data-i18n="remote_access.history_title">Every transition, explained</h2></div><span id="raEventCount" class="ra-badge" data-i18n="remote_access.event_count_zero">0 events</span></div>
                     <div id="raEventList" class="ra-event-list"><div class="ra-history-empty" data-i18n="remote_access.history_empty">Detected transitions and action results will appear here.</div></div>
                     <p class="ra-history-note" data-i18n="remote_access.history_note">Latest 40 events, newest first; no fixed time limit. Activity clears when the camera service restarts. Sent commands and confirmed lock changes are shown separately.</p>
                 </section>
+                    </div>
+                </div>
             </div>
         </main>
     </div>
@@ -378,7 +416,7 @@
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=33"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/remote-access.js?v=52"></script>
+    <script src="../shared/remote-access.js?v=53"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');

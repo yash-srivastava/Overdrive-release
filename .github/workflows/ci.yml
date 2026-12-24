@@ -92,6 +92,8 @@ jobs:
         run: node app/src/test/js/proximity_ble_monitor_harness.js
       - name: Proximity rules are not sent before they load
         run: node app/src/test/js/remote_access_save_guard_harness.js
+      - name: Simple Proximity page
+        run: node app/src/test/js/remote_access_simple_harness.js
       - name: Recording settings hydration and refresh
         run: node app/src/test/js/recording_config_reload_harness.js
       - name: Service Mode start hides only the apps shown selected
