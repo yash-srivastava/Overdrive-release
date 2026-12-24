@@ -427,11 +427,13 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
                 e.put("liveKwh", kwhNow);
                 e.put("kwh", kwhDelta);
                 e.put("source", ParkingSession.ENERGY_SRC_BMS);
-                e.put("charged", kwhDelta >= ParkingSession.MIN_ENERGY_KWH);
+                e.put("charged", kwhDelta >= ParkingSession.MIN_ENERGY_KWH
+                        && riseIsCharge(socDelta, s.startedMs));
                 e.put("measurable", Math.abs(kwhDelta) >= ParkingSession.MIN_ENERGY_KWH);
             } else {
                 boolean measurable = Math.abs(socDelta) >= ParkingSession.MIN_SOC_DELTA_PERCENT;
-                e.put("charged", socDelta >= ParkingSession.MIN_SOC_DELTA_PERCENT);
+                e.put("charged", socDelta >= ParkingSession.MIN_SOC_DELTA_PERCENT
+                        && riseIsCharge(socDelta, s.startedMs));
                 e.put("measurable", measurable);
                 if (measurable) {
                     double est = env.estimateEnergyKwh(Math.abs(socDelta));
@@ -1044,13 +1046,7 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
                 }
             } catch (Throwable ignored) {}
             try { s.endRemainKwh = env.readRemainKwh(); } catch (Throwable ignored) {}
-            // "Charged" follows the channel that answers: BMS kWh first (its own
-            // noise floor), else SoC above one quantization step.
-            if (s.hasKwhBookends()) {
-                s.chargedWhileParked = s.endRemainKwh - s.startRemainKwh >= ParkingSession.MIN_ENERGY_KWH;
-            } else if (s.hasSocBookends()) {
-                s.chargedWhileParked = s.socDeltaPercent() >= ParkingSession.MIN_SOC_DELTA_PERCENT;
-            }
+            s.chargedWhileParked = s.energyRose() && riseIsCharge(s.socDeltaPercent(), s.startedMs);
         }
         if (com.overdrive.app.diagnostics.DebugTrace.sampler != null) {
             VehicleTrace.parking(false, genuineReturn, s.endRemainKwh - s.startRemainKwh,
@@ -1367,6 +1363,12 @@ public final class ParkingController implements ParkingHooks.Listener, Detection
 
     private boolean isCharging() {
         try { return env.isCharging(); } catch (Throwable t) { return false; }
+    }
+
+    /** A resting pack's gauge can climb a few percent by itself, so a small rise needs a charge in that time. */
+    private boolean riseIsCharge(double socDelta, long sinceMs) {
+        if (socDelta >= ParkingSession.SURE_CHARGE_PERCENT) return true;
+        try { return env.chargedSince(sinceMs); } catch (Throwable t) { return false; }
     }
 
     private boolean isEventRecording() {
