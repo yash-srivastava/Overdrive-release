@@ -2041,6 +2041,7 @@
     "tab_trips": "Trips",
     "tab_stats": "Stats",
     "tab_storage": "Storage",
+    "export_csv": "Export CSV",
     "tier": {
       "excellent": "Excellent Driver",
       "good": "Good Driver",
