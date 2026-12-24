@@ -107,7 +107,7 @@ public final class GenAiRuntime implements Closeable {
             + "answer it, say so in one sentence.";
     // The search guide lists it as supporting web_search; used only when the configured
     // text model has rejected the tool.
-    private static final String WEB_SEARCH_FALLBACK_MODEL = "gpt-4.1-mini";
+    static final String WEB_SEARCH_FALLBACK_MODEL = "gpt-4.1-mini";
     private static final long WEB_SEARCH_TIMEOUT_MS = 20_000;
     private static final int MAX_WEB_SEARCH_ANSWER_CHARS = 1200;
     // 2.5 Flash-Lite still has free Google Search, but only for keys that used 2.5 before. Newer
@@ -573,14 +573,22 @@ public final class GenAiRuntime implements Closeable {
     }
 
     /**
-     * One web search for a realtime session through OpenAI's own search tool — the Realtime
-     * API accepts only function and MCP tools. Uses the configured text model, retried once
-     * on {@link #WEB_SEARCH_FALLBACK_MODEL} when that model rejects the tool. Gemini keys
-     * search with Google Search grounding instead ({@link #geminiWebSearch}).
+     * One web search for a realtime session, on the configured text provider. The search itself
+     * is in {@link #webSearch(GenAiConfig, String, Cancellation)}.
      */
     public JSONObject webSearch(String query, Cancellation cancellation)
             throws GenAiException {
-        GenAiConfig config = GenAiConfig.fromUnifiedConfig();
+        return webSearch(GenAiConfig.fromUnifiedConfig(), query, cancellation);
+    }
+
+    /**
+     * One web search through OpenAI's own search tool — the Realtime API accepts only function
+     * and MCP tools — with {@code config}'s text model, retried once on
+     * {@link #WEB_SEARCH_FALLBACK_MODEL} when that model rejects the tool. Gemini keys search
+     * with Google Search grounding instead ({@link #geminiWebSearch}).
+     */
+    private JSONObject webSearch(GenAiConfig config, String query, Cancellation cancellation)
+            throws GenAiException {
         if (config.enabled && config.isConfigured()
                 && GenAiConfig.PROVIDER_GEMINI.equals(config.provider)) {
             return geminiWebSearch(config, query, cancellation);
@@ -1064,6 +1072,17 @@ public final class GenAiRuntime implements Closeable {
         return execute(base, new ProviderRequest(
                         endpoint(base.baseUrl, "/v1/chat/completions"), payload),
                 generation.get(), cancellation, 45_000L);
+    }
+
+    /** One web search for cloud voice, sent only to the owner's search provider with its own key. */
+    public JSONObject cloudWebSearch(String query, Cancellation cancellation)
+            throws GenAiException {
+        GenAiConfig target = requireCloudVoiceConfig().searchTarget();
+        if (target == null) {
+            throw new GenAiException(409, "web_search_unavailable",
+                    "Web search is not set up.");
+        }
+        return webSearch(target, query, cancellation);
     }
 
     /** Cloud voice must be ready before a speech call; the same not-configured failure as text. */

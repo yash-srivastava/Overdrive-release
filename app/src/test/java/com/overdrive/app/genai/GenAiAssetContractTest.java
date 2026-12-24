@@ -194,6 +194,33 @@ public class GenAiAssetContractTest {
         assertTrue(handler.contains(".put(\"clearApiKey\", true)"));
         assertTrue(handler.contains(".put(\"clearSttApiKey\", true)"));
         assertTrue(handler.contains(".put(\"clearTtsApiKey\", true)"));
+        assertTrue(handler.contains(".put(\"clearSearchApiKey\", true)"));
+    }
+
+    @Test
+    public void webSearchIsWiredToTheVoiceForm() throws Exception {
+        String html = readProjectFile(
+                "src/main/assets/web/local/assistant.html");
+        String javascript = readProjectFile(
+                "src/main/assets/web/shared/genai.js");
+
+        // The provider select offers off, OpenAI and Gemini; the key is a
+        // password field that is sent only when typed and with a provider.
+        assertTrue(html.contains("id=\"genAiSearchProvider\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_off\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_hint\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_key\""));
+        assertTrue(html.contains("id=\"genAiSearchApiKey\" type=\"password\""));
+        assertTrue(html.contains("id=\"genAiSearchKeyField\" hidden"));
+        assertTrue(html.contains("id=\"genAiSearchKeyHint\""));
+        assertTrue(javascript.contains(
+                "this.setValue('genAiSearchProvider', s.searchProvider || '')"));
+        assertTrue(javascript.contains(
+                "this.applyVoiceKey('genAiSearchApiKey', 'genAiSearchKeyHint',"));
+        assertTrue(javascript.contains(
+                "payload.searchProvider = this.value('genAiSearchProvider')"));
+        assertTrue(javascript.contains("payload.searchApiKey = searchKey"));
     }
 
     @Test

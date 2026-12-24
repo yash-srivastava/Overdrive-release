@@ -175,6 +175,13 @@
             if (provider) provider.addEventListener('change', function () {
                 self.onProviderChanged(true);
             });
+            var searchProvider =
+                document.getElementById('genAiSearchProvider');
+            if (searchProvider) {
+                searchProvider.addEventListener('change', function () {
+                    self.onSearchProviderChanged();
+                });
+            }
             if (enabled) enabled.addEventListener('change', function () {
                 if (!this.checked) self.disableNow();
             });
@@ -406,6 +413,34 @@
                 !!s.sttApiKeyConfigured);
             this.applyVoiceKey('genAiTtsApiKey', 'genAiTtsKeyHint',
                 !!s.ttsApiKeyConfigured);
+            this.setValue('genAiSearchProvider', s.searchProvider || '');
+            this.applyVoiceKey('genAiSearchApiKey', 'genAiSearchKeyHint',
+                !!s.searchApiKeyConfigured);
+            this.updateSearchFields();
+        },
+
+        // The key field is only useful with a provider, so it follows the
+        // select. A provider changed by hand starts with an empty key; a
+        // different provider's saved key is never reused.
+        updateSearchFields: function () {
+            var field = document.getElementById('genAiSearchKeyField');
+            var provider = this.value('genAiSearchProvider');
+            if (field) field.hidden = !provider;
+            return provider;
+        },
+
+        onSearchProviderChanged: function () {
+            var provider = this.updateSearchFields();
+            var key = document.getElementById('genAiSearchApiKey');
+            if (key) key.value = '';
+            var stored = (this.status && this.status.searchProvider) || '';
+            if (provider !== stored) {
+                var hint = document.getElementById('genAiSearchKeyHint');
+                if (hint) hint.textContent = t('genai.key_encrypted');
+            } else {
+                this.applyVoiceKey('genAiSearchApiKey', 'genAiSearchKeyHint',
+                    !!(this.status && this.status.searchApiKeyConfigured));
+            }
         },
 
         // The keys are never shown; the hint says whether one is stored, the
@@ -738,6 +773,11 @@
                 if (sttKey) payload.sttApiKey = sttKey;
                 var ttsKey = this.value('genAiTtsApiKey').trim();
                 if (ttsKey) payload.ttsApiKey = ttsKey;
+                payload.searchProvider = this.value('genAiSearchProvider');
+                var searchKey = this.value('genAiSearchApiKey').trim();
+                if (searchKey && payload.searchProvider) {
+                    payload.searchApiKey = searchKey;
+                }
             }
             return payload;
         },
