@@ -3709,10 +3709,6 @@ public class SohEstimator {
         60.48, 61.44, 71.8, 82.56, 85.44, 87.0, 91.3, 108.8
     };
 
-    private static double matchNearestCapacity(double estimated) {
-        return matchNearestCapacity(estimated, Double.NaN, Double.NaN);
-    }
-
     private static double matchNearestCapacity(double estimated,
                                                double packVoltage,
                                                double socPercent) {
