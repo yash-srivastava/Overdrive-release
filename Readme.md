@@ -573,6 +573,37 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v73.5: Battery Preheating Without BYD Cloud, One-Page Proximity & Rear View in Reverse
+
+#### 🎛️ Custom Layouts
+
+- **Road only** — A new switch for the layouts with the 3D road hides the buildings, trees, bridges and signs. The road, your car and the traffic around you stay. Off by default.
+- **Twin Dial** — Two new switches while Twin Dial is selected, both off by default. Swap dials puts power on the left and speed and gear on the right. Large text makes the clock, outside temperature, battery and fuel bigger.
+- **Country roads** — A fast country road shows open countryside instead of city blocks. City scenery comes back in town.
+- **Sealion 7** — When the car keeps its own picture over your map or layout, OverDrive asks for the cluster again. A layout closed with the wheel's return button comes back at once.
+
+#### 🚗 OverDrive Core
+
+- **Battery preheating** — On electric cars that have a preheat switch in their own Charging settings (not DiLink 5), it works without BYD Cloud while the car is on and unplugged. "Start Battery Preheat" and "Stop Battery Preheat" can also go into any automation or on the Shortcuts widget.
+- **Proximity in the new interface** — One simple page: automatic unlock and lock, a switch for each phone, and what happens as you walk up or away. When something needs you, one line says what, with a button to fix it. Everything else is under advanced options.
+- **Rear view in reverse** — On DiLink 3, the whole rear camera can show as a small picture in a top corner of BYD's reverse screen while you're in R. It appears while OverDrive's camera is running: when it records, or with Blind Spot on. Off by default; turn it on under RoadSense → Blind Spot. It's new, so try it somewhere safe first and pick the corner that covers none of your guidelines or warnings.
+- **Large clips on Telegram** — With "Split large videos" on, clips over 50 MB arrive in parts instead of a text notice. Off by default.
+- **Marked moments only** — A new setting under Playlist settings in Events plays only the marked moments of a Sentry clip and skips the rest. Off by default.
+- **SafeKeep** — Two new choices for each storage, both off by default. Flat media puts new clips straight into Dashcam, Recordings and Events, without dated folders. Videos only leaves out photos, subtitles and event timelines.
+- **Support logs** — Exported logs cover a longer time, because routine lines are much shorter.
+- **Hybrids** — The remaining battery energy no longer stays on a wrong first reading.
+- **Qin** — The 3D views and the dashboard picture show the Han's body instead of the Seal's.
+- **Translations** — Thai gains 2,800 texts, and 2,400 existing ones read more naturally.
+
+#### 🏠 OverDrive Launcher
+
+- **Battery temperature** — Two new car values for the home: Battery temperature, and Battery preheating (on or off). Edit the home, add a Car value and pick one.
+- **Large bar** — The home's cards and split screen end above the Large bar instead of running under it.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the Proximity page, [urfankhaliq](https://github.com/urfankhaliq) for sending large clips to Telegram, [paalkr](https://github.com/paalkr) for battery preheating without BYD Cloud and in automations, [Obegg](https://github.com/Obegg) for marked moments, the SafeKeep choices and the shorter logs, and [K02ncha1K0](https://github.com/K02ncha1K0) for the Thai translation.
+
 ### v73.4: Trip Maps in Your Cluster Layout, Google Search in the Assistant & DiLink 5 Fixes
 
 #### 🎛️ Custom Layouts
