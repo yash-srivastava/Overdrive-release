@@ -54,6 +54,29 @@ public class SentryControlSocketTest {
         assertTrue(socket.closed);
     }
 
+    @Test public void listenerUsesAddressReuseAndStillRejectsDuplicateBind() throws Exception {
+        int port;
+        try (java.net.ServerSocket first = SentryDaemon.bindControlSocket(0)) {
+            port = first.getLocalPort();
+            assertTrue(first.getReuseAddress());
+            assertTrue(first.getInetAddress().isLoopbackAddress());
+            try (java.net.ServerSocket duplicate = SentryDaemon.bindControlSocket(port)) {
+                fail("A second listener must not claim the live control port");
+            } catch (java.net.BindException expected) {
+                // The original listener still owns the port.
+            }
+            try (Socket peer = new Socket("127.0.0.1", port);
+                 Socket accepted = first.accept()) {
+                peer.setSoTimeout(2000);
+                accepted.close();
+                assertEquals(-1, peer.getInputStream().read());
+            }
+        }
+        try (java.net.ServerSocket restarted = SentryDaemon.bindControlSocket(port)) {
+            assertEquals(port, restarted.getLocalPort());
+        }
+    }
+
     @Test public void acceptedClientIsClosedOnEveryControlLoopPath() throws Exception {
         String rel = "app/src/main/java/com/overdrive/app/daemon/SentryDaemon.java";
         File f = new File(rel).exists() ? new File(rel) : new File("..", rel);

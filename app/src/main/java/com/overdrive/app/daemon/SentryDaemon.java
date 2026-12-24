@@ -388,10 +388,26 @@ public class SentryDaemon {
      * Start control socket for clean shutdown.
      * Listens on localhost:19879 for daemon control commands.
      */
+    static java.net.ServerSocket bindControlSocket(int port) throws java.io.IOException {
+        java.net.ServerSocket socket = new java.net.ServerSocket();
+        try {
+            // Permit a quick restart after closed connections enter TIME_WAIT,
+            // without allowing a second listener to claim a live daemon's port.
+            socket.setReuseAddress(true);
+            socket.bind(new java.net.InetSocketAddress(
+                    java.net.InetAddress.getByName("127.0.0.1"), port), 1);
+            return socket;
+        } catch (java.io.IOException | RuntimeException e) {
+            try { socket.close(); } catch (java.io.IOException closeError) {
+                e.addSuppressed(closeError);
+            }
+            throw e;
+        }
+    }
+
     private static boolean startControlSocket() {
         try {
-            controlSocket = new java.net.ServerSocket(CONTROL_PORT, 1,
-                    java.net.InetAddress.getByName("127.0.0.1"));
+            controlSocket = bindControlSocket(CONTROL_PORT);
         } catch (Exception e) {
             log("Failed to start control socket: " + e.getMessage());
             return false;
