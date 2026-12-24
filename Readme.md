@@ -97,7 +97,9 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 SafeKeep can upload fresh, resumable queued clips during healthy Sentry recording, subject to the
 existing upload rules and limits. Media waits about 10 seconds after event start; pre-record
 flushes, recorder close/finalization, lag, muxer backlog or dropped entries pause uploads until
-recovery. Short recorder holds keep an existing upload open for up to 30 seconds before retrying.
+recovery. While queued work waits on the recorder or an active event, SafeKeep rechecks about
+every 5 seconds for the first 2 minutes, then at its normal pace. Short recorder holds keep an
+existing upload open for up to 30 seconds before retrying.
 Card reads are slowed during recording or active events. Media resumes that need to
 re-read confirmed bytes and whole-file uploads (including plain WebDAV) wait until the event ends.
 Small metadata remains exempt from event-only holds, not recorder backpressure. Active events
