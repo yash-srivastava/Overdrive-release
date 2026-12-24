@@ -604,6 +604,8 @@ public class BydDataCollector {
     private volatile long[] diLink5BsTurnRelay;
     private long diLink5TurnSourceEpoch;
     private long diLink5TurnSequence;
+    private static final long DILINK5_TURN_LOG_GAP_MS = 10_000L;
+    private long diLink5TurnLitLoggedAtMs = -DILINK5_TURN_LOG_GAP_MS;
     /** A listener-only indicator-on, with no valid getter read since, counts as unknown after this long. */
     static final long DILINK5_TURN_LISTENED_ON_MAX_MS = 30_000L;
     /** The blind-spot card trusts a relayed indicator-on at most this old. */
@@ -1900,6 +1902,14 @@ public class BydDataCollector {
             }
             diLink5TurnSourceEpoch = sourceEpoch;
             diLink5TurnSequence = sequence;
+            long[] previous = diLink5BsTurnRelay;
+            boolean sideLit = (packed == 0x1 || packed == 0x2)
+                    && nowElapsed - diLink5TurnLitLoggedAtMs >= DILINK5_TURN_LOG_GAP_MS;
+            if (sideLit) diLink5TurnLitLoggedAtMs = nowElapsed;
+            if (sideLit || previous == null || (previous[0] < 0) != (packed < 0)) {
+                logger.info("DI5 turn signal: " + (packed < 0 ? "no reading" : packed == 0 ? "off"
+                        : packed == 0x1 ? "left" : packed == 0x2 ? "right" : "both"));
+            }
             diLink5BsTurnRelay = new long[]{packed, Math.min(nowElapsed, sentElapsedMs)};
         }
         return true;
@@ -4135,6 +4145,11 @@ public class BydDataCollector {
                         collectLockState();
                         refreshDiLink5AutomationSnapshot();
                         publishDiLink5FallbackEvents();
+                        if (com.overdrive.app.byd.dilink5.DiLink5SdkLink.check(context)) {
+                            // The app process's log is not uploadable: the daemon records it.
+                            com.overdrive.app.byd.dilink5.Dilink5PanelPower.report(
+                                    "sdk-link", "restored after a missed connection");
+                        }
                     }
                     // OTA lock rail (inactive unless enabled): enqueue only, 2 s cadence.
                     if ((currentTick & 0x7L) == 0L) submitDiLink5OtaLockRead();
