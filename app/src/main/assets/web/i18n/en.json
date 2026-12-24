@@ -6778,7 +6778,7 @@
     "quota_pct": "{n}% full",
     "encryption": "Encryption",
     "videos_only": "Videos only",
-    "videos_only_desc": "For new media uploads, keep MP4 videos without JSON, SRT or photos. Existing queue entries, remote files, trips and settings are unchanged.",
+    "videos_only_desc": "New uploads send only the videos, without photos, subtitles and event timelines. Files already queued or uploaded stay as they are, and so do trips and settings.",
     "encrypt_uploads": "Encrypt uploads (age)",
     "encrypt_desc": "Only your secret key can open them; the car keeps just the public key. Encrypted videos can't be previewed in the storage app.",
     "recipient": "Public key (age1…)",
