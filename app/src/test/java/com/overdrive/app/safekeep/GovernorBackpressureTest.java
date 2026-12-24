@@ -110,6 +110,39 @@ public class GovernorBackpressureTest {
     }
 
     @Test
+    public void recorderWaitsReplanPromptlyEvenAfterLongIdleBackoff() {
+        for (int idlePlans = 0; idlePlans <= 8; idlePlans++) {
+            assertEquals(5_000L, Engine.planDelayMs(idlePlans, "recorder_busy"));
+            assertEquals(5_000L, Engine.planDelayMs(idlePlans, "event_recording"));
+        }
+        for (String reason : new String[]{null, "waiting_wifi", "backoff", "paused_by_user", "too_hot"}) {
+            assertEquals(30_000L, Engine.planDelayMs(0, reason));
+            assertEquals(60_000L, Engine.planDelayMs(1, reason));
+            assertEquals(120_000L, Engine.planDelayMs(8, reason));
+        }
+    }
+
+    @Test
+    public void recorderRechecksKeepProtectionAndResumeWithoutIdleBackoff() {
+        Governor governor = new Governor();
+        UploadSignals.Snap s = new UploadSignals.Snap();
+        s.recorderTransition = true;
+        long now = 1_000;
+        String reason = governor.recorderBackpressure(s, 2, false, now);
+        assertEquals("recorder_busy", reason);
+        // A recorder still busy at the next poll renews its recovery hold.
+        now += Engine.planDelayMs(8, reason);
+        reason = governor.recorderBackpressure(s, 2, false, now);
+        assertEquals("recorder_busy", reason);
+        s.recorderTransition = false;
+        now += Engine.planDelayMs(8, reason);
+        reason = governor.recorderBackpressure(s, 2, false, now);
+        assertEquals("recorder_busy", reason);
+        now += Engine.planDelayMs(8, reason);
+        assertNull(governor.recorderBackpressure(s, 2, false, now));
+    }
+
+    @Test
     public void shortHoldsCanWaitInPlaceButRestrictedEventsAndTimeoutCannot() {
         UploadSignals.Snap s = activeEvent();
         assertTrue(Governor.canWaitForRecorder(s, 1, false, 10_999, 1_000));

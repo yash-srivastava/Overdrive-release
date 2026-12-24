@@ -40,6 +40,7 @@ final class Engine {
     static final List<String> ALL_LANES = Collections.unmodifiableList(Arrays.asList(
             "evidence", "archive", "trips", "tripExports", "settings"));
     private static final long TICK_MS = 30_000;
+    private static final long RECORDER_RECHECK_MS = 5_000;
     private static final long NET_WATCH_MS = 5_000;
     private static final long RECONCILE_DELAY_MS = 2 * 60_000L;
     private static final long RECONCILE_EVERY_MS = 6 * 3600_000L;
@@ -819,8 +820,7 @@ final class Engine {
             tick = null;
         }
         if (!needed || stopping) return;
-        // Nothing eligible for a while: back off to 2 min (arrival on home Wi-Fi is still caught).
-        long delay = Math.min(120_000L, TICK_MS << Math.min(idlePlans, 2));
+        long delay = planDelayMs(idlePlans, reason);
         long deferred = ledger.earliestDeferred(now);
         if (deferred > now) delay = Math.max(5_000, Math.min(delay, deferred - now + 250));
         if (pausedUntil > now && pausedUntil != Long.MAX_VALUE) delay = Math.min(delay, pausedUntil - now + 250);
@@ -828,6 +828,14 @@ final class Engine {
             tick = ctl.schedule(this::wake, delay, TimeUnit.MILLISECONDS);
         } catch (Exception ignored) {
         }
+    }
+
+    /** Recorder holds can clear in seconds; other idle reasons keep the normal backoff. */
+    static long planDelayMs(int idlePlans, String waitReason) {
+        if ("recorder_busy".equals(waitReason) || "event_recording".equals(waitReason)) {
+            return RECORDER_RECHECK_MS;
+        }
+        return Math.min(120_000L, TICK_MS << Math.min(idlePlans, 2));
     }
 
     private synchronized void cancelTick() {
