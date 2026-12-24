@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.genai.GenAiWebSearch;
 import com.overdrive.app.server.WebSocketFrames.Frame;
 import com.overdrive.app.server.WebSocketFrames.IdleReadTimeout;
 
@@ -369,10 +370,12 @@ public class CloudVoiceWebSocketTest {
                         && source.indexOf("GenAiContext.REALTIME_TOOL_NAME", note) < active);
         assertTrue("the note must name the weather mode",
                 source.indexOf("GenAiContext.WEATHER", note) > note);
-        assertTrue("the note must still say there is no web search",
-                source.indexOf("no web search", note) > note);
-        assertTrue("the note must say there is no vehicle data tool, not no vehicle data",
-                source.indexOf("no other vehicle data tool", note) > note);
+        int tools = source.indexOf("static String toolsNote(");
+        assertTrue("the limits moved into toolsNote", tools > note);
+        assertTrue("the limits must still say there is no web search",
+                source.indexOf("no web search", tools) > tools);
+        assertTrue("the limits must say there is no vehicle data tool, not no vehicle data",
+                source.indexOf("no other vehicle data tool", tools) > tools);
         int create = source.indexOf("conversation = CloudVoiceConversation.create(");
         assertTrue("the create call not found", create > 0);
         int createEnd = source.indexOf("events);", create);
@@ -382,6 +385,22 @@ public class CloudVoiceWebSocketTest {
                 vehicleSwitch > create && vehicleSwitch < createEnd);
         assertTrue("voice.shareLocationWithAi must reach create",
                 locationSwitch > vehicleSwitch && locationSwitch < createEnd);
+    }
+
+    @Test
+    public void withoutASearchTheToolsNoteSaysThereIsNone() {
+        String note = CloudVoiceWebSocket.toolsNote(false);
+        assertTrue(note.contains("no web search"));
+        assertFalse(note.contains(GenAiWebSearch.TOOL_NAME));
+        assertTrue(note.contains("no other vehicle data tool"));
+    }
+
+    @Test
+    public void withASearchTheToolsNoteSaysHowToUseIt() {
+        String note = CloudVoiceWebSocket.toolsNote(true);
+        assertTrue(note.contains(GenAiWebSearch.TOOL_NAME));
+        assertFalse(note.contains("no web search"));
+        assertTrue(note.contains("no other vehicle data tool"));
     }
 
     @Test

@@ -156,9 +156,11 @@ public final class CloudVoiceConversation {
         GenAiRuntime.Cancellation cancellation = new GenAiRuntime.Cancellation();
         CloudSpeech speech = new CloudSpeech(runtime, config.cloudVoice, language);
         VoiceCommandRunner commands = new VoiceCommandRunner(sessionId, language, stepUpExempt);
+        VoiceSearch search = config.cloudVoice.search.isConfigured()
+                ? new VoiceSearch(query -> runtime.cloudWebSearch(query, cancellation)) : null;
         VoiceChat chat = new VoiceChat(
                 body -> runtime.postChat(body, cancellation),
-                commands, new VoiceContext(shareVehicleState, shareLocation),
+                commands, new VoiceContext(shareVehicleState, shareLocation), search,
                 config.model, config.maxOutputTokens,
                 config.cloudVoice.chatTemperature, instructions);
         Replier replier = new Replier() {

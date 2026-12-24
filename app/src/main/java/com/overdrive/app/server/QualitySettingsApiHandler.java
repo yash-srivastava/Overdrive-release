@@ -611,7 +611,7 @@ public class QualitySettingsApiHandler {
             case "bydCloud": return new String[]{"loginKey", "signPassword", "commandPwd", "rawPassword"};
             case "telegram": return new String[]{"botToken", "pairPin", "pairPinExpiry"};
             case "navMap": return new String[]{"routingApiKey", "googleApiKey"};
-            case "genAi": return new String[]{"apiKey", "sttApiKey", "ttsApiKey", "customHeaders"};
+            case "genAi": return new String[]{"apiKey", "sttApiKey", "ttsApiKey", "searchApiKey", "customHeaders"};
             case "cloudflared": return new String[]{"token"};
             case "hotspot": return new String[]{"password"};
             case "hotspotState": return new String[]{"activePassword"};
@@ -632,7 +632,8 @@ public class QualitySettingsApiHandler {
             case "telegram": return new String[]{"ownerChatId"};
             case "navMap": return new String[]{"routingEndpoint"};
             // sttBaseUrl/ttsBaseUrl decide where the stored sttApiKey/ttsApiKey are sent.
-            case "genAi": return new String[]{"provider", "baseUrl", "sttBaseUrl", "ttsBaseUrl"};
+            // searchProvider decides where searchApiKey is sent.
+            case "genAi": return new String[]{"provider", "baseUrl", "sttBaseUrl", "ttsBaseUrl", "searchProvider"};
             case "community": return new String[]{"workerUrl"};
             default: return NO_KEYS;
         }

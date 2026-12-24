@@ -3,6 +3,7 @@ package com.overdrive.app.genai.voice;
 import com.overdrive.app.genai.GenAiContext;
 import com.overdrive.app.genai.GenAiRuntime;
 import com.overdrive.app.genai.GenAiVoiceCommand;
+import com.overdrive.app.genai.GenAiWebSearch;
 import com.overdrive.app.logging.DaemonLogger;
 
 import org.json.JSONArray;
@@ -15,7 +16,8 @@ import java.util.Locale;
 
 /**
  * One cloud voice turn after transcription: the heard text goes to the text model, which may
- * call the car-command tool or ask for the weather, and a short reply comes back to be spoken.
+ * call the car-command tool, ask for the weather or search the web, and a short reply comes back
+ * to be spoken.
  *
  * <p>All HTTP goes through {@link Transport} so the JVM tests can script model replies; the
  * production transport is {@link GenAiRuntime#postChat}. A command runs at most once per call
@@ -35,7 +37,7 @@ final class VoiceChat {
         JSONObject run(JSONObject arguments, String callId);
     }
 
-    /** Answers a context request, read-only; it is not car work. */
+    /** Answers a read-only reader (the weather or a web search); it is not car work. */
     interface Context {
         JSONObject read(JSONObject arguments);
     }
@@ -56,6 +58,8 @@ final class VoiceChat {
     private final Commands commands;
     /** The weather tool's reader; null when the tool is not offered. */
     private final Context context;
+    /** The web search's reader; null when it is not offered. */
+    private final Context search;
     private final String model;
     private final int maxTokens;
     /** The optional chat temperature; the key is omitted when it is null. */
@@ -93,9 +97,15 @@ final class VoiceChat {
 
     VoiceChat(Transport transport, Commands commands, Context context, String model,
               int maxTokens, Double temperature, String instructions) {
+        this(transport, commands, context, null, model, maxTokens, temperature, instructions);
+    }
+
+    VoiceChat(Transport transport, Commands commands, Context context, Context search,
+              String model, int maxTokens, Double temperature, String instructions) {
         this.transport = transport;
         this.commands = commands;
         this.context = context;
+        this.search = search;
         this.model = model == null ? "" : model;
         this.maxTokens = maxTokens;
         this.temperature = temperature;
@@ -155,7 +165,8 @@ final class VoiceChat {
                     ToolOutcome outcome = runTool(name, generatedId(turn, round, i), rawArgs,
                             providerId, answeredIds);
                     String status = outcome.result.optString("status", "");
-                    // An end call or a context call is not car work: it never decides job done.
+                    // An end call or a reader call (weather, search) is not car work: it never
+                    // decides job done.
                     if (isCarWork(name)) lastToolRoundStatuses.add(status);
                     if (outcome.ran) {
                         commandRanThisTurn = true;
@@ -301,23 +312,29 @@ final class VoiceChat {
                             + "result first.";
             return new ToolOutcome(refused(detail), false);
         }
-        if (context != null && GenAiContext.REALTIME_TOOL_NAME.equals(name)) {
-            // A context call is read-only and never counted as car work.
+        Context reader = readerFor(name);
+        if (reader != null) {
+            // A read (the weather or a web search) is read-only and never counted as car work.
             JSONObject arguments = parseArguments(rawArgs);
             if (arguments == null) {
                 return new ToolOutcome(refused("Arguments were not valid JSON."), false);
             }
+            boolean weather = GenAiContext.REALTIME_TOOL_NAME.equals(name);
             long startedAt = System.nanoTime();
             JSONObject result;
             try {
-                result = context.read(arguments);
+                result = reader.read(arguments);
             } catch (RuntimeException e) {
                 result = null;
             }
-            if (result == null) result = failed("The weather could not be read.");
+            if (result == null) {
+                result = failed(weather
+                        ? "The weather could not be read."
+                        : "The search could not be completed.");
+            }
             long tookMs = (System.nanoTime() - startedAt) / 1_000_000L;
-            logger.info("Voice chat context call: status=" + result.optString("status", "")
-                    + " ms=" + tookMs);
+            logger.info("Voice chat read call: tool=" + (weather ? "weather" : "search")
+                    + " status=" + result.optString("status", "") + " ms=" + tookMs);
             return new ToolOutcome(result, false);
         }
         if (!GenAiVoiceCommand.TOOL_NAME.equals(name)) {
@@ -355,13 +372,19 @@ final class VoiceChat {
     }
 
     /**
-     * Whether a tool call is car work. The end call and the context call are not: neither
-     * decides whether the job is done.
+     * Whether a tool call is car work. The end call and a read-only call (the weather, a web
+     * search) are not: none of them decides whether the job is done.
      */
     private boolean isCarWork(String name) {
         if (END_TOOL_NAME.equals(name)) return false;
-        if (context != null && GenAiContext.REALTIME_TOOL_NAME.equals(name)) return false;
-        return true;
+        return readerFor(name) == null;
+    }
+
+    /** The reader of a read-only tool, or null when that tool is not offered here. */
+    private Context readerFor(String name) {
+        if (GenAiContext.REALTIME_TOOL_NAME.equals(name)) return context;
+        if (GenAiWebSearch.TOOL_NAME.equals(name)) return search;
+        return null;
     }
 
     /**
@@ -426,7 +449,7 @@ final class VoiceChat {
     /**
      * The realtime tool declaration in chat-completions shape, keeping name, text and schema.
      * With {@code intentOnly}, a copy of the schema requires only {@code intent}. The weather
-     * tool is added last, and only when a context was given.
+     * tool is added next, and the web search last, each only when its reader was given.
      */
     private JSONArray chatTools(boolean intentOnly) throws JSONException {
         JSONObject tool = GenAiVoiceCommand.openAiTool();
@@ -443,6 +466,7 @@ final class VoiceChat {
                         .put("parameters", parameters == null ? new JSONObject() : parameters)));
         tools.put(endTool());
         if (context != null) tools.put(VoiceContext.tool());
+        if (search != null) tools.put(GenAiWebSearch.chatTool());
         return tools;
     }
 

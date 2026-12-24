@@ -2189,6 +2189,8 @@
     "config_style_invalid_chars": "Speaking style contains invalid characters.",
     "config_temperature_invalid": "Temperature must be a number from 0 to 2.",
     "config_voice_key_needs_url": "A speech API key needs its own base URL.",
+    "config_search_provider_invalid": "Unsupported web search provider.",
+    "config_search_key_needs_provider": "Choose a web search provider for its API key.",
     "config_invalid": "Invalid GenAI configuration.",
     "err_invalid_schema": "The structured-output schema is invalid.",
     "err_empty_text": "The provider returned no text.",
