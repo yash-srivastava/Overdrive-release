@@ -3480,6 +3480,12 @@ public class GpuSurveillancePipeline {
             } catch (Throwable t) {
                 logger.warn("stop: disableCamView failed: " + t.getMessage());
             }
+            // The rear view in reverse has its own layer on this camera's GL context.
+            try {
+                com.overdrive.app.camera.rearview.ReverseRearView.onPipelineStopping();
+            } catch (Throwable t) {
+                logger.warn("stop: rear view release failed: " + t.getMessage());
+            }
 
             // Disable surveillance
             try {
@@ -6278,6 +6284,16 @@ public class GpuSurveillancePipeline {
      *  isBlindSpotEnabled() (lane armed but possibly hidden). Drives the BS
      *  idle↔active global-fps ramp in RecordingModeManager. */
     public boolean isBlindSpotLayerVisible() { return bsLayerVisible; }
+
+    /** A blind-spot card or a camera view is on the head unit's own screen now. */
+    public boolean isHeadUnitCardVisible() {
+        return bsLayerVisible && !isClusterTarget() && !clSlotOwnsCard();
+    }
+
+    /** Where each camera sits in the camera's strip, for a view of its own (the rear view in reverse). */
+    public float[] quadrantStripOffsets() {
+        return com.overdrive.app.camera.CameraConfigResolver.resolve(getVehicleModel()).getQuadrantStripOffsetX();
+    }
 
     /**
      * True when the BLIND-SPOT card specifically is on screen — the signal the floating

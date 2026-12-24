@@ -580,6 +580,7 @@ public class QualitySettingsApiHandler {
             response.put("config", config);
         }
         
+        response.put("rearViewSupported", com.overdrive.app.camera.rearview.ReverseRearView.isSupported());
         HttpResponse.sendJson(out, response.toString());
     }
 
@@ -1023,6 +1024,10 @@ public class QualitySettingsApiHandler {
                 } catch (Exception e) {
                     CameraDaemon.log("blindspot enable dispatch failed: " + e.getMessage());
                 }
+            }
+
+            if (com.overdrive.app.camera.rearview.ReverseRearViewConfig.SECTION.equals(section)) {
+                com.overdrive.app.camera.rearview.ReverseRearView.sync();
             }
 
             // Low-power-while-parked toggle (camera.surveillanceIdleThrottle): the
