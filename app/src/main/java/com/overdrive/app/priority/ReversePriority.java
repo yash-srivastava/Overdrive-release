@@ -60,6 +60,7 @@ public final class ReversePriority {
 
     private volatile boolean held;
     private volatile boolean reverse;
+    private volatile long viewSince = -1L;
     private volatile long seq;
     /** The priority thread only. */
     private boolean tracking;
@@ -148,6 +149,12 @@ public final class ReversePriority {
         return p != null && p.reverse;
     }
 
+    /** Since when BYD's own camera view is up (uptime ms), or -1 when it isn't seen. Any thread. */
+    public static long cameraViewSince() {
+        ReversePriority p = instance;
+        return p == null ? -1L : p.viewSince;
+    }
+
     /**
      * Runs {@code job} on the priority thread once non-critical work may run: right away when nothing holds, else when
      * the hold ends (jobs that waited go {@link #FREE_SPACING_MS} apart, in order). Judged after every input posted
@@ -223,6 +230,7 @@ public final class ReversePriority {
 
     private void evaluate(long now) {
         int reasons = rules.reasons(now);
+        viewSince = rules.viewSince(now);
         boolean h = reasons != 0;
         boolean r = (reasons & ReversePriorityRules.REVERSE) != 0;
         if (h != held || r != reverse) changed(h, r, reasons, now);

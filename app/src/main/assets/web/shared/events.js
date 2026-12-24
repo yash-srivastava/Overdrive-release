@@ -128,7 +128,7 @@ BYD.events = {
     _recordingNavBoundary: { '-1': false, '1': false },
     _timelineSeq: 0,
     // Off by default: continuing to the next clip is an opt-in (it streams over tunnels too).
-    _playlist: { direction: 0, skipDvr: false, skipDvrOn: false, skipEvent: false, skipCam: false, unwatchedOnly: false },
+    _playlist: { direction: 0, skipDvr: false, skipDvrOn: false, skipEvent: false, skipCam: false, unwatchedOnly: false, markedOnly: false },
     _playlistRequest: null,
     _PLAYLIST_LS_KEY: 'byd.events.playlist',
 
@@ -139,7 +139,7 @@ BYD.events = {
             const saved = JSON.parse(localStorage.getItem(this._PLAYLIST_LS_KEY));
             if (saved) {
                 if ([-1, 0, 1].includes(saved.direction)) this._playlist.direction = saved.direction;
-                for (const key of ['skipDvr', 'skipDvrOn', 'skipEvent', 'skipCam', 'unwatchedOnly']) {
+                for (const key of ['skipDvr', 'skipDvrOn', 'skipEvent', 'skipCam', 'unwatchedOnly', 'markedOnly']) {
                     if (typeof saved[key] === 'boolean') this._playlist[key] = saved[key];
                 }
             }
@@ -159,6 +159,11 @@ BYD.events = {
             const key = control.dataset.playlistOption;
             this._playlist[key] = control.type === 'checkbox' ? control.checked : Number(control.value);
             this._cancelPlaylistRequest();
+            if (key === 'markedOnly' && this._markedPlayback) {
+                this._markedPlayback.finished = false;
+                this._markedPlayback.skip = false;
+                this._updateMarkedPlayback(player);
+            }
             sync();
             try { localStorage.setItem(this._PLAYLIST_LS_KEY, JSON.stringify(this._playlist)); }
             catch (error) { /* private mode */ }
@@ -166,7 +171,124 @@ BYD.events = {
         sync();
         document.getElementById('eventsPlaylistResume').addEventListener('click', () => this.seekPlaylist(true));
         player.addEventListener('ended', () => {
-            if (player.ended) this.seekPlaylist(false);
+            if (!player.ended) return;
+            this._markedWatched();
+            this.seekPlaylist(false);
+        });
+        ['loadedmetadata', 'durationchange', 'playing', 'timeupdate', 'seeked'].forEach(type => {
+            player.addEventListener(type, () => this._updateMarkedPlayback(player));
+        });
+        player.addEventListener('seeking', () => {
+            if (this._markedPlayback) this._markedPlayback.finished = false;
+        });
+        player.addEventListener('play', () => {
+            const state = this._markedPlayback;
+            if (state && state.finished) {
+                state.finished = false;
+                player.currentTime = state.ranges[0][0];
+            }
+            this._updateMarkedPlayback(player);
+        });
+    },
+
+    // Use the same duration ratio as the colored timeline. Point markers get
+    // one second of context on either side; alone they never enable skipping.
+    _markedRanges(data, duration) {
+        if (!data || !Array.isArray(data.events) || !Number.isFinite(duration) || duration <= 0) return [];
+        const total = data.durationMs > 0 && Number.isFinite(data.durationMs) ? data.durationMs : duration * 1000;
+        const scale = duration / total;
+        const ranges = [];
+        const add = (start, end) => {
+            start = Math.max(0, start);
+            end = Math.min(duration, end);
+            if (end > start) ranges.push([start, end]);
+        };
+        for (const event of data.events) {
+            if (!event || !['motion', 'person', 'car', 'bike', 'animal'].includes(String(event.type).toLowerCase())
+                    || !Number.isFinite(event.start) || !Number.isFinite(event.end) || event.end < event.start
+                    || event.start < 0 || event.start >= total) continue;
+            // A single-frame detection may have identical start/end timestamps.
+            const at = event.start * scale;
+            if (event.end === event.start) add(at - 1, at + 1);
+            else add(at, event.end * scale);
+        }
+        if (!ranges.length) return [];
+        const point = ms => {
+            if (Number.isFinite(ms) && ms >= 0 && ms <= total) {
+                const at = ms * scale;
+                add(at - 1, at + 1);
+            }
+        };
+        if (data.requestedPreRecordMs > 0) point(data.preRecordMs);
+        if (Array.isArray(data.deterrents)) {
+            for (const mark of data.deterrents) {
+                if (mark && ['cloud', 'screen'].includes(mark.type)) point(mark.tMs);
+            }
+        }
+        ranges.sort((a, b) => a[0] - b[0]);
+        const merged = [];
+        for (const range of ranges) {
+            const last = merged[merged.length - 1];
+            if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+            else merged.push(range);
+        }
+        return merged;
+    },
+
+    _updateMarkedPlayback(player, beforePlay = false) {
+        const state = this._markedPlayback;
+        if (!this._playlist.markedOnly || !state || !state.data || state.skip || state.finished
+                || this._scrubbing || player.seeking || player.ended || (!beforePlay && player.paused)
+                || !Number.isFinite(player.duration) || player.duration <= 0) return;
+        if (state.duration !== player.duration) {
+            state.duration = player.duration;
+            state.ranges = this._markedRanges(state.data, player.duration);
+        }
+        if (!state.ranges.length) return;
+        const now = player.currentTime;
+        const next = state.ranges.find(range => now < range[1]);
+        if (next) {
+            // After a jump the browser can report a time just before the one asked for: don't jump again.
+            if (now < next[0] - 0.1) player.currentTime = next[0];
+            else state.shown = true;
+        } else if (!beforePlay) {
+            // Finish without seeking to the unmarked last frame. Use the
+            // same playlist completion path as a natural media end.
+            state.finished = true;
+            player.pause();
+            this._markedWatched();
+            this.seekPlaylist(false);
+        }
+    },
+
+    // Marked moments can all be shorter than the watched threshold, so playing them through counts.
+    _markedWatched() {
+        const state = this._markedPlayback;
+        const rec = this._activeRecording;
+        if (state && state.shown && rec && rec.id && !document.hidden) this._persistWatched(rec, this.recordingKey(rec));
+    },
+
+    _playlistClipEnded(player) {
+        return player.ended || !!(this._markedPlayback && this._markedPlayback.finished);
+    },
+
+    _startAfterTimeline(player, loading, start) {
+        const state = this._markedPlayback;
+        if (!this._playlist.markedOnly || !state) {
+            start();
+            return;
+        }
+        // Do not play an unmarked intro while the sidecar is loading. A slow
+        // or missing sidecar must not prevent ordinary clip playback.
+        const pending = this._clipAudioStart = {};
+        let timer;
+        Promise.race([loading, new Promise(resolve => { timer = setTimeout(resolve, 2000); })]).then(() => {
+            clearTimeout(timer);
+            if (this._clipAudioStart !== pending || this._markedPlayback !== state) return;
+            this._clipAudioStart = null;
+            if (!state.data) state.skip = true;
+            this._updateMarkedPlayback(player, true);
+            start();
         });
     },
 
@@ -190,7 +312,7 @@ BYD.events = {
         const modal = document.getElementById('videoModal');
         const player = document.getElementById('videoPlayer');
         const isOpen = () => modal.classList.contains('active');
-        if (resume ? isOpen() : (!isOpen() || !player.ended || document.hidden
+        if (resume ? isOpen() : (!isOpen() || !this._playlistClipEnded(player) || document.hidden
                 || !this._canSeekRecording() || !this._playlist.direction)) return;
         const step = this._playlist.direction || -1;
         const filters = this._recordingFilterParams().join('&');
@@ -206,7 +328,7 @@ BYD.events = {
         const serial = this._recordingNavSerial;
         const current = () => this._playlistRequest === request && this._recordingNavSerial === serial
             && !this._listHidden() && this._recordingFilterParams().join('&') === filters
-            && (resume ? !isOpen() : isOpen() && player.ended);
+            && (resume ? !isOpen() : isOpen() && this._playlistClipEnded(player));
         this._refreshPlaylistControls();
         this._refreshRecordingNav();
         try {
@@ -3049,11 +3171,9 @@ BYD.events = {
         // CSS rule installed below; closeVideo() removes it.
         document.documentElement.classList.add('video-modal-open');
 
-        this._startClipPlayback(player);
-
-        // Load event-timeline marker overlay for this recording (the
-        // scrubber itself stays visible even with no markers).
-        this.loadTimeline(file, player);
+        // The scrubber stays visible even when no sidecar exists.
+        const loading = this.loadTimeline(file, player);
+        this._startAfterTimeline(player, loading, () => this._startClipPlayback(player));
     },
 
     _watchSource(player, file) {
@@ -3111,8 +3231,8 @@ BYD.events = {
         }, { once: true });
         player.src = this._playbackUrl(file);
         player.load();
-        if (playing) stream.play();
-        this.loadTimeline(file, player);
+        const loading = this.loadTimeline(file, player);
+        if (playing) this._startAfterTimeline(player, loading, () => stream.play());
         // Before the dashcam front video starts, it plays from 0:00 and says when it starts.
         const hint = document.getElementById('videoSourceHint');
         clearTimeout(this._sourceHintTimer);
@@ -3754,10 +3874,14 @@ BYD.events = {
         const playhead = document.getElementById('timelinePlayhead');
         const progress = document.getElementById('timelineProgress');
 
-        // Guard: old cached page without the new chrome — skip silently.
-        if (!scrubber || !track || !playhead) return;
         // A newer clip owns the overlay once another load starts or the player closes.
         const seq = ++this._timelineSeq;
+        this._markedPlayback = null;
+        // Guard: old cached page without the new chrome — skip silently.
+        if (!scrubber || !track || !playhead) return;
+        const marked = this._markedPlayback = recording.type === 'sentry'
+            && document.getElementById('eventsPlaylistSettings')
+            ? { data: null, duration: 0, ranges: [], finished: false, skip: false, shown: false } : null;
 
         // Reset visual state but KEEP the scrubber visible — it's now the
         // primary seek surface, not just an event-marker overlay. Event-only
@@ -3785,6 +3909,10 @@ BYD.events = {
             const res = await fetch(eventUrl);
             const data = await res.json();
             if (seq !== this._timelineSeq) return;
+            if (marked && res.ok) {
+                marked.data = data;
+                this._updateMarkedPlayback(videoEl);
+            }
             // Composition layout drives the per-camera zoom regions: toggle the
             // `dashcam` class so the dashcam CSS zoom rects apply, and store it
             // for the double-tap hit-test (_quadrantAtFit).
@@ -4808,6 +4936,7 @@ BYD.events = {
             this._timelineRaf = null;
         }
         this._timelineEvents = null;
+        this._markedPlayback = null;
 
         const track = document.getElementById('timelineTrack');
         const legend = document.getElementById('timelineLegend');

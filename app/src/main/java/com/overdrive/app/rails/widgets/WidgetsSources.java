@@ -252,6 +252,14 @@ final class WidgetsSources {
         } catch (Throwable ignored) {
             // unknown
         }
+        try {
+            Boolean heating = com.overdrive.app.server.VehicleControlApiHandler.batteryHeating(
+                    com.overdrive.app.byd.BydDataCollector.getInstance().getData(),
+                    com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().getSnapshot(), nowWall);
+            if (heating != null) out.batteryHeating = heating ? YES : NO;
+        } catch (Throwable ignored) {
+            // unknown
+        }
     }
 
     // ── DEPART ───────────────────────────────────────────────────────────────────────────────────────────────────

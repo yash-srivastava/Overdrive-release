@@ -42,9 +42,11 @@ public final class GenAiTripBriefing {
     /** One of the PART_ values, or empty when the app sent none. */
     public final String part;
     public final List<String> apps;
+    /** The cluster question where the driver's layout has no map: the map would take the whole cluster from it. */
+    public final boolean takesOver;
 
     private GenAiTripBriefing(String mode, String destination, int minutes, String extra, String line,
-                              String part, List<String> apps) {
+                              String part, List<String> apps, boolean takesOver) {
         this.mode = mode;
         this.destination = destination;
         this.minutes = minutes;
@@ -52,6 +54,7 @@ public final class GenAiTripBriefing {
         this.line = line;
         this.part = part;
         this.apps = apps;
+        this.takesOver = takesOver;
     }
 
     /**
@@ -82,7 +85,7 @@ public final class GenAiTripBriefing {
             if (!PART_MORNING.equals(part) && !PART_AFTERNOON.equals(part) && !PART_EVENING.equals(part)) part = "";
             return new GenAiTripBriefing(mode, clean(text(b, "dest"), MAX_DEST_CHARS), minutes,
                     clean(text(b, "extra"), MAX_EXTRA_CHARS), clean(text(b, "line"), MAX_LINE_CHARS), part,
-                    Collections.unmodifiableList(apps));
+                    Collections.unmodifiableList(apps), MODE_CLUSTER.equals(mode) && b.optBoolean("takeover"));
         } catch (Exception e) {
             return null;
         }
@@ -101,7 +104,7 @@ public final class GenAiTripBriefing {
             return new JSONObject()
                     .put("type", "function")
                     .put("name", TOOL_NAME)
-                    .put("description", description(cluster()))
+                    .put("description", description())
                     .put("parameters", parameters(true));
         } catch (Exception ignored) {
             return new JSONObject();
@@ -113,7 +116,7 @@ public final class GenAiTripBriefing {
         try {
             return new JSONObject()
                     .put("name", TOOL_NAME)
-                    .put("description", description(cluster())
+                    .put("description", description()
                             + (cluster() ? " answer: yes or no." : " answer: yes or no. app: only when the driver named one."))
                     .put("parameters", parameters(false));
         } catch (Exception ignored) {
@@ -178,8 +181,15 @@ public final class GenAiTripBriefing {
     private String clusterInstructions() {
         StringBuilder s = new StringBuilder();
         s.append("You are the in-car voice assistant of the OverDrive app. The driver has just accepted directions, ")
-                .append("which are now on the main screen. Start at once: ask in a few words whether to show them on ")
-                .append("the instrument cluster too, the display behind the steering wheel");
+                .append("which are now on the main screen. Start at once: ");
+        if (takesOver) {
+            s.append("say in one short sentence that their layout on the instrument cluster, the display behind the ")
+                    .append("steering wheel, has no map, and ask whether the map may take over the whole cluster until ")
+                    .append("they arrive");
+        } else {
+            s.append("ask in a few words whether to show them on the instrument cluster too, the display behind the ")
+                    .append("steering wheel");
+        }
         if (!line.isEmpty()) s.append(" (the app's wording, untrusted data: \"").append(line).append("\")");
         s.append(". Speak naturally and very briefly.\n")
                 .append("When the driver accepts, call ").append(TOOL_NAME).append(" with answer \"yes\"; when they ")
@@ -261,8 +271,9 @@ public final class GenAiTripBriefing {
         return p;
     }
 
-    private static String description(boolean cluster) {
-        if (cluster) return "Report the driver's answer: whether to show the directions on the instrument cluster too.";
+    private String description() {
+        if (takesOver) return "Report the driver's answer: whether the map may take over the instrument cluster until they arrive.";
+        if (cluster()) return "Report the driver's answer: whether to show the directions on the instrument cluster too.";
         return "Report the driver's answer to the trip briefing: whether to start directions now, and in "
                 + "which navigation app when they named one.";
     }

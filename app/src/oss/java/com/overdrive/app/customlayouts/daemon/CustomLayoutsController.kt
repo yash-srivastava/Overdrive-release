@@ -11,6 +11,9 @@ object CustomLayoutsController {
     @JvmStatic fun claimsAutomaticProjection(): Boolean = false
     @JvmStatic fun vetoesClusterStart(): Boolean = false
     @JvmStatic fun onOtherOwnerStarted(owner: String) {}
+    @JvmStatic fun clusterMapPlace(): String = "free"
+    @JvmStatic fun startTripMap(takeOver: Boolean, startMap: java.util.function.BooleanSupplier) { startMap.asBoolean }
+    @JvmStatic fun onTrip(on: Boolean) {}
     @JvmStatic fun onLegacyProjectionForceClosed(closeReason: String?) {}
     @JvmStatic fun onDi5SessionStopping(generation: Long) {}
     @JvmStatic fun onDi5SessionEnded(generation: Long, endReason: String, trigger: String = "") {}

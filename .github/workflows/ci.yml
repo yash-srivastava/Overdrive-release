@@ -72,6 +72,8 @@ jobs:
         run: node app/src/test/js/safekeep_badge_request_harness.js
       - name: SafeKeep dashboard status and polling
         run: node app/src/test/js/safekeep_dashboard_harness.js
+      - name: SafeKeep switches keep rules and unsaved edits
+        run: node app/src/test/js/safekeep_simple_harness.js
       - name: Parking drain dashboard lifecycle
         run: node app/src/test/js/parking_drain_dashboard_harness.js
       - name: Vehicle state hydration
@@ -88,6 +90,10 @@ jobs:
         run: node app/src/test/js/automation_async_picker_harness.js
       - name: Connectionless BLE monitoring lifecycle
         run: node app/src/test/js/proximity_ble_monitor_harness.js
+      - name: Proximity rules are not sent before they load
+        run: node app/src/test/js/remote_access_save_guard_harness.js
+      - name: Simple Proximity page
+        run: node app/src/test/js/remote_access_simple_harness.js
       - name: Recording settings hydration and refresh
         run: node app/src/test/js/recording_config_reload_harness.js
       - name: Service Mode start hides only the apps shown selected
@@ -120,10 +126,14 @@ jobs:
         run: node app/src/test/js/events_delete_front_harness.js
       - name: Events and Parking clip playback speed
         run: node app/src/test/js/events_playback_speed_harness.js
+      - name: Events marked Sentry playback
+        run: node app/src/test/js/events_marked_playback_harness.js
       - name: Recording clip startup, segment fallback and retry
         run: node app/src/test/js/clip_playback_harness.js
       - name: Muse page, setup text and token QR code
         run: node app/src/test/js/muse_page_harness.js
+      - name: Sliders keep their value while the page scrolls
+        run: node app/src/test/js/slider_scroll_guard_harness.js
 
   build:
     name: OSS build

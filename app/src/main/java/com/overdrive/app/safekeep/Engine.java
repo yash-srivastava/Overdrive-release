@@ -1,6 +1,7 @@
 package com.overdrive.app.safekeep;
 
 import com.overdrive.app.logging.DaemonLogger;
+import com.overdrive.app.safekeep.dest.DestError;
 import com.overdrive.app.safekeep.dest.Destination;
 import com.overdrive.app.safekeep.dest.DestinationFactory;
 import com.overdrive.app.safekeep.dest.UploadJob;
@@ -39,6 +40,9 @@ final class Engine {
     static final List<String> ALL_LANES = Collections.unmodifiableList(Arrays.asList(
             "evidence", "archive", "trips", "tripExports", "settings"));
     private static final long TICK_MS = 30_000;
+    private static final long RECORDER_RECHECK_MS = 5_000;
+    /** Two minutes: in continuous Sentry an event lasts the whole park, and planning every 5 s then costs battery. */
+    static final int RECORDER_RECHECKS = 24;
     private static final long NET_WATCH_MS = 5_000;
     private static final long RECONCILE_DELAY_MS = 2 * 60_000L;
     private static final long RECONCILE_EVERY_MS = 6 * 3600_000L;
@@ -78,6 +82,9 @@ final class Engine {
     private ScheduledFuture<?> netWatch;
     private volatile NetRoute.Snapshot watchedRoute;
     private int idlePlans;
+    /** Plans in a row that waited on the recorder, counted anew when an event starts or ends. */
+    private int recorderWaits;
+    private boolean waitedInEvent;
 
     Engine(Retention retention) {
         this.retention = retention;
@@ -396,11 +403,14 @@ final class Engine {
             if (searched && best != null && slots <= 0) maybePreempt(best);
         }
         reason = running.isEmpty() ? why : null;
+        boolean inEvent = UploadSignals.recorderSnapshot().eventActive;
+        recorderWaits = !waitsOnRecorder(reason) ? 0 : inEvent == waitedInEvent ? recorderWaits + 1 : 1;
+        waitedInEvent = inEvent;
         idlePlans = running.isEmpty() && pending > 0 ? Math.min(idlePlans + 1, 8) : 0;
         SafeKeepSignals.publishState(running.isEmpty() ? (why == null ? "idle" : "paused") : "uploading",
                 pending + running.size());
         scheduleTick(pending > 0 || !running.isEmpty(), now);
-        ensureNetWatch(shouldWatchNetwork(!running.isEmpty(), reason), s.net);
+        ensureNetWatch(shouldWatchNetwork(!running.isEmpty(), reason) || hasNetworkBackoff(now), s.net);
     }
 
     /**
@@ -818,8 +828,7 @@ final class Engine {
             tick = null;
         }
         if (!needed || stopping) return;
-        // Nothing eligible for a while: back off to 2 min (arrival on home Wi-Fi is still caught).
-        long delay = Math.min(120_000L, TICK_MS << Math.min(idlePlans, 2));
+        long delay = planDelayMs(idlePlans, recorderWaits);
         long deferred = ledger.earliestDeferred(now);
         if (deferred > now) delay = Math.max(5_000, Math.min(delay, deferred - now + 250));
         if (pausedUntil > now && pausedUntil != Long.MAX_VALUE) delay = Math.min(delay, pausedUntil - now + 250);
@@ -827,6 +836,16 @@ final class Engine {
             tick = ctl.schedule(this::wake, delay, TimeUnit.MILLISECONDS);
         } catch (Exception ignored) {
         }
+    }
+
+    /** A recorder hold can clear in seconds, so look again soon for a while; everything else backs off to 2 min. */
+    static long planDelayMs(int idlePlans, int recorderWaits) {
+        if (recorderWaits > 0 && recorderWaits <= RECORDER_RECHECKS) return RECORDER_RECHECK_MS;
+        return Math.min(120_000L, TICK_MS << Math.min(idlePlans, 2));
+    }
+
+    static boolean waitsOnRecorder(String reason) {
+        return "recorder_busy".equals(reason) || "event_recording".equals(reason);
     }
 
     private synchronized void cancelTick() {
@@ -867,7 +886,7 @@ final class Engine {
                 // A probe begun on the old route must not populate the new route's cache.
                 lanProbe = new ConcurrentHashMap<>();
                 idlePlans = 0;
-                for (Transfer t : running.values()) t.cancelForRouteChange();
+                onNetworkRouteChanged();
                 signals.captureFresh();
                 wake();
             }
@@ -877,12 +896,40 @@ final class Engine {
     // ── destination state ──────────────────────────────────────────────
 
     Ledger.DestState destState(String id) {
-        Ledger.DestState d = destStates.get(id);
-        if (d == null) {
-            d = ledger.destState(id);
-            destStates.put(id, d);
+        return destStates.computeIfAbsent(id, ledger::destState);
+    }
+
+    private synchronized boolean hasNetworkBackoff(long now) {
+        for (SafeKeepConfig.Destination d : cfg.destinations) {
+            Ledger.DestState state = destStates.get(d.id);
+            if (d.enabled && state != null && ownsNetworkBackoff(state) && state.backoffUntil > now) return true;
         }
-        return d;
+        return false;
+    }
+
+    private synchronized void onNetworkRouteChanged() {
+        // Serialize cancellation and hold release with the transfer's network-error handling.
+        for (Transfer t : running.values()) t.cancelForRouteChange();
+        for (SafeKeepConfig.Destination dest : cfg.destinations) {
+            String id = dest.id;
+            Ledger.DestState d = destStates.get(id);
+            if (d == null) continue;
+            long deadline = d.networkBackoffUntil;
+            if (clearNetworkBackoff(d)) {
+                ledger.saveDestState(id, d);
+                int rows = ledger.undeferNetworkRetries(id, deadline);
+                logger.info("Cleared network backoff for " + id + " after route change; released " + rows + " retries");
+            }
+        }
+    }
+
+    /** A fresh user request may try again, but must not bypass a server-imposed hold. */
+    synchronized void clearManualNetworkBackoff(String id) {
+        Ledger.DestState d = destState(id);
+        if (clearNetworkBackoff(d)) {
+            ledger.saveDestState(id, d);
+            logger.info("Cleared network backoff for " + id + " on manual upload request");
+        }
     }
 
     synchronized void setDestState(String id, String state, String error, long backoffUntil) {
@@ -890,6 +937,7 @@ final class Engine {
         boolean changed = !state.equals(d.state);
         d.state = state;
         d.lastError = error;
+        d.networkBackoffUntil = 0;
         d.backoffUntil = backoffUntil;
         ledger.saveDestState(id, d);
         if (changed && "needs_auth".equals(state)) notifier.needsAuth(id);
@@ -898,13 +946,44 @@ final class Engine {
 
     synchronized void deferUnavailableDestination(String id, long until) {
         Ledger.DestState d = destState(id);
-        if (extendNetworkBackoff(d, until)) ledger.saveDestState(id, d);
+        if (extendNetworkBackoff(d, until, System.currentTimeMillis())) ledger.saveDestState(id, d);
     }
 
-    static boolean extendNetworkBackoff(Ledger.DestState d, long until) {
+    synchronized void deferRateLimitedDestination(String id, long until) {
+        Ledger.DestState d = destState(id);
+        rateLimitBackoff(d, until);
+        ledger.saveDestState(id, d);
+    }
+
+    static void rateLimitBackoff(Ledger.DestState d, long until) {
+        d.networkBackoffUntil = 0;
+        d.backoffUntil = until;
+    }
+
+    /** Keep sibling uploads from bypassing an unavailable destination's growing retry delay. */
+    static long destinationNetworkBackoffMs(DestError error, long itemRetryDelayMs) {
+        return error.destinationBackoffMs > 0
+                ? Math.max(error.destinationBackoffMs, itemRetryDelayMs) : 0L;
+    }
+
+    static boolean extendNetworkBackoff(Ledger.DestState d, long until, long now) {
         if (!"ok".equals(d.state) || until <= d.backoffUntil) return false;
+        // Never take ownership of an active hold of unknown or non-network origin.
+        if (d.backoffUntil > now && !ownsNetworkBackoff(d)) return false;
+        d.networkBackoffUntil = until;
         d.backoffUntil = until;
         return true;
+    }
+
+    private static boolean ownsNetworkBackoff(Ledger.DestState d) {
+        return "ok".equals(d.state) && d.networkBackoffUntil > 0 && d.backoffUntil == d.networkBackoffUntil;
+    }
+
+    static boolean clearNetworkBackoff(Ledger.DestState d) {
+        boolean owned = ownsNetworkBackoff(d);
+        d.networkBackoffUntil = 0;
+        if (owned) d.backoffUntil = 0;
+        return owned;
     }
 
     synchronized void noteDestOk(String id) {
@@ -914,6 +993,7 @@ final class Engine {
         if (wasBad || now - d.lastOkAt > 60_000) {
             d.state = "ok";
             d.lastOkAt = now;
+            d.networkBackoffUntil = 0;
             d.backoffUntil = 0;
             d.lastError = null;
             ledger.saveDestState(id, d);
@@ -921,7 +1001,7 @@ final class Engine {
         lastOkAt = now;
     }
 
-    void noteQuota(String id, Destination.Quota q) {
+    synchronized void noteQuota(String id, Destination.Quota q) {
         if (q == null) return;
         Ledger.DestState d = destState(id);
         d.quotaUsed = q.used;
@@ -1028,15 +1108,20 @@ final class Engine {
         wake();
     }
 
+    private synchronized void clearDestinationBackoff(String id) {
+        Ledger.DestState d = destState(id);
+        d.networkBackoffUntil = 0;
+        if (d.backoffUntil > 0) {
+            d.backoffUntil = 0;
+            ledger.saveDestState(id, d);
+        }
+    }
+
     /** Clears backoffs so every eligible item is considered now. */
     void syncNow() {
         runCtl(() -> {
             for (SafeKeepConfig.Destination d : cfg.destinations) {
-                Ledger.DestState ds = destState(d.id);
-                if (ds.backoffUntil > 0) {
-                    ds.backoffUntil = 0;
-                    ledger.saveDestState(d.id, ds);
-                }
+                clearDestinationBackoff(d.id);
                 ledger.undeferDestination(d.id);
             }
             maintenance.reconcile();
@@ -1073,6 +1158,7 @@ final class Engine {
                     }
                 }
             }
+            if (failed > 0) failed = ledger.countFailed(c, SafeKeepConfig.Lane.parse(lane));
             backlog.put(lane, new JSONObject().put("count", n).put("bytes", bytes).put("failed", failed));
         }
         o.put("backlog", backlog);

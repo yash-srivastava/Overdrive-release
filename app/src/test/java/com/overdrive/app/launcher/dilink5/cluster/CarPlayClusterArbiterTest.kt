@@ -98,7 +98,7 @@ class CarPlayClusterArbiterTest {
     }
 
     @Test
-    fun aManualReclaimThePhoneMapKeptYieldsAgainAndReclaimsOnlyOnceItLeavesInPark() {
+    fun aManualReclaimThePhoneMapKeptYieldsAgainAndReclaimsOnceItLeavesInAnyGear() {
         val d = CarPlayClusterArbiter.Decider()
         d.feed(2, 2)
         d.onManualReclaim(2)
@@ -107,10 +107,8 @@ class CarPlayClusterArbiterTest {
         assertTrue(d.yielded)
         // The value it stayed at raises no second yield.
         assertEquals(listOf(Action.NONE, Action.NONE), d.feed(2, 2))
-        // Out of Park the map leaving keeps the yield; in Park it reclaims.
-        assertEquals(listOf(Action.NONE, Action.NONE), listOf(d.onFocus(1) { false }, d.onFocus(1) { false }))
-        assertTrue(d.yielded)
-        assertEquals(Action.RECLAIM, d.onFocus(1))
+        // Two equal reads without it: taken back, with no gear read.
+        assertEquals(listOf(Action.NONE, Action.RECLAIM), d.feed(1, 1))
         // A new route yields again.
         assertEquals(listOf(Action.NONE, Action.YIELD), d.feed(2, 2))
     }
@@ -139,14 +137,11 @@ class CarPlayClusterArbiterTest {
     fun keepingTheClusterReclaimsASustainedPhoneMapAtOnceInAnyGearAndNeverYields() {
         for (phone in listOf(CarPlayClusterArbiter.CARPLAY_MAP, CarPlayClusterArbiter.ANDROID_AUTO_MAP)) {
             val d = CarPlayClusterArbiter.Decider()
-            var parkedReads = 0
-            val notParked = { parkedReads++; false }
-            assertEquals(Action.NONE, d.onFocus(1, keep = true, now = 0L, parked = notParked))
-            assertEquals(Action.NONE, d.onFocus(phone, keep = true, now = 2_000L, parked = notParked))
-            // Two equal reads: taken back at once, out of Park too, and Park is never even read.
-            assertEquals(Action.RECLAIM, d.onFocus(phone, keep = true, now = 4_000L, parked = notParked))
+            assertEquals(Action.NONE, d.onFocus(1, keep = true, now = 0L))
+            assertEquals(Action.NONE, d.onFocus(phone, keep = true, now = 2_000L))
+            // Two equal reads: taken back at once.
+            assertEquals(Action.RECLAIM, d.onFocus(phone, keep = true, now = 4_000L))
             assertFalse(d.yielded)
-            assertEquals(0, parkedReads)
             assertEquals(1, d.pace.takes)
         }
     }
@@ -272,8 +267,6 @@ class CarPlayClusterArbiterTest {
         assertTrue(line.contains("\"; take \$takes, next allowed in \${(it + 999L) / 1_000L} s\""))
         val poll = arbiter.substringAfter("private fun poll(").substringBefore("\n    }")
         assertTrue(poll.contains("if (keeps) dispatchReclaim(current, REASON_PHONE_MAP, focus, wait)"))
-        // Kept, Park is read for no reclaim.
-        assertTrue(poll.contains("val parked = if (!keeps && focus != null && !isPhoneMap(focus) && current.decider.yielded)"))
     }
 
     @Test

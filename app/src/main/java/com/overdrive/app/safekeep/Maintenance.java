@@ -201,6 +201,8 @@ final class Maintenance {
     private boolean missingFor(String destId, File anchor, boolean recent) {
         if (!e.ledger.hasRowFor(destId, Naming.fileKey(anchor.getName()))) return true;
         if (!recent) return false;
+        SafeKeepConfig.Destination d = e.cfg.destination(destId);
+        if (d != null && !d.includesMediaFile(false)) return false;
         File dir = anchor.getParentFile();
         String stem = Naming.stem(anchor.getName());
         for (String ext : SIDECARS) {

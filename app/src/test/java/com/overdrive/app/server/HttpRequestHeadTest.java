@@ -55,6 +55,19 @@ public class HttpRequestHeadTest {
         assertTrue(RoutinePollLog.kind("GET /api/cluster/guidance HTTP/1.1") == RoutinePollLog.NONE);
     }
 
+    @Test public void impactStatusIsCountedButImpactReportsStillLog() {
+        assertEquals(RoutinePollLog.IMPACT_STATUS,
+                RoutinePollLog.kind("POST /api/surveillance/impact/status HTTP/1.1"));
+        assertEquals(RoutinePollLog.IMPACT_STATUS,
+                RoutinePollLog.kind("POST /api/surveillance/impact/status?poll=1 HTTP/1.1"));
+        assertEquals(RoutinePollLog.NONE,
+                RoutinePollLog.kind("POST /api/surveillance/impact HTTP/1.1"));
+        assertEquals(RoutinePollLog.NONE,
+                RoutinePollLog.kind("POST /api/surveillance/impact/status-extra HTTP/1.1"));
+        assertEquals(RoutinePollLog.NONE,
+                RoutinePollLog.kind("GET /api/surveillance/impact/status HTTP/1.1"));
+    }
+
     @Test public void locationNeverGoesIntoTheDaemonLog() throws Exception {
         String api = source("app/src/main/java/com/overdrive/app/server/GpsApiHandler.java");
         assertTrue("no per-request location line", !api.contains("Sending location"));

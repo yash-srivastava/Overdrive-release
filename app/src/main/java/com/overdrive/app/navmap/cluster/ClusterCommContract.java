@@ -10,6 +10,8 @@ public final class ClusterCommContract {
     public static final String EXTRA_DEADLINE = "deadline";
     static final String EXTRA_INSTRUMENT_OWNER = "instrumentOwner";
     public static final String EXTRA_REPLY = "reply";
+    /** Optional: a receiver that hears from then on what the instrument reports ({@link #RESULT_EVENT}). */
+    static final String EXTRA_EVENTS = "events";
     public static final String REPLY_TOKEN = "token";
     public static final String REPLY_SENT = "sent";
 
@@ -26,6 +28,11 @@ public final class ClusterCommContract {
     static final int RESULT_INSTRUMENT_MODE_CHANGED = 10;
     static final int RESULT_INSTRUMENT_GUARD_FAILED = 11;
 
+    /** To {@link #EXTRA_EVENTS}: the instrument's {@link #KEY_UI_STATE}, and whether the service took the subscription. */
+    static final int RESULT_EVENT = 100;
+    static final int RESULT_SUBSCRIBED = 101;
+    static final String KEY_SUBSCRIBED = "subscribed";
+
     static final String INSTRUMENT_MODE_SETTING = "moet_extension_navi_display_mode";
 
     static final String SERVICE_PACKAGE = "com.ts.appservice.cluster";
@@ -33,6 +40,13 @@ public final class ClusterCommContract {
     static final String DESCRIPTOR = "com.ts.lib.cluster.common.IClusterCommService";
     static final int TRANSACTION_SEND_COMMAND = 1;
     static final int COMMAND_NAVI = 16;
+    /** The service's reports, as BYD's own software registers for them: what comes from the instrument has this command. */
+    static final String CALLBACK_DESCRIPTOR = "com.ts.lib.cluster.common.IClusterCommCallback";
+    static final int TRANSACTION_REGISTER_CALLBACK = 2;
+    static final int TRANSACTION_RECEIVE_COMMAND = 1;
+    static final int COMMAND_FROM_INSTRUMENT = 64;
+    static final int DATA_UI_STATE = 36;
+    static final String KEY_UI_STATE = "uiState";
     static final int MAX_COMMANDS = 16;
 
     private ClusterCommContract() {}

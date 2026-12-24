@@ -64,7 +64,7 @@ public final class GenAiRuntime implements Closeable {
     private static final int MAX_STREAM_BYTES = 8 * 1024 * 1024;
     private static final int MAX_STREAM_LINE_BYTES = 1024 * 1024;
     private static final int MAX_STREAM_TEXT_CHARS = 128_000;
-    private static final int MAX_CONTEXT_CHARS = 48_000;
+    private static final int MAX_CONTEXT_CHARS = 52_000;
 
     // The embedded-in-a-vehicle-app persona alone was enough to make models decline
     // general questions, so the scope is now stated outright. Nothing here may give the
@@ -299,8 +299,10 @@ public final class GenAiRuntime implements Closeable {
      * {@link #MAX_CONTEXT_TOOL_ROUNDS} rounds of the read-only context tool, each answered in the
      * provider's own tool-result format. After the last round, or when the provider refuses a
      * follow-up, one request without tools carries the results as attached context. An HTTP 400 to
-     * a first request with tools drops the context tool, then web search; the model is not offered
-     * the dropped tool again once the request without it succeeds.
+     * a first request with tools drops one tool and retries; with Google Search grounding that is
+     * search first, restoring it if the context tool alone is refused too, so a refused combination
+     * never disables the context tool. The model is not offered a dropped tool again once the
+     * request without it succeeds.
      */
     static JSONObject runTurn(
             GenAiConfig config, JSONArray messages, JSONObject context,
@@ -315,6 +317,8 @@ public final class GenAiRuntime implements Closeable {
         StringBuilder text = new StringBuilder();
         String id = "";
         JSONObject usage = null;
+        JSONArray citations = new JSONArray();
+        JSONArray searchSuggestions = new JSONArray();
         boolean followUpRefused = false;
         String dropped = null;
         GenAiException refusal = null;
@@ -337,6 +341,20 @@ public final class GenAiRuntime implements Closeable {
                     logger.warn("Provider refused the context tool result for model " + config.model
                             + "; answering with the fetched context attached: " + e.getMessage());
                     followUpRefused = true;
+                } else if ("search".equals(dropped) && tool) {
+                    // Context alone was refused too: it, not search, is the culprit.
+                    tool = false;
+                    search = true;
+                    dropped = "contextProven";
+                    refusal = e;
+                } else if ("contextProven".equals(dropped) && search) {
+                    search = false;
+                    dropped = "both";
+                    refusal = e;
+                } else if (tool && search && hasGoogleSearch(request)) {
+                    search = false;
+                    dropped = "search";
+                    refusal = e;
                 } else if (tool) {
                     tool = false;
                     dropped = "context";
@@ -348,8 +366,13 @@ public final class GenAiRuntime implements Closeable {
                 }
                 continue;
             }
-            if ("context".equals(dropped)) rememberContextToolRejected(config, refusal);
-            if ("search".equals(dropped)) rememberSearchRejected(config, refusal);
+            if ("context".equals(dropped) || "contextProven".equals(dropped)
+                    || "both".equals(dropped)) {
+                rememberContextToolRejected(config, refusal);
+            }
+            if ("search".equals(dropped) || "both".equals(dropped)) {
+                rememberSearchRejected(config, refusal);
+            }
             dropped = null;
             if (!round.text.isEmpty()) {
                 if (text.length() > 0) text.append("\n\n");
@@ -357,12 +380,15 @@ public final class GenAiRuntime implements Closeable {
             }
             if (!round.id.isEmpty()) id = round.id;
             usage = addUsage(usage, round.usage);
+            appendUnique(citations, round.citations);
+            appendUnique(searchSuggestions, round.searchSuggestions);
             if (last || !tool || round.calls.isEmpty()) {
                 if (round.text.trim().isEmpty()) {
                     throw failure(503, "empty_provider_response", "err_empty_text",
                             "The provider returned no text.");
                 }
-                return turnResult(config, text.toString(), id, usage);
+                return turnResult(config, text.toString(), id, usage,
+                        citations, searchSuggestions);
             }
             if (cancellation != null && cancellation.isCancelled()) throw cancelledException();
             answerContextCalls(round, fetcher);
@@ -434,7 +460,8 @@ public final class GenAiRuntime implements Closeable {
     }
 
     private static JSONObject turnResult(
-            GenAiConfig config, String text, String id, JSONObject usage)
+            GenAiConfig config, String text, String id, JSONObject usage,
+            JSONArray citations, JSONArray searchSuggestions)
             throws GenAiException {
         try {
             JSONObject result = new JSONObject()
@@ -444,10 +471,28 @@ public final class GenAiRuntime implements Closeable {
                     .put("model", config.model);
             if (!id.isEmpty()) result.put("requestId", id);
             if (usage != null) result.put("usage", usage);
+            if (citations.length() > 0 || searchSuggestions.length() > 0) {
+                result.put("grounding", new JSONObject()
+                        .put("citations", citations)
+                        .put("searchSuggestions", searchSuggestions));
+            }
             return result;
         } catch (Exception e) {
             throw failure(500, "response_build_failed", "err_response_build",
                     "Could not build the assistant response.");
+        }
+    }
+
+    /** Grounding metadata from each round, de-duplicated by exact JSON value. */
+    private static void appendUnique(JSONArray target, JSONArray values) {
+        for (int i = 0; values != null && i < values.length(); i++) {
+            Object value = values.opt(i);
+            String encoded = String.valueOf(value);
+            boolean seen = false;
+            for (int j = 0; j < target.length(); j++) {
+                if (encoded.equals(String.valueOf(target.opt(j)))) seen = true;
+            }
+            if (!seen) target.put(value);
         }
     }
 
@@ -500,6 +545,15 @@ public final class GenAiRuntime implements Closeable {
             ProviderRequest request, GenAiException e) {
         return request.body.has("tools") && e.status == 400
                 && "provider_error".equals(e.code);
+    }
+
+    private static boolean hasGoogleSearch(ProviderRequest request) {
+        JSONArray tools = request.body.optJSONArray("tools");
+        for (int i = 0; tools != null && i < tools.length(); i++) {
+            JSONObject tool = tools.optJSONObject(i);
+            if (tool != null && "google_search".equals(str(tool, "type"))) return true;
+        }
+        return false;
     }
 
     private static void rememberSearchRejected(GenAiConfig config, GenAiException e) {
@@ -1352,8 +1406,8 @@ public final class GenAiRuntime implements Closeable {
 
     /**
      * {@code webSearch} attaches the provider's own web-search tool to a free-form request
-     * (never to a structured one). Only OpenAI's is wired: Gemini text grounding would
-     * have to render Google's search suggestions, which this UI does not.
+     * (never to a structured one). Gemini's is opt-in because it can consume search
+     * allowance; its citations and Search Suggestions are returned for the UI to render.
      * {@code contextTool} offers the read-only context tool the same way, and {@code rounds}
      * are the turn's earlier responses with their tool results.
      */
@@ -1389,9 +1443,14 @@ public final class GenAiRuntime implements Closeable {
                         .put("store", false);
                 applyStructuredOutput(
                         config.provider, body, schemaName, schema);
-                if (offerContext) {
-                    body.put("tools", new JSONArray().put(contextToolDefinition(config.provider)));
+                JSONArray tools = new JSONArray();
+                if (webSearch && schemaName == null
+                        && config.geminiTextGroundingEnabled
+                        && !SEARCH_REJECTED.contains(modelKey(config))) {
+                    tools.put(new JSONObject().put("type", "google_search"));
                 }
+                if (offerContext) tools.put(contextToolDefinition(config.provider));
+                if (tools.length() > 0) body.put("tools", tools);
                 appendRounds(config.provider, body.getJSONArray("input"), rounds);
                 return new ProviderRequest(
                         endpoint(config.baseUrl, "/v1beta/interactions"), body);
@@ -1512,6 +1571,13 @@ public final class GenAiRuntime implements Closeable {
         out.id = str(json, "id");
         out.usage = json.optJSONObject("usage") != null
                 ? json.optJSONObject("usage") : json.optJSONObject("usageMetadata");
+        if (GenAiConfig.PROVIDER_GEMINI.equals(provider)) {
+            JSONObject grounding = geminiGrounding(json);
+            JSONArray parsedCitations = grounding.optJSONArray("citations");
+            JSONArray parsedSuggestions = grounding.optJSONArray("searchSuggestions");
+            if (parsedCitations != null) out.citations = parsedCitations;
+            if (parsedSuggestions != null) out.searchSuggestions = parsedSuggestions;
+        }
         try {
             if (GenAiConfig.PROVIDER_ANTHROPIC.equals(provider)
                     || GenAiConfig.PROVIDER_GEMINI.equals(provider)) {
@@ -1586,6 +1652,88 @@ public final class GenAiRuntime implements Closeable {
             out.calls.clear();
         }
         return out;
+    }
+
+    /**
+     * Citations and Google's unmodified Search Suggestions HTML from an Interactions
+     * response (with the generateContent shape as a fallback). Suggestions must be
+     * displayed with a grounded answer, so they are passed through exactly as received.
+     */
+    static JSONObject geminiGrounding(JSONObject json) {
+        JSONArray citations = new JSONArray();
+        JSONArray suggestions = new JSONArray();
+        try {
+            JSONArray steps = json == null ? null : json.optJSONArray("steps");
+            for (int i = 0; steps != null && i < steps.length(); i++) {
+                JSONObject step = steps.optJSONObject(i);
+                if (step == null) continue;
+                if ("google_search_result".equals(str(step, "type"))) {
+                    JSONArray results = step.optJSONArray("result");
+                    JSONObject single = step.optJSONObject("result");
+                    if (results == null && single != null) {
+                        results = new JSONArray().put(single);
+                    }
+                    for (int j = 0; results != null && j < results.length(); j++) {
+                        JSONObject result = results.optJSONObject(j);
+                        String html = str(result, "search_suggestions");
+                        if (!html.isEmpty()) appendUnique(suggestions,
+                                new JSONArray().put(html));
+                    }
+                    String html = str(step, "search_suggestions");
+                    if (!html.isEmpty()) appendUnique(suggestions,
+                            new JSONArray().put(html));
+                }
+                JSONArray stepNotes = step.optJSONArray("annotations");
+                for (int j = 0; stepNotes != null && j < stepNotes.length(); j++) {
+                    JSONObject note = stepNotes.optJSONObject(j);
+                    if (note == null || !"url_citation".equals(str(note, "type"))) continue;
+                    String url = str(note, "url");
+                    if (url.startsWith("https://") || url.startsWith("http://")) {
+                        appendUnique(citations, new JSONArray().put(new JSONObject()
+                                .put("title", str(note, "title")).put("url", url)));
+                    }
+                }
+                JSONArray content = step.optJSONArray("content");
+                for (int j = 0; content != null && j < content.length(); j++) {
+                    JSONObject part = content.optJSONObject(j);
+                    JSONArray notes = part == null ? null : part.optJSONArray("annotations");
+                    for (int k = 0; notes != null && k < notes.length(); k++) {
+                        JSONObject note = notes.optJSONObject(k);
+                        if (note == null || !"url_citation".equals(str(note, "type"))) continue;
+                        String url = str(note, "url");
+                        if (url.startsWith("https://") || url.startsWith("http://")) {
+                            appendUnique(citations, new JSONArray().put(new JSONObject()
+                                    .put("title", str(note, "title"))
+                                    .put("url", url)));
+                        }
+                    }
+                }
+            }
+            JSONArray candidates = json == null ? null : json.optJSONArray("candidates");
+            for (int i = 0; candidates != null && i < candidates.length(); i++) {
+                JSONObject candidate = candidates.optJSONObject(i);
+                JSONObject metadata = candidate == null ? null
+                        : candidate.optJSONObject("groundingMetadata");
+                if (metadata == null) continue;
+                JSONObject entry = metadata.optJSONObject("searchEntryPoint");
+                String html = str(entry, "renderedContent");
+                if (!html.isEmpty()) appendUnique(suggestions, new JSONArray().put(html));
+                JSONArray chunks = metadata.optJSONArray("groundingChunks");
+                for (int j = 0; chunks != null && j < chunks.length(); j++) {
+                    JSONObject chunk = chunks.optJSONObject(j);
+                    JSONObject web = chunk == null ? null : chunk.optJSONObject("web");
+                    String url = str(web, "uri");
+                    if (url.startsWith("https://") || url.startsWith("http://")) {
+                        appendUnique(citations, new JSONArray().put(new JSONObject()
+                                .put("title", str(web, "title")).put("url", url)));
+                    }
+                }
+            }
+            return new JSONObject().put("citations", citations)
+                    .put("searchSuggestions", suggestions);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
     }
 
     private static String callId(int round, int index) {
@@ -2088,6 +2236,8 @@ public final class GenAiRuntime implements Closeable {
         String text = "";
         String id = "";
         JSONObject usage;
+        JSONArray citations = new JSONArray();
+        JSONArray searchSuggestions = new JSONArray();
         final List<ToolCall> calls = new ArrayList<>();
         /** The model's output as the provider takes it back in a follow-up request. */
         final JSONArray output = new JSONArray();
@@ -2168,11 +2318,72 @@ public final class GenAiRuntime implements Closeable {
                 String type = str(event, "event_type");
                 JSONObject step = event.optJSONObject("step");
                 JSONObject delta = event.optJSONObject("delta");
-                if ("step.start".equals(type) && step != null && index >= 0) {
-                    parts.put(index, new JSONObject(step.toString()));
-                } else if ("step.delta".equals(type) && delta != null && parts.containsKey(index)) {
+                if (("step.start".equals(type) || "step.stop".equals(type)
+                        || "step.done".equals(type) || "step.completed".equals(type))
+                        && step != null && index >= 0) {
+                    JSONObject previous = parts.get(index);
+                    JSONObject kept = new JSONObject(step.toString());
+                    // A closing step may omit pieces streamed earlier; keep them.
+                    if (previous != null) {
+                        Iterator<String> keys = previous.keys();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            if (!kept.has(key)) kept.put(key, previous.get(key));
+                        }
+                    }
+                    parts.put(index, kept);
+                } else if ("step.delta".equals(type) && delta != null) {
+                    if (!parts.containsKey(index) && index >= 0) {
+                        // A delta can arrive without its step.start; keep its payload.
+                        parts.put(index, new JSONObject().put("type",
+                                "google_search_result".equals(str(delta, "type"))
+                                        || delta.has("result")
+                                        || delta.has("search_suggestions")
+                                        ? "google_search_result" : "model_output"));
+                    }
+                    if (!parts.containsKey(index)) return;
                     String kind = str(delta, "type");
                     JSONObject started = parts.get(index);
+                    JSONArray annotations = delta.optJSONArray("annotations");
+                    if (annotations != null) {
+                        JSONArray kept = started.optJSONArray("annotations");
+                        if (kept == null) started.put("annotations", kept = new JSONArray());
+                        for (int i = 0; i < annotations.length(); i++) {
+                            kept.put(annotations.opt(i));
+                        }
+                    }
+                    // Search Suggestions can stream in the delta, not the started step.
+                    JSONArray results = delta.optJSONArray("result");
+                    JSONObject single = delta.optJSONObject("result");
+                    if (results == null && single != null) {
+                        results = new JSONArray().put(single);
+                    }
+                    if (results != null) {
+                        JSONArray keptResults = started.optJSONArray("result");
+                        if (keptResults == null) {
+                            started.put("result", keptResults = new JSONArray());
+                        }
+                        for (int i = 0; i < results.length(); i++) {
+                            keptResults.put(results.opt(i));
+                        }
+                    }
+                    String suggestions = str(delta, "search_suggestions");
+                    if (!suggestions.isEmpty()) {
+                        started.put("search_suggestions", suggestions);
+                    }
+                    JSONArray deltaContent = delta.optJSONArray("content");
+                    for (int i = 0; deltaContent != null && i < deltaContent.length(); i++) {
+                        JSONObject part = deltaContent.optJSONObject(i);
+                        JSONArray notes = part == null ? null
+                                : part.optJSONArray("annotations");
+                        if (notes != null) {
+                            JSONArray kept = started.optJSONArray("annotations");
+                            if (kept == null) {
+                                started.put("annotations", kept = new JSONArray());
+                            }
+                            for (int j = 0; j < notes.length(); j++) kept.put(notes.opt(j));
+                        }
+                    }
                     if ("text".equals(kind)) fragment(index, "text").append(str(delta, "text"));
                     if ("arguments_delta".equals(kind)) {
                         fragment(index, "arguments").append(str(delta, "arguments"));
@@ -2286,8 +2497,12 @@ public final class GenAiRuntime implements Closeable {
                     if ("model_output".equals(type)) {
                         if (partText.isEmpty() && part.optJSONArray("content") == null) continue;
                         if (!partText.isEmpty()) {
-                            part.put("content", new JSONArray().put(new JSONObject()
-                                    .put("type", "text").put("text", partText)));
+                            JSONObject textPart = new JSONObject()
+                                    .put("type", "text").put("text", partText);
+                            // On the text only: the step goes back to Gemini in the next round.
+                            Object annotations = part.remove("annotations");
+                            if (annotations instanceof JSONArray) textPart.put("annotations", annotations);
+                            part.put("content", new JSONArray().put(textPart));
                         }
                     }
                     if (!arguments.trim().isEmpty()) part.put("arguments", objectOrEmpty(arguments));

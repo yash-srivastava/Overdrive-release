@@ -2397,6 +2397,9 @@
     <string name="roadsense_map_cluster_offer">Show it on the cluster too?</string>
     <string name="roadsense_map_cluster_show">Show</string>
     <string name="roadsense_map_cluster_failed">Couldn\'t show it on the cluster.</string>
+    <!-- Asked instead when the driver's cluster layout has no place for a map; the layout comes back when the trip ends. -->
+    <string name="roadsense_map_cluster_takeover">Your cluster layout has no map. Let the map take over the cluster until you arrive?</string>
+    <string name="roadsense_map_cluster_takeover_show">Show map</string>
     <string name="roadsense_map_remove_stop">Remove stop</string>
     <string name="roadsense_map_move_stop_up">Move stop up</string>
     <string name="roadsense_map_move_stop_down">Move stop down</string>

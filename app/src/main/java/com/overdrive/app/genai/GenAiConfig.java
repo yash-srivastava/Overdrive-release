@@ -101,6 +101,8 @@ public final class GenAiConfig {
     public final boolean insightDashboard;
     public final boolean insightNotifications;
     public final boolean routineLearningEnabled;
+    /** Opt-in: Google Search grounding on Gemini text chat; may use paid search allowance. */
+    public final boolean geminiTextGroundingEnabled;
     /** Cloud speech settings; used only with the openai_compatible provider. */
     public final CloudVoiceSettings cloudVoice;
 
@@ -186,6 +188,23 @@ public final class GenAiConfig {
                 boolean routineLearningEnabled, String realtimeFallbackModel,
                 Object customHeaders, String realtimeVoice,
                 CloudVoiceSettings cloudVoice) {
+        this(enabled, provider, baseUrl, model, realtimeModel, apiKey,
+                maxOutputTokens, insightSchedule, insightHour, insightMinute,
+                insightDay, insightMode, insightDashboard,
+                insightNotifications, routineLearningEnabled,
+                realtimeFallbackModel, customHeaders, realtimeVoice,
+                cloudVoice, false);
+    }
+
+    GenAiConfig(boolean enabled, String provider, String baseUrl, String model,
+                String realtimeModel, String apiKey, int maxOutputTokens,
+                String insightSchedule, int insightHour, int insightMinute,
+                int insightDay, String insightMode,
+                boolean insightDashboard, boolean insightNotifications,
+                boolean routineLearningEnabled, String realtimeFallbackModel,
+                Object customHeaders, String realtimeVoice,
+                CloudVoiceSettings cloudVoice,
+                boolean geminiTextGroundingEnabled) {
         this.enabled = enabled;
         this.provider = normalizeProvider(provider);
         this.baseUrl = normalizeBaseUrlOrDefault(baseUrl, this.provider);
@@ -204,6 +223,7 @@ public final class GenAiConfig {
         this.insightDashboard = insightDashboard;
         this.insightNotifications = insightNotifications;
         this.routineLearningEnabled = routineLearningEnabled;
+        this.geminiTextGroundingEnabled = geminiTextGroundingEnabled;
         this.cloudVoice = cloudVoice == null
                 ? CloudVoiceSettings.EMPTY : cloudVoice;
     }
@@ -248,7 +268,8 @@ public final class GenAiConfig {
                 section.optString("realtimeFallbackModel", ""),
                 decryptCustomHeaders(section.optJSONObject("customHeaders")),
                 section.optString("realtimeVoice", ""),
-                CloudVoiceSettings.fromSection(section, CredentialCipher::decrypt)
+                CloudVoiceSettings.fromSection(section, CredentialCipher::decrypt),
+                section.optBoolean("geminiTextGroundingEnabled", false)
         );
     }
 
@@ -348,6 +369,12 @@ public final class GenAiConfig {
                                     "routineLearningEnabled", false)
                             : existing.optBoolean(
                                     "routineLearningEnabled", false);
+            boolean geminiTextGroundingEnabled =
+                    input.has("geminiTextGroundingEnabled")
+                            ? input.optBoolean(
+                                    "geminiTextGroundingEnabled", false)
+                            : existing.optBoolean(
+                                    "geminiTextGroundingEnabled", false);
             boolean enabled = input.has("enabled")
                     ? input.optBoolean("enabled", false)
                     : existing.optBoolean("enabled", false);
@@ -404,7 +431,8 @@ public final class GenAiConfig {
                     insightHour, insightMinute, insightDay, insightMode,
                     insightDashboard, insightNotifications,
                     routineLearningEnabled, realtimeFallbackModel,
-                    customHeaders, realtimeVoice, cloudVoice.settings);
+                    customHeaders, realtimeVoice, cloudVoice.settings,
+                    geminiTextGroundingEnabled);
             String validationError = candidate.validationError();
             if (validationError != null) return SaveResult.error(validationError);
 
@@ -449,6 +477,8 @@ public final class GenAiConfig {
             section.put(
                     "routineLearningEnabled",
                     candidate.routineLearningEnabled);
+            section.put("geminiTextGroundingEnabled",
+                    candidate.geminiTextGroundingEnabled);
 
             if (!UnifiedConfigManager.updateSection(SECTION, section)) {
                 return SaveResult.error(GenAiText.get(
@@ -557,6 +587,8 @@ public final class GenAiConfig {
             json.put("insightDashboard", insightDashboard);
             json.put("insightNotifications", insightNotifications);
             json.put("routineLearningEnabled", routineLearningEnabled);
+            json.put("geminiTextGroundingEnabled",
+                    geminiTextGroundingEnabled);
             json.put("insightScheduleActive",
                     enabled && !INSIGHT_SCHEDULE_OFF.equals(
                             insightSchedule));

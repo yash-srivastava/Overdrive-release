@@ -646,7 +646,7 @@ public class CameraDaemon {
         try {
             log("Cluster transport: "
                     + com.overdrive.app.camera.dilink5.ClusterTransport
-                            .refresh());
+                            .refresh() + ", build " + android.os.Build.VERSION.INCREMENTAL);
         } catch (Throwable t) {
             log("Cluster transport resolution failed: " + t.getMessage());
         }
@@ -864,6 +864,8 @@ public class CameraDaemon {
         com.overdrive.app.camera.BydCameraViewWatch.start();
         // OverDrive steps back while BYD's camera view is up, and non-critical work waits out the ACC-on start-up.
         com.overdrive.app.priority.ReversePriority.start();
+        // The small rear view over BYD's reverse screen; nothing runs unless it's turned on.
+        com.overdrive.app.camera.rearview.ReverseRearView.sync();
 
         try {
             com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
@@ -9641,6 +9643,10 @@ public class CameraDaemon {
         try {
             // R: OverDrive steps back for BYD's camera view (posts and returns).
             com.overdrive.app.priority.ReversePriority.onGear(gear);
+        } catch (Throwable ignored) {}
+        try {
+            // R: the small rear view over BYD's reverse screen, when it's turned on (posts and returns).
+            com.overdrive.app.camera.rearview.ReverseRearView.onGear(gear);
         } catch (Throwable ignored) {}
         try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);

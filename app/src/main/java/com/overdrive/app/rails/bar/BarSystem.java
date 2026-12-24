@@ -78,6 +78,39 @@ public final class BarSystem {
         return v != null ? String.valueOf(v) : null;
     }
 
+    /**
+     * One global setting read again and again: it keeps the provider, so each read is a single call. (SettingsProvider lives
+     * in the system server; the reference goes with this process.)
+     */
+    public static final class GlobalReader {
+        private final String name;
+        private final IBinder token = new Binder();
+        private Object holder;
+
+        public GlobalReader(String name) {
+            this.name = name;
+        }
+
+        /** The setting, or null when unset. Throws when SettingsProvider can't be reached. */
+        @Nullable
+        public synchronized String read() throws Exception {
+            int user = Math.max(0, currentUser());
+            if (holder == null) holder = providerAcquire(SETTINGS_AUTHORITY, user, token, TAG);
+            if (holder == null) throw new IllegalStateException("SettingsProvider unavailable");
+            try {
+                Bundle args = new Bundle();
+                args.putInt("_user", user);
+                Bundle reply = providerCall(holder, SETTINGS_AUTHORITY, "GET_global", name, args);
+                Object v = reply != null ? reply.get("value") : null;
+                return v != null ? String.valueOf(v) : null;
+            } catch (Exception e) {
+                holder = null;
+                providerRelease(SETTINGS_AUTHORITY, token, user);
+                throw e;
+            }
+        }
+    }
+
     /** Writes a global setting; null deletes it. */
     static void globalPut(String name, @Nullable String value) throws Exception {
         if (value == null) {

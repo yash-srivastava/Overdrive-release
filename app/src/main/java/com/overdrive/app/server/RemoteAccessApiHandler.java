@@ -2782,6 +2782,11 @@ public final class RemoteAccessApiHandler {
                 .put("events", events).put("lastAction", lastAction)
                 .put("allPhonesAway", allPhonesAway(now))
                 .put("vehicleOn", collectorFresh && lastObservedPower > 0)
+                // Why proximity cannot act at all; put(null) leaves the key out.
+                .put("blockedBy", com.overdrive.app.remoteaccess.ProximityBlockedBy.of(
+                        com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity"),
+                        com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched(),
+                        UnifiedConfigManager.isVehicleOnOnlyMode()))
                 .put("capabilities", new JSONObject()
                         .put("bluetooth", connectedRssi)
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())

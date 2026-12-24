@@ -371,6 +371,7 @@ public final class BluetoothAccessMonitor {
                         reason = connectionProof.reason;
                     } else if (!connected) {
                         releaseReader();
+                        if (connectionProof.unprovenLink) reason = "link_not_encrypted";
                     } else {
                         BluetoothRssiReader current = reader;
                         if (current == null) {
@@ -447,7 +448,7 @@ public final class BluetoothAccessMonitor {
                 // Include native checks and reporting in both sample budgets.
                 // Connected phones need fresh samples for approach confirmation;
                 // disconnected recovery retains its shared three-second spacing.
-                long intervalMs = connected ? CONNECTED_INTERVAL_MS
+                long intervalMs = connected || connectionProof.unprovenLink ? CONNECTED_INTERVAL_MS
                         : BluetoothPhoneReconnectController.RETRY_INTERVAL_MS;
                 long sleepMs = Math.max(100, intervalMs
                         - (SystemClock.elapsedRealtime() - cycleStartedMs));

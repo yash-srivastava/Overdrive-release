@@ -59,7 +59,7 @@ public final class AutomationCategories {
     private static final Set<String> HYBRID_ONLY = new HashSet<>();
     static {
         // ── Vehicle composite (remote-ish) ──
-        put(VEHICLE, "lock", "unlock", "flash", "findCar", "find_car", "powerOn", "powerOff",
+        put(VEHICLE, "lock", "unlock", "flash", "findCar", "find_car", "powerOn", "powerOff", "batteryPreheat", "batteryPreheatStop",
                 "unlockSource", "proximityPresence", "keyFobProximity", "steeringKey");
         // ── Climate ──
         put(CLIMATE, "setAc", "setAcTemp", "stepAcTemp", "setAcFan", "stepAcFan", "ac", "temperature", "outsideTemp",
@@ -74,7 +74,7 @@ public final class AutomationCategories {
                 "wireless_charging_state", "wireless_charging_left", "wireless_charging_right",
                 // Seat/mirror GEOMETRY — physically moving the body, unlike the seat
                 // heating/venting ids above, which are climate.
-                "seatPosition", "seatSave", "applySeatPosition", "seatPositionApplied", "easyEntry");
+                "seatPosition", "seatSave", "applySeatPosition", "seatPositionGoogleAccount", "seatPositionApplied", "easyEntry");
         // ── Lighting ──
         put(LIGHTING, "drl", "headlight_mode", "hazard", "setAmbient", "ambient_colour", "ambientBrightness",
                 "turnSignalLeft", "turnSignalRight", "turn_signal_left", "turn_signal_right",

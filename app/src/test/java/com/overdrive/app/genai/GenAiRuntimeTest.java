@@ -204,7 +204,7 @@ public class GenAiRuntimeTest {
         assertEquals(true,
                 new JSONObject(bounded)
                         .getBoolean("truncated"));
-        assertEquals(true, bounded.length() <= 48_000);
+        assertEquals(true, bounded.length() <= 52_000);
     }
 
     @Test

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recording_library_loading">กำลังโหลดวิดีโอ</string>
+    <string name="recording_library_refreshing">กำลังรีเฟรชรายการวิดีโอ</string>
+    <string name="recording_library_loading_more">กำลังโหลดวิดีโอเพิ่มเติม</string>
+    <string name="recording_library_page_error">ไม่สามารถโหลดวิดีโอเพิ่มเติมได้</string>
+    <string name="recording_library_page_unavailable">ไม่สามารถแสดงวิดีโอเพิ่มเติมได้ชั่วคราว</string>
+    <string name="recording_library_refresh_error">ไม่สามารถรีเฟรชได้ กำลังแสดงวิดีโอที่โหลดไว้แล้ว</string>
+    <string name="recording_library_fatal_title">ไม่สามารถเปิดรายการวิดีโอได้</string>
+    <string name="recording_library_fatal_body">กรุณาตรวจสอบระบบบันทึกและพื้นที่จัดเก็บ แล้วลองใหม่อีกครั้ง</string>
+    <string name="recording_library_select">เลือกวิดีโอ</string>
+    <string name="recording_library_open_filters">กรองวิดีโอ</string>
+    <string name="recording_library_clear_search">ล้างการค้นหาสถานที่</string>
+    <string name="recording_preview_details">รายละเอียดวิดีโอ</string>
+    <string name="cd_expand_recording_details">แสดงรายละเอียดวิดีโอ</string>
+    <string name="cd_collapse_recording_details">ซ่อนรายละเอียดวิดีโอ</string>
+    <string name="recording_item_description">%1$s, %2$s, %3$s เปิดวิดีโอ</string>
+    <string name="recording_item_selection_description">%1$s, %2$s, %3$s, %4$s</string>
+    <string name="recording_item_selected_action">เลือกแล้ว แตะสองครั้งเพื่อยกเลิกการเลือก</string>
+    <string name="recording_item_not_selected_action">ยังไม่ได้เลือก แตะสองครั้งเพื่อเลือก</string>
+    <string name="recording_item_select">เลือก %1$s</string>
+    <string name="recording_item_deselect">ยกเลิกการเลือก %1$s</string>
+    <string name="cd_pause">หยุดชั่วคราว</string>
+    <string name="cd_player_unmute">เปิดเสียง</string>
+    <string name="cd_player_mute_audio">ปิดเสียง</string>
+    <string name="video_player_buffering">กำลังโหลดวิดีโอ</string>
+    <string name="video_player_error_title">ไม่สามารถเล่นวิดีโอนี้ได้</string>
+    <string name="video_player_error_decoder_hint">ขณะที่ OverDrive กำลังบันทึก หน้าจอรถอาจมีกำลังประมวลผลไม่เพียงพอสำหรับเล่นวิดีโอ แต่ยังคงสามารถเล่นคลิปนี้ในมุมมองลำดับเวลาได้ โดยจะเล่นช้าลง</string>
+    <string name="video_player_error_body">ไฟล์อาจไม่พร้อมใช้งาน หรืออุปกรณ์จัดเก็บอาจถูกตัดการเชื่อมต่อ</string>
+    <string name="video_player_retry">ลองใหม่อีกครั้ง</string>
+    <string name="video_player_next">วิดีโอถัดไป</string>
+    <string name="video_timeline_empty">ลำดับเวลาเหตุการณ์ ไม่พบเหตุการณ์</string>
+    <string name="video_timeline_events">ลำดับเวลาเหตุการณ์ พบ %1$d เหตุการณ์ แตะเพื่อไปยังเหตุการณ์ที่ใกล้ที่สุด</string>
+    <string name="video_timeline_selected">เหตุการณ์ %1$s เวลา %2$s</string>
+</resources>

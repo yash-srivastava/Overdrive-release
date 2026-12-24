@@ -34,6 +34,11 @@ object NavSession {
     var state: State = State(null, "")
         private set
 
+    /** The last route went because its trip ended, not only because its map closed ([release]). */
+    @Volatile
+    var tripEnded = false
+        private set
+
     /** elapsedRealtime of the last guidance step on either screen: guidance left running behind a closed map goes quiet. */
     @Volatile
     var guidanceTickAt = 0L
@@ -96,6 +101,7 @@ object NavSession {
     fun publishRoute(route: NavRoute, destLabel: String, by: Guide, dest: GeoPoint?, takes: Boolean): Boolean {
         val p = trip.publish(by, dest, takes)
         if (!p.publishes) return false
+        tripEnded = false
         update(State(route, destLabel))
         for (g in p.ended) try { g.onTripEnded() } catch (_: Throwable) {}
         return true
@@ -108,6 +114,7 @@ object NavSession {
     fun endTrip(by: Guide) {
         val e = trip.end(by)
         if (!e.clears) return
+        tripEnded = true
         clearShown()
         for (g in e.ended) try { g.onTripEnded() } catch (_: Throwable) {}
     }
