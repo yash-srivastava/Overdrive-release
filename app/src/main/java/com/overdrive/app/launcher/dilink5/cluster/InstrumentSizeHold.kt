@@ -14,12 +14,12 @@ import java.util.Locale
  *
  * A Full with the instrument's own picture on it ([InstrumentPicture.HIDDEN]) is a loss like any other size.
  *
- * [straight]: the instrument hears a request directly. It is then asked at once, and once more a second later whatever the
- * setting reads: our own request writes that, and an instrument that was still closing has missed it. Elsewhere the car's
- * own change is left alone for a second first, and the setting is believed. Pure; the panel watch's thread only, [status],
- * [waiting] and [askNow] apart.
+ * [straight]: the instrument hears a request directly, so it is asked at once. Elsewhere the car's own change is left alone for a
+ * second first. [again]: it hears that a map is open as well. That is said once more a second later whatever the setting reads:
+ * our own request writes that, and an instrument that was still closing has missed the rest. Else the setting is believed.
+ * Pure; the panel watch's thread only, [status], [waiting] and [askNow] apart.
  */
-internal class InstrumentSizeHold(private val straight: Boolean = true) {
+internal class InstrumentSizeHold(private val straight: Boolean = true, private val again: Boolean = straight) {
     /** The dash reads [mode], no Full with our picture on it, after [asks] requests; [sent]: the last one went out (null before one). */
     data class Status(val mode: Int, val asks: Int, val sent: Boolean?)
 
@@ -74,7 +74,13 @@ internal class InstrumentSizeHold(private val straight: Boolean = true) {
         backAsks = open.asks
     }
 
-    private fun owesRepeat() = straight && status != null && tries == 1 && !yielded
+    private fun owesRepeat() = again && status != null && tries == 1 && !yielded
+
+    /**
+     * Two requests did not bring our picture back at Full: the third takes the size through Off first. That is what an app's cast
+     * does by itself, whose window is up before its size is. Once a loss, and never to a picture that is back: it shows.
+     */
+    fun steps(): Boolean = waiting?.let { it.mode == InstrumentPicture.HIDDEN && it.asks == 2 } == true
 
     /** The setting reads Full since our first request: the second is due all the same ([took] reports it). */
     fun repeats(now: Long): Boolean = owesRepeat() && now - askedAt >= AGAIN_MS
