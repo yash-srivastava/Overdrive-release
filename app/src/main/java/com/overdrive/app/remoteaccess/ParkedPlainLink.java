@@ -1,5 +1,6 @@
 package com.overdrive.app.remoteaccess;
 
+import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
@@ -18,29 +19,31 @@ import java.util.Map;
  * The parked car's link to a trusted phone through a classic GATT client instead of hands-free (#2661). A phone
  * moves its calls to any hands-free device that connects, also during a call; this link carries neither calls nor
  * music, and signal strength reads from it the same way. The car mostly connects hands-free first, so this link
- * joins it, and once it holds {@link ParkedPhoneAudioGuard} switches the phone's calls and music off. A link lasts
- * while its client is open, so it ends with the process, and {@link AndroidParkedPhoneAudio#handBack} swaps it for
- * hands-free when the car powers on.
+ * joins it, and once it holds {@link ParkedPhoneAudioGuard} switches the phone's calls off. A link lasts while its
+ * client is open, so it ends with the process, and {@link AndroidParkedPhoneAudio#handBack} swaps it for hands-free
+ * when the car powers on.
  */
 final class ParkedPlainLink {
-    /** Refusals in a row before a phone gets hands-free again for the rest of the park. */
+    /** Failed tries in a row, with the phone there, before it gets hands-free again for the rest of the park. */
     static final int MAX_REFUSALS = 3;
     static final long CONNECT_TIMEOUT_MS = 20_000L;
     /** Bluetooth may already report no link while ours is only just up; past this it really is gone. */
     private static final long SETTLE_MS = 5_000L;
-    /**
-     * A link that ends sooner, other than by distance, was not wanted by the phone or the car. Later, the phone
-     * closing it means its Bluetooth was switched off.
-     */
-    private static final long SHORT_MS = 10_000L, SHORT_BY_PHONE_MS = 5 * 60_000L;
+    /** A link that ends sooner, other than by distance, won't last on this phone or car: that settles it at once. */
+    private static final long SHORT_MS = 10_000L;
     private static final long RETRY_MS = BluetoothPhoneReconnectController.RETRY_INTERVAL_MS;
-    /** HCI "connection timeout": out of range. "Remote user terminated connection": the phone closed it. */
-    private static final int OUT_OF_RANGE = 0x08, CLOSED_BY_PHONE = 0x13;
+    /** A link that was closed longer ago than this waits for its turn like any other. */
+    private static final long RELINK_MS = 10_000L;
+    /** HCI "connection timeout": the phone went out of range. */
+    private static final int OUT_OF_RANGE = 0x08;
 
     private static final Map<String, Link> LINKS = new HashMap<>();
     private static final Map<String, Integer> REFUSALS = new HashMap<>();
     private static final Map<String, Integer> LAST_STATUS = new HashMap<>();
-    private static final Map<String, Long> JOINED = new HashMap<>();
+    /** When each phone was last tried; a phone not listed had its link end with the process or the last settings. */
+    private static final Map<String, Long> TRIED = new HashMap<>();
+    /** When a phone's link was closed with the phone here. */
+    private static final Map<String, Long> CLOSED_HERE = new HashMap<>();
 
     private ParkedPlainLink() {}
 
@@ -66,15 +69,17 @@ final class ParkedPlainLink {
                     }
                     if (newState != BluetoothProfile.STATE_DISCONNECTED) return;
                     LAST_STATUS.put(address, status);
-                    ended(this, refused(state == BluetoothProfile.STATE_CONNECTED, answered, status,
-                            SystemClock.elapsedRealtime() - connectedMs));
+                    boolean connected = state == BluetoothProfile.STATE_CONNECTED;
+                    if (connected && status != OUT_OF_RANGE)
+                        CLOSED_HERE.put(address, SystemClock.elapsedRealtime());
+                    ended(this, refusals(connected, answered, status, SystemClock.elapsedRealtime() - connectedMs));
                 }
             }
             gatt.close();
         }
     }
 
-    /** Android 10 is the only version that lets an app switch a phone's calls and music off beside this link. */
+    /** Android 10 is the only version that lets an app switch a phone's calls off beside this link. */
     static boolean supported() { return Build.VERSION.SDK_INT == Build.VERSION_CODES.Q; }
 
     /** Starts linking; false when Bluetooth refuses to start. The result shows in {@link #state}. */
@@ -86,11 +91,13 @@ final class ParkedPlainLink {
         Link link = new Link(address);
         link.answered = present;
         synchronized (LINKS) {
+            CLOSED_HERE.remove(address);
+            TRIED.put(address, link.startedMs);
             LINKS.put(address, link);
             try {
                 link.client = device.connectGatt(context, false, link, BluetoothDevice.TRANSPORT_BREDR);
             } finally {
-                if (link.client == null) ended(link, true);
+                if (link.client == null) ended(link, 1);
             }
             return link.client != null;
         }
@@ -99,23 +106,34 @@ final class ParkedPlainLink {
     /** The car has this phone connected in another way, and it is time to try this link beside it. */
     static boolean shouldJoin(String address) {
         synchronized (LINKS) {
-            Long before = JOINED.get(key(address));
+            Long before = TRIED.get(key(address));
             return !LINKS.containsKey(key(address)) && accepted(address)
                     && (before == null || SystemClock.elapsedRealtime() - before >= RETRY_MS);
         }
     }
 
-    /** Links beside the connection the car already has: the phone is here, so a failure is a refusal. */
-    static void join(Context context, String address) {
-        synchronized (LINKS) { JOINED.put(key(address), SystemClock.elapsedRealtime()); }
-        BluetoothDevice device = BluetoothAccessMonitor.findBonded(address);
-        if (device != null) connect(context, device, true);
+    /**
+     * This link ended while the phone may well be here: it was closed, or it went with the app. So link again without
+     * waiting for a turn, before the gap looks like the phone leaving.
+     */
+    static boolean shouldRelink(String address) {
+        synchronized (LINKS) {
+            Long closed = CLOSED_HERE.get(key(address));
+            return (closed != null && SystemClock.elapsedRealtime() - closed < RELINK_MS
+                    || !TRIED.containsKey(key(address))) && !LINKS.containsKey(key(address)) && accepted(address);
+        }
     }
 
-    /** Whether a link that ended says it isn't wanted, rather than that the phone isn't here. */
-    static boolean refused(boolean wasConnected, boolean answered, int status, long heldMs) {
-        if (!wasConnected) return answered || status == BluetoothGatt.GATT_FAILURE;
-        return status != OUT_OF_RANGE && heldMs < (status == CLOSED_BY_PHONE ? SHORT_BY_PHONE_MS : SHORT_MS);
+    /** {@code present}: the car has the phone connected in another way, so a failure is a refusal. */
+    static void link(Context context, String address, boolean present) {
+        BluetoothDevice device = BluetoothAccessMonitor.findBonded(address);
+        if (device != null) connect(context, device, present);
+    }
+
+    /** How often a link that ended counts as refused: not at all when the phone just isn't here. */
+    static int refusals(boolean wasConnected, boolean answered, int status, long heldMs) {
+        if (wasConnected) return status != OUT_OF_RANGE && heldMs < SHORT_MS ? MAX_REFUSALS : 0;
+        return answered || status == BluetoothGatt.GATT_FAILURE ? 1 : 0;
     }
 
     /** {@link BluetoothProfile} state of this phone's plain link; an attempt without an answer in time ends here. */
@@ -126,7 +144,7 @@ final class ParkedPlainLink {
             if (link == null) return BluetoothProfile.STATE_DISCONNECTED;
             if (link.state != BluetoothProfile.STATE_CONNECTING
                     || SystemClock.elapsedRealtime() - link.startedMs < CONNECT_TIMEOUT_MS) return link.state;
-            ended(link, link.answered);
+            ended(link, link.answered ? 1 : 0);
             late = link;
         }
         end(late);
@@ -172,7 +190,7 @@ final class ParkedPlainLink {
             link = LINKS.get(key(address));
             if (link == null || link.state != BluetoothProfile.STATE_CONNECTED
                     || SystemClock.elapsedRealtime() - link.connectedMs < SETTLE_MS) return;
-            ended(link, false);
+            ended(link, 0);
         }
         end(link);
     }
@@ -220,7 +238,8 @@ final class ParkedPlainLink {
             LINKS.clear();
             REFUSALS.clear();
             LAST_STATUS.clear();
-            JOINED.clear();
+            TRIED.clear();
+            CLOSED_HERE.clear();
         }
         for (Link link : links) end(link);
     }
@@ -241,14 +260,20 @@ final class ParkedPlainLink {
     }
 
     /** Caller holds {@link #LINKS}. */
-    private static void ended(Link link, boolean refused) {
+    private static void ended(Link link, int refusals) {
         LINKS.remove(link.address);
-        if (!refused) {
+        // The car switches its Bluetooth off right after the power, and every link with it.
+        if (refusals == 0 || !radioOn()) {
             REFUSALS.remove(link.address);
             return;
         }
         Integer before = REFUSALS.get(link.address);
-        REFUSALS.put(link.address, before == null ? 1 : before + 1);
+        REFUSALS.put(link.address, before == null ? refusals : before + refusals);
+    }
+
+    private static boolean radioOn() {
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        return adapter != null && adapter.getState() == BluetoothAdapter.STATE_ON;
     }
 
     private static void end(Link link) {

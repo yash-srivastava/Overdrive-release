@@ -10,13 +10,14 @@ import java.util.Map;
  * a link to it (#1084, #2661).
  *
  * <ul>
- *   <li>Held by {@link ParkedPlainLink}: the car's own switches for that phone's calls and music
- *       (Android's profile priorities) are turned off and both are disconnected. The car connects
- *       them by itself when its Bluetooth comes on or the phone returns, and a phone moves its
- *       calls to any hands-free device that connects, so nothing less keeps them away.</li>
+ *   <li>Held by {@link ParkedPlainLink}: the car's own switch for that phone's calls is turned off
+ *       (HFP's profile priority, the one BYD's Bluetooth page sets) and HFP is disconnected. The
+ *       car connects it by itself when its Bluetooth comes on, a door opens or the phone returns,
+ *       and a phone moves its calls to any hands-free device that connects, so disconnecting
+ *       alone doesn't last.</li>
  *   <li>Held by HFP, where there is no plain link: HFP is never disconnected. The car's HFP
- *       client refuses the audio channel for that phone, and its media connection is
- *       disconnected, a few times per park at most.</li>
+ *       client refuses the audio channel for that phone.</li>
+ *   <li>Media: the car's media-sink connection is disconnected, a few times per park at most.</li>
  *   <li>Restore: at power-on, when the setting or collector goes away, and after a restart. A
  *       record is written before anything is changed, so a crash can never leave calls refused
  *       or switched off on the next drive.</li>
@@ -33,14 +34,16 @@ final class ParkedPhoneAudioGuard {
         boolean mediaConnected(String address) throws Exception;
         boolean disconnectMedia(String address) throws Exception;
         boolean connectMedia(String address) throws Exception;
-        /** The car's own switch for this phone's {@code calls} or music; -1 when unset or Bluetooth is not ready. */
-        int priority(String address, boolean calls) throws Exception;
+        /** The car's own switch for this phone's calls; -1 when unset or while Bluetooth is not ready. */
+        int callsPriority(String address) throws Exception;
         /** False when Bluetooth was not ready and nothing changed. */
-        boolean setPriority(String address, boolean calls, int priority) throws Exception;
+        boolean setCallsPriority(String address, int priority) throws Exception;
         boolean callsConnected(String address) throws Exception;
         void disconnectCalls(String address) throws Exception;
-        /** With the car on and hands-free free, asks for it: the car's own request was refused while calls were off. */
-        void requestCalls(String address) throws Exception;
+        /** Asks for hands-free, unless another phone has it; false when it did not ask. */
+        boolean connectCalls(String address) throws Exception;
+        /** Vehicle power now, as {@link #tick} gets it: 0 parked, more when on, less when unknown. */
+        int power();
         /** The pairing is gone for certain, and everything set for it. */
         boolean unpaired(String address);
         /** Drops any profile bindings; the next call binds again. */
@@ -52,29 +55,25 @@ final class ParkedPhoneAudioGuard {
         /** Call-audio setting before the first refusal; null when it could not be read. */
         final Boolean priorAllowed;
         final boolean mediaDisconnected;
-        /** The car's switches before they were turned off; null for one that was not. */
-        final Integer callsPriority, musicPriority;
+        /** The car's calls switch before it was turned off; null when it was not. */
+        final Integer callsPriority;
 
-        Record(Boolean priorAllowed, boolean mediaDisconnected) {
-            this(priorAllowed, mediaDisconnected, null, null);
-        }
+        Record(Boolean priorAllowed, boolean mediaDisconnected) { this(priorAllowed, mediaDisconnected, null); }
 
-        Record(Boolean priorAllowed, boolean mediaDisconnected, Integer callsPriority, Integer musicPriority) {
+        Record(Boolean priorAllowed, boolean mediaDisconnected, Integer callsPriority) {
             this.priorAllowed = priorAllowed;
             this.mediaDisconnected = mediaDisconnected;
             this.callsPriority = callsPriority;
-            this.musicPriority = musicPriority;
         }
 
-        Record withMediaDisconnected(boolean value) {
-            return new Record(priorAllowed, value, callsPriority, musicPriority);
-        }
-
-        boolean switchedOff() { return callsPriority != null || musicPriority != null; }
+        Record withMediaDisconnected(boolean value) { return new Record(priorAllowed, value, callsPriority); }
     }
 
-    /** This phone's {@link ParkedPlainLink}: none right now, holding it, or refused for the rest of the park. */
-    enum Link { NONE, HELD, REFUSED }
+    /**
+     * This phone's {@link ParkedPlainLink}: holding it, not connected now but still tried, or none because the phone
+     * refused it or this car does without.
+     */
+    enum Link { HELD, AWAY, NONE }
 
     /** Android's profile priorities: neither side can connect a profile that is off. */
     static final int PRIORITY_OFF = 0, PRIORITY_ON = 100;
@@ -96,7 +95,7 @@ final class ParkedPhoneAudioGuard {
         boolean lastConnected;
         int applyFailures;
         int mediaDisconnects;
-        Link link = Link.NONE;
+        Link link = Link.AWAY;
         boolean switchedOff;
         int switchFailures;
         /** Times hands-free connected although it was switched off. */
@@ -104,7 +103,7 @@ final class ParkedPhoneAudioGuard {
         long lastSwitchMs = -1L;
         /** Requests for hands-free still to make after the car powered on. */
         int callRequests;
-        long lastRequestMs = -1L;
+        long requestUntilMs, lastRequestMs = -1L;
         long lastAttemptMs = -1L;
         long lastRestoreAttemptMs = -1L;
         String state = "off";
@@ -140,11 +139,13 @@ final class ParkedPhoneAudioGuard {
         }
     }
 
-    /** Quick retries after a failed restore with no collector left to retry it; then once a minute until it works. */
+    /** Quick retries of a restore with no collector left to do it; calls that are still off then get one a minute. */
     static final int RESTORE_ATTEMPTS = 6;
     static final long SLOW_RESTORE_INTERVAL_MS = 60_000L;
-    /** Requests for hands-free from a phone that was held until power-on: one can meet the old link just ending. */
+    /** Requests for hands-free from a phone held until power-on: one can meet the old link just ending. */
     static final int CALL_REQUESTS = 3;
+    /** How long after power-on they may wait for Bluetooth, or for another phone that is being tried. */
+    static final long CALL_REQUEST_WINDOW_MS = 60_000L;
 
     ParkedPhoneAudioGuard(Platform platform, Store store, Clock clock, Logger logger,
             java.util.concurrent.ScheduledExecutorService worker) {
@@ -211,23 +212,31 @@ final class ParkedPhoneAudioGuard {
      * Restores every recorded phone off the caller's thread, and keeps trying when no collector
      * remains to do it. {@code stillWanted} keeps a freshly re-applied park intact.
      */
-    void restoreAllAsync(java.util.function.BooleanSupplier stillWanted) {
+    void restoreAllAsync(java.util.function.Predicate<String> stillWanted) {
         scheduleRestore(stillWanted, RESTORE_ATTEMPTS, 0L);
     }
 
-    private void scheduleRestore(java.util.function.BooleanSupplier stillWanted, int attemptsLeft, long delayMs) {
+    private void scheduleRestore(java.util.function.Predicate<String> stillWanted, int attemptsLeft, long delayMs) {
         try {
             worker.schedule(() -> {
                 boolean done;
                 try { done = restoreAll(stillWanted); }
                 catch (Throwable unexpected) { done = false; }
-                if (!done && !stillWanted.getAsBoolean())
-                    scheduleRestore(stillWanted, attemptsLeft - 1, attemptsLeft > 1
-                            ? ParkedPhoneAudioPolicy.RETRY_INTERVAL_MS : SLOW_RESTORE_INTERVAL_MS);
+                boolean quick = attemptsLeft > 1;
+                if (!done && (quick || callsOff(stillWanted)))
+                    scheduleRestore(stillWanted, attemptsLeft - 1,
+                            quick ? ParkedPhoneAudioPolicy.RETRY_INTERVAL_MS : SLOW_RESTORE_INTERVAL_MS);
             }, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (RuntimeException rejected) {
             // Process shutdown; the persisted record restores on the next start.
         }
+    }
+
+    /** A phone no collector looks after still has its calls switched off. */
+    private synchronized boolean callsOff(java.util.function.Predicate<String> stillWanted) {
+        for (Map.Entry<String, Record> entry : records().entrySet())
+            if (entry.getValue().callsPriority != null && !stillWanted.test(entry.getKey())) return true;
+        return false;
     }
 
     /**
@@ -248,26 +257,40 @@ final class ParkedPhoneAudioGuard {
         PhoneState phone = phone(key);
         try {
             if (records().containsKey(key) && !restore(key, phone, true)) return false;
-            phone.callRequests = CALL_REQUESTS;
-            phone.lastRequestMs = -1L;
+            askForCalls(phone, CALL_REQUESTS);
             requestCalls(key, phone);
             return true;
         } finally { publish(key, phone); }
     }
 
-    /** Asks for hands-free as often as {@link PhoneState#callRequests} allows, until it is there. */
+    private void askForCalls(PhoneState phone, int requests) {
+        phone.callRequests = requests;
+        phone.lastRequestMs = -1L;
+        phone.requestUntilMs = clock.elapsedRealtime() + CALL_REQUEST_WINDOW_MS;
+    }
+
+    /**
+     * BYD asks for hands-free when a door opens or Bluetooth comes on, never at power-on, and by then its request had
+     * been refused. So ask for it here, until it is there or was asked for often enough.
+     */
     private void requestCalls(String key, PhoneState phone) {
         long now = clock.elapsedRealtime();
-        if (phone.callRequests <= 0 || !ParkedPhoneAudioPolicy.due(now, phone.lastRequestMs,
-                ParkedPhoneAudioPolicy.RETRY_INTERVAL_MS)) return;
-        phone.lastRequestMs = now;
-        phone.callRequests--;
-        try {
-            if (platform.callsConnected(key)) phone.callRequests = 0;
-            else platform.requestCalls(key);
-        } catch (Exception unavailable) {
-            // The phone and the car also connect hands-free themselves.
-            logger.log("Parked phone audio: " + stage("calls_request_failed", unavailable));
+        if (phone.callRequests <= 0) return;
+        if (now >= phone.requestUntilMs) phone.callRequests = 0;
+        else if (ParkedPhoneAudioPolicy.due(now, phone.lastRequestMs, ParkedPhoneAudioPolicy.RETRY_INTERVAL_MS)) {
+            int power = platform.power();
+            boolean asked = true;
+            try {
+                if (power == 0 || platform.callsConnected(key) || platform.callsPriority(key) == PRIORITY_OFF)
+                    phone.callRequests = 0;
+                else asked = power > 0 && platform.connectCalls(key);
+            } catch (Exception unavailable) {
+                logger.log("Parked phone audio: " + stage("calls_request_failed", unavailable));
+            }
+            if (asked && phone.callRequests > 0) {
+                phone.callRequests--;
+                phone.lastRequestMs = now;
+            }
         }
         if (phone.callRequests == 0 && records().isEmpty()) platform.release();
     }
@@ -307,12 +330,11 @@ final class ParkedPhoneAudioGuard {
             switchOff(key, phone, record);
             return;
         }
-        if (record != null && record.switchedOff()) {
-            // Away for now: calls and music stay off for its return.
-            if (parked && link == Link.NONE) return;
-            // Driving, or no plain link holds this phone any more: hands-free is needed again.
-            if (ParkedPhoneAudioPolicy.due(in.nowMs, phone.lastRestoreAttemptMs,
-                    ParkedPhoneAudioPolicy.HOLD_INTERVAL_MS)) restore(key, phone, !parked);
+        if (record != null && record.callsPriority != null) {
+            // Away for now: calls stay off for its return.
+            if (parked && link == Link.AWAY) return;
+            if (ParkedPhoneAudioPolicy.due(in.nowMs, phone.lastRestoreAttemptMs, ParkedPhoneAudioPolicy.HOLD_INTERVAL_MS)
+                    && restore(key, phone, !parked) && parked) connectParked(key);
             requestCalls(key, phone);
             return;
         }
@@ -340,22 +362,34 @@ final class ParkedPhoneAudioGuard {
         }
     }
 
+    /** Nothing but hands-free holds this phone now: ask at once, before the gap looks like the phone leaving. */
+    private void connectParked(String key) {
+        try { platform.connectCalls(key); }
+        catch (Exception unavailable) {
+            // The reconnect controller asks again.
+            logger.log("Parked phone audio: " + stage("calls_request_failed", unavailable));
+        }
+    }
+
     /**
-     * Restores every recorded phone. Returns true when nothing is left to restore.
-     * {@code stillWanted} is asked before each phone so a collector that has just re-applied
-     * for a new park is never undone.
+     * Restores every recorded phone that no collector still wants kept, asked before each phone so a
+     * new park is never undone. Returns true when nothing of theirs is left to do.
      */
-    synchronized boolean restoreAll(java.util.function.BooleanSupplier stillWanted) {
-        for (String key : new java.util.ArrayList<>(records().keySet())) {
-            if (stillWanted.getAsBoolean()) return false;
+    synchronized boolean restoreAll(java.util.function.Predicate<String> stillWanted) {
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>(records().keySet());
+        for (Map.Entry<String, PhoneState> entry : phones.entrySet())
+            if (entry.getValue().callRequests > 0) keys.add(entry.getKey());
+        boolean done = true;
+        for (String key : keys) {
+            if (stillWanted.test(key)) continue;
             PhoneState phone = phone(key);
             try {
-                restore(key, phone, true);
+                if (records().containsKey(key)) restore(key, phone, true);
                 requestCalls(key, phone);
             } finally { publish(key, phone); }
+            done &= !records().containsKey(key) && phone.callRequests == 0;
         }
-        boolean done = records().isEmpty();
-        if (done) platform.release();
+        if (records().isEmpty()) platform.release();
         return done;
     }
 
@@ -382,8 +416,8 @@ final class ParkedPhoneAudioGuard {
     }
 
     /**
-     * The plain link holds this phone, so its calls and music can go. What the driver had already
-     * switched off is left alone, now and at the restore.
+     * The plain link holds this phone, so its calls can go. A switch the driver had already turned
+     * off is left alone, now and at the restore.
      */
     private void switchOff(String key, PhoneState phone, Record record) {
         long now = clock.elapsedRealtime();
@@ -392,25 +426,27 @@ final class ParkedPhoneAudioGuard {
         phone.lastSwitchMs = now;
         String stage = "switch_read_failed";
         try {
-            if (record == null || !record.switchedOff()) {
-                record = withSwitches(key, record);
+            int calls = platform.callsPriority(key);
+            if (calls != PRIORITY_OFF) {
                 stage = "record_unavailable";
                 // Write-ahead: if this cannot be made durable, change nothing.
-                if (record.switchedOff() && !put(key, record)) throw new IllegalStateException();
+                if ((record == null || record.callsPriority == null) && !put(key, record == null
+                        ? new Record(null, false, calls)
+                        : new Record(record.priorAllowed == null ? Boolean.TRUE : record.priorAllowed,
+                                record.mediaDisconnected, calls))) throw new IllegalStateException();
+                stage = "switch_off_failed";
+                if (!platform.setCallsPriority(key, PRIORITY_OFF) || platform.callsPriority(key) != PRIORITY_OFF)
+                    throw new IllegalStateException();
             }
-            stage = "switch_off_failed";
-            boolean connected = platform.callsConnected(key);
-            if (record.callsPriority != null && (connected || !phone.switchedOff)) turnOff(key, true);
-            if (connected) {
+            stage = "calls_disconnect_failed";
+            if (platform.callsConnected(key)) {
                 if (phone.switchedOff) phone.callsReturned++;
                 platform.disconnectCalls(key);
             }
         } catch (Exception refused) {
-            if (phone.switchedOff) {
-                // Still switched off, as far as anyone knows; looked at again in a moment.
-                phone.detail = stage("calls_check_failed", refused);
-                return;
-            }
+            phone.detail = stage(stage, refused);
+            // Later on, one failed look changes nothing: calls are still off, and looked at again in a moment.
+            if (phone.switchedOff) return;
             phone.switchFailures = permanent(refused) ? ParkedPhoneAudioPolicy.MAX_SWITCH_FAILURES
                     : phone.switchFailures + 1;
             restore(key, phone, false);
@@ -420,43 +456,21 @@ final class ParkedPhoneAudioGuard {
             logger.log("Parked phone audio: " + phone.detail);
             return;
         }
-        if (!phone.switchedOff) {
-            phone.switchedOff = true;
-            phone.applied = false;
-            phone.state = "switched_off";
-            phone.detail = "";
-            logger.log("Parked phone audio: calls switched off for a trusted phone");
-            try { if (record.musicPriority != null) turnOff(key, false); }
-            catch (Exception refused) { phone.detail = stage("music_switch_off_failed", refused); }
-        } else if (phone.detail.startsWith("calls_check_failed")) {
-            phone.detail = "";
-        }
+        if (!phone.switchedOff) logger.log("Parked phone audio: calls switched off for a trusted phone");
+        phone.switchedOff = true;
+        phone.applied = false;
+        phone.state = "switched_off";
+        phone.detail = "";
         dropMedia(key, phone);
     }
 
-    /** {@code before} with the car's present switches; music it cannot read is only disconnected. */
-    private Record withSwitches(String key, Record before) throws Exception {
-        Integer calls = platform.priority(key, true), music;
-        try { music = platform.priority(key, false); }
-        catch (Exception unavailable) { music = null; }
-        return new Record(before == null ? null : before.priorAllowed == null ? Boolean.TRUE : before.priorAllowed,
-                before != null && before.mediaDisconnected, calls == PRIORITY_OFF ? null : calls,
-                music == null || music == PRIORITY_OFF ? null : music);
-    }
-
-    private void turnOff(String key, boolean calls) throws Exception {
-        if (platform.priority(key, calls) == PRIORITY_OFF) return;
-        if (!platform.setPriority(key, calls, PRIORITY_OFF) || platform.priority(key, calls) != PRIORITY_OFF)
-            throw new IllegalStateException();
-    }
-
-    /** Puts one switch back. One that is on was never turned off here, or someone turned it on since. */
-    private void turnOn(String key, boolean calls, Integer prior) throws Exception {
-        if (prior == null || platform.priority(key, calls) > PRIORITY_OFF) return;
-        if (!platform.setPriority(key, calls, prior)) throw new IllegalStateException();
+    /** Puts the calls switch back. One that is on was never turned off here, or someone turned it on since. */
+    private void switchOn(String key, int prior) throws Exception {
+        if (platform.callsPriority(key) > PRIORITY_OFF) return;
+        if (!platform.setCallsPriority(key, prior)) throw new IllegalStateException();
         // A value this car won't take back must not leave the phone refused.
-        if (platform.priority(key, calls) == PRIORITY_OFF
-                && !platform.setPriority(key, calls, PRIORITY_ON)) throw new IllegalStateException();
+        if (platform.callsPriority(key) == PRIORITY_OFF && !platform.setCallsPriority(key, PRIORITY_ON))
+            throw new IllegalStateException();
     }
 
     private void apply(String key, PhoneState phone) {
@@ -551,35 +565,26 @@ final class ParkedPhoneAudioGuard {
     }
 
     /**
-     * Undoes everything recorded for a phone; {@code reconnect} also brings calls and music back, which a car that
-     * stays parked must not. False while its calls may still be switched off; anything else left shows as pending.
+     * Undoes everything recorded for a phone. {@code reconnect} also asks for its calls and music, which a car that
+     * stays parked must not; it remembers music for power-on. False while calls may still be switched off; anything
+     * else that is left shows as pending.
      */
     private boolean restore(String key, PhoneState phone, boolean reconnect) {
         phone.lastRestoreAttemptMs = clock.elapsedRealtime();
-        Record record = records().get(key);
-        boolean switchedOff = record != null && record.switchedOff(), ok = true;
+        Record record = records().get(key), music = null;
+        boolean switchedOff = record != null && record.callsPriority != null, ok = true;
         if (record != null && platform.unpaired(key)) {
             remove(key);
             record = null;
             phone.applied = false;
         } else if (switchedOff) {
-            try { turnOn(key, true, record.callsPriority); }
+            try { switchOn(key, record.callsPriority); }
             catch (Exception refused) {
                 phone.state = "restore_pending";
                 phone.detail = stage("calls_switch_on_failed", refused);
                 return false;
             }
-            try { turnOn(key, false, record.musicPriority); }
-            catch (Exception refused) {
-                ok = false;
-                phone.detail = stage("music_switch_on_failed", refused);
-                // Calls are on again; only music is left to try.
-                put(key, new Record(record.priorAllowed, record.mediaDisconnected, null, record.musicPriority));
-            }
-            if (reconnect && record.callsPriority != null) {
-                phone.callRequests = 1;
-                phone.lastRequestMs = -1L;
-            }
+            if (reconnect) askForCalls(phone, 1);
         }
         // A phone whose calls were only switched off never had its call audio refused.
         if (ok && (phone.applied || record != null && (!switchedOff || record.priorAllowed != null))) {
@@ -591,7 +596,9 @@ final class ParkedPhoneAudioGuard {
                 phone.detail = stage("call_audio_restore_failed", refused);
             }
         }
-        if (ok && reconnect && record != null && record.mediaDisconnected) {
+        if (ok && !reconnect && record != null && record.mediaDisconnected) {
+            music = new Record(record.priorAllowed, true);
+        } else if (ok && record != null && record.mediaDisconnected) {
             try {
                 if (!platform.mediaConnected(key)) platform.connectMedia(key);
             } catch (Exception unavailable) {
@@ -603,7 +610,8 @@ final class ParkedPhoneAudioGuard {
             phone.state = "restore_pending";
             return true;
         }
-        if (record != null) remove(key);
+        if (music != null) put(key, music);
+        else if (record != null) remove(key);
         if (phone.applied || switchedOff) logger.log("Parked phone audio: call and media audio restored");
         if (records().isEmpty()) platform.release();
         phone.applied = false;

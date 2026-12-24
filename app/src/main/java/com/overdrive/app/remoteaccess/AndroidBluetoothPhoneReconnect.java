@@ -182,6 +182,8 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
             return value;
         });
         if ((Boolean) discovering) return "discovery_active";
+        // A plain link takes nothing from the other devices, so they needn't keep the phone waiting.
+        if (plainLink && ParkedPlainLink.accepted(address)) return null;
         Object paired = phase("bonded_devices", () -> {
             Object value = invokeAdapter(service, "getBondedDevices", BluetoothDevice[].class,
                     new Class<?>[0]);
@@ -311,11 +313,11 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
             this.attributionSource = attributionSource;
         }
 
-        @Override public Collection<?> busyDevices() throws Exception {
+        @Override public Collection<?> busyDevices(String address) throws Exception {
+            Collection<?> plain = plainLinks == null ? null : ParkedPlainLink.phones();
+            if (plain != null && (!plain.isEmpty() || ParkedPlainLink.accepted(address))) return plain;
             // The public proxy returns an empty list on Binder failure. Query its service
             // directly so a failed read can never be mistaken for a free profile.
-            Collection<?> plain = plainLinks == null ? null : ParkedPlainLink.phones();
-            if (plain != null && !plain.isEmpty()) return plain;
             return phase("profile_busy_devices", () -> {
                 Object result = invokeService("getDevicesMatchingConnectionStates",
                         new Class<?>[]{int[].class}, new int[]{1, 2, 3});

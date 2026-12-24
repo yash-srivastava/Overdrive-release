@@ -209,10 +209,13 @@ public final class BluetoothAccessMonitor {
         if (stopped) instance = null;
     }
 
-    /** True while a running collector keeps the parked phone's audio on the phone. */
-    static boolean parkedPhoneAudioWanted(Context context) {
+    /** True while a running collector keeps this parked phone's audio on the phone. */
+    static boolean parkedPhoneAudioWanted(Context context, String address) {
         BluetoothAccessMonitor current = instance;
         if (current == null || !current.running) return false;
+        boolean watched = false;
+        for (PhoneWorker worker : current.workers) watched |= worker.address.equalsIgnoreCase(address);
+        if (!watched) return false;
         try {
             JSONObject persisted = RemoteAccessSettings.read();
             return persisted.optBoolean("enabled") && persisted.optBoolean("keepBluetoothOn")
@@ -238,7 +241,7 @@ public final class BluetoothAccessMonitor {
     private static void restoreParkedPhoneAudio(Context context) {
         try {
             AndroidParkedPhoneAudio.shared(context)
-                    .restoreAllAsync(() -> parkedPhoneAudioWanted(context));
+                    .restoreAllAsync(address -> parkedPhoneAudioWanted(context, address));
         } catch (Throwable unavailable) {
             Log.w(TAG, "Parked phone audio restore unavailable: " + unavailable.getClass().getSimpleName());
         }
@@ -500,18 +503,19 @@ public final class BluetoothAccessMonitor {
     }
 
     /**
-     * Drops a plain link Bluetooth no longer has, joins one to a phone the parked car has connected in another way,
-     * and gives the phone back to the car at power-on.
+     * Drops a plain link Bluetooth no longer has, adds one beside a connection the parked car made in another way or
+     * where one just ended with the phone here, and gives the phone back to the car at power-on.
      */
     private void followPlainLink(BluetoothConnectionStateReader.Snapshot proof, boolean connected, Integer knownPower) {
         try {
             if (proof.radioReadKnown && !proof.radioOn
                     || proof.connectionReadKnown && !connected && !proof.unprovenLink) ParkedPlainLink.lost(address);
-            boolean join = connected && ParkedPlainLink.shouldJoin(address);
-            if (!join && !ParkedPlainLink.inUse(address)) return;
+            boolean link = connected ? ParkedPlainLink.shouldJoin(address)
+                    : proof.connectionReadKnown && ParkedPlainLink.shouldRelink(address);
+            if (!link && !ParkedPlainLink.inUse(address)) return;
             int power = parkedPower(context, knownPower);
             if (power <= 0) {
-                if (join && reconnectBlockReason() == null) ParkedPlainLink.join(context, address);
+                if (link && reconnectBlockReason() == null) ParkedPlainLink.link(context, address, connected);
                 return;
             }
             ParkedPlainLink.forgetRefusals(address);
@@ -532,10 +536,9 @@ public final class BluetoothAccessMonitor {
                     RemoteAccessSettings.parkedPhoneAudioOff(persisted),
                     () -> running && instance == BluetoothAccessMonitor.this,
                     () -> parkedPower(context, power), connected,
-                    !plainLink ? ParkedPhoneAudioGuard.Link.NONE
+                    !plainLink || !ParkedPlainLink.accepted(address) ? ParkedPhoneAudioGuard.Link.NONE
                             : ParkedPlainLink.held(address) ? ParkedPhoneAudioGuard.Link.HELD
-                            : ParkedPlainLink.accepted(address) ? ParkedPhoneAudioGuard.Link.NONE
-                            : ParkedPhoneAudioGuard.Link.REFUSED);
+                            : ParkedPhoneAudioGuard.Link.AWAY);
         } catch (Throwable unavailable) {
             Log.w(TAG, "Parked phone audio unavailable: " + unavailable.getClass().getSimpleName());
         }

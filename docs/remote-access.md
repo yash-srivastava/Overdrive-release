@@ -71,16 +71,20 @@ classic Bluetooth connection (`ParkedPlainLink`) instead of hands-free. Phones m
 their calls to any hands-free device that connects, even during a call; this link
 carries neither calls nor music, and RSSI is read from it in the same way.
 
-The car connects hands-free by itself within seconds of its Bluetooth coming on, so
-the plain link is added beside it. Once that holds, `ParkedPhoneAudioGuard` turns off
-the car's own switches for the phone's calls and music (Android's profile priorities)
-and disconnects both, so they also stay away when the phone leaves and returns. At
-power-on it puts the switches back to what they were and asks for hands-free. A phone
-that refuses the plain link three times in a row gets hands-free back until the car
-powers on. What the switches were is saved before they change, and put back after a
-crash. Only removing OverDrive while the car is off leaves them off; pairing the phone
-again then brings its calls and music back. Automations still see a phone that is held
-this way as connected.
+The car connects hands-free by itself when its Bluetooth comes on, when a door opens and
+for ten minutes after it lost the phone, so the plain link is added beside it. Once that
+holds, `ParkedPhoneAudioGuard` turns off the car's own switch for the phone's calls (the
+hands-free profile priority, which the car's Bluetooth page also sets) and disconnects
+hands-free, so it also stays away when the phone leaves and returns. At power-on it puts
+the switch back to what it was and asks for hands-free, which the car itself does not do
+then. If BYD's service refuses because another phone used hands-free last, OverDrive
+starts the car's own reconnect instead. A phone that refuses the plain link three times,
+or a link that does not last, gives the phone hands-free back until the car powers on.
+
+What the switch was is saved before it changes, and put back after a crash. Only
+removing OverDrive, or installing a version without this, while the car is off leaves it
+off; tapping the phone in the car's Bluetooth list turns it on again. Automations still
+see a phone that is held this way as connected.
 
 On other Android versions, and while hands-free holds the phone with vehicle power confirmed off,
 `ParkedPhoneAudioGuard` attempts to refuse HFP call-audio routing without

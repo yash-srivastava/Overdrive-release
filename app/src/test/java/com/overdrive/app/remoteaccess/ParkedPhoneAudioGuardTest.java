@@ -94,7 +94,7 @@ public class ParkedPhoneAudioGuardTest {
         tick(true, 0, true);
         assertEquals(Boolean.TRUE, store.records.get(PHONE).priorAllowed);
         guard = newGuard();
-        assertTrue(guard.restoreAll(() -> false));
+        assertTrue(guard.restoreAll(address -> false));
         assertTrue(platform.callAudioAllowed);
         assertTrue(store.records.isEmpty());
     }
@@ -202,9 +202,9 @@ public class ParkedPhoneAudioGuardTest {
 
     @Test public void restoreAllSkipsWhileStillWanted() {
         tick(true, 0, true);
-        assertFalse(guard.restoreAll(() -> true));
+        guard.restoreAll(PHONE::equals);
         assertFalse(platform.callAudioAllowed);
-        assertTrue(guard.restoreAll(() -> false));
+        assertTrue(guard.restoreAll(address -> false));
         assertTrue(platform.callAudioAllowed);
     }
 
@@ -229,21 +229,20 @@ public class ParkedPhoneAudioGuardTest {
     @Test public void asyncRestoreRetriesUntilItSucceeds() throws Exception {
         tick(true, 0, true);
         platform.setFailure = new IllegalStateException("radio");
-        guard.restoreAllAsync(() -> false);
+        guard.restoreAllAsync(address -> false);
         executor.submit(() -> {}).get(5, TimeUnit.SECONDS);
         assertTrue(store.records.containsKey(PHONE));
         platform.setFailure = null;
-        assertTrue(guard.restoreAll(() -> false));
+        assertTrue(guard.restoreAll(address -> false));
         assertTrue(platform.callAudioAllowed);
     }
 
-    @Test public void heldByThePlainLinkCallsAndMusicAreSwitchedOffAndComeBackAtPowerOn() {
+    @Test public void heldByThePlainLinkCallsAreSwitchedOffAndComeBackAtPowerOn() {
         platform.calls(1000, true);
-        platform.music(-1, true);
+        platform.mediaConnected = true;
         platform.onPriority = () -> assertTrue("record must exist first", store.records.containsKey(PHONE));
         tick(0, true, Link.HELD);
         assertEquals(0, platform.callsPriority);
-        assertEquals(0, platform.musicPriority);
         assertFalse(platform.callsConnected);
         assertFalse(platform.mediaConnected);
         assertEquals("switched_off", state());
@@ -251,8 +250,7 @@ public class ParkedPhoneAudioGuardTest {
 
         platform.carOn = true;
         assertTrue(guard.handBack(PHONE));
-        assertEquals("each switch gets its own earlier value", 1000, platform.callsPriority);
-        assertEquals(-1, platform.musicPriority);
+        assertEquals("BYD keeps more than on and off here", 1000, platform.callsPriority);
         assertTrue(platform.callsConnected);
         assertTrue(platform.mediaConnected);
         assertTrue(store.records.isEmpty());
@@ -261,11 +259,10 @@ public class ParkedPhoneAudioGuardTest {
 
     @Test public void switchedOffCallsStayOffWhileThePhoneIsAwayAndGoAgainIfTheyReturn() {
         platform.calls(100, true);
-        platform.music(100, false);
         tick(0, true, Link.HELD);
         int writes = platform.priorityWrites;
-        for (int i = 0; i < 5; i++) tick(0, false, Link.NONE);
-        tick(0, true, Link.NONE);
+        for (int i = 0; i < 5; i++) tick(0, false, Link.AWAY);
+        tick(0, true, Link.AWAY);
         assertEquals("nothing to do while it is away", writes, platform.priorityWrites);
         assertEquals(0, platform.callsPriority);
 
@@ -279,49 +276,48 @@ public class ParkedPhoneAudioGuardTest {
         assertEquals(1, guard.snapshot(PHONE).optInt("callsReturned"));
     }
 
-    @Test public void refusedPlainLinkGivesHandsFreeBackButNoMusicWhileParked() {
+    @Test public void withoutThePlainLinkHandsFreeIsBackAtOnceAndMusicAtPowerOn() {
         platform.calls(100, true);
-        platform.music(100, true);
+        platform.mediaConnected = true;
         tick(0, true, Link.HELD);
-        tick(0, true, Link.REFUSED);
+        tick(0, false, Link.NONE);
         assertEquals(100, platform.callsPriority);
-        assertEquals(100, platform.musicPriority);
-        assertFalse(platform.mediaConnected);
-        assertFalse("the parked car asks for hands-free through its reconnect", platform.callsConnected);
-        assertTrue(store.records.isEmpty());
+        assertTrue("asked for in the same tick, or the gap looks like the phone leaving", platform.callsConnected);
+        assertFalse("still parked", platform.mediaConnected);
         // From here on it is an ordinary hands-free link, as without a plain one.
-        tick(0, true, Link.REFUSED);
+        tick(0, true, Link.NONE);
         assertEquals("blocked", state());
+        platform.carOn = true;
+        tick(2, true, Link.NONE);
+        assertTrue(platform.mediaConnected);
+        assertTrue(store.records.isEmpty());
     }
 
-    @Test public void switchesTheDriverTurnedOffStayOff() {
+    @Test public void switchTheDriverTurnedOffStaysOff() {
         platform.calls(0, false);
-        platform.music(0, false);
         tick(0, true, Link.HELD);
         assertTrue(store.records.isEmpty());
         platform.carOn = true;
         assertTrue(guard.handBack(PHONE));
+        for (int i = 0; i < 10; i++) tick(2, false, Link.AWAY);
         assertEquals(0, platform.callsPriority);
-        assertEquals(0, platform.musicPriority);
         assertEquals(0, platform.priorityWrites);
-        assertFalse(platform.callsConnected);
+        assertEquals("and hands-free is not asked for", 0, platform.callRequests);
     }
 
     @Test public void crashWithCallsOffRestoresThemInTheNextProcess() {
         platform.calls(1000, true);
-        platform.music(100, true);
         tick(0, true, Link.HELD);
         store.records = AndroidParkedPhoneAudio.decode(AndroidParkedPhoneAudio.encode(store.records));
         guard = newGuard();
-        // Still parked: the next process keeps them off and keeps the earlier values.
+        // Still parked: the next process keeps them off and keeps the earlier value.
         tick(0, true, Link.HELD);
         assertEquals(Integer.valueOf(1000), store.records.get(PHONE).callsPriority);
         guard = newGuard();
         platform.carOn = true;
-        assertTrue(guard.restoreAll(() -> false));
+        assertTrue(guard.restoreAll(address -> false));
         assertEquals(1000, platform.callsPriority);
-        assertEquals(100, platform.musicPriority);
-        assertTrue("the car was refused at power-on, so it is asked again", platform.callsConnected);
+        assertTrue("the car asks for hands-free only when a door opens", platform.callsConnected);
     }
 
     @Test public void unsavableRecordSwitchesNothingOff() {
@@ -336,15 +332,14 @@ public class ParkedPhoneAudioGuardTest {
 
     @Test public void refusedSwitchIsUndoneAndGivenUpForThisPark() {
         platform.calls(100, true);
-        platform.music(100, false);
         platform.disconnectFailure = new SecurityException("vehicle permission");
         for (int i = 0; i < 9; i++) tick(0, true, Link.HELD);
         assertEquals(1, platform.callsDisconnects);
         assertEquals(100, platform.callsPriority);
         assertEquals("then hands-free is handled as before", "blocked", state());
         // The next park tries again.
-        tick(2, true, Link.NONE);
-        tick(2, true, Link.NONE);
+        tick(2, true, Link.AWAY);
+        tick(2, true, Link.AWAY);
         platform.disconnectFailure = null;
         tick(0, true, Link.HELD);
         assertEquals("switched_off", state());
@@ -370,7 +365,7 @@ public class ParkedPhoneAudioGuardTest {
         tick(0, true, Link.HELD);
         assertEquals(0, platform.callsPriority);
         assertEquals("switched_off", state());
-        assertEquals("calls_check_failed:IllegalStateException", guard.snapshot(PHONE).optString("detail"));
+        assertEquals("calls_disconnect_failed:IllegalStateException", guard.snapshot(PHONE).optString("detail"));
         platform.disconnectFailure = null;
         tick(0, true, Link.HELD);
         assertFalse(platform.callsConnected);
@@ -388,7 +383,6 @@ public class ParkedPhoneAudioGuardTest {
 
     @Test public void bluetoothThatIsNotReadyAtPowerOnIsAskedAgainSoon() {
         platform.calls(100, true);
-        platform.music(100, false);
         tick(0, true, Link.HELD);
         platform.carOn = true;
         platform.notReady = true;
@@ -396,7 +390,7 @@ public class ParkedPhoneAudioGuardTest {
         assertEquals("restore_pending", state());
         assertTrue(store.records.containsKey(PHONE));
         platform.notReady = false;
-        tick(2, false, Link.NONE);
+        tick(2, false, Link.AWAY);
         assertEquals(100, platform.callsPriority);
         assertTrue(platform.callsConnected);
         assertTrue(store.records.isEmpty());
@@ -410,25 +404,11 @@ public class ParkedPhoneAudioGuardTest {
         assertEquals(ParkedPhoneAudioGuard.PRIORITY_ON, platform.callsPriority);
     }
 
-    @Test public void unavailableMusicSwitchDoesNotKeepCallsFromChanging() {
-        platform.calls(100, true);
-        platform.mediaConnected = true;
-        platform.musicSwitchFailure = new NoSuchMethodException();
-        tick(0, true, Link.HELD);
-        assertEquals("switched_off", state());
-        assertEquals(0, platform.callsPriority);
-        assertFalse("music is still disconnected", platform.mediaConnected);
-        platform.carOn = true;
-        assertTrue(guard.handBack(PHONE));
-        assertEquals(100, platform.callsPriority);
-        assertTrue(store.records.isEmpty());
-    }
-
     @Test public void unpairedPhoneLeavesNothingToRestore() {
         platform.calls(100, true);
         tick(0, true, Link.HELD);
         platform.unpaired = true;
-        assertTrue(guard.restoreAll(() -> false));
+        assertTrue(guard.restoreAll(address -> false));
         assertTrue(store.records.isEmpty());
         assertEquals(0, platform.callsPriority);
     }
@@ -441,20 +421,19 @@ public class ParkedPhoneAudioGuardTest {
 
     @Test public void handsFreeIsAskedForAFewTimesUntilItIsThere() {
         platform.calls(100, true);
-        platform.music(100, false);
         tick(0, true, Link.HELD);
         platform.carOn = true;
-        platform.requestFailure = new SecurityException("vehicle permission");
+        platform.requestFailure = new IllegalStateException("binder");
         assertTrue(guard.handBack(PHONE));
         assertEquals("restored", state());
-        for (int i = 0; i < 20; i++) tick(2, false, Link.NONE);
+        for (int i = 0; i < 20; i++) tick(2, false, Link.AWAY);
         assertEquals(ParkedPhoneAudioGuard.CALL_REQUESTS, platform.callRequests);
 
         // The next time the second request works, and that ends it.
         tick(0, true, Link.HELD);
         assertTrue(guard.handBack(PHONE));
         platform.requestFailure = null;
-        for (int i = 0; i < 20; i++) tick(2, false, Link.NONE);
+        for (int i = 0; i < 20; i++) tick(2, false, Link.AWAY);
         assertTrue(platform.callsConnected);
         assertEquals(ParkedPhoneAudioGuard.CALL_REQUESTS + 2, platform.callRequests);
     }
@@ -464,26 +443,51 @@ public class ParkedPhoneAudioGuardTest {
         tick(0, true, Link.HELD);
         platform.carOn = true;
         platform.requestFailure = new IllegalStateException("page timeout");
-        for (int i = 0; i < 20; i++) tick(2, false, Link.NONE);
+        for (int i = 0; i < 20; i++) tick(2, false, Link.AWAY);
         assertEquals(100, platform.callsPriority);
         assertEquals(1, platform.callRequests);
     }
 
-    @Test public void restoreWithoutACollectorNeverGivesUp() {
+    @Test public void requestThatHadToWaitIsNotUsedUp() {
+        platform.calls(100, true);
+        tick(0, true, Link.HELD);
+        platform.carOn = true;
+        platform.otherPhoneTried = true;
+        for (int i = 0; i < 8; i++) tick(2, false, Link.AWAY);
+        assertFalse(platform.callsConnected);
+        platform.otherPhoneTried = false;
+        tick(2, false, Link.AWAY);
+        assertTrue(platform.callsConnected);
+
+        // But not for the whole drive.
+        tick(0, true, Link.HELD);
+        platform.otherPhoneTried = true;
+        assertTrue(guard.handBack(PHONE));
+        advance(ParkedPhoneAudioGuard.CALL_REQUEST_WINDOW_MS);
+        tick(2, false, Link.AWAY);
+        platform.otherPhoneTried = false;
+        for (int i = 0; i < 20; i++) tick(2, false, Link.AWAY);
+        assertFalse(platform.callsConnected);
+    }
+
+    @Test public void phoneTakenOffTheListIsRestoredWhileAnotherIsStillWanted() {
+        platform.calls(100, true);
+        tick(0, true, Link.HELD);
+        guard.restoreAll(PHONE::equals);
+        assertEquals("still looked after", 0, platform.callsPriority);
+        assertTrue(guard.restoreAll("11:22:33:44:55:66"::equals));
+        assertEquals(100, platform.callsPriority);
+        assertTrue(store.records.isEmpty());
+    }
+
+    @Test public void restoreWithoutACollectorNeverGivesUpOnCalls() {
         platform.calls(100, true);
         tick(0, true, Link.HELD);
         platform.notReady = true;
         List<Long> delays = new ArrayList<>();
         java.util.ArrayDeque<Runnable> due = new java.util.ArrayDeque<>();
-        ScheduledExecutorService recorded = (ScheduledExecutorService) java.lang.reflect.Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[]{ScheduledExecutorService.class}, (proxy, method, args) -> {
-                    assertEquals("schedule", method.getName());
-                    due.add((Runnable) args[0]);
-                    delays.add((Long) args[1]);
-                    return null;
-                });
-        guard = new ParkedPhoneAudioGuard(platform, store, () -> now[0], log::add, recorded);
-        guard.restoreAllAsync(() -> false);
+        guard = recorded(delays, due);
+        guard.restoreAllAsync(address -> false);
         for (int i = 0; i < 9; i++) due.remove().run();
         assertEquals(java.util.Arrays.asList(0L, 10_000L, 10_000L, 10_000L, 10_000L, 10_000L,
                 60_000L, 60_000L, 60_000L, 60_000L), delays);
@@ -491,6 +495,27 @@ public class ParkedPhoneAudioGuardTest {
         due.remove().run();
         assertEquals(100, platform.callsPriority);
         assertTrue("done", due.isEmpty());
+    }
+
+    @Test public void restoreOfRefusedCallAudioStillStopsAfterSixTries() {
+        tick(true, 0, true);
+        platform.setFailure = new IllegalStateException("radio");
+        java.util.ArrayDeque<Runnable> due = new java.util.ArrayDeque<>();
+        guard = recorded(new ArrayList<>(), due);
+        guard.restoreAllAsync(address -> false);
+        for (int i = 0; i < ParkedPhoneAudioGuard.RESTORE_ATTEMPTS; i++) due.remove().run();
+        assertTrue(due.isEmpty());
+    }
+
+    private ParkedPhoneAudioGuard recorded(List<Long> delays, java.util.ArrayDeque<Runnable> due) {
+        return new ParkedPhoneAudioGuard(platform, store, () -> now[0], log::add,
+                (ScheduledExecutorService) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                        new Class<?>[]{ScheduledExecutorService.class}, (proxy, method, args) -> {
+                            assertEquals("schedule", method.getName());
+                            due.add((Runnable) args[0]);
+                            delays.add((Long) args[1]);
+                            return null;
+                        }));
     }
 
     @Test public void permanentClassification() {
@@ -504,15 +529,14 @@ public class ParkedPhoneAudioGuardTest {
         Map<String, ParkedPhoneAudioGuard.Record> records = new LinkedHashMap<>();
         records.put(PHONE, new ParkedPhoneAudioGuard.Record(false, true));
         records.put("11:22:33:44:55:66", new ParkedPhoneAudioGuard.Record(null, false));
-        records.put("22:22:33:44:55:66", new ParkedPhoneAudioGuard.Record(null, true, 1000, -1));
+        records.put("22:22:33:44:55:66", new ParkedPhoneAudioGuard.Record(null, true, 1000));
         Map<String, ParkedPhoneAudioGuard.Record> decoded =
                 AndroidParkedPhoneAudio.decode(AndroidParkedPhoneAudio.encode(records));
         assertEquals(Boolean.FALSE, decoded.get(PHONE).priorAllowed);
         assertTrue(decoded.get(PHONE).mediaDisconnected);
         assertNull(decoded.get("11:22:33:44:55:66").priorAllowed);
-        assertFalse(decoded.get("11:22:33:44:55:66").switchedOff());
+        assertNull(decoded.get("11:22:33:44:55:66").callsPriority);
         assertEquals(Integer.valueOf(1000), decoded.get("22:22:33:44:55:66").callsPriority);
-        assertEquals(Integer.valueOf(-1), decoded.get("22:22:33:44:55:66").musicPriority);
         assertTrue(AndroidParkedPhoneAudio.decode("not json").isEmpty());
         ParkedPhoneAudioGuard.Record odd = AndroidParkedPhoneAudio.decode("{\"" + PHONE + "\":1}").get(PHONE);
         assertNull(odd.priorAllowed);
@@ -529,10 +553,10 @@ public class ParkedPhoneAudioGuardTest {
         int setCalls, mediaDisconnects, mediaConnects, calls;
         Exception setFailure, mediaFailure;
         SetHook onSetAllowed;
-        boolean callsConnected, carOn, notReady, ignorePriority, unpaired;
-        int callsPriority = -1, musicPriority = -1, priorityWrites, callsDisconnects, callRequests;
+        boolean callsConnected, carOn, notReady, ignorePriority, unpaired, otherPhoneTried;
+        int callsPriority = -1, priorityWrites, callsDisconnects, callRequests;
         Integer refusedPriority;
-        Exception disconnectFailure, musicSwitchFailure, requestFailure;
+        Exception disconnectFailure, requestFailure;
         Runnable onPriority;
 
         void calls(int priority, boolean connected) {
@@ -540,24 +564,13 @@ public class ParkedPhoneAudioGuardTest {
             callsConnected = connected;
         }
 
-        void music(int priority, boolean connected) {
-            musicPriority = priority;
-            mediaConnected = connected;
-        }
+        @Override public int callsPriority(String address) { return notReady ? -1 : callsPriority; }
 
-        @Override public int priority(String address, boolean calls) throws Exception {
-            if (!calls && musicSwitchFailure != null) throw musicSwitchFailure;
-            return notReady ? -1 : calls ? callsPriority : musicPriority;
-        }
-
-        @Override public boolean setPriority(String address, boolean calls, int priority) throws Exception {
-            if (!calls && musicSwitchFailure != null) throw musicSwitchFailure;
+        @Override public boolean setCallsPriority(String address, int priority) {
             if (notReady) return false;
             priorityWrites++;
             if (onPriority != null) onPriority.run();
-            if (ignorePriority || refusedPriority != null && refusedPriority == priority) return true;
-            if (calls) callsPriority = priority;
-            else musicPriority = priority;
+            if (!ignorePriority && (refusedPriority == null || refusedPriority != priority)) callsPriority = priority;
             return true;
         }
 
@@ -569,12 +582,14 @@ public class ParkedPhoneAudioGuardTest {
             callsConnected = false;
         }
 
-        @Override public void requestCalls(String address) throws Exception {
-            if (!carOn) return;
+        @Override public boolean connectCalls(String address) throws Exception {
+            if (otherPhoneTried) return false;
             callRequests++;
             if (requestFailure != null) throw requestFailure;
-            if (callsPriority != 0) callsConnected = true;
+            return callsConnected = callsPriority != 0;
         }
+
+        @Override public int power() { return carOn ? 2 : 0; }
 
         @Override public boolean unpaired(String address) { return unpaired; }
 

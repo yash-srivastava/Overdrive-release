@@ -4,6 +4,7 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothProfile;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.IInterface;
@@ -33,6 +34,8 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
     private static final long BIND_TIMEOUT_MS = 5_000L;
     private static final String PREFS = "parked_phone_audio";
     private static final String RECORDS_KEY = "records";
+    /** BYD's Bluetooth service reconnects its last phones on this, as when a door opens. */
+    private static final String BYD_RECONNECT = "com.oushang.action.BLUETOOTH_SETTING";
 
     private static ParkedPhoneAudioGuard shared;
 
@@ -70,7 +73,7 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
     static void restoreOnStartup(Context context) {
         try {
             Context app = context.getApplicationContext();
-            shared(app).restoreAllAsync(() -> BluetoothAccessMonitor.parkedPhoneAudioWanted(app));
+            shared(app).restoreAllAsync(address -> BluetoothAccessMonitor.parkedPhoneAudioWanted(app, address));
         } catch (Throwable unavailable) {
             Log.w(TAG, "Startup restore unavailable: " + unavailable.getClass().getSimpleName());
         }
@@ -83,8 +86,9 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
     static void handBack(Context context, String address) {
         ParkedPhoneAudioGuard guard = shared(context);
         guard.enqueue(() -> {
-            boolean done = true;
-            try { done = guard.handBack(address); }
+            boolean done = false;
+            // This may have waited for other Bluetooth work, and the car may be off again by now.
+            try { done = BluetoothAccessMonitor.parkedPower(context, null) > 0 && guard.handBack(address); }
             finally {
                 if (done) ParkedPlainLink.close(address);
                 else ParkedPlainLink.keep(address);
@@ -116,17 +120,15 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
         return mediaCall("connect", device(address));
     }
 
-    @Override public int priority(String address, boolean calls) throws Exception {
-        Object value = calls ? headsetCall("getPriority", int.class, new Class<?>[]{BluetoothDevice.class},
-                device(address)) : sinkCall("getPriority", new Class<?>[]{BluetoothDevice.class}, device(address));
-        if (!(value instanceof Integer)) throw new IllegalStateException("Profile priority unavailable");
+    @Override public int callsPriority(String address) throws Exception {
+        Object value = headsetCall("getPriority", int.class, new Class<?>[]{BluetoothDevice.class}, device(address));
+        if (!(value instanceof Integer)) throw new IllegalStateException("Calls switch unavailable");
         return (Integer) value;
     }
 
-    @Override public boolean setPriority(String address, boolean calls, int priority) throws Exception {
-        Class<?>[] types = {BluetoothDevice.class, int.class};
-        return Boolean.TRUE.equals(calls ? headsetCall("setPriority", boolean.class, types, device(address), priority)
-                : sinkCall("setPriority", types, device(address), priority));
+    @Override public boolean setCallsPriority(String address, int priority) throws Exception {
+        return Boolean.TRUE.equals(headsetCall("setPriority", boolean.class,
+                new Class<?>[]{BluetoothDevice.class, int.class}, device(address), priority));
     }
 
     @Override public boolean callsConnected(String address) throws Exception {
@@ -141,15 +143,23 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
         headsetCall("disconnect", boolean.class, new Class<?>[]{BluetoothDevice.class}, device(address));
     }
 
-    @Override public void requestCalls(String address) throws Exception {
-        if (BluetoothAccessMonitor.parkedPower(context, null) <= 0) return;
-        // Asking can take hands-free away from a phone that has it, or is getting it.
+    @Override public boolean connectCalls(String address) throws Exception {
         Object busy = headsetCall("getDevicesMatchingConnectionStates", java.util.List.class,
                 new Class<?>[]{int[].class}, new int[]{BluetoothProfile.STATE_CONNECTING,
                         BluetoothProfile.STATE_CONNECTED, BluetoothProfile.STATE_DISCONNECTING});
-        if (busy instanceof java.util.Collection && ((java.util.Collection<?>) busy).isEmpty())
-            headsetCall("connect", boolean.class, new Class<?>[]{BluetoothDevice.class}, device(address));
+        if (!(busy instanceof java.util.Collection) || !((java.util.Collection<?>) busy).isEmpty()) return false;
+        try {
+            return Boolean.TRUE.equals(headsetCall("connect", boolean.class,
+                    new Class<?>[]{BluetoothDevice.class}, device(address)));
+        } catch (SecurityException lastUsedByAnotherPhone) {
+            // BYD keeps one hands-free state and lets no app move it to another phone. Its own reconnect may, and
+            // this is what starts that without waiting for a door: it tries the last phones in turn.
+            context.sendBroadcast(new Intent(BYD_RECONNECT));
+            return true;
+        }
     }
+
+    @Override public int power() { return BluetoothAccessMonitor.parkedPower(context, null); }
 
     @Override public boolean unpaired(String address) { return BluetoothAccessMonitor.unpaired(address); }
 
@@ -190,26 +200,6 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
                     BluetoothNativeCall.frameworkAttributionType(),
                     BluetoothNativeCall.frameworkReceiverType(), types)
                     .invoke(service, attribution(), arguments);
-        } catch (InvocationTargetException wrapped) {
-            Throwable cause = wrapped.getCause();
-            if (cause instanceof Exception) throw (Exception) cause;
-            throw wrapped;
-        }
-    }
-
-    /** The media sink's own service: its public wrapper takes no other switch value than off and on. */
-    private Object sinkCall(String name, Class<?>[] types, Object... arguments) throws Exception {
-        BluetoothProfile proxy = media();
-        Method getService = proxy.getClass().getDeclaredMethod("getService");
-        getService.setAccessible(true);
-        Object service = getService.invoke(proxy);
-        if (!(service instanceof IInterface) || !((IInterface) service).asBinder().isBinderAlive()) {
-            dropProxy(MEDIA_SINK);
-            throw new IllegalStateException("Media service unavailable");
-        }
-        try {
-            return Class.forName("android.bluetooth.IBluetoothA2dpSink").getMethod(name, types)
-                    .invoke(service, arguments);
         } catch (InvocationTargetException wrapped) {
             Throwable cause = wrapped.getCause();
             if (cause instanceof Exception) throw (Exception) cause;
@@ -333,8 +323,7 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
                 // A null value leaves its key out.
                 json.put(entry.getKey(), new JSONObject()
                         .put("prior", record.priorAllowed == null ? JSONObject.NULL : record.priorAllowed)
-                        .put("media", record.mediaDisconnected)
-                        .put("calls", record.callsPriority).put("music", record.musicPriority));
+                        .put("media", record.mediaDisconnected).put("calls", record.callsPriority));
             }
             return json.toString();
         } catch (Exception invalid) {
@@ -356,15 +345,12 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
                 records.put(key, new ParkedPhoneAudioGuard.Record(
                         prior instanceof Boolean ? (Boolean) prior : null,
                         value == null || value.optBoolean("media", false),
-                        priority(value, "calls"), priority(value, "music")));
+                        value == null || !value.has("calls") ? null
+                                : value.optInt("calls", ParkedPhoneAudioGuard.PRIORITY_ON)));
             }
         } catch (Exception malformed) {
             // Nothing addressable to restore; the platform default allows call audio.
         }
         return records;
-    }
-
-    private static Integer priority(JSONObject record, String key) {
-        return record == null || !record.has(key) ? null : record.optInt(key, ParkedPhoneAudioGuard.PRIORITY_ON);
     }
 }

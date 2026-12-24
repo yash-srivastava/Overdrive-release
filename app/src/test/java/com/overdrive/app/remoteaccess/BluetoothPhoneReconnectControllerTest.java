@@ -50,7 +50,7 @@ public class BluetoothPhoneReconnectControllerTest {
         List<String> requestedAddresses = new ArrayList<>();
         Runnable duringPriority;
 
-        @Override public Collection<?> busyDevices() throws Exception {
+        @Override public Collection<?> busyDevices(String address) throws Exception {
             if (busyFailure != null) throw busyFailure;
             if (queryFailure) throw new Exception("Native service unavailable");
             return busy;
