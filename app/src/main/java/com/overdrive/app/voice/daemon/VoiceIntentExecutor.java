@@ -165,6 +165,9 @@ public final class VoiceIntentExecutor {
             response = response(false, FAILED, tierOf(intent), new JSONArray(),
                     "The command could not be completed.");
         }
+        if (request != null && "genai".equals(request.optString("source", ""))) {
+            VoiceConfirmations.waitForDriver(response.optString("confirmToken", ""));
+        }
         if (!utteranceId.isEmpty()) remember(utteranceId, response);
         logger.info("Voice intent '" + intent + "' source=" + (request == null ? ""
                 : request.optString("source", "")) + " -> " + outcomeLog(response));
