@@ -665,11 +665,11 @@ public class TripDatabase {
         return getTrips(days, limit, offset, true, false);
     }
 
-    /** {@link #getTrips(int, int, int)} that throws instead of returning an empty
+    /** {@link #getTripsWithoutMoments} that throws instead of returning an empty
      *  list when the read fails, so an export cannot look like "no trips". */
     public synchronized List<TripRecord> getTripsStrict(int days, int limit, int offset)
             throws Exception {
-        return getTrips(days, limit, offset, true, true);
+        return getTrips(days, limit, offset, false, true);
     }
 
     private List<TripRecord> getTrips(int days, int limit, int offset, boolean includeMoments,
@@ -727,12 +727,12 @@ public class TripDatabase {
         return getTripsBetween(fromMs, toMs, limit, offset, true, false);
     }
 
-    /** {@link #getTripsBetween} that throws instead of returning an empty list
-     *  when the read fails, so an export cannot look like "no trips". */
+    /** {@link #getTripsBetween} for exports: micro_moments_json reads as NULL, and a
+     *  failed read throws instead of looking like "no trips". */
     public synchronized List<TripRecord> getTripsBetweenStrict(long fromMs, long toMs,
                                                                int limit, int offset)
             throws Exception {
-        return getTripsBetween(fromMs, toMs, limit, offset, true, true);
+        return getTripsBetween(fromMs, toMs, limit, offset, false, true);
     }
 
     private List<TripRecord> getTripsBetween(long fromMs, long toMs, int limit, int offset,
@@ -747,15 +747,14 @@ public class TripDatabase {
 
         // end_time > 0: exclude in-flight / not-yet-finalized rows (see getTrips).
         String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE start_time >= ? " +
-                "AND start_time <= ? AND end_time > 0 ORDER BY start_time DESC LIMIT ?" +
-                (includeMoments ? " OFFSET ?" : "");
+                "AND start_time <= ? AND end_time > 0 ORDER BY start_time DESC LIMIT ? OFFSET ?";
         QueryBinder binder = pstmt -> {
             pstmt.setLong(1, start);
             pstmt.setLong(2, end);
             pstmt.setInt(3, limit);
-            if (includeMoments) pstmt.setInt(4, Math.max(0, offset));
+            pstmt.setInt(4, Math.max(0, offset));
         };
-        String error = includeMoments ? "Failed to get trips in range"
+        String error = includeMoments || strict ? "Failed to get trips in range"
                 : "Failed to get trips for period totals";
         return strict
                 ? readListStrict(sql, binder, this::readTripFromResultSet, error)
