@@ -1525,6 +1525,10 @@ public class HttpServer {
                 if (!serveStaticFile(out, "local/dashboard-builder.html")) {
                     HttpResponse.sendError(out, 404, "dashboard-builder.html not found");
                 }
+            } else if (pathOnly.equals("/launcher-editor.html") || pathOnly.equals("/launcher-editor")) {
+                if (!serveStaticFile(out, "local/launcher-editor.html")) {
+                    HttpResponse.sendError(out, 404, "launcher-editor.html not found");
+                }
             } else if (pathOnly.equals("/widget-builder.html") || pathOnly.equals("/widget-builder")) {
                 if (!serveStaticFile(out, "local/widget-builder.html")) {
                     HttpResponse.sendError(out, 404, "widget-builder.html not found");
@@ -2232,6 +2236,9 @@ public class HttpServer {
         // existing internal handlers (summary/traffic/apps/vehicle/appearance).
         // Additive, read-mostly; dispatched here like the other modular handlers.
         // See LauncherApiHandler + docs/LAUNCHER_SPEC.md §2.
+        if (path.startsWith("/api/launcher/layout")) {
+            return LauncherLayoutApiHandler.handle(method, path, body, out);
+        }
         if (path.startsWith("/api/launcher/")) {
             return LauncherApiHandler.handle(method, path, body, out);
         }

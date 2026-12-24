@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Launcher Editor</title>
+<style>
+:root{color-scheme:light dark}body{font:16px/1.45 system-ui,sans-serif;margin:1rem;max-width:1100px}
+button,select,input{font:inherit;padding:.35rem .6rem}button{cursor:pointer}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.6rem 0}
+#grid{position:relative;aspect-ratio:12/8;border:2px solid #888;border-radius:12px;
+ background:repeating-linear-gradient(90deg,transparent 0 calc(100%/12 - 1px),#8884 calc(100%/12 - 1px) calc(100%/12)),
+ repeating-linear-gradient(0deg,transparent 0 calc(100%/8 - 1px),#8884 calc(100%/8 - 1px) calc(100%/8))}
+.item{position:absolute;box-sizing:border-box;border:2px solid #d9541a;border-radius:8px;
+ background:#d9541a33;padding:.25rem;overflow:hidden;cursor:pointer;font-size:.85rem}
+.item.sel{outline:3px solid #d9541a}.tab[aria-selected=true]{font-weight:700;text-decoration:underline}
+#bar{display:flex;gap:.4rem;border:1px solid #888;border-radius:8px;padding:.4rem;min-height:2rem}
+</style></head><body>
+<h1>Launcher Editor</h1>
+<p>Edit a draft, then apply to the car. Nothing changes until you apply; the previous layout is kept for rollback.</p>
+<div class="row" role="tablist" id="tabs"></div>
+<div id="grid" aria-label="Layout preview"></div>
+<div id="bar" aria-label="Bottom bar preview"></div>
+<div class="row">
+ <label>Theme <select id="theme"><option>auto</option><option>light</option><option>dark</option></select></label>
+ <label>Bottom bar packages <input id="barInput" size="40" placeholder="com.example.app, com.example.two"></label>
+</div>
+<div class="row">
+ <select id="newType"><option>pane</option><option>widget</option><option>app</option></select>
+ <input id="newId" placeholder="id or package" size="24">
+ <button id="add">Add item</button><button id="del">Delete selected</button>
+ <button data-move="-1,0">←</button><button data-move="1,0">→</button>
+ <button data-move="0,-1">↑</button><button data-move="0,1">↓</button>
+ <button id="wider">Wider</button><button id="taller">Taller</button>
+</div>
+<div class="row">
+ <button id="undo">Undo</button><button id="dup">Duplicate profile to…</button>
+ <button id="export">Export</button><label>Import <input id="import" type="file" accept="application/json"></label>
+ <button id="apply"><strong>Apply to car</strong></button><button id="rollback">Roll back</button>
+</div>
+<p id="msg" role="status"></p>
+<script>
+"use strict";
+let doc=null,profile="park",sel=-1,history=[];
+const $=id=>document.getElementById(id),msg=t=>$("msg").textContent=t;
+const prof=()=>doc.profiles[profile];
+function snapshot(){history.push(JSON.stringify(doc));if(history.length>50)history.shift()}
+function render(){
+ $("tabs").innerHTML=["park","drive","charging"].map(p=>
+  `<button class="tab" role="tab" aria-selected="${p===profile}" data-p="${p}">${p}</button>`).join("");
+ document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{profile=b.dataset.p;sel=-1;render()});
+ $("grid").innerHTML=prof().items.map((it,i)=>
+  `<div class="item${i===sel?" sel":""}" data-i="${i}" style="left:${it.x/12*100}%;top:${it.y/8*100}%;width:${it.w/12*100}%;height:${it.h/8*100}%">${it.type}: ${it.id}</div>`).join("");
+ document.querySelectorAll(".item").forEach(el=>el.onclick=()=>{sel=+el.dataset.i;render()});
+ $("bar").innerHTML=prof().bar.map(p=>`<span>${p}</span>`).join("")||"<em>Bottom bar empty</em>";
+ $("theme").value=prof().theme;$("barInput").value=prof().bar.join(", ");
+}
+async function load(){const r=await fetch("/api/launcher/layout");const j=await r.json();
+ if(!j.success)throw new Error(j.reason||"load failed");doc=j.layout;history=[];render();msg("Loaded revision "+doc.revision)}
+$("theme").onchange=e=>{snapshot();prof().theme=e.target.value;render()};
+$("barInput").onchange=e=>{snapshot();prof().bar=e.target.value.split(",").map(s=>s.trim()).filter(Boolean);render()};
+$("add").onclick=()=>{const id=$("newId").value.trim();if(!id)return msg("Enter an id first");
+ snapshot();prof().items.push({type:$("newType").value,id,x:0,y:0,w:3,h:2});sel=prof().items.length-1;render()};
+$("del").onclick=()=>{if(sel<0)return;snapshot();prof().items.splice(sel,1);sel=-1;render()};
+document.querySelectorAll("[data-move]").forEach(b=>b.onclick=()=>{if(sel<0)return;const[dx,dy]=b.dataset.move.split(",").map(Number);
+ const it=prof().items[sel];snapshot();it.x=Math.min(12-it.w,Math.max(0,it.x+dx));it.y=Math.min(8-it.h,Math.max(0,it.y+dy));render()});
+$("wider").onclick=()=>{if(sel<0)return;const it=prof().items[sel];snapshot();it.w=Math.min(12-it.x,it.w+1);render()};
+$("taller").onclick=()=>{if(sel<0)return;const it=prof().items[sel];snapshot();it.h=Math.min(8-it.y,it.h+1);render()};
+$("undo").onclick=()=>{const prev=history.pop();if(prev){doc=JSON.parse(prev);sel=-1;render()}};
+$("dup").onclick=()=>{const to=prompt("Copy "+profile+" to park, drive or charging:");if(!doc.profiles[to]||to===profile)return;
+ snapshot();doc.profiles[to]=JSON.parse(JSON.stringify(prof()));profile=to;render()};
+$("export").onclick=()=>{const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:"application/json"}));
+ a.download="launcher-layout.json";a.click()};
+$("import").onchange=async e=>{try{const imported=JSON.parse(await e.target.files[0].text());
+ snapshot();imported.revision=doc.revision;doc=imported;sel=-1;render();msg("Imported as draft — apply to send to car")}
+ catch(err){msg("Import failed: "+err.message)}};
+$("apply").onclick=async()=>{if(!confirm("Apply this layout to the car?"))return;
+ const r=await fetch("/api/launcher/layout",{method:"PUT",headers:{"Content-Type":"application/json"},
+ body:JSON.stringify({layout:doc,expectedRevision:doc.revision})});const j=await r.json();
+ if(j.success){doc=j.layout;history=[];render();msg("Applied revision "+doc.revision)}
+ else msg("Apply failed: "+(j.reason||j.message||r.status)+(j.reason==="revision_conflict"?" — reload first":""))};
+$("rollback").onclick=async()=>{if(!confirm("Roll back to the previous layout?"))return;
+ const r=await fetch("/api/launcher/layout/rollback",{method:"POST"});const j=await r.json();
+ if(j.success){doc=j.layout;history=[];render();msg("Rolled back to revision "+doc.revision)}
+ else msg("Rollback failed: "+(j.reason||r.status))};
+load().catch(e=>msg("Load failed: "+e.message));
+</script></body></html>
