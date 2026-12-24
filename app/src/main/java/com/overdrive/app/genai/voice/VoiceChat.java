@@ -56,6 +56,9 @@ final class VoiceChat {
     /** The result of a search call past the turn's limit; it is never run. */
     static final String NO_MORE_SEARCHES_DETAIL =
             "No more searches for this question. Answer now from the results you have.";
+    /** The result of confirming a risky command before the driver could answer; it is never run. */
+    static final String NOT_ANSWERED_DETAIL =
+            "The driver has not answered yet. Ask the question and wait for a clear yes.";
     /** The tool the model calls, alone, to end the conversation. */
     static final String END_TOOL_NAME = "end_conversation";
     /** A failure that took longer than this is not sent again: the driver has waited long enough. */
@@ -88,6 +91,8 @@ final class VoiceChat {
     private int searchesThisTurn;
     /** The statuses of every command run in the current reply(), for the failure note. */
     private final List<String> turnStatuses = new ArrayList<>();
+    /** Confirm tokens given out in the current reply(): only the driver's next words may use them. */
+    private final List<String> tokensThisTurn = new ArrayList<>();
     /** Goes up on every reply(), so a command id is unique even when provider ids repeat. */
     private int turnCounter;
     /**
@@ -132,6 +137,7 @@ final class VoiceChat {
         searchesThisTurn = 0;
         lastToolRoundStatuses.clear();
         turnStatuses.clear();
+        tokensThisTurn.clear();
         int turn = ++turnCounter;
         String heardText = heard == null ? "" : heard.trim();
         if (heardText.isEmpty()) return "";
@@ -370,6 +376,11 @@ final class VoiceChat {
         if (arguments == null) {
             return new ToolOutcome(refused("Arguments were not valid JSON."), false);
         }
+        // The model must not say yes for the driver, whatever it read on a web page.
+        if (tokensThisTurn.contains(confirmToken(arguments))) {
+            logger.info("Voice chat tool call: confirmed before the driver answered, refused");
+            return new ToolOutcome(refused(NOT_ANSWERED_DETAIL), false);
+        }
         JSONObject result;
         try {
             result = commands.run(arguments, generatedId);
@@ -378,6 +389,8 @@ final class VoiceChat {
             result = null;
         }
         if (result == null) result = failed("The command could not be completed.");
+        String token = confirmToken(result);
+        if (!token.isEmpty()) tokensThisTurn.add(token);
         String intent = GenAiVoiceCommand.knownIntent(arguments);
         logger.info("Voice chat tool call: intent=" + (intent == null ? "unknown" : intent)
                 + " status=" + result.optString("status", ""));
@@ -395,6 +408,11 @@ final class VoiceChat {
         } catch (JSONException e) {
             return null;
         }
+    }
+
+    /** The confirm token in a call or a result, as the executor compares it; "" without one. */
+    private static String confirmToken(JSONObject json) {
+        return json.optString("confirm_token", "").trim().toUpperCase(Locale.ROOT);
     }
 
     /**
