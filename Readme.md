@@ -577,6 +577,50 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v74.0: Sound, the New Equalizer for Your Car, Web Search by Voice & 15+ Improvements
+
+#### 🎚️ Sound: The Equalizer for Your Car
+
+Your music, the way you like it. Set it once and it stays, drive after drive. You'll find it in the OverDrive Launcher, and it's off until you turn it on.
+
+- **Draw your sound** — Drag the curve and hear the change while you move. Or keep it simple with Bass, Middle and Treble.
+- **One tap, done** — Pick Bass, Deep bass, Warm, Lively, Voices, Bright or Soft, and save your own next to them.
+- **The best seat is yours** — Tap your seat and the music is aimed at it. Or choose the front, the back or the whole car.
+- **It adjusts itself** — It can even out each song, stay full at low volume, add bass as the road gets louder, make voices clearer and calm loud parts at night. You switch on what you like.
+- **A sound for each app** — One sound for everything, or a different one for your music app, your videos and the radio.
+- **Tuned to your car** — Press Tune. Your car plays a soft hiss for up to half a minute, checks what really comes out of its speakers and corrects it.
+- **Always one tap away** — Open it from the Music card, the dock or a home tile. Modes, automations, steering-wheel keys and the hands-free assistant can change the sound too.
+- **Coming from another equalizer?** — Copy its curve in a few seconds and keep the sound you like.
+- **Good to know** — Changing the sound needs Launcher Pro or the free trial. Aiming and copying work where the car allows it, and Tune works on DiLink 3 so far. Turn Sound off, and your car's own settings are back.
+
+#### 🚗 OverDrive Core
+
+- **Voice with any AI provider** — Ask about the weather where the car is. With your own OpenAI or Gemini key, it can also look things up on the web, such as opening hours, prices or news. Web search is off by default.
+- **Your yes counts** — When the hands-free assistant asks before it does something, such as unlocking the car, it always waits for your own answer.
+- **Safer automatic unlock** — Only an encrypted Bluetooth link counts as your phone now, so another device can't pass for it. Please update if you use automatic unlock.
+- **Recordings** — Show up to 200 clips on a page, select everything that matches your filters with one tap, and stop a long delete halfway.
+- **Trips and charging as a spreadsheet** — Both pages have an Export CSV button for the period you choose.
+- **Sealion 7** — With the April firmware, Custom Layouts and app casts now open on the instrument cluster.
+- **DiLink 5** — The turn signal opens the blind-spot view after every app start.
+- **DiLink 3** — OverDrive now really keeps running after you switch the car off, so Proximity and key fob detection work while it's parked.
+- **SafeKeep** — Uploads go on within seconds after a recording ends, and when SafeKeep has to wait, it says why.
+- **Gemini web search** — It uses a newer model, because Google retired the old one. New keys need billing turned on.
+- **Parking** — A battery level that climbs a little while the car stands unplugged is no longer called charged.
+- **Small fixes** — A slider no longer changes when you scroll past it with your finger, and a long Wi-Fi name stays inside its tile.
+
+#### 🎛️ Custom Layouts
+
+- **Cars without a cluster connection** — When the head unit has no connection to the cluster, Custom Layouts now says so instead of asking you to try again.
+
+#### 🏠 OverDrive Launcher
+
+- **Edit button** — Don't need it? Take it off the top strip under Customise → Top strip. Hold an empty spot on Home to edit instead.
+- **Glass and Clear** — Switching between them shows the clock, gear and range at once.
+
+#### 🙏 Thanks
+
+Thanks to [K02ncha1K0](https://github.com/K02ncha1K0) for weather and web search by voice, [urfankhaliq](https://github.com/urfankhaliq) for the Recordings page, [centavodev](https://github.com/centavodev) for the trips and charging exports and the Wi-Fi tile, [Kiroha](https://github.com/Kiroha) for the sliders, and [Obegg](https://github.com/Obegg) for SafeKeep, the DiLink 3 fix and tidying the build.
+
 ### v73.5: Battery Preheating Without BYD Cloud, One-Page Proximity & Rear View in Reverse
 
 #### 🎛️ Custom Layouts
