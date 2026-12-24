@@ -277,6 +277,11 @@ object CardIcons {
     val thermo by i { p("M10 14.5V5a2 2 0 0 1 4 0v9.5a3.8 3.8 0 1 1-4 0z") }
     val pin by i { p("M12 21s6.5-6.1 6.5-11A6.5 6.5 0 0 0 5.5 10c0 4.9 6.5 11 6.5 11z"); circle(12f, 10f, 2.4f) }
     val note by i { p("M9 18.5V6l10-2v12.5"); circle(6.5f, 18.5f, 2.5f); circle(16.5f, 16.5f, 2.5f) }
+    /** The Music card's second chip: three upright sliders. */
+    val sliders by i {
+        p("M6 4v7.5M6 15.7V20M12 4v2.3M12 10.5V20M18 4v9M18 17.2V20")
+        circle(6f, 13.6f, 2.1f); circle(12f, 8.4f, 2.1f); circle(18f, 15.1f, 2.1f)
+    }
     // audiosrc: the car's own audio sources, for the Music card's source chip
     /** FM and AM: a radio with its aerial. */
     val radio by i { rect(3.5f, 9.5f, 17f, 11f, 2.5f); p("M7.5 9.5 17 4.5"); circle(9f, 15f, 2.4f); p("M14 13.2h3.2M14 16.8h3.2") }

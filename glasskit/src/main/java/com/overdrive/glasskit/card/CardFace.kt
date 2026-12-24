@@ -410,6 +410,10 @@ abstract class CardFace(protected val ctx: Context) {
     /** Header height: the chip row is 30 tall, a bare label 18. */
     protected fun headerH(withChip: Boolean) = (if (withChip) 30f else 18f) * u
 
+    private val nameX get() = pad + if (t.flat) 0f else 14f * u
+    /** Where the card's name ends on the header row ([drawLabel]). */
+    protected val nameEnd get() = nameX + label.measureText(labelText)
+
     /**
      * The dotted label at the top-left (`.label .dot`). For a moment after a refused tap its words wait for [drawCaption],
      * which says there that the tap waits for OverDrive (the name comes back after).
@@ -417,10 +421,10 @@ abstract class CardFace(protected val ctx: Context) {
     protected fun drawLabel(c: Canvas, withChip: Boolean) {
         val cy = padY + headerH(withChip) / 2f
         if (!t.flat) dot.draw(c, pad + 3f * u, cy)
-        val x = pad + if (t.flat) 0f else 14f * u
+        val x = nameX
         labelX = x
         headerCy = cy
-        labelEnd = x + label.measureText(labelText)
+        labelEnd = nameEnd
         labelDeferred = noticing
         if (!labelDeferred) c.drawText(labelText, x, label.baselineFor(cy), label)
     }
@@ -456,7 +460,7 @@ abstract class CardFace(protected val ctx: Context) {
         c.drawRoundRect(l, top, right, top + hgt, hgt / 2f, hgt / 2f, chipFill)
         val i = chipRing.strokeWidth / 2f
         c.drawRoundRect(l + i, top + i, right - i, top + hgt - i, hgt / 2f, hgt / 2f, chipRing)
-        var x = l + 12f * u
+        var x = l + if (txt.isEmpty && ic != null) (cw - iconS) / 2f else 12f * u
         if (ic != null) {
             icon.color = color
             ic.draw(c, x, top + (hgt - iconS) / 2f, iconS, icon)
@@ -473,9 +477,10 @@ abstract class CardFace(protected val ctx: Context) {
         return cw
     }
 
-    /** The width [drawChip] takes for [txt] with [ic] and [trail]. */
+    /** The width [drawChip] takes for [txt] with [ic] and [trail]; without words, a round chip of [ic] alone. */
     protected fun chipWidth(txt: CardTxt, ic: CardIcon?, height: Float = 30f, trail: CardIcon? = null): Float {
         val hgt = height * u
+        if (txt.isEmpty && ic != null) return hgt
         val iconS = min(20f * u, hgt * .66f)
         return 12f * u * 2 + txt.width(chipText) + (if (ic != null) iconS + 6f * u else 0f) +
             (if (trail != null) iconS * .72f + 4f * u else 0f)
