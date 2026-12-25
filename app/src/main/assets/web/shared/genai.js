@@ -779,8 +779,11 @@
                 var ttsKey = this.value('genAiTtsApiKey').trim();
                 if (ttsKey) payload.ttsApiKey = ttsKey;
                 payload.searchProvider = this.value('genAiSearchProvider');
-                // SearXNG is an address, not a key; the other providers are keys.
-                payload.searchBaseUrl = this.value('genAiSearchBaseUrl');
+                // Sent only while its field shows: a hidden bad address must
+                // not block the save. The server keeps the saved one.
+                if (payload.searchProvider === 'searxng') {
+                    payload.searchBaseUrl = this.value('genAiSearchBaseUrl');
+                }
                 var searchKey = this.value('genAiSearchApiKey').trim();
                 if (searchKey && (payload.searchProvider === 'openai'
                         || payload.searchProvider === 'gemini')) {
