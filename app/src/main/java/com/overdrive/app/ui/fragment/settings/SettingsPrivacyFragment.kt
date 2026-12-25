@@ -59,6 +59,7 @@ class SettingsPrivacyFragment : Fragment() {
     private var scanExecutor: ExecutorService? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var logLevelRefresh: (() -> Unit)? = null
+    private var screenshotRefresh: (() -> Unit)? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -84,11 +85,13 @@ class SettingsPrivacyFragment : Fragment() {
         // reflect that.
         view?.let { populateStorage(it) }
         logLevelRefresh?.invoke()
+        screenshotRefresh?.invoke()
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
         logLevelRefresh = null
+        screenshotRefresh = null
         scanExecutor?.shutdownNow()
         scanExecutor = null
     }
@@ -209,26 +212,61 @@ class SettingsPrivacyFragment : Fragment() {
 
     private fun setupScreenshotPrivacyMode(root: View) {
         val toggle = root.findViewById<MaterialSwitch>(R.id.switchScreenshotPrivacy) ?: return
-        toggle.isChecked = UnifiedConfigManager.isScreenshotPrivacyModeEnabled()
+        toggle.isEnabled = false
+        var binding = false
+        var busy = false
 
-        var reverting = false
+        fun render(enabled: Boolean) {
+            binding = true
+            toggle.isChecked = enabled
+            binding = false
+        }
+
+        screenshotRefresh = {
+            if (!busy) {
+                busy = true
+                toggle.isEnabled = false
+                LOG_LEVEL_WORKER.execute {
+                    val enabled = runCatching {
+                        UnifiedConfigManager.isScreenshotPrivacyModeEnabled()
+                    }.getOrNull()
+                    mainHandler.post {
+                        if (view !== root) return@post
+                        busy = false
+                        if (enabled != null) render(enabled)
+                        toggle.isEnabled = enabled != null
+                    }
+                }
+            }
+        }
         toggle.setOnCheckedChangeListener { _, enabled ->
-            if (reverting) return@setOnCheckedChangeListener
-            if (UnifiedConfigManager.setScreenshotPrivacyModeEnabled(enabled)) {
-                (activity as? MainActivity)?.applyScreenshotPrivacyMode(enabled)
-                LogManager.getInstance().info(
-                    TAG,
-                    "Screenshot privacy mode ${if (enabled) "enabled" else "disabled"}"
-                )
-            } else {
-                reverting = true
-                toggle.isChecked = !enabled
-                reverting = false
-                android.widget.Toast.makeText(
-                    requireContext(),
-                    R.string.settings_screenshot_privacy_save_failed,
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
+            if (binding || busy) return@setOnCheckedChangeListener
+            busy = true
+            toggle.isEnabled = false
+            LOG_LEVEL_WORKER.execute {
+                val saved = runCatching {
+                    UnifiedConfigManager.setScreenshotPrivacyModeEnabled(enabled)
+                }.getOrDefault(false)
+                mainHandler.post {
+                    if (view !== root) return@post
+                    busy = false
+                    if (saved) {
+                        (activity as? MainActivity)?.applyScreenshotPrivacyMode(enabled)
+                        LogManager.getInstance().info(
+                            TAG, "Screenshot privacy mode ${if (enabled) "enabled" else "disabled"}"
+                        )
+                        render(enabled)
+                        toggle.isEnabled = true
+                    } else {
+                        render(!enabled)
+                        android.widget.Toast.makeText(
+                            requireContext(),
+                            R.string.settings_screenshot_privacy_save_failed,
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                        screenshotRefresh?.invoke()
+                    }
+                }
             }
         }
     }

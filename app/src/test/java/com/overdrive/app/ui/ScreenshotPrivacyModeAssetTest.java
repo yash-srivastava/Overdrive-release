@@ -42,6 +42,37 @@ public class ScreenshotPrivacyModeAssetTest {
     }
 
     @Test
+    public void webControlUsesTheSamePreference() throws IOException {
+        String handler = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/server/QualitySettingsApiHandler.java");
+        String page = readRepositoryFile("app/src/main/assets/web/local/about.html");
+        String settings = readRepositoryFile(
+                "app/src/main/assets/web/shared/screenshot-privacy-settings.js");
+
+        assertTrue(handler.contains("\"/api/settings/screenshot-privacy\""));
+        assertTrue(handler.contains("setScreenshotPrivacyModeEnabled((Boolean) enabled)"));
+        assertTrue(handler.contains("enabled instanceof Boolean"));
+        assertTrue(page.contains("screenshot-privacy-settings.js?v=2"));
+        assertTrue(settings.contains("fetch('/api/settings/screenshot-privacy'"));
+    }
+
+    @Test
+    public void nativePreferenceRefreshFollowsActivityAndFragmentLifecycle() throws IOException {
+        String activity = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/ui/MainActivity.kt");
+        String controller = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/ui/privacy/ScreenshotPrivacyController.kt");
+        String fragment = readRepositoryFile(
+                "app/src/main/java/com/overdrive/app/ui/fragment/settings/SettingsPrivacyFragment.kt");
+
+        assertTrue(activity.contains("super.onResume()\n        screenshotPrivacyController?.refresh()"));
+        assertTrue(controller.contains("fun refresh()"));
+        assertTrue(!controller.contains("handler.postDelayed"));
+        assertTrue(fragment.contains("logLevelRefresh?.invoke()\n        screenshotRefresh?.invoke()"));
+        assertTrue(!fragment.contains("screenshotPoll"));
+    }
+
+    @Test
     public void roundedChargingCoordinatesAreStillSensitive() throws IOException {
         String core = readRepositoryFile("app/src/main/assets/web/shared/core.js");
 
