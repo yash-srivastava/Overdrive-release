@@ -96,6 +96,18 @@ public final class RemoteCommunicationSettings {
             Boolean messagesEnabled,
             Boolean emergencyDisabled,
             Boolean listenerEnabled) {
+        return update(voiceEnabled, outputLevel, outputLevelOverrideEnabled,
+                messagesEnabled, emergencyDisabled, listenerEnabled, null);
+    }
+
+    public static boolean update(
+            Boolean voiceEnabled,
+            Integer outputLevel,
+            Boolean outputLevelOverrideEnabled,
+            Boolean messagesEnabled,
+            Boolean emergencyDisabled,
+            Boolean listenerEnabled,
+            String audioChannel) {
         Map<String, Object> values = new HashMap<>();
         if (voiceEnabled != null) values.put("voiceEnabled", voiceEnabled);
         if (outputLevel != null) {
@@ -113,6 +125,9 @@ public final class RemoteCommunicationSettings {
         if (listenerEnabled != null) {
             values.put("listenerEnabled", listenerEnabled);
         }
+        if (audioChannel != null) {
+            values.put("audioChannel", normalizeAudioChannel(audioChannel));
+        }
         return values.isEmpty()
                 || UnifiedConfigManager.updateValues("remoteCommunication", values);
     }
@@ -122,9 +137,7 @@ public final class RemoteCommunicationSettings {
     }
 
     public static boolean updateAudioChannel(String audioChannel) {
-        Map<String, Object> values = new HashMap<>();
-        values.put("audioChannel", normalizeAudioChannel(audioChannel));
-        return UnifiedConfigManager.updateValues("remoteCommunication", values);
+        return update(null, null, null, null, null, null, audioChannel);
     }
 
     public static String voiceUnavailableReason(Snapshot settings, boolean busy,

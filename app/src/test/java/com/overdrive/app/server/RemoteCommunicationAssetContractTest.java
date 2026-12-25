@@ -403,11 +403,24 @@ public class RemoteCommunicationAssetContractTest {
 
         assertTrue(page.contains("id=\"remoteOutputLevel\""));
         assertTrue(page.contains("id=\"remoteOutputOverride\""));
+        assertTrue(page.contains("id=\"remoteVoiceEnabled\""));
+        assertTrue(page.contains("id=\"remoteListenerEnabled\""));
+        assertTrue(page.contains("id=\"remoteMessagesEnabled\""));
+        assertTrue(page.contains("id=\"remoteEmergencyDisabled\""));
+        assertTrue(page.contains("id=\"remoteAudioChannel\""));
+        assertTrue(page.contains("id=\"communicationTestSpeaker\""));
+        assertTrue(page.contains("id=\"communicationTestMessage\""));
         assertTrue(page.contains("step=\"5\""));
         assertTrue(browser.contains("'/api/communicate/settings'"));
+        assertTrue(browser.contains("'/api/communicate/test-speaker'"));
+        assertTrue(browser.contains("'/api/communicate/message'"));
+        assertTrue(browser.contains("audioChannel"));
+        assertTrue(browser.contains("listenerEnabled"));
         assertTrue(browser.contains("outputLevelOverrideEnabled"));
         assertTrue(browser.contains("this.outputSaving"));
         assertTrue(api.contains(".put(\"outputLevel\", settings.outputLevel)"));
+        assertTrue(api.contains(".put(\"audioChannel\", settings.audioChannel)"));
+        assertTrue(api.contains("request.has(\"audioChannel\")"));
         assertTrue(api.contains(".put(\"outputLevelOverrideEnabled\""));
         assertTrue(config.contains(
                 "remoteCommunication.put(\"outputLevelOverrideEnabled\", false)"));
@@ -418,6 +431,8 @@ public class RemoteCommunicationAssetContractTest {
         assertTrue(settings.contains(
                 "public static final String AUDIO_CHANNEL_NAVIGATION = \"navigation\""));
         assertTrue(settings.contains("updateAudioChannel(String audioChannel)"));
+        assertTrue(settings.contains("String audioChannel)"));
+        assertTrue(settings.contains("values.put(\"audioChannel\", normalizeAudioChannel(audioChannel))"));
         assertTrue(binder.contains("RemoteCommunicationSettings.updateAudioChannel(channel)"));
         assertTrue(layout.contains("android:id=\"@+id/toggleRemoteAudioChannel\""));
         assertTrue(layout.contains("android:id=\"@+id/btnRemoteAudioMedia\""));

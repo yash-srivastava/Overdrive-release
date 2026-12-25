@@ -164,6 +164,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
+    overflow-y: auto;
     text-align: center;
 }
 
@@ -437,6 +438,121 @@
 
 .talk-output-status.is-error {
     color: var(--status-danger);
+}
+
+.communication-settings {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 420px;
+    margin-top: 18px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+    text-align: left;
+}
+
+.communication-settings > summary {
+    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.communication-settings-note,
+.communication-channel > p,
+.communication-setting-row p {
+    margin: 4px 0 0;
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.communication-setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.communication-setting-row > div {
+    min-width: 0;
+}
+
+.communication-setting-row > div > label {
+    color: var(--text-primary);
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.communication-setting-row .toggle-switch {
+    flex: 0 0 44px;
+}
+
+.communication-emergency-row {
+    border-bottom: 0;
+}
+
+.communication-channel {
+    margin: 10px 0 0;
+    padding: 0;
+    border: 0;
+}
+
+.communication-channel legend {
+    margin-bottom: 7px;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.communication-channel .communicate-segmented button {
+    color: var(--text-secondary);
+}
+
+.communication-channel .communicate-segmented button.is-selected {
+    color: var(--on-secondary-container);
+}
+
+.communication-channel .communicate-segmented button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.communication-permission,
+.communication-settings-status {
+    margin: 10px 0 0;
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 1.45;
+    text-align: left;
+}
+
+.communication-permission.is-warning,
+.communication-settings-status.is-error {
+    color: var(--status-warning);
+}
+
+.communication-settings-status.is-success {
+    color: var(--status-success);
+}
+
+.communication-test-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.communication-test-actions .btn {
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 12px;
+}
+
+.communication-test-actions .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 .message-tool form {

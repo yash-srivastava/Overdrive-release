@@ -63,6 +63,10 @@ var CommunicatePage = {
     outputSettingsReady: false,
     outputLoading: false,
     outputSaving: false,
+    communicationSettings: null,
+    communicationSettingsSaving: false,
+    communicationTestPending: false,
+    settingsLoadedAt: 0,
     messageKind: 'toast',
     messagePending: false,
     activeMobilePanel: 'talk',
@@ -72,6 +76,7 @@ var CommunicatePage = {
         this.bindCabinListener();
         this.bindTalk();
         this.bindOutputLevel();
+        this.bindCommunicationSettings();
         this.bindMessage();
         this.bindMobileTabs();
         this.bindLifecycle();
@@ -246,8 +251,215 @@ var CommunicatePage = {
         this.updateOutputControlState();
     },
 
+    bindCommunicationSettings: function () {
+        var self = this;
+        var switches = [
+            ['remoteVoiceEnabled', 'voiceEnabled'],
+            ['remoteListenerEnabled', 'listenerEnabled'],
+            ['remoteMessagesEnabled', 'messagesEnabled'],
+            ['remoteEmergencyDisabled', 'emergencyDisabled']
+        ];
+        switches.forEach(function (entry) {
+            var control = document.getElementById(entry[0]);
+            if (!control) return;
+            control.addEventListener('change', function () {
+                var patch = {};
+                patch[entry[1]] = control.checked;
+                self.saveCommunicationSettings(patch);
+            });
+        });
+        var channels = document.querySelectorAll('[data-audio-channel]');
+        for (var i = 0; i < channels.length; i++) {
+            channels[i].addEventListener('click', function () {
+                if (this.disabled) return;
+                self.saveCommunicationSettings({
+                    audioChannel: this.getAttribute('data-audio-channel')
+                });
+            });
+        }
+        var speaker = document.getElementById('communicationTestSpeaker');
+        var message = document.getElementById('communicationTestMessage');
+        if (speaker) speaker.addEventListener('click', function () {
+            self.runCommunicationTest('speaker');
+        });
+        if (message) message.addEventListener('click', function () {
+            self.runCommunicationTest('message');
+        });
+        this.renderCommunicationSettings();
+    },
+
+    applyCommunicationSettings: function (data) {
+        this.outputLevel = this.clampOutputLevel(data.outputLevel);
+        this.persistedOutputLevel = this.outputLevel;
+        this.outputOverrideEnabled = data.outputLevelOverrideEnabled === true;
+        this.persistedOutputOverrideEnabled = this.outputOverrideEnabled;
+        this.communicationSettings = {
+            voiceEnabled: data.voiceEnabled === true,
+            listenerEnabled: data.listenerEnabled === true,
+            messagesEnabled: data.messagesEnabled === true,
+            emergencyDisabled: data.emergencyDisabled === true,
+            audioChannel: data.audioChannel === 'navigation' ? 'navigation' : 'media',
+            overlayPermission: typeof data.overlayPermission === 'boolean'
+                ? data.overlayPermission : null
+        };
+        this.outputSettingsReady = true;
+        this.settingsLoadedAt = Date.now();
+        this.renderOutputLevel();
+        this.renderCommunicationSettings();
+        this.updateOutputControlState();
+    },
+
+    renderCommunicationSettings: function () {
+        var settings = this.communicationSettings;
+        var unavailable = !this.outputSettingsReady
+            || this.outputLoading
+            || this.outputSaving
+            || this.communicationSettingsSaving
+            || (this.status && this.status.reachable === false);
+        var emergency = !!(settings && settings.emergencyDisabled);
+        var switches = [
+            ['remoteVoiceEnabled', 'voiceEnabled'],
+            ['remoteListenerEnabled', 'listenerEnabled'],
+            ['remoteMessagesEnabled', 'messagesEnabled'],
+            ['remoteEmergencyDisabled', 'emergencyDisabled']
+        ];
+        switches.forEach(function (entry) {
+            var control = document.getElementById(entry[0]);
+            if (!control) return;
+            control.checked = !!(settings && settings[entry[1]]);
+            control.disabled = unavailable
+                || (emergency && entry[1] !== 'emergencyDisabled');
+        });
+        var channels = document.querySelectorAll('[data-audio-channel]');
+        for (var i = 0; i < channels.length; i++) {
+            var selected = !!settings
+                && channels[i].getAttribute('data-audio-channel') === settings.audioChannel;
+            channels[i].classList.toggle('is-selected', selected);
+            channels[i].setAttribute('aria-checked', selected ? 'true' : 'false');
+            channels[i].disabled = unavailable || emergency;
+        }
+        var permission = document.getElementById('communicationOverlayPermission');
+        if (permission) {
+            var allowed = settings && settings.overlayPermission;
+            permission.classList.toggle('is-warning', allowed === false);
+            permission.textContent = allowed === true
+                ? this.tt('communicate.overlay_allowed', 'Head-unit overlay permission is granted.')
+                : allowed === false
+                    ? this.tt('communicate.overlay_required', 'Allow Display over other apps on the head unit. The browser cannot grant Android permissions.')
+                    : this.tt('communicate.overlay_not_checked', 'Overlay permission is not needed or could not be checked while communication is disabled or the car is off.');
+        }
+        var speaker = document.getElementById('communicationTestSpeaker');
+        var message = document.getElementById('communicationTestMessage');
+        if (speaker) speaker.disabled = unavailable || this.communicationTestPending
+            || emergency || !settings || !settings.voiceEnabled
+            || !this.status || !this.status.audioReady;
+        if (message) message.disabled = unavailable || this.communicationTestPending
+            || emergency || !settings || !settings.messagesEnabled
+            || !this.status || !this.status.messagesReady;
+    },
+
+    setCommunicationSettingsStatus: function (success, message) {
+        var status = document.getElementById('communicationSettingsStatus');
+        if (!status) return;
+        status.classList.toggle('is-success', success === true);
+        status.classList.toggle('is-error', success === false);
+        status.textContent = message || '';
+    },
+
+    saveCommunicationSettings: function (patch) {
+        if (!this.outputSettingsReady || this.communicationSettingsSaving
+                || this.outputSaving || !this.communicationSettings) return;
+        var previous = this.communicationSettings;
+        this.communicationSettings = Object.assign({}, previous, patch);
+        this.communicationSettingsSaving = true;
+        this.setCommunicationSettingsStatus(null, this.tt('communicate.saving', 'Saving...'));
+        this.updateOutputControlState();
+        this.renderCommunicationSettings();
+        var self = this;
+        var options = {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch)
+        };
+        var request = typeof BYDAuth !== 'undefined'
+            ? BYDAuth.fetch('/api/communicate/settings', options)
+            : fetch('/api/communicate/settings', options);
+        request.then(function (response) {
+            return response.json().then(function (data) {
+                return { ok: response.ok, data: data };
+            });
+        }).then(function (result) {
+            var data = result.data || {};
+            if (!result.ok || typeof data.outputLevel !== 'number') {
+                throw new Error(data.reason || self.tt('communicate.could_not_save', 'Could not save'));
+            }
+            self.applyCommunicationSettings(data);
+            self.setCommunicationSettingsStatus(true, self.tt('communicate.saved', 'Saved'));
+            self.refreshStatus();
+        }).catch(function (error) {
+            self.communicationSettings = previous;
+            self.setCommunicationSettingsStatus(false,
+                error && error.message ? error.message : self.tt('communicate.could_not_save', 'Could not save'));
+            self.renderCommunicationSettings();
+        }).then(function () {
+            self.communicationSettingsSaving = false;
+            self.updateOutputControlState();
+            self.renderCommunicationSettings();
+        });
+    },
+
+    runCommunicationTest: function (kind) {
+        if (this.communicationTestPending) return;
+        var settings = this.communicationSettings || {};
+        if (kind === 'speaker' && (!settings.voiceEnabled || settings.emergencyDisabled
+                || !this.status || !this.status.audioReady)) return;
+        if (kind === 'message' && (!settings.messagesEnabled || settings.emergencyDisabled
+                || !this.status || !this.status.messagesReady)) return;
+        this.communicationTestPending = true;
+        this.setCommunicationSettingsStatus(null, this.tt('communicate.test_running', 'Sending test...'));
+        this.renderCommunicationSettings();
+        var path = kind === 'speaker'
+            ? '/api/communicate/test-speaker' : '/api/communicate/message';
+        var body = kind === 'speaker' ? {} : {
+            kind: 'toast',
+            message: this.tt('communicate.test_message_body', 'Remote messages are ready.'),
+            severity: 'info',
+            position: 'top',
+            duration: 'short'
+        };
+        var options = {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        };
+        var request = typeof BYDAuth !== 'undefined'
+            ? BYDAuth.fetch(path, options) : fetch(path, options);
+        var self = this;
+        request.then(function (response) {
+            return response.json().then(function (data) {
+                return { ok: response.ok, data: data };
+            });
+        }).then(function (result) {
+            var data = result.data || {};
+            var success = result.ok && (kind === 'speaker'
+                ? data.status === 'queued' : data.status === 'displayed');
+            if (!success) throw new Error(data.reason || self.tt('communicate.test_failed', 'Test could not be completed'));
+            self.setCommunicationSettingsStatus(true, kind === 'speaker'
+                ? self.tt('communicate.test_speaker_queued', 'Speaker test queued.')
+                : self.tt('communicate.test_message_sent', 'Test message displayed.'));
+        }).catch(function (error) {
+            self.setCommunicationSettingsStatus(false,
+                error && error.message ? error.message : self.tt('communicate.test_failed', 'Test could not be completed'));
+        }).then(function () {
+            self.communicationTestPending = false;
+            self.renderCommunicationSettings();
+            self.startStatusPolling(true);
+        });
+    },
+
     loadOutputSettings: function () {
-        if (this.outputLoading || document.hidden) return;
+        if (this.outputLoading || this.outputSaving
+                || this.communicationSettingsSaving || document.hidden) return;
         this.outputLoading = true;
         this.updateOutputControlState();
         var self = this;
@@ -261,29 +473,30 @@ var CommunicatePage = {
             });
         }).then(function (result) {
             var data = result.data || {};
-            if (!result.ok || typeof data.outputLevel !== 'number') {
-                throw new Error(data.reason || 'Output settings unavailable');
+            if (!result.ok || typeof data.outputLevel !== 'number'
+                    || typeof data.voiceEnabled !== 'boolean'
+                    || typeof data.listenerEnabled !== 'boolean'
+                    || typeof data.messagesEnabled !== 'boolean'
+                    || typeof data.emergencyDisabled !== 'boolean') {
+                throw new Error(data.reason || 'Communication settings unavailable');
             }
-            self.outputLevel = self.clampOutputLevel(data.outputLevel);
-            self.persistedOutputLevel = self.outputLevel;
-            self.outputOverrideEnabled =
-                data.outputLevelOverrideEnabled === true;
-            self.persistedOutputOverrideEnabled =
-                self.outputOverrideEnabled;
-            self.outputSettingsReady = true;
-            self.renderOutputLevel();
+            self.applyCommunicationSettings(data);
             self.renderOutputStatus();
         }).catch(function () {
             self.outputSettingsReady = false;
+            self.settingsLoadedAt = Date.now();
             self.setOutputStatus(false, self.tt('communicate.output_unavailable', 'Output level unavailable'));
+            self.renderCommunicationSettings();
         }).then(function () {
             self.outputLoading = false;
             self.updateOutputControlState();
+            self.renderCommunicationSettings();
         });
     },
 
     saveOutputLevel: function () {
-        if (!this.outputSettingsReady || this.outputSaving) return;
+        if (!this.outputSettingsReady || this.outputSaving
+                || this.communicationSettingsSaving) return;
         var level = this.clampOutputLevel(this.outputLevel);
         if (level === this.persistedOutputLevel
                 && this.outputOverrideEnabled
@@ -295,6 +508,7 @@ var CommunicatePage = {
         this.outputSaving = true;
         this.setOutputStatus(null, this.tt('communicate.saving', 'Saving...'));
         this.updateOutputControlState();
+        this.renderCommunicationSettings();
         if (this.status) this.renderStatus();
 
         var self = this;
@@ -318,13 +532,7 @@ var CommunicatePage = {
             if (!result.ok || typeof data.outputLevel !== 'number') {
                 throw new Error(data.reason || 'Could not save output level');
             }
-            self.outputLevel = self.clampOutputLevel(data.outputLevel);
-            self.persistedOutputLevel = self.outputLevel;
-            self.outputOverrideEnabled =
-                data.outputLevelOverrideEnabled === true;
-            self.persistedOutputOverrideEnabled =
-                self.outputOverrideEnabled;
-            self.renderOutputLevel();
+            self.applyCommunicationSettings(data);
             self.renderOutputStatus(true);
         }).catch(function () {
             self.outputLevel = self.persistedOutputLevel;
@@ -335,6 +543,7 @@ var CommunicatePage = {
         }).then(function () {
             self.outputSaving = false;
             self.updateOutputControlState();
+            self.renderCommunicationSettings();
             if (self.status) self.renderStatus();
         });
     },
@@ -384,6 +593,8 @@ var CommunicatePage = {
         var controlsDisabled = !this.outputSettingsReady
             || this.outputLoading
             || this.outputSaving
+            || this.communicationSettingsSaving
+            || !!(this.communicationSettings && this.communicationSettings.emergencyDisabled)
             || this.pressing
             || this.live
             || this.stopping
@@ -540,6 +751,9 @@ var CommunicatePage = {
                 }
                 self.status = data;
                 self.renderStatus();
+                if (Date.now() - self.settingsLoadedAt >= 15000) {
+                    self.loadOutputSettings();
+                }
             })
             .catch(function () {
                 if (typeof generation === 'number'
@@ -640,6 +854,7 @@ var CommunicatePage = {
         this.renderCabinListener(CabinAudio.getState());
         this.updateMessageControls();
         this.updateOutputControlState();
+        this.renderCommunicationSettings();
     },
 
     renderMessageAvailability: function (carState) {

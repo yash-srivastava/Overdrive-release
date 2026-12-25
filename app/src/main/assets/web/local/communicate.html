@@ -11,7 +11,7 @@
     <script src="../shared/app-shell.js?v=42"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
-    <link rel="stylesheet" href="../shared/communicate.css?v=6">
+    <link rel="stylesheet" href="../shared/communicate.css?v=7">
 </head>
 <body class="communicate-page">
     <div class="app-layout">
@@ -135,6 +135,65 @@
                                 </div>
                                 <div class="talk-output-status" id="remoteOutputStatus" role="status" aria-live="polite"></div>
                             </div>
+
+                            <details class="communication-settings" id="communicationSettings">
+                                <summary data-i18n="communicate.settings_title">Remote communication settings</summary>
+                                <p class="communication-settings-note" data-i18n="communicate.settings_desc">These controls are shared with Settings on the head unit.</p>
+                                <div class="communication-setting-row">
+                                    <div>
+                                        <label for="remoteVoiceEnabled" data-i18n="communicate.remote_voice">Remote voice</label>
+                                        <p data-i18n="communicate.remote_voice_desc">Allow push-to-talk audio to play through the car speakers.</p>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="remoteVoiceEnabled" disabled>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="communication-setting-row">
+                                    <div>
+                                        <label for="remoteListenerEnabled" data-i18n="communicate.cabin_listener">Cabin listener</label>
+                                        <p data-i18n="communicate.cabin_listener_desc">Allow the remote listener to use the car's cabin microphone.</p>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="remoteListenerEnabled" disabled>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="communication-setting-row">
+                                    <div>
+                                        <label for="remoteMessagesEnabled" data-i18n="communicate.remote_messages">Remote messages</label>
+                                        <p data-i18n="communicate.remote_messages_desc">Allow messages to appear on the head unit screen.</p>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="remoteMessagesEnabled" disabled>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <div class="communication-setting-row communication-emergency-row">
+                                    <div>
+                                        <label for="remoteEmergencyDisabled" data-i18n="communicate.emergency_disable">Emergency disable</label>
+                                        <p data-i18n="communicate.emergency_disable_desc">Stop and disable remote voice, cabin listening and messages.</p>
+                                    </div>
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="remoteEmergencyDisabled" disabled>
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                                <fieldset class="communication-channel">
+                                    <legend data-i18n="communicate.voice_compatibility">Voice compatibility</legend>
+                                    <div class="communicate-segmented" id="remoteAudioChannel" role="radiogroup" aria-label="Voice compatibility" data-i18n-attr="aria-label:communicate.voice_compatibility">
+                                        <button type="button" data-audio-channel="media" role="radio" aria-checked="true" data-i18n="communicate.media_channel">Media</button>
+                                        <button type="button" data-audio-channel="navigation" role="radio" aria-checked="false" data-i18n="communicate.navigation_channel">Navigation</button>
+                                    </div>
+                                    <p data-i18n="communicate.voice_compatibility_desc">Navigation matches BYD routing and 8 kHz microphone capture.</p>
+                                </fieldset>
+                                <div class="communication-permission" id="communicationOverlayPermission" role="status" aria-live="polite"></div>
+                                <div class="communication-test-actions">
+                                    <button type="button" class="btn btn-secondary" id="communicationTestSpeaker" disabled data-i18n="communicate.test_speaker">Test speaker</button>
+                                    <button type="button" class="btn btn-secondary" id="communicationTestMessage" disabled data-i18n="communicate.test_message">Test message</button>
+                                </div>
+                                <p class="communication-settings-status" id="communicationSettingsStatus" role="status" aria-live="polite"></p>
+                            </details>
                         </div>
                     </section>
 
@@ -214,7 +273,7 @@
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/cabin-audio.js?v=5"></script>
-    <script src="../shared/communicate.js?v=16"></script>
+    <script src="../shared/communicate.js?v=17"></script>
     <script>
         function toggleSidebar() {
             var sidebar = document.getElementById('sidebar');

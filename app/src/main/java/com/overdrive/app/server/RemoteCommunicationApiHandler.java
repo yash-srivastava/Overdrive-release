@@ -148,6 +148,7 @@ public final class RemoteCommunicationApiHandler {
                 .put("outputLevel", settings.outputLevel)
                 .put("outputLevelOverrideEnabled",
                         settings.outputLevelOverrideEnabled)
+                .put("audioChannel", settings.audioChannel)
                 .put("listenerEnabled", settings.listenerEnabled)
                 .put("messagesEnabled", settings.messagesEnabled)
                 .put("emergencyDisabled", settings.emergencyDisabled);
@@ -180,6 +181,8 @@ public final class RemoteCommunicationApiHandler {
                 ? request.optBoolean("emergencyDisabled") : null;
         Boolean listener = request.has("listenerEnabled")
                 ? request.optBoolean("listenerEnabled") : null;
+        String audioChannel = request.has("audioChannel")
+                ? request.optString("audioChannel") : null;
         // Opening the cabin mic to remote callers asks like play-audio/speak; turning things off never does.
         // Decided from the request alone, not the stored value.
         boolean liftsKillSwitch = Boolean.FALSE.equals(emergency);
@@ -188,7 +191,7 @@ public final class RemoteCommunicationApiHandler {
                 && !StepUpGate.requireBundle("cabinAudio", Messages.get(liftsKillSwitch
                         ? "stepup.turn_off_emergency_disable" : "stepup.turn_on_cabin_listener"), out)) return;
         boolean saved = RemoteCommunicationSettings.update(
-                voice, level, levelOverride, messages, emergency, listener);
+                voice, level, levelOverride, messages, emergency, listener, audioChannel);
         if (Boolean.TRUE.equals(emergency)) {
             RemoteCommunicationWebSocket.stopActive(
                     Messages.get("communicate.stopped_emergency_disabled"));
