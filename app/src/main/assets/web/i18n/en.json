@@ -4438,6 +4438,17 @@
     "badge_new": "NEW"
   },
   "logs": {
+    "level_title": "Log detail",
+    "level_hint": "Changes the shared logging preference. Other daemons may need to restart. Release builds may strip diagnostic logging.",
+    "level_debug": "Debug",
+    "level_info": "Info",
+    "level_warn": "Warnings",
+    "level_error": "Errors",
+    "level_verbose": "Verbose logging discards older history sooner.",
+    "level_quiet": "Reduced logging makes later faults harder to diagnose.",
+    "level_read_only": "Log detail is read-only on this connection.",
+    "level_load_failed": "Could not load log detail.",
+    "level_save_failed": "Could not save log detail. Return to this page to refresh the stored value.",
     "section_title": "Diagnostics",
     "section_sub": "Hit a bug? Send a log here — you'll get a short code, then share it with us on Discord, GitHub Issues or WhatsApp and tell us what went wrong.",
     "section_hint": "Choose the log that best matches the issue. If you're unsure, send Camera first; for remote-access problems, also send the tunnel you use.",

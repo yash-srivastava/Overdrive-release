@@ -361,7 +361,92 @@
         section.style.display = '';
     }
 
+    function initLogLevel() {
+        var section = $('logLevelSection');
+        var select = $('logLevelSelect');
+        var note = $('logLevelNote');
+        var status = $('logLevelStatus');
+        if (!section || !select || !note || !status) return;
+        var pending = false;
+        var saved = null;
+        var writable = false;
+        var levels = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
+
+        function render(level) {
+            saved = level;
+            select.value = level;
+            note.textContent = level === 'DEBUG'
+                ? t('logs.level_verbose', 'Verbose logging discards older history sooner.')
+                : level === 'WARN' || level === 'ERROR'
+                    ? t('logs.level_quiet', 'Reduced logging makes later faults harder to diagnose.')
+                    : '';
+        }
+
+        function request(method, body) {
+            var options = { method: method, credentials: 'same-origin', cache: 'no-store' };
+            if (body) {
+                options.headers = { 'Content-Type': 'application/json' };
+                options.body = JSON.stringify(body);
+            }
+            return fetch('/api/logs/level', options).then(function (response) {
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return response.json();
+            }).then(function (data) {
+                if (!data || data.success !== true) throw new Error('Log level request failed');
+                return data;
+            });
+        }
+
+        function finish() {
+            pending = false;
+            select.disabled = !writable || saved === null;
+        }
+
+        function read() {
+            if (pending || document.hidden) return;
+            pending = true;
+            select.disabled = true;
+            request('GET').then(function (data) {
+                var level = data.savedLevel || data.minLevel;
+                if (levels.indexOf(level) < 0) throw new Error('Unknown log level');
+                writable = data.writable === true;
+                render(level);
+                section.hidden = false;
+                status.textContent = writable ? '' : t('logs.level_read_only', 'Log detail is read-only on this connection.');
+            }).catch(function () {
+                writable = false;
+                status.textContent = t('logs.level_load_failed', 'Could not load log detail.');
+            }).then(finish);
+        }
+
+        select.addEventListener('change', function () {
+            var chosen = select.value;
+            if (pending || !writable || levels.indexOf(chosen) < 0) {
+                if (saved !== null) render(saved);
+                return;
+            }
+            pending = true;
+            select.disabled = true;
+            status.textContent = '';
+            request('POST', { minLevel: chosen }).then(function (data) {
+                if (data.minLevel !== chosen) throw new Error('Unexpected saved level');
+                render(data.minLevel);
+                finish();
+                read();
+            }).catch(function () {
+                if (saved !== null) render(saved);
+                writable = false;
+                status.textContent = t('logs.level_save_failed', 'Could not save log detail. Return to this page to refresh the stored value.');
+                finish();
+                // Refresh the next time the page becomes visible.
+            });
+        });
+        document.addEventListener('visibilitychange', read);
+        read();
+    }
+
     function init() {
+        initLogLevel();
         fetch('/api/logs/available').then(function (r) { return r.json(); }).then(function (res) {
             if (!res || !res.daemons || !res.daemons.length) return;
             var uploadAvailable = !!res.available;
