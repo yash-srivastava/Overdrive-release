@@ -36,6 +36,20 @@ public class ClusterFreeformWindowTaskLocationTest {
         assertNull(new ClusterFreeformWindow.TaskLocation(true, 11, 0).windowingMode);
     }
 
+    /** On Android 12L and 13 the move broke every later start and stop of an app; measured on a plain Android 13. */
+    @Test
+    public void anAppsOwnRootTaskTakesNoSecondTaskFromAndroid12L() {
+        int[] itself = {47};
+        assertTrue(ClusterFreeformWindow.canHostTask(47, itself, 29));
+        assertTrue(ClusterFreeformWindow.canHostTask(47, itself, 31));
+        assertFalse(ClusterFreeformWindow.canHostTask(47, itself, 32));
+        assertFalse(ClusterFreeformWindow.canHostTask(47, itself, 33));
+        assertFalse("tasks unknown", ClusterFreeformWindow.canHostTask(47, null, 33));
+        // A root that only holds other tasks can take one more.
+        assertTrue(ClusterFreeformWindow.canHostTask(3, new int[] {4, 5}, 33));
+        assertTrue(ClusterFreeformWindow.canHostTask(3, new int[0], 33));
+    }
+
     @Test
     public void wrongDisplayTaskWinsOverAnExistingTargetTask() {
         ClusterFreeformWindow.TaskLocation selected =
