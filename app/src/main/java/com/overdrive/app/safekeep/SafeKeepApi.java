@@ -630,8 +630,13 @@ public final class SafeKeepApi {
         final Destination d = drv;
         try {
             JSONObject r = onAux(e, d::test, 30_000);
+            // Host-key discovery has not authenticated or written a test file.
+            if (r.has("hostKey") && !r.optBoolean("hostKeyPinned", true)) {
+                return json(out, new JSONObject().put("success", true).put("result", r));
+            }
             e.noteDestOk(id);
             e.setDestState(id, "ok", null, 0);
+            e.wake();
             try {
                 Destination.Quota qt = onAux(e, d::quota, 15_000);
                 e.noteQuota(id, qt);
@@ -641,7 +646,13 @@ public final class SafeKeepApi {
             r.put("route", HttpFactory.lastRoute());
             return json(out, new JSONObject().put("success", true).put("result", r));
         } catch (DestError de) {
-            if (de.kind == DestError.Kind.AUTH_EXPIRED) e.setDestState(id, "needs_auth", de.getMessage(), 0);
+            if (de.kind == DestError.Kind.AUTH_EXPIRED) {
+                e.recordAuthFailure(id, de.getMessage(), System.currentTimeMillis());
+                e.wake();
+                if ("auth_retry".equals(e.destState(id).state)) {
+                    return json(out, err("auth_retry", de.getMessage()));
+                }
+            }
             return json(out, err(de.kind.name().toLowerCase(Locale.ROOT), de.getMessage()));
         }
     }

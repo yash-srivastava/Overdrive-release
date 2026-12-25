@@ -73,6 +73,80 @@ public class DestinationNetworkBackoffTest {
         }
     }
 
+    @Test public void sftpAuthenticationRefusalIsTimedAndDoesNotSlideDuringConcurrentFailures() {
+        Ledger.DestState state = new Ledger.DestState();
+        assertEquals("auth_retry", Engine.authFailureState("sftp"));
+        assertEquals("needs_auth", Engine.authFailureState("gdrive"));
+        assertEquals("needs_auth", Engine.authFailureState("smb"));
+        long now = 10_000L;
+        state.state = Engine.authFailureState("sftp");
+        state.backoffUntil = Engine.authRetryDeadline(state, now);
+        long deadline = now + Engine.AUTH_RETRY_MS;
+        assertEquals(deadline, state.backoffUntil);
+        assertEquals(deadline, Engine.authRetryDeadline(state, now + 1000));
+        assertEquals("dest_auth_retry", Engine.destHold(state, deadline - 1));
+        assertNull(Engine.destHold(state, deadline));
+        assertFalse(Engine.loginRefusedAgain(state, deadline - 1));
+        assertTrue(Engine.loginRefusedAgain(state, deadline));
+        assertEquals(deadline + Engine.AUTH_RETRY_MS, Engine.authRetryDeadline(state, deadline));
+        assertFalse(Engine.extendNetworkBackoff(state, deadline + 1000, deadline - 1, "NETWORK"));
+        assertTrue(Engine.extendNetworkBackoff(state, deadline + 1000, deadline, "NETWORK"));
+        assertEquals("ok", state.state);
+        assertEquals("NETWORK", Engine.destWaitReason(state, deadline));
+    }
+
+    @Test public void authRetryDeadlineSurvivesReloadOfDestinationState() {
+        Ledger ledger = new Ledger("jdbc:h2:mem:persistedAuthBackoff");
+        assertTrue(ledger.open());
+        try {
+            Ledger.DestState state = new Ledger.DestState();
+            state.state = "auth_retry";
+            state.backoffUntil = 3_600_000L;
+            ledger.saveDestState("nas", state);
+            Ledger.DestState restored = ledger.destState("nas");
+            assertEquals("dest_auth_retry", Engine.destHold(restored, 3_599_999L));
+            assertNull(Engine.destHold(restored, 3_600_000L));
+        } finally {
+            ledger.close();
+        }
+    }
+
+    @Test public void legacySftpHoldIsReleasedWithoutUnblockingOAuth() {
+        Ledger.DestState state = new Ledger.DestState();
+        state.state = "needs_auth";
+        assertFalse(Engine.migrateSftpAuthHold("gdrive", state));
+        assertEquals("dest_needs_auth", Engine.destHold(state, 10_000));
+        assertTrue(Engine.migrateSftpAuthHold("sftp", state));
+        assertNull(Engine.destHold(state, 10_000));
+        assertFalse(Engine.migrateSftpAuthHold("sftp", state));
+    }
+
+    @Test public void successfulLoginReleasesOnlyPendingAuthenticationRetriesForThatDestination() {
+        Ledger ledger = new Ledger("jdbc:h2:mem:authBackoff");
+        assertTrue(ledger.open());
+        try {
+            long auth = deferred(ledger, "nas", "auth", "auth_retry", 600_000L);
+            long legacy = deferred(ledger, "nas", "legacy", "needs_auth", 600_000L);
+            long sibling = deferred(ledger, "nas", "sibling", "dest_auth_retry", 600_000L);
+            long network = deferred(ledger, "nas", "network", "NETWORK", 600_000L);
+            long other = deferred(ledger, "other", "auth", "auth_retry", 600_000L);
+            long failed = deferred(ledger, "nas", "failed", "auth_retry", 600_000L);
+            ledger.markState(failed, Ledger.FAILED, "auth_retry", "failed");
+            assertEquals(3, ledger.undeferAuthRetries("nas"));
+            for (long id : new long[]{auth, legacy, sibling}) {
+                assertEquals(0L, ledger.get(id).nextAttemptAt);
+                assertNull(ledger.get(id).errorClass);
+                assertEquals(1, ledger.get(id).attempts);
+            }
+            for (long id : new long[]{network, other, failed}) {
+                assertEquals(600_000L, ledger.get(id).nextAttemptAt);
+            }
+            assertEquals(Ledger.FAILED, ledger.get(failed).state);
+        } finally {
+            ledger.close();
+        }
+    }
+
     @Test public void routeChangeReleasesOnlyOwnedNetworkHold() {
         Ledger.DestState network = new Ledger.DestState();
         Ledger.DestState limited = new Ledger.DestState();

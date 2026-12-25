@@ -555,6 +555,13 @@ public final class Ledger {
                 destId);
     }
 
+    /** Release only authentication-deferred rows after a successful login or legacy SFTP migration. */
+    int undeferAuthRetries(String destId) {
+        return exec("UPDATE sync_item SET next_attempt_at=0, error_class=NULL, last_error=NULL"
+                + " WHERE dest_id=? AND state='" + PENDING + "'"
+                + " AND error_class IN ('needs_auth','dest_needs_auth','auth_retry','dest_auth_retry')", destId);
+    }
+
     /** Route recovery only releases pending network retries covered by the old shared hold. */
     int undeferNetworkRetries(String destId, long deadline) {
         return exec("UPDATE sync_item SET next_attempt_at=0 WHERE dest_id=? AND state='" + PENDING + "'"

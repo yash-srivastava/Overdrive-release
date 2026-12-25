@@ -258,6 +258,8 @@ window.SafeKeepBadges = (function () {
             event_recording: t('safekeep.r_event', 'Paused while an event is recording'),
             recorder_busy: t('safekeep.r_recorder_busy', 'Paused: the recorder needs the card'),
             needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
+            auth_retry: t('safekeep.r_auth_retry', 'SFTP login rejected — will retry automatically'),
+            dest_auth_retry: t('safekeep.r_auth_retry', 'SFTP login rejected — will retry automatically'),
             quota_full: t('safekeep.r_quota_full', 'Storage is full'),
             paused_by_user: t('safekeep.r_paused', 'Paused by you'),
             offline: t('safekeep.r_offline', 'No internet connection'),

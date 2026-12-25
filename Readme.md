@@ -138,6 +138,9 @@ reached, SafeKeep waits longer between tries, up to 10 minutes. It tries again a
 network changes or when you start an upload yourself. The Dashboard and SafeKeep page
 distinguish a connection problem from a generic retry wait. If the storage refuses a
 connection, check its address, listening port and firewall from the head unit.
+If an SFTP server refuses the login, queued backups stay and SafeKeep tries again after an hour.
+A successful connection test starts them sooner. If the login is still refused then, you get a
+notification. The Dashboard and SafeKeep page show when the next try is due.
 
 ### SafeKeep SMB backups
 
