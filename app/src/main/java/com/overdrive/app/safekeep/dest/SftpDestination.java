@@ -42,6 +42,7 @@ final class SftpDestination implements Destination {
     private final String pinBlob;
     private final HttpFactory.ProxyMode proxyMode;
     static final String HOST_KEY_CHANGED = "SFTP host key changed";
+    private static final long DESTINATION_BACKOFF_MS = 30_000L;
     private final ConcurrentHashMap<Long, Conn> conns = new ConcurrentHashMap<>();
 
     static {
@@ -229,7 +230,8 @@ final class SftpDestination implements Destination {
         }
         // All permitted routes failed before a channel could be established.
         // Give the queue a short destination-wide cooldown, not just a per-file retry.
-        throw DestError.destinationUnavailable(last != null ? last.getMessage() : "SFTP: no route", 30_000L);
+        throw DestError.destinationUnavailable(last != null ? last.getMessage() : "SFTP: no route",
+                DESTINATION_BACKOFF_MS);
     }
 
     private volatile String lastFingerprint;
@@ -389,25 +391,44 @@ final class SftpDestination implements Destination {
     }
 
     private DestError writeError(Conn c, UploadJob job, long offset, DestError fallback, Throwable cause) {
-        if (shouldProbeDisk(fallback, cause) && c.session.isConnected() && c.sftp.isConnected()) {
+        DestError classified = writeTransportError(fallback, cause);
+        if (classified.destinationBackoffMs == 0 && shouldProbeDisk(fallback, cause)
+                && c.session.isConnected() && c.sftp.isConnected()) {
             return fullDiskOr(c, job, offset, fallback);
+        }
+        return classified;
+    }
+
+    /** A broken transport can affect sibling uploads, not just the current file. */
+    static DestError writeTransportError(DestError fallback, Throwable cause) {
+        if (fallback.kind == DestError.Kind.NETWORK && isBrokenTransport(cause)) {
+            return DestError.destinationUnavailable(fallback.getMessage(), DESTINATION_BACKOFF_MS);
         }
         return fallback;
     }
 
     /** Only an ambiguous write failure on a usable transport warrants another SFTP round trip. */
     static boolean shouldProbeDisk(DestError fallback, Throwable cause) {
-        if (fallback.kind != DestError.Kind.NETWORK) return false;
-        // JSch sometimes exposes a closed channel as an IOException with only a message.
+        if (fallback.kind != DestError.Kind.NETWORK || isBrokenTransport(cause)) return false;
+        // An EOF alone may also come from the local source: skip probing without holding siblings.
         for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
-            if (cause instanceof java.net.SocketException || cause instanceof java.net.SocketTimeoutException
-                    || cause instanceof java.io.EOFException) return false;
-            String message = String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT);
-            if (message.contains("inputstream is closed") || message.contains("stream closed")
-                    || message.contains("channel is not opened") || message.contains("session is down")
-                    || message.contains("connection reset") || message.contains("broken pipe")) return false;
+            if (cause instanceof java.io.EOFException
+                    || String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT)
+                    .contains("stream closed")) return false;
         }
         return true;
+    }
+
+    private static boolean isBrokenTransport(Throwable cause) {
+        // JSch sometimes exposes a closed channel as an IOException with only a message.
+        for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketException || cause instanceof java.net.SocketTimeoutException) return true;
+            String message = String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT);
+            if (message.contains("inputstream is closed") || message.contains("channel is not opened")
+                    || message.contains("session is down") || message.contains("connection reset")
+                    || message.contains("broken pipe")) return true;
+        }
+        return false;
     }
 
     /** Servers report a full disk as a generic failure: ask how much room is left before retrying. */
