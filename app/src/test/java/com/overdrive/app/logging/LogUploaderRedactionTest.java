@@ -39,6 +39,26 @@ public class LogUploaderRedactionTest {
     }
 
     @Test
+    public void masksPrivateRemoteAccessNotificationBodiesInBothLogFormats() throws Exception {
+        String stdout = "NotificationBus: [2026-12-25 09:41:40.444] notification CRITICAL "
+                + "vehicle.security.remote_access [remote-access-unlock] Proximity unlock unconfirmed";
+        String file = "[2026-12-25 09:42:35.174] [INFO] [NotificationBus] notification CRITICAL "
+                + "vehicle.security.remote_access [remote-access-lock] Verrouillage non confirmé";
+        String other = "NotificationBus: [2026-12-25 09:43:00.000] notification WARN "
+                + "surveillance.motion.alert [motion:event] Motion — Person at left";
+        String raw = stdout + " — The command was accepted. Phone: Example's private phone. Detail.\n"
+                + file + " — Téléphone : Téléphone de démonstration. Détail.\r\n"
+                + other + "\n" + stdout + "\n";
+        String expected = stdout + " — [REDACTED]\n" + file + " — [REDACTED]\r\n"
+                + other + "\n" + stdout + "\n";
+        assertEquals(expected, LogUploader.redact(raw));
+        assertEquals(expected, LogUploader.redact(expected));
+        File log = tmp.newFile("camera.log");
+        Files.write(log.toPath(), raw.getBytes(StandardCharsets.UTF_8));
+        assertTrue(LogUploader.readRedactedForSupport(log.getPath()).endsWith(expected));
+    }
+
+    @Test
     public void masksNetworkLocationsWithoutRemovingDiagnosticContext() {
         String raw = "[2026-12-14 21:22:01.406] wgproxy up, socks5 on 127.0.0.1:1080\n"
                 + "routes [192.0.2.0/24 2001:db8::/64]\n"
