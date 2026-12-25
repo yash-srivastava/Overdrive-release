@@ -376,9 +376,9 @@
             saved = level;
             select.value = level;
             note.textContent = level === 'DEBUG'
-                ? t('logs.level_verbose', 'Verbose logging discards older history sooner.')
+                ? t('logs.level_verbose', 'Verbose logging is on — older log history is discarded sooner.')
                 : level === 'WARN' || level === 'ERROR'
-                    ? t('logs.level_quiet', 'Reduced logging makes later faults harder to diagnose.')
+                    ? t('logs.level_quiet', 'Most logging is suppressed — a later fault will be harder to diagnose.')
                     : '';
         }
 
@@ -436,7 +436,7 @@
             }).catch(function () {
                 if (saved !== null) render(saved);
                 writable = false;
-                status.textContent = t('logs.level_save_failed', 'Could not save log detail. Return to this page to refresh the stored value.');
+                status.textContent = t('logs.level_save_failed', 'Could not save log detail. Reopen this page to try again.');
                 finish();
                 // Refresh the next time the page becomes visible.
             });

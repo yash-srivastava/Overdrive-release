@@ -61,7 +61,7 @@ async function reply(h, data, ok = true) {
     assert.equal(h.requests.length, 1, 'visibility refresh cannot overlap a write');
     await reply(h, { success: true, minLevel: 'DEBUG' });
     await reply(h, { success: true, savedLevel: 'DEBUG', writable: true });
-    assert.match(h.elements.logLevelNote.textContent, /older history/);
+    assert.match(h.elements.logLevelNote.textContent, /older log history/);
 
     select.value = 'ERROR';
     select.change();
