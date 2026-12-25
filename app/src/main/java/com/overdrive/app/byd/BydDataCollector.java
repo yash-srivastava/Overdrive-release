@@ -15717,11 +15717,13 @@ public class BydDataCollector {
                     ? normalizePassengerSeatbeltCallback(args[0], args[1])
                     : BydVehicleData.UNAVAILABLE;
             if (passengerState != BydVehicleData.UNAVAILABLE) {
-                boolean changed = passengerSeatbeltTracker.recordCallback(passengerState);
+                PassengerSeatbeltTracker.CallbackResult result =
+                        passengerSeatbeltTracker.recordCallback(passengerState);
                 invalidateSeatbeltPairMemo();
-                if (changed) {
+                if (result.changed()) {
                     logPassengerBeltCallbackChange(passengerState);
                 }
+                if (!result.publishable()) return;
                 try {
                     if (isDiLink5ProducerActive()) {
                         com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.publishEvent(
