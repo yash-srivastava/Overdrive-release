@@ -311,6 +311,7 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
         private final Object attributionSource;
         /** Null where phones are always linked as hands-free. */
         private final Context plainLinks;
+        private boolean plainRequest;
 
         HeadsetProfile(int id, BluetoothProfile proxy, String connectionPermissionMethod,
                 boolean modern, Object attributionSource, Context plainLinks) {
@@ -351,14 +352,16 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
 
         @Override public boolean connect(String address) throws Exception {
             return phase("profile_connect", () -> {
-                if (plainLinks != null && ParkedPlainLink.accepted(address))
-                    return ParkedPlainLink.connect(plainLinks, device(address));
+                plainRequest = plainLinks != null && ParkedPlainLink.accepted(address);
+                if (plainRequest) return ParkedPlainLink.connect(plainLinks, device(address));
                 Object accepted = invokeService("connect",
                         new Class<?>[]{BluetoothDevice.class}, device(address));
                 if (!(accepted instanceof Boolean)) throw new IllegalStateException();
                 return (Boolean) accepted;
             });
         }
+
+        @Override public boolean connectsAtOnce() { return plainRequest; }
 
         private Object invokeService(String name, Class<?>[] types, Object argument) throws Exception {
             if (id != BluetoothPhoneReconnectController.PROFILE_ID || proxy == null

@@ -49,6 +49,8 @@ final class BluetoothPhoneReconnectController {
         int connectionState(String address) throws Exception;
         int priority(String address) throws Exception;
         boolean connect(String address) throws Exception;
+        /** The last request showed as connecting from the start, so it is over once it doesn't. */
+        default boolean connectsAtOnce() { return false; }
     }
 
     interface ProfileListener {
@@ -253,7 +255,7 @@ final class BluetoothPhoneReconnectController {
                 // An accepted request may still be queued with native state 0.
                 // Only a witnessed CONNECTING -> DISCONNECTED transition ends
                 // that grace early; this never cancels a native connection.
-                if (state == 0 && nativeConnectingObserved) {
+                if (state == 0 && (nativeConnectingObserved || profile.connectsAtOnce())) {
                     clearPendingConnection();
                     set(pending, "waiting", "connection_failed");
                     backOff(pending, now);
