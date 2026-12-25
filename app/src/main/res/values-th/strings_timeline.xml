@@ -33,8 +33,8 @@
     <string name="timeline_gap_fmt">%1$s · %2$s</string>
     <string name="timeline_reason_user_off">ระบบเฝ้าระวังปิดอยู่</string>
     <string name="timeline_reason_acc_on">เปิดรถอยู่</string>
-    <string name="timeline_reason_owner_returned">เจ้าของรถกลับมาแล้ว</string>
-    <string name="timeline_reason_schedule_end">อยู่นอกช่วงเวลาเฝ้าระวังที่กำหนด</string>
+    <string name="timeline_reason_owner_returned">เจ้าของรถกลับมา</string>
+    <string name="timeline_reason_schedule_end">อยู่นอกเวลาเฝ้าระวังที่ตั้งไว้</string>
     <string name="timeline_reason_safe_zone">อยู่ในพื้นที่ปลอดภัย</string>
     <string name="timeline_reason_lease_revoked">ระบบเฝ้าระวังเริ่มทำงานใหม่</string>
     <string name="timeline_reason_pipeline_down">กล้องไม่พร้อมใช้งาน</string>
@@ -49,15 +49,15 @@
     <string name="timeline_reason_removed">ลบออกแล้ว</string>
     <string name="timeline_reason_unknown">ไม่มีวิดีโอ</string>
     <string name="timeline_sentry_surveillance_off">ระบบเฝ้าระวังปิดอยู่</string>
-    <string name="timeline_sentry_vehicle_on_only">ระบบเฝ้าระวังตั้งเป็นโหมดเปิดเท่านั้น</string>
+    <string name="timeline_sentry_vehicle_on_only">ระบบเฝ้าระวังตั้งไว้เฉพาะขณะเปิดรถ</string>
     <string name="timeline_sentry_suppressed_safe_zone">อยู่ในพื้นที่ปลอดภัย</string>
-    <string name="timeline_sentry_suppressed_schedule">อยู่นอกช่วงเวลาเฝ้าระวังที่กำหนด</string>
+    <string name="timeline_sentry_suppressed_schedule">อยู่นอกเวลาเฝ้าระวังที่ตั้งไว้</string>
     <string name="timeline_sentry_pipeline_down">กล้องไม่พร้อมใช้งาน</string>
-    <string name="timeline_sentry_lock_wait">กำลังรอการล็อกรถ</string>
+    <string name="timeline_sentry_lock_wait">กำลังรอให้รถล็อก</string>
     <string name="timeline_armed_hint">เฝ้าระวังอยู่ · ไม่มีเหตุการณ์</string>
-    <string name="timeline_unavailable_volume">อยู่บน %1$s (ไม่ได้เชื่อมต่อ)</string>
+    <string name="timeline_unavailable_volume">อยู่บน %1$s (ไม่ได้เสียบไว้)</string>
     <string name="timeline_storage_sd">SD Card</string>
-    <string name="timeline_storage_usb">ไดรฟ์ USB</string>
+    <string name="timeline_storage_usb">แฟลชไดรฟ์ USB</string>
     <string name="timeline_storage_internal">หน่วยความจำภายใน</string>
     <string name="timeline_live">ภาพสด</string>
     <string name="timeline_speed_title">ความเร็วในการเล่น</string>
@@ -69,18 +69,18 @@
     <string name="timeline_source_mosaic">360°</string>
     <string name="timeline_source_oem">กล้องหน้ารถ</string>
     <string name="timeline_source_switch">เปลี่ยนกล้องที่แสดง</string>
-    <string name="timeline_source_dashcam_view">มุมมอง Dashcam</string>
-    <string name="timeline_dashcam_view">มุมมอง Dashcam</string>
-    <string name="timeline_dashcam_view_desc">แสดงภาพกล้องหน้ารถด้านบน พร้อมกล้องข้างและกล้องหลังด้านล่างในรูปแบบ Dashcam โดยระบบจะประกอบภาพจากวิดีโอที่บันทึกไว้ขณะเล่น ทำให้รถไม่ต้องประมวลผลเพิ่มขณะขับขี่ กรุณาปิดตัวเลือกนี้หากต้องการรับชมทีละกล้อง</string>
+    <string name="timeline_source_dashcam_view">มุมมองกล้องติดรถ</string>
+    <string name="timeline_dashcam_view">มุมมองกล้องติดรถ</string>
+    <string name="timeline_dashcam_view_desc">แสดงภาพกล้องหน้ารถด้านบน และกล้องข้างกับกล้องหลังด้านล่าง เหมือนรูปแบบของกล้องติดรถ ภาพจะประกอบขึ้นจากวิดีโอที่บันทึกไว้ขณะเล่น รถจึงไม่ต้องประมวลผลเพิ่มขณะขับขี่ ปิดตัวเลือกนี้หากต้องการดูทีละกล้อง</string>
     <string name="timeline_next_event_in">เหตุการณ์ถัดไปในอีก %1$s</string>
     <string name="timeline_empty_day">ไม่มีวิดีโอในวันที่ %1$s</string>
     <string name="timeline_offline">ไม่สามารถเชื่อมต่อกับระบบบันทึกได้</string>
-    <string name="timeline_retry">ลองใหม่อีกครั้ง</string>
+    <string name="timeline_retry">ลองใหม่</string>
     <string name="timeline_clip_error">ไม่สามารถเล่นคลิปนี้ได้</string>
-    <string name="timeline_clip_gone">คลิปนี้ไม่พร้อมใช้งานแล้ว</string>
+    <string name="timeline_clip_gone">ไม่มีคลิปนี้แล้ว</string>
     <string name="timeline_gap_damaged">คลิปเสียหาย · ไม่สามารถเล่นได้</string>
     <string name="timeline_gap_indexing">กำลังจัดทำดัชนี · กรุณาลองใหม่อีกครั้งในอีกสักครู่</string>
-    <string name="timeline_recording_now">กำลังบันทึก · สามารถเล่นได้เมื่อบันทึกเสร็จสิ้น</string>
+    <string name="timeline_recording_now">กำลังบันทึก · เล่นได้เมื่อบันทึกเสร็จ</string>
     <string name="timeline_speed_auto">อัตโนมัติ</string>
     <string name="timeline_show_in_timeline">แสดงในลำดับเวลา</string>
     <string name="timeline_today">วันนี้</string>
@@ -98,11 +98,11 @@
     <string name="timeline_cd_next_event">เหตุการณ์ถัดไป</string>
     <string name="timeline_cd_speed">ความเร็วในการเล่น %1$s</string>
     <string name="timeline_cd_fullscreen">เต็มหน้าจอ</string>
-    <string name="timeline_cd_exit_fullscreen">ออกจากโหมดเต็มหน้าจอ</string>
+    <string name="timeline_cd_exit_fullscreen">ออกจากการแสดงเต็มจอ</string>
     <string name="timeline_cd_share">แชร์ช่วงวิดีโอ</string>
     <string name="timeline_share_unavailable">ไม่มีคลิปสำหรับแชร์</string>
     <string name="timeline_share_failed">ไม่สามารถแชร์คลิปนี้ได้</string>
-    <string name="timeline_share_recording">คลิปนี้กำลังบันทึกอยู่ กรุณาแชร์เมื่อบันทึกเสร็จสิ้น</string>
+    <string name="timeline_share_recording">คลิปนี้กำลังบันทึกอยู่ กรุณาแชร์เมื่อบันทึกเสร็จแล้ว</string>
     <string name="timeline_cd_date">เลือกวัน</string>
     <string name="timeline_action_next_moment">ช่วงสำคัญถัดไป</string>
     <string name="timeline_action_prev_moment">ช่วงสำคัญก่อนหน้า</string>
@@ -121,4 +121,5 @@
     <plurals name="timeline_day_cd_alerts">
         <item quantity="other">การแจ้งเตือน %d รายการ</item>
     </plurals>
+    <string name="onboarding_expert_recordings_timeline_body">สลับระหว่างรายการคลิปกับลำดับเวลาของวันได้ที่นี่ ในมุมมองลำดับเวลา ให้ลากแถบไปยังช่วงเวลาที่ต้องการเพื่อเล่นจากจุดนั้น</string>
 </resources>
