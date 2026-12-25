@@ -13572,6 +13572,11 @@ public class BydDataCollector {
     // doesn't permanently block getTyreTemperatureState from being tried.
     private volatile int resolvedTyreTempCandidateIdx = 0;
     private volatile int tyreTempOutOfRangeCount = 0;
+    // Set once this getter gave a real temperature, or when no other getter had a reading either.
+    // From then on a value out of range means "no reading now" (a parked car answers 471, a
+    // restarting HAL an SDK failure code) and the getter is kept.
+    private volatile boolean tyreTempGetterKept;
+    private volatile boolean loggedTyrePollNoReading;
     private static final int TYRE_TEMP_OUT_OF_RANGE_THRESHOLD = 5; // after 5 bad reads, try next
     private final boolean[] loggedTyrePollHit = new boolean[]{false, false, false, false};
     // Diagnostics: surface the FIRST observation per failure mode so a single
@@ -13594,7 +13599,15 @@ public class BydDataCollector {
         java.lang.reflect.Method method = resolvedTyreTempMethod;
         if (method == NO_TYRE_TEMP_GETTER) return;
         if (method == null) {
+            tyreTempOutOfRangeCount = 0;
+            tyreTempGetterKept = false;
             method = resolveTyreTempMethod();
+            if (method == NO_TYRE_TEMP_GETTER && resolvedTyreTempCandidateIdx > 0) {
+                // Getters exist, but none had a reading (car parked): wait on the first one.
+                resolvedTyreTempCandidateIdx = 0;
+                method = resolveTyreTempMethod();
+                tyreTempGetterKept = true;
+            }
             resolvedTyreTempMethod = method;
             if (method == NO_TYRE_TEMP_GETTER) return;
         }
@@ -13643,12 +13656,19 @@ public class BydDataCollector {
         }
         double v = ((Number) raw).doubleValue();
         if (!(v >= -40.0 && v <= 125.0)) {
+            if (tyreTempGetterKept) {
+                if (!loggedTyrePollNoReading) {
+                    loggedTyrePollNoReading = true;
+                    logger.info("Tyre temp poll: " + method.getName() + "(" + wheel
+                            + ") returned " + v + " — no reading now, keeping this getter");
+                }
+                return;
+            }
             tyreTempOutOfRangeCount++;
             if (tyreTempOutOfRangeCount == 1) {
                 // Log on first occurrence
                 logger.info("Tyre temp poll: " + method.getName() + "(" + wheel
-                        + ") returned " + v + " — outside temperature range, "
-                        + "this firmware reports battery voltage via this getter. "
+                        + ") returned " + v + " — outside temperature range. "
                         + "Will try next candidate after " + TYRE_TEMP_OUT_OF_RANGE_THRESHOLD + " bad reads.");
             }
             if (tyreTempOutOfRangeCount >= TYRE_TEMP_OUT_OF_RANGE_THRESHOLD) {
@@ -13663,7 +13683,8 @@ public class BydDataCollector {
             }
             return;
         }
-        // Valid reading — reset the out-of-range counter
+        // Valid reading — keep this getter from now on
+        tyreTempGetterKept = true;
         tyreTempOutOfRangeCount = 0;
 
         int tempC = (int) Math.round(v);
