@@ -211,13 +211,14 @@ public class CloudSearchSettingsTest {
     }
 
     @Test
-    public void putIntoWritesBothValues() throws Exception {
+    public void putIntoWritesAllThreeValues() throws Exception {
         CloudSearchSettings settings = new CloudSearchSettings("gemini", "secret");
         JSONObject section = new JSONObject();
         settings.putInto(section, enc("secret"));
         assertEquals("gemini", section.optString("searchProvider"));
+        assertEquals("", section.optString("searchBaseUrl"));
         assertEquals("ENC:secret", section.optString("searchApiKey"));
-        assertEquals(2, section.length());
+        assertEquals(3, section.length());
     }
 
     @Test
@@ -253,5 +254,130 @@ public class CloudSearchSettingsTest {
         assertEquals("openai", result.settings.search.provider);
         assertEquals("search-secret", result.settings.search.apiKey);
         assertEquals(enc("search-secret"), result.searchStoredKey);
+    }
+
+    // ── SearXNG ─────────────────────────────────────────────────────────────────
+
+    @Test
+    public void searxngIsAProviderWithAnAddressAndNoKey() {
+        assertEquals("searxng", CloudSearchSettings.cleanProvider(" SearXNG "));
+        assertEquals("searxng", CloudSearchSettings.cleanProvider("SEARXNG"));
+        CloudSearchSettings ready =
+                new CloudSearchSettings("searxng", "https://search.example.org", "");
+        assertEquals("searxng", ready.provider);
+        assertEquals("https://search.example.org", ready.baseUrl);
+        assertEquals("", ready.apiKey);
+        assertTrue(ready.isConfigured());
+        // A key alone is not enough for SearXNG.
+        assertFalse(new CloudSearchSettings("searxng", "", "secret").isConfigured());
+    }
+
+    @Test
+    public void theAddressIsNormalisedLikeACompatibleUrl() {
+        CloudSearchSettings https = new CloudSearchSettings(
+                "searxng", "  https://search.example.org/  ", "");
+        assertEquals("https://search.example.org", https.baseUrl);
+        JSONObject section = new JSONObject();
+        https.writePublicJson(section);
+        assertEquals("https://search.example.org", section.optString("searchBaseUrl"));
+    }
+
+    @Test
+    public void aPublicAddressOverPlainHttpFailsTheSave() {
+        assertInvalid("HTTP compatible endpoints must use localhost or a private IP address.",
+                () -> new CloudSearchSettings("searxng", "http://search.example.org", ""));
+        assertInvalid("Provider URL must use HTTP or HTTPS.",
+                () -> new CloudSearchSettings("searxng", "ftp://search.example.org", ""));
+        CloudSearchSettings local = new CloudSearchSettings(
+                "searxng", "http://192.168.1.30:8888", "");
+        assertEquals("http://192.168.1.30:8888", local.baseUrl);
+    }
+
+    @Test
+    public void aSearxngProviderWithABlankAddressIsSimplyNotConfigured() {
+        CloudSearchSettings blank = new CloudSearchSettings("searxng", "", "");
+        assertEquals("searxng", blank.provider);
+        assertEquals("", blank.baseUrl);
+        assertFalse(blank.isConfigured());
+    }
+
+    @Test
+    public void anInvalidStoredAddressLoadsAsBlank() throws Exception {
+        CloudSearchSettings loaded = CloudSearchSettings.fromSection(
+                new JSONObject().put("searchProvider", "searxng")
+                        .put("searchBaseUrl", "not a url"),
+                FAKE_DECRYPT);
+        assertEquals("searxng", loaded.provider);
+        assertEquals("", loaded.baseUrl);
+        assertFalse(loaded.isConfigured());
+    }
+
+    @Test
+    public void anAbsentAddressKeepsTheStoredOne() throws Exception {
+        JSONObject existing = new JSONObject().put("searchProvider", "searxng")
+                .put("searchBaseUrl", "https://search.example.org");
+        CloudSearchSettings.MergeResult result = CloudSearchSettings.merge(
+                new JSONObject().put("sttModel", "stt-model"), existing,
+                FAKE_ENCRYPT, FAKE_DECRYPT);
+        assertEquals("https://search.example.org", result.settings.baseUrl);
+    }
+
+    @Test
+    public void aPostedAddressIsValidated() throws Exception {
+        final JSONObject posted = new JSONObject().put("searchProvider", "searxng")
+                .put("searchBaseUrl", "http://search.example.org");
+        final JSONObject existing = stored("searxng", "");
+        assertInvalid("HTTP compatible endpoints must use localhost or a private IP address.",
+                () -> CloudSearchSettings.merge(
+                        posted, existing, FAKE_ENCRYPT, FAKE_DECRYPT));
+    }
+
+    @Test
+    public void searxngAlwaysDropsTheStoredKey() throws Exception {
+        CloudSearchSettings.MergeResult result = CloudSearchSettings.merge(
+                new JSONObject().put("searchProvider", "searxng")
+                        .put("searchBaseUrl", "https://search.example.org"),
+                fullStored(), FAKE_ENCRYPT, FAKE_DECRYPT);
+        assertEquals("searxng", result.settings.provider);
+        assertEquals("", result.storedKey);
+        assertEquals("", result.settings.apiKey);
+    }
+
+    @Test
+    public void searxngIgnoresATypedKey() throws Exception {
+        CloudSearchSettings.MergeResult result = CloudSearchSettings.merge(
+                new JSONObject().put("searchProvider", "searxng")
+                        .put("searchBaseUrl", "https://search.example.org")
+                        .put("searchApiKey", "typed-key"),
+                stored("", ""), FAKE_ENCRYPT, FAKE_DECRYPT);
+        assertEquals("", result.storedKey);
+        assertEquals("", result.settings.apiKey);
+        assertTrue(result.settings.isConfigured());
+    }
+
+    @Test
+    public void aTypedKeyWhileSearxngIsStoredIsIgnored() throws Exception {
+        // A key typed while SearXNG is chosen would be sent nowhere, so it is not an error
+        // and it is not stored.
+        CloudSearchSettings.MergeResult result = CloudSearchSettings.merge(
+                new JSONObject().put("searchApiKey", "typed-key"),
+                stored("searxng", "").put("searchBaseUrl", "https://search.example.org"),
+                FAKE_ENCRYPT, FAKE_DECRYPT);
+        assertEquals("", result.storedKey);
+    }
+
+    @Test
+    public void publicJsonShowsTheAddressButNoKey() throws Exception {
+        CloudSearchSettings loaded = CloudSearchSettings.fromSection(
+                new JSONObject().put("searchProvider", "searxng")
+                        .put("searchBaseUrl", "https://search.example.org"),
+                FAKE_DECRYPT);
+        JSONObject json = new JSONObject();
+        loaded.writePublicJson(json);
+        assertEquals("searxng", json.optString("searchProvider"));
+        assertEquals("https://search.example.org", json.optString("searchBaseUrl"));
+        assertFalse(json.optBoolean("searchApiKeyConfigured"));
+        assertTrue(json.optBoolean("webSearchConfigured"));
+        assertFalse(json.has("searchApiKey"));
     }
 }

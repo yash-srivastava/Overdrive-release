@@ -632,8 +632,9 @@ public class QualitySettingsApiHandler {
             case "telegram": return new String[]{"ownerChatId"};
             case "navMap": return new String[]{"routingEndpoint"};
             // sttBaseUrl/ttsBaseUrl decide where the stored sttApiKey/ttsApiKey are sent.
-            // searchProvider decides where searchApiKey is sent.
-            case "genAi": return new String[]{"provider", "baseUrl", "sttBaseUrl", "ttsBaseUrl", "searchProvider"};
+            // searchProvider and searchBaseUrl decide where the search key and the search
+            // words are sent.
+            case "genAi": return new String[]{"provider", "baseUrl", "sttBaseUrl", "ttsBaseUrl", "searchProvider", "searchBaseUrl"};
             case "community": return new String[]{"workerUrl"};
             default: return NO_KEYS;
         }

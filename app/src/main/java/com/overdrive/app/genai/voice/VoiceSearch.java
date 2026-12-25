@@ -60,6 +60,13 @@ final class VoiceSearch implements VoiceChat.Context {
 
     /** The reason a spoken answer can give for a failed search; never the provider's own text. */
     static String failureText(GenAiRuntime.GenAiException e) {
+        // The owner's own search server has no key; its refusals say what to change.
+        if ("search_server_json_off".equals(e.code)) {
+            return "The search server does not allow JSON results; its owner must turn that format on.";
+        }
+        if ("search_server_busy".equals(e.code)) {
+            return "The search server is limiting requests right now.";
+        }
         if (e.status == 401) return "The web search API key was not accepted.";
         if (e.status == 429) return "The web search allowance of this API key is used up for now.";
         if ("provider_unreachable".equals(e.code)) {

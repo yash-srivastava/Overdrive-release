@@ -557,14 +557,19 @@ public final class GenAiConfig {
     }
 
     /**
-     * The config a web search request goes to, or null when web search is off.
+     * The config a web search request goes to, or null when web search is off
+     * or runs on the owner's own SearXNG server: that server is not an AI
+     * provider, so it has no config here (see {@link GenAiRuntime#cloudWebSearch}).
      * The main key, headers and address never go there, and the search key goes
      * only to its own vendor: the vendor is the search provider and the address
      * is that vendor's default, so a stored compatible URL is never reused.
      */
     GenAiConfig searchTarget() {
         CloudSearchSettings search = cloudVoice.search;
-        if (!search.isConfigured()) return null;
+        if (!search.isConfigured()
+                || CloudSearchSettings.PROVIDER_SEARXNG.equals(search.provider)) {
+            return null;
+        }
         String model = PROVIDER_GEMINI.equals(search.provider)
                 ? GenAiRuntime.GEMINI_SEARCH_MODELS[0]
                 : GenAiRuntime.WEB_SEARCH_FALLBACK_MODEL;

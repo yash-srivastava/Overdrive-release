@@ -414,18 +414,23 @@
             this.applyVoiceKey('genAiTtsApiKey', 'genAiTtsKeyHint',
                 !!s.ttsApiKeyConfigured);
             this.setValue('genAiSearchProvider', s.searchProvider || '');
+            this.setValue('genAiSearchBaseUrl', s.searchBaseUrl || '');
             this.applyVoiceKey('genAiSearchApiKey', 'genAiSearchKeyHint',
                 !!s.searchApiKeyConfigured);
             this.updateSearchFields();
         },
 
-        // The key field is only useful with a provider, so it follows the
-        // select. A provider changed by hand starts with an empty key; a
-        // different provider's saved key is never reused.
+        // The key field is only useful with a keyed provider, and the URL field
+        // only with SearXNG, so both follow the select. A provider changed by
+        // hand starts with an empty key; a different provider's saved key is
+        // never reused.
         updateSearchFields: function () {
             var field = document.getElementById('genAiSearchKeyField');
             var provider = this.value('genAiSearchProvider');
-            if (field) field.hidden = !provider;
+            var urlField = document.getElementById('genAiSearchUrlField');
+            var keyed = provider === 'openai' || provider === 'gemini';
+            if (field) field.hidden = !keyed;
+            if (urlField) urlField.hidden = provider !== 'searxng';
             return provider;
         },
 
@@ -774,8 +779,14 @@
                 var ttsKey = this.value('genAiTtsApiKey').trim();
                 if (ttsKey) payload.ttsApiKey = ttsKey;
                 payload.searchProvider = this.value('genAiSearchProvider');
+                // Sent only while its field shows: a hidden bad address must
+                // not block the save. The server keeps the saved one.
+                if (payload.searchProvider === 'searxng') {
+                    payload.searchBaseUrl = this.value('genAiSearchBaseUrl');
+                }
                 var searchKey = this.value('genAiSearchApiKey').trim();
-                if (searchKey && payload.searchProvider) {
+                if (searchKey && (payload.searchProvider === 'openai'
+                        || payload.searchProvider === 'gemini')) {
                     payload.searchApiKey = searchKey;
                 }
             }

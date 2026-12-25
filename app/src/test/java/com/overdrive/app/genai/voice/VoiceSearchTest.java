@@ -102,6 +102,20 @@ public class VoiceSearchTest {
     }
 
     @Test
+    public void aServerThatRefusesJsonSaysItsOwnerMustTurnItOn() throws Exception {
+        assertFailure(new GenAiRuntime.GenAiException(503, "search_server_json_off",
+                "The search server does not allow JSON results."),
+                "The search server does not allow JSON results; its owner must turn that format on.");
+    }
+
+    @Test
+    public void aBusySearchServerSaysItIsLimitingRequests() throws Exception {
+        assertFailure(new GenAiRuntime.GenAiException(429, "search_server_busy",
+                "The search server is limiting requests."),
+                "The search server is limiting requests right now.");
+    }
+
+    @Test
     public void anyOtherFailureSaysTheSearchCouldNotBeCompleted() throws Exception {
         assertFailure(new GenAiRuntime.GenAiException(400, "provider_error", "nope"),
                 "The search could not be completed.");
