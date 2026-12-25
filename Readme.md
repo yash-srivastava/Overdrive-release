@@ -86,6 +86,7 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
   - **Speed-limit warning (SLW)** is available on compatible firmware. On DiLink 5, confirm a Sealion 7 in Settings to use its full profile. Existing Sealion 7 and D50F settings remain separate.
   - **Lane departure assist (LDA) and child presence detection (CPD)** require a manually selected Seal U DM-i in Default mode and compatible firmware. CPD also requires the car to report the equipment as installed. Delayed CPD is preserved. Disabling LDA can remove steering assistance and lane warnings. Disabling CPD can silence alerts for a child left in the car.
 - **Saved seat positions** — On the Sealion 7 in DiLink 5 mode, view and save the current driver seat and side mirror positions. Movement from saved positions is unavailable on this model.
+- **BYD100F Drive Mode Window** — The About page can remotely enable the native floating-window option and reports when the head unit needs a restart or does not support freeform windows. This changes Android windowing only; it does not issue vehicle commands.
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery

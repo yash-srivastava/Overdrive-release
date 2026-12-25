@@ -442,6 +442,21 @@
                         <p class="vehicle-info-privacy" data-i18n="about.vehicle_vin_private">For privacy, VIN is available only in the in-car About screen and is never sent to the browser.</p>
                     </section>
 
+                    <section class="about-section" id="driveModeWindowSection" hidden>
+                        <h3 class="about-subhead" data-i18n="about.drive_mode_window_title">Drive mode window</h3>
+                        <p class="about-section-sub" data-i18n="about.drive_mode_window_desc">Keep OverDrive in a floating window when the head unit changes drive mode. Available on BYD100F head units with Android freeform support.</p>
+                        <div class="vehicle-info-card">
+                            <div class="vehicle-info-row">
+                                <span class="vehicle-info-label"><label for="driveModeWindowToggle" data-i18n="about.drive_mode_window_enable">Enable floating window</label></span>
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="driveModeWindowToggle" disabled aria-describedby="driveModeWindowStatus">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <p class="vehicle-info-status" id="driveModeWindowStatus" role="status" aria-live="polite" data-i18n="about.drive_mode_window_loading">Checking head-unit support…</p>
+                    </section>
+
                     <!-- Sequence mirrors the native About fragment: section
                          overline first ("Powered by people like you"), then
                          the Thanks card (recognition leads), then the tier
@@ -583,6 +598,7 @@
     <script src="../shared/backup-flow.js?v=8"></script>
     <script src="../shared/send-logs.js?v=11"></script>
     <script src="../shared/screenshot-privacy-settings.js?v=2"></script>
+    <script src="../shared/drive-mode-window.js?v=1"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

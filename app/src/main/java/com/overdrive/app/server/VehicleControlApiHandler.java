@@ -309,6 +309,9 @@ public class VehicleControlApiHandler {
             return true;
         }
         if (cleanPath.equals("/api/vehicle/drive-mode-window") && method.equals("POST")) {
+            if (isRemoteCaller()
+                    && !StepUpGate.requireBundle(
+                            "config", Messages.get("stepup.change_settings"), out)) return true;
             JSONObject req;
             try {
                 req = new JSONObject(body == null || body.isEmpty() ? "{}" : body);

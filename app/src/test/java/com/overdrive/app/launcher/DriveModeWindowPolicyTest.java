@@ -159,8 +159,18 @@ public class DriveModeWindowPolicyTest {
         String daemon = read("app/src/main/java/com/overdrive/app/daemon/CameraDaemon.java");
         assertTrue(daemon.contains("com.overdrive.app.launcher.DriveModeWindow.onGear(gear)"));
         String api = read("app/src/main/java/com/overdrive/app/server/VehicleControlApiHandler.java");
+        String about = read("app/src/main/assets/web/local/about.html");
+        String web = read("app/src/main/assets/web/shared/drive-mode-window.js");
         assertTrue(api.contains("\"/api/vehicle/drive-mode-window\""));
         assertTrue(api.contains("\"/api/vehicle/drive-mode-window/resumed\""));
+        assertTrue(api.contains("if (isRemoteCaller()"));
+        assertTrue(api.contains("StepUpGate.requireBundle("));
+        assertTrue(api.contains("\"config\", Messages.get(\"stepup.change_settings\")"));
+        assertTrue(about.contains("drive-mode-window.js?v=1"));
+        assertTrue(about.contains("id=\"driveModeWindowToggle\""));
+        assertTrue(web.contains("'/api/vehicle/drive-mode-window'"));
+        assertTrue(web.contains("data.lastResult === 'floating'"));
+        assertTrue(web.contains("state.platform === false"));
         String cluster = read("app/src/main/java/com/overdrive/app/launcher/ClusterFreeformWindow.java");
         int prepare = cluster.indexOf("static boolean prepareHostedFreeformState()");
         int guard = cluster.indexOf("DriveModeWindow.holdsFreeformSupport()", prepare);
