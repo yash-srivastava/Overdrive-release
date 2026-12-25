@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.overdrive.app.logging.LogConfig
 import com.overdrive.app.logging.LogLevel
+import com.overdrive.app.logging.LogManager
 
 /**
  * Persists app logging settings via SharedPreferences.
@@ -33,7 +34,7 @@ class ConfigManager private constructor(private val context: Context) {
     private val listeners = mutableListOf<ConfigChangeListener>()
     
     // In-memory cache
-    private var loggingConfigCache: LogConfig? = null
+    @Volatile private var loggingConfigCache: LogConfig? = null
     
     /**
      * Get logging configuration.
@@ -65,6 +66,26 @@ class ConfigManager private constructor(private val context: Context) {
         notifyListeners("loggingConfig", old, config)
     }
     
+    /** Refresh the app-side mirror of the daemon-owned log level. Off the main thread. */
+    @Synchronized
+    fun refreshSharedLogLevel() {
+        val saved = UnifiedConfigManager.getPersistedLogLevel() ?: return
+        val level = LogLevel.valueOf(saved)
+        val existing = getLoggingConfig()
+        if (existing.minLevel != level) {
+            LogManager.getInstance().warn("ConfigManager", "Log level changed: ${existing.minLevel} → $level")
+            updateLoggingConfig(existing.copy(minLevel = level))
+        }
+    }
+
+    /** Only mirror a native selection after the shared write succeeds. Off the main thread. */
+    @Synchronized
+    fun setSharedLogLevel(level: LogLevel): Boolean {
+        if (!UnifiedConfigManager.setLogLevel(level.name)) return false
+        refreshSharedLogLevel()
+        return true
+    }
+
     /**
      * Add configuration change listener.
      */

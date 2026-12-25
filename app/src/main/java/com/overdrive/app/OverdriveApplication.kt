@@ -65,6 +65,16 @@ class OverdriveApplication : Application() {
         // never reached it (dead config), and LogCleaner was never scheduled
         // (dead retention). setupLogging() closes both gaps.
         setupLogging()
+        if (packageName == android.app.Application.getProcessName()) {
+            // Read the daemon-owned preference once, without blocking startup.
+            Thread({
+                try {
+                    ConfigManager.getInstance(this).refreshSharedLogLevel()
+                } catch (e: Exception) {
+                    Log.w("OverdriveApplication", "Shared log level unavailable: ${e.message}")
+                }
+            }, "SharedLogLevel").apply { isDaemon = true }.start()
+        }
 
         // Initialize PreferencesManager before any ViewModel is created
         PreferencesManager.init(this)

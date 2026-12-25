@@ -470,6 +470,19 @@
                          Rendered by backup-flow.js into #backupMount. -->
                     <div id="backupMount"></div>
 
+                    <section class="about-section" id="logLevelSection" hidden>
+                        <h3 class="about-subhead"><label for="logLevelSelect" data-i18n="logs.level_title">Log detail</label></h3>
+                        <p class="about-section-sub" data-i18n="logs.level_hint">How much OverDrive writes to its logs. Some background services use a new setting only after a restart.</p>
+                        <select id="logLevelSelect" class="select-control" disabled aria-describedby="logLevelNote logLevelStatus">
+                            <option value="DEBUG" data-i18n="logs.level_debug">Debug</option>
+                            <option value="INFO" data-i18n="logs.level_info">Info</option>
+                            <option value="WARN" data-i18n="logs.level_warn">Warnings</option>
+                            <option value="ERROR" data-i18n="logs.level_error">Errors</option>
+                        </select>
+                        <p class="about-section-sub" id="logLevelNote"></p>
+                        <p class="about-section-sub" id="logLevelStatus" role="status"></p>
+                    </section>
+
                     <!-- Diagnostics: per-daemon log send. Hidden unless the
                          backend reports log upload is available (braveheart
                          build). Populated by send-logs.js. -->
@@ -558,7 +571,7 @@
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/backup-flow.js?v=8"></script>
-    <script src="../shared/send-logs.js?v=9"></script>
+    <script src="../shared/send-logs.js?v=11"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

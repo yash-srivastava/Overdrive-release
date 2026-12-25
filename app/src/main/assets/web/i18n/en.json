@@ -4438,6 +4438,17 @@
     "badge_new": "NEW"
   },
   "logs": {
+    "level_title": "Log detail",
+    "level_hint": "How much OverDrive writes to its logs. Some background services use a new setting only after a restart.",
+    "level_debug": "Debug",
+    "level_info": "Info",
+    "level_warn": "Warnings",
+    "level_error": "Errors",
+    "level_verbose": "Verbose logging is on — older log history is discarded sooner.",
+    "level_quiet": "Most logging is suppressed — a later fault will be harder to diagnose.",
+    "level_read_only": "Log detail is read-only on this connection.",
+    "level_load_failed": "Could not load log detail.",
+    "level_save_failed": "Could not save log detail. Reopen this page to try again.",
     "section_title": "Diagnostics",
     "section_sub": "Hit a bug? Send a log here — you'll get a short code, then share it with us on Discord, GitHub Issues or WhatsApp and tell us what went wrong.",
     "section_hint": "Choose the log that best matches the issue. If you're unsure, send Camera first; for remote-access problems, also send the tunnel you use.",
