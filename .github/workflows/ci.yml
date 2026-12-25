@@ -52,6 +52,8 @@ jobs:
           node-version: '26.13.1'
       - name: Log detail hydration, refresh and write protection
         run: node app/src/test/js/log_level_harness.js
+      - name: Screenshot privacy preference sync and write protection
+        run: node app/src/test/js/screenshot_privacy_settings_harness.js
       - name: Network clipboard feedback
         run: node app/src/test/js/network_clipboard_harness.js
       - name: Network status and hotspot confirmation

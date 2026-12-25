@@ -470,6 +470,16 @@
                          Rendered by backup-flow.js into #backupMount. -->
                     <div id="backupMount"></div>
 
+                    <section class="about-section" id="screenshotPrivacySection" hidden>
+                        <h3 class="about-subhead"><label id="screenshotPrivacyTitle" for="screenshotPrivacyToggle" data-i18n="about.screenshot_privacy_title">Screenshot privacy mode</label></h3>
+                        <p class="about-section-sub" id="screenshotPrivacyHint" data-i18n="about.screenshot_privacy_hint">Adds a fuzzy cover over sensitive information in the native and web interfaces. This is a visual aid; always review screenshots before sharing.</p>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="screenshotPrivacyToggle" disabled aria-labelledby="screenshotPrivacyTitle" aria-describedby="screenshotPrivacyHint screenshotPrivacyStatus">
+                            <span class="toggle-slider"></span>
+                        </label>
+                        <p class="about-section-sub" id="screenshotPrivacyStatus" role="status"></p>
+                    </section>
+
                     <section class="about-section" id="logLevelSection" hidden>
                         <h3 class="about-subhead"><label for="logLevelSelect" data-i18n="logs.level_title">Log detail</label></h3>
                         <p class="about-section-sub" data-i18n="logs.level_hint">How much OverDrive writes to its logs. Some background services use a new setting only after a restart.</p>
@@ -572,6 +582,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/backup-flow.js?v=8"></script>
     <script src="../shared/send-logs.js?v=11"></script>
+    <script src="../shared/screenshot-privacy-settings.js?v=2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

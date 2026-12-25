@@ -74,6 +74,7 @@ public class QualitySettingsApiHandler {
                 case "/api/settings/recording-layout": sendLayoutSettings(out, false); break;
                 case "/api/settings/surveillance-layout": sendLayoutSettings(out, true); break;
                 case "/api/settings/range-display": sendRangeDisplay(out); break;
+                case "/api/settings/screenshot-privacy": sendScreenshotPrivacy(out); break;
                 case "/api/settings/appearance": sendAppearance(out); break;
                 case "/api/settings/status-overlay": sendStatusOverlaySettings(out); break;
                 case "/api/settings/telegram-status": sendTelegramStatus(out); break;
@@ -92,6 +93,7 @@ public class QualitySettingsApiHandler {
                 case "/api/settings/recording-layout": handleLayoutPost(out, body, false); break;
                 case "/api/settings/surveillance-layout": handleLayoutPost(out, body, true); break;
                 case "/api/settings/range-display": handleRangeDisplayPost(out, body); break;
+                case "/api/settings/screenshot-privacy": handleScreenshotPrivacyPost(out, body); break;
                 case "/api/settings/appearance": handleAppearancePost(out, body); break;
                 case "/api/settings/status-overlay": handleStatusOverlayPost(out, body); break;
                 default: return false;
@@ -129,6 +131,37 @@ public class QualitySettingsApiHandler {
         // doesn\'t have to re-compute the same logic.
         response.put("enabled", configured && paired);
         HttpResponse.sendJson(out, response.toString());
+    }
+
+    private static void sendScreenshotPrivacy(OutputStream out) throws Exception {
+        HttpResponse.sendJson(out, new JSONObject()
+                .put("success", true)
+                .put("enabled", com.overdrive.app.config.UnifiedConfigManager.isScreenshotPrivacyModeEnabled())
+                .put("writable", !CameraDaemon.isPublicMode()).toString());
+    }
+
+    private static void handleScreenshotPrivacyPost(OutputStream out, String body) throws Exception {
+        if (CameraDaemon.isPublicMode()) {
+            HttpResponse.sendJson(out, 403, new JSONObject().put("success", false).toString());
+            return;
+        }
+        JSONObject request;
+        try {
+            request = new JSONObject(body == null ? "" : body);
+        } catch (Exception e) {
+            request = new JSONObject();
+        }
+        Object enabled = request.opt("enabled");
+        if (!(enabled instanceof Boolean)) {
+            HttpResponse.sendJson(out, 400, new JSONObject().put("success", false)
+                    .put("error", "enabled must be a boolean").toString());
+            return;
+        }
+        boolean saved = com.overdrive.app.config.UnifiedConfigManager
+                .setScreenshotPrivacyModeEnabled((Boolean) enabled);
+        JSONObject response = new JSONObject().put("success", saved);
+        if (saved) response.put("enabled", enabled);
+        HttpResponse.sendJson(out, saved ? 200 : 500, response.toString());
     }
 
     /** Both dashboards use the same persisted preference, not browser-local storage. */

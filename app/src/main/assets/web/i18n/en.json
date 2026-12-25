@@ -5020,6 +5020,11 @@
     "restore_failed": "Restore failed."
   },
   "about": {
+    "screenshot_privacy_title": "Screenshot privacy mode",
+    "screenshot_privacy_hint": "Adds a fuzzy cover over sensitive information in the native and web interfaces. This is a visual aid; always review screenshots before sharing.",
+    "screenshot_privacy_read_only": "Screenshot privacy is read-only on this connection.",
+    "screenshot_privacy_load_failed": "Could not load screenshot privacy mode.",
+    "screenshot_privacy_save_failed": "Could not save screenshot privacy mode.",
     "page_title": "About — OverDrive",
     "page_title_short": "About",
     "contributors_title": "Contributors",
