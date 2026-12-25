@@ -41,6 +41,8 @@ final class Engine {
             "evidence", "archive", "trips", "tripExports", "settings"));
     private static final long TICK_MS = 30_000;
     static final long AUTH_RETRY_MS = 3600_000L;
+    /** Destinations whose owner was told that the login is still refused. Guarded by this. */
+    private final java.util.Set<String> loginAlerts = new java.util.HashSet<>();
     private static final long RECORDER_RECHECK_MS = 5_000;
     /** Two minutes: in continuous Sentry an event lasts the whole park, and planning every 5 s then costs battery. */
     static final int RECORDER_RECHECKS = 24;
@@ -973,11 +975,20 @@ final class Engine {
                 ? state.backoffUntil : now + AUTH_RETRY_MS;
     }
 
+    /** The login was refused, and after the wait it was refused once more. */
+    static boolean loginRefusedAgain(Ledger.DestState state, long now) {
+        return "auth_retry".equals(state.state) && state.backoffUntil > 0 && state.backoffUntil <= now;
+    }
+
     synchronized long recordAuthFailure(String id, String error, long now) {
         SafeKeepConfig.Destination dest = cfg.destination(id);
         String state = authFailureState(dest == null ? null : dest.type);
-        long retryAt = authRetryDeadline(destState(id), now);
+        Ledger.DestState d = destState(id);
+        boolean refusedAgain = loginRefusedAgain(d, now);
+        long retryAt = authRetryDeadline(d, now);
         setDestState(id, state, error, "auth_retry".equals(state) ? retryAt : 0);
+        // One refusal can be temporary. The second needs the owner, who is told once until a login works.
+        if (refusedAgain && loginAlerts.add(id)) notifier.needsAuth(id);
         return retryAt;
     }
 
@@ -1057,6 +1068,7 @@ final class Engine {
         if ("auth_retry".equals(d.state) || "needs_auth".equals(d.state)) {
             ledger.undeferAuthRetries(id);
         }
+        loginAlerts.remove(id);
         if (wasBad || now - d.lastOkAt > 60_000) {
             d.state = "ok";
             d.lastOkAt = now;

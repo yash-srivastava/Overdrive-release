@@ -86,6 +86,8 @@ public class DestinationNetworkBackoffTest {
         assertEquals(deadline, Engine.authRetryDeadline(state, now + 1000));
         assertEquals("dest_auth_retry", Engine.destHold(state, deadline - 1));
         assertNull(Engine.destHold(state, deadline));
+        assertFalse(Engine.loginRefusedAgain(state, deadline - 1));
+        assertTrue(Engine.loginRefusedAgain(state, deadline));
         assertEquals(deadline + Engine.AUTH_RETRY_MS, Engine.authRetryDeadline(state, deadline));
         assertFalse(Engine.extendNetworkBackoff(state, deadline + 1000, deadline - 1, "NETWORK"));
         assertTrue(Engine.extendNetworkBackoff(state, deadline + 1000, deadline, "NETWORK"));

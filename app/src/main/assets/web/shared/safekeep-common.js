@@ -83,8 +83,10 @@ window.SafeKeepCommon = (function () {
     // The daemon computes the relative delay, so the browser's clock and timezone do not matter.
     function retryText(dest) {
         var seconds = dest && dest.retryInSeconds;
-        return typeof seconds === 'number' && isFinite(seconds) && seconds > 0
-            ? t('safekeep.retry_in_seconds', 'Retry eligible in {n}s', { n: BYD.units.num(Math.ceil(seconds), 0) }) : '';
+        if (typeof seconds !== 'number' || !isFinite(seconds) || seconds <= 0) return '';
+        return seconds < 90
+            ? t('safekeep.retry_in_seconds', 'Next try in {n} s', { n: BYD.units.num(Math.ceil(seconds), 0) })
+            : t('safekeep.retry_in_minutes', 'Next try in {n} min', { n: BYD.units.num(Math.ceil(seconds / 60), 0) });
     }
 
     function statusReason(status, code, dest) {

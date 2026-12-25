@@ -130,7 +130,7 @@ function delay() {
         destinations: [{ id: 'd', state: 'auth_retry', waitReason: 'dest_auth_retry', retryInSeconds: 3570 }] });
     assert.equal(elements.dashSafeKeepState.textContent, 'CHECK');
     assert.equal(elements.dashSafeKeepReason.textContent,
-        'SFTP login rejected — will retry automatically · Retry eligible in 3570s');
+        'SFTP login rejected — will retry automatically · Next try in 60 min');
     dash.refresh();
     await reply({ ...active, state: 'waiting', reason: 'dest_auth_retry', current: [],
         destinations: [{ id: 'd', state: 'auth_retry', retryInSeconds: 0 }] });
@@ -139,7 +139,7 @@ function delay() {
     await reply({ ...active, state: 'waiting', reason: 'NETWORK', current: [],
         destinations: [{ id: 'other', state: 'ok', waitReason: 'backoff', retryInSeconds: 5 },
             { id: 'd', state: 'ok', waitReason: 'NETWORK', retryInSeconds: 27 }] });
-    assert.equal(elements.dashSafeKeepReason.textContent, 'Connection problem; retrying · Retry eligible in 27s');
+    assert.equal(elements.dashSafeKeepReason.textContent, 'Connection problem; retrying · Next try in 27 s');
     dash.refresh();
     await reply({ ...active, state: 'waiting', reason: 'waiting_wifi', current: [],
         destinations: [{ id: 'd', state: 'ok', waitReason: 'NETWORK', retryInSeconds: 27 }] });
