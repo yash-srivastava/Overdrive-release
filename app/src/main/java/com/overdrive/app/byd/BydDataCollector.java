@@ -13572,6 +13572,8 @@ public class BydDataCollector {
     // doesn't permanently block getTyreTemperatureState from being tried.
     private volatile int resolvedTyreTempCandidateIdx = 0;
     private volatile int tyreTempOutOfRangeCount = 0;
+    private boolean tyreTempCandidateHasReading;
+    private boolean loggedTyrePollUnavailable;
     private static final int TYRE_TEMP_OUT_OF_RANGE_THRESHOLD = 5; // after 5 bad reads, try next
     private final boolean[] loggedTyrePollHit = new boolean[]{false, false, false, false};
     // Diagnostics: surface the FIRST observation per failure mode so a single
@@ -13595,6 +13597,9 @@ public class BydDataCollector {
         if (method == NO_TYRE_TEMP_GETTER) return;
         if (method == null) {
             method = resolveTyreTempMethod();
+            tyreTempCandidateHasReading = false;
+            loggedTyrePollUnavailable = false;
+            tyreTempOutOfRangeCount = 0;
             resolvedTyreTempMethod = method;
             if (method == NO_TYRE_TEMP_GETTER) return;
         }
@@ -13643,12 +13648,22 @@ public class BydDataCollector {
         }
         double v = ((Number) raw).doubleValue();
         if (!(v >= -40.0 && v <= 125.0)) {
+            if (isTransientTyreTemperatureFailure(v, tyreTempCandidateHasReading)) {
+                // A proven getter can temporarily lose its HAL during an IVI restart.
+                // Do not spend its incompatibility budget on an SDK failure code.
+                tyreTempOutOfRangeCount = 0;
+                if (!loggedTyrePollUnavailable) {
+                    loggedTyrePollUnavailable = true;
+                    logger.info("Tyre temp poll: " + method.getName() + "(" + wheel
+                            + ") returned SDK failure " + v + " — retaining working getter");
+                }
+                return;
+            }
             tyreTempOutOfRangeCount++;
             if (tyreTempOutOfRangeCount == 1) {
                 // Log on first occurrence
                 logger.info("Tyre temp poll: " + method.getName() + "(" + wheel
-                        + ") returned " + v + " — outside temperature range, "
-                        + "this firmware reports battery voltage via this getter. "
+                        + ") returned " + v + " — outside temperature range. "
                         + "Will try next candidate after " + TYRE_TEMP_OUT_OF_RANGE_THRESHOLD + " bad reads.");
             }
             if (tyreTempOutOfRangeCount >= TYRE_TEMP_OUT_OF_RANGE_THRESHOLD) {
@@ -13663,7 +13678,9 @@ public class BydDataCollector {
             }
             return;
         }
-        // Valid reading — reset the out-of-range counter
+        // Valid reading — reset the out-of-range counter.
+        tyreTempCandidateHasReading = true;
+        loggedTyrePollUnavailable = false;
         tyreTempOutOfRangeCount = 0;
 
         int tempC = (int) Math.round(v);
@@ -13676,6 +13693,13 @@ public class BydDataCollector {
                     + " (" + new String[]{"FL","FR","RL","RR"}[idx] + ") via "
                     + method.getName() + " = " + tempC + "°C");
         }
+    }
+
+    /** Only a previously working candidate is protected from SDK failure values. */
+    static boolean isTransientTyreTemperatureFailure(double value, boolean previouslyValid) {
+        return previouslyValid && (value == BydFeatureIds.INVALID_VALUE
+                || value == BydFeatureIds.INVALID_VALUE_2
+                || value == Integer.MIN_VALUE);
     }
 
     private java.lang.reflect.Method resolveTyreTempMethod() {
