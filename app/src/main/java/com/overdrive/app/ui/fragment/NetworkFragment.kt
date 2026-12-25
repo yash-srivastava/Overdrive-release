@@ -18,6 +18,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.google.android.material.textfield.TextInputEditText
 import com.overdrive.app.R
+import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.network.CellularRelay
 import com.overdrive.app.network.HotspotManager
 import org.json.JSONObject
@@ -111,6 +112,17 @@ class NetworkFragment : Fragment() {
     // ============== Listeners ==============
 
     private fun attachListeners(root: View) {
+        root.findViewById<SwitchMaterial>(R.id.swCloudWifiReconnect)?.setOnCheckedChangeListener { _, checked ->
+            if (binding) return@setOnCheckedChangeListener
+            io.execute {
+                val ok = UnifiedConfigManager.updateHotspot(mapOf("cloudWifiReconnect" to checked))
+                mainHandler.post {
+                    if (!isAdded) return@post
+                    if (!ok) toast(getString(R.string.network_cloud_wifi_save_failed))
+                    refreshSnapshot()
+                }
+            }
+        }
         root.findViewById<SwitchMaterial>(R.id.swHotspot)?.setOnCheckedChangeListener { btn, checked ->
             if (binding) return@setOnCheckedChangeListener
             if (checked) confirmThenEnable(btn) else setHotspot(false)
@@ -259,6 +271,8 @@ class NetworkFragment : Fragment() {
         snapshotAtMs = System.currentTimeMillis()
         binding = true
         try {
+            root.findViewById<SwitchMaterial>(R.id.swCloudWifiReconnect)?.isChecked =
+                snap.optBoolean("cloudWifiReconnect", false)
             val enabled = snap.optBoolean("enabled", false)
             val transitioning = snap.optBoolean("transitioning", false)
             root.findViewById<SwitchMaterial>(R.id.swHotspot)?.isChecked = enabled || transitioning

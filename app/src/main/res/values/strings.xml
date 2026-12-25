@@ -2533,6 +2533,9 @@
     <string name="rail_network">Network</string>
     <string name="network_title">Network &amp; Hotspot</string>
     <string name="network_subtitle">Share the car\'s built-in mobile data with your phone, tablet or laptop.</string>
+    <string name="network_cloud_wifi_title">Restore BYD Cloud over Wi-Fi</string>
+    <string name="network_cloud_wifi_desc">Experimental, for compatible head units. Attempts to restore the car’s native cloud connection when internet-connected Wi-Fi is active and the cloud is offline. Keep the camera service running; turn this off before uninstalling to restore any changed APN profile. A valid BYD SIM identity is still required.</string>
+    <string name="network_cloud_wifi_save_failed">Could not save the cloud Wi-Fi recovery setting.</string>
     <string name="network_hotspot_title">WiFi hotspot</string>
     <string name="network_state_on">On — sharing mobile data</string>
     <string name="network_state_off">Off</string>

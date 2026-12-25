@@ -1664,6 +1664,7 @@ public class CameraDaemon {
         // one ActivityManager.getMemoryInfo() + one Runtime.totalMemory()
         // every 5 minutes.
         startPeriodicMemoryLogging();
+        com.overdrive.app.network.CloudWifiReconnect.start();
         com.overdrive.app.updater.AutoUpdateScheduler.start(getAppContext());
         // Library and SDK threads (H2 writers, MQTT, OkHttp, the BYD SDK's event thread) onto their tiers.
         DaemonThreads.startSweep();
@@ -3285,6 +3286,7 @@ public class CameraDaemon {
         // telemetry monitors and database are still available.
         shutdownTripAnalyticsBeforeBlockingCleanup();
         stopDiLink5HardwareForProcessExit("shutdown");
+        com.overdrive.app.network.CloudWifiReconnect.stop();
 
         try {
         // Stop the wrapper before service cleanup can block. The already-durable disable/park

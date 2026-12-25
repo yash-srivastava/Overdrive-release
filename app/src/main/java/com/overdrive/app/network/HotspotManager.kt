@@ -242,6 +242,7 @@ object HotspotManager {
         out.put("autoStartBoot", cfg.optBoolean("autoStartBoot", false))
         out.put("keepAlive", cfg.optBoolean("keepAlive", false))
         out.put("warnAck", cfg.optBoolean("warnAck", false))
+        out.put("cloudWifiReconnect", cfg.optBoolean("cloudWifiReconnect", false))
         // Report the live gateway so the client-proxy hint matches reality if the
         // framework ever picks a subnet other than the usual 192.168.43.x.
         out.put("gateway", apSubnetPrefix()?.let { "$it.1" } ?: AP_GATEWAY)
