@@ -877,6 +877,11 @@ public class CameraDaemon {
         } catch (Throwable failure) {
             log("Cluster layout boot recovery unavailable: " + failure.getClass().getSimpleName());
         }
+        try {
+            com.overdrive.app.launcher.DiLink5ClusterCast.finishD50fCastAtBoot();
+        } catch (Throwable failure) {
+            log("D50F cluster recovery unavailable: " + failure.getClass().getSimpleName());
+        }
         // Custom Layouts: owner of its cluster session in this process only; idle costs nothing.
         try {
             com.overdrive.app.customlayouts.daemon.CustomLayoutsController.init(sharedAppContext);

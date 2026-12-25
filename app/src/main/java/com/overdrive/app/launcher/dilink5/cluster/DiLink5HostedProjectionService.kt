@@ -19,6 +19,7 @@ import android.view.View
 import android.view.WindowManager
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.overlay.OverlayPermissionChecker
+import com.overdrive.app.remoteaccess.KeyFobD50fExperiment
 import com.overdrive.app.ui.view.AaosMapAreaCheck
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -82,6 +83,10 @@ class DiLink5HostedProjectionService : Service() {
     private val overlays = HashMap<Long, Overlay>()
     private val pendingCreates = HashMap<Long, PendingCreate>()
     private val main = Handler(Looper.getMainLooper())
+    /** D50F: without its daemon nothing feeds a window any more, and the cluster would go on showing the last map (#2716). */
+    private val daemonDeath = IBinder.DeathRecipient {
+        main.post { overlays.values.filter { !it.sealion7Hdmi && !it.bridge.isBinderAlive }.forEach { release(it.generation) } }
+    }
     private val createChecks = Executors.newSingleThreadExecutor()
     private var latestStartId = 0
     private var destroyed = false
@@ -535,6 +540,7 @@ class DiLink5HostedProjectionService : Service() {
         overlays[generation] = Overlay(generation, windowManager, view, callback, bridge, sealion7Hdmi,
             if (sealion7Hdmi) SealionWindow(physicalId, params) else null)
         try {
+            if (KeyFobD50fExperiment.isD50f()) bridge.linkToDeath(daemonDeath, 0)
             windowManager.addView(view, params)
         } catch (error: Throwable) {
             diagnostic?.let { logger.warn("$it addView failed ${hostedProjectionFailure(error)}") }
@@ -713,6 +719,7 @@ class DiLink5HostedProjectionService : Service() {
         }
         val overlayReleased = RetriableHostedResources.release(overlays, generation) { current ->
             try { current.view.holder.removeCallback(current.callback) } catch (_: Throwable) {}
+            try { current.bridge.unlinkToDeath(daemonDeath, 0) } catch (_: NoSuchElementException) {}
             try {
                 current.windowManager.removeViewImmediate(current.view)
                 true
@@ -720,6 +727,7 @@ class DiLink5HostedProjectionService : Service() {
                 !current.view.isAttachedToWindow && current.view.parent == null
             }
         }
+        if (overlays.isEmpty()) D50fClusterDisplay.leaveBlack(this)
 
         var daemonReleased = false
         if (bridge != null) {
