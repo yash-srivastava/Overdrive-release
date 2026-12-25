@@ -106,7 +106,7 @@
     <string name="tailscale_proxy_warning">หากเปิดใช้งานโหมดนี้ MQTT จะไม่สามารถเชื่อมต่อ Broker สาธารณะ (เช่น HiveMQ, AWS IoT) ได้ — Tailscale จะทำงานเฉพาะในเครือข่าย Tailnet เท่านั้น การบันทึกจะทำให้ระบบเบื้องหลัง (Daemon) รีสตาร์ท</string>
     <!-- Camera ingestion mode selector (Default vs DiLink 4) -->
     <string name="camera_mode_title">โหมดการรับภาพจากกล้อง</string>
-    <string name="camera_mode_subtitle">เลือกรูปแบบที่ตรงกับหน้าจอรถของคุณ ค่าเริ่มต้นจะรองรับ BYD ส่วนใหญ่ ส่วน DiLink 4 จำเป็นสำหรับรุ่นใหม่ (Han / Tang 2024+) ที่ระบบของรถส่งภาพรวม 4 มุมมาให้แล้ว</string>
+    <string name="camera_mode_subtitle">เลือกรูปแบบที่ตรงกับหน้าจอกลางของคุณ ค่าเริ่มต้นจะรองรับ BYD ส่วนใหญ่ ส่วน DiLink 4 จำเป็นสำหรับรุ่นใหม่ (Han / Tang 2024+) ที่ระบบของรถส่งภาพรวม 4 มุมมาให้แล้ว</string>
     <string name="camera_mode_option_default">ค่าเริ่มต้น — รองรับ Seal, Atto, Dolphin (รถส่วนใหญ่)</string>
     <string name="camera_mode_option_dilink4">DiLink 4 — สำหรับ Han / Tang รุ่นใหม่</string>
     <string name="camera_mode_current_default">ปัจจุบัน: ค่าเริ่มต้น</string>
@@ -138,7 +138,7 @@
     <string name="camera_oem_dashcam_auto_resolved">อัตโนมัติ — ใช้ id %1$d (pano คือ id %2$d)</string>
     <string name="camera_oem_dashcam_auto_unavailable">อัตโนมัติ — pano id คือ %1$d ไม่สามารถอนุมานกล้องได้</string>
     <string name="camera_oem_dashcam_save">บันทึก</string>
-    <string name="camera_concurrent_probe_label">ทดสอบรองรับกล้องคู่เมื่อบูตครั้งถัดไป</string>
+    <string name="camera_concurrent_probe_label">ทดสอบการรองรับกล้องคู่เมื่อบูตครั้งถัดไป</string>
     <string name="camera_concurrent_probe_subtitle">การตรวจสอบครั้งเดียวที่เปิดกล้องทั้งสองตัวพร้อมกันเพื่อยืนยันว่ารถคันนี้รองรับพาโนพร้อมกล้องหน้ารถพร้อมกันได้ ทำงานครั้งเดียวเมื่อรีสตาร์ทครั้งถัดไปขณะจอด ปล่อยปิดไว้เว้นแต่ภาพบันทึกดูผิดปกติ — ไม่จำเป็นต้องใช้และอาจขัดจังหวะการบันทึกชั่วครู่หากมีการบันทึกอยู่ขณะทำงาน</string>
     <!-- Dashcam-side camera labels — REVERSE of the pano labels above. The
          OEM dashcam id is the opposite of the pano id, so the helpful
@@ -174,12 +174,12 @@
     <!-- fragment_recording_controls -->
     <!-- dialog_setup_guide -->
     <string name="setup_guide_title">เริ่มต้นใช้งาน</string>
-    <string name="setup_guide_subtitle">3 ขั้นตอนง่ายๆ เพื่อเริ่มใช้งาน:</string>
+    <string name="setup_guide_subtitle">3 ขั้นตอนง่าย ๆ เพื่อเริ่มใช้งาน:</string>
     <string name="setup_step_one_label">1</string>
     <string name="setup_step_two_label">2</string>
     <string name="setup_step_three_label">3</string>
     <string name="setup_language_title">เลือกภาษาของคุณ</string>
-    <string name="setup_language_body">ค่าเริ่มต้นจะเป็นภาษาของหน้าจอรถ แตะเพื่อเปลี่ยนภาษาสำหรับแอปพลิเคชัน OverDrive และเว็บ Tunnel</string>
+    <string name="setup_language_body">ค่าเริ่มต้นจะเป็นภาษาของหน้าจอกลาง แตะเพื่อเปลี่ยนภาษาสำหรับแอปพลิเคชัน OverDrive และเว็บ Tunnel</string>
     <string name="setup_language_button">เลือกภาษา</string>
     <string name="setup_autostart_title">ปิดการจำกัดการเริ่มแอปอัตโนมัติ</string>
     <string name="setup_autostart_body">แตะด้านล่างเพื่อเปิดการตั้งค่า Auto-Start ของ BYD ค้นหา OverDrive ในรายการและนำเครื่องหมายถูกออก ระบบ BYD จะรีเซ็ตค่านี้ทุกครั้งที่มีการติดตั้งแอปพลิเคชัน — คุณจำเป็นต้องดำเนินการขั้นตอนนี้อีกครั้งหลังการอัปเดต</string>
@@ -403,7 +403,7 @@
     <string name="update_error_title">อัปเดตล้มเหลว</string>
     <string name="update_error_daemon_down">daemon กล้องไม่ได้ทำงาน โปรดเริ่มจากหน้าจอ Daemons แล้วลองอัปเดตอีกครั้ง</string>
     <string name="update_error_start_failed">ไม่สามารถเริ่มการอัปเดตได้: %1$s</string>
-    <string name="update_error_lost_headunit">ขาดการติดต่อกับ head unit ก่อนการติดตั้งเสร็จสิ้น อยู่ในอุโมงค์ใช่หรือไม่? ตรวจสอบ Telegram เพื่อดู URL ใหม่ หรือใช้ IP ภายในเครื่อง</string>
+    <string name="update_error_lost_headunit">ขาดการติดต่อกับ head unit ก่อนการติดตั้งเสร็จสิ้น อยู่ในอุโมงค์ใช่หรือไม่ ตรวจสอบ Telegram เพื่อดู URL ใหม่ หรือใช้ IP ภายในเครื่อง</string>
     <string name="update_hide">ซ่อน</string>
     <!-- Update channel selector (Settings → About) -->
     <string name="settings_update_channel_title">ช่องทางการอัปเดต</string>
@@ -444,20 +444,20 @@
     <string name="dialog_keep_disabled">ปิดใช้งานไว้</string>
     <string name="dialog_regenerate">สร้างใหม่</string>
     <string name="dialog_reset_selected">รีเซ็ตรายการที่เลือก</string>
-    <string name="dialog_reset_soh_title">ต้องการรีเซ็ตค่า SOH หรือไม่?</string>
+    <string name="dialog_reset_soh_title">ต้องการรีเซ็ตค่า SOH หรือไม่</string>
     <string name="dialog_reset_soh_message">การดำเนินการนี้จะลบประวัติ SOH ทั้งหมดและเริ่มการคำนวณใหม่\n\nใช้ตัวเลือกนี้เมื่อ:\n• มีการเปลี่ยนแบตเตอรี่ลูกใหม่\n• ค่า SOH ที่คำนวณได้ไม่ถูกต้อง\n• ต้องการให้ระบบปรับตั้งค่าใหม่ (Recalibrate)\n\nระบบจะเริ่มเก็บข้อมูลใหม่จากแหล่งข้อมูลล่าสุดที่ดึงได้ (ข้อมูลจาก OEM, รอบการชาร์จ หรือค่าที่อ่านได้ ณ ปัจจุบัน)</string>
-    <string name="dialog_reset_following_title">ต้องการรีเซ็ตข้อมูลต่อไปนี้หรือไม่?</string>
+    <string name="dialog_reset_following_title">ต้องการรีเซ็ตข้อมูลต่อไปนี้หรือไม่</string>
     <string name="dialog_reset_following_message">การดำเนินการนี้ไม่สามารถกู้คืนได้\n\n%1$s</string>
     <string name="dialog_reset_complete_title">รีเซ็ตเสร็จสมบูรณ์</string>
     <string name="dialog_traffic_cannot_check_title">ตรวจสอบสถานะไม่ได้</string>
     <string name="dialog_traffic_cannot_check_message">การเชื่อมต่อ ADB ยังไม่พร้อมใช้งาน\n\nแอปพลิเคชันจำเป็นต้องใช้ ADB เพื่อจัดการระบบของอุปกรณ์ กรุณาตรวจสอบว่า:\n\n• เปิดใช้งาน \'การแก้ไขจุดบกพร่อง USB\' (USB Debugging) ในตัวเลือกนักพัฒนาแล้ว\n• กดยอมรับการแจ้งเตือนเพื่ออนุญาต ADB แล้ว\n\nสถานะจะได้รับการอัปเดตโดยอัตโนมัติหลังจากเชื่อมต่อสำเร็จ</string>
-    <string name="dialog_traffic_disable_title">ต้องการปิดใช้งาน BYD Traffic Monitor หรือไม่?</string>
-    <string name="dialog_traffic_disable_message">BYD Traffic Monitor (com.byd.trafficmonitor) เป็นแอปพลิเคชันระบบในตัวที่ควบคุมว่าแอปใดบ้างสามารถใช้ข้อมูลมือถือได้ แอปนี้จะบล็อกแอปของบุคคลที่สาม รวมถึง OverDrive ไม่ให้ใช้ซิมในตัวรถ\n\nเหตุใดจึงควรปิดใช้งาน?\n\n• ช่วยให้ OverDrive และแอปอื่นๆ ที่คุณติดตั้งใช้อินเทอร์เน็ตผ่านซิม BYD ได้\n• จำเป็นสำหรับการเข้าถึงรถของคุณจากระยะไกลผ่านซิม BYD\n\nระบบนำทาง บลูทูธ และฟังก์ชันอื่นๆ ทั้งหมดของรถจะไม่ได้รับผลกระทบ\n\nหลังจากปิดใช้งานแล้ว จำเป็นต้องรีบูตแบบบังคับ (กดปุ่มบนคอนโซลกลางค้างไว้ 5 วินาที)</string>
-    <string name="dialog_traffic_enable_title">ต้องการเปิดใช้งาน BYD Traffic Monitor อีกครั้งหรือไม่?</string>
-    <string name="dialog_traffic_enable_message">ขณะนี้ BYD Traffic Monitor ถูกปิดใช้งานอยู่\n\nหากเปิดใช้งานอีกครั้ง แอปนี้จะกลับมาบล็อก OverDrive และแอปของบุคคลที่สามอื่นๆ ไม่ให้ใช้ซิมในตัวรถ ส่งผลให้การเข้าถึงระยะไกลผ่านซิม BYD หยุดทำงาน\n\nหลังจากเปิดใช้งานแล้ว จำเป็นต้องรีบูตแบบบังคับ (กดปุ่มบนคอนโซลกลางค้างไว้ 5 วินาที)</string>
+    <string name="dialog_traffic_disable_title">ต้องการปิดใช้งาน BYD Traffic Monitor หรือไม่</string>
+    <string name="dialog_traffic_disable_message">BYD Traffic Monitor (com.byd.trafficmonitor) เป็นแอปพลิเคชันระบบในตัวที่ควบคุมว่าแอปใดบ้างสามารถใช้ข้อมูลมือถือได้ แอปนี้จะบล็อกแอปของบุคคลที่สาม รวมถึง OverDrive ไม่ให้ใช้ซิมในตัวรถ\n\nเหตุใดจึงควรปิดใช้งาน?\n\n• ช่วยให้ OverDrive และแอปอื่น ๆ ที่คุณติดตั้งใช้อินเทอร์เน็ตผ่านซิม BYD ได้\n• จำเป็นสำหรับการเข้าถึงรถของคุณจากระยะไกลผ่านซิม BYD\n\nระบบนำทาง บลูทูธ และฟังก์ชันอื่น ๆ ทั้งหมดของรถจะไม่ได้รับผลกระทบ\n\nหลังจากปิดใช้งานแล้ว จำเป็นต้องรีบูตแบบบังคับ (กดปุ่มบนคอนโซลกลางค้างไว้ 5 วินาที)</string>
+    <string name="dialog_traffic_enable_title">ต้องการเปิดใช้งาน BYD Traffic Monitor อีกครั้งหรือไม่</string>
+    <string name="dialog_traffic_enable_message">ขณะนี้ BYD Traffic Monitor ถูกปิดใช้งานอยู่\n\nหากเปิดใช้งานอีกครั้ง แอปนี้จะกลับมาบล็อก OverDrive และแอปของบุคคลที่สามอื่น ๆ ไม่ให้ใช้ซิมในตัวรถ ส่งผลให้การเข้าถึงระยะไกลผ่านซิม BYD หยุดทำงาน\n\nหลังจากเปิดใช้งานแล้ว จำเป็นต้องรีบูตแบบบังคับ (กดปุ่มบนคอนโซลกลางค้างไว้ 5 วินาที)</string>
     <string name="dialog_traffic_status_enabled">Traffic Monitor เปิดใช้งานอยู่</string>
     <string name="dialog_traffic_status_disabled">Traffic Monitor ปิดใช้งานอยู่</string>
-    <string name="dialog_traffic_reboot_message">บันทึกการตั้งค่าเรียบร้อยแล้ว\n\nกรุณารีสตาร์ทหน้าจอรถของคุณ:\nกดปุ่มตรงกลางคอนโซลค้างไว้ 5 วินาที</string>
+    <string name="dialog_traffic_reboot_message">บันทึกการตั้งค่าเรียบร้อยแล้ว\n\nกรุณารีสตาร์ทหน้าจอกลางของคุณ:\nกดปุ่มตรงกลางคอนโซลค้างไว้ 5 วินาที</string>
     <string name="traffic_monitor_loading">Traffic Monitor: กำลังตรวจสอบ…</string>
     <string name="traffic_monitor_tap_to_check">Traffic Monitor (แตะเพื่อตรวจสอบ)</string>
     <!-- Reset categories -->
@@ -476,7 +476,7 @@
     <!-- Dashboard -->
     <string name="toast_access_code_copied">คัดลอกรหัสเข้าถึงเรียบร้อยแล้ว</string>
     <string name="dialog_regenerate_token_title">สร้าง Token ใหม่</string>
-    <string name="dialog_regenerate_token_message">Token เดิมจะไม่สามารถใช้งานได้อีกต่อไป เซสชันที่ล็อกอินอยู่ทั้งหมดจะถูกบังคับให้ออกจากระบบ คุณแน่ใจหรือไม่?</string>
+    <string name="dialog_regenerate_token_message">Token เดิมจะไม่สามารถใช้งานได้อีกต่อไป เซสชันที่ล็อกอินอยู่ทั้งหมดจะถูกบังคับให้ออกจากระบบ คุณแน่ใจหรือไม่</string>
     <string name="toast_token_regenerated_logged_out">สร้าง Token ใหม่แล้ว เซสชันเดิมทั้งหมดถูกออกจากระบบเรียบร้อยแล้ว</string>
     <string name="toast_token_regenerated_restart">สร้าง Token ใหม่แล้ว อาจจำเป็นต้องรีสตาร์ทระบบเบื้องหลังเพื่อให้การตั้งค่ามีผล</string>
     <string name="toast_token_regenerated_no_notify">สร้าง Token ใหม่แล้ว แต่ไม่สามารถแจ้งเตือนระบบเบื้องหลังได้</string>
@@ -511,10 +511,10 @@
     <string name="dialog_tailscale_settings_message">การตั้งค่าสำหรับ Tailscale</string>
     <string name="tailscale_failed_login_url">ไม่สามารถสร้าง URL สำหรับเข้าสู่ระบบได้</string>
     <string name="tailscale_logged_in_relogin">เข้าสู่ระบบแล้ว คลิกเพื่อเข้าสู่ระบบด้วยบัญชีอื่น</string>
-    <string name="dialog_tailscale_proxy_enable_title">ต้องการเปิดใช้งาน Tailscale Proxy หรือไม่?</string>
+    <string name="dialog_tailscale_proxy_enable_title">ต้องการเปิดใช้งาน Tailscale Proxy หรือไม่</string>
     <string name="dialog_tailscale_proxy_enable_message">โหมดนี้จะกำหนดให้ MQTT เชื่อมต่อผ่าน Tailscale เพื่อให้คุณสามารถเข้าถึง Broker ส่วนตัวในเครือข่าย Tailnet ได้โดยไม่ต้องใช้การ Forward Port\n\nเมื่อเปิดใช้งาน:\n• สามารถใช้ Broker ที่อยู่ในเครือข่าย Tailnet ได้ตามปกติ (เช่น Mosquitto บนอุปกรณ์อื่นใน Tailnet)\n• ไม่สามารถเชื่อมต่อ Broker สาธารณะได้ (เช่น HiveMQ, AWS IoT) — เนื่องจาก Tailscale จะเชื่อมต่อเฉพาะในเครือข่าย Tailnet เท่านั้น\n• ระบบ Tailscale เบื้องหลังจะทำการรีสตาร์ทเพื่อใช้การตั้งค่าใหม่นี้\n• การใช้งานเครือข่ายของแอปพลิเคชันอื่นและระบบของรถจะไม่ได้รับผลกระทบ\n\nคุณสามารถปิดใช้งานโหมดนี้ได้ตลอดเวลา</string>
     <string name="dialog_zrok_reset_title">รีเซ็ต Zrok Environment</string>
-    <string name="dialog_zrok_reset_message">การดำเนินการนี้จะ:\n• หยุดการทำงานของ Zrok Tunnel หากกำลังทำงานอยู่\n• ลบ Zrok Environment ออกจากอุปกรณ์นี้\n• ลบข้อมูล Token ที่บันทึกไว้\n\nคุณจำเป็นต้องระบุ Token เพื่อเปิดใช้งานใหม่อีกครั้ง (ใช้โควตาอุปกรณ์ 1 สิทธิ์บน zrok.io)\n\nคุณแน่ใจหรือไม่?</string>
+    <string name="dialog_zrok_reset_message">การดำเนินการนี้จะ:\n• หยุดการทำงานของ Zrok Tunnel หากกำลังทำงานอยู่\n• ลบ Zrok Environment ออกจากอุปกรณ์นี้\n• ลบข้อมูล Token ที่บันทึกไว้\n\nคุณจำเป็นต้องระบุ Token เพื่อเปิดใช้งานใหม่อีกครั้ง (ใช้โควตาอุปกรณ์ 1 สิทธิ์บน zrok.io)\n\nคุณแน่ใจหรือไม่</string>
     <string name="dialog_tunnel_conflict_title">มี Tunnel อื่นทำงานอยู่</string>
     <string name="dialog_tunnel_conflict_message">%1$s กำลังทำงานอยู่แล้ว ต้องการสลับไปใช้ %2$s (จะหยุด %1$s) หรือใช้ทั้งสอง Tunnel พร้อมกัน?\n\nเมื่อทำงานทั้งสอง:\n• เข้าถึงแดชบอร์ดได้จากลิงก์สาธารณะสองลิงก์\n• การใช้ข้อมูลมือถือขณะไม่ได้ใช้งานจะเพิ่มขึ้นเล็กน้อย\n• ทั้งสองจะเริ่มทำงานอัตโนมัติหลังรีบูต</string>
     <string name="dialog_tunnel_conflict_switch">สลับ</string>
@@ -525,7 +525,7 @@
     <string name="toast_zrok_reset_warnings">รีเซ็ตสำเร็จแต่มีคำเตือน: %1$s</string>
     <string name="zrok_no_token_configured">ยังไม่ได้ระบุ Token แตะเพื่อทำการตั้งค่า</string>
     <string name="dialog_tailscale_reset_title">รีเซ็ต Tailscale Environment</string>
-    <string name="dialog_tailscale_reset_message">การดำเนินการนี้จะ:\n• หยุดการทำงานของ Tailscale Tunnel หากกำลังทำงานอยู่\n• ลบ Tailscale Environment ออกจากอุปกรณ์นี้\n• คุณยังจำเป็นต้องลบอุปกรณ์ออกจากหน้าควบคุมบนเว็บไซต์ของ Tailscale ด้วยตนเอง\n\nหลังการลบข้อมูล คุณจำเป็นต้องเข้าสู่ระบบใหม่อีกครั้ง\n\nคุณแน่ใจหรือไม่?</string>
+    <string name="dialog_tailscale_reset_message">การดำเนินการนี้จะ:\n• หยุดการทำงานของ Tailscale Tunnel หากกำลังทำงานอยู่\n• ลบ Tailscale Environment ออกจากอุปกรณ์นี้\n• คุณยังจำเป็นต้องลบอุปกรณ์ออกจากหน้าควบคุมบนเว็บไซต์ของ Tailscale ด้วยตนเอง\n\nหลังการลบข้อมูล คุณจำเป็นต้องเข้าสู่ระบบใหม่อีกครั้ง\n\nคุณแน่ใจหรือไม่</string>
     <string name="toast_resetting_tailscale">กำลังรีเซ็ต Tailscale Environment…</string>
     <string name="toast_tailscale_reset_success">รีเซ็ต Tailscale สำเร็จ กรุณาเข้าสู่ระบบเพื่อตั้งค่าใหม่</string>
     <string name="toast_tailscale_reset_warnings">รีเซ็ตสภาพแวดล้อม Tailscale แล้ว (มีคำเตือน: %1$s)</string>
@@ -553,7 +553,7 @@
     <string name="logs_send_title_plain">ส่งบันทึก daemon</string>
     <string name="logs_send_subtitle">%1$s · เลือกวิธีส่งให้เรา</string>
     <string name="logs_send_upload">อัปโหลดและรับรหัส</string>
-    <string name="logs_send_upload_desc">ส่งบันทึกให้เราและให้รหัสสั้นๆ แก่คุณ สะดวกที่สุดสำหรับการสนับสนุน</string>
+    <string name="logs_send_upload_desc">ส่งบันทึกให้เราและให้รหัสสั้น ๆ แก่คุณ สะดวกที่สุดสำหรับการสนับสนุน</string>
     <string name="logs_send_share">แชร์ไฟล์…</string>
     <string name="logs_send_share_desc">บันทึกหรือส่งบันทึกด้วยตนเองผ่านแผ่นแชร์</string>
     <string name="logs_uploading_title">กำลังอัปโหลดบันทึก…</string>
@@ -569,7 +569,7 @@
     <!-- Recording library -->
     <string name="toast_cannot_play_video">ไม่สามารถเล่นวิดีโอได้: %1$s</string>
     <string name="dialog_delete_recording_title">ลบไฟล์วิดีโอ</string>
-    <string name="dialog_delete_recording_message">ต้องการลบ %1$s หรือไม่?\nการดำเนินการนี้ไม่สามารถกู้คืนได้</string>
+    <string name="dialog_delete_recording_message">ต้องการลบ %1$s หรือไม่\nการดำเนินการนี้ไม่สามารถกู้คืนได้</string>
     <string name="toast_recording_deleted">ลบวิดีโอเรียบร้อยแล้ว</string>
     <string name="toast_recording_delete_failed">ลบวิดีโอไม่สำเร็จ</string>
     <string name="toast_batch_delete_partial">ลบสำเร็จ %1$d ไฟล์, ล้มเหลว %2$d ไฟล์</string>
@@ -744,7 +744,7 @@
     <string name="diagnostics_settings_subtitle">การตั้งค่าแอปพลิเคชัน, ธีม และภาษา</string>
     <!-- SOTA Integrations page -->
     <string name="integrations_hero_title">บริการเสริม (Integrations)</string>
-    <string name="integrations_hero_subtitle">เชื่อมต่อ Overdrive เข้ากับบริการต่างๆ</string>
+    <string name="integrations_hero_subtitle">เชื่อมต่อ Overdrive เข้ากับบริการต่าง ๆ</string>
     <string name="integrations_status_unknown">แตะเพื่อกำหนดการตั้งค่า</string>
     <string name="integrations_status_configured">ตั้งค่าเรียบร้อยแล้ว</string>
     <string name="integrations_status_not_set_up">ยังไม่ได้กำหนดการตั้งค่า</string>
@@ -845,7 +845,7 @@
     <!-- Privacy pane — stance + storage summary + reset               -->
     <!-- ============================================================ -->
     <string name="settings_privacy_stance_title">จัดเก็บข้อมูลบนอุปกรณ์เท่านั้น</string>
-    <string name="settings_privacy_stance_body">ระบบของ OverDrive จะทำงานบนจอของรถยนต์ทั้งหมด และจะไม่มีการส่งข้อมูลใดๆ ออกนอกอุปกรณ์ ยกเว้นผ่าน Tunnel และระบบบริการเสริมที่คุณเป็นผู้กำหนดค่าเท่านั้น</string>
+    <string name="settings_privacy_stance_body">ระบบของ OverDrive จะทำงานบนจอของรถยนต์ทั้งหมด และจะไม่มีการส่งข้อมูลใด ๆ ออกนอกอุปกรณ์ ยกเว้นผ่าน Tunnel และระบบบริการเสริมที่คุณเป็นผู้กำหนดค่าเท่านั้น</string>
     <string name="settings_privacy_overline_storage">พื้นที่จัดเก็บข้อมูลบนอุปกรณ์</string>
     <string name="settings_privacy_overline_reset">การล้างข้อมูล (RESET)</string>
     <string name="settings_privacy_storage_clips_label">จำนวนคลิปที่จัดเก็บ</string>
@@ -1022,7 +1022,7 @@
     <!-- "Rough section · 40 m" — %1$d = length in metres -->
     <string name="roadsense_zone_rough">ช่วงถนนขรุขระ · %1$d ม.</string>
     <!-- Calibration-Mode confirm card (R-OVL-6) -->
-    <string name="roadsense_confirm_prompt">นี่เป็นอันตรายหรือไม่?</string>
+    <string name="roadsense_confirm_prompt">นี่เป็นอันตรายหรือไม่</string>
     <string name="roadsense_confirm_reject">ไม่ใช่สิ่งอันตราย</string>
     <string name="roadsense_confirm_accept">ยืนยัน</string>
     <!-- content descriptions -->
@@ -1197,7 +1197,7 @@
     <string name="onboarding_camera_dashcam_body">เลื่อนผ่านกล้องด้วยลูกศรและหยุดที่กล้องที่แสดงกระจกหน้า / มุมมองด้านหน้า จดจำหมายเลขไว้ — คุณจะเลือกมันต่อไป</string>
     <string name="onboarding_later">ทำภายหลัง</string>
     <string name="onboarding_camera_pano_body">ใช้ลูกศรเพื่อหาภาพ 4 ส่วนที่ประกอบเข้าด้วยกัน อ่านจากด้านล่าง: ด้านล่างซ้ายคือด้านหลัง ด้านล่างขวาคือด้านซ้าย</string>
-    <string name="onboarding_expert_roadsense_body">RoadSense ใช้เซ็นเซอร์การเคลื่อนไหวของรถและ GPS เพื่อตรวจจับอันตรายบนถนน — เนินสะดุด หลุมบ่อ ลูกระนาด — และเตือนคุณก่อนถึงจุดที่รู้จัก แท็บต่างๆ ครอบคลุมการตรวจจับ แผนที่อันตราย เสียงเตือน และจุดบอด เปิดสวิตช์หลักเพื่อใช้งานทั้งหมด</string>
+    <string name="onboarding_expert_roadsense_body">RoadSense ใช้เซ็นเซอร์การเคลื่อนไหวของรถและ GPS เพื่อตรวจจับอันตรายบนถนน — เนินสะดุด หลุมบ่อ ลูกระนาด — และเตือนคุณก่อนถึงจุดที่รู้จัก แท็บต่าง ๆ ครอบคลุมการตรวจจับ แผนที่อันตราย เสียงเตือน และจุดบอด เปิดสวิตช์หลักเพื่อใช้งานทั้งหมด</string>
     <string name="onboarding_expert_traffic_title">Traffic Monitor — จำเป็นสำหรับการเข้าถึงระยะไกล</string>
     <string name="onboarding_expert_daemons_body">สวิตช์เหล่านี้เริ่มและหยุดบริการเบื้องหลัง การปิดกล้อง การเฝ้าระวัง หรือ ACC Sentry จะหยุดการบันทึกและคงปิดไว้จนกว่าคุณจะเปิดกลับ — แม้หลังจากรีสตาร์ท</string>
     <string name="onboarding_camera_verify_repick">เลือกใหม่</string>
@@ -1234,7 +1234,7 @@
     <string name="settings_backup_export_title">ส่งออกการตั้งค่า</string>
     <string name="onboarding_back">ย้อนกลับ</string>
     <string name="onboarding_done_secondary">สำรวจการตั้งค่า</string>
-    <string name="onboarding_expert_live_body">เปิดสดจากที่นี่เพื่อดูกล้องทั้งหมดแบบเรียลไทม์ สะดวกสำหรับตรวจสอบมุมมองก่อนขับขี่หรือขณะจอดอยู่ใกล้ๆ</string>
+    <string name="onboarding_expert_live_body">เปิดสดจากที่นี่เพื่อดูกล้องทั้งหมดแบบเรียลไทม์ สะดวกสำหรับตรวจสอบมุมมองก่อนขับขี่หรือขณะจอดอยู่ใกล้ ๆ</string>
     <string name="onboarding_camera_pano_title">นี่คือมุมมอง 360 ของคุณ</string>
     <string name="onboarding_camera_save_primary">บันทึกและรีสตาร์ท</string>
     <string name="settings_backup_import_title">กู้คืนการตั้งค่า</string>
@@ -1338,7 +1338,7 @@
     <string name="projection_autostart_desc">แคสต์แอปที่ใช้ล่าสุดไปยังคลัสเตอร์โดยอัตโนมัติทุกครั้งที่รถเปิดเครื่อง (มิเรอร์จะเปิดขึ้นเมื่อคุณเข้าหน้าจอนี้)</string>
     <string name="projection_autostart_need_app">แคสต์แอปก่อน แล้วจึงเปิดใช้งานสิ่งนี้</string>
     <string name="projection_autostart_conflict_title">RoadSense กำลังใช้คลัสเตอร์อยู่</string>
-    <string name="projection_autostart_conflict_body">RoadSense ถูกตั้งค่าให้ฉายแผนที่ไปยังคลัสเตอร์ของผู้ขับโดยอัตโนมัติเมื่อรถเปิดเครื่อง คลัสเตอร์แสดงได้ครั้งละหนึ่งอย่างเท่านั้น ต้องการปิดใช้งานสิ่งนั้นและเริ่มแอปนี้โดยอัตโนมัติแทนหรือไม่?</string>
+    <string name="projection_autostart_conflict_body">RoadSense ถูกตั้งค่าให้ฉายแผนที่ไปยังคลัสเตอร์ของผู้ขับโดยอัตโนมัติเมื่อรถเปิดเครื่อง คลัสเตอร์แสดงได้ครั้งละหนึ่งอย่างเท่านั้น ต้องการปิดใช้งานสิ่งนั้นและเริ่มแอปนี้โดยอัตโนมัติแทนหรือไม่</string>
     <string name="projection_autostart_conflict_confirm">ใช้แอปนี้</string>
     <string name="projection_app_uninstalled">แอปนั้นไม่ได้ติดตั้งอยู่แล้ว</string>
     <string name="projection_status_service_down">บริการมิเรอร์ยังไม่พร้อม — โปรดรีสตาร์ตแอป (หรือเดมอนกล้อง) แล้วลองอีกครั้ง</string>
@@ -1519,7 +1519,7 @@
     <string name="toast_tailscale_https_disabled">ปิดใช้งาน HTTPS ใน tailnet แล้ว</string>
     <string name="toast_tailscale_https_save_failed">ไม่สามารถเปลี่ยนการตั้งค่า HTTPS ได้ กรุณาเปิดและเข้าสู่ระบบ Tailscale เปิดใช้งาน MagicDNS และใบรับรอง HTTPS พร้อมตรวจสอบว่าพอร์ต 443 ไม่มีกฎ Serve อื่นอยู่</string>
     <string name="tailscale_enable_adb">อนุญาต ADB ระยะไกลผ่าน Tailscale</string>
-    <string name="tailscale_adb_explainer">เพิ่มการเข้าถึง ADB ผ่าน tailnet (ไม่ใช่อินเทอร์เน็ตสาธารณะ) อุปกรณ์ใดๆ ใน tailnet ที่มี ADB Key ที่ได้รับอนุญาตจะได้รับสิทธิ์เข้าถึง Shell ของหน้าจอรถนี้อย่างเต็มรูปแบบ หมายเหตุ: ADB รับการเชื่อมต่อจากเครือข่ายภายในอยู่แล้ว การปิดตัวเลือกนี้จึงไม่ได้ปิดช่องทางดังกล่าว</string>
+    <string name="tailscale_adb_explainer">เพิ่มการเข้าถึง ADB ผ่าน tailnet (ไม่ใช่อินเทอร์เน็ตสาธารณะ) อุปกรณ์ใด ๆ ใน tailnet ที่มี ADB Key ที่ได้รับอนุญาตจะได้รับสิทธิ์เข้าถึง Shell ของหน้าจอกลางนี้อย่างเต็มรูปแบบ หมายเหตุ: ADB รับการเชื่อมต่อจากเครือข่ายภายในอยู่แล้ว การปิดตัวเลือกนี้จึงไม่ได้ปิดช่องทางดังกล่าว</string>
     <string name="tailscale_adb_endpoint">adb connect %1$s</string>
     <string name="tailscale_adb_endpoint_copied">คัดลอกที่อยู่ปลายทางแล้ว</string>
     <string name="toast_tailscale_adb_enabled">เปิดใช้งาน ADB ระยะไกลใน tailnet แล้ว</string>
@@ -1560,7 +1560,7 @@
     <string name="camera_fast_ai_copy_title">การคัดลอกเฟรมสำหรับ AI</string>
     <string name="camera_fast_ai_copy_label">คัดลอกเฟรมแบบเร็วสำหรับการตรวจจับด้วย AI</string>
     <string name="camera_fast_ai_copy_hint">ส่งภาพกล้องไปยังตัวตรวจจับ AI เร็วขึ้นประมาณ 2 เท่า ทำให้ระบบเฝ้าระวังใช้ CPU น้อยลงขณะเฝ้าระวังรถ โดยไม่มีผลกระทบต่อวิดีโอที่บันทึก</string>
-    <string name="camera_fast_ai_copy_subtitle">ระบบจะตรวจสอบเฟรมแรกๆ เทียบกับการคัดลอกแบบมาตรฐาน และจะสลับกลับโดยอัตโนมัติหากพบความคลาดเคลื่อน กรุณาปิดเฉพาะเมื่อการตรวจจับทำงานผิดปกติ เปิดเป็นค่าเริ่มต้น การเปลี่ยนค่านี้จะรีสตาร์ทระบบกล้อง</string>
+    <string name="camera_fast_ai_copy_subtitle">ระบบจะตรวจสอบเฟรมแรก ๆ เทียบกับการคัดลอกแบบมาตรฐาน และจะสลับกลับโดยอัตโนมัติหากพบความคลาดเคลื่อน กรุณาปิดเฉพาะเมื่อการตรวจจับทำงานผิดปกติ เปิดเป็นค่าเริ่มต้น การเปลี่ยนค่านี้จะรีสตาร์ทระบบกล้อง</string>
     <string name="camera_recording_engine_in_use_cpu">กำลังใช้งาน: CPU</string>
     <string name="camera_recording_engine_in_use_gpu">กำลังใช้งาน: GPU</string>
     <string name="camera_recording_engine_in_use_gpu_reason">กำลังใช้งาน: GPU (%1$s)</string>
@@ -1680,7 +1680,7 @@
     <string name="soh_dialog_method_vehicle">รายงานจากตัวรถ</string>
     <string name="soh_dialog_method_estimated">ประมาณการ</string>
     <string name="soh_dialog_samples_calibration">การปรับเทียบ %1$.1f%%</string>
-    <string name="update_storage_low">พื้นที่จัดเก็บไม่เพียงพอสำหรับอัปเดต OverDrive กรุณาเพิ่มพื้นที่ว่างบนหน้าจอรถแล้วลองใหม่อีกครั้ง</string>
+    <string name="update_storage_low">พื้นที่จัดเก็บไม่เพียงพอสำหรับอัปเดต OverDrive กรุณาเพิ่มพื้นที่ว่างบนหน้าจอกลางแล้วลองใหม่อีกครั้ง</string>
     <string name="update_check_error_github_http">GitHub ส่งข้อผิดพลาดกลับมา (HTTP %1$d)</string>
     <string name="update_check_error_no_apk">ไม่พบไฟล์แอปสำหรับติดตั้งในรุ่นนี้</string>
     <string name="update_check_error_unreachable">ไม่สามารถติดต่อ GitHub ได้ กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่อีกครั้ง</string>
@@ -1733,7 +1733,7 @@
     <string name="cloudflared_error_spawn_failed">ไม่สามารถเริ่มทำงานได้: %1$s</string>
     <string name="cloudflared_error_no_url">ไม่สามารถรับ URL ได้ ข้อความล่าสุดใน Log:\n%1$s</string>
     <string name="cloudflared_error_url_timeout">หมดเวลารอรับ URL ของ Tunnel</string>
-    <string name="cloudflared_error_proxy">ข้อผิดพลาดของ Proxy: sing-box ทำงานอยู่ที่พอร์ต 8119 หรือไม่?\n%1$s</string>
+    <string name="cloudflared_error_proxy">ข้อผิดพลาดของ Proxy: sing-box ทำงานอยู่ที่พอร์ต 8119 หรือไม่\n%1$s</string>
     <string name="cloudflared_error_connection">ข้อผิดพลาดการเชื่อมต่อ Cloudflared: %1$s</string>
     <string name="daemon_err_service_start_failed">ไม่สามารถเริ่มบริการได้: %1$s</string>
     <string name="daemon_err_free_tunnel_stop_failed">ไม่สามารถหยุด Tunnel แบบฟรีได้: %1$s</string>
@@ -1787,8 +1787,8 @@
     <string name="toast_cloudflared_encrypt_failed">ไม่สามารถเข้ารหัสป้องกัน Token ของ Cloudflared ได้</string>
     <string name="toast_cloudflared_save_failed">ไม่สามารถบันทึกการตั้งค่า Cloudflared ได้ กรุณาตรวจสอบว่าระบบกล้องกำลังทำงานอยู่หรือไม่</string>
     <string name="projection_temporarily_unavailable">การฉายภาพไม่พร้อมใช้งานชั่วคราว กรุณาเปิดแอปใหม่อีกครั้ง</string>
-    <string name="dialog_tailscale_adb_enable_title">อนุญาตการใช้งาน ADB ระยะไกลหรือไม่?</string>
-    <string name="dialog_tailscale_adb_enable_message">ตัวเลือกนี้จะเพิ่มการเข้าถึง ADB (พอร์ต 5555) ผ่าน tailnet เพื่อให้คุณสามารถดีบักหน้าจอรถนี้จากระยะไกลได้\n\nก่อนเปิดใช้งาน:\n• ADB ให้สิทธิ์เข้าถึง Shell อย่างเต็มรูปแบบ — อุปกรณ์ใน tailnet ที่มีคีย์ที่ได้รับอนุญาตสามารถอ่านข้อมูล ติดตั้งแอป และเปลี่ยนแปลงการตั้งค่าระบบได้\n• การตั้งค่านี้เพียงเพิ่ม tailnet ของคุณเป็นเส้นทางเข้าถึง ไม่ได้เปิด ADB สู่อินเทอร์เน็ตสาธารณะ\n• ADB รับการเชื่อมต่อจากเครือข่ายภายในอยู่แล้ว การปิดตัวเลือกนี้จึงไม่ได้ปิดการใช้งาน ADB ทั้งหมด\n• คอมพิวเตอร์ที่เชื่อมต่อยังคงต้องมี ADB Key ที่ได้รับอนุญาต\n• การเปิด Wi-Fi Hotspot จะตัดการเชื่อมต่อ Wi-Fi ทำให้การเข้าถึงระยะไกลต้องพึ่งพาข้อมูลมือถือแทน\n\nกรุณาเปิดใช้งานเฉพาะใน tailnet ที่คุณควบคุมเองเท่านั้น และคุณสามารถปิดได้ทุกเมื่อ</string>
+    <string name="dialog_tailscale_adb_enable_title">อนุญาตการใช้งาน ADB ระยะไกลหรือไม่</string>
+    <string name="dialog_tailscale_adb_enable_message">ตัวเลือกนี้จะเพิ่มการเข้าถึง ADB (พอร์ต 5555) ผ่าน tailnet เพื่อให้คุณสามารถดีบักหน้าจอกลางนี้จากระยะไกลได้\n\nก่อนเปิดใช้งาน:\n• ADB ให้สิทธิ์เข้าถึง Shell อย่างเต็มรูปแบบ — อุปกรณ์ใน tailnet ที่มีคีย์ที่ได้รับอนุญาตสามารถอ่านข้อมูล ติดตั้งแอป และเปลี่ยนแปลงการตั้งค่าระบบได้\n• การตั้งค่านี้เพียงเพิ่ม tailnet ของคุณเป็นเส้นทางเข้าถึง ไม่ได้เปิด ADB สู่อินเทอร์เน็ตสาธารณะ\n• ADB รับการเชื่อมต่อจากเครือข่ายภายในอยู่แล้ว การปิดตัวเลือกนี้จึงไม่ได้ปิดการใช้งาน ADB ทั้งหมด\n• คอมพิวเตอร์ที่เชื่อมต่อยังคงต้องมี ADB Key ที่ได้รับอนุญาต\n• การเปิด Wi-Fi Hotspot จะตัดการเชื่อมต่อ Wi-Fi ทำให้การเข้าถึงระยะไกลต้องพึ่งพาข้อมูลมือถือแทน\n\nกรุณาเปิดใช้งานเฉพาะใน tailnet ที่คุณควบคุมเองเท่านั้น และคุณสามารถปิดได้ทุกเมื่อ</string>
     <string name="logs_section_hint">กรุณาเลือก Log ที่ตรงกับปัญหามากที่สุด หากไม่แน่ใจ ให้ส่ง Camera ก่อน และหากเป็นปัญหาการเข้าถึงระยะไกล กรุณาส่ง Log ของ Tunnel ที่คุณใช้งานด้วย</string>
     <string name="logs_when_to_send_prefix">"ส่ง Log นี้เมื่อ: "</string>
     <string name="logs_desc_camera_component">บริการหลักของ OverDrive — หน้าเว็บ ภาพกล้องและการสตรีม รวมถึงการเชื่อมต่อกับตัวรถและแอปที่ใช้ร่วมกัน</string>
@@ -1810,7 +1810,7 @@
     <string name="logs_desc_singbox_component">บริการ Proxy ของ sing-box — กระบวนการ Proxy ในเครื่องและเส้นทางขาออกที่ตั้งค่าไว้</string>
     <string name="logs_desc_singbox_send_when">Proxy ไม่เริ่มทำงาน เส้นทาง Proxy ไม่ถูกต้อง หรือแอปไม่สามารถเชื่อมต่อเครือข่ายผ่าน Proxy ได้</string>
     <string name="toast_log_upload_failed">ไม่สามารถอัปโหลด Log ได้: %1$s</string>
-    <string name="dialog_create_evidence_pack_title">สร้างชุดหลักฐานหรือไม่?</string>
+    <string name="dialog_create_evidence_pack_title">สร้างชุดหลักฐานหรือไม่</string>
     <string name="dialog_create_evidence_pack_message">OverDrive จะส่งเฉพาะข้อมูลเมตาของเหตุการณ์ที่คัดกรองแล้วไปยังผู้ให้บริการ AI ที่คุณตั้งค่าไว้ โดยวิดีโอจะยังคงอยู่ในตัวรถและถูกเพิ่มลงในชุดหลักฐานที่ดาวน์โหลดเท่านั้น</string>
     <string name="toast_evidence_pack_creating">กำลังสร้างชุดหลักฐาน…</string>
     <string name="toast_evidence_pack_ready">ชุดหลักฐานพร้อมใช้งานแล้ว</string>
@@ -1819,7 +1819,7 @@
     <string name="evidence_pack_error_create">บริการ OverDrive ตอบกลับไม่ถูกต้อง</string>
     <string name="evidence_pack_error_download">ไม่สามารถดาวน์โหลดจากบริการ OverDrive ได้</string>
     <string name="evidence_pack_error_invalid">ไฟล์ที่ดาวน์โหลดไม่ถูกต้อง</string>
-    <string name="evidence_pack_error_storage">ไม่สามารถบันทึกไฟล์ลงบนหน้าจอรถได้</string>
+    <string name="evidence_pack_error_storage">ไม่สามารถบันทึกไฟล์ลงบนหน้าจอกลางได้</string>
     <string name="error_unknown">ข้อผิดพลาดที่ไม่ทราบสาเหตุ</string>
     <string name="toast_front_video_deleted">ลบวิดีโอกล้องหน้ารถแล้ว</string>
     <string name="nav_page_notifications">การแจ้งเตือน</string>
@@ -1876,14 +1876,14 @@
     <string name="cabin_audio_notification_channel" tools:ignore="MissingTranslation">การฟังเสียงในห้องโดยสาร</string>
     <string name="cabin_audio_notification_title" tools:ignore="MissingTranslation">กำลังฟังเสียงในห้องโดยสาร</string>
     <string name="cabin_audio_notification_text" tools:ignore="MissingTranslation">หน้าเว็บกำลังรับเสียงจากไมโครโฟนในห้องโดยสาร</string>
-    <string name="settings_about_vehicle_title">รถยนต์และหน้าจอรถ</string>
-    <string name="settings_about_vehicle_subtitle">รายละเอียดเวอร์ชันที่รายงานโดยหน้าจอรถ BYD คันนี้</string>
+    <string name="settings_about_vehicle_title">รถยนต์และหน้าจอกลาง</string>
+    <string name="settings_about_vehicle_subtitle">รายละเอียดเวอร์ชันที่รายงานโดยหน้าจอกลาง BYD คันนี้</string>
     <string name="settings_about_vehicle_firmware_label">เฟิร์มแวร์</string>
     <string name="settings_about_vehicle_dsp_label">DSP</string>
     <string name="settings_about_vehicle_mcu_label">MCU</string>
     <string name="settings_about_vehicle_android_label">Android</string>
     <string name="settings_about_vehicle_security_patch_label">แพตช์ความปลอดภัย Android</string>
-    <string name="settings_about_vehicle_head_unit_label">หน้าจอรถ</string>
+    <string name="settings_about_vehicle_head_unit_label">หน้าจอกลาง</string>
     <string name="settings_about_vehicle_vin_label">VIN</string>
     <string name="settings_about_vehicle_vin_hint">ข้อมูลระบุตัวตนที่อ่อนไหว ซ่อนไว้เป็นค่าเริ่มต้น</string>
     <string name="settings_about_vehicle_vin_show">แสดง</string>
@@ -1917,7 +1917,7 @@
     <string name="factory_dvr_saving">กำลังบันทึกสำเนา %1$s…</string>
     <string name="factory_dvr_saved">บันทึกสำเนา %1$s แล้ว</string>
     <string name="factory_dvr_save_failed">ไม่สามารถบันทึกสำเนา %1$s ได้</string>
-    <string name="factory_dvr_no_picker">หน้าจอรถนี้ไม่มีตัวเลือกไฟล์สำหรับบันทึกสำเนา</string>
+    <string name="factory_dvr_no_picker">หน้าจอกลางนี้ไม่มีตัวเลือกไฟล์สำหรับบันทึกสำเนา</string>
     <string name="factory_dvr_clip_gone">คลิปดังกล่าวไม่อยู่ในการ์ดแล้ว กรุณารีเฟรชรายการ</string>
     <string name="factory_dvr_save_busy">กำลังบันทึกสำเนาไฟล์อื่นอยู่</string>
     <string name="recordings_summary_index_down">ไม่สามารถนับจำนวนได้ — ดัชนีรายการวิดีโอไม่พร้อมใช้งาน</string>
@@ -1932,7 +1932,7 @@
     <string name="rec_event_item_description">%1$s, %2$s, รวมวิดีโอกล้องหน้ารถ, %3$s เปิดวิดีโอ</string>
     <string name="rec_event_pending">วิดีโอกล้องหน้ารถ · จะรวมเข้ากับเหตุการณ์ในอีกสักครู่</string>
     <string name="rec_details_front_value">เริ่มช้ากว่า %1$d วินาที · %2$s</string>
-    <string name="dialog_delete_event_title">ต้องการลบเหตุการณ์นี้หรือไม่?</string>
+    <string name="dialog_delete_event_title">ต้องการลบเหตุการณ์นี้หรือไม่</string>
     <string name="dialog_delete_event_body">การดำเนินการนี้จะลบทั้งวิดีโอ 360° และวิดีโอกล้องหน้ารถ และไม่สามารถย้อนกลับได้</string>
     <string name="dialog_delete_event_body_overlap">การดำเนินการนี้จะลบทั้งวิดีโอ 360° และวิดีโอกล้องหน้ารถ เหตุการณ์ถัดไปจะสูญเสียวิดีโอกล้องหน้ารถช่วงไม่กี่วินาทีแรกด้วย และไม่สามารถย้อนกลับได้</string>
     <string name="dialog_delete_event_confirm">ลบเหตุการณ์</string>
@@ -1941,9 +1941,9 @@
     <string name="action_event_share_front">แชร์วิดีโอกล้องหน้ารถ</string>
     <string name="action_event_delete_360">ลบเฉพาะวิดีโอ 360°</string>
     <string name="action_event_delete_front">ลบเฉพาะวิดีโอกล้องหน้ารถ</string>
-    <string name="dialog_delete_360_only_title">ต้องการลบเฉพาะวิดีโอ 360° หรือไม่?</string>
+    <string name="dialog_delete_360_only_title">ต้องการลบเฉพาะวิดีโอ 360° หรือไม่</string>
     <string name="dialog_delete_360_only_body">วิดีโอกล้องหน้ารถจะยังคงอยู่และแสดงแยกเดี่ยว การดำเนินการนี้ไม่สามารถย้อนกลับได้</string>
-    <string name="dialog_delete_front_only_title">ต้องการลบเฉพาะวิดีโอกล้องหน้ารถหรือไม่?</string>
+    <string name="dialog_delete_front_only_title">ต้องการลบเฉพาะวิดีโอกล้องหน้ารถหรือไม่</string>
     <string name="dialog_delete_front_only_body">วิดีโอ 360° จะยังคงอยู่ การดำเนินการนี้ไม่สามารถย้อนกลับได้</string>
     <string name="dialog_delete_front_only_body_overlap">วิดีโอ 360° จะยังคงอยู่ แต่เหตุการณ์ถัดไปจะสูญเสียวิดีโอกล้องหน้ารถช่วงไม่กี่วินาทีแรก การดำเนินการนี้ไม่สามารถย้อนกลับได้</string>
     <string name="dialog_delete_video_confirm">ลบวิดีโอ</string>
@@ -1989,9 +1989,9 @@
     <string name="vehicle_setup_checking">กำลังตรวจสอบ…</string>
     <string name="vehicle_setup_detected">ตรวจพบ: %1$s</string>
     <string name="vehicle_setup_configured">กำหนดค่าไว้: %1$s</string>
-    <string name="vehicle_setup_platform_dilink100">หน้าจอรถ DiLink 100</string>
-    <string name="vehicle_setup_platform_dilink5">หน้าจอรถ DiLink 5</string>
-    <string name="vehicle_setup_platform_legacy">หน้าจอรถ DiLink 3/4</string>
+    <string name="vehicle_setup_platform_dilink100">หน้าจอกลาง DiLink 100</string>
+    <string name="vehicle_setup_platform_dilink5">หน้าจอกลาง DiLink 5</string>
+    <string name="vehicle_setup_platform_legacy">หน้าจอกลาง DiLink 3/4</string>
     <string name="vehicle_setup_platform_unknown">ไม่รู้จัก</string>
     <string name="vehicle_setup_unconfirmed">%1$s (ยังไม่ยืนยัน)</string>
     <string name="vehicle_setup_shared_firmware">%1$s · Shark 6 หรือรุ่นอื่น</string>
@@ -2001,8 +2001,8 @@
     <string name="vehicle_setup_storage_alternate">ที่จัดเก็บสำรอง</string>
     <string name="vehicle_setup_storage_mismatch">ที่จัดเก็บไม่ตรงกัน</string>
     <string name="vehicle_setup_storage_split">ระบบกล้องเริ่มทำงานจากโฟลเดอร์จัดเก็บคนละตำแหน่งกับแอป</string>
-    <string name="vehicle_setup_match">ตรงกับหน้าจอรถนี้</string>
-    <string name="vehicle_setup_differs">แนะนำสำหรับหน้าจอรถนี้: %1$s</string>
+    <string name="vehicle_setup_match">ตรงกับหน้าจอกลางนี้</string>
+    <string name="vehicle_setup_differs">แนะนำสำหรับหน้าจอกลางนี้: %1$s</string>
     <string name="vehicle_setup_service_offline">ระบบกล้องไม่ได้ทำงาน</string>
     <string name="vehicle_setup_pending_hint">การตั้งค่ายังไม่เสร็จสมบูรณ์ กรุณาเปิดการ์ดนี้แล้วแตะ \"ตั้งค่ารถยนต์\"</string>
     <string name="vehicle_setup_shark_storage_hint">เฉพาะ Shark 6: หากระบบกล้องไม่เริ่มทำงาน กรุณาเปิด \"โฟลเดอร์ที่จัดเก็บสำรอง\" ในเมนูที่จัดเก็บของบริการเบื้องหลัง</string>
@@ -2012,7 +2012,7 @@
     <string name="vehicle_setup_mode_default">ค่าเริ่มต้น</string>
     <string name="vehicle_setup_run">ตั้งค่ารถยนต์</string>
     <string name="vehicle_setup_pick_title">เลือกรถยนต์ของคุณ</string>
-    <string name="vehicle_setup_pick_checking">กำลังตรวจสอบหน้าจอรถนี้…</string>
+    <string name="vehicle_setup_pick_checking">กำลังตรวจสอบหน้าจอกลางนี้…</string>
     <string name="vehicle_setup_pick_subtitle">OverDrive จะกำหนดค่าพื้นที่จัดเก็บ ระบบกล้อง และแบตเตอรี่ให้เหมาะสมกับรุ่นรถ</string>
     <string name="vehicle_setup_detected_badge">ตรวจพบ</string>
     <string name="vehicle_setup_not_listed">ไม่มีรถของฉันในรายการ</string>
@@ -2026,27 +2026,27 @@
     <string name="vehicle_setup_done">เสร็จสิ้น</string>
     <string name="vehicle_setup_change">เปลี่ยน</string>
     <string name="vehicle_setup_review_title">ตรวจสอบการตั้งค่า</string>
-    <string name="vehicle_setup_review_subtitle">จะยังไม่มีการเปลี่ยนแปลงใดๆ จนกว่าคุณจะแตะ \"ใช้\"</string>
+    <string name="vehicle_setup_review_subtitle">จะยังไม่มีการเปลี่ยนแปลงใด ๆ จนกว่าคุณจะแตะ \"ใช้\"</string>
     <string name="vehicle_setup_row_unchanged">ตั้งค่าไว้แล้ว</string>
     <string name="vehicle_setup_row_kwh">แบตเตอรี่ %1$s kWh</string>
     <string name="vehicle_setup_row_camera">ระบบกล้อง: %1$s</string>
-    <string name="vehicle_setup_row_camera_detected">ตรวจพบบนหน้าจอรถนี้</string>
+    <string name="vehicle_setup_row_camera_detected">ตรวจพบบนหน้าจอกลางนี้</string>
     <string name="vehicle_setup_row_camera_model">แนะนำสำหรับรถรุ่นนี้</string>
     <string name="vehicle_setup_row_camera_chosen">เลือกโดยคุณ</string>
     <string name="vehicle_setup_row_camera_restart">รีสตาร์ทระบบกล้อง (ใช้เวลาประมาณ 1 นาที)</string>
     <string name="vehicle_setup_row_order">ลำดับกล้องของ Shark</string>
     <string name="vehicle_setup_row_order_auto">อัตโนมัติ (8·9·5·4)</string>
     <string name="vehicle_setup_row_order_kept">คงลำดับที่คุณบันทึกไว้: %1$s</string>
-    <string name="vehicle_setup_row_camera_unsupported">หน้าจอรถนี้ไม่รองรับ DiLink 5</string>
-    <string name="vehicle_setup_row_storage_check">ตรวจสอบเป็นลำดับแรก หากหน้าจอรถนี้ล็อกโฟลเดอร์มาตรฐาน (Shark 6) ระบบจะเปิดใช้ที่จัดเก็บสำรองและรีสตาร์ทแอป 1 ครั้ง โดยการตั้งค่าที่บันทึกในโฟลเดอร์มาตรฐานจะยังคงอยู่ที่เดิม</string>
-    <string name="vehicle_setup_row_storage_repair">ตรวจสอบเป็นลำดับแรก หากหน้าจอรถนี้ล็อกโฟลเดอร์มาตรฐาน (Shark 6) แอปจะย้ายไปใช้โฟลเดอร์ที่ระบบกล้องใช้อยู่และรีสตาร์ท 1 ครั้ง</string>
+    <string name="vehicle_setup_row_camera_unsupported">หน้าจอกลางนี้ไม่รองรับ DiLink 5</string>
+    <string name="vehicle_setup_row_storage_check">ตรวจสอบเป็นลำดับแรก หากหน้าจอกลางนี้ล็อกโฟลเดอร์มาตรฐาน (Shark 6) ระบบจะเปิดใช้ที่จัดเก็บสำรองและรีสตาร์ทแอป 1 ครั้ง โดยการตั้งค่าที่บันทึกในโฟลเดอร์มาตรฐานจะยังคงอยู่ที่เดิม</string>
+    <string name="vehicle_setup_row_storage_repair">ตรวจสอบเป็นลำดับแรก หากหน้าจอกลางนี้ล็อกโฟลเดอร์มาตรฐาน (Shark 6) แอปจะย้ายไปใช้โฟลเดอร์ที่ระบบกล้องใช้อยู่และรีสตาร์ท 1 ครั้ง</string>
     <string name="vehicle_setup_row_storage_split">แอปและระบบกล้องใช้โฟลเดอร์คนละตำแหน่ง กรุณาแก้ไขที่ วินิจฉัย → ที่จัดเก็บของบริการเบื้องหลัง</string>
-    <string name="vehicle_setup_resume_title">ดำเนินการตั้งค่ารถให้เสร็จสมบูรณ์หรือไม่?</string>
+    <string name="vehicle_setup_resume_title">ดำเนินการตั้งค่ารถให้เสร็จสมบูรณ์หรือไม่</string>
     <string name="vehicle_setup_resume_subtitle">%1$s · %2$s</string>
     <string name="vehicle_setup_discard">ยกเลิก</string>
     <string name="vehicle_setup_continue">ดำเนินการต่อ</string>
     <string name="vehicle_setup_step_storage_check">ตรวจสอบที่จัดเก็บของบริการเบื้องหลัง</string>
-    <string name="vehicle_setup_storage_not_needed">ไม่จำเป็นสำหรับหน้าจอรถนี้</string>
+    <string name="vehicle_setup_storage_not_needed">ไม่จำเป็นสำหรับหน้าจอกลางนี้</string>
     <string name="vehicle_setup_storage_repair_skipped">ไม่มีการเปลี่ยนแปลง เนื่องจากโฟลเดอร์มาตรฐานใช้งานได้ตามปกติ กรุณาแก้ไขตำแหน่งจัดเก็บที่ไม่ตรงกันที่ วินิจฉัย → ที่จัดเก็บของบริการเบื้องหลัง</string>
     <string name="vehicle_setup_fail_restart_unverifiable">ไม่สามารถยืนยันการรีสตาร์ทระบบกล้องได้เนื่องจากไม่ได้เชื่อมต่อ ADB โดยตัวเลือกของคุณถูกบันทึกไว้แล้ว</string>
     <string name="vehicle_setup_storage_switched">เปลี่ยนเป็นที่จัดเก็บสำรองแล้ว</string>
@@ -2074,12 +2074,12 @@
     <string name="vehicle_setup_done_title">ตั้งค่าเสร็จสมบูรณ์</string>
     <string name="vehicle_setup_done_subtitle">เปิดดูภาพสดเพื่อตรวจสอบการทำงานของกล้อง</string>
     <string name="scratch_root_dialog_title">ที่จัดเก็บของบริการเบื้องหลัง</string>
-    <string name="scratch_root_dialog_intro">OverDrive ใช้โฟลเดอร์ของ ADB Shell ในการแชร์การตั้งค่า ไฟล์ล็อก และบันทึก Log ระหว่างแอปกับบริการเบื้องหลัง สำหรับหน้าจอรถบางรุ่น (BYD Shark 6 และ DiLink 5.0 รุ่นอื่น) เฟิร์มแวร์จะล็อกโฟลเดอร์ดังกล่าวไว้ ทำให้ Shell ไม่สามารถสร้างไฟล์ได้ และบริการเบื้องหลังไม่สามารถเริ่มทำงานได้</string>
+    <string name="scratch_root_dialog_intro">OverDrive ใช้โฟลเดอร์ของ ADB Shell ในการแชร์การตั้งค่า ไฟล์ล็อก และบันทึก Log ระหว่างแอปกับบริการเบื้องหลัง สำหรับหน้าจอกลางบางรุ่น (BYD Shark 6 และ DiLink 5.0 รุ่นอื่น) เฟิร์มแวร์จะล็อกโฟลเดอร์ดังกล่าวไว้ ทำให้ Shell ไม่สามารถสร้างไฟล์ได้ และบริการเบื้องหลังไม่สามารถเริ่มทำงานได้</string>
     <string name="scratch_root_current_folder">โฟลเดอร์ปัจจุบัน: %1$s</string>
     <string name="scratch_root_switch_label">โฟลเดอร์ที่จัดเก็บสำรอง</string>
-    <string name="scratch_root_switch_summary">กรุณาเปิดใช้งานเฉพาะเมื่อบริการเบื้องหลังไม่สามารถเริ่มทำงานบนหน้าจอรถนี้ได้เท่านั้น จะไม่มีการย้ายหรือลบไฟล์ใดๆ โดยแอปจะเริ่มด้วยการตั้งค่าใหม่ในอีกโฟลเดอร์หนึ่ง และหากปิดตัวเลือกนี้จะกลับไปใช้การตั้งค่าเดิม การเปลี่ยนแปลงนี้จะหยุดบริการเบื้องหลังทั้งหมดและรีสตาร์ท OverDrive</string>
+    <string name="scratch_root_switch_summary">กรุณาเปิดใช้งานเฉพาะเมื่อบริการเบื้องหลังไม่สามารถเริ่มทำงานบนหน้าจอกลางนี้ได้เท่านั้น จะไม่มีการย้ายหรือลบไฟล์ใด ๆ โดยแอปจะเริ่มด้วยการตั้งค่าใหม่ในอีกโฟลเดอร์หนึ่ง และหากปิดตัวเลือกนี้จะกลับไปใช้การตั้งค่าเดิม การเปลี่ยนแปลงนี้จะหยุดบริการเบื้องหลังทั้งหมดและรีสตาร์ท OverDrive</string>
     <string name="scratch_root_paths">มาตรฐาน: %1$s\nสำรอง: %2$s</string>
-    <string name="scratch_root_confirm_title">ต้องการรีสตาร์ท OverDrive หรือไม่?</string>
+    <string name="scratch_root_confirm_title">ต้องการรีสตาร์ท OverDrive หรือไม่</string>
     <string name="scratch_root_confirm_enable">บริการเบื้องหลังทั้งหมดจะหยุดทำงาน ที่จัดเก็บจะเปลี่ยนไปยังโฟลเดอร์สำรอง และ OverDrive จะรีสตาร์ท หลังจากนั้นจำเป็นต้องเลือกโหมดกล้องและการตั้งค่าอื่นใหม่อีกครั้ง</string>
     <string name="scratch_root_confirm_disable">บริการเบื้องหลังทั้งหมดจะหยุดทำงาน ที่จัดเก็บจะเปลี่ยนกลับไปยังโฟลเดอร์มาตรฐาน และ OverDrive จะรีสตาร์ท</string>
     <string name="scratch_root_working">กำลังเปลี่ยนที่จัดเก็บของบริการเบื้องหลัง…</string>
@@ -2108,7 +2108,7 @@
     <string name="settings_bar_repair_status_running">กำลังตรวจสอบ…</string>
     <string name="settings_bar_repair_status_nothing">ไม่มีรายการที่ต้องซ่อมแซม การตั้งค่าแถบของ BYD ถูกต้องอยู่แล้ว</string>
     <string name="settings_bar_repair_status_fixed">ซ่อมแซมแล้ว: การตั้งค่าแถบของ BYD กลับสู่สภาพปกติ</string>
-    <string name="settings_bar_repair_status_failed">ไม่สามารถซ่อมแซมได้ครบทุกรายการ กรุณารีสตาร์ทหน้าจอรถแล้วลองใหม่อีกครั้ง</string>
+    <string name="settings_bar_repair_status_failed">ไม่สามารถซ่อมแซมได้ครบทุกรายการ กรุณารีสตาร์ทหน้าจอกลางแล้วลองใหม่อีกครั้ง</string>
     <string name="settings_bar_margins_title">ระยะขอบล่าง</string>
     <string name="settings_bar_margins_desc">ระยะขอบที่แอปเว้นไว้เหนือแถบของ OverDrive หากแอปใดเว้นช่องว่างเหนือแถบมากเกินไป หรือมีปุ่มควบคุมถูกซ่อนอยู่ใต้แถบ กรุณากำหนดระยะขอบเฉพาะสำหรับแอปนั้น</string>
     <string name="settings_bar_margins_all">ทุกแอป</string>
@@ -2146,7 +2146,7 @@
     <string name="settings_launcher_retry_at">การติดตั้งไม่เสร็จสมบูรณ์ OverDrive จะลองใหม่อีกครั้งเวลา %1$s</string>
     <string name="settings_launcher_refused">Launcher ในแอปนี้ไม่ผ่านการตรวจสอบ จึงไม่ได้ติดตั้ง: %1$s</string>
     <string name="settings_launcher_refused_plain">Launcher ในแอปนี้ไม่ผ่านการตรวจสอบ จึงไม่ได้ติดตั้ง</string>
-    <string name="settings_launcher_foreign">Launcher ที่ติดตั้งอยู่ไม่ได้ลงนามโดย OverDrive ระบบจึงไม่ดำเนินการแก้ไขใดๆ</string>
+    <string name="settings_launcher_foreign">Launcher ที่ติดตั้งอยู่ไม่ได้ลงนามโดย OverDrive ระบบจึงไม่ดำเนินการแก้ไขใด ๆ</string>
     <string name="settings_launcher_newer">Launcher ที่ติดตั้งอยู่เป็นเวอร์ชันใหม่กว่าตัวที่มากับแอปนี้</string>
     <string name="settings_launcher_install_now">ติดตั้งทันที</string>
     <string name="settings_launcher_update_now">อัปเดตทันที</string>
@@ -2177,11 +2177,11 @@
     <string name="settings_launcher_open_home_settings">เลือกหน้าจอหลักในการตั้งค่า Android</string>
     <string name="settings_launcher_recovery">หน้าจอหลักไม่เริ่มทำงาน? ตัวเลือกการกู้คืน</string>
     <string name="home_notice_channel">หน้าจอหลัก</string>
-    <string name="home_notice_channel_desc">แจ้งเตือนเมื่อมีแอปอื่นเข้ามาแทนที่หน้าจอหลักของ OverDrive หรือหน้าจอหลักหยุดทำงานซ้ำๆ</string>
+    <string name="home_notice_channel_desc">แจ้งเตือนเมื่อมีแอปอื่นเข้ามาแทนที่หน้าจอหลักของ OverDrive หรือหน้าจอหลักหยุดทำงานซ้ำ ๆ</string>
     <string name="home_notice_taken_title">หน้าจอหลัก OverDrive ถูกแทนที่</string>
     <string name="home_notice_taken_text">%1$s เข้ามาเป็นหน้าจอหลักแทน กรุณากด \"คืนค่าหน้าจอหลัก OverDrive\" เพื่อสลับกลับมา</string>
     <string name="home_notice_taken_text_unset">Android กำลังสอบถามว่าจะใช้หน้าจอหลักใด กรุณากด \"คืนค่าหน้าจอหลัก OverDrive\" เพื่อสลับกลับมา</string>
-    <string name="home_notice_failing_title">หน้าจอหลัก OverDrive หยุดทำงานซ้ำๆ</string>
+    <string name="home_notice_failing_title">หน้าจอหลัก OverDrive หยุดทำงานซ้ำ ๆ</string>
     <string name="home_notice_failing_text">หน้าจอหลัก OverDrive ปิดตัวลงหลายครั้งติดต่อกัน กรุณารีสตาร์ท รีเซ็ต หรือกลับไปยังหน้าจอหลักของ BYD</string>
     <string name="home_notice_restore">คืนค่าหน้าจอหลัก OverDrive</string>
     <string name="home_notice_restored">คืนค่าหน้าจอหลัก OverDrive เรียบร้อยแล้ว</string>
@@ -2194,9 +2194,9 @@
     <string name="home_recovery_restart_desc">ปิด OverDrive Launcher แล้วเปิดหน้าจอหลักใหม่อีกครั้ง โดยการจัดวางของคุณจะยังคงอยู่</string>
     <string name="home_recovery_reset">รีเซ็ต Launcher</string>
     <string name="home_recovery_reset_desc">ล้างการจัดวาง การตั้งค่า และสิทธิ์ของ Launcher ทั้งหมดแล้วเริ่มต้นใหม่</string>
-    <string name="home_recovery_reset_confirm_title">ต้องการรีเซ็ต OverDrive Launcher หรือไม่?</string>
-    <string name="home_recovery_reset_confirm_text">การจัดวางหน้าจอหลัก การตั้งค่าแถบ Dock และสิทธิ์ต่างๆ จะถูกล้างออกทั้งหมดและเริ่มต้นใหม่เสมือนการติดตั้งครั้งแรก ทั้งนี้การตั้งค่าและวิดีโอของ OverDrive เองจะไม่ได้รับผลกระทบ</string>
-    <string name="home_recovery_reset_confirm_contributor">การจัดวางหน้าจอหลัก การตั้งค่าแถบ Dock และสิทธิ์ต่างๆ จะถูกล้างออกทั้งหมดและเริ่มต้นใหม่เสมือนการติดตั้งครั้งแรก รวมถึงสิทธิ์ Pro License จะถูกล้างออกด้วย ซึ่งสามารถเปิดใช้งานใหม่ได้ผ่านแอป OverDrive ทางการเท่านั้น ทั้งนี้การตั้งค่าและวิดีโอของ OverDrive เองจะไม่ได้รับผลกระทบ</string>
+    <string name="home_recovery_reset_confirm_title">ต้องการรีเซ็ต OverDrive Launcher หรือไม่</string>
+    <string name="home_recovery_reset_confirm_text">การจัดวางหน้าจอหลัก การตั้งค่าแถบ Dock และสิทธิ์ต่าง ๆ จะถูกล้างออกทั้งหมดและเริ่มต้นใหม่เสมือนการติดตั้งครั้งแรก ทั้งนี้การตั้งค่าและวิดีโอของ OverDrive เองจะไม่ได้รับผลกระทบ</string>
+    <string name="home_recovery_reset_confirm_contributor">การจัดวางหน้าจอหลัก การตั้งค่าแถบ Dock และสิทธิ์ต่าง ๆ จะถูกล้างออกทั้งหมดและเริ่มต้นใหม่เสมือนการติดตั้งครั้งแรก รวมถึงสิทธิ์ Pro License จะถูกล้างออกด้วย ซึ่งสามารถเปิดใช้งานใหม่ได้ผ่านแอป OverDrive ทางการเท่านั้น ทั้งนี้การตั้งค่าและวิดีโอของ OverDrive เองจะไม่ได้รับผลกระทบ</string>
     <string name="home_recovery_restore_byd_desc">คืนหน้าจอหลักและแถบให้ BYD พร้อมปิดใช้งาน OverDrive Launcher</string>
     <string name="home_recovery_keep">คง %1$s เป็นหน้าจอหลักต่อไป</string>
     <string name="home_recovery_keep_unset">ไม่ต้องคืนค่าหน้าจอหลัก OverDrive</string>
@@ -2213,7 +2213,7 @@
     <string name="launcher_optin_point_climate">ระบบปรับอากาศ</string>
     <string name="launcher_optin_point_music">เพลง</string>
     <string name="launcher_optin_point_car">ภาพรถของคุณแบบ 3D</string>
-    <string name="launcher_optin_note">จะไม่มีการเปลี่ยนแปลงใดๆ จนกว่าคุณจะเปิดใช้งาน คุณสามารถกลับไปยังหน้าจอหลักของ BYD ได้ทุกเมื่อที่ ตั้งค่า → รูปลักษณ์ → Launcher หน้าหลัก</string>
+    <string name="launcher_optin_note">จะไม่มีการเปลี่ยนแปลงใด ๆ จนกว่าคุณจะเปิดใช้งาน คุณสามารถกลับไปยังหน้าจอหลักของ BYD ได้ทุกเมื่อที่ ตั้งค่า → รูปลักษณ์ → Launcher หน้าหลัก</string>
     <string name="launcher_optin_not_now">ไว้ภายหลัง</string>
     <string name="launcher_optin_turn_on">เปิดใช้งาน</string>
     <string name="launcher_optin_working">กำลังเปิดใช้งาน OverDrive Launcher…</string>
@@ -2222,11 +2222,11 @@
     <string name="launcher_optin_failed">ไม่สามารถเปิดใช้งาน OverDrive Launcher ได้ กรุณาลองใหม่อีกครั้งที่ ตั้งค่า → รูปลักษณ์ → Launcher หน้าหลัก</string>
     <string name="launcher_optin_later">คุณสามารถเปิดใช้งาน OverDrive Launcher ได้ทุกเมื่อที่ ตั้งค่า → รูปลักษณ์ → Launcher หน้าหลัก</string>
     <string name="settings_drive_mode_window_title">หน้าต่างขณะขับขี่</string>
-    <string name="settings_drive_mode_window_desc">เปิด OverDrive ในรูปแบบหน้าต่างลอยขนาดใหญ่เพื่อไม่ให้ระบบรถบังหน้าจอเมื่อคุณเปลี่ยนเกียร์ออกจาก P ตัวเลือกนี้จะเปิดใช้งานหน้าต่างลอยให้ทุกแอปบนหน้าจอรถ และเมื่อปิดจะคืนค่าการตั้งค่าระบบเดิม</string>
+    <string name="settings_drive_mode_window_desc">เปิด OverDrive ในรูปแบบหน้าต่างลอยขนาดใหญ่เพื่อไม่ให้ระบบรถบังหน้าจอเมื่อคุณเปลี่ยนเกียร์ออกจาก P ตัวเลือกนี้จะเปิดใช้งานหน้าต่างลอยให้ทุกแอปบนหน้าจอกลาง และเมื่อปิดจะคืนค่าการตั้งค่าระบบเดิม</string>
     <string name="settings_drive_mode_window_status_off">ปิด</string>
     <string name="settings_drive_mode_window_status_floating">เปิด: OverDrive ทำงานอยู่ในหน้าต่างลอย</string>
     <string name="settings_drive_mode_window_status_waiting">เปิด: OverDrive จะย้ายไปแสดงในหน้าต่างลอยในครั้งถัดไปที่ขึ้นมาด้านหน้า</string>
-    <string name="settings_drive_mode_window_status_restart">เปิดใช้งานอยู่ แต่หน้าจอรถไม่ยอมรับหน้าต่างลอย กรุณารีสตาร์ทหน้าจอรถ 1 ครั้งแล้วลองใหม่อีกครั้ง</string>
+    <string name="settings_drive_mode_window_status_restart">เปิดใช้งานอยู่ แต่หน้าจอกลางไม่ยอมรับหน้าต่างลอย กรุณารีสตาร์ทหน้าจอกลาง 1 ครั้งแล้วลองใหม่อีกครั้ง</string>
     <string name="settings_drive_mode_window_status_failed">ไม่สามารถเปิดหรือปิดตัวเลือกนี้ให้เสร็จสมบูรณ์ได้ กรุณากดสวิตช์อีกครั้งเพื่อลองใหม่</string>
     <string name="settings_drive_mode_window_status_error">ไม่สามารถติดต่อบริการ OverDrive ได้ กรุณาลองใหม่อีกครั้งในอีกสักครู่</string>
     <string name="settings_new_interface_title">อินเทอร์เฟซแบบใหม่ (ทดลองใช้งาน)</string>
@@ -2257,8 +2257,8 @@
     <string name="unit_minute_compact">น.</string>
     <string name="unit_hour_compact">ชม.</string>
     <string name="unit_second_compact">วิ.</string>
-    <string name="rail_widgets">Widget</string>
-    <string name="widget_builder_open_elsewhere">เปิดตัวสร้าง Widget บนโทรศัพท์หรือคอมพิวเตอร์ของคุณ</string>
+    <string name="rail_widgets">วิดเจ็ต</string>
+    <string name="widget_builder_open_elsewhere">เปิดตัวสร้างวิดเจ็ตบนโทรศัพท์หรือคอมพิวเตอร์ของคุณ</string>
     <string name="roadsense_map_turn_now">ตอนนี้</string>
     <string name="carnav_section_header">ส่งไปยังระบบนำทางของรถ</string>
     <string name="carnav_navigate">นำทาง</string>
@@ -2284,8 +2284,8 @@
     <string name="projection_lock_aspect">รักษาสัดส่วนหน้าปัด</string>
     <string name="projection_speed_overlay_title">แสดงความเร็วบนหน้าปัด</string>
     <string name="projection_speed_overlay_desc">แสดงความเร็วปัจจุบันซ้อนทับบนทุกสิ่งที่ฉายไปยังหน้าปัด ทั้งแอป แผนที่ หรือกล้องจุดอับสายตา โดยใช้การตั้งค่าเดียวกับใน RoadSense (จะซ่อนไว้ขณะเปิดการสะท้อนหน้าจอนี้)</string>
-    <string name="projection_adas_hide_title">ซ่อนกล่องระบบช่วยขับขณะฉายภาพ</string>
-    <string name="projection_adas_hide_desc">ซ่อนกล่องระบบช่วยขับของรถบนหน้าปัดขณะมีการฉายภาพ สำหรับรถรุ่นที่รองรับ โดยใช้การตั้งค่าเดียวกับใน RoadSense หากปิดตัวเลือกนี้ระหว่างฉายภาพ กล่องดังกล่าวจะกลับมาแสดงเมื่อสิ้นสุดการฉายภาพ</string>
+    <string name="projection_adas_hide_title">ซ่อนกล่องระบบช่วยขับขี่ขณะฉายภาพ</string>
+    <string name="projection_adas_hide_desc">ซ่อนกล่องระบบช่วยขับขี่ของรถบนหน้าปัดขณะมีการฉายภาพ สำหรับรถรุ่นที่รองรับ โดยใช้การตั้งค่าเดียวกับใน RoadSense หากปิดตัวเลือกนี้ระหว่างฉายภาพ กล่องดังกล่าวจะกลับมาแสดงเมื่อสิ้นสุดการฉายภาพ</string>
     <string name="projection_setting_save_failed">ไม่สามารถบันทึกการตั้งค่านี้ได้</string>
     <string name="projection_transport_title">ช่องทางส่งภาพไปยังหน้าปัด</string>
     <string name="projection_transport_desc">เลือกว่าใช้โปรโตคอลใดของรถในการส่งภาพไปยังหน้าปัด โหมดอัตโนมัติจะตรวจจับจากเฟิร์มแวร์ กรุณาเปลี่ยนเฉพาะเมื่อการฉายภาพไม่สำเร็จ</string>
@@ -2295,7 +2295,7 @@
     <string name="projection_transport_active">กำลังใช้งาน: %1$s (%2$s)</string>
     <string name="projection_transport_restart_required">บันทึกแล้ว กรุณารีสตาร์ทระบบกล้องเพื่อให้มีผล</string>
     <string name="projection_transport_save_failed">ไม่สามารถบันทึกการตั้งค่าช่องทางส่งภาพได้</string>
-    <string name="projection_oem_cluster_takeover">แอปหน้าปัดของรถกลับมาแสดงแทนภาพที่ฉายในทุกพื้นที่ที่ใช้งานได้ กรุณาปิดมุมมองระบบช่วยขับ (SR) หรือการฉายภาพนำทางบนหน้าปัดในการตั้งค่ารถ แล้วลองใหม่อีกครั้ง</string>
+    <string name="projection_oem_cluster_takeover">แอปหน้าปัดของรถกลับมาแสดงแทนภาพที่ฉายในทุกพื้นที่ที่ใช้งานได้ กรุณาปิดมุมมองระบบช่วยขับขี่ (SR) หรือการฉายภาพนำทางบนหน้าปัดในการตั้งค่ารถ แล้วลองใหม่อีกครั้ง</string>
     <string name="rail_network">เครือข่าย</string>
     <string name="network_title">เครือข่ายและ Hotspot</string>
     <string name="network_subtitle">แชร์ข้อมูลมือถือในตัวรถให้กับโทรศัพท์ แท็บเล็ต หรือแล็ปท็อปของคุณ</string>
@@ -2342,14 +2342,14 @@
     <string name="network_autostart_desc">เปิด Hotspot 1 ครั้งทุกครั้งที่เปิดรถ</string>
     <string name="network_proxy_section">Proxy</string>
     <string name="network_proxy_system_title">ส่งข้อมูลของรถคันนี้ผ่าน Proxy</string>
-    <string name="network_proxy_system_desc">ตั้งค่า HTTP Proxy ทั้งระบบเพื่อให้แอปบนหน้าจอรถใช้งานผ่าน Tunnel ที่เข้ารหัส จำเป็นต้องเปิดบริการ Proxy ไว้</string>
+    <string name="network_proxy_system_desc">ตั้งค่า HTTP Proxy ทั้งระบบเพื่อให้แอปบนหน้าจอกลางใช้งานผ่าน Tunnel ที่เข้ารหัส จำเป็นต้องเปิดบริการ Proxy ไว้</string>
     <string name="network_proxy_clients_title">ให้อุปกรณ์ที่เชื่อมต่อใช้งานอินเทอร์เน็ต (Proxy)</string>
     <string name="network_proxy_clients_desc">เปิดให้เข้าถึง Proxy จาก Hotspot ได้ โดยอุปกรณ์แต่ละเครื่องต้องตั้งค่า Proxy เอง การเชื่อมต่อเพียงอย่างเดียวจะไม่ส่งข้อมูลผ่าน Proxy</string>
     <string name="network_proxy_clients_desc_fmt">การเชื่อมต่อ Hotspot เพียงอย่างเดียวยังไม่เพียงพอ — รถคันนี้ไม่สามารถส่งต่อข้อมูลของอุปกรณ์ออกสู่อินเทอร์เน็ตได้โดยตรง อุปกรณ์แต่ละเครื่องจึงต้องกำหนดค่าให้ใช้ Proxy ของรถ\n\nบนอุปกรณ์ หลังจากเชื่อมต่อ Hotspot นี้แล้ว:\n1. เปิดการตั้งค่า Wi‑Fi และแก้ไขเครือข่ายนี้\n2. ตั้งค่า Proxy เป็น \"ด้วยตนเอง\" (Manual)\n3. ระบุ Hostname %1$s และ Port %2$d\n4. บันทึก จากนั้นเริ่มใช้งาน\n\nอุปกรณ์จะยังคงแสดงสถานะ \"ไม่มีอินเทอร์เน็ต\" และแสดงไอคอนข้อมูลมือถือของตัวเองแม้จะใช้งานได้แล้ว เนื่องจากระบบตรวจสอบไม่นับรวม Proxy ทั้งนี้แอปที่ไม่รองรับ Wi‑Fi Proxy (เช่น สตรีมมิงและเกมบางประเภท) จะไม่สามารถใช้งานผ่าน Proxy นี้ได้</string>
     <string name="network_client_tunnel_title">เข้ารหัสข้อมูลของอุปกรณ์ที่เชื่อมต่อด้วย</string>
     <string name="network_client_tunnel_desc_fmt">ส่งข้อมูลของอุปกรณ์ที่เชื่อมต่อผ่าน Tunnel ที่เข้ารหัสก่อนออกทางซิมของรถ กรุณาตั้งค่าอุปกรณ์ไปที่พอร์ต %1$d แทน %2$d ความเร็วอาจลดลงเนื่องจากเพิ่มเส้นทางเชื่อมต่อ เมื่อปิดตัวเลือกนี้ พอร์ตดังกล่าวจะหยุดรับการเชื่อมต่อทันที</string>
     <string name="network_warn_title">รถจะตัดการเชื่อมต่อ Wi-Fi</string>
-    <string name="network_warn_body">หน้าจอรถนี้มีตัวรับส่งสัญญาณ Wi-Fi เพียงชุดเดียว จึงไม่สามารถเปิด Hotspot และเชื่อมต่อเครือข่าย Wi-Fi พร้อมกันได้ ขณะเปิด Hotspot รถจะตัดการเชื่อมต่อ Wi-Fi และใช้ข้อมูลมือถือจากซิมในตัวรถทั้งสำหรับตัวรถและอุปกรณ์ที่เชื่อมต่อทุกเครื่อง โดย Wi-Fi จะกลับมาทำงานเมื่อปิด Hotspot</string>
+    <string name="network_warn_body">หน้าจอกลางนี้มีตัวรับส่งสัญญาณ Wi-Fi เพียงชุดเดียว จึงไม่สามารถเปิด Hotspot และเชื่อมต่อเครือข่าย Wi-Fi พร้อมกันได้ ขณะเปิด Hotspot รถจะตัดการเชื่อมต่อ Wi-Fi และใช้ข้อมูลมือถือจากซิมในตัวรถทั้งสำหรับตัวรถและอุปกรณ์ที่เชื่อมต่อทุกเครื่อง โดย Wi-Fi จะกลับมาทำงานเมื่อปิด Hotspot</string>
     <string name="network_warn_continue">เปิด Hotspot</string>
     <string name="network_warn_cancel">ยกเลิก</string>
     <string name="network_hotspot_err_data_limit">ใช้ข้อมูลครบตามขีดจำกัดแล้ว</string>
@@ -2373,7 +2373,7 @@
     <string name="voice_enroll_failed">ไม่สามารถเรียนรู้เสียงของคุณได้ กรุณาลองใหม่อีกครั้งขณะภายในรถเงียบ</string>
     <string name="settings_dilink5_adb_classic_restart">รีสตาร์ท ADB ในโหมดคลาสสิก</string>
     <string name="settings_dilink5_adb_classic_description">DiLink 5: เมื่อ ADB ไม่กลับมาทำงาน ระบบจะส่งคำขอไปยังบริการตั้งค่าของ BYD เพื่อเปิดใช้งาน ADB ไร้สายแบบคลาสสิกบนพอร์ต 5555 และเชื่อมต่อใหม่ โดยไม่จำเป็นต้องใช้ Wi-Fi</string>
-    <string name="settings_dilink5_adb_classic_confirm_title">ต้องการรีสตาร์ท ADB ในโหมดคลาสสิกหรือไม่?</string>
+    <string name="settings_dilink5_adb_classic_confirm_title">ต้องการรีสตาร์ท ADB ในโหมดคลาสสิกหรือไม่</string>
     <string name="settings_dilink5_adb_classic_confirm_body">OverDrive จะส่งคำขอไปยังบริการตั้งค่าของ BYD เพื่อเปิดใช้งาน ADB ไร้สายแบบคลาสสิกบนพอร์ต 5555 จากนั้นรีสตาร์ท ADB และเชื่อมต่อใหม่ การตั้งค่านี้จะยังคงเปิดอยู่หลังรีสตาร์ทรถ อุปกรณ์อื่นในเครือข่ายรถอาจเข้าถึงพอร์ต 5555 ได้ แต่การยืนยันตัวตนด้วย ADB Key ยังคงเปิดใช้งานอยู่ แอป ADB อื่นอาจหลุดการเชื่อมต่อชั่วครู่</string>
     <string name="settings_dilink5_adb_classic_restored">ADB โหมดคลาสสิกกลับมาทำงานแล้ว และ OverDrive เชื่อมต่อใหม่เรียบร้อยแล้ว ระบบได้ส่งคำขอเริ่มโปรแกรมช่วยทำงานแล้ว</string>
     <string name="settings_dilink5_adb_classic_port_open">พอร์ต 5555 เปิดอยู่ แต่ OverDrive ยังไม่สามารถเชื่อมต่อได้ หาก Android แสดงข้อความขออนุญาตการดีบัก กรุณาเลือก \"อนุญาตเสมอ\"</string>
@@ -2396,7 +2396,7 @@
     <string name="projection_sealion7_hdmi_idle">กรุณาตั้งค่าการนำทางบนหน้าปัดเป็น \"ปิด\", \"แบบย่อ\" หรือ \"เต็ม\" ในการตั้งค่ารถ</string>
     <string name="projection_sealion7_hdmi_active">การฉายภาพกำลังใช้พื้นที่นำทางทั้งหมด กรุณาตรวจสอบการแสดงผลบนหน้าปัดเรือนไมล์</string>
     <string name="projection_di5_hdmi_experiment_title">ทดลองใช้งาน: การฉายภาพ HDMI เต็มหน้าปัด</string>
-    <string name="projection_di5_hdmi_experiment_description">ทดลองใช้งานการฉายภาพ HDMI เต็มหน้าปัดและ Custom Layouts บนหน้าจอรถนี้ (ยังไม่ผ่านการทดสอบบนรถรุ่นนี้) กรุณาอนุญาตให้ OverDrive แสดงทับแอปอื่น ตั้งค่าการนำทางบนหน้าปัดเป็น ปิด, แบบย่อ หรือ เต็ม แล้วทดสอบขณะจอดรถ ปิดตัวเลือกนี้เพื่อกลับไปใช้การฉายภาพแบบมาตรฐาน โดยโหมดการนำทางบนหน้าปัดจะถูกคืนค่าเดิม</string>
+    <string name="projection_di5_hdmi_experiment_description">ทดลองใช้งานการฉายภาพ HDMI เต็มหน้าปัดและ Custom Layouts บนหน้าจอกลางนี้ (ยังไม่ผ่านการทดสอบบนรถรุ่นนี้) กรุณาอนุญาตให้ OverDrive แสดงทับแอปอื่น ตั้งค่าการนำทางบนหน้าปัดเป็น ปิด, แบบย่อ หรือ เต็ม แล้วทดสอบขณะจอดรถ ปิดตัวเลือกนี้เพื่อกลับไปใช้การฉายภาพแบบมาตรฐาน โดยโหมดการนำทางบนหน้าปัดจะถูกคืนค่าเดิม</string>
     <string name="aaos_map_area_permission">ในการตั้งค่า Android กรุณาเปิด แอป → สิทธิ์พิเศษของแอป → แสดงทับแอปอื่น แล้วอนุญาต OverDrive จากนั้นกลับมาที่หน้านี้เพื่อทำการตรวจสอบ</string>
     <string name="aaos_map_area_choose">กรุณาเข้าเกียร์ P เปิดแผนที่มาตรฐานของรถบนหน้าปัด แล้วเลือกรูปแบบที่คุณมองเห็น กรอบสีเหลืองจะปรากฏขึ้นเป็นเวลา 5 วินาที หากขอบด้านใดถูกตัดหรือเกินออกนอกพื้นที่แผนที่ ให้คงสถานะยังไม่ยืนยันไว้แล้วลองเลือกพื้นที่อื่น การฉายภาพจะใช้พื้นที่เดียวที่คุณยืนยันแล้วในทั้งสองรูปแบบ\n\nพื้นที่ทดสอบ · %3$s\nแผนที่เต็ม · %1$s\nแผนที่เล็ก · %2$s</string>
     <string name="aaos_map_area_change">เปลี่ยนพื้นที่ทดสอบ</string>
@@ -2482,7 +2482,7 @@
         <item quantity="other">วันนี้ %1$d · %2$d เหตุการณ์ · %3$s</item>
     </plurals>
     <plurals name="delete_events_title">
-        <item quantity="other">ต้องการลบ %d เหตุการณ์หรือไม่?</item>
+        <item quantity="other">ต้องการลบ %d เหตุการณ์หรือไม่</item>
     </plurals>
     <plurals name="toast_events_deleted">
         <item quantity="other">ลบ %d เหตุการณ์แล้ว</item>
@@ -2511,4 +2511,32 @@
     <plurals name="recording_actor_animal">
         <item quantity="other">สัตว์ %1$d ตัว</item>
     </plurals>
+    <string name="dialog_traffic_blocked_title">ไม่สามารถทำได้บนหน้าจอกลางนี้</string>
+    <string name="dialog_traffic_blocked_message">เฟิร์มแวร์ของหน้าจอกลางนี้ไม่อนุญาตให้ OverDrive เปิดหรือปิดใช้งานแอป BYD Traffic Monitor แอปจึงยังคงสถานะเดิม</string>
+    <string name="debug_capture_title">โหมดดีบัก</string>
+    <string name="debug_capture_badge">● DEBUG</string>
+    <string name="debug_capture_off">บันทึกข้อมูลทางเทคนิคไว้ในเครื่องจนกว่าคุณจะปิด เซสชันเก่าจะถูกลบเมื่อพื้นที่ถึงขีดจำกัด การบันทึกแบบละเอียดที่สุดจะใช้ CPU และแบตเตอรี่มากขึ้น</string>
+    <string name="debug_capture_starting">กำลังเริ่มบันทึกข้อมูลในเครื่อง…</string>
+    <string name="debug_capture_local">กำลังบันทึกข้อมูลของแอป · กำลังรอระบบกล้อง</string>
+    <string name="debug_capture_connected">กำลังบันทึกข้อมูลของแอปและระบบกล้องไว้ในเครื่อง</string>
+    <string name="debug_capture_saving">กำลังปิดเซสชัน…</string>
+    <string name="debug_capture_saved">บันทึกเซสชันไว้ในอุปกรณ์นี้แล้ว</string>
+    <string name="debug_capture_exporting">กำลังสร้างไฟล์ ZIP…</string>
+    <string name="debug_capture_exported">บันทึกไฟล์ ZIP แล้ว</string>
+    <string name="debug_capture_failed">ไม่สามารถดำเนินการได้ กรุณาตรวจสอบพื้นที่ว่างและตำแหน่งที่บันทึก</string>
+    <string name="debug_capture_detail">ระดับความละเอียดของข้อมูล</string>
+    <string name="debug_capture_limit">ขีดจำกัดพื้นที่ในเครื่อง</string>
+    <string name="debug_capture_mib">%1$d MiB</string>
+    <string name="debug_capture_standard">มาตรฐาน</string>
+    <string name="debug_capture_detailed">ละเอียด</string>
+    <string name="debug_capture_exhaustive">ละเอียดที่สุด</string>
+    <string name="debug_capture_export">ส่งออกเซสชันเป็นไฟล์ ZIP</string>
+    <string name="debug_capture_privacy">แบบ \"ข้อมูลสถิติ\" จะใช้เวลาแบบสัมพัทธ์และตัวเลขบางรายการเท่านั้น ส่วนแบบเต็มจะมีวันเวลา เหตุการณ์การทำงานของแอป และข้อมูลโค้ดที่อาจเปิดเผยกิจวัตรของคุณ กรุณาตรวจสอบไฟล์ก่อนแชร์</string>
+    <string name="debug_capture_reduced">ข้อมูลสถิติ</string>
+    <string name="debug_capture_full">ZIP แบบเต็ม</string>
+    <string name="debug_capture_pick">เลือกเซสชัน (เวลา UTC)</string>
+    <string name="debug_capture_missing_picker">ไม่มีแอปสำหรับเลือกไฟล์ในเครื่อง</string>
+    <string name="navmap_home_label">แผนที่ OverDrive</string>
+    <string name="roadsense_map_cluster_takeover">รูปแบบหน้าปัดที่ใช้อยู่ไม่มีแผนที่ ต้องการให้แผนที่แสดงแทนบนหน้าปัดจนกว่าจะถึงจุดหมายหรือไม่</string>
+    <string name="roadsense_map_cluster_takeover_show">แสดงแผนที่</string>
 </resources>
