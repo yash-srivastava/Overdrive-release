@@ -2257,7 +2257,7 @@ public final class RemoteAccessApiHandler {
                 + " connectionKnown=" + evaluated.connectionKnown
                 + " radioKnown=" + diagnosticBoolean(phone.signal, "radioReadKnown")
                 + " radioOn=" + evaluated.radioOn;
-        String parkedLink = parkedLinkSuffix(sample), linkState = parkedLink.replace("plain_connecting", "plain_waiting");
+        String parkedLink = parkedLinkSuffix(sample), linkState = parkedLink.replace("_connecting", "_waiting");
         // A phone that was linked, left or had its calls switched shows sooner than a change in signal.
         boolean relinked = !linkState.equals(phone.lastParkedLink);
         if (diagnostic.equals(phone.lastDiagnostic) && !relinked
@@ -2281,8 +2281,10 @@ public final class RemoteAccessApiHandler {
         JSONObject reconnect = sample.optJSONObject("reconnect"), audio = sample.optJSONObject("parkedAudio");
         if (reconnect == null || !reconnect.has("link")) return "";
         String detail = audio == null ? "" : audio.optString("detail");
+        String end = reconnect.optString("linkEnd"), services = reconnect.optString("linkServices");
         return " link=" + diagnosticCode(reconnect.optString("link"))
-                + " linkStatus=" + diagnosticInteger(reconnect, "linkStatus")
+                + (end.matches("[a-z0-9_]{1,64}") ? " linkEnd=" + end : "")
+                + (services.matches("[a-f0-9_]{1,200}") ? " phoneServices=" + services : "")
                 + " audio=" + diagnosticCode(audio == null ? "" : audio.optString("state"))
                 + " callsReturned=" + diagnosticInteger(audio, "callsReturned")
                 + (detail.matches("[A-Za-z0-9_:]{1,96}") ? " audioDetail=" + detail : "");

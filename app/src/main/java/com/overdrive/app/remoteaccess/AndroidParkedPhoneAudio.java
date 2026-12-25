@@ -122,7 +122,10 @@ final class AndroidParkedPhoneAudio implements ParkedPhoneAudioGuard.Platform {
 
     @Override public int callsPriority(String address) throws Exception {
         Object value = headsetCall("getPriority", int.class, new Class<?>[]{BluetoothDevice.class}, device(address));
-        if (!(value instanceof Integer)) throw new IllegalStateException("Calls switch unavailable");
+        // A service that is going away with Bluetooth answers "never set" too.
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (!(value instanceof Integer) || adapter == null || adapter.getState() != BluetoothAdapter.STATE_ON)
+            throw new IllegalStateException("Calls switch unavailable");
         return (Integer) value;
     }
 

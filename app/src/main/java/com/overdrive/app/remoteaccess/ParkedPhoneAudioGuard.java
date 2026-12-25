@@ -34,7 +34,7 @@ final class ParkedPhoneAudioGuard {
         boolean mediaConnected(String address) throws Exception;
         boolean disconnectMedia(String address) throws Exception;
         boolean connectMedia(String address) throws Exception;
-        /** The car's own switch for this phone's calls; -1 when unset or while Bluetooth is not ready. */
+        /** The car's own switch for this phone's calls, -1 when it was never set. Fails while Bluetooth isn't on. */
         int callsPriority(String address) throws Exception;
         /** False when Bluetooth was not ready and nothing changed. */
         boolean setCallsPriority(String address, int priority) throws Exception;
@@ -70,10 +70,10 @@ final class ParkedPhoneAudioGuard {
     }
 
     /**
-     * This phone's {@link ParkedPlainLink}: holding it, not connected now but still tried, or none because the phone
-     * refused it or this car does without.
+     * This phone's {@link ParkedPlainLink}: holding it, able to because it has before while nothing holds the phone
+     * now, not up but still tried, or none because the phone refused it or this car does without.
      */
-    enum Link { HELD, AWAY, NONE }
+    enum Link { HELD, KNOWN, AWAY, NONE }
 
     /** Android's profile priorities: neither side can connect a profile that is off. */
     static final int PRIORITY_OFF = 0, PRIORITY_ON = 100;
@@ -277,13 +277,17 @@ final class ParkedPhoneAudioGuard {
         long now = clock.elapsedRealtime();
         if (phone.callRequests <= 0) return;
         if (now >= phone.requestUntilMs) phone.callRequests = 0;
+        else if (!phone.lastConnected && anotherPhoneIsHere(phone)) return;
         else if (ParkedPhoneAudioPolicy.due(now, phone.lastRequestMs, ParkedPhoneAudioPolicy.RETRY_INTERVAL_MS)) {
             int power = platform.power();
-            boolean asked = true;
+            boolean asked = false;
             try {
                 if (power == 0 || platform.callsConnected(key) || platform.callsPriority(key) == PRIORITY_OFF)
                     phone.callRequests = 0;
-                else asked = power > 0 && platform.connectCalls(key);
+                else {
+                    asked = true;
+                    asked = power > 0 && platform.connectCalls(key);
+                }
             } catch (Exception unavailable) {
                 logger.log("Parked phone audio: " + stage("calls_request_failed", unavailable));
             }
@@ -293,6 +297,13 @@ final class ParkedPhoneAudioGuard {
             }
         }
         if (phone.callRequests == 0 && records().isEmpty()) platform.release();
+    }
+
+    /** The car has one hands-free state, and trying a phone that isn't here keeps the driver's waiting. */
+    private boolean anotherPhoneIsHere(PhoneState phone) {
+        for (PhoneState other : phones.values())
+            if (other != phone && (other.link == Link.HELD || other.lastConnected && other.callRequests > 0)) return true;
+        return false;
     }
 
     private void evaluate(String key, PhoneState phone, boolean settingOn, boolean monitorActive,
@@ -326,13 +337,16 @@ final class ParkedPhoneAudioGuard {
         boolean parked = ParkedPhoneAudioPolicy.wanted(settingOn, monitorActive, in.power);
         if (parked) phone.callRequests = 0;
         Record record = records().get(key);
-        if (parked && link == Link.HELD && phone.switchFailures < ParkedPhoneAudioPolicy.MAX_SWITCH_FAILURES) {
+        // A phone that is known to come back through this link has its calls off before it does: the driver can be gone
+        // before the car's Bluetooth is back on after switch-off.
+        if (parked && (link == Link.HELD || link == Link.KNOWN && !phone.switchedOff)
+                && phone.switchFailures < ParkedPhoneAudioPolicy.MAX_SWITCH_FAILURES) {
             switchOff(key, phone, record);
             return;
         }
         if (record != null && record.callsPriority != null) {
             // Away for now: calls stay off for its return.
-            if (parked && link == Link.AWAY) return;
+            if (parked && (link == Link.AWAY || link == Link.KNOWN)) return;
             if (ParkedPhoneAudioPolicy.due(in.nowMs, phone.lastRestoreAttemptMs, ParkedPhoneAudioPolicy.HOLD_INTERVAL_MS)
                     && restore(key, phone, !parked) && parked) connectParked(key);
             requestCalls(key, phone);
@@ -383,6 +397,7 @@ final class ParkedPhoneAudioGuard {
         for (String key : keys) {
             if (stillWanted.test(key)) continue;
             PhoneState phone = phone(key);
+            phone.link = Link.AWAY; // it ended with the collector
             try {
                 if (records().containsKey(key)) restore(key, phone, true);
                 requestCalls(key, phone);
@@ -416,8 +431,8 @@ final class ParkedPhoneAudioGuard {
     }
 
     /**
-     * The plain link holds this phone, so its calls can go. A switch the driver had already turned
-     * off is left alone, now and at the restore.
+     * The plain link holds this phone, or will when it returns, so its calls can go. A switch the driver had already
+     * turned off is left alone, now and at the restore.
      */
     private void switchOff(String key, PhoneState phone, Record record) {
         long now = clock.elapsedRealtime();

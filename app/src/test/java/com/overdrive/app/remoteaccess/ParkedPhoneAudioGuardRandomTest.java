@@ -51,6 +51,8 @@ public class ParkedPhoneAudioGuardRandomTest {
         boolean ready = true, readyAnswers, savesFail, option = true, collector = true;
         /** BYD's one hands-free state, and the phone connected through it. */
         Phone state, connected;
+        /** While the car looks for a phone that isn't here, nothing else can connect. */
+        long tryingUntil;
         long now = 100_000L;
         Map<String, ParkedPhoneAudioGuard.Record> saved = new HashMap<>();
         /** What this process has scheduled, by when it is due. */
@@ -79,7 +81,7 @@ public class ParkedPhoneAudioGuardRandomTest {
         void run() {
             for (int drive = 0; drive < 3; drive++) {
                 for (int step = 0; step < 40; step++) park();
-                heldForAWhile(phones[random.nextInt(phones.length)]);
+                heldForAWhile(phones[random.nextInt(phones.length)], random.nextBoolean());
                 drive(phones[random.nextInt(phones.length)]);
             }
         }
@@ -103,18 +105,29 @@ public class ParkedPhoneAudioGuardRandomTest {
                 case 8: reconnect(); break; // a door opens
                 default: collector = true;
             }
-            for (Phone each : phones) each.link = Link.values()[random.nextInt(3)];
+            for (Phone each : phones) each.link = Link.values()[random.nextInt(Link.values().length)];
             tick();
         }
 
-        /** Parked with the plain link up for half a minute, with a door opening now and then: no hands-free. */
-        void heldForAWhile(Phone held) {
+        /**
+         * Parked with the plain link up for half a minute, or first away with a phone known to come back through it,
+         * and a door opening now and then: no hands-free.
+         */
+        void heldForAWhile(Phone held, boolean leavesFirst) {
             ready = option = collector = held.trusted = held.near = true;
             savesFail = false;
             for (Phone phone : phones) phone.link = Link.AWAY;
             power = 2;
             for (int i = 0; i < 4; i++) tick();
             power = 0;
+            if (leavesFirst) {
+                held.near = false;
+                held.link = Link.KNOWN;
+                tick();
+                held.near = true;
+                reconnect(); // it returns, and the car would have it back at once
+                assertFalse(name, connected == held);
+            }
             held.link = Link.HELD;
             for (int i = 0; i < 12; i++) {
                 if (random.nextInt(3) == 0) reconnect();
@@ -189,7 +202,7 @@ public class ParkedPhoneAudioGuardRandomTest {
 
         /** BYD's own reconnect: its last phones in turn, except those whose calls are off. */
         void reconnect() {
-            if (!ready || connected != null) return;
+            if (!ready || connected != null || now < tryingUntil) return;
             for (Phone phone : phones) if (phone.calls != 0) {
                 state = phone;
                 if (!phone.near) continue;
@@ -208,8 +221,8 @@ public class ParkedPhoneAudioGuardRandomTest {
         }
 
         @Override public int callsPriority(String address) {
-            bluetooth();
-            return ready ? phone(address).calls : -1;
+            if (!ready) throw new IllegalStateException("Bluetooth is off");
+            return phone(address).calls;
         }
 
         @Override public boolean setCallsPriority(String address, int priority) {
@@ -220,18 +233,27 @@ public class ParkedPhoneAudioGuardRandomTest {
             return true;
         }
 
-        @Override public boolean callsConnected(String address) { bluetooth(); return connected == phone(address); }
-        @Override public void disconnectCalls(String address) { bluetooth(); connected = null; }
+        @Override public boolean callsConnected(String address) {
+            bluetooth();
+            return connected == phone(address) || state == phone(address) && now < tryingUntil;
+        }
+
+        @Override public void disconnectCalls(String address) {
+            bluetooth();
+            connected = null;
+            tryingUntil = 0;
+        }
 
         @Override public boolean connectCalls(String address) {
             bluetooth();
             Phone phone = phone(address);
-            if (connected != null || !ready || phone.calls == 0) return false;
+            if (connected != null || now < tryingUntil || !ready || phone.calls == 0) return false;
             // Another phone used hands-free last: AndroidParkedPhoneAudio then starts BYD's own reconnect.
             if (state != null && state != phone) reconnect();
             else {
                 state = phone;
                 if (phone.near) connected = phone;
+                else tryingUntil = now + 8_000L;
             }
             return true;
         }

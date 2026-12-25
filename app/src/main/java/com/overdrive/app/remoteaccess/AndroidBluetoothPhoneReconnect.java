@@ -47,6 +47,12 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
                 if (device != null) ParkedPlainLink.answered(device.getAddress());
                 return;
             }
+            if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(intent.getAction())) {
+                // BYD's Bluetooth service adds the reason here.
+                if (device != null)
+                    ParkedPlainLink.gone(device.getAddress(), intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1));
+                return;
+            }
             if (!BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) return;
             int state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE);
             synchronized (AndroidBluetoothPhoneReconnect.this) {
@@ -88,7 +94,10 @@ final class AndroidBluetoothPhoneReconnect implements BluetoothPhoneReconnectCon
             try {
                 // These protected system actions are observed only while the master monitor exists.
                 IntentFilter actions = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
-                if (plainLink) actions.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+                if (plainLink) {
+                    actions.addAction(BluetoothDevice.ACTION_ACL_CONNECTED);
+                    actions.addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED);
+                }
                 this.context.registerReceiver(pairingReceiver, actions);
                 receiverRegistered = true;
             } catch (RuntimeException unavailable) {

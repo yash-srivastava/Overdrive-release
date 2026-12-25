@@ -60,6 +60,7 @@ public final class BluetoothAccessMonitor {
         List<String> approvedPhones = new ArrayList<>();
         for (PhoneWorker worker : workers) approvedPhones.add(worker.address);
         plainLink = RemoteAccessSettings.parkedPhoneAudioOff(config) && ParkedPlainLink.supported();
+        if (plainLink) ParkedPlainLink.load(this.context);
         reconnect = new BluetoothPhoneReconnectController(approvedPhones,
                 new AndroidBluetoothPhoneReconnect(this.context, plainLink), this::reconnectBlockReason,
                 new BluetoothPhoneReconnectController.Clock() {
@@ -307,7 +308,7 @@ public final class BluetoothAccessMonitor {
                 .put("failures", reconnect.failures(address));
         beacons.describe(address, json);
         if (plainLink) json.put("link", ParkedPlainLink.describe(address))
-                .put("linkStatus", ParkedPlainLink.lastStatus(address));
+                .put("linkEnd", ParkedPlainLink.lastEnd(address)).put("linkServices", ParkedPlainLink.services(address));
         if (!value.errorDetail.isEmpty()) json.put("errorDetail", value.errorDetail);
         return json;
     }
@@ -439,7 +440,7 @@ public final class BluetoothAccessMonitor {
                 try { reconnect.tick(address, connected, expedite); }
                 catch (Throwable unavailable) { reconnect.stopAfterUnexpectedFailure(unavailable); }
                 if (!running || Thread.currentThread().isInterrupted()) break;
-                submitParkedPhoneAudio(persisted, radioPower, connected);
+                submitParkedPhoneAudio(persisted, radioPower, connected, connectionProof);
                 reportDiagnostic(reason);
                 boolean directiveReceived = publish(raw, connected, reason, observedAtElapsedMs, connectionProof);
                 // A successful authenticated relay response refreshes the camera-daemon
@@ -529,7 +530,8 @@ public final class BluetoothAccessMonitor {
      * Hands this tick to the parked-audio guard, which works on its own thread. Its result never
      * feeds back into proximity: a failure here cannot block sampling, locking or unlocking.
      */
-    private void submitParkedPhoneAudio(JSONObject persisted, Integer knownPower, boolean connected) {
+    private void submitParkedPhoneAudio(JSONObject persisted, Integer knownPower, boolean connected,
+            BluetoothConnectionStateReader.Snapshot proof) {
         try {
             final Integer power = knownPower;
             AndroidParkedPhoneAudio.shared(context).submit(address,
@@ -538,7 +540,9 @@ public final class BluetoothAccessMonitor {
                     () -> parkedPower(context, power), connected,
                     !plainLink || !ParkedPlainLink.accepted(address) ? ParkedPhoneAudioGuard.Link.NONE
                             : ParkedPlainLink.held(address) ? ParkedPhoneAudioGuard.Link.HELD
-                            : ParkedPhoneAudioGuard.Link.AWAY);
+                            : ParkedPlainLink.known(address) && !connected && !proof.unprovenLink
+                                    && proof.connectionReadKnown && proof.radioOn
+                                    ? ParkedPhoneAudioGuard.Link.KNOWN : ParkedPhoneAudioGuard.Link.AWAY);
         } catch (Throwable unavailable) {
             Log.w(TAG, "Parked phone audio unavailable: " + unavailable.getClass().getSimpleName());
         }

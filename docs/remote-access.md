@@ -69,7 +69,11 @@ Keep Learning mode on during acceptance.
 On Android 10 head units, a parked car then links to a roster phone with a plain
 classic Bluetooth connection (`ParkedPlainLink`) instead of hands-free. Phones move
 their calls to any hands-free device that connects, even during a call; this link
-carries neither calls nor music, and RSSI is read from it in the same way.
+carries neither calls nor music, and RSSI is read from it in the same way. It is an idle
+connection to the phone's Bluetooth file sharing, which every paired device may open and
+which asks nothing until a file is sent; while it is held, the phone can't receive a
+Bluetooth file from another device. A phone without file sharing, such as an iPhone, or
+one that refuses it, gets a classic GATT connection instead.
 
 The car connects hands-free by itself when its Bluetooth comes on, when a door opens and
 for ten minutes after it lost the phone, so the plain link is added beside it. Once that
@@ -78,8 +82,10 @@ hands-free profile priority, which the car's Bluetooth page also sets) and disco
 hands-free, so it also stays away when the phone leaves and returns. At power-on it puts
 the switch back to what it was and asks for hands-free, which the car itself does not do
 then. If BYD's service refuses because another phone used hands-free last, OverDrive
-starts the car's own reconnect instead. A phone that refuses the plain link three times,
-or a link that does not last, gives the phone hands-free back until the car powers on.
+starts the car's own reconnect instead. A phone that refuses both links gets hands-free
+back until the car powers on. A phone that has held one before has its calls switched off
+as soon as the parked car's Bluetooth is on, also when it has already left, because its
+driver can be gone before the first link is up.
 
 What the switch was is saved before it changes, and put back after a crash. Only
 removing OverDrive, or installing a version without this, while the car is off leaves it
