@@ -538,7 +538,7 @@ final class Transfer implements Runnable {
                         return;
                     }
                     if (destinationDelay > 0 && !cancel && !routeChanged && !pause && !yield) {
-                        engine.deferUnavailableDestination(dcfg.id, now + destinationDelay);
+                        engine.deferUnavailableDestination(dcfg.id, now + destinationDelay, e);
                     }
                     retryCounted(e, now + retryDelay, 50);
                 }

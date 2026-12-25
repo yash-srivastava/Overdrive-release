@@ -7,6 +7,7 @@ import com.overdrive.app.byd.routing.VehicleCommandRouter;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.CommandResult;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.Outcome;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand;
+import com.overdrive.app.genai.FeatureVoice;
 import com.overdrive.app.genai.GenAiRoutineLearner;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.recording.ManualClipService;
@@ -165,6 +166,9 @@ public final class VoiceIntentExecutor {
             response = response(false, FAILED, tierOf(intent), new JSONArray(),
                     "The command could not be completed.");
         }
+        if (request != null && "genai".equals(request.optString("source", ""))) {
+            VoiceConfirmations.waitForDriver(response.optString("confirmToken", ""));
+        }
         if (!utteranceId.isEmpty()) remember(utteranceId, response);
         logger.info("Voice intent '" + intent + "' source=" + (request == null ? ""
                 : request.optString("source", "")) + " -> " + outcomeLog(response));
@@ -320,7 +324,8 @@ public final class VoiceIntentExecutor {
             case "adas.off":
                 return 3;
             default:
-                return EXTENDED.contains(intent) ? (RISKY.contains(intent) ? 2 : 1) : 3;
+                return EXTENDED.contains(intent) ? (RISKY.contains(intent) ? 2 : 1)
+                        : FeatureVoice.handler(intent) != null ? 1 : 3;
         }
     }
 
@@ -1144,8 +1149,19 @@ public final class VoiceIntentExecutor {
                         m -> new VehicleCommandRouter.BrakeFeelCommand(m), "Brake feel ");
                 return true;
             case "adas.on": adasOn(plan, slots); return true;
-            default: return false;
+            default: return feature(plan, intent, slots);
         }
+    }
+
+    /** A command a feature registered: its handler does it and says how it went; false when no feature has it. */
+    private static boolean feature(Plan plan, String intent, JSONObject slots) {
+        FeatureVoice.Handler handler = FeatureVoice.handler(intent);
+        if (handler == null) return false;
+        FeatureVoice.Reply reply = handler.run(slots.optString("query", ""));
+        plan.code = reply.ok ? DONE : FAILED;
+        plan.message = reply.say;
+        plan.note(intent, plan.code);
+        return true;
     }
 
     private interface IntCommand {

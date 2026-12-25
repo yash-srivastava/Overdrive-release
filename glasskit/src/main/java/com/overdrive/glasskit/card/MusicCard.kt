@@ -79,7 +79,7 @@ object CardArtwork {
  * play/pause and next. Progress moves on its own between updates: a redraw once a second while playing, none while
  * paused or out of sight. audiosrc: the chip shows the source's glyph, and where the host has a source picker
  * ([CardMedia.sources]) a chevron, and a tap on it opens the picker ([CardAction.MEDIA_SOURCE]); a source with no
- * track title (the radio) shows what it tunes instead.
+ * track title (the radio) shows what it tunes instead. A host can add a second chip left of it ([CardMedia.sound]).
  */
 class MusicFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.MEDIA
@@ -90,6 +90,9 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
     private val chip = CardTxt(14)
     private var chipIcon: CardIcon? = null // audiosrc
     private var chipOpens = false
+    private val chip2 = CardTxt(14)
+    /** The second chip's box; empty while it isn't shown. */
+    private val chip2R = RectF()
     private var title: CharSequence = ""
     private var artist: CharSequence = ""
     private var rawTitle = ""
@@ -263,6 +266,7 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         } else {
             moveRegion(CHIP, 0f, 0f, 0f, 0f)
         }
+        placeChip2(m.sound.takeIf { header })
         // audiosrc: a source with no track title (the radio) shows what it tunes, over its name where no chip names it
         val detail = m.detail?.takeIf { it.isNotBlank() }
         rawTitle = m.title?.takeIf { it.isNotBlank() } ?: detail ?: str(R.string.glass_card_nothing_playing)
@@ -288,6 +292,21 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         lastSec = -1
         updateTime(SystemClock.uptimeMillis())
         scheduleSecond()
+    }
+
+    /** The second chip goes in what the card's name and the source chip leave: with its words, its glyph alone, or not at all. */
+    private fun placeChip2(words: String?) {
+        chip2R.setEmpty()
+        if (!words.isNullOrBlank()) {
+            var right = w - pad
+            if (!chip.isEmpty) right -= chipWidth(chip, chipIcon, trail = if (chipOpens) CardIcons.down else null) + 6f * u
+            val room = right - nameEnd
+            chip2.set(words.uppercase())
+            if (chipWidth(chip2, CardIcons.sliders) > room - 12f * u) chip2.clear()
+            val cw = chipWidth(chip2, CardIcons.sliders)
+            if (cw <= room - 4f * u) chip2R.set(right - cw, padY, right, padY + 30f * u)
+        }
+        moveRegion(CHIP2, chip2R.left, chip2R.top, chip2R.right, chip2R.bottom)
     }
 
     private val artShaderRect = RectF()
@@ -357,6 +376,10 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
             open(CardAction(CardAction.MEDIA_SOURCE, text = m?.pkg))
             return
         }
+        if (id == CHIP2) {
+            open(CardAction(CardAction.MEDIA_SOUND, text = m?.pkg))
+            return
+        }
         if (m == null || m.title.isNullOrBlank() && m.detail.isNullOrBlank() && id == 1) {
             open(CardAction(CardAction.MEDIA_OPEN, text = m?.pkg))
             return
@@ -377,6 +400,10 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
         if (shape != GlassShape.PILL && shape != GlassShape.STRIP) {
             drawLabel(c, true)
             if (!chip.isEmpty) drawChip(c, w - pad, padY, chip, chipIcon, Tone.ACCENT, trail = if (chipOpens) CardIcons.down else null)
+            if (!chip2R.isEmpty) {
+                drawFeedback(c, chip2R, chip2R.height() / 2f, CHIP2, nowMs)
+                drawChip(c, chip2R.right, chip2R.top, chip2, CardIcons.sliders, Tone.ACCENT)
+            }
             if (!t.flat) artShadow.draw(c)
         }
         val ar = if (shape == GlassShape.PILL) max(0f, cardRadius - 6f * u) else artRect.width() * .17f
@@ -434,5 +461,7 @@ class MusicFace(ctx: Context) : CardFace(ctx) {
     private companion object {
         /** audiosrc: the source chip's tap target (the transport keys are 0..2). */
         const val CHIP = 3
+        /** The second chip's. */
+        const val CHIP2 = 4
     }
 }

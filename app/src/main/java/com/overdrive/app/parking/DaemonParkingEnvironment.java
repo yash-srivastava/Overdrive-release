@@ -209,6 +209,16 @@ public final class DaemonParkingEnvironment implements ParkingEnvironment {
     }
 
     @Override
+    public boolean chargedSince(long sinceMs) {
+        if (isCharging()) return true;
+        try {
+            return com.overdrive.app.monitor.SocHistoryDatabase.getInstance().hasChargingSampleSince(sinceMs);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    @Override
     public double readSocPercent() {
         try {
             com.overdrive.app.byd.BydVehicleData d = BydDataCollector.getInstance().getData();

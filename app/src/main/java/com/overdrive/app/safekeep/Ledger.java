@@ -853,6 +853,7 @@ public final class Ledger {
         public volatile long backoffUntil;
         // Process-local ownership; persisted holds without provenance are left alone.
         long networkBackoffUntil;
+        String networkBackoffReason = "NETWORK";
         public long quotaUsed = -1;
         public long quotaTotal = -1;
         public long lastOkAt;

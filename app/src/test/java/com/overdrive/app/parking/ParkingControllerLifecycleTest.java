@@ -1442,6 +1442,9 @@ public class ParkingControllerLifecycleTest {
         assertTrue(live.getBoolean("live"));
         assertFalse(live.getBoolean("measurable"));
 
+        env.soc = 43; env.remainKwh = 32.48;           // the gauge climbed, unplugged
+        assertFalse(controller.liveEnergyJson(s).getBoolean("charged"));
+
         env.soc = 52; env.remainKwh = 39.85;           // charging in the garage
         live = controller.liveEnergyJson(s);
         assertTrue(live.getBoolean("measurable"));
