@@ -2595,6 +2595,7 @@ public class HttpServer {
 
         // The car's Wi-Fi client radio for the web dashboard (separate from the hotspot).
         if (path.equals("/api/network/wifi") || path.equals("/api/network/wifi/auto-enable")
+                || path.equals("/api/network/wifi/diagnostics")
                 || WifiClientApiHandler.isManualPath(path)) {
             return WifiClientApiHandler.handle(method, path, body, out);
         }
