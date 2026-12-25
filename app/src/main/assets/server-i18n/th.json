@@ -2032,7 +2032,22 @@
     "battery_preheat": "เริ่มอุ่นแบตเตอรี่",
     "battery_preheat_description": "เริ่มอุ่นแบตเตอรี่แรงดันสูง เช่น ก่อนการชาร์จเร็ว",
     "battery_preheat_stop": "หยุดอุ่นแบตเตอรี่",
-    "battery_preheat_stop_description": "หยุดอุ่นแบตเตอรี่แรงดันสูง"
+    "battery_preheat_stop_description": "หยุดอุ่นแบตเตอรี่แรงดันสูง",
+    "feature_action": "ฟีเจอร์ของ OverDrive",
+    "feature_action_description": "สั่งงานฟีเจอร์ของ OverDrive ที่รองรับ หากฟีเจอร์นั้นปิดอยู่ขณะที่ระบบอัตโนมัติทำงาน ขั้นตอนนี้จะไม่ดำเนินการใด ๆ และขั้นตอนถัดไปจะยังทำงานตามปกติ",
+    "steering_key_media_next": "เพลงถัดไป",
+    "steering_key_media_previous": "เพลงก่อนหน้า",
+    "steering_key_auto_mode": "โหมด",
+    "steering_key_auto_volume_up": "เพิ่มเสียง",
+    "steering_key_auto_volume_down": "ลดเสียง",
+    "steering_key_auto_volume_mute": "ปิดเสียง (กดลูกกลิ้งปรับเสียง)",
+    "steering_key_auto_media_voice": "สั่งงานด้วยเสียง",
+    "steering_key_dial_answer_call": "โทรศัพท์",
+    "steering_key_hangup_call": "วางสาย",
+    "steering_key_auto_multiplexing": "เมนู (พวงมาลัย)",
+    "steering_key_auto_video": "มุมมองกล้อง",
+    "steering_key_auto_custom_key": "ปุ่มกำหนดเอง (หมุนหน้าจอในรุ่น Seal)",
+    "steering_key_screen_saver": "กดลูกกลิ้งที่คอนโซล"
   },
   "messages": {
     "logged_out": "ออกจากระบบแล้ว",
@@ -2475,7 +2490,9 @@
     "automation_schema_mismatch": "ระบบอัตโนมัติไม่ตรงกับโครงสร้างของ OverDrive",
     "config_style_too_long": "สไตล์การพูดยาวเกินไป",
     "config_style_invalid_chars": "สไตล์การพูดมีอักขระที่ไม่ถูกต้อง",
-    "config_temperature_invalid": "Temperature ต้องเป็นตัวเลขตั้งแต่ 0 ถึง 2"
+    "config_temperature_invalid": "Temperature ต้องเป็นตัวเลขตั้งแต่ 0 ถึง 2",
+    "config_search_provider_invalid": "ไม่รองรับผู้ให้บริการค้นหาเว็บรายนี้",
+    "config_search_key_needs_provider": "กรุณาเลือกผู้ให้บริการค้นหาเว็บสำหรับ API Key นี้"
   },
   "parking": {
     "notify": {
