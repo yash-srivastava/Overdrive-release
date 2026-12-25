@@ -600,8 +600,9 @@ public class ParkingControllerLifecycleTest {
         assertNull(controller.currentSession());
         ParkingHooks.onAccOff(1);          // the daemon's boot edge: ACC is OFF, same park
         await(() -> sid.equals(ParkingHooks.currentSessionId()), 3000);
+        // The row is saved right after the session is adopted.
+        await(() -> controller.store().getSession(sid).transitionGeneration == 1L, 3000);
         assertEquals(1, controller.store().countSessions());
-        assertEquals(1L, controller.store().getSession(sid).transitionGeneration);
     }
 
     @Test
