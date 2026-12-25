@@ -116,6 +116,31 @@ public class PhoneLinkTest {
     }
 
     @Test
+    public void aPhoneTheParkedCarHoldsWithoutCallsIsConnectedButCarriesNoAudio() {
+        PhoneLink.Inputs in = radioOn(0);
+        in.byd = Collections.emptyList();
+        in.parked = list(new PhoneLink.Device(A, "Pixel 8"));
+        PhoneLink.Snapshot s = PhoneLink.resolve(in);
+        assertTrue(s.known);
+        assertEquals("on", s.stateWord());
+        assertEquals("parked link", s.via);
+        assertEquals("Pixel 8", s.publishedName());
+        assertFalse(s.carriesAudio());
+
+        // A profile of any phone still comes first, and that one can carry audio.
+        in.proxies.put(PhoneLink.HEADSET_CLIENT, list(new PhoneLink.Device(B, "Galaxy")));
+        s = PhoneLink.resolve(in);
+        assertEquals("Galaxy", s.publishedName());
+        assertTrue(s.carriesAudio());
+
+        in.proxies.clear();
+        in.parked = Collections.emptyList();
+        s = PhoneLink.resolve(in);
+        assertEquals("off", s.stateWord());
+        assertFalse(s.carriesAudio());
+    }
+
+    @Test
     public void aStateWithoutAProxyTakesItsDeviceFromBydsListThenFromALivePairedLink() {
         PhoneLink.Inputs in = radioOn(0);
         in.states.put(PhoneLink.HEADSET_CLIENT, PhoneLink.CONNECTED);

@@ -229,7 +229,7 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
             com.overdrive.app.monitor.PhoneLink.Snapshot s = com.overdrive.app.monitor.PhoneLinkReader.read(
                     BluetoothAdapter.getDefaultAdapter(), null, true);
             if (!s.known) return AudioSourceRules.UNKNOWN;
-            return s.connected ? AudioSourceRules.YES : AudioSourceRules.NO;
+            return s.carriesAudio() ? AudioSourceRules.YES : AudioSourceRules.NO;
         } catch (Throwable t) {
             return AudioSourceRules.UNKNOWN;
         }
