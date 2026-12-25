@@ -12007,10 +12007,13 @@ public class BydDataCollector {
     /** Read the dedicated belt device. A real 0/1 is authoritative for the driver; the
      *  passenger value still goes through {@link PassengerSeatbeltTracker} (#1868). */
     static int readDedicatedSeatbeltState(Object device, int area) {
+        return sanitizeSeatbelt(readDedicatedSeatbeltRaw(device, area), false);
+    }
+
+    /** Preserve the raw SDK code for diagnostics before normalizing the belt state. */
+    static int readDedicatedSeatbeltRaw(Object device, int area) {
         Object value = BydDeviceHelper.callGetter(device, "getSafetyBeltStatus", area);
-        return value instanceof Number
-                ? sanitizeSeatbelt(((Number) value).intValue(), false)
-                : BydVehicleData.UNAVAILABLE;
+        return value instanceof Number ? ((Number) value).intValue() : Integer.MIN_VALUE;
     }
 
     /**
@@ -12240,8 +12243,8 @@ public class BydDataCollector {
     private int[] readSeatbeltPairUncached() {
         if (safetyBeltDevice == null && instrumentDevice == null) return null;
         try {
-            int driverRaw = Integer.MIN_VALUE;
-            int driver = readDedicatedSeatbeltState(safetyBeltDevice, 1);
+            int driverRaw = readDedicatedSeatbeltRaw(safetyBeltDevice, 1);
+            int driver = sanitizeSeatbelt(driverRaw, false);
             boolean driverDedicated = driver != BydVehicleData.UNAVAILABLE;
             // Driver best-effort INVALID(2)→UNBUCKLED mapping, DEBOUNCED. sanitizeSeatbelt with
             // driverBestEffort=true differs from the strict result ONLY in the INVALID(2) case
@@ -12272,8 +12275,8 @@ public class BydDataCollector {
                 }
             }
 
-            int passengerRaw = Integer.MIN_VALUE;
-            int passenger = readDedicatedSeatbeltState(safetyBeltDevice, 2);
+            int passengerRaw = readDedicatedSeatbeltRaw(safetyBeltDevice, 2);
+            int passenger = sanitizeSeatbelt(passengerRaw, false);
             boolean passengerDedicated = passenger != BydVehicleData.UNAVAILABLE;
             int passengerOccupant = BydVehicleData.UNAVAILABLE;
             PassengerSeatbeltTracker.Reading passengerReading = null;
@@ -12283,7 +12286,6 @@ public class BydDataCollector {
                 // 5 Sealion 7 it reads 1 (buckled) on an empty seat and 0 only once someone sits
                 // down. Apply the same session rule as the Instrument fallback (a 1 counts only
                 // after a closed-door 0), and report a confirmed-empty seat as unknown.
-                passengerRaw = passenger;
                 passengerOccupant = resolvePassengerOccupancy(
                         directFrontPassengerOccupancy(),
                         seatbeltReminderActive(REMINDER_BIT_PASSENGER),
