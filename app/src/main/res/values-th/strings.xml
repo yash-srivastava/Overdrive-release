@@ -106,7 +106,7 @@
     <string name="tailscale_proxy_warning">หากเปิดใช้งานโหมดนี้ MQTT จะไม่สามารถเชื่อมต่อ Broker สาธารณะ (เช่น HiveMQ, AWS IoT) ได้ — Tailscale จะทำงานเฉพาะในเครือข่าย Tailnet เท่านั้น การบันทึกจะทำให้ระบบเบื้องหลัง (Daemon) รีสตาร์ท</string>
     <!-- Camera ingestion mode selector (Default vs DiLink 4) -->
     <string name="camera_mode_title">โหมดการรับภาพจากกล้อง</string>
-    <string name="camera_mode_subtitle">เลือกรูปแบบที่ตรงกับหน้าจอกลางของคุณ ค่าเริ่มต้นจะรองรับ BYD ส่วนใหญ่ ส่วน DiLink 4 จำเป็นสำหรับรุ่นใหม่ (Han / Tang 2024+) ที่ระบบของรถส่งภาพรวม 4 มุมมาให้แล้ว</string>
+    <string name="camera_mode_subtitle">เลือกรูปแบบที่ตรงกับหน้าจอกลางของคุณ ค่าเริ่มต้นใช้ได้กับรถส่วนใหญ่ กรุณาเปลี่ยนเฉพาะเมื่อภาพวิดีโอแสดงผิดปกติ หรือเมื่อคู่มือการตั้งค่าแนะนำตัวเลือกอื่น</string>
     <string name="camera_mode_option_default">ค่าเริ่มต้น — รองรับ Seal, Atto, Dolphin (รถส่วนใหญ่)</string>
     <string name="camera_mode_option_dilink4">DiLink 4 — สำหรับ Han / Tang รุ่นใหม่</string>
     <string name="camera_mode_current_default">ปัจจุบัน: ค่าเริ่มต้น</string>
