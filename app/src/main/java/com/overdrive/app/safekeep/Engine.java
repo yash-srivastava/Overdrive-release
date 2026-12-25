@@ -40,6 +40,7 @@ final class Engine {
     static final List<String> ALL_LANES = Collections.unmodifiableList(Arrays.asList(
             "evidence", "archive", "trips", "tripExports", "settings"));
     private static final long TICK_MS = 30_000;
+    static final long AUTH_RETRY_MS = 3600_000L;
     private static final long RECORDER_RECHECK_MS = 5_000;
     /** Two minutes: in continuous Sentry an event lasts the whole park, and planning every 5 s then costs battery. */
     static final int RECORDER_RECHECKS = 24;
@@ -246,6 +247,12 @@ final class Engine {
             for (SafeKeepConfig.Destination d : c.destinations) known.add(d.id);
             for (String id : ledger.destIds()) if (!known.contains(id)) ledger.forgetDestination(id);
             for (SafeKeepConfig.Destination d : c.destinations) {
+                // Older versions held SFTP credentials indefinitely, even after a transient refusal.
+                Ledger.DestState st = destState(d.id);
+                if (d.enabled && migrateSftpAuthHold(d.type, st)) {
+                    ledger.saveDestState(d.id, st);
+                    ledger.undeferAuthRetries(d.id);
+                }
                 List<String> lanes = new ArrayList<>();
                 for (SafeKeepConfig.Route r : c.routes) if (r.destIds.contains(d.id)) lanes.add(r.lane.id);
                 if (!d.enabled) lanes.clear();
@@ -432,11 +439,15 @@ final class Engine {
             Destination drv = dests.get(d.id);
             if (!d.enabled || drv == null) continue;
             boolean wholeFileHold = eventActive && !drv.caps().resumable;
-            String hold = destWaitReason(destState(d.id), now);
+            Ledger.DestState ds = destState(d.id);
+            String hold = destWaitReason(ds, now);
             if (hold != null) {
                 whyOut[0] = hold;
                 continue;
             }
+            // After an auth refusal, let one transfer establish whether the credentials work again.
+            if ("auth_retry".equals(ds.state) && running.values().stream()
+                    .anyMatch(t -> d.id.equals(t.dcfg.id))) continue;
             boolean lan = lanReachable(d);
             // #1748: a LAN-only destination that isn't reachable now and would only be tried over
             // mobile data is held: not attempted, not a failure, resumed on a later plan.
@@ -588,10 +599,10 @@ final class Engine {
         return viaRoute.ok ? viaRoute : v;
     }
 
-    /** Null when the destination may be tried now; quota_full retries itself once its backoff ends. */
+    /** SFTP refusals and quota holds are retryable; OAuth relinking remains an explicit action. */
     static String destHold(Ledger.DestState ds, long now) {
         if (ds.backoffUntil > now) return "ok".equals(ds.state) ? "backoff" : "dest_" + ds.state;
-        if ("ok".equals(ds.state) || "quota_full".equals(ds.state)) return null;
+        if ("ok".equals(ds.state) || "quota_full".equals(ds.state) || "auth_retry".equals(ds.state)) return null;
         return "dest_" + ds.state;
     }
 
@@ -837,6 +848,11 @@ final class Engine {
         long delay = planDelayMs(idlePlans, recorderWaits);
         long deferred = ledger.earliestDeferred(now);
         if (deferred > now) delay = Math.max(5_000, Math.min(delay, deferred - now + 250));
+        for (SafeKeepConfig.Destination d : cfg.destinations) {
+            if (!d.enabled) continue;
+            long until = destState(d.id).backoffUntil;
+            if (until > now) delay = Math.min(delay, until - now + 250);
+        }
         if (pausedUntil > now && pausedUntil != Long.MAX_VALUE) delay = Math.min(delay, pausedUntil - now + 250);
         try {
             tick = ctl.schedule(this::wake, delay, TimeUnit.MILLISECONDS);
@@ -939,6 +955,32 @@ final class Engine {
         }
     }
 
+    static boolean migrateSftpAuthHold(String type, Ledger.DestState state) {
+        if (!"sftp".equals(type) || !"needs_auth".equals(state.state)) return false;
+        state.state = "auth_retry";
+        state.backoffUntil = 0;
+        state.networkBackoffUntil = 0;
+        return true;
+    }
+
+    static String authFailureState(String type) {
+        return "sftp".equals(type) ? "auth_retry" : "needs_auth";
+    }
+
+    static long authRetryDeadline(Ledger.DestState state, long now) {
+        // Concurrent failures during the same hold must not keep pushing the retry away.
+        return "auth_retry".equals(state.state) && state.backoffUntil > now
+                ? state.backoffUntil : now + AUTH_RETRY_MS;
+    }
+
+    synchronized long recordAuthFailure(String id, String error, long now) {
+        SafeKeepConfig.Destination dest = cfg.destination(id);
+        String state = authFailureState(dest == null ? null : dest.type);
+        long retryAt = authRetryDeadline(destState(id), now);
+        setDestState(id, state, error, "auth_retry".equals(state) ? retryAt : 0);
+        return retryAt;
+    }
+
     synchronized void setDestState(String id, String state, String error, long backoffUntil) {
         Ledger.DestState d = destState(id);
         boolean changed = !state.equals(d.state);
@@ -982,7 +1024,13 @@ final class Engine {
     }
 
     static boolean extendNetworkBackoff(Ledger.DestState d, long until, long now, String waitReason) {
-        if (!"ok".equals(d.state) || until <= d.backoffUntil) return false;
+        if (until <= d.backoffUntil) return false;
+        // A later connection failure after the auth hold expired is now a network problem.
+        if ("auth_retry".equals(d.state) && d.backoffUntil <= now) {
+            d.state = "ok";
+            d.lastError = null;
+        }
+        if (!"ok".equals(d.state)) return false;
         // Never take ownership of an active hold of unknown or non-network origin.
         if (d.backoffUntil > now && !ownsNetworkBackoff(d)) return false;
         d.networkBackoffReason = waitReason;
@@ -1006,6 +1054,9 @@ final class Engine {
         Ledger.DestState d = destState(id);
         long now = System.currentTimeMillis();
         boolean wasBad = !"ok".equals(d.state);
+        if ("auth_retry".equals(d.state) || "needs_auth".equals(d.state)) {
+            ledger.undeferAuthRetries(id);
+        }
         if (wasBad || now - d.lastOkAt > 60_000) {
             d.state = "ok";
             d.lastOkAt = now;
@@ -1185,7 +1236,14 @@ final class Engine {
                     .put("enabled", d.enabled).put("state", d.enabled ? st.state : "disabled")
                     .put("lastOkAt", st.lastOkAt).put("encrypted", d.encrypt);
             if (st.lastError != null) j.put("lastError", st.lastError);
-            if (st.backoffUntil > now) j.put("backoffUntil", st.backoffUntil);
+            long until = st.backoffUntil;
+            if (until > now) {
+                j.put("backoffUntil", until);
+                if (d.enabled) {
+                    j.put("retryInSeconds", (until - now + 999L) / 1000L);
+                    j.put("waitReason", destWaitReason(st, now));
+                }
+            }
             if (st.quotaTotal > 0) j.put("quota", new JSONObject().put("used", st.quotaUsed).put("total", st.quotaTotal));
             ds.put(j);
         }

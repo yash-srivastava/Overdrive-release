@@ -22,7 +22,7 @@ const elements = {};
     assert.ok(html.includes('id="' + id + '"'));
     elements[id] = node();
 });
-assert.ok(html.includes('safekeep-dashboard.js?v=3'));
+assert.ok(html.includes('safekeep-dashboard.js?v=4'));
 const cardMarkup = html.match(/<article[^>]*id="dashSafeKeep"[\s\S]*?<\/article>/)[0];
 assert.ok(html.indexOf(cardMarkup) > html.indexOf('id="dashCards"'));
 assert.match(cardMarkup, /data-card-id="safekeep"/);
@@ -32,8 +32,8 @@ assert.match(html, /\.dash-grid > \.dash-safekeep-card\s*\{\s*grid-column:\s*1 \
 assert.match(html, /\.dash-safekeep-card\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
 assert.match(cardMarkup, /class="dash-charge-chip" role="status"/);
 assert.match(cardMarkup, /class="dash-primary-btn dash-tile-link"/);
-assert.ok(html.includes('safekeep-common.js?v=4'));
-assert.ok(html.indexOf('safekeep-common.js?v=4') < html.indexOf('safekeep-dashboard.js?v=3'));
+assert.ok(html.includes('safekeep-common.js?v=5'));
+assert.ok(html.indexOf('safekeep-common.js?v=5') < html.indexOf('safekeep-dashboard.js?v=4'));
 assert.ok(html.includes('BYD.safeKeepDashboard.init()'));
 
 const timers = new Map();
@@ -125,6 +125,25 @@ function delay() {
         assert.equal(elements.dashSafeKeepReason.textContent, state === 'needs_auth'
             ? 'Sign-in expired — reconnect the storage' : 'Storage is full');
     }
+    dash.refresh();
+    await reply({ ...active, state: 'waiting', reason: 'dest_auth_retry', current: [],
+        destinations: [{ id: 'd', state: 'auth_retry', waitReason: 'dest_auth_retry', retryInSeconds: 3570 }] });
+    assert.equal(elements.dashSafeKeepState.textContent, 'CHECK');
+    assert.equal(elements.dashSafeKeepReason.textContent,
+        'SFTP login rejected — will retry automatically · Retry eligible in 3570s');
+    dash.refresh();
+    await reply({ ...active, state: 'waiting', reason: 'dest_auth_retry', current: [],
+        destinations: [{ id: 'd', state: 'auth_retry', retryInSeconds: 0 }] });
+    assert.equal(elements.dashSafeKeepReason.textContent, 'SFTP login rejected — will retry automatically');
+    dash.refresh();
+    await reply({ ...active, state: 'waiting', reason: 'NETWORK', current: [],
+        destinations: [{ id: 'other', state: 'ok', waitReason: 'backoff', retryInSeconds: 5 },
+            { id: 'd', state: 'ok', waitReason: 'NETWORK', retryInSeconds: 27 }] });
+    assert.equal(elements.dashSafeKeepReason.textContent, 'Connection problem; retrying · Retry eligible in 27s');
+    dash.refresh();
+    await reply({ ...active, state: 'waiting', reason: 'waiting_wifi', current: [],
+        destinations: [{ id: 'd', state: 'ok', waitReason: 'NETWORK', retryInSeconds: 27 }] });
+    assert.equal(elements.dashSafeKeepReason.textContent, 'Waiting for Wi-Fi');
     dash.refresh();
     await reply({ ...active, backlog: { evidence: { count: 2, failed: 1 } } });
     assert.equal(elements.dashSafeKeepState.textContent, 'CHECK');

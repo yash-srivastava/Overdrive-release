@@ -496,8 +496,10 @@ final class Transfer implements Runnable {
                 }
                 return;
             case AUTH_EXPIRED:
-                engine.setDestState(dcfg.id, "needs_auth", e.getMessage(), 0);
-                ledger.markRetry(item.id, "needs_auth", e.getMessage(), now + 3600_000L, false);
+                synchronized (engine) {
+                    long retryAt = engine.recordAuthFailure(dcfg.id, e.getMessage(), now);
+                    ledger.markRetry(item.id, Engine.authFailureState(dcfg.type), e.getMessage(), retryAt, false);
+                }
                 break;
             case QUOTA_FULL:
                 engine.setDestState(dcfg.id, "quota_full", e.getMessage(), now + 30 * 60_000L);

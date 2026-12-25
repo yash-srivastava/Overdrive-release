@@ -57,6 +57,8 @@ window.SafeKeepCommon = (function () {
             rate_limited: t('safekeep.r_rate_limited', 'Storage asked us to slow down; retrying'),
             dest_needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
             needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
+            dest_auth_retry: t('safekeep.r_auth_retry', 'SFTP login rejected — will retry automatically'),
+            auth_retry: t('safekeep.r_auth_retry', 'SFTP login rejected — will retry automatically'),
             dest_quota_full: t('safekeep.r_quota_full', 'Storage is full'),
             quota_full: t('safekeep.r_quota_full', 'Storage is full'),
             LOCAL_IO: t('safekeep.r_local_io', 'Waiting for the SD card / file'),
@@ -78,5 +80,24 @@ window.SafeKeepCommon = (function () {
         return Object.prototype.hasOwnProperty.call(m, code) ? m[code] : String(code).replace(/_/g, ' ');
     }
 
-    return { t: t, fmtBytes: fmtBytes, reasonText: reasonText };
+    // The daemon computes the relative delay, so the browser's clock and timezone do not matter.
+    function retryText(dest) {
+        var seconds = dest && dest.retryInSeconds;
+        return typeof seconds === 'number' && isFinite(seconds) && seconds > 0
+            ? t('safekeep.retry_in_seconds', 'Retry eligible in {n}s', { n: BYD.units.num(Math.ceil(seconds), 0) }) : '';
+    }
+
+    function statusReason(status, code, dest) {
+        var text = reasonText(code);
+        if (!dest && code) {
+            (status.destinations || []).forEach(function (d) {
+                if (d && d.waitReason === code && d.retryInSeconds > 0
+                        && (!dest || d.retryInSeconds < dest.retryInSeconds)) dest = d;
+            });
+        }
+        var retry = retryText(dest);
+        return text && retry ? text + ' · ' + retry : text;
+    }
+
+    return { t: t, fmtBytes: fmtBytes, reasonText: reasonText, retryText: retryText, statusReason: statusReason };
 }());
