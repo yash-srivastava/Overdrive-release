@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">ADBの設定は有効です。認証済みADB接続は確認できていません。</string>
     <string name="settings_adb_recovery_setting_failed">ADBの設定を有効にして確認できませんでした。ファームウェアが変更を拒否している可能性があります。</string>
     <string name="settings_adb_recovery_save_failed">自動復元の設定を保存できませんでした。ADBを確認して再試行してください。</string>
+    <string name="settings_adb_keys_kept">通常、Androidはポート5555を1週間使っていないADBキーを忘れます。このヘッドユニットではポートが閉じられたままのため、OverDriveがこれをオフにしました。許可済みのパソコンもすべて許可されたままになります。</string>
+    <string name="settings_adb_off_title">自動復旧をオフにしますか？</string>
+    <string name="settings_adb_off_body">Androidは、ポート5555を1週間使っていないADBキーを再び忘れるようになります。OverDriveのキーがすぐに消えることがあり、元に戻すにはADBの設定をやり直す必要があります。</string>
 </resources>

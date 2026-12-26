@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">Cài đặt ADB đã được bật. Chưa xác nhận được kết nối ADB đã xác thực.</string>
     <string name="settings_adb_recovery_setting_failed">Không thể bật và xác minh cài đặt ADB. Firmware có thể từ chối thay đổi này.</string>
     <string name="settings_adb_recovery_save_failed">Không thể lưu tùy chọn khôi phục tự động. Kiểm tra ADB rồi thử lại.</string>
+    <string name="settings_adb_keys_kept">Bình thường, Android quên khóa ADB không dùng cổng 5555 trong một tuần. OverDrive đã tắt việc này vì màn hình xe này luôn đóng cổng đó. Mọi máy tính bạn đã cho phép cũng vẫn được cho phép.</string>
+    <string name="settings_adb_off_title">Tắt tự động khôi phục?</string>
+    <string name="settings_adb_off_body">Khi đó Android lại quên các khóa ADB không dùng cổng 5555 trong một tuần. Khóa của OverDrive có thể mất ngay, và chỉ khi thiết lập lại ADB mới có lại được.</string>
 </resources>

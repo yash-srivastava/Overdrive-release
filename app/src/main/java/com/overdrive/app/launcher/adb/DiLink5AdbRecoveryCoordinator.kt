@@ -95,6 +95,9 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         fun tlsShellInUse(): Boolean = false
         /** One of them gets an answer right now. Blocks for a moment. */
         fun tlsShellAnswers(): Boolean = false
+        /** How long Android remembers an allowed ADB key without a connection over port 5555: ms, null for its own week. */
+        fun keyLifetime(): String? = null
+        fun writeKeyLifetime(value: String?): Boolean = false
         /** One line for the log an owner can send. */
         fun log(line: String) {}
     }
@@ -158,6 +161,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     private val manualPendingLock = Any()
     private val generation = AtomicLong(SecureRandom().nextLong() and Long.MAX_VALUE)
     private val automaticPendingLock = Any()
+    private val keysLock = Any()
     private val automaticPendingScopes = LinkedHashSet<String>()
     private val automaticDrainScheduled = AtomicBoolean(false)
     private val invalidationListeners =
@@ -561,8 +565,47 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         if (!enabled) {
             synchronized(automaticPendingLock) { automaticPendingScopes.clear() }
             cancel(Owner.AUTOMATIC)
+            if (saved) letKeysExpireAgain()
         }
         return saved
+    }
+
+    /** With automatic restore off, Android forgets keys as it did before [keepKeys]: this app's perhaps at once. */
+    fun keepsKeys(): Boolean = try {
+        loadState().keyLifetimeBefore != null && gateway.keyLifetime() == KEYS_FOR_GOOD
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Android forgets an allowed key that made no connection over port 5555 for a week; wireless ones don't count. Where that
+     * port stays closed, automatic restore would lose its key for good, so it switches that off, for every allowed key.
+     */
+    private fun keepKeys() {
+        try {
+            synchronized(keysLock) {
+                val before = gateway.keyLifetime()
+                if (before == KEYS_FOR_GOOD || !loadState().automaticRestore) return
+                // Noted first, so that a change cut off half-way can still be undone.
+                if (store.noteKeysKept(before ?: DiLink5AdbRecoveryStateStore.UNSET) && !gateway.writeKeyLifetime(KEYS_FOR_GOOD)) {
+                    store.noteKeysKept(null)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun letKeysExpireAgain() {
+        try {
+            synchronized(keysLock) {
+                val before = loadState().keyLifetimeBefore ?: return
+                // Not when somebody has set another time since.
+                if (gateway.keyLifetime() != KEYS_FOR_GOOD ||
+                    gateway.writeKeyLifetime(before.takeUnless { it == DiLink5AdbRecoveryStateStore.UNSET })
+                ) store.noteKeysKept(null)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun setDialogAutoConfirm(enabled: Boolean): Boolean {
@@ -1043,7 +1086,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         // only restart adbd and stop the helpers started over it. An owner's request still tries when
         // nothing answers there.
         if (gateway.tlsShellInUse() && (session.owner == Owner.AUTOMATIC || gateway.tlsShellAnswers())) {
-            return restoredOverTls
+            return restoredOverTls()
         }
         val first = gateway.discover(session.cancelled, includeProperty = true)
         if (first is DiLink5AdbRecoveryDiscovery.Result.Cancelled) return Result(Outcome.CANCELLED)
@@ -1079,13 +1122,16 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     }
 
     /** adbd accepted this app's key, on its wireless port instead of 5555. */
-    private val restoredOverTls = Result(Outcome.RESTORED, authenticated = true)
+    private fun restoredOverTls(): Result {
+        keepKeys()
+        return Result(Outcome.RESTORED, authenticated = true)
+    }
 
     private fun completePostOpen(session: Session): Result {
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
         if (!proveFreshClassicAfterRestart(session)) {
             // Firmware that blocks 5555: keep wireless debugging on, shell commands run over it.
-            return if (sessionFresh(session) && gateway.useTlsShellAfterRefusal()) restoredOverTls
+            return if (sessionFresh(session) && gateway.useTlsShellAfterRefusal()) restoredOverTls()
             else Result(Outcome.TRANSPORT_FAILURE, detail = "neither port 5555 nor wireless debugging answers")
         }
         return restoredClassic(session)
@@ -1429,6 +1475,10 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             false
         }
 
+        override fun keyLifetime(): String? = Settings.Global.getString(context.contentResolver, KEY_LIFETIME_SETTING)
+        override fun writeKeyLifetime(value: String?): Boolean =
+            Settings.Global.putString(context.contentResolver, KEY_LIFETIME_SETTING, value)
+
         override fun log(line: String) {
             LogManager.getInstance().info("AdbRecovery", line)
             AdbRecoveryManager.restoreLog.add(line)
@@ -1588,6 +1638,9 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
 
     companion object {
         private const val WIRELESS_SETTING = "adb_wifi_enabled"
+        private const val KEY_LIFETIME_SETTING = "adb_allowed_connection_time"
+        /** What Developer options write for "Disable adb authorization timeout". */
+        private const val KEYS_FOR_GOOD = "0"
         private const val AUTOMATIC_SCOPE_ANY = "<current-network>"
         private const val EPHEMERAL_NETWORK_PREFIX = "ephemeral:"
         private const val SETTING_SETTLE_MS = 1_500L

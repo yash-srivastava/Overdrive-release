@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">De ADB-instelling is ingeschakeld. Een geauthenticeerde ADB-verbinding is niet bevestigd.</string>
     <string name="settings_adb_recovery_setting_failed">De ADB-instelling kon niet worden ingeschakeld en gecontroleerd. De firmware kan de wijziging weigeren.</string>
     <string name="settings_adb_recovery_save_failed">De voorkeur voor automatisch herstel kon niet worden opgeslagen. Controleer ADB en probeer het opnieuw.</string>
+    <string name="settings_adb_keys_kept">Normaal vergeet Android een ADB-sleutel die poort 5555 een week niet heeft gebruikt. OverDrive heeft dat uitgezet, omdat deze head-unit de poort gesloten houdt. Ook elke computer die je hebt toegestaan, blijft toegestaan.</string>
+    <string name="settings_adb_off_title">Automatisch herstellen uitschakelen?</string>
+    <string name="settings_adb_off_body">Android vergeet dan weer ADB-sleutels die poort 5555 een week niet hebben gebruikt. De sleutel van OverDrive kan meteen weg zijn, en alleen een nieuwe ADB-configuratie brengt hem terug.</string>
 </resources>

@@ -40,6 +40,10 @@ class AdbRecoveryLifecycleContractTest {
         assertTrue(source.contains("onAutomaticRestoreChanged(enabled)"))
         assertTrue(source.contains("settings_dilink5_adb_enable_confirm_body"))
         assertTrue(source.contains("settings_adb_recovery_confirm_body"))
+        // Switching off can cost OverDrive its key at once (keepsKeys): only the answer to that question may do it.
+        val off = source.substring(source.indexOf("private fun onAutomaticRestoreChanged"), source.indexOf("private fun switchAutomaticRestoreOff"))
+        assertTrue(off.contains("if (recovery.keepsKeys())"))
+        assertFalse(off.contains("setAutomaticRestore(false)"))
         assertTrue(source.contains("recoveryControlExecutor().execute"))
         assertTrue(source.contains("Thread(r, \"AdbRecoveryControl\")"))
         val manualStart = source.indexOf("private fun confirmAdbRecovery()")

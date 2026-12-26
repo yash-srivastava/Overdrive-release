@@ -2129,6 +2129,57 @@ class DiLink5AdbRecoveryCoordinatorTest {
         assertEquals(1, gateway.setting)
     }
 
+    /** Android forgets an allowed key after a week without port 5555; wireless connections don't count for it. */
+    @Test(timeout = 10_000) fun aKeyThatOnlyGetsInWirelesslyIsNotForgotten() {
+        fun car(portOpens: Boolean, automatic: Boolean = true, lifetime: String? = null) = FakeGateway().apply {
+            setting = 0; freshClassic = portOpens; portStaysRefused = !portOpens; keyLifetime = lifetime
+        } to FakeStore().apply { snapshot = snapshot.copy(automaticRestore = automatic) }
+
+        for (before in listOf(null, "2592000000")) {
+            val (gateway, store) = car(portOpens = false, lifetime = before)
+            val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock())
+            assertFalse(coordinator.keepsKeys())
+            coordinator.runAutomatic()
+            assertEquals("0", gateway.keyLifetime)
+            assertTrue(coordinator.keepsKeys())
+            assertTrue(coordinator.setAutomaticRestore(false))
+            assertEquals("the switch puts it back as it was", before, gateway.keyLifetime)
+            assertFalse(coordinator.keepsKeys())
+        }
+
+        val (open, openStore) = car(portOpens = true)
+        DiLink5AdbRecoveryCoordinator(open, openStore, FakeClock()).runAutomatic()
+        assertEquals("port 5555 came back, which keeps the key fresh", null, open.keyLifetime)
+
+        val (byHand, byHandStore) = car(portOpens = false, automatic = false)
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.RESTORED,
+            DiLink5AdbRecoveryCoordinator(byHand, byHandStore, FakeClock()).recoverManual().outcome)
+        assertEquals("only with automatic restore", null, byHand.keyLifetime)
+
+        val (own, ownStore) = car(portOpens = false, lifetime = "0")
+        val untouched = DiLink5AdbRecoveryCoordinator(own, ownStore, FakeClock())
+        untouched.runAutomatic()
+        assertFalse(untouched.keepsKeys())
+        untouched.setAutomaticRestore(false)
+        assertEquals("the owner's own choice stays", "0", own.keyLifetime)
+
+        val (changed, changedStore) = car(portOpens = false)
+        val later = DiLink5AdbRecoveryCoordinator(changed, changedStore, FakeClock())
+        later.runAutomatic()
+        changed.keyLifetime = "86400000"
+        assertFalse("somebody set another time since", later.keepsKeys())
+        later.setAutomaticRestore(false)
+        assertEquals("86400000", changed.keyLifetime)
+
+        val (refuses, refusesStore) = car(portOpens = false)
+        refuses.keyLifetimeWritable = false
+        val without = DiLink5AdbRecoveryCoordinator(refuses, refusesStore, FakeClock())
+        without.runAutomatic()
+        assertEquals("the restore itself doesn't depend on it",
+            DiLink5AdbRecoveryCoordinator.Outcome.RESTORED, without.lastAutomaticResult()?.outcome)
+        assertEquals(null, refusesStore.snapshot.keyLifetimeBefore)
+    }
+
     @Test(timeout = 10_000) fun firmwareThatOpensPort5555ForTheSettingCountsAsRestored() {
         fun run(reached: AdbTlsTransport.Result?, opens: Boolean): Triple<FakeGateway, FakeStore, DiLink5AdbRecoveryCoordinator.Outcome?> {
             val gateway = FakeGateway().apply {
@@ -2402,6 +2453,10 @@ class DiLink5AdbRecoveryCoordinatorTest {
         /** How often the dialog helper is asked for before it runs. */
         var helperAbsentFor = 0
         override fun dialogHelperReady() = helperAbsentFor-- <= 0
+        var keyLifetime: String? = null
+        var keyLifetimeWritable = true
+        override fun keyLifetime(): String? = keyLifetime
+        override fun writeKeyLifetime(value: String?): Boolean { if (keyLifetimeWritable) keyLifetime = value; return keyLifetimeWritable }
         /** BYD's older firmware opens port 5555 for the setting, and starts no wireless debugging. */
         var settingOpensClassic = false
         var noListener = false
@@ -2568,6 +2623,9 @@ class DiLink5AdbRecoveryCoordinatorTest {
         }
         override fun setAutomaticRestore(enabled: Boolean): Boolean {
             snapshot = snapshot.copy(automaticRestore = enabled); return true
+        }
+        override fun noteKeysKept(lifetimeBefore: String?): Boolean {
+            snapshot = snapshot.copy(keyLifetimeBefore = lifetimeBefore); return true
         }
         override fun noteRestoredOn(networkId: String?): Boolean {
             snapshot = snapshot.copy(restoredNetwork = networkId); return true

@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">إعداد ADB مفعّل. لم يتم تأكيد اتصال ADB موثّق الهوية.</string>
     <string name="settings_adb_recovery_setting_failed">تعذّر تمكين إعداد ADB والتحقق منه. قد يرفض البرنامج الثابت هذا التغيير.</string>
     <string name="settings_adb_recovery_save_failed">تعذّر حفظ خيار الاستعادة التلقائية. تحقق من ADB وحاول مجددًا.</string>
+    <string name="settings_adb_keys_kept">عادةً ينسى Android مفتاح ADB الذي لم يستخدم المنفذ 5555 لمدة أسبوع. أوقف OverDrive ذلك لأن وحدة الرأس هذه تُبقي المنفذ مغلقًا. ويبقى كل حاسوب سمحت له مسموحًا به أيضًا.</string>
+    <string name="settings_adb_off_title">هل تريد إيقاف الاستعادة التلقائية؟</string>
+    <string name="settings_adb_off_body">سيعود Android إلى نسيان مفاتيح ADB التي لم تستخدم المنفذ 5555 لمدة أسبوع. قد يختفي مفتاح OverDrive فورًا، ولن يعود إلا بإعداد ADB من جديد.</string>
 </resources>

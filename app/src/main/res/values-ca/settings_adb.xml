@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">L’ajust d’ADB està activat. No s’ha confirmat cap connexió ADB autenticada.</string>
     <string name="settings_adb_recovery_setting_failed">No s’ha pogut activar i verificar l’ajust d’ADB. El firmware pot rebutjar el canvi.</string>
     <string name="settings_adb_recovery_save_failed">No s’ha pogut desar la preferència de recuperació automàtica. Comprova ADB i torna-ho a provar.</string>
+    <string name="settings_adb_keys_kept">Normalment, Android oblida una clau ADB que no ha fet servir el port 5555 durant una setmana. OverDrive ho ha desactivat, perquè aquesta unitat principal manté el port tancat. Tots els ordinadors que has autoritzat també continuen autoritzats.</string>
+    <string name="settings_adb_off_title">Vols desactivar la restauració automàtica?</string>
+    <string name="settings_adb_off_body">Android tornarà a oblidar les claus ADB que no hagin fet servir el port 5555 durant una setmana. La d’OverDrive pot desaparèixer de seguida, i només una nova configuració d’ADB la recupera.</string>
 </resources>

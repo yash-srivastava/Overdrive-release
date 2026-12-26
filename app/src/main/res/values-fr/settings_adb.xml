@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">Le réglage ADB est activé. Aucune connexion ADB authentifiée n’a été confirmée.</string>
     <string name="settings_adb_recovery_setting_failed">Le réglage ADB n’a pas pu être activé et vérifié. Ce firmware peut refuser la modification.</string>
     <string name="settings_adb_recovery_save_failed">La préférence de récupération automatique n’a pas pu être enregistrée. Vérifiez ADB et réessayez.</string>
+    <string name="settings_adb_keys_kept">Normalement, Android oublie une clé ADB qui n’a pas utilisé le port 5555 pendant une semaine. OverDrive a désactivé cela, car cet écran multimédia garde le port fermé. Chaque ordinateur que vous avez autorisé reste aussi autorisé.</string>
+    <string name="settings_adb_off_title">Désactiver la restauration automatique ?</string>
+    <string name="settings_adb_off_body">Android oublie alors de nouveau les clés ADB qui n’ont pas utilisé le port 5555 pendant une semaine. La clé d’OverDrive peut disparaître aussitôt, et seule une nouvelle configuration ADB la rétablit.</string>
 </resources>

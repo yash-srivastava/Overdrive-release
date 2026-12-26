@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">Die ADB-Einstellung ist aktiviert. Eine authentifizierte ADB-Verbindung wurde nicht bestätigt.</string>
     <string name="settings_adb_recovery_setting_failed">Die ADB-Einstellung konnte nicht aktiviert und überprüft werden. Die Firmware kann die Änderung ablehnen.</string>
     <string name="settings_adb_recovery_save_failed">Die Einstellung zur automatischen Wiederherstellung konnte nicht gespeichert werden. Prüfe ADB und versuche es erneut.</string>
+    <string name="settings_adb_keys_kept">Android vergisst einen ADB-Schlüssel normalerweise, wenn er Port 5555 eine Woche lang nicht benutzt hat. OverDrive hat das ausgeschaltet, weil diese Head-Unit den Port geschlossen hält. Auch jeder Computer, den du zugelassen hast, bleibt zugelassen.</string>
+    <string name="settings_adb_off_title">Automatische Wiederherstellung ausschalten?</string>
+    <string name="settings_adb_off_body">Android vergisst dann wieder ADB-Schlüssel, die Port 5555 eine Woche lang nicht benutzt haben. Der Schlüssel von OverDrive kann sofort weg sein, und nur eine neue ADB-Einrichtung bringt ihn zurück.</string>
 </resources>

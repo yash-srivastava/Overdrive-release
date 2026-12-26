@@ -21,6 +21,11 @@ interface AdbRecoveryStateStore {
     fun clearOwnership(generation: Long): Boolean
     /** The network ADB was last restored on, or null once Android asks about it again. */
     fun noteRestoredOn(networkId: String?): Boolean = true
+    /**
+     * How long Android remembered ADB keys before OverDrive made it for good ([DiLink5AdbRecoveryStateStore.UNSET]: its own
+     * week), or null once that is back.
+     */
+    fun noteKeysKept(lifetimeBefore: String?): Boolean = true
 }
 
 class DiLink5AdbRecoveryStateStore internal constructor(
@@ -67,6 +72,8 @@ class DiLink5AdbRecoveryStateStore internal constructor(
         val automaticRestoreByDefault: Boolean = false,
         /** Android lets wireless debugging in here without asking: ADB was restored on it before. */
         val restoredNetwork: String? = null,
+        /** See [AdbRecoveryStateStore.noteKeysKept]. */
+        val keyLifetimeBefore: String? = null,
     ) {
         val hasSettingOwnershipJournal: Boolean
             get() = ownershipJournalInvalid || settingOwnerGeneration != null ||
@@ -113,6 +120,7 @@ class DiLink5AdbRecoveryStateStore internal constructor(
             ownershipJournalInvalid = !cleared && !complete,
             automaticRestoreByDefault = byDefault,
             restoredNetwork = section.optString(RESTORED_NETWORK, "").ifBlank { null },
+            keyLifetimeBefore = section.optString(KEY_LIFETIME_BEFORE, "").ifBlank { null },
         )
     }
 
@@ -172,6 +180,9 @@ class DiLink5AdbRecoveryStateStore internal constructor(
     override fun noteRestoredOn(networkId: String?): Boolean =
         update(JSONObject().put(RESTORED_NETWORK, networkId.orEmpty()))
 
+    override fun noteKeysKept(lifetimeBefore: String?): Boolean =
+        update(JSONObject().put(KEY_LIFETIME_BEFORE, lifetimeBefore.orEmpty()))
+
     override fun clearExhaustion(): Boolean = update(JSONObject()
         .put("retryVerdict", "")
         .put("exhaustedNetwork", ""))
@@ -207,6 +218,8 @@ class DiLink5AdbRecoveryStateStore internal constructor(
         private const val AUTOMATIC_RESTORE_CHOSEN = "automaticRestoreChosen"
         private const val CLASSIC_FALLBACK_BOOT = "classicFallbackBoot"
         private const val RESTORED_NETWORK = "restoredNetwork"
+        private const val KEY_LIFETIME_BEFORE = "keyLifetimeBefore"
+        internal const val UNSET = "unset"
         /** Unified-config token a DiLink 5 restore writes when the backup turns automatic restore off. */
         internal const val RESTORE_TURN_OFF = "restoreTurnOff"
         internal const val RESTORE_TURN_OFF_HANDLED = "restoreTurnOffHandled"

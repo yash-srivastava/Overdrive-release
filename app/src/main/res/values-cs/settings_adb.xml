@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">Nastavení ADB je zapnuté. Autentizované připojení ADB nebylo potvrzeno.</string>
     <string name="settings_adb_recovery_setting_failed">Nastavení ADB se nepodařilo zapnout a ověřit. Firmware může změnu odmítat.</string>
     <string name="settings_adb_recovery_save_failed">Volbu automatické obnovy se nepodařilo uložit. Zkontrolujte ADB a zkuste to znovu.</string>
+    <string name="settings_adb_keys_kept">Android běžně zapomene klíč ADB, který týden nepoužil port 5555. OverDrive to vypnul, protože tato hlavní jednotka nechává port zavřený. Povolený zůstává i každý počítač, který jste povolili.</string>
+    <string name="settings_adb_off_title">Vypnout automatickou obnovu?</string>
+    <string name="settings_adb_off_body">Android pak bude znovu zapomínat klíče ADB, které týden nepoužily port 5555. Klíč OverDrive může zmizet hned a vrátí ho jen nová konfigurace ADB.</string>
 </resources>

@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">เปิดการตั้งค่า ADB แล้ว แต่ยังไม่ได้ยืนยันการเชื่อมต่อ ADB ที่ผ่านการตรวจสอบสิทธิ์</string>
     <string name="settings_adb_recovery_setting_failed">ไม่สามารถเปิดและตรวจสอบการตั้งค่า ADB ได้ เฟิร์มแวร์อาจปฏิเสธการเปลี่ยนแปลง</string>
     <string name="settings_adb_recovery_save_failed">บันทึกตัวเลือกการกู้คืนอัตโนมัติไม่ได้ ตรวจสอบ ADB แล้วลองอีกครั้ง</string>
+    <string name="settings_adb_keys_kept">ปกติ Android จะลืมคีย์ ADB ที่ไม่ได้ใช้พอร์ต 5555 นานหนึ่งสัปดาห์ OverDrive ปิดการทำงานนี้ไว้ เพราะหน้าจอกลางนี้ปิดพอร์ตดังกล่าว คอมพิวเตอร์ทุกเครื่องที่คุณเคยอนุญาตจะยังได้รับอนุญาตต่อไปด้วย</string>
+    <string name="settings_adb_off_title">ปิดการกู้คืนอัตโนมัติไหม</string>
+    <string name="settings_adb_off_body">Android จะกลับมาลืมคีย์ ADB ที่ไม่ได้ใช้พอร์ต 5555 นานหนึ่งสัปดาห์ คีย์ของ OverDrive อาจหายไปทันที และต้องตั้งค่า ADB ใหม่เท่านั้นจึงจะได้คืนมา</string>
 </resources>

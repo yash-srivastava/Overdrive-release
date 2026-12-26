@@ -64,6 +64,7 @@ class SettingsAdbFragment : Fragment() {
     private lateinit var btnAdbAdvancedTools: MaterialButton
     private lateinit var tvAdbOperationSummary: TextView
     private lateinit var tvAdbRecoveryAvailability: View
+    private lateinit var tvAdbKeysKept: View
     private var advancedExpanded = false
     private var adbIoExecutor: ExecutorService? = null
     private var recoveryControlExecutor: ExecutorService? = null
@@ -92,6 +93,7 @@ class SettingsAdbFragment : Fragment() {
         btnAdbAdvancedTools = view.findViewById(R.id.btnAdbAdvancedTools)
         tvAdbOperationSummary = view.findViewById(R.id.tvAdbOperationSummary)
         tvAdbRecoveryAvailability = view.findViewById(R.id.tvAdbRecoveryAvailability)
+        tvAdbKeysKept = view.findViewById(R.id.tvAdbKeysKept)
         advancedExpanded = savedInstanceState?.getBoolean(KEY_ADVANCED, false) ?: false
         btnAdbAdvancedTools.setOnClickListener {
             advancedExpanded = !advancedExpanded
@@ -260,6 +262,7 @@ class SettingsAdbFragment : Fragment() {
                 recoveryOwned = AdbRecoveryManager.get(app).hasManualRecoveryOwner(),
             )
             val recovery = DiLink5AdbRecoveryCoordinator.get(app).recoverySettingsSnapshot()
+            val keysKept = availability.tls && DiLink5AdbRecoveryCoordinator.get(app).keepsKeys()
             val settingsPermission = app.checkSelfPermission(
                 android.Manifest.permission.WRITE_SECURE_SETTINGS,
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -283,6 +286,7 @@ class SettingsAdbFragment : Fragment() {
                 groupAdbManualTools.visibility = if (manualAvailable) View.VISIBLE else View.GONE
                 groupAdbManualAdvanced.visibility = if (manualAvailable) View.VISIBLE else View.GONE
                 tvAdbRecoveryAvailability.visibility = if (settingsPermission) View.GONE else View.VISIBLE
+                tvAdbKeysKept.visibility = if (keysKept) View.VISIBLE else View.GONE
                 updatingRecoverySwitches = true
                 swAdbAutomaticRestore.isChecked = recovery?.automaticRestore == true
                 swDiLink5AdbDialogAutoConfirm.isChecked = dialogEnabledHere
@@ -334,12 +338,12 @@ class SettingsAdbFragment : Fragment() {
     private fun onAutomaticRestoreChanged(enabled: Boolean) {
         val client = localRecoveryManager()
         if (!enabled) {
+            val recovery = recoveryCoordinator()
             executor().execute {
-                val saved = client.setAutomaticRestore(false)
-                mainHandler.post {
-                    if (!isAdded || view == null) return@post
-                    renderManualAdbEnablement()
-                    if (!saved) showAdbMessage(R.string.settings_adb_recovery_save_failed)
+                if (recovery.keepsKeys()) {
+                    mainHandler.post { if (isAdded && view != null) confirmAutomaticRestoreOff(client) }
+                } else {
+                    switchAutomaticRestoreOff(client)
                 }
             }
             return
@@ -365,6 +369,29 @@ class SettingsAdbFragment : Fragment() {
                     }
                 }
             }
+            .show()
+    }
+
+    /** On [executor]. */
+    private fun switchAutomaticRestoreOff(client: AdbRecoveryManager) {
+        val saved = client.setAutomaticRestore(false)
+        mainHandler.post {
+            if (!isAdded || view == null) return@post
+            renderManualAdbEnablement()
+            if (!saved) showAdbMessage(R.string.settings_adb_recovery_save_failed)
+        }
+    }
+
+    /** Off also lets Android forget this app's key, where port 5555 stays closed (see DiLink5AdbRecoveryCoordinator.keepsKeys). */
+    private fun confirmAutomaticRestoreOff(client: AdbRecoveryManager) {
+        updatingRecoverySwitches = true
+        swAdbAutomaticRestore.isChecked = true
+        updatingRecoverySwitches = false
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.settings_adb_off_title)
+            .setMessage(R.string.settings_adb_off_body)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ -> executor().execute { switchAutomaticRestoreOff(client) } }
             .show()
     }
 

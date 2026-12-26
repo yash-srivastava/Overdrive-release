@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">ADB 設定已啟用，但尚未確認通過身分驗證的 ADB 連線。</string>
     <string name="settings_adb_recovery_setting_failed">無法啟用並驗證 ADB 設定。韌體可能拒絕此變更。</string>
     <string name="settings_adb_recovery_save_failed">無法儲存自動恢復選項。請檢查 ADB 後重試。</string>
+    <string name="settings_adb_keys_kept">通常，Android 會忘記一週未使用連接埠 5555 的 ADB 金鑰。由於此車機主機一直關閉該連接埠，OverDrive 已關閉這項機制。允許過的每台電腦也會繼續保持允許。</string>
+    <string name="settings_adb_off_title">關閉自動復原？</string>
+    <string name="settings_adb_off_body">此後 Android 會再次忘記一週未使用連接埠 5555 的 ADB 金鑰。OverDrive 的金鑰可能立即失效，只有重新完成 ADB 設定才能恢復。</string>
 </resources>

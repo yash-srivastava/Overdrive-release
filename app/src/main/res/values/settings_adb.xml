@@ -31,4 +31,7 @@
     <string name="settings_adb_details_title">Last attempt details</string>
     <string name="settings_adb_status_wireless">ADB works over wireless debugging</string>
     <string name="settings_adb_wireless_note">This head unit keeps port 5555 closed, so OverDrive uses wireless debugging. It needs Wi-Fi each time the head unit starts.</string>
+    <string name="settings_adb_keys_kept">Android normally forgets an ADB key that hasn\'t used port 5555 for a week. OverDrive has switched that off, because this head unit keeps the port closed. Every computer you have allowed stays allowed too.</string>
+    <string name="settings_adb_off_title">Switch off automatic restore?</string>
+    <string name="settings_adb_off_body">Android then forgets ADB keys again that haven\'t used port 5555 for a week. OverDrive\'s own key can be gone right away, and only a new ADB setup brings it back.</string>
 </resources>

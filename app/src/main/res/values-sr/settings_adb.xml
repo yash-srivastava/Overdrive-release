@@ -31,4 +31,7 @@
     <string name="settings_adb_details_title">Детаљи последњег покушаја</string>
     <string name="settings_adb_status_wireless">ADB ради преко бежичног отклањања грешака</string>
     <string name="settings_adb_wireless_note">Ова мултимедијална јединица држи порт 5555 затвореним, па OverDrive користи бежично отклањање грешака. За то је потребан Wi-Fi при сваком покретању мултимедијалне јединице.</string>
+    <string name="settings_adb_keys_kept">Android обично заборавља ADB кључ који недељу дана није користио порт 5555. OverDrive је то искључио, јер ова мултимедијална јединица држи порт затвореним. И сваки рачунар који сте дозволили остаје дозвољен.</string>
+    <string name="settings_adb_off_title">Искључити аутоматско обнављање?</string>
+    <string name="settings_adb_off_body">Android ће тада поново заборављати ADB кључеве који недељу дана нису користили порт 5555. OverDrive кључ може одмах нестати, а враћа га само ново ADB подешавање.</string>
 </resources>

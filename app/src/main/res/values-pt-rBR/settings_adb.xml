@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">A configuração do ADB está ativada. Uma conexão ADB autenticada não foi confirmada.</string>
     <string name="settings_adb_recovery_setting_failed">Não foi possível ativar e verificar a configuração do ADB. O firmware pode rejeitar a alteração.</string>
     <string name="settings_adb_recovery_save_failed">Não foi possível salvar a preferência de recuperação automática. Verifique o ADB e tente novamente.</string>
+    <string name="settings_adb_keys_kept">Normalmente, o Android esquece uma chave ADB que não usa a porta 5555 há uma semana. O OverDrive desativou isso, porque esta central multimídia mantém a porta fechada. Todo computador que você autorizou também continua autorizado.</string>
+    <string name="settings_adb_off_title">Desativar a restauração automática?</string>
+    <string name="settings_adb_off_body">O Android volta a esquecer as chaves ADB que não usam a porta 5555 há uma semana. A do OverDrive pode sumir na hora, e só uma nova configuração do ADB a recupera.</string>
 </resources>

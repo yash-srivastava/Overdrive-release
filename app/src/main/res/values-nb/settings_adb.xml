@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">ADB-innstillingen er aktivert. En autentisert ADB-tilkobling er ikke bekreftet.</string>
     <string name="settings_adb_recovery_setting_failed">ADB-innstillingen kunne ikke aktiveres og bekreftes. Fastvaren kan avvise endringen.</string>
     <string name="settings_adb_recovery_save_failed">Valget for automatisk gjenoppretting kunne ikke lagres. Kontroller ADB og prøv igjen.</string>
+    <string name="settings_adb_keys_kept">Android glemmer vanligvis en ADB-nøkkel som ikke har brukt port 5555 på en uke. OverDrive har slått det av, fordi denne hovedenheten holder porten lukket. Alle datamaskiner du har tillatt, forblir også tillatt.</string>
+    <string name="settings_adb_off_title">Slå av automatisk gjenoppretting?</string>
+    <string name="settings_adb_off_body">Android glemmer da igjen ADB-nøkler som ikke har brukt port 5555 på en uke. OverDrives egen nøkkel kan være borte med en gang, og bare et nytt ADB-oppsett får den tilbake.</string>
 </resources>

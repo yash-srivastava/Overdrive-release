@@ -31,4 +31,7 @@
     <string name="settings_adb_recovery_setting_enabled">ADB включён. Подключение к ADB с аутентификацией пока не подтверждено.</string>
     <string name="settings_adb_recovery_setting_failed">Не удалось включить ADB и проверить настройку. Возможно, прошивка блокирует это изменение.</string>
     <string name="settings_adb_recovery_save_failed">Не удалось сохранить параметр автоматического восстановления. Проверьте ADB и повторите попытку.</string>
+    <string name="settings_adb_keys_kept">Обычно Android забывает ключ ADB, который неделю не использовал порт 5555. OverDrive отключил это, потому что эта мультимедийная система держит порт закрытым. Все разрешённые вами компьютеры тоже остаются разрешёнными.</string>
+    <string name="settings_adb_off_title">Отключить автоматическое восстановление?</string>
+    <string name="settings_adb_off_body">Тогда Android снова будет забывать ключи ADB, которые неделю не использовали порт 5555. Ключ OverDrive может пропасть сразу, и вернуть его можно только новой настройкой ADB.</string>
 </resources>
