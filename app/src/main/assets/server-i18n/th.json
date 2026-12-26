@@ -629,9 +629,9 @@
     "deterrent_triggered": "เปิดใช้การป้องปราม: {0}",
     "deterrent_screen": "หน้าจอ",
     "deterrent_cloud": "คลาวด์",
-    "recording_caption": "วิดีโอ ({0}) - {1} วิ",
-    "recording_caption_no_label": "วิดีโอ - {0} วิ",
-    "proximity_alert": "เตือนเข้าใกล้: {0} บริเวณ: {1} ({2}) กำลังเริ่มบันทึก...",
+    "recording_caption": "📹 วิดีโอ ({0}) - {1} วิ",
+    "recording_caption_no_label": "📹 วิดีโอ - {0} วิ",
+    "proximity_alert": "🚨 *แจ้งเตือนการเข้าใกล้*\nเวลา: {0}\nตำแหน่ง: {1} ({2})\nเริ่มบันทึกแล้ว…",
     "recording_label": {
       "person": "คน",
       "bike": "จักรยาน",
@@ -719,7 +719,7 @@
       "error": "⚠️ ข้อผิดพลาด: {0}"
     },
     "help": {
-      "text": "📖 *คำสั่ง*\n_OverDrive {0}_\n\n*ระบบเฝ้าระวัง*\n`/start` - เริ่มเฝ้าระวัง\n`/stop` - หยุดเฝ้าระวัง\n`/status` - สถานะระบบ\n\n*เหตุการณ์*\n`/events [ชั่วโมง] [หน้า]` - รายการไฟล์บันทึก\n`/download <ไฟล์>` - ดาวน์โหลดวิดีโอ\n\n*Daemons*\n`/daemons` - รายการเดมอนทั้งหมด\n`/daemon <ชื่อ> start|stop`\n\n*ระบบ*\n`/url` - URL ของ Tunnel\n`/update` - ตรวจหาอัปเดตแอป\n`/backup` - ส่งออกไฟล์สำรองการตั้งค่า\n`/backup trips` - สำรองข้อมูลรวมประวัติการเดินทาง\n`/help` - ข้อความนี้"
+      "text": "📖 *คำสั่ง*\n_OverDrive {0}_\n\n*ระบบเฝ้าระวัง*\n`/start` - เริ่มเฝ้าระวัง\n`/stop` - หยุดเฝ้าระวัง\n`/status` - สถานะระบบ\n\n*เหตุการณ์*\n`/events [ชั่วโมง] [หน้า]` - รายการไฟล์บันทึก\n`/download <ไฟล์>` - ดาวน์โหลดวิดีโอ\n\n*Daemons*\n`/daemons` - รายการเดมอนทั้งหมด\n`/daemon <ชื่อ> start|stop`\n\n*Service Mode*\n`/service status|on [days]|off` - นำรถเข้าศูนย์บริการ\n\n*ระบบ*\n`/url` - URL ของ Tunnel\n`/update` - ตรวจหาอัปเดตแอป\n`/backup` - ส่งออกไฟล์สำรองการตั้งค่า\n`/backup trips` - สำรองข้อมูลรวมประวัติการเดินทาง\n`/where` - จอดรถไว้ที่ไหน\n`/help` - ข้อความนี้"
     },
     "surveillance": {
       "started": "✅ เริ่มเฝ้าระวังแล้ว",

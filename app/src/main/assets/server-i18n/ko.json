@@ -629,9 +629,9 @@
     "deterrent_triggered": "경고 작동: {0}",
     "deterrent_screen": "화면",
     "deterrent_cloud": "클라우드",
-    "recording_caption": " 녹음 ({0}) - {1}",
-    "recording_caption_no_label": " 녹음 - {0}",
-    "proximity_alert": " 근위 경보 시간: {0} 트리거: {1} ({2}) 녹화 시작...",
+    "recording_caption": "📹 녹화 ({0}) - {1}초",
+    "recording_caption_no_label": "📹 녹화 - {0}초",
+    "proximity_alert": "🚨 *근접 경보*\n시간: {0}\n트리거: {1} ({2})\n녹화를 시작했습니다…",
     "recording_label": {
       "person": "사람",
       "bike": "자전거",
@@ -719,7 +719,7 @@
       "error": "⚠️ 오류: {0}"
     },
     "help": {
-      "text": "📖 *명령어*\n_OverDrive {0}_\n\n*감시*\n`/start` - 감시 시작\n`/stop` - 감시 중지\n`/status` - 시스템 상태\n\n*이벤트*\n`/events [hours] [page]` - 녹화 목록\n`/download <file>` - 영상 다운로드\n\n*데몬*\n`/daemons` - 모든 데몬 목록\n`/daemon <name> start|stop`\n\n*시스템*\n`/url` - 터널 URL\n`/update` - 앱 업데이트 확인\n`/backup` - 설정 백업 내보내기\n`/backup trips` - 주행 기록 포함 백업\n`/help` - 이 메시지"
+      "text": "📖 *명령어*\n_OverDrive {0}_\n\n*감시*\n`/start` - 감시 시작\n`/stop` - 감시 중지\n`/status` - 시스템 상태\n\n*이벤트*\n`/events [hours] [page]` - 녹화 목록\n`/download <file>` - 영상 다운로드\n\n*데몬*\n`/daemons` - 모든 데몬 목록\n`/daemon <name> start|stop`\n\n*서비스 모드*\n`/service status|on [days]|off` - 정비소 방문\n\n*시스템*\n`/url` - 터널 URL\n`/update` - 앱 업데이트 확인\n`/backup` - 설정 백업 내보내기\n`/backup trips` - 주행 기록 포함 백업\n`/where` - 어디에 주차했나요?\n`/help` - 이 메시지"
     },
     "surveillance": {
       "started": "✅ 감시를 시작했습니다",
