@@ -3369,6 +3369,7 @@ public class BydDataCollector {
             activateCallbackPublication();
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
+            com.overdrive.app.maintenance.MaintenanceReminders.startIfConfigured();
             reconcilePersistedDaemonEnergyState();
             // The saved Trips unit applies from start here too, not only after it is chosen again.
             loadSavedDistanceUnit();
@@ -3446,6 +3447,7 @@ public class BydDataCollector {
         if (!isDiLink5ProducerActive()) {
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
+            com.overdrive.app.maintenance.MaintenanceReminders.startIfConfigured();
         }
 
         // Callbacks are active before the final charging read. A FINISHED edge delivered while
