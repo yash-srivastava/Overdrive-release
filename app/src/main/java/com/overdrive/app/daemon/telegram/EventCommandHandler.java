@@ -42,8 +42,9 @@ public class EventCommandHandler implements TelegramCommandHandler {
         return fileSize <= MAX_VIDEO_SIZE_BYTES || splitLargeVideos;
     }
 
-    static String legendKey(boolean splitLargeVideos) {
-        return splitLargeVideos ? "events.legend_split" : "events.legend";
+    /** With splitting on no clip is too large to send, so the legend leaves that sign out, in every language. */
+    static String legend(String all, boolean splitLargeVideos) {
+        return splitLargeVideos ? all.replaceFirst("⚠️[^📥]*", "") : all;
     }
     
     // Fallback path if StorageManager is not available
@@ -204,7 +205,7 @@ public class EventCommandHandler implements TelegramCommandHandler {
             }
         }
         
-        sb.append(ctx.tr(legendKey(splitLargeVideos)));
+        sb.append(legend(ctx.tr("events.legend"), splitLargeVideos));
         
         // Convert to array
         String[][][] buttons = buttonRows.toArray(new String[0][][]);

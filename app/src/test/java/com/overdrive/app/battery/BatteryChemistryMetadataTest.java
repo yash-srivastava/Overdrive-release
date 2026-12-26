@@ -48,7 +48,7 @@ public class BatteryChemistryMetadataTest {
     @Test
     public void everySupportedConfigurationHasManufacturerEvidenceAndResolvesLfp() throws Exception {
         JSONObject manifest = manifest();
-        assertEquals(21, manifest.getInt("version"));
+        assertEquals(22, manifest.getInt("version"));
 
         JSONArray models = manifest.getJSONArray("models");
         Set<String> actual = new HashSet<>();

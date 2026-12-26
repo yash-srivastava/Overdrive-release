@@ -5,10 +5,12 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
+import android.os.Binder;
 import android.os.Bundle;
 import android.os.DeadObjectException;
 import android.os.IBinder;
 import android.os.Parcel;
+import android.os.RemoteException;
 import android.os.ResultReceiver;
 import android.os.SystemClock;
 import android.util.Log;
@@ -16,6 +18,7 @@ import android.util.Log;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -29,15 +32,16 @@ import java.util.concurrent.TimeUnit;
  */
 public final class ClusterCommReceiver extends BroadcastReceiver {
     private static final String TAG = "ClusterComm";
-    private static final long BIND_WAIT_MS = 2_500L, DESCRIPTOR_WAIT_MS = 1_000L;
+    private static final long BIND_WAIT_MS = 2_500L, DESCRIPTOR_WAIT_MS = 1_000L, SUBSCRIBE_WAIT_MS = 500L;
     private static final Link LINK = new Link();
 
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null || !ClusterCommContract.ACTION.equals(intent.getAction())) return;
-        final ResultReceiver reply;
+        final ResultReceiver reply, events;
         try {
             reply = intent.getParcelableExtra(ClusterCommContract.EXTRA_REPLY);
+            events = intent.getParcelableExtra(ClusterCommContract.EXTRA_EVENTS);
         } catch (Throwable malformed) {
             return;
         }
@@ -53,7 +57,8 @@ public final class ClusterCommReceiver extends BroadcastReceiver {
                         ? null : DiLink5InstrumentFullSession.commands(instrumentOwner);
             } else {
                 instrumentOwner = null;
-                commands = validated(intent.getParcelableArrayListExtra(ClusterCommContract.EXTRA_COMMANDS));
+                commands = validated(intent.getParcelableArrayListExtra(ClusterCommContract.EXTRA_COMMANDS),
+                        events != null);
             }
             deadline = intent.getLongExtra(ClusterCommContract.EXTRA_DEADLINE, 0L);
         } catch (Throwable malformed) {
@@ -71,7 +76,7 @@ public final class ClusterCommReceiver extends BroadcastReceiver {
         try {
             LINK.worker.execute(() -> {
                 try {
-                    LINK.run(app, commands, instrumentOwner, deadline, reply);
+                    LINK.run(app, commands, instrumentOwner, deadline, reply, events);
                 } catch (Throwable failure) {
                     send(reply, ClusterCommContract.RESULT_FAILED, "", 0);
                 } finally {
@@ -84,8 +89,10 @@ public final class ClusterCommReceiver extends BroadcastReceiver {
         }
     }
 
-    private static List<Bundle> validated(ArrayList<?> raw) {
-        if (raw == null || raw.isEmpty() || raw.size() > ClusterCommContract.MAX_COMMANDS) return null;
+    /** Null when malformed. A request that only {@code listens} has no commands. */
+    private static List<Bundle> validated(ArrayList<?> raw, boolean listens) {
+        if (raw == null || raw.isEmpty()) return listens ? new ArrayList<>() : null;
+        if (raw.size() > ClusterCommContract.MAX_COMMANDS) return null;
         ArrayList<Bundle> commands = new ArrayList<>(raw.size());
         for (Object item : raw) {
             if (!(item instanceof Bundle) || !ClusterCommContract.validCommand((Bundle) item)) return null;
@@ -101,10 +108,14 @@ public final class ClusterCommReceiver extends BroadcastReceiver {
         try { reply.send(code, data); } catch (Throwable ignored) {}
     }
 
-    /** The descriptor call is synchronous; a wedged service must not stall the worker. */
     private static String descriptor(IBinder binder, long waitMs) {
-        FutureTask<String> query = new FutureTask<>(binder::getInterfaceDescriptor);
-        Thread thread = new Thread(query, "ClusterCommDescriptor");
+        return bounded("ClusterCommDescriptor", binder::getInterfaceDescriptor, waitMs);
+    }
+
+    /** A synchronous call to the service, null without an answer; a wedged service must not stall the worker. */
+    private static <T> T bounded(String name, Callable<T> call, long waitMs) {
+        FutureTask<T> query = new FutureTask<>(call);
+        Thread thread = new Thread(query, name);
         thread.setDaemon(true);
         try {
             thread.start();
@@ -143,6 +154,55 @@ public final class ClusterCommReceiver extends BroadcastReceiver {
         private boolean nullBinding, bindingDied;
         private CountDownLatch connected = new CountDownLatch(1);
         private long checkedGeneration = -1, rejectedGeneration = -1, confirmedGeneration = -1;
+        private long subscribedGeneration = -1;
+        /** The daemon that asked last. */
+        private volatile ResultReceiver listener;
+
+        /** Called by the service, on a binder thread: of its reports only what the instrument shows is passed on. */
+        private final Binder reports = new Binder() {
+            { attachInterface(() -> this, ClusterCommContract.CALLBACK_DESCRIPTOR); }
+
+            @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+                if (code != ClusterCommContract.TRANSACTION_RECEIVE_COMMAND) return super.onTransact(code, data, reply, flags);
+                data.enforceInterface(ClusterCommContract.CALLBACK_DESCRIPTOR);
+                Bundle report = data.readInt() == 0 ? null : Bundle.CREATOR.createFromParcel(data);
+                if (report == null || report.getInt("DataType", -1) != ClusterCommContract.DATA_UI_STATE) return true;
+                Bundle event = new Bundle();
+                event.putInt(ClusterCommContract.KEY_UI_STATE, report.getInt(ClusterCommContract.KEY_UI_STATE, 0));
+                tell(ClusterCommContract.RESULT_EVENT, event);
+                return true;
+            }
+        };
+
+        private void tell(int code, Bundle event) {
+            ResultReceiver to = listener;
+            if (to == null) return;
+            try { to.send(code, event); } catch (Throwable ignored) {}
+        }
+
+        /** Once a binding. The requests go out whether the service takes the subscription or not. */
+        private void subscribe(Target target, ResultReceiver events, long waitMs) {
+            listener = events;
+            if (subscribedGeneration == target.generation || waitMs <= 0) return;
+            subscribedGeneration = target.generation;
+            Boolean taken = bounded("ClusterCommSubscribe", () -> {
+                Parcel data = Parcel.obtain(), answer = Parcel.obtain();
+                try {
+                    data.writeInterfaceToken(ClusterCommContract.DESCRIPTOR);
+                    data.writeInt(ClusterCommContract.COMMAND_FROM_INSTRUMENT);
+                    data.writeStrongBinder(reports);
+                    if (!target.binder.transact(ClusterCommContract.TRANSACTION_REGISTER_CALLBACK, data, answer, 0)) return false;
+                    answer.readException();
+                    return answer.readInt() != 0;
+                } finally {
+                    answer.recycle();
+                    data.recycle();
+                }
+            }, waitMs);
+            Bundle event = new Bundle();
+            event.putBoolean(ClusterCommContract.KEY_SUBSCRIBED, Boolean.TRUE.equals(taken));
+            tell(ClusterCommContract.RESULT_SUBSCRIBED, event);
+        }
 
         private final class Connection implements ServiceConnection {
             @Override public void onServiceConnected(ComponentName name, IBinder service) {
@@ -187,7 +247,8 @@ public final class ClusterCommReceiver extends BroadcastReceiver {
         }
 
         void run(Context context, List<Bundle> commands,
-                DiLink5InstrumentFullSession.Owner instrumentOwner, long deadline, ResultReceiver reply) {
+                DiLink5InstrumentFullSession.Owner instrumentOwner, long deadline, ResultReceiver reply,
+                ResultReceiver events) {
             if (SystemClock.elapsedRealtime() > deadline) {
                 send(reply, ClusterCommContract.RESULT_EXPIRED, "", 0);
                 return;
@@ -199,15 +260,15 @@ public final class ClusterCommReceiver extends BroadcastReceiver {
             }
             String token = nonce + "/" + target.generation;
             if (checkedGeneration != target.generation
-                    || instrumentOwner != null && confirmedGeneration != target.generation
+                    || (instrumentOwner != null || events != null) && confirmedGeneration != target.generation
                         && rejectedGeneration != target.generation) {
                 long wait = Math.min(DESCRIPTOR_WAIT_MS, deadline - SystemClock.elapsedRealtime());
                 if (wait <= 0) {
                     send(reply, ClusterCommContract.RESULT_EXPIRED, token, 0);
                     return;
                 }
-                // Guidance keeps its existing fallback on an unknown descriptor. Instrument
-                // mode changes require a positive interface match on this particular binder.
+                // Guidance keeps its existing fallback on an unknown descriptor. Instrument mode changes
+                // and a subscription require a positive interface match on this particular binder.
                 checkedGeneration = target.generation;
                 String descriptor = descriptor(target.binder, wait);
                 // A failed descriptor transaction yields "" rather than an exception.
@@ -228,6 +289,9 @@ public final class ClusterCommReceiver extends BroadcastReceiver {
                 send(reply, ClusterCommContract.RESULT_UNSUPPORTED_INTERFACE, token, 0);
                 return;
             }
+            // Before the messages, so that the instrument's answer to them is heard.
+            if (events != null && confirmedGeneration == target.generation) subscribe(target, events,
+                    Math.min(SUBSCRIBE_WAIT_MS, (deadline - SystemClock.elapsedRealtime()) / 2));
             if (instrumentOwner != null) {
                 Integer declined = DiLink5InstrumentFullSession.beforeWire(context, instrumentOwner);
                 if (declined != null) {

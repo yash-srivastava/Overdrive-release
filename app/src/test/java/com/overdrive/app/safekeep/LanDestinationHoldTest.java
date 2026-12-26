@@ -76,7 +76,7 @@ public class LanDestinationHoldTest {
     @Test
     public void waitingForNetworkKeepsRouteWatchAliveWithoutActiveTransfers() {
         for (String reason : new String[]{"waiting_lan", "waiting_wifi", "waiting_home_wifi",
-                "waiting_mobile", "hotspot_is_mobile", "offline", "backoff"}) {
+                "waiting_mobile", "hotspot_is_mobile", "offline", "backoff", "NETWORK", "connection_refused"}) {
             assertTrue(reason, Engine.shouldWatchNetwork(false, reason));
         }
         for (String reason : new String[]{null, "paused_by_user", "waiting_parked", "too_hot",
@@ -94,15 +94,20 @@ public class LanDestinationHoldTest {
         assertTrue(wifi.sameRoute(route(NetRoute.Transport.WIFI, "wlan0")));
 
         String engine = read("app/src/main/java/com/overdrive/app/safekeep/Engine.java");
-        assertTrue(engine.contains("ensureNetWatch(shouldWatchNetwork(!running.isEmpty(), reason), s.net)"));
+        assertTrue(engine.contains("ensureNetWatch(shouldWatchNetwork(!running.isEmpty(), reason) || hasNetworkBackoff(now), s.net)"));
         assertTrue(engine.contains("watchedRoute = plannedRoute;"));
         int changed = engine.indexOf("if (prev != null && !now.sameRoute(prev))");
         int invalidate = engine.indexOf("lanProbe = new ConcurrentHashMap<>();", changed);
-        int cancel = engine.indexOf("t.cancelForRouteChange();", changed);
+        int cancel = engine.indexOf("onNetworkRouteChanged();", changed);
         int fresh = engine.indexOf("signals.captureFresh();", changed);
         int wake = engine.indexOf("wake();", changed);
         assertTrue(changed >= 0 && invalidate > changed && cancel > invalidate
                 && fresh > cancel && wake > fresh);
+        int handler = engine.indexOf("private synchronized void onNetworkRouteChanged()");
+        int abort = engine.indexOf("t.cancelForRouteChange();", handler);
+        int release = engine.indexOf("if (clearNetworkBackoff(d))", handler);
+        int retry = engine.indexOf("ledger.undeferNetworkRetries(id, deadline)", handler);
+        assertTrue(handler >= 0 && abort > handler && release > abort && retry > release);
         assertTrue(engine.contains("cache.put(hostPort, new long[]{ok ? 1 : 0, now});"));
         assertTrue(engine.contains("ensureNetWatch(false, null);"));
     }

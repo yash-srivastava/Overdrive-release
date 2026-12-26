@@ -10,17 +10,20 @@ import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_INSTRUMENT_MO
 import com.overdrive.app.navmap.cluster.ClusterCommContract.RESULT_SENT
 import com.overdrive.app.navmap.cluster.ClusterCommDispatcher.Reply
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Lifecycle
-import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MAP_FOCUS_ONLY
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MAP_OPENED
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Owner
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Reclaim
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.Words
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.SIMPLE_MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.WAKE_MARKER
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.commandBuilders
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.evidence
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.loadOwner
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.ownerJournalValues
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.readDaemonSavedMode
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.reclaimKind
+import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession.sizeDoes
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,16 +72,70 @@ class DiLink5InstrumentFullSessionTest {
         assertFalse("released", lifecycle.reassert(owner.generation))
     }
 
-    /** The reclaim's gate: the measured builds re-send the open as before; BYD's size request gets map focus alone. */
+    /** A running session whose dash left the size (log F39WD8AC): its open goes out again until the app confirms it. */
     @Test
-    fun reclaimGateResendsTheOpenOnMeasuredBuildsAndOnlyItsMapFocusOnAnUnmeasuredSealion7() {
+    fun aLostSizeIsOpenedAgainAndAnUnconfirmedOpenGoesOutOnceMoreUnderItsOwnEntry() {
+        val unanswered = Reply(true, false, -1, "", 0, "app_unavailable")
+        for (reply in listOf(unanswered, answered(RESULT_EXPIRED, 1), answered(RESULT_SENT, 3))) {
+            val io = FakeIo()
+            val lifecycle = Lifecycle(io)
+            assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+            // Off to Simple under the projection: the watch's read lets go of the old entry, the take opens under a new one.
+            io.mode = 2
+            assertFalse(lifecycle.isSelectionCurrent(owner.generation))
+            assertNull(io.marker)
+            io.nextReply = reply
+            assertFalse(lifecycle.take(owner.generation, owner.bootId) { true })
+            val reopened = owner.copy(savedSimple = true)
+            assertEquals(reopened, io.marker)
+            // The setting stays at Simple, so only the reply said that nothing arrived.
+            assertTrue(lifecycle.isSelectionCurrent(owner.generation))
+            io.nextReply = null
+            assertTrue(lifecycle.take(owner.generation, owner.bootId) { true })
+            assertEquals(listOf(owner, reopened, reopened), io.commands)
+            assertEquals(reopened, io.marker)
+        }
+    }
+
+    @Test
+    fun aTakeSendsNothingForASessionThatIsStoppingOrOnceTheCarIsOff() {
+        val io = FakeIo()
+        val lifecycle = Lifecycle(io)
+        assertTrue(lifecycle.start(owner.generation, owner.bootId) { true })
+        assertFalse("stopping", lifecycle.take(owner.generation, owner.bootId) { false })
+        assertFalse("another session's entry", lifecycle.take(owner.generation + 1, owner.bootId) { true })
+        io.acc = false
+        assertFalse("ACC off", lifecycle.take(owner.generation, owner.bootId) { true })
+        io.acc = true
+        io.marker = owner.copy(closing = true)
+        assertFalse("closing", lifecycle.take(owner.generation, owner.bootId) { true })
+        assertEquals(listOf(owner), io.commands)
+    }
+
+    /** What the panel watch makes of a reading: only a definite other size is asked back. */
+    @Test
+    fun aRunningProjectionNeedsFullAndOnlyADefiniteOtherSizeIsALoss() {
+        // Live, BYD's own request needs the setting at Full; before that any size will do, since it is about to be raised.
+        assertEquals(listOf(4), (-1..5).filter { sizeDoes(byd = true, active = true, mode = it) })
+        assertEquals(listOf(1, 2, 3, 4), (-1..5).filter { sizeDoes(byd = true, active = false, mode = it) })
+        assertEquals("a direct open refuses Small", listOf(1, 2, 4), (-1..5).filter { sizeDoes(byd = false, active = false, mode = it) })
+
+        assertEquals("a measured build's open leaves the setting at Off", true, evidence(current = true, active = true, mode = 1))
+        for (mode in 1..3) assertEquals(false, evidence(current = false, active = true, mode = mode))
+        for (unread in listOf(null, -1, 0, 5)) assertNull("$unread", evidence(current = false, active = true, mode = unread))
+        assertNull("a Full the driver picked", evidence(current = false, active = true, mode = 4))
+    }
+
+    /** The reclaim's gate: the measured builds re-send the open as before; an unmeasured Sealion 7 only says that its map is up. */
+    @Test
+    fun reclaimGateResendsTheOpenOnMeasuredBuildsAndSaysThatTheMapIsUpOnAnUnmeasuredSealion7() {
         val unasked: () -> Boolean = { throw AssertionError("not asked") }
         // Measured builds: the open; whether this is an unmeasured Sealion 7 is never read.
         assertEquals(Reclaim.OPEN, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked) { true })
         // D50F and head units outside the HDMI family: nothing.
         assertEquals(Reclaim.NONE, reclaimKind(naviSize = false, unmeasuredSealion7 = unasked) { false })
-        // BYD's size request: map focus alone on a Sealion 7, nothing on another head unit; no direct open is asked.
-        assertEquals(Reclaim.MAP_FOCUS, reclaimKind(naviSize = true, unmeasuredSealion7 = { true }, mayOpen = unasked))
+        // BYD's size request: the map on a Sealion 7, nothing on another head unit; no direct open is asked.
+        assertEquals(Reclaim.MAP_OPEN, reclaimKind(naviSize = true, unmeasuredSealion7 = { true }, mayOpen = unasked))
         assertEquals(Reclaim.NONE, reclaimKind(naviSize = true, unmeasuredSealion7 = { false }, mayOpen = unasked))
 
         val logs = mutableListOf<String>()
@@ -92,8 +149,8 @@ class DiLink5InstrumentFullSessionTest {
         assertTrue(logs.isEmpty())
 
         val unmeasured = FakeIo()
-        assertTrue(Lifecycle(unmeasured) { logs += it }.reclaim(Reclaim.MAP_FOCUS, 7L, openGeneration = 7L))
-        assertEquals(listOf(MAP_FOCUS_ONLY), unmeasured.sends)
+        assertTrue(Lifecycle(unmeasured) { logs += it }.reclaim(Reclaim.MAP_OPEN, 7L, openGeneration = 7L))
+        assertEquals(listOf(MAP_OPENED), unmeasured.sends)
         assertTrue("no owner open, nothing journaled", unmeasured.commands.isEmpty() && unmeasured.writes.isEmpty())
         assertEquals(listOf("Instrument map focus request on an unmeasured build generation=7 sent=true result=sent"), logs)
     }
@@ -132,19 +189,19 @@ class DiLink5InstrumentFullSessionTest {
             io.nextReply = reply
             assertFalse(lifecycle.reassertMapFocus(7L, 7L))
         }
-        assertEquals(List(4) { MAP_FOCUS_ONLY }, io.sends)
+        assertEquals(List(4) { MAP_OPENED }, io.sends)
         assertEquals(listOf("app_unavailable", "broadcast_denied", "expired", "sent"),
             logs.takeLast(4).map { it.substringAfter(" generation=7 sent=false result=") })
         assertTrue(io.commands.isEmpty() && io.writes.isEmpty())
     }
 
-    /** The map focus sent alone is the measured open's own last message (its content: DiLink5InstrumentFullCommandsTest). */
+    /** The reclaim says what a measured build's open says of its map (its content: DiLink5InstrumentFullCommandsTest). */
     @Test
-    fun mapFocusReclaimSendsTheMeasuredOpensOwnMapFocusMessageAndNothingElse() {
+    fun theReclaimSaysThatTheMapIsUpAndHasTheFocusAndNothingElse() {
         for (open in listOf(owner, owner.copy(savedFullWake = true), owner.copy(savedSimple = true))) {
             val builders = commandBuilders(open)
             assertEquals(open.expectedCommandCount, builders.size)
-            assertSame(builders.last(), MAP_FOCUS_ONLY.single())
+            assertEquals(listOf(builders[1], builders.last()), MAP_OPENED)
         }
     }
 
@@ -1010,5 +1067,38 @@ class DiLink5InstrumentFullSessionTest {
 
     companion object {
         private fun answered(code: Int, sent: Int = 0) = Reply(true, true, code, "service/1", sent, "")
+    }
+
+    @Test
+    fun theSizeBetweenTwoPanelLooksIsReadOnlyWhereItSaysSomething() {
+        var reads = 0
+        fun now(applies: Boolean, value: () -> String?) = DiLink5InstrumentFullSession.sizeNow(applies) { reads++; value() }
+        // A measured build's open leaves the setting as it was: it would read as lost all the time.
+        assertNull(now(applies = false) { "1" })
+        assertEquals(0, reads)
+        assertEquals(4, now(applies = true) { "4" })
+        assertEquals(1, now(applies = true) { " 1\n" })
+        assertNull(now(applies = true) { null })
+        assertNull(now(applies = true) { "null" })
+        assertNull(now(applies = true) { throw IllegalStateException("no settings") })
+        assertEquals(5, reads)
+    }
+
+    @Test
+    fun eachBuildHearsOfTheMapInTheWordsItIsKnownToTake() {
+        val size = DiLink5InstrumentFullSession.Message.SIZE
+        val straight = DiLink5InstrumentFullSession.Message.SIZE_STRAIGHT
+        val up = DiLink5InstrumentFullSession.Message.MAP_UP
+        val focus = DiLink5InstrumentFullSession.Message.MAP_FOCUS
+        fun messages(words: Words, opens: Boolean) = DiLink5InstrumentFullSession.messages(words, opens)
+        assertEquals(listOf(size, straight, up, focus), messages(Words.STRAIGHT, opens = true))
+        // The owner's size going back, a step on the way, or a phone's map that keeps the cluster: the size alone.
+        assertEquals(listOf(size, straight), messages(Words.STRAIGHT, opens = false))
+        // Older than June 2026 (#1426): what BYD's own navigation says on that build and nothing past it. The size comes first,
+        // in a request of its own.
+        assertEquals(listOf(up), messages(Words.OWN, opens = true))
+        assertEquals(listOf(size), messages(Words.OWN, opens = false))
+        // Any other HDMI car keeps to BYD's own size request.
+        for (opens in listOf(true, false)) assertEquals(listOf(size), messages(Words.NONE, opens))
     }
 }

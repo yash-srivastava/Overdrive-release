@@ -1889,10 +1889,8 @@ public class AccSentryDaemon {
     /**
      * Whitelist app package from ACC power management killing.
      * 
-     * Loads the real system IAccModeManager$Stub via Class.forName from the boot
-     * classloader, guaranteeing the correct transaction code is used.
-     * 
-     * Fallback: direct binder transact with TX code 2 (confirmed working).
+     * Calls BYD's own class by name, never by call number: the numbers belong to the
+     * firmware, and a wrong one can take the app off the list instead.
      */
     private static boolean whitelistAppPackageOld() {
         boolean appWhitelisted = whitelistAccPackage(APP_PACKAGE_NAME());
@@ -1913,9 +1911,14 @@ public class AccSentryDaemon {
             if (binder != null) {
                 log("Got accmodemanager binder: " + binder);
 
-                // === STRATEGY 1: Load real system stub via Class.forName ===
                 try {
-                    Class<?> stubClass = Class.forName("android.os.IAccModeManager$Stub");
+                    // BYD's own class, from the framework.
+                    String descriptor = binder.getInterfaceDescriptor();
+                    if (!"android.os.IAccModeManager".equals(descriptor)) {
+                        throw new ClassNotFoundException("Unexpected ACC manager interface");
+                    }
+                    Class<?> stubClass = Class.forName(
+                            descriptor + "$Stub", false, IBinder.class.getClassLoader());
                     Method asInterface = stubClass.getMethod("asInterface", IBinder.class);
                     Object manager = asInterface.invoke(null, binder);
 
@@ -1931,13 +1934,6 @@ public class AccSentryDaemon {
                     String msg = (e.getCause() != null) ? e.getCause().getMessage() : e.getMessage();
                     log("System stub method failed: " + msg);
                 }
-
-                // === STRATEGY 2: Direct binder transact with known TX code 2 ===
-                if (!success) {
-                    log("System stub failed, trying direct transact (TX code 2)...");
-                    success = whitelistViaDirectTransact(binder, pkg);
-                }
-
             } else {
                 log("accmodemanager service not found");
             }
@@ -1947,67 +1943,9 @@ public class AccSentryDaemon {
         }
 
         if (!success) {
-            log("WARNING: All whitelist strategies failed - app may be killed during ACC OFF");
+            log("WARNING: not whitelisted - app may be killed during ACC OFF");
         }
         return success;
-    }
-
-    /**
-     * DiLink 5 uses only the verified interface/code. Older firmware keeps its
-     * historical transaction scan because the whitelist code varies by build.
-     */
-    private static boolean whitelistViaDirectTransact(IBinder binder, String packageName) {
-        if (isDilink5CameraMode()) {
-            try {
-                if (!"android.os.IAccModeManager".equals(
-                        binder.getInterfaceDescriptor())) {
-                    log("Direct transact: unexpected binder interface");
-                    return false;
-                }
-            } catch (Exception e) {
-                log("Direct transact: could not verify binder interface");
-                return false;
-            }
-            return tryTransactCode(binder, packageName, 2);
-        }
-
-        if (tryTransactCode(binder, packageName, 2)) {
-            return true;
-        }
-        log("TX code 2 failed, scanning codes 1-5...");
-        for (int code = 1; code <= 5; code++) {
-            if (code != 2 && tryTransactCode(binder, packageName, code)) {
-                return true;
-            }
-        }
-        log("Direct transact: no working transaction code found");
-        return false;
-    }
-
-    private static boolean tryTransactCode(IBinder binder, String packageName, int code) {
-        try {
-            android.os.Parcel data = android.os.Parcel.obtain();
-            android.os.Parcel reply = android.os.Parcel.obtain();
-            try {
-                data.writeInterfaceToken("android.os.IAccModeManager");
-                data.writeString(packageName);
-
-                boolean transactSuccess = binder.transact(code, data, reply, 0);
-                if (transactSuccess) {
-                    reply.readException();
-                    log("Whitelist SUCCESS with transaction code " + code);
-                    return true;
-                }
-            } catch (Exception e) {
-                log("TX code " + code + ": " + e.getMessage());
-            } finally {
-                data.recycle();
-                reply.recycle();
-            }
-        } catch (Exception e) {
-            // Parcel obtain failed
-        }
-        return false;
     }
 
     // ==================== DATA-CACHE WHITELIST ====================
@@ -4232,6 +4170,64 @@ public class AccSentryDaemon {
         panelReconciler.request(state.generation, !state.sentryMode);
     }
 
+    /**
+     * The camera daemon has shut OverDrive down for the rest of this park although it began with holds: an automation
+     * switched to "Vehicle ON only" after switch-off.
+     */
+    private static boolean isParkEndedAfterSwitchOff() {
+        return new java.io.File(com.overdrive.app.ui.model.ParkedShutdown.MARKER_PATH).isFile()
+                && com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed();
+    }
+
+    /**
+     * Lets go of the holds taken at switch-off, so the rest of the park is like one that began without them.
+     * Keep-alive thread only. False when the car was switched on meanwhile.
+     */
+    private static boolean releaseHoldsOfEndedPark(long generation) {
+        final SentryTransitionState ended;
+        synchronized (sentryTransitionLock) {
+            SentryTransitionState latest = latestSentryTransition;
+            if (latest.generation != generation || !latest.keepAwakeEnabled()) return false;
+            long next = sentryTransitionGeneration.incrementAndGet();
+            resetLowBatteryWakeEpisode();
+            lowBatteryStopReconciler.request(next, false);
+            lowBatteryWakeReconciler.request(next, false);
+            ended = new SentryTransitionState(next, true, true);
+            latestSentryTransition = ended;
+        }
+        log("Park ended after switch-off (" + parkedHoldReason() + "): releasing its holds, letting head unit sleep");
+        // Before the reconcilers, whose release is the ACC-ON one and leaves the parked link up.
+        try {
+            com.overdrive.app.power.Di5ParkedPowerHold hold =
+                    com.overdrive.app.power.Di5ParkedPowerHold.installedInstance();
+            if (hold != null) hold.release("park ended");
+        } catch (Throwable t) {
+            log("Di5 keep-alive release failed: " + t.getMessage());
+        }
+        standDownAppProcess();
+        requestTransitionReconciliation(ended);
+        releaseWakeLock();
+        // Switched on in between: that edge may have taken the lock just before it was released here.
+        SentryTransitionState now = latestSentryTransition;
+        if (!now.sentryMode || now.keepAwakeEnabled()) acquireWakeLock();
+        return true;
+    }
+
+    /** A running app's keep-alive service finds the marker when it is started and lets go of what the app holds. */
+    private static void standDownAppProcess() {
+        try {
+            String app = com.overdrive.app.BuildConfig.APPLICATION_ID;
+            ShellResult result = execShellResult(
+                    "pidof " + app + " >/dev/null || exit 0; am start-foreground-service "
+                            + com.overdrive.app.util.ShellUser.flag() + " -n " + app
+                            + "/.services.DaemonKeepaliveService",
+                    DEFAULT_SHELL_TIMEOUT_MS, null);
+            if (!result.success) log("App stand-down failed: " + result.describeFailure());
+        } catch (Throwable t) {
+            log("App stand-down failed: " + t.getMessage());
+        }
+    }
+
     private static void requestPanelForLatestTransition() {
         SentryTransitionState latest = latestSentryTransition;
         panelReconciler.requestReapply(latest.generation, !latest.sentryMode);
@@ -5362,6 +5358,7 @@ public class AccSentryDaemon {
                     + (wifiAtStart == WifiKeepAliveGate.STATE_UNREADABLE
                     ? ", fail-open" : ", blind every 90 ticks"));
             long tick = 0;
+            int endedParkTicks = 0;
 
             while (running && isKeepAliveCommitCurrent(transitionGeneration)) {
                 boolean panelReapplyRequestedThisTick = false;
@@ -5379,6 +5376,9 @@ public class AccSentryDaemon {
                     // off the user's master toggle, never off the camera-mode
                     // selection. Inert (one config read) while the toggle is off.
                     di5KeepAliveTick(transitionGeneration);
+                    // Two ticks in a row, so the camera daemon has closed its files first.
+                    endedParkTicks = isParkEndedAfterSwitchOff() ? endedParkTicks + 1 : 0;
+                    if (endedParkTicks >= 2 && releaseHoldsOfEndedPark(transitionGeneration)) break;
                     // 1. Maintain Network Interface Stability
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                     ensureWifiEnabled(transitionGeneration, tick);
@@ -10641,12 +10641,9 @@ public class AccSentryDaemon {
                 long totalMB = memInfo.totalMem / 1024 / 1024;
                 long usedMB = totalMB - availMB;
                 
-                log("=== MEMORY STATUS ===");
-                log("  Available: " + availMB + " MB");
-                log("  Total: " + totalMB + " MB");
-                log("  Used: " + usedMB + " MB");
-                log("  Low memory: " + memInfo.lowMemory);
-                log("  Threshold: " + (memInfo.threshold / 1024 / 1024) + " MB");
+                log("Memory status: available=" + availMB + " MB, total=" + totalMB
+                        + " MB, used=" + usedMB + " MB, lowMemory=" + memInfo.lowMemory
+                        + ", threshold=" + (memInfo.threshold / 1024 / 1024) + " MB");
             } else {
                 log("ActivityManager is null");
             }
@@ -10674,17 +10671,15 @@ public class AccSentryDaemon {
                     long uptimeSeconds = (System.currentTimeMillis() - startTime) / 1000;
                     long uptimeMinutes = uptimeSeconds / 60;
                     
-                    log("=== STATUS CHECK ===");
-                    log("  Uptime: " + uptimeMinutes + "m " + (uptimeSeconds % 60) + "s");
-                    log("  WakeLock: " + (wakeLock != null && wakeLock.isHeld()));
-                    log("  InSentryMode: " + inSentryMode);
-                    log("  Running: " + running);
-                    log("  KeepAlive thread: " + (systemKeepAliveThread != null && systemKeepAliveThread.isAlive()));
-                    // Charging thread replaced by BatteryVoltageMonitorV2 — handler-thread, no liveness probe needed.
-                    log("  Surveillance: " + surveillanceEnabled);
-                    log("  Last power level: " + powerLevelToString(lastPowerLevel));
-                    log("  Last MCU status: " + lastMcuStatus);
-                    
+                    String status = "Status check: uptime=" + uptimeMinutes + "m " + (uptimeSeconds % 60) + "s"
+                            + ", wakeLock=" + (wakeLock != null && wakeLock.isHeld())
+                            + ", inSentryMode=" + inSentryMode
+                            + ", running=" + running
+                            + ", keepAliveThread=" + (systemKeepAliveThread != null && systemKeepAliveThread.isAlive())
+                            + ", surveillance=" + surveillanceEnabled
+                            + ", lastPowerLevel=" + powerLevelToString(lastPowerLevel)
+                            + ", lastMcuStatus=" + lastMcuStatus;
+
                     // Check MCU status
                     BoundedCallResult<Integer> currentMcuStatus =
                             boundedDiagnosticHardwareLane.invoke(
@@ -10697,16 +10692,16 @@ public class AccSentryDaemon {
                             && currentMcuStatus.failure == null
                             && currentMcuStatus.value != null
                             && currentMcuStatus.value != -1) {
-                        log("  Current MCU status: "
-                                + currentMcuStatus.value);
+                        status += ", currentMcuStatus=" + currentMcuStatus.value;
+                    } else {
+                        status += ", currentMcuStatus=unavailable";
                     }
-                    
+                    log(status);
+
                     // Log memory every 5 minutes
                     if (uptimeMinutes % 5 == 0) {
                         logMemoryStatus();
                     }
-                    
-                    log("===================");
                     
                 } catch (Exception e) {
                     log("Status check error: " + e.getMessage());

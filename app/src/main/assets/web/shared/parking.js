@@ -69,6 +69,7 @@
         'parking.status_paused': 'On · not running', 'parking.load_more': 'Load more sessions', 'parking.filter_all': 'All', 'parking.filter_days_90': '90 Days',
         'parking.enable': 'Turn on Parking Intelligence', 'parking.gps_label': 'GPS', 'parking.sentry_label': 'Sentry',
         'parking.energy_used': 'Energy used', 'parking.energy_battery_delta': '{delta}% battery', 'parking.soc_charged': 'Charged while parked',
+        'parking.battery_rise': 'Battery level',
         'trip.filter.days_7': '7 Days', 'trip.filter.days_30': '30 Days'
     };
     FALLBACK['tlview.watchSession'] = 'Watch this session';
@@ -186,13 +187,17 @@
     //   source     'bms' | 'soc'   (a '≈' marks the estimate)
     //   measurable above the source's noise floor — a flat reading is hidden,
     //              never shown as "0": the polled SoC gauge is whole-percent.
+    //   charged    it rose and the car charged; a rise without a charge shows the level only
+    function roseUncharged(e) { return !e.charged && (e.kwh != null ? e.kwh : e.socDelta) > 0; }
     function hasEnergy(s) {
-        return !!(s.energy && s.energy.measurable && (s.energy.kwh != null || s.energy.socDelta != null));
+        var e = s.energy;
+        if (!e || !e.measurable) return false;
+        return roseUncharged(e) ? e.socDelta >= 0.5 : (e.kwh != null || e.socDelta != null);
     }
     function fmtEnergy(s) {
         if (!hasEnergy(s)) return null;
         var e = s.energy, parts = [];
-        if (e.kwh != null) {
+        if (e.kwh != null && !roseUncharged(e)) {
             // "≈" leads for the SoC-derived estimate: "≈−0.66 kWh", never "−≈0.66".
             parts.push((e.source === 'soc' ? '≈' : '') + (e.kwh > 0 ? '+' : '−') + Math.abs(e.kwh).toFixed(2) + ' kWh');
         }
@@ -204,7 +209,7 @@
         return parts.join(' · ');
     }
     function energyLabel(s) {
-        return t(s.energy && s.energy.charged ? 'parking.soc_charged' : 'parking.energy_used');
+        return t(s.energy.charged ? 'parking.soc_charged' : roseUncharged(s.energy) ? 'parking.battery_rise' : 'parking.energy_used');
     }
     function tag(text, cls) { return '<span class="pk-tag' + (cls ? ' ' + cls : '') + '">' + esc(text) + '</span>'; }
 

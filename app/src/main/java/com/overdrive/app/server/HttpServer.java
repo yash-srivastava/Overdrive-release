@@ -2421,6 +2421,10 @@ public class HttpServer {
                     new com.overdrive.app.charging.ChargingApiHandler(
                         csm,
                         CameraDaemon::getTripAnalyticsManager);
+                // CSV download is a binary response; everything else is JSON.
+                if (handler.handleCsvExport(path, method, out)) {
+                    return true;
+                }
                 org.json.JSONObject result = handler.handleRequest(path, method, null, body);
                 if (result != null) {
                     int status = result.optInt("_status", 200);

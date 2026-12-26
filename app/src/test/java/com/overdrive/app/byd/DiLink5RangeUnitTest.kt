@@ -119,4 +119,67 @@ class DiLink5RangeUnitTest {
         val none = bev(BydVehicleData.UNAVAILABLE, 90.0)
         assertSame(none, BydDataCollector.withoutDiLink5ImpossibleZeroRange(none, false))
     }
+
+    private fun producerOdometer(total: Int, ev: Int = BydVehicleData.UNAVAILABLE, hev: Int = BydVehicleData.UNAVAILABLE,
+                                 carUnit: Boolean = true) =
+        BydVehicleData.Builder().totalMileageKm(total).evMileageKm(ev).hevMileageKm(hev).mileageInCarUnit(carUnit).build()
+
+    @Test
+    fun theDaemonConvertsAMilesOdometerOnceForEveryReader() {
+        // #2598: 978 mi reached the assistant, ABRP, charging history and MQTT as 978 km.
+        val converted = BydDataCollector.withDiLink5CarDistanceUnit(producerOdometer(978, 600, 378), true)
+        assertEquals(1574, converted.totalMileageKm)
+        assertEquals(966, converted.evMileageKm)
+        assertEquals(608, converted.hevMileageKm)
+        assertFalse(converted.mileageInCarUnit)
+        assertSame(converted, BydDataCollector.withDiLink5CarDistanceUnit(converted, true))
+        // What the assistant is given: km, and no unit mark.
+        val mileage = converted.toJson().getJSONObject("mileage")
+        assertEquals(1574, mileage.getInt("totalKm"))
+        assertFalse(mileage.has("carUnit"))
+    }
+
+    @Test
+    fun aKmUnknownOrUnmarkedOdometerStaysAsItWas() {
+        assertEquals(978, BydDataCollector.withDiLink5CarDistanceUnit(producerOdometer(978), false).totalMileageKm)
+        assertEquals(978, BydDataCollector.withDiLink5CarDistanceUnit(producerOdometer(978), null).totalMileageKm)
+        val cloud = producerOdometer(1574, carUnit = false)
+        assertSame(cloud, BydDataCollector.withDiLink5CarDistanceUnit(cloud, true))
+        val none = BydDataCollector.withDiLink5CarDistanceUnit(producerOdometer(BydVehicleData.UNAVAILABLE), true)
+        assertEquals(BydVehicleData.UNAVAILABLE, none.totalMileageKm)
+        assertEquals(BydVehicleData.UNAVAILABLE, none.evMileageKm)
+    }
+
+    @Test
+    fun rangeAndOdometerAreConvertedOnlyWhereTheyAreMarked() {
+        val both = BydVehicleData.Builder().elecRangeKm(298).totalMileageKm(978)
+        val rangeOnly = BydDataCollector.withDiLink5CarDistanceUnit(both.rangeInCarUnit(true).build(), true)
+        assertEquals(480, rangeOnly.elecRangeKm)
+        assertEquals(978, rangeOnly.totalMileageKm)
+        val odometerOnly = BydDataCollector.withDiLink5CarDistanceUnit(
+            both.rangeInCarUnit(false).mileageInCarUnit(true).build(), true)
+        assertEquals(298, odometerOnly.elecRangeKm)
+        assertEquals(1574, odometerOnly.totalMileageKm)
+    }
+
+    @Test
+    fun theOdometerMarkCrossesTheBridgeJson() {
+        val received = BydVehicleData.fromJson(producerOdometer(978).toBridgeJson())
+        assertTrue(received.mileageInCarUnit)
+        assertEquals(978, received.totalMileageKm)
+        assertFalse(producerOdometer(1574, carUnit = false).toBridgeJson().getJSONObject("mileage").has("carUnit"))
+    }
+
+    @Test
+    fun tripsGetTheRegistersExactCountBack() {
+        // The trip counters and the odometer reader compare the register's own count, not rounded km.
+        for (miles in 1..400_000) {
+            val km = BydDataCollector.withDiLink5CarDistanceUnit(
+                producerOdometer(miles).takeIf { miles % 997 == 0 || miles < 2_000 } ?: continue, true).totalMileageKm
+            assertEquals(miles.toDouble(), BydDataCollector.odometerRegister(km, 1.60934, true), 0.0)
+        }
+        assertEquals(1574.0, BydDataCollector.odometerRegister(1574, 1.0, true), 0.0)
+        // Other generations keep the fraction, as before.
+        assertEquals(1574 / 1.60934, BydDataCollector.odometerRegister(1574, 1.60934, false), 1e-9)
+    }
 }

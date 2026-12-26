@@ -18,7 +18,8 @@ public class EventCommandHandlerTest {
 
     @Test
     public void legendOmitsSizeWarningWhenSplittingIsOn() {
-        assertEquals("events.legend", EventCommandHandler.legendKey(false));
-        assertEquals("events.legend_split", EventCommandHandler.legendKey(true));
+        String all = "⏺️ Recording  ⚠️ >50 MB  📥 Ready";
+        assertEquals(all, EventCommandHandler.legend(all, false));
+        assertEquals("⏺️ Recording  📥 Ready", EventCommandHandler.legend(all, true));
     }
 }

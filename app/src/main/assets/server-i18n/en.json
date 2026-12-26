@@ -820,7 +820,6 @@
       "previous_button": "◀️ Previous",
       "next_button": "Next ▶️",
       "legend": "⏺️ Recording  ⚠️ >50 MB  📥 Ready",
-      "legend_split": "⏺️ Recording  📥 Ready",
       "invalid_filename": "⚠️ Invalid file name. It must start with `event_` and end with `.mp4`.",
       "file_not_found": "❌ File not found: `{0}`",
       "recording_in_progress": "⏳ *Recording in progress*\n\nFile: `{0}`\nCurrent size: {1}\n\nWait 10–15 seconds and try again.",

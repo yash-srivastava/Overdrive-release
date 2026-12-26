@@ -225,6 +225,8 @@ public final class PositionStore {
             // nudging the seat silently renames the position back to
             // "<account> - Posisjon 2". Carried across the replace below.
             String priorAlias = null;
+            // The Google account is the user's too (set in OverDrive, never by the car).
+            String priorGoogleAccount = null;
             JSONObject priorAmbient = null;
             long priorCreatedAt = 0L;
             // Match on id, then fall back to (profile, slot). The id is derived from the
@@ -245,6 +247,8 @@ public final class PositionStore {
                 if (prior != null) {
                     String a = prior.optString("alias", "").trim();
                     if (!a.isEmpty()) priorAlias = a;
+                    String g = prior.optString("googleAccount", "").trim();
+                    if (!g.isEmpty()) priorGoogleAccount = g;
                     // A capture that could not read the lights must not DELETE an ambient block
                     // the user set here; and re-saving the seat natively is not a new entry, so
                     // createdAt survives too.
@@ -257,6 +261,7 @@ public final class PositionStore {
                 entry.put("id", id);
                 entry.put("name", name != null ? name : (prof + " - Position " + slot));
                 if (priorAlias != null) entry.put("alias", priorAlias);
+                if (priorGoogleAccount != null) entry.put("googleAccount", priorGoogleAccount);
                 entry.put("profile", prof);
                 entry.put("slot", slot);
                 entry.put("source", "captured");
@@ -397,6 +402,51 @@ public final class PositionStore {
             }
             return entry;
         }
+    }
+
+    /**
+     * Set or clear the Google account of a position: the driver's account, which automations can
+     * forward to apps when the position is applied (signal {@code seatPositionGoogleAccount}).
+     * Works on user and captured entries alike; a captured entry keeps it across re-capture.
+     * Null or empty clears it.
+     *
+     * @return the updated entry, or null if absent or the account is not a plain e-mail.
+     */
+    public JSONObject setGoogleAccount(String id, String account) {
+        if (id == null) return null;
+        String clean = (account == null) ? "" : account.trim();
+        if (!clean.isEmpty() && !isValidGoogleAccount(clean)) return null;
+        synchronized (LOCK) {
+            JSONObject root = loadForWrite();
+            if (root == null) return null;
+            JSONArray arr = root.optJSONArray("positions");
+            int i = indexOf(arr, id);
+            if (i < 0) return null;
+            JSONObject entry = arr.optJSONObject(i);
+            if (entry == null) return null;
+            try {
+                if (clean.isEmpty()) entry.remove("googleAccount");
+                else entry.put("googleAccount", clean);
+                arr.put(i, entry);
+                if (!save(root)) return null;
+            } catch (Throwable t) {
+                log("setGoogleAccount failed: " + t);
+                return null;
+            }
+            return entry;
+        }
+    }
+
+    /** A plain e-mail of at most 254 characters, so it is safe to pass on as a command's text. */
+    public static boolean isValidGoogleAccount(String account) {
+        return account != null && account.length() <= 254
+                && account.matches("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
+    }
+
+    public static String googleAccount(JSONObject entry) {
+        if (entry == null) return null;
+        String g = entry.optString("googleAccount", "").trim();
+        return g.isEmpty() ? null : g;
     }
 
     /** Which parts an entry carries, for callers deciding what to apply or what to show. */

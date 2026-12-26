@@ -2397,6 +2397,9 @@
     <string name="roadsense_map_cluster_offer">Show it on the cluster too?</string>
     <string name="roadsense_map_cluster_show">Show</string>
     <string name="roadsense_map_cluster_failed">Couldn\'t show it on the cluster.</string>
+    <!-- Asked instead when the driver's cluster layout has no place for a map; the layout comes back when the trip ends. -->
+    <string name="roadsense_map_cluster_takeover">Your cluster layout has no map. Let the map take over the cluster until you arrive?</string>
+    <string name="roadsense_map_cluster_takeover_show">Show map</string>
     <string name="roadsense_map_remove_stop">Remove stop</string>
     <string name="roadsense_map_move_stop_up">Move stop up</string>
     <string name="roadsense_map_move_stop_down">Move stop down</string>
@@ -2793,6 +2796,8 @@
     <string name="projection_sealion7_hdmi_description">Use the full navigation region for projection. Allow OverDrive to display over other apps in Android Settings. Test while parked.</string>
     <string name="projection_sealion7_hdmi_idle">Set Instrument navigation to Off, Simple or Full in the vehicle settings.</string>
     <string name="projection_sealion7_hdmi_active">Projection is using the full navigation region. Check its output on the instrument cluster.</string>
+    <string name="projection_d50f_display_title">Experimental: cast to this cluster (D50F)</string>
+    <string name="projection_d50f_display_description">This head unit only lets apps draw behind the car\'s own cluster picture. With some car software that shows through, with other versions nothing appears. Turn it on, cast an app or the OverDrive map while parked, and look at the cluster.</string>
     <string name="projection_di5_hdmi_experiment_title">Experimental: full HDMI cluster projection</string>
     <string name="projection_di5_hdmi_experiment_description">Try full HDMI cluster projection and Custom Layouts on this head unit. Not yet tested on this car. Allow OverDrive to display over other apps, set Instrument navigation to Off, Simple or Full, and test while parked. Turn off to go back to the standard cast; the instrument navigation mode is restored.</string>
     <string name="aaos_map_area_permission">In Android Settings, open Apps → Special app access → Display over other apps and allow OverDrive. Then return here to run the check.</string>

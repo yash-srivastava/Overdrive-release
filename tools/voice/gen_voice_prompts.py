@@ -92,6 +92,8 @@ def prompts():
     p["status_service_busy"] = ("The assistant service is busy right now. Try again in a moment.",
                                 "助手服务现在很忙，请稍后再试。")
     p["brief_cluster_offer"] = ("Show it on the cluster too?", "也在仪表盘上显示吗？")
+    p["brief_cluster_takeover"] = ("Your cluster layout has no map. Let the map take over the cluster until you arrive?",
+                                   "您的仪表盘布局没有地图。要让地图占用整个仪表盘，直到您到达吗？")
     return p
 
 

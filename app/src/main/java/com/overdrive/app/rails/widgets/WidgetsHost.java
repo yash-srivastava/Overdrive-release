@@ -71,6 +71,8 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
     private static final long DEPART_MS = 60_000L;
     private static final long BOOKINGS_MS = 15 * 60_000L;
     private static final long RANGE_MS = 60_000L;
+    /** The learned range again while it can't be told yet after a start. */
+    private static final long RANGE_RETRY_MS = 3_000L;
     /** lv2-units: the display units (in RANGE), so a change in OverDrive's settings shows at once. */
     private static final long UNITS_MS = 2_000L;
     private static final long PLACES_MS = 60_000L;
@@ -490,7 +492,10 @@ public final class WidgetsHost extends IRailsWidgets.Stub {
                 if (cloud) bookingsAt = now;
                 sources.depart(scratch, cloud, wall);
             }
-            if (all || due(now, rangeAt, RANGE_MS)) { rangeAt = now; unitsAt = now; sources.range(scratch); }
+            if (all || due(now, rangeAt, RANGE_MS)) {
+                unitsAt = now;
+                rangeAt = sources.range(scratch) ? now : now - RANGE_MS + RANGE_RETRY_MS;
+            }
             if (due(now, unitsAt, UNITS_MS)) { unitsAt = now; sources.units(scratch); } // lv2-units
             if (all || due(now, placesAt, PLACES_MS)) { placesAt = now; sources.places(scratch); }
             if (all || due(now, shortcutsAt, SHORTCUTS_MS)) { shortcutsAt = now; sources.shortcuts(scratch); }

@@ -76,7 +76,7 @@ final class Enqueuer {
     }
 
     int enqueueMedia(File anchor, Naming.Kind kind, boolean manual, boolean mobileOk, boolean locked) {
-        return enqueueMedia(anchor, kind, manual, mobileOk, locked, null);
+        return enqueueMedia(anchor, kind, manual, mobileOk, locked, null, manual);
     }
 
     /**
@@ -88,6 +88,11 @@ final class Enqueuer {
      */
     int enqueueMedia(File anchor, Naming.Kind kind, boolean manual, boolean mobileOk, boolean locked,
                      java.util.Set<String> onlyDests) {
+        return enqueueMedia(anchor, kind, manual, mobileOk, locked, onlyDests, false);
+    }
+
+    private int enqueueMedia(File anchor, Naming.Kind kind, boolean manual, boolean mobileOk, boolean locked,
+                             java.util.Set<String> onlyDests, boolean freshManualRequest) {
         if (anchor == null || !RemovableStorageFs.isFile(anchor) || RemovableStorageFs.length(anchor) == 0) return 0;
         SafeKeepConfig c = e.cfg;
         SafeKeepConfig.Lane lane;
@@ -166,16 +171,22 @@ final class Enqueuer {
         int created = 0;
         long now = System.currentTimeMillis();
         java.util.Set<String> destsDone = new java.util.HashSet<>();
+        boolean wantsSidecars = false;
         for (SafeKeepConfig.Route r : routes) {
             for (String destId : r.destIds) {
                 SafeKeepConfig.Destination d = c.destination(destId);
                 if (d == null || !d.enabled || !destsDone.add(destId)) continue;
                 if (onlyDests != null && !onlyDests.contains(destId)) continue;
+                wantsSidecars |= !d.videosOnly;
                 boolean enc = d.encrypt && r.encrypt != 0;
+                int before = created;
+                // A layout change must not separate late sidecars from an already queued clip.
+                Ledger.Item existingAnchor = e.ledger.latest(destId, Naming.fileKey(anchor.getName()));
                 List<File> files = new ArrayList<>(sidecars);
                 files.add(anchor);
                 for (File f : files) {
                     boolean isAnchor = f == anchor;
+                    if (!d.includesMediaFile(isAnchor)) continue;
                     Naming.Kind k = isAnchor ? kind : (kind == Naming.Kind.EVENT_CLIP
                             ? Naming.Kind.EVENT_SIDECAR : Naming.Kind.CLIP_SIDECAR);
                     if (Naming.isSentryThumbnail(k, f.getName()) && !c.includesSentryThumbnails(destId)) continue;
@@ -191,6 +202,9 @@ final class Enqueuer {
                     it.sizeBytes = RemovableStorageFs.length(f);
                     it.mtime = RemovableStorageFs.lastModified(f);
                     it.remotePath = Naming.mediaPath(c, d, k, f.getName(), ts, folder, enc);
+                    if (!isAnchor && existingAnchor != null) {
+                        it.remotePath = Naming.alongsideClip(existingAnchor.remotePath, f.getName(), enc, it.remotePath);
+                    }
                     it.pclass = priority ? (isAnchor ? 1 : 0) : 2;
                     it.pscore = score(priority, ts, severity, isLocked);
                     it.encrypted = enc;
@@ -216,9 +230,10 @@ final class Enqueuer {
                     // Queued again: keep it on the card until it uploads (a promoted row may have been unpinned).
                     if (changed > 0) e.retention.pin(it.localPath, it.sizeBytes, now);
                 }
+                if (freshManualRequest && created > before) e.clearManualNetworkBackoff(destId);
             }
         }
-        if (sidecarMissing && created > 0 && onlyDests == null) {
+        if (sidecarMissing && wantsSidecars && created > 0 && onlyDests == null) {
             scheduleLateSidecars(anchor, kind, manual, mobileOk, locked);
         }
         if (created > 0) e.wake();

@@ -119,7 +119,7 @@ final class ReversePriorityRules {
     }
 
     /** Since when the view is up now (by either), or -1. */
-    private long viewSince(long now) {
+    long viewSince(long now) {
         long since = frontSince;
         if (lookFresh(now) && (since < 0L || lookSince < since)) since = lookSince;
         return since;
