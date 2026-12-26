@@ -5,24 +5,24 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
-import android.net.nsd.NsdManager
-import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.provider.Settings
 import java.net.InetAddress
 import java.security.MessageDigest
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 /** Resolves one on-device TLS ADB endpoint and rejects unidentified network state. */
 class DiLink5AdbRecoveryDiscovery(private val context: Context) {
-    data class NetworkIdentity(
-        val id: String,
-        val addresses: Set<InetAddress>,
-    )
+    data class NetworkIdentity(val id: String, val bssid: String? = null)
 
-    data class Endpoint(val address: InetAddress, val port: Int, val networkId: String)
+    /** [published]: named by adbd itself, not found by looking for it. */
+    data class Endpoint(
+        val address: InetAddress,
+        val port: Int,
+        val networkId: String,
+        val published: Boolean = false,
+    )
 
     sealed class Result {
         data class Found(val endpoint: Endpoint) : Result()
@@ -52,73 +52,42 @@ class DiLink5AdbRecoveryDiscovery(private val context: Context) {
         } catch (_: Throwable) {
             null
         }
-        val id = stableNetworkId(transportWifi?.ssid, transportWifi?.bssid)
-            ?: stableNetworkId(legacyWifi?.ssid, legacyWifi?.bssid)
-            ?: ephemeralNetworkId(
+        val wifi = listOfNotNull(transportWifi, legacyWifi).firstOrNull { stableNetworkId(it.ssid, it.bssid) != null }
+        val id = stableNetworkId(wifi?.ssid, wifi?.bssid) ?: ephemeralNetworkId(
             network.networkHandle,
             manager.getLinkProperties(network)?.interfaceName,
             addresses,
         )
-        return NetworkIdentity(id, addresses)
+        return NetworkIdentity(id, wifi?.bssid)
     }
 
+    /**
+     * adbd's wireless-debugging port, from its property when this process may read it, else ([includeProperty] off) by
+     * looking for it, up to [timeoutMs]. Android's mDNS service is no substitute: it stops the daemon that adbd announced
+     * itself to once nobody asks, and the announcement goes with it. adbd listens on every network of the head unit, so
+     * loopback always reaches it.
+     */
     fun discover(timeoutMs: Long, cancelled: AtomicBoolean, includeProperty: Boolean = true): Result {
         if (cancelled.get()) return Result.Cancelled
         val network = currentNetwork() ?: return Result.NoValidatedWifi
         if (includeProperty) {
-            propertyPort()?.let { port ->
-                val address = network.addresses.firstOrNull { !it.isLoopbackAddress }
-                    ?: InetAddress.getLoopbackAddress()
-                return Result.Found(Endpoint(address, port, network.id))
-            }
-            return Result.NoListener
+            return propertyPort()?.let { Result.Found(Endpoint(LOOPBACK, it, network.id, published = true)) }
+                ?: Result.NoListener
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return Result.NoListener
-        val manager = context.getSystemService(NsdManager::class.java) ?: return Result.NoListener
-        val terminal = CountDownLatch(1)
-        val result = AtomicReference<Endpoint?>()
-        val resolving = AtomicBoolean(false)
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(serviceType: String) = Unit
-            override fun onDiscoveryStopped(serviceType: String) = terminal.countDown()
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = terminal.countDown()
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = terminal.countDown()
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (cancelled.get() || !resolving.compareAndSet(false, true)) return
-                manager.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                        resolving.set(false)
-                    }
-
-                    override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                        val host = serviceInfo.host
-                        if (host != null && serviceInfo.port in 1..65535 &&
-                            isCandidateAllowed(host, network)) {
-                            result.compareAndSet(null, Endpoint(host, serviceInfo.port, network.id))
-                            terminal.countDown()
-                        } else {
-                            resolving.set(false)
-                        }
-                    }
-                })
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !wirelessDebuggingOn()) return Result.NoListener
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(1))
+        while (!cancelled.get()) {
+            AdbTlsPortScan.find(cancelled)?.let { return Result.Found(Endpoint(LOOPBACK, it, network.id)) }
+            // adbd opens the port a moment after the setting is written.
+            val leftMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+            if (leftMs <= 0) return Result.NoListener
+            Thread.sleep(minOf(SEARCH_PAUSE_MS, leftMs))
         }
-        return try {
-            manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
-            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs.coerceAtLeast(1))
-            while (!cancelled.get() && result.get() == null && System.nanoTime() < deadline) {
-                if (terminal.await(50, TimeUnit.MILLISECONDS)) break
-            }
-            when {
-                cancelled.get() -> Result.Cancelled
-                result.get() != null -> Result.Found(result.get()!!)
-                else -> Result.NoListener
-            }
-        } finally {
-            try { manager.stopServiceDiscovery(listener) } catch (_: Exception) {}
-        }
+        return Result.Cancelled
     }
+
+    private fun wirelessDebuggingOn(): Boolean =
+        Settings.Global.getInt(context.contentResolver, "adb_wifi_enabled", 0) == 1
 
     private fun propertyPort(): Int? = try {
         val clazz = Class.forName("android.os.SystemProperties")
@@ -130,8 +99,9 @@ class DiLink5AdbRecoveryDiscovery(private val context: Context) {
     }
 
     companion object {
-        const val SERVICE_TYPE = "_adb-tls-connect._tcp."
         private const val TLS_PORT_PROPERTY = "service.adb.tls.port"
+        private const val SEARCH_PAUSE_MS = 1_500L
+        internal val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
         @JvmStatic
         fun stableNetworkId(ssid: String?, bssid: String?): String? {
@@ -156,9 +126,5 @@ class DiLink5AdbRecoveryDiscovery(private val context: Context) {
                 .digest(seed.toByteArray(Charsets.UTF_8))
                 .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
         }
-
-        @JvmStatic
-        fun isCandidateAllowed(address: InetAddress, network: NetworkIdentity): Boolean =
-            network.addresses.contains(address) && AdbTlsTransport.isLocalAddress(address)
     }
 }

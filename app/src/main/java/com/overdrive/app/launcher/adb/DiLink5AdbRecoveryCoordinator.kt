@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Settings
 import com.overdrive.app.camera.dilink5.DiLink5Platform
 import com.overdrive.app.launcher.AdbShellExecutor
+import com.overdrive.app.logging.LogManager
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -52,6 +53,8 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         val settingOwned: Boolean = false,
         val rollbackPartial: Boolean = false,
         val retryVerdict: String? = null,
+        /** For the log: what a failure came from. */
+        val detail: String? = null,
     )
 
     data class ActiveSession(val owner: Owner, val generation: Long, val networkId: String?)
@@ -80,11 +83,37 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         fun startHelpers(): Boolean
         fun helpersHealthy(): Boolean
         fun enableAccessibilityHelper(isCurrent: () -> Boolean): Boolean
+        /** The helper that answers Android's wireless-debugging question is running. */
+        fun dialogHelperReady(): Boolean = true
+        /** That question is probably open: the helper may have missed it opening. */
+        fun checkForOpenDialog() {}
         /** DiLink 5 Park + stationary, for a write that can raise Android's dialog. Unknown is false. */
         fun parkedForWirelessPrompt(): Boolean = false
+        /** Port 5555 stays closed after a dispatched restore: true when shell commands switch to wireless debugging. */
+        fun useTlsShellAfterRefusal(): Boolean = false
+        /** Shell commands already use wireless debugging on this boot. */
+        fun tlsShellInUse(): Boolean = false
+        /** One of them gets an answer right now. Blocks for a moment. */
+        fun tlsShellAnswers(): Boolean = false
+        /** How long Android remembers an allowed ADB key without a connection over port 5555: ms, null for its own week. */
+        fun keyLifetime(): String? = null
+        fun writeKeyLifetime(value: String?): Boolean = false
+        /** One line for the log an owner can send. */
+        fun log(line: String) {}
     }
 
-    enum class WriteResult { CONFIRMED, REJECTED, UNCERTAIN }
+    enum class WriteResult {
+        CONFIRMED, REJECTED, UNCERTAIN;
+
+        companion object {
+            /** On a network it has to ask about, Android puts 0 back at once: written all the same, and read again later. */
+            fun of(stored: Boolean, value: Int, readBack: Int?): WriteResult = when {
+                !stored -> REJECTED
+                readBack == value || (value == 1 && readBack == 0) -> CONFIRMED
+                else -> UNCERTAIN
+            }
+        }
+    }
 
     interface Clock {
         fun wallTimeMs(): Long
@@ -132,6 +161,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     private val manualPendingLock = Any()
     private val generation = AtomicLong(SecureRandom().nextLong() and Long.MAX_VALUE)
     private val automaticPendingLock = Any()
+    private val keysLock = Any()
     private val automaticPendingScopes = LinkedHashSet<String>()
     private val automaticDrainScheduled = AtomicBoolean(false)
     private val invalidationListeners =
@@ -143,6 +173,11 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     @Volatile private var observedJournalMayBeOwned = true
     // Why automatic TLS could not restore ADB in this process; read by the classic-mode fallback.
     @Volatile private var automaticTlsFailure: Outcome? = null
+    // What the last automatic attempt came to, for Settings → ADB; a skipped write is no attempt.
+    @Volatile private var lastAutomaticResult: Result? = null
+    @Volatile private var loggedOutcome: String? = null
+    // The network where the app's end cut an attempt off.
+    @Volatile private var interruptedOn: String? = null
     // The network whose automatic write the default-on limits held back; also a fallback input.
     @Volatile private var automaticTlsHeldBackOn: String? = null
     private val defaultOnWrittenNetworks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -166,6 +201,9 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     }
 
     fun snapshot(): ActiveSession? = active?.let { ActiveSession(it.owner, it.generation, it.networkId) }
+
+    /** The latest automatic attempt's result in this process, or null before one. */
+    fun lastAutomaticResult(): Result? = lastAutomaticResult
 
     /** The latest automatic TLS result in this process when it was a failure; a later result clears it. */
     internal fun automaticTlsFailure(): Outcome? = automaticTlsFailure
@@ -372,6 +410,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
                         }
                         return@execute
                     }
+                    if (session == null) putBackInterruptedAttempt()
                     val next = session ?: begin(Owner.AUTOMATIC)
                     if (next == null) {
                         enqueueAutomaticScope(requestedScope)
@@ -384,6 +423,22 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
                 if (canDrainAutomaticNow()) scheduleAutomaticDrain()
             }
         }
+    }
+
+    /**
+     * An attempt the app's end cut off (DiLink 5 ends the app at every switch-off) would block every later one. On its
+     * own network it is put back first, the way Cancel recovery does it.
+     */
+    private fun putBackInterruptedAttempt() {
+        val interrupted = try {
+            synchronized(ownerLock) {
+                if (active != null || loadState().settingOwnerNetwork != gateway.networkIdentity()) null
+                else recoverOrphanedOwnerForCancellation()
+            }
+        } catch (_: Exception) {
+            null
+        } ?: return
+        if (cancelSession(interrupted, awaitQuiescence = true)) interruptedOn = interrupted.networkId
     }
 
     private fun enqueueAutomaticScope(scope: String) {
@@ -453,10 +508,22 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     }
 
     private fun persistedOwnershipPending(): Boolean = try {
-        loadState().hasSettingOwnershipJournal
+        val state = loadState()
+        state.hasSettingOwnershipJournal && !endedByRestart(state)
     } catch (_: Exception) {
         // An unreadable journal is not evidence that a new settings owner may replace it.
         true
+    }
+
+    /**
+     * An attempt that the head unit's restart cut short, say with Android's question still open. Android read wireless
+     * debugging anew since, so nothing of it is left to undo, and it must not keep every later attempt out.
+     */
+    private fun endedByRestart(state: DiLink5AdbRecoveryStateStore.Snapshot): Boolean {
+        val generation = state.settingOwnerGeneration ?: return false
+        val writtenAtMs = state.networkWriteTimes[state.settingOwnerNetwork ?: return false] ?: return false
+        if (state.ownershipJournalInvalid || writtenThisBoot(writtenAtMs)) return false
+        return store.clearOwnership(generation).also { observedJournalMayBeOwned = !it }
     }
 
     private fun canDrainAutomaticNow(): Boolean =
@@ -498,8 +565,47 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         if (!enabled) {
             synchronized(automaticPendingLock) { automaticPendingScopes.clear() }
             cancel(Owner.AUTOMATIC)
+            if (saved) letKeysExpireAgain()
         }
         return saved
+    }
+
+    /** With automatic restore off, Android forgets keys as it did before [keepKeys]: this app's perhaps at once. */
+    fun keepsKeys(): Boolean = try {
+        loadState().keyLifetimeBefore != null && gateway.keyLifetime() == KEYS_FOR_GOOD
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Android forgets an allowed key that made no connection over port 5555 for a week; wireless ones don't count. Where that
+     * port stays closed, automatic restore would lose its key for good, so it switches that off, for every allowed key.
+     */
+    private fun keepKeys() {
+        try {
+            synchronized(keysLock) {
+                val before = gateway.keyLifetime()
+                if (before == KEYS_FOR_GOOD || !loadState().automaticRestore) return
+                // Noted first, so that a change cut off half-way can still be undone.
+                if (store.noteKeysKept(before ?: DiLink5AdbRecoveryStateStore.UNSET) && !gateway.writeKeyLifetime(KEYS_FOR_GOOD)) {
+                    store.noteKeysKept(null)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun letKeysExpireAgain() {
+        try {
+            synchronized(keysLock) {
+                val before = loadState().keyLifetimeBefore ?: return
+                // Not when somebody has set another time since.
+                if (gateway.keyLifetime() != KEYS_FOR_GOOD ||
+                    gateway.writeKeyLifetime(before.takeUnless { it == DiLink5AdbRecoveryStateStore.UNSET })
+                ) store.noteKeysKept(null)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun setDialogAutoConfirm(enabled: Boolean): Boolean {
@@ -510,7 +616,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         // DiLink 5: list the dialog helper now, without ADB. The app drops it while nothing uses it,
         // and the next boot's dialog opens before ADB (and the startup listing) works. Its own thread:
         // the settings page's executor is shut down with the page, and an interrupt undoes the listing.
-        if (enabled && DiLink5Platform.isSelected()) {
+        if (enabled && WirelessAdbHeadUnit.isCurrent()) {
             val saved = try { store.setDialogAutoConfirm(true, networkId) } catch (_: Exception) { false }
             if (saved) {
                 try {
@@ -697,11 +803,16 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
                 Thread.currentThread().interrupt()
                 session.cancelled.set(true)
                 Result(Outcome.CANCELLED)
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 if (session.cancelled.get()) Result(Outcome.CANCELLED)
-                else Result(Outcome.TRANSPORT_FAILURE)
+                else Result(Outcome.TRANSPORT_FAILURE, detail = failure.javaClass.simpleName)
             }
             val final = finalizeSession(session, result)
+            if (!session.writeSuppressed) noteWhetherAndroidAsks(session.networkId, final.outcome)
+            if (final.outcome != Outcome.CANCELLED && !session.writeSuppressed) {
+                if (session.owner == Owner.AUTOMATIC) lastAutomaticResult = final
+                logOutcome(session.owner, final)
+            }
             if (session.owner == Owner.AUTOMATIC) {
                 // Only the latest real result counts. A skipped write (cooldown, limits) is no result,
                 // otherwise every failure would be cleared again a trigger later.
@@ -717,6 +828,28 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             session.finished.countDown()
             if (canDrainAutomaticNow()) scheduleAutomaticDrain()
         }
+    }
+
+    /** ADB restored: Android knows the network. Android asking again: it doesn't any more. */
+    private fun noteWhetherAndroidAsks(network: String?, outcome: Outcome) {
+        if (network == null) return
+        try {
+            val known = loadState().restoredNetwork
+            if (outcome == Outcome.RESTORED && known != network) store.noteRestoredOn(network)
+            if (outcome == Outcome.NEEDS_DIALOG && known == network) store.noteRestoredOn(null)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Each change once: a closed port asks again every few seconds. */
+    private fun logOutcome(owner: Owner, result: Result) {
+        val overTls = result.outcome == Outcome.RESTORED && gateway.tlsShellInUse()
+        val detail = if (overTls) "port 5555 stays closed; commands use wireless debugging" else result.detail
+        val line = "wireless restore ${owner.name.lowercase()}: ${result.outcome}" + (detail?.let { " ($it)" } ?: "")
+        // ADB that simply works is news only after an attempt that didn't.
+        if (line == loggedOutcome || (result.outcome == Outcome.CLASSIC_USABLE && loggedOutcome == null)) return
+        loggedOutcome = line
+        try { gateway.log(line) } catch (_: Exception) {}
     }
 
     private fun finalizeSession(session: Session, proposed: Result): Result =
@@ -837,15 +970,35 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         val setting = gateway.readWirelessSetting() ?: return Result(Outcome.TRANSPORT_FAILURE)
         if (setting != 1) {
             val lastWrite = state.networkWriteTimes[network]
+            // Each write can raise Android's dialog, so the next one waits. Not for one of an earlier boot, and
+            // only briefly after an attempt that was cut off, or where ADB was restored before: Android doesn't
+            // ask there, and firmware that switches wireless debugging off again must not leave ADB closed for
+            // long (#2715).
+            val asks = network != state.restoredNetwork
+            val cooldownMs = if (asks && network != interruptedOn) COOLDOWN_MS else SHORT_COOLDOWN_MS
             val cooldownSuppressed = session.owner == Owner.AUTOMATIC && lastWrite != null &&
-                clock.wallTimeMs() - lastWrite in 0 until COOLDOWN_MS
+                writtenThisBoot(lastWrite) && clock.wallTimeMs() - lastWrite in 0 until cooldownMs
             // On only by default: this write can raise Android's dialog, so once per network per
-            // boot, parked, and no retry wave. An owner who turned the switch on keeps the cooldown.
+            // boot (while Android still asks there), parked, and no retry wave. An owner who turned
+            // the switch on keeps the cooldown.
             val onByDefault = session.owner == Owner.AUTOMATIC && state.automaticRestoreByDefault
-            if (cooldownSuppressed || (onByDefault && !defaultOnWriteAllowed(network, lastWrite))) {
+            if (cooldownSuppressed || (onByDefault && !defaultOnWriteAllowed(network, lastWrite, asks))) {
                 session.writeSuppressed = true
                 if (onByDefault) automaticTlsHeldBackOn = network
                 return Result(Outcome.NEEDS_DIALOG, retryVerdict = state.retryVerdict)
+            }
+            // The helper sees a question open only while it runs. Android starts it a few seconds after
+            // the head unit, and drops it when the app is force-stopped, which DiLink 5 does at every
+            // switch-off: list it again, and let it come up first.
+            if (state.dialogAutoConfirm && state.dialogAutoConfirmNetwork == network) {
+                gateway.enableAccessibilityHelper {
+                    fresh(session, admittedGeneration, network) && isDialogAutoConfirmEnabledForCurrentNetwork()
+                }
+                var waitedMs = 0L
+                while (!gateway.dialogHelperReady() && waitedMs < DIALOG_HELPER_WAIT_MS) {
+                    if (!clock.sleep(DIALOG_HELPER_POLL_MS, session.cancelled)) return Result(Outcome.CANCELLED)
+                    waitedMs += DIALOG_HELPER_POLL_MS
+                }
             }
             // The one default-on write is going ahead: TLS isn't held back while it runs.
             if (onByDefault) automaticTlsHeldBackOn = null
@@ -876,6 +1029,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             val settled = gateway.readWirelessSetting()
                 ?: return Result(Outcome.TRANSPORT_FAILURE, rollbackPartial = session.wroteSetting)
             if (settled != 1) {
+                gateway.checkForOpenDialog()
                 val needsDialog = Result(
                     Outcome.NEEDS_DIALOG,
                     settingOwned = session.wroteSetting,
@@ -901,12 +1055,12 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         )
     }
 
-    /** Default-on limits: no earlier write on [network] this boot, and Park + stationary now. */
-    private fun defaultOnWriteAllowed(network: String, lastWrite: Long?): Boolean {
-        val bootStartedWallMs = clock.wallTimeMs() - clock.elapsedTimeMs()
-        if (network in defaultOnWrittenNetworks || (lastWrite != null && lastWrite >= bootStartedWallMs)) {
-            return false
-        }
+    private fun writtenThisBoot(writeWallMs: Long): Boolean =
+        writeWallMs >= clock.wallTimeMs() - clock.elapsedTimeMs()
+
+    /** Default-on limits: Park + stationary now, and no earlier write this boot where Android [asks]. */
+    private fun defaultOnWriteAllowed(network: String, lastWrite: Long?, asks: Boolean): Boolean {
+        if (asks && (network in defaultOnWrittenNetworks || (lastWrite != null && writtenThisBoot(lastWrite)))) return false
         // A "not parked" answer holds briefly, so a drive doesn't probe the car on every trigger.
         val now = clock.elapsedTimeMs()
         if (now < notParkedUntilMs) return false
@@ -916,7 +1070,24 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     }
 
     private fun attemptTransport(session: Session): Result {
+        val wireless = attemptWireless(session)
+        // BYD's firmware from before mid-2026 answers this setting by opening port 5555 itself, without any
+        // wireless debugging: switching it back then could close the port again.
+        return if (wireless.outcome in NOT_REACHED && sessionFresh(session) && gateway.classicUsable()) {
+            restoredClassic(session)
+        } else {
+            wireless
+        }
+    }
+
+    private fun attemptWireless(session: Session): Result {
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
+        // Commands already run over wireless debugging, which stays on: another tcpip:5555 would
+        // only restart adbd and stop the helpers started over it. An owner's request still tries when
+        // nothing answers there.
+        if (gateway.tlsShellInUse() && (session.owner == Owner.AUTOMATIC || gateway.tlsShellAnswers())) {
+            return restoredOverTls()
+        }
         val first = gateway.discover(session.cancelled, includeProperty = true)
         if (first is DiLink5AdbRecoveryDiscovery.Result.Cancelled) return Result(Outcome.CANCELLED)
         if (first is DiLink5AdbRecoveryDiscovery.Result.NoValidatedWifi) return Result(Outcome.NO_VALIDATED_WIFI)
@@ -944,15 +1115,29 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         if (tls.openDispatched) return completePostOpen(session)
         return when (tls) {
             is AdbTlsTransport.Result.TlsFailure -> Result(Outcome.TLS_FAILURE)
-            is AdbTlsTransport.Result.Timeout,
-            is AdbTlsTransport.Result.TransportFailure -> Result(Outcome.TRANSPORT_FAILURE)
+            is AdbTlsTransport.Result.Timeout -> Result(Outcome.TRANSPORT_FAILURE, detail = "timed out")
+            is AdbTlsTransport.Result.TransportFailure -> Result(Outcome.TRANSPORT_FAILURE, detail = tls.reason)
             else -> Result(Outcome.TRANSPORT_FAILURE)
         }
     }
 
+    /** adbd accepted this app's key, on its wireless port instead of 5555. */
+    private fun restoredOverTls(): Result {
+        keepKeys()
+        return Result(Outcome.RESTORED, authenticated = true)
+    }
+
     private fun completePostOpen(session: Session): Result {
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
-        if (!proveFreshClassicAfterRestart(session)) return Result(Outcome.TRANSPORT_FAILURE)
+        if (!proveFreshClassicAfterRestart(session)) {
+            // Firmware that blocks 5555: keep wireless debugging on, shell commands run over it.
+            return if (sessionFresh(session) && gateway.useTlsShellAfterRefusal()) restoredOverTls()
+            else Result(Outcome.TRANSPORT_FAILURE, detail = "neither port 5555 nor wireless debugging answers")
+        }
+        return restoredClassic(session)
+    }
+
+    private fun restoredClassic(session: Session): Result {
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
         val helper = bootstrapHelpersForCurrentNetwork(session)
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
@@ -1068,6 +1253,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
                 lastResult = transport
                 continue
             }
+            gateway.checkForOpenDialog()
             // Poll on the documented 2/5/10/15-second cadence, but never write the
             // setting more often than once every 15 seconds.
             if (clock.elapsedTimeMs() - lastWriteElapsed < RETRY_WRITE_SPACING_MS) continue
@@ -1199,8 +1385,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             DiLink5AdbAutomaticRecoveryGate.allowed()
         override fun modeGeneration(): String? {
             DiLink5Platform.refreshActiveModeFromCommittedMarker()
-            return DiLink5Platform.currentActiveModeSnapshot()
-                ?.takeIf { it.mode == "dilink5" }?.generation
+            return WirelessAdbHeadUnit.generation()
         }
         override fun classicUsable(): Boolean = try {
             val marker = "OD_ADB_RECOVERY_PROBE"
@@ -1225,8 +1410,8 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             Settings.Global.getInt(context.contentResolver, WIRELESS_SETTING, 0)
         } catch (_: Exception) { null }
         override fun writeWirelessSetting(value: Int): WriteResult = try {
-            if (!Settings.Global.putInt(context.contentResolver, WIRELESS_SETTING, value)) WriteResult.REJECTED
-            else if (readWirelessSetting() == value) WriteResult.CONFIRMED else WriteResult.UNCERTAIN
+            val stored = Settings.Global.putInt(context.contentResolver, WIRELESS_SETTING, value)
+            WriteResult.of(stored, value, if (stored) readWirelessSetting() else null)
         } catch (_: SecurityException) { WriteResult.REJECTED }
         catch (_: Exception) { WriteResult.UNCERTAIN }
         override fun discover(cancelled: AtomicBoolean, includeProperty: Boolean) =
@@ -1276,12 +1461,41 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             false
         }
 
+        // A port that only times out may be a wedged adbd, unless its wireless port answers.
+        override fun useTlsShellAfterRefusal(): Boolean =
+            (DiLink5ClassicAdbRestart.adbPortRefusedNow() ||
+                (AdbShellExecutor.isAdbPortClosedNow() && tlsShellAnswers())) &&
+                AdbTlsShell.noteClassicRefused(context)
+
+        override fun tlsShellInUse(): Boolean = AdbTlsShell.classicRefusedThisBoot(context)
+
+        override fun tlsShellAnswers(): Boolean = try {
+            AdbTlsShell.get(context).run("true", 8_000L, sensitive = false).exitCode == 0
+        } catch (_: Exception) {
+            false
+        }
+
+        override fun keyLifetime(): String? = Settings.Global.getString(context.contentResolver, KEY_LIFETIME_SETTING)
+        override fun writeKeyLifetime(value: String?): Boolean =
+            Settings.Global.putString(context.contentResolver, KEY_LIFETIME_SETTING, value)
+
+        override fun log(line: String) {
+            LogManager.getInstance().info("AdbRecovery", line)
+            AdbRecoveryManager.restoreLog.add(line)
+        }
+
         override fun helpersHealthy(): Boolean = try {
             val result = executor.executeSync("pidof byd_cam_daemon", 3_000)
             result.exitCode == 0 && result.output.trim().split(Regex("\\s+"))
                 .any { it.toIntOrNull()?.let { pid -> pid > 0 } == true }
         } catch (_: Exception) {
             false
+        }
+
+        override fun dialogHelperReady() = com.overdrive.app.services.KeepAliveAccessibilityService.isRunning()
+
+        override fun checkForOpenDialog() {
+            com.overdrive.app.services.KeepAliveAccessibilityService.getInstance()?.checkWirelessDebuggingDialog()
         }
 
         override fun enableAccessibilityHelper(isCurrent: () -> Boolean): Boolean {
@@ -1424,22 +1638,30 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
 
     companion object {
         private const val WIRELESS_SETTING = "adb_wifi_enabled"
+        private const val KEY_LIFETIME_SETTING = "adb_allowed_connection_time"
+        /** What Developer options write for "Disable adb authorization timeout". */
+        private const val KEYS_FOR_GOOD = "0"
         private const val AUTOMATIC_SCOPE_ANY = "<current-network>"
         private const val EPHEMERAL_NETWORK_PREFIX = "ephemeral:"
         private const val SETTING_SETTLE_MS = 1_500L
-        private const val DISCOVERY_TIMEOUT_MS = 45_000L
+        private const val DISCOVERY_TIMEOUT_MS = 15_000L
         private const val CLASSIC_POLL_ATTEMPTS = 15
         private const val CLASSIC_POLL_INTERVAL_MS = 1_000L
         private const val CLASSIC_POLL_BUDGET_MS = 30_000L
         private const val CLASSIC_PROBE_TIMEOUT_MS = 2_000L
+        private const val DIALOG_HELPER_WAIT_MS = 20_000L
+        private const val DIALOG_HELPER_POLL_MS = 500L
         private const val HELPER_HEALTH_ATTEMPTS = 4
         private const val HELPER_HEALTH_POLL_MS = 250L
         private const val COOLDOWN_MS = 10L * 60 * 1000
+        private const val SHORT_COOLDOWN_MS = 60_000L
         private const val PARKED_RECHECK_MS = 15_000L
         private const val RETRY_WRITE_SPACING_MS = 15_000L
         private const val RETRY_BUDGET_MS = 5L * 60 * 1000
         private const val TRANSPORT_QUIESCE_TIMEOUT_MS = 35_000L
         private val RETRY_INITIAL_DELAYS_MS = longArrayOf(2_000, 5_000, 10_000, 15_000)
+        /** adbd's wireless port wasn't reached, or didn't work out. */
+        private val NOT_REACHED = setOf(Outcome.NO_LISTENER, Outcome.TLS_FAILURE, Outcome.TRANSPORT_FAILURE)
         // Not NO_VALIDATED_WIFI (the fallback checks Wi-Fi live), NEEDS_DIALOG, CANCELLED or BUSY.
         private val AUTOMATIC_TLS_FAILURES = setOf(
             Outcome.UNSUPPORTED_API, Outcome.MISSING_PERMISSION, Outcome.TRUST_LOST,
@@ -1501,9 +1723,9 @@ internal object DiLink5AdbAutomaticRecoveryGate {
         val marker = java.io.File(com.overdrive.app.ui.model.ParkedShutdown.MARKER_PATH)
         !marker.exists() ||
             com.overdrive.app.ui.daemon.DaemonStartupManager.recoveryInProgress ||
-            // DiLink 5: the marker this boot started with is a boot recovery (as BootReceiver treats
-            // it). Its erase needs ADB, so the gate stays open after that erase times out.
-            (DiLink5Platform.isSelected() && isBootMarker(marker.lastModified()))
+            // The marker this boot started with is a boot recovery (as BootReceiver treats it). Its
+            // erase needs ADB, so the gate stays open after that erase times out.
+            (WirelessAdbHeadUnit.isCurrent() && isBootMarker(marker.lastModified()))
     } catch (_: Throwable) {
         false
     }
@@ -1513,7 +1735,7 @@ internal object DiLink5AdbAutomaticRecoveryGate {
      * boot, which BootReceiver also treats as a recovery) starts. A later park writes a new marker.
      */
     fun noteBootMarker(context: Context) {
-        if (!DiLink5Platform.isSelected()) return
+        if (!WirelessAdbHeadUnit.isCurrent()) return
         try {
             val bootId = com.overdrive.app.power.AdbRecoveryLease.currentBootId()
             val mtime = java.io.File(com.overdrive.app.ui.model.ParkedShutdown.MARKER_PATH).lastModified()
@@ -1526,7 +1748,7 @@ internal object DiLink5AdbAutomaticRecoveryGate {
 
     /** Main-process start: an app restart later in the boot keeps BootReceiver's record. */
     fun load(context: Context) {
-        if (!DiLink5Platform.isSelected()) return
+        if (!WirelessAdbHeadUnit.isCurrent()) return
         try {
             val prefs = prefs(context)
             val bootId = prefs.getString("bootId", null) ?: return

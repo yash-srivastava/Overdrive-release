@@ -24,9 +24,14 @@
     <string name="settings_adb_tools_unavailable">La activación manual no está disponible para el modo actual o las herramientas BYD instaladas.</string>
     <string name="settings_adb_recovery_availability">La recuperación local necesita el permiso de ajustes concedido al configurar ADB. No necesita Wi-Fi ni el modo DiLink 5.</string>
     <string name="settings_adb_details_title">Detalles del último intento</string>
+    <string name="settings_adb_status_wireless">ADB funciona mediante la depuración inalámbrica</string>
+    <string name="settings_adb_wireless_note">Esta unidad central mantiene cerrado el puerto 5555, por lo que OverDrive usa la depuración inalámbrica. Necesita Wi-Fi cada vez que arranca la unidad central.</string>
     <string name="settings_adb_recovery_confirm_body">OverDrive restablecerá el ajuste de ADB con el permiso de configuración que ya le concediste, sin necesidad de Wi-Fi. En DiLink 5, la recuperación inalámbrica también puede usar una red Wi-Fi validada y tu clave autorizada previamente. Otros dispositivos de la red del vehículo podrían acceder a ADB por el puerto 5555. Usa una red de confianza. La autenticación con clave ADB se mantiene activa.</string>
     <string name="settings_adb_recovery_permission_missing">Falta el permiso de ajustes. Si ADB tampoco está disponible, usa primero Activar ADB u Opciones de desarrollador y completa de nuevo la configuración de ADB.</string>
     <string name="settings_adb_recovery_setting_enabled">El ajuste de ADB está activado. No se ha confirmado una conexión ADB autenticada.</string>
     <string name="settings_adb_recovery_setting_failed">No se pudo activar y verificar el ajuste de ADB. El firmware puede rechazar el cambio.</string>
     <string name="settings_adb_recovery_save_failed">No se pudo guardar la preferencia de recuperación automática. Comprueba ADB e inténtalo de nuevo.</string>
+    <string name="settings_adb_keys_kept">Normalmente, Android olvida una clave ADB que no ha usado el puerto 5555 durante una semana. OverDrive lo ha desactivado porque esta unidad central mantiene el puerto cerrado. Todos los ordenadores que has autorizado también siguen autorizados.</string>
+    <string name="settings_adb_off_title">¿Desactivar la restauración automática?</string>
+    <string name="settings_adb_off_body">Android volverá a olvidar las claves ADB que no hayan usado el puerto 5555 durante una semana. La de OverDrive puede desaparecer de inmediato, y solo una nueva configuración de ADB la recupera.</string>
 </resources>

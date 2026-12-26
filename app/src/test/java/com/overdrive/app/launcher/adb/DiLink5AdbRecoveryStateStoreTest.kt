@@ -55,6 +55,7 @@ class DiLink5AdbRecoveryStateStoreTest {
             { store.setAutomaticRestore(true) },
             { store.setDialogAutoConfirm(true, "wifi-a") },
             { store.clearExhaustion() },
+            { store.noteKeysKept(DiLink5AdbRecoveryStateStore.UNSET) },
             { store.recordWrite("wifi-a", 100L, 17L, 0) },
             { store.recordRetry("wifi-a", "NO_LISTENER", true) },
             { store.transferOwnership(17L, 18L) },
@@ -67,6 +68,18 @@ class DiLink5AdbRecoveryStateStoreTest {
             } catch (_: IllegalStateException) {}
         }
         assertEquals(0, writes)
+    }
+
+    @Test fun howLongAndroidRememberedKeysBeforeIsKeptUntilItIsPutBack() {
+        val journal = Journal()
+        assertEquals(null, journal.store().load().keyLifetimeBefore)
+        for (before in listOf(DiLink5AdbRecoveryStateStore.UNSET, "2592000000")) {
+            assertTrue(journal.store().noteKeysKept(before))
+            assertEquals(before, journal.store().load().keyLifetimeBefore)
+            assertFalse("no journal of the wireless setting", journal.store().load().hasSettingOwnershipJournal)
+            assertTrue(journal.store().noteKeysKept(null))
+            assertEquals(null, journal.store().load().keyLifetimeBefore)
+        }
     }
 
     @Test fun aNewGenerationOrNetworkCannotReplaceAnUnresolvedJournal() {

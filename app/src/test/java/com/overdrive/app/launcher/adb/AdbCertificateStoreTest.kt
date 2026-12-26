@@ -1,6 +1,7 @@
 package com.overdrive.app.launcher.adb
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -35,5 +36,14 @@ class AdbCertificateStoreTest {
         val second = store.loadOrCreate(identity)
         assertFalse(second.repaired)
         assertArrayEquals(first.certificate.encoded, second.certificate.encoded)
+    }
+
+    /** R8 drops the classes BouncyCastle's provider loads by name: with it, no release build could make a certificate. */
+    @Test fun noCodeAsksBouncyCastlesProviderForAnAlgorithm() {
+        val users = File("src/main/java").walkTopDown()
+            .filter { it.extension == "kt" || it.extension == "java" }
+            .filter { it.readText().contains("org.bouncycastle.jce.provider") }
+            .map { it.name }.toList()
+        assertEquals(emptyList<String>(), users)
     }
 }

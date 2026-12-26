@@ -24,9 +24,14 @@
     <string name="settings_adb_tools_unavailable">Manuel etkinleştirme mevcut mod veya yüklü BYD araçları için kullanılamıyor.</string>
     <string name="settings_adb_recovery_availability">Yerel kurtarma, ADB kurulumu sırasında verilen ayarlar iznini gerektirir. Wi-Fi veya DiLink 5 modu gerekmez.</string>
     <string name="settings_adb_details_title">Son denemenin ayrıntıları</string>
+    <string name="settings_adb_status_wireless">ADB, kablosuz hata ayıklama üzerinden çalışıyor</string>
+    <string name="settings_adb_wireless_note">Bu multimedya ünitesi 5555 numaralı bağlantı noktasını kapalı tutuyor, bu yüzden OverDrive kablosuz hata ayıklamayı kullanıyor. Bunun için multimedya ünitesi her başladığında Wi-Fi gerekir.</string>
     <string name="settings_adb_recovery_confirm_body">Yerel kurtarma, önceden verilmiş ayarlar iznini Wi-Fi gerektirmeden kullanır. DiLink 5 ayrıca doğrulanmış Wi-Fi ve önceden yetkilendirilmiş bir anahtar kullanabilir. Bu, araç ağındaki diğer cihazların erişebileceği 5555 portundaki ağ ADB erişimini açabilir veya geri yükleyebilir. Yalnızca güvendiğiniz ağda devam edin. ADB anahtar doğrulaması açık kalır.</string>
     <string name="settings_adb_recovery_permission_missing">Ayarlar izni yok. ADB de kullanılamıyorsa önce ADB’yi etkinleştir veya Geliştirici seçeneklerini kullanın, ardından ADB kurulumunu yeniden tamamlayın.</string>
     <string name="settings_adb_recovery_setting_enabled">ADB ayarı etkin. Kimliği doğrulanmış bir ADB bağlantısı teyit edilmedi.</string>
     <string name="settings_adb_recovery_setting_failed">ADB ayarı etkinleştirilip doğrulanamadı. Donanım yazılımı değişikliği reddediyor olabilir.</string>
     <string name="settings_adb_recovery_save_failed">Otomatik kurtarma tercihi kaydedilemedi. ADB’yi kontrol edip tekrar deneyin.</string>
+    <string name="settings_adb_keys_kept">Android normalde bir hafta boyunca 5555 numaralı bağlantı noktasını kullanmayan bir ADB anahtarını unutur. Bu multimedya ünitesi o bağlantı noktasını kapalı tuttuğu için OverDrive bunu kapattı. İzin verdiğiniz her bilgisayar da izinli kalır.</string>
+    <string name="settings_adb_off_title">Otomatik geri yükleme kapatılsın mı?</string>
+    <string name="settings_adb_off_body">Android, bir hafta boyunca 5555 numaralı bağlantı noktasını kullanmayan ADB anahtarlarını yeniden unutur. OverDrive’ın anahtarı hemen silinebilir ve onu yalnızca yeni bir ADB kurulumu geri getirir.</string>
 </resources>

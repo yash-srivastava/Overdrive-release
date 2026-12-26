@@ -83,7 +83,7 @@ class AdbWireProtocolTest {
         assertFails {
             AdbWireProtocol.openService(
                 ByteArrayInputStream(ByteArray(0)), ByteArrayOutputStream(),
-                "shell:tcpip 5555", AdbWireProtocol.VERSION,
+                "exec:tcpip 5555", AdbWireProtocol.VERSION,
             )
         }
     }

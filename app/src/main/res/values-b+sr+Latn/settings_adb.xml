@@ -29,4 +29,9 @@
     <string name="settings_adb_recovery_setting_failed">ADB podešavanje nije moglo da se uključi i proveri. Ovaj firmver možda odbija promenu.</string>
     <string name="settings_adb_recovery_save_failed">Podešavanje automatskog oporavka nije moglo da se sačuva. Proverite ADB i pokušajte ponovo.</string>
     <string name="settings_adb_details_title">Detalji poslednjeg pokušaja</string>
+    <string name="settings_adb_status_wireless">ADB radi preko bežičnog otklanjanja grešaka</string>
+    <string name="settings_adb_wireless_note">Ova multimedijalna jedinica drži port 5555 zatvorenim, pa OverDrive koristi bežično otklanjanje grešaka. Za to je potreban Wi-Fi pri svakom pokretanju multimedijalne jedinice.</string>
+    <string name="settings_adb_keys_kept">Android obično zaboravlja ADB ključ koji nedelju dana nije koristio port 5555. OverDrive je to isključio, jer ova multimedijalna jedinica drži port zatvorenim. I svaki računar koji ste dozvolili ostaje dozvoljen.</string>
+    <string name="settings_adb_off_title">Isključiti automatsko obnavljanje?</string>
+    <string name="settings_adb_off_body">Android će tada ponovo zaboravljati ADB ključeve koji nedelju dana nisu koristili port 5555. OverDrive ključ može odmah nestati, a vraća ga samo novo ADB podešavanje.</string>
 </resources>

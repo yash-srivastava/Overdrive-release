@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
+import com.overdrive.app.camera.dilink5.DiLink5Platform
 import com.overdrive.app.launcher.AdbShellExecutor
 import com.overdrive.app.launcher.DiLink5OemAdbEnableClient
 import com.overdrive.app.logging.LogManager
@@ -67,9 +68,9 @@ internal object DiLink5ClassicAdbFallback {
         closedSinceMs = -1L
     }
 
-    /** Port seen closed after the watch's normal restore request. Never blocks. */
+    /** Port seen closed after the watch's normal restore request. Never blocks. DiLink 5 mode only. */
     fun onPortClosedObservation(context: Context) {
-        if (finished) return
+        if (finished || !DiLink5Platform.isSelected()) return
         val now = SystemClock.elapsedRealtime()
         val since = closedSinceMs.takeIf { it >= 0L } ?: now.also { closedSinceMs = it }
         if (now - since < SETTLE_MS || now < nextCheckMs) return
