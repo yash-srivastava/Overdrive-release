@@ -2232,6 +2232,29 @@ class DiLink5AdbRecoveryCoordinatorTest {
         assertEquals("approved elsewhere", 0, writes(known = null, parked = false, approved = "another", writtenThisStart = false))
     }
 
+    /** The ADB page would otherwise go on saying that there is no Wi-Fi, from the first moments after the start. */
+    @Test(timeout = 10_000) fun aRestoreThatWaitsForTheOwnerSaysSo() {
+        val gateway = FakeGateway().apply { setting = 0; network = null }
+        val store = FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true, automaticRestoreByDefault = true) }
+        val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock())
+        coordinator.runAutomatic()
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.NO_VALIDATED_WIFI, coordinator.lastAutomaticResult()?.outcome)
+
+        gateway.network = "wifi"
+        coordinator.runAutomatic()
+        assertEquals("not in Park, and nothing approved", 0, gateway.writeCount)
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.NEEDS_DIALOG, coordinator.lastAutomaticResult()?.outcome)
+        assertEquals("wireless restore automatic: NEEDS_DIALOG", gateway.logged.last())
+
+        // A real attempt's result stays: the next one only waits for the next start.
+        val failed = FakeGateway().apply { setting = 0; parked = true; tls = AdbTlsTransport.Result.TlsFailure() }
+        val other = DiLink5AdbRecoveryCoordinator(failed, FakeStore().apply {
+            snapshot = snapshot.copy(automaticRestore = true, automaticRestoreByDefault = true)
+        }, FakeClock())
+        repeat(3) { other.runAutomatic() }
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.TLS_FAILURE, other.lastAutomaticResult()?.outcome)
+    }
+
     @Test(timeout = 10_000) fun aNetworkIsKnownFromARestoreUntilAndroidAsksAgain() {
         val store = FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
         DiLink5AdbRecoveryCoordinator(FakeGateway().apply { setting = 0 }, store, FakeClock(1_000_000L)).runAutomatic()

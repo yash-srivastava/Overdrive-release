@@ -135,6 +135,8 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         @Volatile var waitingForDialog: Boolean = false,
         /** This run's write was skipped (cooldown or default-on limits): no new TLS result. */
         @Volatile var writeSuppressed: Boolean = false,
+        /** Suppressed because the owner first has to let Android's question through, not by a pause. */
+        @Volatile var waitsForOwner: Boolean = false,
     )
 
     private data class HelperBootstrap(
@@ -809,7 +811,10 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             }
             val final = finalizeSession(session, result)
             if (!session.writeSuppressed) noteWhetherAndroidAsks(session.networkId, final.outcome)
-            if (final.outcome != Outcome.CANCELLED && !session.writeSuppressed) {
+            // One held back says nothing new after a real attempt, but more than "no Wi-Fi yet".
+            val saysMore = !session.writeSuppressed || (session.waitsForOwner &&
+                lastAutomaticResult?.outcome.let { it == null || it == Outcome.NO_VALIDATED_WIFI })
+            if (final.outcome != Outcome.CANCELLED && saysMore) {
                 if (session.owner == Owner.AUTOMATIC) lastAutomaticResult = final
                 logOutcome(session.owner, final)
             }
@@ -987,6 +992,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             val answersItself = state.dialogAutoConfirm && state.dialogAutoConfirmNetwork == network
             if (cooldownSuppressed || (onByDefault && !defaultOnWriteAllowed(network, lastWrite, asks, answersItself))) {
                 session.writeSuppressed = true
+                session.waitsForOwner = !cooldownSuppressed
                 if (onByDefault) automaticTlsHeldBackOn = network
                 return Result(Outcome.NEEDS_DIALOG, retryVerdict = state.retryVerdict)
             }
