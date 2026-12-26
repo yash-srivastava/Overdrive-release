@@ -59,6 +59,14 @@ public class StorageManagerMediaScanSafetyTest {
     }
 
     @Test
+    public void boundedScanCommandRejectsNonzeroExit() {
+        FakeProcess failed = FakeProcess.completed("", 1);
+        assertFalse(StorageManager.runBoundedScanCommand(
+                cmd -> failed, new String[]{"content", "insert"}, 1_000L, "failed"));
+        assertFalse(failed.destroyed);
+    }
+
+    @Test
     public void broadcastFileApi30UsesSingleBoundedAmBroadcastOnly() throws IOException {
         File mp4 = tempFolder.newFile("cam_test.mp4");
         List<List<String>> invocations = new ArrayList<>();
@@ -424,7 +432,7 @@ public class StorageManagerMediaScanSafetyTest {
     }
 
     @Test
-    public void startupBatchCheckpointsPeriodicallyAndAbortsOnConsecutiveTimeouts()
+    public void startupBatchCheckpointsPeriodicallyAndAbortsOnConsecutiveFailures()
             throws IOException {
         File dir = tempFolder.newFolder("batch");
         List<File> files = new ArrayList<>();
@@ -550,33 +558,40 @@ public class StorageManagerMediaScanSafetyTest {
         private final boolean complete;
         private final boolean interruptOnWait;
         private final AtomicInteger releaseCounter;
+        private final int exitCode;
         boolean destroyed;
 
         private FakeProcess(
                 String stdout,
                 boolean complete,
                 boolean interruptOnWait,
-                AtomicInteger releaseCounter) {
+                AtomicInteger releaseCounter,
+                int exitCode) {
             this.stdout = stdout.getBytes(StandardCharsets.UTF_8);
             this.complete = complete;
             this.interruptOnWait = interruptOnWait;
             this.releaseCounter = releaseCounter;
+            this.exitCode = exitCode;
         }
 
         static FakeProcess completed(String stdout) {
-            return new FakeProcess(stdout, true, false, null);
+            return completed(stdout, 0);
+        }
+
+        static FakeProcess completed(String stdout, int exitCode) {
+            return new FakeProcess(stdout, true, false, null, exitCode);
         }
 
         static FakeProcess onWaitRelease(AtomicInteger inFlight) {
-            return new FakeProcess("", true, false, inFlight);
+            return new FakeProcess("", true, false, inFlight, 0);
         }
 
         static FakeProcess hung() {
-            return new FakeProcess("", false, false, null);
+            return new FakeProcess("", false, false, null, 0);
         }
 
         static FakeProcess interrupted() {
-            return new FakeProcess("", false, true, null);
+            return new FakeProcess("", false, true, null, 0);
         }
 
         @Override
@@ -597,7 +612,7 @@ public class StorageManagerMediaScanSafetyTest {
         @Override
         public int exitValue() {
             if (!complete && !destroyed) throw new IllegalThreadStateException("still running");
-            return destroyed ? -1 : 0;
+            return destroyed ? -1 : exitCode;
         }
 
         @Override

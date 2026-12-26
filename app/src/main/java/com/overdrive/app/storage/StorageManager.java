@@ -7945,7 +7945,7 @@ public class StorageManager {
                     this::broadcastFile,
                     this::saveLastBroadcastTimestampIfNewer,
                     BROADCAST_THROTTLE_MS,
-                    MAX_CONSECUTIVE_SCAN_TIMEOUTS);
+                    MAX_CONSECUTIVE_SCAN_FAILURES);
 
             if (count >= 0) {
                 saveLastBroadcastTimestampIfNewer(scanStartTime);
@@ -7966,7 +7966,7 @@ public class StorageManager {
     private static final long MEDIA_SCAN_EXEC_TIMEOUT_MS = 5_000L;
     private static final int MAX_STARTUP_MEDIA_SCAN_FILES = 50;
     private static final long STARTUP_MISSING_MARKER_WINDOW_MS = 24L * 60L * 60L * 1000L;
-    private static final int MAX_CONSECUTIVE_SCAN_TIMEOUTS = 2;
+    private static final int MAX_CONSECUTIVE_SCAN_FAILURES = 2;
     
     /**
      * Load the timestamp of the last successful MediaScanner broadcast.
@@ -8068,18 +8068,18 @@ public class StorageManager {
 
     /**
      * Scans {@code batch} in order, checkpointing the watermark every 5 indexed files.
-     * @return files indexed, or -1 after {@code maxConsecutiveTimeouts} failures in a row
+     * @return files indexed, or -1 after {@code maxConsecutiveFailures} consecutive scan failures
      */
     static int broadcastStartupBatch(
             List<File> batch,
             MediaScanAction scanAction,
             WatermarkCheckpoint checkpoint,
             long throttleMs,
-            int maxConsecutiveTimeouts) {
+            int maxConsecutiveFailures) {
         if (batch == null || batch.isEmpty() || scanAction == null) return 0;
 
         int indexed = 0;
-        int consecutiveTimeouts = 0;
+        int consecutiveFailures = 0;
         for (int i = 0; i < batch.size(); i++) {
             File f = batch.get(i);
             if (i > 0 && throttleMs > 0L) {
@@ -8099,17 +8099,17 @@ public class StorageManager {
             }
 
             if (ok) {
-                consecutiveTimeouts = 0;
+                consecutiveFailures = 0;
                 indexed++;
                 if (checkpoint != null && indexed % 5 == 0) {
                     long mtime = RemovableStorageFs.lastModified(f);
                     if (mtime > 0L) checkpoint.accept(mtime);
                 }
             } else {
-                consecutiveTimeouts++;
-                if (maxConsecutiveTimeouts > 0 && consecutiveTimeouts >= maxConsecutiveTimeouts) {
+                consecutiveFailures++;
+                if (maxConsecutiveFailures > 0 && consecutiveFailures >= maxConsecutiveFailures) {
                     logWarn("MediaScanner startup catch-up aborted after "
-                            + consecutiveTimeouts + " consecutive timeouts ("
+                            + consecutiveFailures + " consecutive scan failures ("
                             + indexed + "/" + batch.size() + " indexed)");
                     return -1;
                 }
@@ -12419,7 +12419,7 @@ public class StorageManager {
 
     /**
      * Runs one media-scan helper, draining its output on a daemon thread.
-     * @return true if it exited within {@code timeoutMs}; on timeout the child is killed
+     * @return true only when it exits within {@code timeoutMs} with status 0; a timeout kills the child
      */
     static boolean runBoundedScanCommand(
             ScanProcessStarter starter,
@@ -12455,6 +12455,11 @@ public class StorageManager {
                 drain.join(250);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
+                return false;
+            }
+            int exitCode = proc.exitValue();
+            if (exitCode != 0) {
+                logWarn(label + ": exited with code " + exitCode);
                 return false;
             }
             return true;
