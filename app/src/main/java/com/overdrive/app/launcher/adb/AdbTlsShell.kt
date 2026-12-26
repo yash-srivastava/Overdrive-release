@@ -175,9 +175,12 @@ class AdbTlsShell private constructor(private val context: Context) {
             logger.info(TAG, "DI5: port 5555 connected; shell commands use it again")
         }
 
-        /** The command in a subshell, then its exit status on a line of its own. */
+        /**
+         * The command in a subshell, then its exit status on a line of its own. adbd runs it on a terminal, and hangs that
+         * up once this side closes: a service just started in the background would go with it, nohup or not.
+         */
         internal fun wrap(command: String): String =
-            "(\n$command\n)\nprintf '\\n$MARKER%d__\\n' \"\$?\""
+            "trap '' HUP\n(\n$command\n)\nprintf '\\n$MARKER%d__\\n' \"\$?\""
 
         /** The exit line ends the stream even when a background child still holds it open. */
         internal fun endsWithExitLine(tail: ByteArray): Boolean {

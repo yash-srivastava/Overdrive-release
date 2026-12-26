@@ -148,6 +148,15 @@ class DiLink5AdbRecoveryCoordinatorTest {
         assertEquals(0, store.snapshot.priorSettingValue)
     }
 
+    @Test fun aSettingAndroidPutsBackWhileItAsksCountsAsWritten() {
+        val of = DiLink5AdbRecoveryCoordinator.WriteResult::of
+        assertEquals(DiLink5AdbRecoveryCoordinator.WriteResult.CONFIRMED, of(true, 1, 1))
+        assertEquals("it asks about this network", DiLink5AdbRecoveryCoordinator.WriteResult.CONFIRMED, of(true, 1, 0))
+        assertEquals("unreadable", DiLink5AdbRecoveryCoordinator.WriteResult.UNCERTAIN, of(true, 1, null))
+        assertEquals("switching off has to stick", DiLink5AdbRecoveryCoordinator.WriteResult.UNCERTAIN, of(true, 0, 1))
+        assertEquals(DiLink5AdbRecoveryCoordinator.WriteResult.REJECTED, of(false, 1, null))
+    }
+
     @Test fun existingWirelessValueIsNotRewrittenAndTlsFailureIsNotAuthRejection() {
         val gateway = FakeGateway().apply {
             setting = 1

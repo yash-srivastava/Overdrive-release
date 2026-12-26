@@ -15,7 +15,16 @@ class AdbTlsShellTest {
     }
 
     @Test fun theCommandRunsInItsOwnShellSoAnExitInItStillReports() {
-        assertTrue(AdbTlsShell.wrap(command).startsWith("(\n$command\n)\n"))
+        assertTrue(AdbTlsShell.wrap(command).contains("\n(\n$command\n)\n"))
+    }
+
+    /** adbd hangs the shell's terminal up at the end: whatever a command just started has to live through that. */
+    @Test fun theHangUpAtTheEndStopsNothing() {
+        val shell = ProcessBuilder("sh", "-c", AdbTlsShell.wrap("kill -HUP \$\$; sh -c 'kill -HUP \$\$; echo alive'"))
+            .redirectErrorStream(true).start()
+        val response = AdbTlsShell.parse(shell.inputStream.readBytes())
+        assertEquals(0, response.exitCode)
+        assertEquals("alive", response.output.trim())
     }
 
     @Test fun outputAndExitStatusAreToldApart() {

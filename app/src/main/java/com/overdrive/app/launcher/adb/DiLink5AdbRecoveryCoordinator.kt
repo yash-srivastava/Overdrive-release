@@ -99,7 +99,18 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         fun log(line: String) {}
     }
 
-    enum class WriteResult { CONFIRMED, REJECTED, UNCERTAIN }
+    enum class WriteResult {
+        CONFIRMED, REJECTED, UNCERTAIN;
+
+        companion object {
+            /** On a network it has to ask about, Android puts 0 back at once: written all the same, and read again later. */
+            fun of(stored: Boolean, value: Int, readBack: Int?): WriteResult = when {
+                !stored -> REJECTED
+                readBack == value || (value == 1 && readBack == 0) -> CONFIRMED
+                else -> UNCERTAIN
+            }
+        }
+    }
 
     interface Clock {
         fun wallTimeMs(): Long
@@ -1353,8 +1364,8 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             Settings.Global.getInt(context.contentResolver, WIRELESS_SETTING, 0)
         } catch (_: Exception) { null }
         override fun writeWirelessSetting(value: Int): WriteResult = try {
-            if (!Settings.Global.putInt(context.contentResolver, WIRELESS_SETTING, value)) WriteResult.REJECTED
-            else if (readWirelessSetting() == value) WriteResult.CONFIRMED else WriteResult.UNCERTAIN
+            val stored = Settings.Global.putInt(context.contentResolver, WIRELESS_SETTING, value)
+            WriteResult.of(stored, value, if (stored) readWirelessSetting() else null)
         } catch (_: SecurityException) { WriteResult.REJECTED }
         catch (_: Exception) { WriteResult.UNCERTAIN }
         override fun discover(cancelled: AtomicBoolean, includeProperty: Boolean) =
