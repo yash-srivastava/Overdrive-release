@@ -43,17 +43,13 @@ final class RecordingsWatchHistory {
             latestRevision = Math.max(latestRevision, indexLatest);
             Long indexWatermark = watermark(index);
             if (indexWatermark != null) latestRevision = Math.max(latestRevision, indexWatermark);
-            long historyLatest = openHistory();
-            long through = Math.max(indexLatest, historyLatest);
+            long through = Math.max(indexLatest, openHistory());
             latestRevision = Math.max(latestRevision, through);
             Long historyWatermark = watermark(history);
             if (historyWatermark != null) latestRevision = Math.max(latestRevision, historyWatermark);
-            // A watermark is only a high-water mark, not proof that the newest row survived.
-            // Reconcile both stores fully if either table's latest row is behind its marker.
-            boolean indexBehind = indexWatermark != null && indexLatest < indexWatermark;
-            boolean historyBehind = historyWatermark != null && historyLatest < historyWatermark;
+            // Only a completed two-way restore advances both watermarks.
+            // A missing marker (migration/rebuild) requires a full reconciliation.
             Long cutoff = indexWatermark == null || historyWatermark == null
-                    || indexBehind || historyBehind
                     ? null : Math.min(indexWatermark, historyWatermark);
             if (cutoff != null && through <= cutoff) return;
 

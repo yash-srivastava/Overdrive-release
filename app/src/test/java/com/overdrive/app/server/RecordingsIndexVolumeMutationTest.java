@@ -261,25 +261,30 @@ public class RecordingsIndexVolumeMutationTest {
     }
 
     @Test
-    public void restoreRepairsWatchedRowsMissingBehindTheirSharedWatermark() throws Exception {
-        RecordingsIndex index = newIndex("history_missing_rows");
-        File file = write(temporaryFolder.newFolder("history-missing").toPath().resolve(
+    public void watchedClipStaysWatchedWhenTheCardReportsAnotherFileTime() throws Exception {
+        RecordingsIndex index = newIndex("rounded_time");
+        File file = write(temporaryFolder.newFolder("rounded").toPath().resolve(
                 "event_20260810_120000.mp4"));
+        long written = 1_786_363_201_000L;
+        assertTrue(file.setLastModified(written));
         assertTrue(index.upsert(file));
         RecordingsIndex.Filter filter = new RecordingsIndex.Filter();
         JSONObject row = index.queryRecordings(filter, 10, 0).get(0);
         assertTrue(index.markWatched(row.getString("id"), row.getLong("size"),
                 row.getLong("mp4Mtime")));
-        historyOf(index).restore(connection);
 
-        // Simulate a store that retained its sync watermark but lost its watched rows.
-        try (Statement delete = connection.createStatement()) {
-            delete.executeUpdate("DELETE FROM recordings_watched");
+        // Mounted again after a restart (2 s steps), then read with summer time on.
+        for (long time : new long[]{written - 1_000L, written - 3_600_000L}) {
+            assertTrue(file.setLastModified(time));
+            assertTrue(index.upsert(file));
+            assertEquals(time, index.queryRecordings(filter, 10, 0).get(0).getLong("mp4Mtime"));
+            assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+            assertEquals(RecordingsIndex.AdjacentResult.Status.END, index.queryPlaylistRecording(filter,
+                    null, -1, true, false, Collections.emptySet()).status);
         }
-        assertFalse(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
-
-        historyOf(index).restore(connection);
-        assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+        // A page loaded before the restart still sends the old time.
+        assertTrue(index.markWatched(row.getString("id"), row.getLong("size"),
+                row.getLong("mp4Mtime")));
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.overdrive.app.server.timeline;
 
 import com.overdrive.app.parking.ParkingSession;
+import com.overdrive.app.server.RecordingsIndex;
 import com.overdrive.app.trips.TripRecord;
 
 import org.json.JSONArray;
@@ -152,10 +153,7 @@ public final class TimelineData {
     private static final String DETAIL_COLUMNS = ", r.storage, r.peak_severity, r.person_count,"
             + " r.vehicle_count, r.bike_count, r.animal_count, r.actor_classes, r.peak_confidence,"
             + " r.event_cameras, r.place_short, r.parking_session_id,"
-            + " EXISTS (SELECT 1 FROM recordings_watched w"
-            + " WHERE w.recording_id = r.recording_id"
-            + " AND w.size_bytes = r.size_bytes"
-            + " AND w.mp4_mtime = r.mp4_mtime) AS watched";
+            + " " + RecordingsIndex.watchedSql("r") + " AS watched";
     // Spans first: the outer join keeps H2 on idx_rtl_start even with a type filter.
     private static final String FROM_SPANS = " FROM recording_timeline t LEFT JOIN recordings r"
             + " ON r.recording_id = t.recording_id";
