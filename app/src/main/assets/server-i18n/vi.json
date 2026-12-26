@@ -1474,6 +1474,8 @@
     "set_ac_sync": "ĐỒNG BỘ điều hòa",
     "set_ac_sync_description": "Liên kết hoặc tách nhiệt độ ghế phụ khỏi nhiệt độ người lái. Điều khiển này không hoạt động khi xe tắt nguồn.",
     "set_operating_mode": "Chế độ hoạt động OverDrive",
+    "set_di5_keep_alive": "Giữ DiLink 5 hoạt động khi đỗ xe",
+    "set_di5_keep_alive_description": "Chỉ dành cho DiLink 5. Bật hoặc tắt chế độ giữ hoạt động khi đỗ xe. Tắt có hiệu lực ngay: nếu xe đang đỗ, OverDrive sẽ dừng để xe có thể ngủ và chạy lại khi bạn bật xe. Bật có hiệu lực từ lần tắt xe tiếp theo.",
     "set_operating_mode_description": "Chọn khi nào OverDrive chạy. Chỉ bật sẽ tắt toàn bộ dịch vụ OverDrive một cách gọn gàng sau khi ACC tắt. Bật + Tắt giữ giám sát khi đỗ và theo dõi nền tiếp tục chạy.",
     "operating_mode_on_only": "Chỉ bật",
     "operating_mode_on_and_off": "Bật + Tắt",

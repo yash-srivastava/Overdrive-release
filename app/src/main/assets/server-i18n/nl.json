@@ -1320,6 +1320,8 @@
     "set_seat_position": "Stoelgeheugen van de auto oproepen",
     "set_seat_position_description": "Roep een van de eigen hardwaregeheugenplaatsen van de auto op. Dit is een ander systeem dan de opgeslagen posities van OverDrive en verplaatst de spiegels niet. Bij sommige modellen zijn deze geheugenplaatsen niet via het autoscherm bereikbaar en kunnen ze nog fabrieksstanden bevatten. Werkt niet terwijl het voertuig uit staat.",
     "set_operating_mode": "OverDrive-bedrijfsmodus",
+    "set_di5_keep_alive": "DiLink 5 wakker houden bij parkeren",
+    "set_di5_keep_alive_description": "Alleen DiLink 5. Zet wakker houden bij parkeren aan of uit. Uit geldt meteen: staat de auto geparkeerd, dan sluit OverDrive af zodat de auto kan slapen, en start het weer als je de auto aanzet. Aan geldt vanaf de volgende keer dat je de auto uitzet.",
     "set_operating_mode_description": "Kies wanneer OverDrive actief is. Alleen bij ingeschakelde auto sluit alle OverDrive-daemons gecontroleerd af nadat ACC wordt uitgeschakeld. Bij in- en uitgeschakelde auto houdt bewaking tijdens het parkeren en achtergrondmonitoring actief.",
     "operating_mode_on_only": "Alleen bij ingeschakelde auto",
     "operating_mode_on_and_off": "Bij in- en uitgeschakelde auto",

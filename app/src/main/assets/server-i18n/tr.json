@@ -836,6 +836,8 @@
     "set_surveillance": "Gözetimi Kontrol Et",
     "set_surveillance_description": "Gözetimi açın veya kapatın. Araç şu anda açıksa, bir sonraki kapanışta etkili olur.",
     "set_operating_mode": "OverDrive çalışma modu",
+    "set_di5_keep_alive": "DiLink 5 park halinde uyanık tutma",
+    "set_di5_keep_alive_description": "Yalnızca DiLink 5. Park halinde uyanık tutmayı açar veya kapatır. Kapatma hemen uygulanır: araç park halindeyse OverDrive kapanır, böylece araç uyuyabilir; aracı açtığınızda yeniden başlar. Açma, aracı bir sonraki kapatışınızda geçerli olur.",
     "set_operating_mode_description": "OverDrive'ın ne zaman çalışacağını seçin. Yalnızca Açık, ACC kapandıktan sonra tüm OverDrive daemon'larını düzgünce kapatır. Açık + Kapalı, park hâlindeyken gözetimi ve arka plan izlemeyi çalışır durumda tutar.",
     "operating_mode_on_only": "Yalnızca Açık",
     "operating_mode_on_and_off": "Açık + Kapalı",

@@ -1499,6 +1499,8 @@
     "set_surveillance": "Control Sentry",
     "set_surveillance_description": "Turn Sentry on or off. If the vehicle is currently powered on, it will take effect when it next powers off.",
     "set_operating_mode": "OverDrive Operating Mode",
+    "set_di5_keep_alive": "DiLink 5 parked keep-alive",
+    "set_di5_keep_alive_description": "DiLink 5 only. Turn parked keep-alive on or off. Off applies right away: if the car is parked, OverDrive shuts down so the car can sleep, and starts again when you switch the car on. On applies the next time you switch the car off.",
     "set_operating_mode_description": "Choose whether OverDrive keeps running after the car is turned off. On Only shuts OverDrive down completely once the car is off. On & Off keeps Sentry and background monitoring running.",
     "operating_mode_on_only": "On Only",
     "operating_mode_on_and_off": "On & Off",
