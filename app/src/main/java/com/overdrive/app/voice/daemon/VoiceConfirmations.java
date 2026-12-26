@@ -11,7 +11,8 @@ import java.util.TreeMap;
 /**
  * One-time spoken confirmations for risky voice intents (I21): the first request gets a token and a
  * question, and only a second request for the same intent, slots and session that carries that token
- * runs it, once, within {@link #TTL_MS}. Pure Java so the rules are JVM-testable.
+ * runs it, once, within {@link #TTL_MS}. A token given to a voice model also waits until the driver had
+ * the floor again. Pure Java so the rules are JVM-testable.
  */
 public final class VoiceConfirmations {
 
@@ -23,10 +24,13 @@ public final class VoiceConfirmations {
     private static final Map<String, Pending> PENDING = new LinkedHashMap<>();
 
     private static final class Pending {
+        final String session;
         final String key;
         final long expiresAtNs;
+        boolean waitsForDriver;
 
-        Pending(String key, long expiresAtNs) {
+        Pending(String session, String key, long expiresAtNs) {
+            this.session = session;
             this.key = key;
             this.expiresAtNs = expiresAtNs;
         }
@@ -71,8 +75,25 @@ public final class VoiceConfirmations {
                 oldest.remove();
             }
             String token = newToken();
-            PENDING.put(token, new Pending(key, nowNs + TTL_MS * 1_000_000L));
+            PENDING.put(token, new Pending(session, key, nowNs + TTL_MS * 1_000_000L));
             return token;
+        }
+    }
+
+    /** This token went to a model, which must not answer its own question: see {@link #driverTurn}. */
+    static void waitForDriver(String token) {
+        synchronized (PENDING) {
+            Pending pending = PENDING.get(token);
+            if (pending != null) pending.waitsForDriver = true;
+        }
+    }
+
+    /** The driver has, or had, the floor in this session again: its tokens can be used from now on. */
+    public static void driverTurn(String session) {
+        synchronized (PENDING) {
+            for (Pending pending : PENDING.values()) {
+                if (pending.session.equals(session)) pending.waitsForDriver = false;
+            }
         }
     }
 
@@ -87,7 +108,7 @@ public final class VoiceConfirmations {
         synchronized (PENDING) {
             prune(nowNs);
             Pending pending = PENDING.get(token.trim().toUpperCase(java.util.Locale.ROOT));
-            if (pending == null || !pending.key.equals(key)) return false;
+            if (pending == null || pending.waitsForDriver || !pending.key.equals(key)) return false;
             PENDING.remove(token.trim().toUpperCase(java.util.Locale.ROOT));
             return true;
         }

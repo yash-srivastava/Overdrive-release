@@ -22,7 +22,7 @@ const elements = {};
     assert.ok(html.includes('id="' + id + '"'));
     elements[id] = node();
 });
-assert.ok(html.includes('safekeep-dashboard.js?v=2'));
+assert.ok(html.includes('safekeep-dashboard.js?v=4'));
 const cardMarkup = html.match(/<article[^>]*id="dashSafeKeep"[\s\S]*?<\/article>/)[0];
 assert.ok(html.indexOf(cardMarkup) > html.indexOf('id="dashCards"'));
 assert.match(cardMarkup, /data-card-id="safekeep"/);
@@ -32,13 +32,15 @@ assert.match(html, /\.dash-grid > \.dash-safekeep-card\s*\{\s*grid-column:\s*1 \
 assert.match(html, /\.dash-safekeep-card\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
 assert.match(cardMarkup, /class="dash-charge-chip" role="status"/);
 assert.match(cardMarkup, /class="dash-primary-btn dash-tile-link"/);
-assert.ok(html.indexOf('safekeep-common.js?v=1') < html.indexOf('safekeep-dashboard.js?v=2'));
+assert.ok(html.includes('safekeep-common.js?v=5'));
+assert.ok(html.indexOf('safekeep-common.js?v=5') < html.indexOf('safekeep-dashboard.js?v=4'));
 assert.ok(html.includes('BYD.safeKeepDashboard.init()'));
 
 const timers = new Map();
 let seq = 0, requests = 0, pending, language, visible;
+const windowEvents = {};
 const document = {
-    hidden: false,
+    hidden: true,
     getElementById: id => elements[id],
     createElement: node,
     addEventListener: (name, fn) => { if (name === 'visibilitychange') visible = fn; }
@@ -49,6 +51,7 @@ const BYD = {
 };
 const window = {
     BYD,
+    addEventListener: (name, fn) => { windowEvents[name] = fn; },
     setTimeout: (fn, delay) => { timers.set(++seq, { fn, delay }); return seq; },
     clearTimeout: id => timers.delete(id),
     fetch: (url, opts) => {
@@ -84,6 +87,12 @@ function delay() {
 (async () => {
     dash.init();
     dash.init();
+    await tick();
+    assert.equal(requests, 0);
+    document.hidden = false;
+    // No visibilitychange: focus/pageshow must start the initial load, only once.
+    windowEvents.focus();
+    windowEvents.pageshow();
     await reply(off);
     assert.equal(requests, 1);
     assert.equal(card.hidden, true);
@@ -117,10 +126,39 @@ function delay() {
             ? 'Sign-in expired — reconnect the storage' : 'Storage is full');
     }
     dash.refresh();
+    await reply({ ...active, state: 'waiting', reason: 'dest_auth_retry', current: [],
+        destinations: [{ id: 'd', state: 'auth_retry', waitReason: 'dest_auth_retry', retryInSeconds: 3570 }] });
+    assert.equal(elements.dashSafeKeepState.textContent, 'CHECK');
+    assert.equal(elements.dashSafeKeepReason.textContent,
+        'SFTP login rejected — will retry automatically · Next try in 60 min');
+    dash.refresh();
+    await reply({ ...active, state: 'waiting', reason: 'dest_auth_retry', current: [],
+        destinations: [{ id: 'd', state: 'auth_retry', retryInSeconds: 0 }] });
+    assert.equal(elements.dashSafeKeepReason.textContent, 'SFTP login rejected — will retry automatically');
+    dash.refresh();
+    await reply({ ...active, state: 'waiting', reason: 'NETWORK', current: [],
+        destinations: [{ id: 'other', state: 'ok', waitReason: 'backoff', retryInSeconds: 5 },
+            { id: 'd', state: 'ok', waitReason: 'NETWORK', retryInSeconds: 27 }] });
+    assert.equal(elements.dashSafeKeepReason.textContent, 'Connection problem; retrying · Next try in 27 s');
+    dash.refresh();
+    await reply({ ...active, state: 'waiting', reason: 'waiting_wifi', current: [],
+        destinations: [{ id: 'd', state: 'ok', waitReason: 'NETWORK', retryInSeconds: 27 }] });
+    assert.equal(elements.dashSafeKeepReason.textContent, 'Waiting for Wi-Fi');
+    dash.refresh();
     await reply({ ...active, backlog: { evidence: { count: 2, failed: 1 } } });
     assert.equal(elements.dashSafeKeepState.textContent, 'CHECK');
     assert.match(elements.dashSafeKeepQueue.textContent, /1 failed/);
 
+    for (const [reason, text] of [
+        ['backoff', 'Retrying shortly'],
+        ['NETWORK', 'Connection problem; retrying'],
+        ['connection_refused', 'Storage connection refused; check the server address, port and firewall. Retrying automatically.']
+    ]) {
+        dash.refresh();
+        await reply({ ...active, state: 'waiting', reason, current: [] });
+        assert.equal(elements.dashSafeKeepState.textContent, 'Waiting');
+        assert.equal(elements.dashSafeKeepReason.textContent, text);
+    }
     dash.refresh();
     await reply({ ...active, state: 'waiting', reason: 'event_recording', current: [] });
     assert.equal(elements.dashSafeKeepReason.textContent, 'Paused while an event is recording');

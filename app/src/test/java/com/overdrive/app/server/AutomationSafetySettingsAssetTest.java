@@ -189,6 +189,11 @@ public class AutomationSafetySettingsAssetTest {
                 "return DrivingSafetyGuard.GUARD_DOOR_LOCKS;"));
         assertTrue(cloudClient.contains(
                 "return DrivingSafetyGuard.GUARD_TRUNK;"));
+        // The cloud one-click shutdown is guarded at the same transport boundary.
+        assertTrue(cloudClient.contains(
+                "if (\"TURNOFFENGINE\".equals(commandType)) {\n"
+                        + "            return DrivingSafetyGuard.GUARD_VEHICLE_POWER;\n"
+                        + "        }"));
         assertTrue(positionsScript.contains("!this.positioningBlocked"));
         assertTrue(positionsScript.contains("typeof j.positioningBlocked === 'boolean'"));
         assertTrue(positionsScript.contains("this.acc && !this.positioningBlocked && !this.geometryApplyUnavailable(p)"));

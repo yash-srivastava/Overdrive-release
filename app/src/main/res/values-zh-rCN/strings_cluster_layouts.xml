@@ -51,4 +51,20 @@
     <string name="cluster_layouts_choose_app">选择应用</string>
     <string name="cluster_layouts_app_label">应用</string>
     <string name="cluster_layouts_dpi_help">默认为 160 DPI。数值越高，应用控件越大。</string>
+    <string name="cluster_layouts_reason_stopped">已停止</string>
+    <string name="cluster_layouts_reason_preparing">正在准备布局</string>
+    <string name="cluster_layouts_reason_invalid_preset">此布局无效</string>
+    <string name="cluster_layouts_reason_cancelled">布局启动已取消</string>
+    <string name="cluster_layouts_reason_projection_closed">仪表投屏已关闭</string>
+    <string name="cluster_layouts_reason_projection_not_open">仪表投屏未打开</string>
+    <string name="cluster_layouts_reason_display_not_ready">仪表屏尚未就绪</string>
+    <string name="cluster_layouts_reason_previous_pending">上一个布局仍在清理中</string>
+    <string name="cluster_layouts_reason_presets_limit">最多可保存 16 个布局。请删除一个后再保存新布局。</string>
+    <string name="cluster_layouts_reason_save_failed">无法保存布局</string>
+    <string name="cluster_layouts_reason_preset_not_found">此布局已不存在</string>
+    <string name="cluster_layouts_reason_app_not_started">某个应用无法在其窗格中启动</string>
+    <string name="cluster_layouts_reason_app_not_shown">某个应用未能在其窗格中保持显示</string>
+    <string name="cluster_layouts_reason_target_changed">仪表屏已变化或无法检查</string>
+    <string name="cluster_layouts_reason_car_off">车辆已熄火</string>
+    <string name="cluster_layouts_reason_unexpected">意外错误（%1$s）</string>
 </resources>

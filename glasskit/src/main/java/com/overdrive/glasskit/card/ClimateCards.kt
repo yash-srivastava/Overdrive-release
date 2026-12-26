@@ -215,7 +215,7 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
                 if (seatKey == CardClimate.SEAT_KEY_NONE) return
                 val type = if (seatKey == CardClimate.SEAT_KEY_VENT) CardAction.SEAT_VENT else CardAction.SEAT_HEAT
                 val cur = if (want[1] >= 0) want[1] else reading(1, c).coerceAtLeast(0)
-                val next = if (cur >= SEAT_MAX) 0 else cur + 1
+                val next = if (cur >= seatTop(c)) 0 else cur + 1
                 asking(1)
                 want[1] = next
                 actLatest(1) {
@@ -336,7 +336,7 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         // seatcaps: the seat key's function, its glyph and tone (ventilation is cool, as the bar's key)
         val vent = seatKey == CardClimate.SEAT_KEY_VENT
         val seat = if (want[1] >= 0) want[1] else reading(1, cs)
-        if (!btns[1].isEmpty) drawCbtn(c, btns[1], if (vent) CardIcons.seatVent else CardIcons.seatHeat, seat > 0, warm = !vent, id = 1, nowMs = nowMs, level = seat.coerceAtLeast(0), levels = 3, enabled = live)
+        if (!btns[1].isEmpty) drawCbtn(c, btns[1], if (vent) CardIcons.seatVent else CardIcons.seatHeat, seat > 0, warm = !vent, id = 1, nowMs = nowMs, level = seat.coerceAtLeast(0), levels = seatTop(cs), enabled = live)
         if (!btns[2].isEmpty) drawCbtn(c, btns[2], CardIcons.steer, on(2, cs.steering), warm = true, id = 2, nowMs = nowMs, enabled = live)
         if (!btns[3].isEmpty) drawCbtn(c, btns[3], CardIcons.defrostF, on(3, cs.defrostFront), warm = true, id = 3, nowMs = nowMs, enabled = live)
         if (!btns[4].isEmpty) drawCbtn(c, btns[4], CardIcons.defrostR, on(4, cs.defrostRear), warm = true, id = 4, nowMs = nowMs, enabled = live)
@@ -349,7 +349,8 @@ class ClimateFace(ctx: Context) : CardFace(ctx) {
         /** lv2-car2: how long a confirmed value outlasts a reading that hasn't caught up. */
         const val HOLD_MS = 8_000L
         const val FAN_MAX = 7
-        const val SEAT_MAX = 2
+        /** seat-levels: the seat key's levels: two on most seats, three where the car proved a third. */
+        fun seatTop(c: CardClimate): Int = if (c.seatKeyTop >= 3) 3 else 2
         /** lv2-controls: the card's switches (steering heat, front and rear defrost). */
         private val SWITCHES = 2..4
         private val ORDER = intArrayOf(0, 1, 2, 3, 4)

@@ -2,12 +2,15 @@ package com.overdrive.app.ui
 
 import android.app.Activity
 import android.app.ActivityOptions
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.LocaleList
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.text.InputFilter
@@ -25,8 +28,11 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
 import com.overdrive.app.R
 import com.overdrive.app.config.ServiceVisit
+import com.overdrive.app.services.ClusterTextInputAccess
 import com.overdrive.app.services.ClusterTextInputService
 import com.overdrive.app.util.AppLocaleContext
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /** Head-unit keyboard for one verified editable field in a DI5 cast app. */
 class ClusterTextInputActivity : Activity() {
@@ -34,9 +40,16 @@ class ClusterTextInputActivity : Activity() {
     private lateinit var editor: EditText
     private lateinit var send: Button
     private lateinit var submit: Button
+    private lateinit var settings: Button
     private var targetId = 0L
     private var preparedService: ClusterTextInputService? = null
     private var requestGeneration = 0L
+    // While core turns the service on: the connection that resumes the check, and the wait's end.
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    private var connectionListener: Runnable? = null
+    private var turnOnTimeout: Runnable? = null
+    private var settingsResolves = false
     // A hidden Service Mode visit closes the keyboard: nothing of OverDrive's stays on the head unit through it.
     private val serviceVisitListener = ServiceVisit.Listener { hidden ->
         if (hidden) runOnUiThread { if (!isFinishing && !isDestroyed) finish() }
@@ -44,6 +57,8 @@ class ClusterTextInputActivity : Activity() {
 
     companion object {
         private const val EXTRA_TARGET = "cluster_text_target"
+        /** Core lists the service and the system binds it, usually within a second. */
+        private const val TURN_ON_WAIT_MS = 6_000L
 
         @JvmStatic fun open(context: Context) = launch(context, 0L)
 
@@ -113,9 +128,11 @@ class ClusterTextInputActivity : Activity() {
             setText(R.string.cluster_text_retry)
             setOnClickListener { prepare(0L) }
         }
-        val settings = Button(this).apply {
+        settings = Button(this).apply {
             setText(R.string.cluster_text_enable_service)
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            // Only once core could not turn the service on, and only where the head unit has the screen.
+            visibility = View.GONE
+            setOnClickListener { openSettings() }
         }
         val cancel = Button(this).apply {
             setText(android.R.string.cancel)
@@ -151,6 +168,7 @@ class ClusterTextInputActivity : Activity() {
 
     private fun prepare(expectedTarget: Long) {
         val request = ++requestGeneration
+        stopWaiting()
         targetId = 0L
         preparedService = null
         editor.isEnabled = false
@@ -162,9 +180,10 @@ class ClusterTextInputActivity : Activity() {
         }
         val service = ClusterTextInputService.getInstance()
         if (service == null) {
-            status.setText(R.string.cluster_text_enable_hint)
+            turnOn(expectedTarget, request)
             return
         }
+        settings.visibility = View.GONE
         status.setText(R.string.cluster_text_checking)
         service.prepare(expectedTarget) callback@{ focus, error ->
             if (isFinishing || isDestroyed || request != requestGeneration) return@callback
@@ -192,10 +211,63 @@ class ClusterTextInputActivity : Activity() {
         }
     }
 
+    /**
+     * Core turns the service on: the head unit may have no Accessibility settings, and BYD's switch-off takes it out
+     * of the enabled list. The check runs again once it connects; it listens first, so no connection is missed.
+     */
+    private fun turnOn(expectedTarget: Long, request: Long) {
+        status.setText(R.string.cluster_text_turning_on)
+        settings.visibility = View.GONE
+        val listener = Runnable {
+            if (request == requestGeneration && !isFinishing && !isDestroyed) prepare(expectedTarget)
+        }
+        connectionListener = listener
+        ClusterTextInputService.addConnectionListener(listener)
+        val timeout = Runnable { if (request == requestGeneration) turnOnFailed() }
+        turnOnTimeout = timeout
+        main.postDelayed(timeout, TURN_ON_WAIT_MS)
+        try {
+            worker.execute {
+                val canOpenSettings = settingsIntent().resolveActivity(packageManager) != null
+                runOnUiThread { settingsResolves = canOpenSettings }
+                if (!ClusterTextInputAccess.requestListing()) runOnUiThread {
+                    if (request == requestGeneration && !isFinishing && !isDestroyed) turnOnFailed()
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            turnOnFailed()
+        }
+    }
+
+    /** Core could not turn it on. A later connection still resumes the check; Settings only where it resolves. */
+    private fun turnOnFailed() {
+        turnOnTimeout?.let(main::removeCallbacks)
+        turnOnTimeout = null
+        status.setText(if (settingsResolves) R.string.cluster_text_enable_hint else R.string.cluster_text_turn_on_failed)
+        settings.visibility = if (settingsResolves) View.VISIBLE else View.GONE
+    }
+
+    private fun stopWaiting() {
+        connectionListener?.let(ClusterTextInputService::removeConnectionListener)
+        connectionListener = null
+        turnOnTimeout?.let(main::removeCallbacks)
+        turnOnTimeout = null
+    }
+
+    private fun settingsIntent() = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+
+    private fun openSettings() {
+        try {
+            startActivity(settingsIntent())
+        } catch (_: ActivityNotFoundException) {
+            settings.visibility = View.GONE
+        }
+    }
+
     private fun sendText(shouldSubmit: Boolean) {
         val service = ClusterTextInputService.getInstance()
         if (service == null || targetId <= 0) {
-            status.setText(R.string.cluster_text_enable_hint)
+            status.setText(R.string.cluster_text_unavailable)
             return
         }
         if (service !== preparedService) {
@@ -236,6 +308,8 @@ class ClusterTextInputActivity : Activity() {
     override fun onDestroy() {
         ServiceVisit.removeListener(serviceVisitListener)
         requestGeneration++
+        stopWaiting()
+        worker.shutdown()
         super.onDestroy()
     }
 }

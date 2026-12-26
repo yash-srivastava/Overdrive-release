@@ -22,7 +22,9 @@ class CarSignalsAutomationTest {
     private val notReadings = setOf("time", "day", "dayOfMonth", "month", "boot", "variable", "mqttTrigger",
         "safeKeepState", "safeKeepBacklog", "safeKeepLastError", "safeKeepClipSaved",
         // Read live from Android and other apps, not from the car.
-        "appWindow", "audioMode", "mediaSession", "clusterProjection")
+        "appWindow", "appRunning", "audioMode", "mediaSession", "clusterProjection", "routeGuidance",
+        // OverDrive's own seat positions and their apply.
+        "seatPositionGoogleAccount", "seatPositionApplied")
 
     @Suppress("UNCHECKED_CAST")
     private fun advertised(): List<EventCondition> {
@@ -83,7 +85,10 @@ class CarSignalsAutomationTest {
                 CarSignals.Type.ENUM -> {
                     val words = (value as? EnumType)?.options?.map { it.id }?.toSet()
                     assertNotNull(s.key, words)
-                    for (o in s.options) assertTrue("${s.key} option ${o.value}", o.value in words!!)
+                    // seat-levels: a word only the launcher's own reading says (a seat's third level, "max", which the
+                    // automations call high) is no condition word; every other one is
+                    for (o in s.options) if (!o.homeOnly) assertTrue("${s.key} option ${o.value}", o.value in words!!)
+                    for (o in s.options) if (o.homeOnly) assertTrue("${s.key} ${o.value}", s.source == CarSignals.Source.HOME)
                 }
                 CarSignals.Type.TEXT -> assertTrue(s.key, value is StringType)
             }

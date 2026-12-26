@@ -9,6 +9,7 @@ import com.overdrive.app.daemon.telegram.CommandRouter;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.LocaleManager;
 import com.overdrive.app.telegram.TelegramMessages;
+import com.overdrive.app.telegram.TelegramVideoSplitter;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -2579,6 +2580,15 @@ public class TelegramBotDaemon {
     }
     
     // ==================== MESSAGING ====================
+
+    /**
+     * Telegram refuses the whole message over one unclosed * or _. The senders then repeat it without
+     * formatting, so a text that is only badly marked up still arrives.
+     */
+    private static boolean formattingRefused(Response response) throws java.io.IOException {
+        return response.code() == 400
+                && response.peekBody(1024).string().contains("parse entities");
+    }
     
     private static boolean sendMessage(long chatId, String text) {
         // Clear the per-thread undelivered flag before we start: a stale value
@@ -2613,7 +2623,7 @@ public class TelegramBotDaemon {
                 // proximity, tunnel) are the highest-priority surface, so they
                 // should get at least the same rate-limit budget as media — a
                 // burst-induced 429 must not silently drop the alert.
-                for (int attempt = 0; attempt < 2; attempt++) {
+                for (int attempt = 0; attempt < 3; attempt++) {
                     Request request = new Request.Builder()
                             .url(url)
                             .post(RequestBody.create(payload, MediaType.parse("application/json")))
@@ -2633,11 +2643,15 @@ public class TelegramBotDaemon {
                             }
                             continue;  // retry
                         }
-                        // Surface 4xx/5xx so silent failures (e.g. 400
-                        // "can't parse entities" from Markdown content the
-                        // bot helper didn't escape) stop being invisible. An
-                        // HTTP-level response means the request WAS delivered —
-                        // not spoolable (would duplicate).
+                        if (formattingRefused(response)) {
+                            log("sendMessage: formatting refused, sending it plain");
+                            body.remove("parse_mode");
+                            payload = body.toString();
+                            continue;
+                        }
+                        // Surface 4xx/5xx so silent failures stop being
+                        // invisible. An HTTP-level response means the request
+                        // WAS delivered — not spoolable (would duplicate).
                         String respBody = response.body() != null
                                 ? response.body().string() : "";
                         log("sendMessage HTTP " + response.code() + ": " + respBody);
@@ -2723,7 +2737,7 @@ public class TelegramBotDaemon {
             String payload = body.toString();
 
             // Single retry on 429, matching the other send paths.
-            for (int attempt = 0; attempt < 2; attempt++) {
+            for (int attempt = 0; attempt < 3; attempt++) {
                 Request request = new Request.Builder()
                         .url(url)
                         .post(RequestBody.create(payload, MediaType.parse("application/json")))
@@ -2742,6 +2756,12 @@ public class TelegramBotDaemon {
                             return SEND_NOT_DELIVERED;
                         }
                         continue;  // retry
+                    }
+                    if (formattingRefused(response)) {
+                        log("sendMessageWithButtons: formatting refused, sending it plain");
+                        body.remove("parse_mode");
+                        payload = body.toString();
+                        continue;
                     }
                     String respBody = response.body() != null
                             ? response.body().string() : "";
@@ -2815,7 +2835,7 @@ public class TelegramBotDaemon {
             body.put("parse_mode", "Markdown");
             if (replyMarkupJson != null) body.put("reply_markup", new JSONObject(replyMarkupJson));
             String payload = body.toString();
-            for (int attempt = 0; attempt < 2; attempt++) {
+            for (int attempt = 0; attempt < 3; attempt++) {
                 Request request = new Request.Builder()
                         .url(url)
                         .post(RequestBody.create(payload, MediaType.parse("application/json")))
@@ -2826,6 +2846,12 @@ public class TelegramBotDaemon {
                         long sleepSec = parseRetryAfter(response, 1L);
                         try { Thread.sleep(Math.min(sleepSec * 1000L, 30_000L)); }
                         catch (InterruptedException ie) { Thread.currentThread().interrupt(); return false; }
+                        continue;
+                    }
+                    if (formattingRefused(response)) {
+                        log("sendMessageWithUrlButtons: formatting refused, sending it plain");
+                        body.remove("parse_mode");
+                        payload = body.toString();
                         continue;
                     }
                     String respBody = response.body() != null ? response.body().string() : "";
@@ -2856,6 +2882,7 @@ public class TelegramBotDaemon {
         }
 
         String url = TELEGRAM_API_BASE() + botToken + "/sendPhoto";
+        boolean formatted = true;
 
         // OUTER loop: one dup-safe whole-send retry on a DEFINITIVELY-UNDELIVERED
         // (DNS/connect) failure — same rationale as sendMessage. The multipart
@@ -2865,7 +2892,7 @@ public class TelegramBotDaemon {
             try {
                 // Build the multipart request once per attempt; OkHttp consumes
                 // the body exactly once, so it's re-created on 429 retry too.
-                for (int attempt = 0; attempt < 2; attempt++) {
+                for (int attempt = 0; attempt < 3; attempt++) {
                     MultipartBody.Builder bodyBuilder = new MultipartBody.Builder()
                             .setType(MultipartBody.FORM)
                             .addFormDataPart("chat_id", String.valueOf(chatId))
@@ -2874,7 +2901,7 @@ public class TelegramBotDaemon {
 
                     if (caption != null && !caption.isEmpty()) {
                         bodyBuilder.addFormDataPart("caption", caption);
-                        bodyBuilder.addFormDataPart("parse_mode", "Markdown");
+                        if (formatted) bodyBuilder.addFormDataPart("parse_mode", "Markdown");
                     }
                     if (replyMarkupJson != null && !replyMarkupJson.isEmpty()) {
                         bodyBuilder.addFormDataPart("reply_markup", replyMarkupJson);
@@ -2900,6 +2927,11 @@ public class TelegramBotDaemon {
                                 return false;
                             }
                             continue;  // retry
+                        }
+                        if (formattingRefused(response)) {
+                            log("sendPhoto: formatting refused, sending the caption plain");
+                            formatted = false;
+                            continue;
                         }
                         // HTTP-level response ⇒ delivered ⇒ not spoolable.
                         log("sendPhoto HTTP error: " + response.code());
@@ -3204,6 +3236,29 @@ public class TelegramBotDaemon {
                 return false;
             }
             if (len > TELEGRAM_MAX_UPLOAD_BYTES) {
+                if (com.overdrive.app.telegram.config.UnifiedTelegramConfig
+                        .isSplitLargeVideos()) {
+                    java.util.List<File> parts = TelegramVideoSplitter.split(videoFile, len);
+                    if (!parts.isEmpty()) {
+                        try {
+                            log("Video " + videoFile.getName() + " split into "
+                                    + parts.size() + " Telegram parts");
+                            int sent = 0;
+                            while (sent < parts.size() && uploadVideoFile(chatId, parts.get(sent),
+                                    TelegramVideoSplitter.partCaption(caption, sent + 1, parts.size()))) {
+                                sent++;
+                            }
+                            if (sent == parts.size()) return true;
+                            log("Part " + (sent + 1) + "/" + parts.size() + " of " + videoFile.getName()
+                                    + " was not sent; sending text notice instead");
+                        } finally {
+                            TelegramVideoSplitter.deleteParts(parts);
+                        }
+                    }
+                    if (parts.isEmpty()) {
+                        log("Video " + videoFile.getName() + " could not be split");
+                    }
+                }
                 // Over Telegram's bot upload limit — the multipart POST would
                 // 400 "file is too big" and silently drop. Send a text notice
                 // instead so the user learns the clip exists but is too large
@@ -3215,7 +3270,15 @@ public class TelegramBotDaemon {
                         videoFile.getName(), String.valueOf(mb));
                 return sendMessage(chatId, notice);
             }
+            return uploadVideoFile(chatId, videoFile, caption);
+        } catch (Exception e) {
+            log("sendVideo error: " + e.getMessage());
+            return false;
+        }
+    }
 
+    private static boolean uploadVideoFile(long chatId, File videoFile, String caption) {
+        try {
             String url = TELEGRAM_API_BASE() + botToken + "/sendVideo";
 
             for (int attempt = 0; attempt < 2; attempt++) {
@@ -3239,7 +3302,7 @@ public class TelegramBotDaemon {
                 // multi-MB clip on a slow uplink isn't cut off at 30s.
                 try (Response response = uploadHttpClient.newCall(request).execute()) {
                     if (response.isSuccessful()) {
-                        log("Video sent: " + videoPath);
+                        log("Video sent: " + videoFile.getAbsolutePath());
                         return true;
                     }
                     if (response.code() == 429 && attempt == 0) {

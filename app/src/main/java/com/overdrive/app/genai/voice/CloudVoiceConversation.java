@@ -82,8 +82,8 @@ public final class CloudVoiceConversation {
     static final int SAMPLE_RATE = 16_000;
     /** The most audio one turn keeps, in samples. */
     static final int MAX_TURN_SAMPLES = 30 * SAMPLE_RATE;
-    /** Audio kept from before speech was detected, so the first word is not cut. */
-    static final int PRE_ROLL_SAMPLES = SAMPLE_RATE * 600 / 1000;
+    /** Audio kept from before speech was detected, past the turn start, so the first word is not cut. */
+    static final int PRE_ROLL_SAMPLES = SAMPLE_RATE * 1500 / 1000;
     /** One audio event's size at the output rate. */
     static final int AUDIO_CHUNK_BYTES = 4800;
     /** Input is looked at in slices this large, so one call ends within a slice. */
@@ -92,6 +92,10 @@ public final class CloudVoiceConversation {
     static final long DEFAULT_WORKING_MS = 4_000L;
     /** Consecutive failed transcriptions that end the conversation. */
     static final int MAX_TRANSCRIPTION_FAILURES = 3;
+    /** The pause before the one retry of a transcription that failed transiently. */
+    static final long TRANSCRIBE_RETRY_MS = 300L;
+    /** A transcription failure that took longer than this is not sent again: the driver has waited long enough. */
+    static final long TRANSCRIBE_RETRY_WITHIN_MS = 5_000L;
 
     private final Object lock = new Object();
     /** Held for one listener call at a time, so close() can wait for the last event out. */
@@ -147,13 +151,18 @@ public final class CloudVoiceConversation {
     /** Builds the real steps; the server that maps the events is not part of this class. */
     public static CloudVoiceConversation create(GenAiRuntime runtime, GenAiConfig config,
             String instructions, String sessionId, String language, boolean stepUpExempt,
-            int endSilenceMs, Listener listener) {
+            boolean shareVehicleState, boolean shareLocation, int endSilenceMs,
+            Listener listener) {
         GenAiRuntime.Cancellation cancellation = new GenAiRuntime.Cancellation();
         CloudSpeech speech = new CloudSpeech(runtime, config.cloudVoice, language);
         VoiceCommandRunner commands = new VoiceCommandRunner(sessionId, language, stepUpExempt);
+        VoiceSearch search = config.cloudVoice.search.isConfigured()
+                ? new VoiceSearch(query -> runtime.cloudWebSearch(query, cancellation)) : null;
         VoiceChat chat = new VoiceChat(
                 body -> runtime.postChat(body, cancellation),
-                commands, config.model, config.maxOutputTokens, instructions);
+                commands, new VoiceContext(shareVehicleState, shareLocation), search,
+                config.model, config.maxOutputTokens,
+                config.cloudVoice.chatTemperature, instructions);
         Replier replier = new Replier() {
             @Override
             public Reply reply(String heard, GenAiRuntime.Cancellation token)
@@ -363,7 +372,7 @@ public final class CloudVoiceConversation {
             long step = System.currentTimeMillis();
             ScheduledFuture<?> beat = startBeat();
             try {
-                heard = transcriber.transcribe(turn, cancellation);
+                heard = transcribeWithRetry(number, turn);
             } catch (GenAiRuntime.GenAiException e) {
                 transcribeFailure = e;
             } catch (RuntimeException e) {
@@ -490,6 +499,49 @@ public final class CloudVoiceConversation {
                 busy = false;
             }
         }
+    }
+
+    /**
+     * The turn's transcription, with one retry of the same audio for a failure that can pass by
+     * itself (provider_unreachable) and took at most TRANSCRIBE_RETRY_WITHIN_MS. A refusal,
+     * missing settings, a quota or an unreadable reply is final, and no retry runs after close().
+     */
+    private String transcribeWithRetry(int number, short[] turn)
+            throws GenAiRuntime.GenAiException {
+        long started = System.nanoTime();
+        try {
+            return transcriber.transcribe(turn, cancellation);
+        } catch (GenAiRuntime.GenAiException first) {
+            long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+            if (!retriesTranscription(first, elapsedMs) || !pauseForRetry()) throw first;
+            logger.info("turn " + number + " transcribe retry");
+            return transcriber.transcribe(turn, cancellation);
+        }
+    }
+
+    /** One more go when the failure can pass by itself and the driver has not waited too long. */
+    static boolean retriesTranscription(GenAiRuntime.GenAiException failure, long elapsedMs) {
+        return transientTranscriptionFailure(failure) && elapsedMs <= TRANSCRIBE_RETRY_WITHIN_MS;
+    }
+
+    /**
+     * Worth one more go only when the provider was unreachable, so it may clear. The runtime
+     * maps every other provider status to a final code, so a status alone is never retried.
+     */
+    static boolean transientTranscriptionFailure(GenAiRuntime.GenAiException failure) {
+        return failure != null && "provider_unreachable".equals(failure.code);
+    }
+
+    /** Waits before the retry; false (and no retry) once the conversation was closed. */
+    private boolean pauseForRetry() {
+        if (isClosed()) return false;
+        try {
+            Thread.sleep(TRANSCRIBE_RETRY_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        return !isClosed();
     }
 
     private void onTranscribeFailure(int number, GenAiRuntime.GenAiException failure) {

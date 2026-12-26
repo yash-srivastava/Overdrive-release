@@ -63,6 +63,22 @@ public class VoiceAssistantMediaSettingsAssetTest {
     }
 
     @Test
+    public void sharedRecordingWarningIsVisibleAndUsesTheEnglishFallback() throws Exception {
+        String html = readProjectFile(HTML);
+        String js = readProjectFile(SCRIPT);
+        String key = "mic_source_recording_hint";
+        String warning = new JSONObject(readProjectFile(I18N + "en.json"))
+                .getJSONObject("voice_assistant").getString(key);
+        assertTrue(warning.contains("Voice recognition and Voice communication"));
+        assertTrue(warning.contains("Cabin Audio recordings"));
+        assertTrue(warning.contains("Standard microphone while parked"));
+        assertTrue(html.contains("aria-describedby=\"voiceMicSourceHint voiceMicSourceRecordingHint\""));
+        assertTrue(html.contains("id=\"voiceMicSourceRecordingHint\" data-i18n=\"voice_assistant."
+                + key + "\">" + warning + "</span>"));
+        assertTrue(js.contains(key + ": '" + warning + "'"));
+    }
+
+    @Test
     public void everyCatalogCarriesAllSevenStrings() throws Exception {
         assertTrue(CATALOGS.length == 20);
         for (String name : CATALOGS) {

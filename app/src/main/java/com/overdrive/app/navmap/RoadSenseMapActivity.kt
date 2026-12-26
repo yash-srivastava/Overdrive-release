@@ -28,6 +28,7 @@ import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.overdrive.app.R
+import com.overdrive.app.navmap.cluster.ClusterTripMap
 import com.overdrive.app.navmap.glass.MapGlassBasemap
 import com.overdrive.app.navmap.motion.NavCameraRig
 import com.overdrive.app.telenav.TelenavActions
@@ -690,6 +691,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             com.overdrive.app.overlay.HomeFront.ensure(this)
             com.overdrive.app.overlay.HomeFront.addLookListener(homeLookListener)
         }
+        // A head-unit map draws in the launcher's look and accent, live (the first ensure asks the launcher again).
+        if (!clusterMode) {
+            com.overdrive.app.overlay.HomeFront.ensure(this)
+            com.overdrive.app.overlay.HomeFront.addThemeListener(launcherThemeListener)
+        }
+        registerDemoRoute()
         findViewById<FloatingActionButton>(R.id.fabMapTheme)?.let { fab ->
             // The theme control is irrelevant on the glanceable non-touch cluster.
             if (clusterMode) fab.visibility = View.GONE
@@ -697,7 +704,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         updateMapThemeFab()
         if (!clusterMode) {
-            glass.setNight(isNightTheme())
+            glass.setTheme(mapTheme())
             glassZoomControls()
         }
 
@@ -1822,6 +1829,97 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         reloadStyleForTheme()
     }
 
+    // ---- The launcher's look and accent (a head-unit map) --------------------
+    // A head-unit map (full screen, in a pane, or OverDrive Map from the launcher) draws its glass, route, puck and
+    // controls in the launcher's look and accent as HomeFront hears it, and follows it live: a new accent repaints the
+    // controls, the HUD, the overlay's colours and its images on the style shown, with no style reload. Without one (an
+    // older launcher, or its process gone) it is the reference look. The cluster map keeps the reference look; the
+    // basemap keeps to the map's own day/night either way.
+
+    /**
+     * The launcher's theme as its launch said it (the launcher's OverDrive Map, [RoadSenseHomeMapActivity], validated),
+     * for a process that has heard nothing from the launcher yet; dropped the moment the launcher itself says one.
+     */
+    protected var launchSpec: com.overdrive.app.overlay.glass.GlassThemeSpec? = null
+
+    private val launcherThemeListener = com.overdrive.app.overlay.HomeFront.ThemeListener {
+        launchSpec = null
+        followLauncherTheme()
+    }
+
+    /** The theme the map's glass was last styled in (each style load styles it anew). */
+    private var appliedTheme: com.overdrive.app.overlay.glass.GlassTheme? = null
+
+    /** The glass the map draws in: its own day/night, in the launcher's look and accent on the head unit. */
+    private fun mapTheme(): com.overdrive.app.overlay.glass.GlassTheme {
+        val night = isNightTheme()
+        if (clusterMode) return com.overdrive.app.overlay.glass.GlassTheme.of(night)
+        val spec = com.overdrive.app.overlay.HomeFront.launcherTheme()?.spec ?: launchSpec
+        return com.overdrive.app.navmap.glass.MapGlassPalette.theme(night, spec)
+    }
+
+    /** The launcher's theme changed (or a launch said one): the glass follows it if it changes what the map shows. */
+    protected fun followLauncherTheme() {
+        if (isFinishing || isDestroyed || !::mapView.isInitialized || clusterMode) return
+        val t = mapTheme()
+        if (t === appliedTheme) return
+        Log.i("RoadSenseMap", "launcher theme: the map's glass follows it")
+        appliedTheme = t
+        glass.setTheme(t)
+        hud?.setTheme(t)
+        // the overlay on the style shown; one still loading styles itself in the new theme when it lands
+        val st = map?.style ?: return
+        if (styleReloadInFlight || !st.isFullyLoaded) return
+        com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, st, t)
+        glassLayers.restyle(com.overdrive.app.navmap.glass.MapGlassPalette.of(t))
+    }
+
+    // ---- Debug builds: a route with slow and jam stretches, for screenshots ----------------------------------
+    // Live traffic is Google's and never reaches an emulator, so `adb shell am broadcast -a
+    // com.overdrive.app.debug.MAP_DEMO_ROUTE [--ez sheet true]` lays a route through the map's centre with a slow, a jam
+    // and a slow stretch, as live traffic draws them, previews it (with its route options when asked) and frames it.
+    // Debug builds only (release has none of it), and only from a DUMP holder: adb, the system.
+    private var demoRouteReceiver: android.content.BroadcastReceiver? = null
+
+    private fun registerDemoRoute() {
+        if (!com.overdrive.app.BuildConfig.DEBUG || clusterMode) return
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                showDemoRoute(intent.getBooleanExtra("sheet", false))
+            }
+        }
+        try {
+            registerReceiver(r, android.content.IntentFilter(DEMO_ROUTE_ACTION), android.Manifest.permission.DUMP, mainHandler)
+            demoRouteReceiver = r
+        } catch (t: Throwable) {
+            Log.w("RoadSenseMap", "demo route unavailable: ${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun showDemoRoute(sheet: Boolean) {
+        val m = map ?: return
+        if (m.style?.isFullyLoaded != true) return
+        val c = m.cameraPosition.target ?: return
+        val points = ArrayList<GeoPoint>(61)
+        for (i in 0..60) {
+            val t = i / 60.0
+            points.add(GeoPoint(c.latitude + 0.0045 * Math.sin(t * Math.PI * 2.0), c.longitude - 0.016 + 0.032 * t))
+        }
+        val spans = listOf(
+            com.overdrive.app.navmap.nav.CongestionSpan(12, 22, com.overdrive.app.navmap.nav.CongestionLevel.SLOW),
+            com.overdrive.app.navmap.nav.CongestionSpan(22, 32, com.overdrive.app.navmap.nav.CongestionLevel.JAM),
+            com.overdrive.app.navmap.nav.CongestionSpan(42, 50, com.overdrive.app.navmap.nav.CongestionLevel.SLOW),
+        )
+        val route = NavRoute(points, emptyList(), 3400.0, 720.0, 480.0, spans, com.overdrive.app.navmap.nav.RouteProvider.GOOGLE)
+        Log.i("RoadSenseMap", "demo route: ${points.size} points, ${spans.size} congested stretches")
+        previewRoutes = listOf(route)
+        previewSelectedIdx = 0
+        drawRoutePreview(previewRoutes, 0)
+        showTraffic(route, spans)
+        if (sheet) showRouteOptionsSheet(previewRoutes, "Demo")
+        frameRoutes(previewRoutes)
+    }
+
     // ---------------------------------------------------------------------
     // Map setup
     // ---------------------------------------------------------------------
@@ -1861,7 +1959,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         // Cluster counts and stop numbers are drawn the first time the style asks for them.
         mapView.addOnStyleImageMissingListener { id ->
-            map?.style?.let { st -> com.overdrive.app.navmap.glass.MapGlassArt.drawMissing(this, st, id, isNightTheme()) }
+            map?.style?.let { st -> com.overdrive.app.navmap.glass.MapGlassArt.drawMissing(this, st, id, appliedTheme ?: mapTheme()) }
         }
         mapView.addOnDidFinishRenderingFrameListener(
             org.maplibre.android.maps.MapView.OnDidFinishRenderingFrameWithStatsListener { fully, stats ->
@@ -2212,9 +2310,12 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         if (!style.isFullyLoaded) return
         styleFailures = 0
         try {
-            com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, style, isNightTheme())
-            hud?.setNight(isNightTheme())
-            if (!clusterMode) glass.setNight(isNightTheme())
+            // the glass in the map's day/night and, on the head unit, the launcher's look and accent
+            val theme = mapTheme()
+            appliedTheme = theme
+            com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, style, theme)
+            hud?.setTheme(theme)
+            if (!clusterMode) glass.setTheme(theme)
             hud?.setAttributionVisible(!googleStyleActive())
         // Google raster + traffic go in first so every roadsense-* layer stacks above them.
         // Isolated so a Google failure can never skip the overlay setup below.
@@ -2278,7 +2379,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         poiSource = style.getSourceAs(POI_SOURCE_ID)
 
         // Glass overlay (alternates, route, congestion, turn arrow, hazards, pins); redraws the live trip.
-        glassLayers.install(style, night, glassLowTier)
+        glassLayers.install(style, night, glassLowTier, palette = com.overdrive.app.navmap.glass.MapGlassPalette.of(theme))
         glassLayers.installHazards(style, HAZARD_SOURCE_ID)
         applyHazardFilter(hazardFilterMode)
 
@@ -2738,7 +2839,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     private fun glassEndKey(fab: FloatingActionButton) {
         val d = resources.displayMetrics.density
         glass.style(fab) { c ->
-            val body = com.overdrive.app.navmap.ui.HudColors.endTop(com.overdrive.app.overlay.glass.GlassTheme.of(c.night))
+            val body = com.overdrive.app.navmap.ui.HudColors.endTop(c.theme)
             fab.backgroundTintList = android.content.res.ColorStateList(
                 arrayOf(intArrayOf(android.R.attr.state_pressed), intArrayOf()),
                 intArrayOf(com.overdrive.app.navmap.glass.MapGlassColors.over(c.ripple, body), body))
@@ -4633,7 +4734,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                     loadHazardCountsForRoutes(routes)
                     // (a restored trip another map guides stays its: a Trip Briefing yes is the driver's)
                     startGuidance(routes[0], destLabel, takes = briefingStart)
-                    if (briefingStart && !clusterMode) offerClusterMap()
+                    // (the app may have restarted under a trip whose map is on the cluster)
+                    if (!clusterMode) {
+                        if (briefingStart) offerClusterMap() else ioExecutor().execute { ClusterTripMap.goesOn() }
+                    }
                 } else {
                     showRouteOptionsSheet(routes, destLabel)
                     frameRoutes(routes)
@@ -5337,64 +5441,59 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     // A Trip Briefing yes started this guidance: the cluster map one tap or one "yes" away, unless it's up there already.
     private fun offerClusterMap() {
         ioExecutor().execute {
-            if (isClusterProjectionActive()) return@execute
-            mainHandler.post {
-                if (isFinishing || isDestroyed || !navigating || clusterMode) return@post
-                val root = findViewById<View>(R.id.mapRoot) ?: return@post
-                var voice: com.overdrive.app.voice.TripBriefingAsk.Handle? = null
-                val bar = glassBar(Snackbar.make(root, getString(R.string.roadsense_map_cluster_offer), CLUSTER_OFFER_SHOW_MS))
-                    .setAction(R.string.roadsense_map_cluster_show) {
-                        voice?.cancel()
-                        startClusterMap()
-                    }
-                findViewById<View>(R.id.fabEndNav)?.takeIf { it.visibility == View.VISIBLE }?.let { bar.anchorView = it }
-                bar.show()
-                // asked out loud too (a recorded clip where the head unit has no speech engine), answered yes or no
-                val ask = com.overdrive.app.voice.TripBriefingAsk(
-                    "cluster-" + android.os.SystemClock.elapsedRealtime(), getString(R.string.roadsense_map_cluster_offer),
-                    null, 0, null, emptyList(), CLUSTER_OFFER_SHOW_MS.toLong(), CLUSTER_OFFER_CLIP, true
-                )
-                voice = try {
-                    com.overdrive.app.voice.VoiceAssistantRuntime.askTripBriefing(ask) { answer, _, _ ->
-                        mainHandler.post { onClusterAnswer(answer, bar) }
-                    }
-                } catch (_: Throwable) {
-                    null
-                }
-            }
+            val question = ClusterTripMap.question() ?: return@execute
+            mainHandler.post { askClusterMap(question) }
         }
     }
 
-    private fun onClusterAnswer(answer: String, bar: Snackbar) {
+    private fun askClusterMap(question: ClusterTripMap.Question) {
+        if (isFinishing || isDestroyed || !navigating || clusterMode) return
+        val root = findViewById<View>(R.id.mapRoot) ?: return
+        val line = getString(question.line)
+        var voice: com.overdrive.app.voice.TripBriefingAsk.Handle? = null
+        val bar = glassBar(Snackbar.make(root, line, question.showMs.toInt()))
+            .setAction(question.yes) {
+                voice?.cancel()
+                startClusterMap(question)
+            }
+        // the longer question is read in full, in a pane and in every language
+        bar.view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.maxLines = CLUSTER_OFFER_MAX_LINES
+        findViewById<View>(R.id.fabEndNav)?.takeIf { it.visibility == View.VISIBLE }?.let { bar.anchorView = it }
+        bar.show()
+        // asked out loud too (a recorded clip where the head unit has no speech engine), answered yes or no
+        val ask = com.overdrive.app.voice.TripBriefingAsk(
+            "cluster-" + android.os.SystemClock.elapsedRealtime(), line,
+            null, 0, null, emptyList(), question.showMs, question.clip, true, question.takesCluster
+        )
+        voice = try {
+            com.overdrive.app.voice.VoiceAssistantRuntime.askTripBriefing(ask) { answer, _, _ ->
+                mainHandler.post { onClusterAnswer(answer, bar, question) }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun onClusterAnswer(answer: String, bar: Snackbar, question: ClusterTripMap.Question) {
         if (isFinishing || isDestroyed) return
         when (answer) {
             com.overdrive.app.voice.TripBriefingAsk.ANSWER_YES -> {
                 bar.dismiss()
-                if (navigating) startClusterMap()
+                if (navigating) startClusterMap(question)
             }
             com.overdrive.app.voice.TripBriefingAsk.ANSWER_NO, com.overdrive.app.voice.TripBriefingAsk.ANSWER_LATER -> bar.dismiss()
         }
     }
 
-    private fun startClusterMap() {
+    private fun startClusterMap(question: ClusterTripMap.Question) {
         ioExecutor().execute {
-            val projecting = try {
-                val conn = com.overdrive.app.util.DaemonHttpClient.open("/api/navmap/cluster/start", "POST", 1500, 8000)
-                try {
-                    conn.doOutput = true
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    conn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
-                    conn.responseCode in 200..299 &&
-                        org.json.JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                            .optBoolean("projecting", false)
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (_: Throwable) {
-                false
-            }
-            if (!projecting) mainHandler.post {
-                if (!isFinishing && !isDestroyed) showSnackbar(getString(R.string.roadsense_map_cluster_failed))
+            val shown = ClusterTripMap.show(takeOver = question.takesCluster)
+            if (shown == ClusterTripMap.Shown.YES) return@execute
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                // the driver changed the layout since the question: this one has no place for the map
+                if (shown == ClusterTripMap.Shown.NEEDS_TAKEOVER) askClusterMap(ClusterTripMap.Question.TAKE_OVER)
+                else showSnackbar(getString(R.string.roadsense_map_cluster_failed))
             }
         }
     }
@@ -5606,7 +5705,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 setCluster(clusterMode)
                 setBackVisible(!paneMode)
                 setImperial(com.overdrive.app.navmap.nav.MapNetworking.useMiles)
-                setNight(isNightTheme())
+                setTheme(appliedTheme ?: mapTheme())
             }
         } catch (t: Throwable) {
             Log.w("RoadSenseMap", "nav HUD unavailable", t)
@@ -5630,7 +5729,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
             hudManeuverRef = null
             hudManeuverS = Double.NaN
         }
-        h.setNight(isNightTheme())
+        h.setTheme(appliedTheme ?: mapTheme())
         h.setAttributionVisible(!googleStyleActive())
         h.bindMuted(navVoice?.isMuted() == true)
         h.setGuidanceVisible(visible)
@@ -6285,7 +6384,8 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         // A stub/emulated provider can report 0 here → fall back to "now" (loses age
         // compensation but keeps the no-poll/no-IPC latency win).
         val capRaw = loc.elapsedRealtimeNanos / 1_000_000L
-        val captureMono = if (capRaw > 0L) capRaw else android.os.SystemClock.elapsedRealtime()
+        val captureMono = if (capRaw > 0L) com.overdrive.app.geo.FixCaptureTime.onBootClock(loc.provider, capRaw, loc.time)
+            else android.os.SystemClock.elapsedRealtime()
         mainHandler.post {
             if (isFinishing || isDestroyed) return@post
             if (captureMono <= lastFedFixCaptureMonoMs) return@post  // de-dup / out-of-order
@@ -7258,7 +7358,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         style: org.maplibre.android.maps.Style, lat: Double, lng: Double, bearing: Double
     ): org.maplibre.android.style.layers.Layer? = try {
         // Glass chevron + ground shadow for this theme; a theme switch swaps the style, so this re-registers them.
-        com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, style, isNightTheme())
+        com.overdrive.app.navmap.glass.MapGlassArt.registerStatic(this, style, appliedTheme ?: mapTheme())
         puckLocation[0] = lat
         puckLocation[1] = lng
         val l = org.maplibre.android.location.OverDrivePuckLayers.create(PUCK_CORE_LAYER_ID)
@@ -7631,6 +7731,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         }
         clusterThemeListener = null
         com.overdrive.app.overlay.HomeFront.removeLookListener(homeLookListener)
+        com.overdrive.app.overlay.HomeFront.removeThemeListener(launcherThemeListener)
+        demoRouteReceiver?.let { r -> try { unregisterReceiver(r) } catch (_: Throwable) {} }
+        demoRouteReceiver = null
         paneReceiver?.let { try { unregisterReceiver(it) } catch (_: Throwable) {} }
         paneReceiver = null
         if (cameraFollowed) com.overdrive.app.priority.PriorityClient.removeListener(cameraWord)
@@ -7808,8 +7911,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         /** A reroute this near the next stop offers to skip it, for this long. */
         const val SKIP_OFFER_M = 1_500.0
         const val SKIP_OFFER_SHOW_MS = 20_000
-        const val CLUSTER_OFFER_SHOW_MS = 15_000
-        const val CLUSTER_OFFER_CLIP = "brief_cluster_offer"
+        const val CLUSTER_OFFER_MAX_LINES = 5
         /** Back on the map after this long, the camera follows the car again even if it had been panned. */
         const val IDLE_FOLLOW_REARM_MS = 5 * 60_000L
         /** A camera move whose end never reported holds the idle follow no longer than this. */
@@ -8036,6 +8138,9 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         const val KEY_HAZARD_FILTER = "hazard_filter_mode"
 
         const val KEY_MAP_3D = "map_3d_enabled" // persisted 2D/3D choice (default 3D)
+
+        /** Debug builds: the demo route's broadcast ([showDemoRoute]). */
+        private const val DEMO_ROUTE_ACTION = "com.overdrive.app.debug.MAP_DEMO_ROUTE"
 
         /** How soon, and how many times, a home look that came while a style was loading is looked at again. */
         private const val HOME_LOOK_RETRY_MS = 300L

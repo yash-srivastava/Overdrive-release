@@ -116,6 +116,26 @@ public class StorageManagerMediaScanSafetyTest {
     }
 
     @Test
+    public void android10IndexesRemovableClipsOnTheirOwnVolume() {
+        String path = "/storage/ABCD-1234/Overdrive/recordings/cam_test.mp4";
+        String cardUri = "content://media/abcd-1234/video/media";
+        assertEquals(cardUri, InProcessMediaIndex.videoUri(path, 29));
+        assertEquals(Arrays.asList("content", "insert", "--uri", cardUri, "--bind", "_data:s:" + path),
+                Arrays.asList(StorageManager.videoInsertCommand(path, 29)));
+        assertEquals("content://media/01234567-89ab-cdef-0123-456789abcdef/video/media",
+                InProcessMediaIndex.videoUri("/storage/01234567-89AB-CDEF-0123-456789ABCDEF/a.mp4", 29));
+
+        String legacy = "content://media/external/video/media";
+        assertEquals(legacy, InProcessMediaIndex.videoUri(path, 28));
+        assertEquals(legacy, InProcessMediaIndex.videoUri("/storage/emulated/0/Overdrive/a.mp4", 29));
+        assertEquals(legacy, InProcessMediaIndex.videoUri("/storage/self/primary/a.mp4", 29));
+        assertEquals(legacy, InProcessMediaIndex.videoUri("/storage/not-a-volume/a.mp4", 29));
+        assertEquals(legacy, InProcessMediaIndex.videoUri("/storage/ABCD-1234", 29));
+        assertEquals(legacy, InProcessMediaIndex.videoUri("/data/local/tmp/a.mp4", 29));
+        assertEquals(legacy, StorageManager.videoInsertCommand(path, 28)[3]);
+    }
+
+    @Test
     public void inProcessIndexingSpawnsNothing() throws IOException {
         File mp4 = tempFolder.newFile("cam_inproc.mp4");
         List<List<String>> spawned = new ArrayList<>();

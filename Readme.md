@@ -89,14 +89,17 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 - **ISP Blocklist Bypass** — Browse via BYD's built-in SIM card without a dedicated hotspot
 - **ADB Shell Runner** — Built-in terminal for running commands, checking processes, and viewing logs
 - **Telegram Notifications** — Instant alerts for motion detection, recording events, and low battery
-- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Events also offers **Mark all watched** to mark every indexed recording regardless of the current page or active filters. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters. The shared Events and Parking clip player supports 0.1×–10.0× playback speed: use the slider, −/+ buttons or [ / ] shortcuts for 0.1× steps, or tap a preset. In browser fullscreen, Playlist settings and the keyboard shortcut reference (where available) sit above the playback controls without reducing the space reserved for the picture.
+- **Recording Library** — Calendar view for browsing and managing recordings. Clips are marked watched after 2.5 seconds of playback or when a shorter clip is played through. Events also offers **Mark all watched** to mark every indexed recording regardless of the current page or active filters. Watched badges are saved on the car and refreshed when the Events list becomes visible again, when a page is restored, or after a reconnect, including when switching between LAN and remote access. In List view, the player can continue to newer or older clips after each one ends (off by default). Playlist settings can independently skip powered-on `dvr_*`, powered-off `dvr_p*`, `event_*`, `cam_*`, or watched clips without hiding them from the list. Enable **Play only marked Sentry moments** to skip unmarked gaps in Sentry clips with detection ranges (including the event-start and deterrent markers with brief context); playing them all marks the clip watched. Other clips and clips without usable detections play in full. Resume unwatched starts at the oldest matching unwatched clip when reviewing newer clips (the newest when reviewing older clips), across all pages of the active filters. The shared Events and Parking clip player supports 0.1×–10.0× playback speed: use the slider, −/+ buttons or [ / ] shortcuts for 0.1× steps, or tap a preset. In browser fullscreen, Playlist settings and the keyboard shortcut reference (where available) sit above the playback controls without reducing the space reserved for the picture.
+  - For paired events, choose the 360° recording, a windshield recording or the whole event. **Save excerpt** copies a selected interval to Replays while parked. A grid copy can include footage from the previous keyframe. Choosing a single camera requires a compatible recording and re-encodes the selected tile. Download the saved file from Replays.
 
 ### SafeKeep backups
 
 SafeKeep can upload fresh, resumable queued clips during healthy Sentry recording, subject to the
 existing upload rules and limits. Media waits about 10 seconds after event start; pre-record
 flushes, recorder close/finalization, lag, muxer backlog or dropped entries pause uploads until
-recovery. Short recorder holds keep an existing upload open for up to 30 seconds before retrying.
+recovery. While queued work waits on the recorder or an active event, SafeKeep rechecks about
+every 5 seconds for the first 2 minutes, then at its normal pace. Short recorder holds keep an
+existing upload open for up to 30 seconds before retrying.
 Card reads are slowed during recording or active events. Media resumes that need to
 re-read confirmed bytes and whole-file uploads (including plain WebDAV) wait until the event ends.
 Small metadata remains exempt from event-only holds, not recorder backpressure. Active events
@@ -104,10 +107,21 @@ prevent starting a second upload worker. In continuous Sentry, the event-active 
 throughout the park, so healthy fresh resumable uploads may run throughout that period, while
 media resumes and whole-file uploads wait for continuous recording to end.
 
+In **SafeKeep → storage destination → Edit → Folder layout**, select **Flat media** to keep
+new media uploads directly in `Dashcam`, `Recordings` and `Events`, without date or event
+subfolders. Readable and Compact layouts retain their existing defaults. Previously queued
+paths and uploaded files are not moved; late sidecars stay beside their clip. Trips and settings
+keep their existing readable paths in Flat media mode.
+
 Under **SafeKeep → What & when → Events & saved clips → Include**, turn off **Sentry event thumbnails**
 to omit event photos from new uploads to the rule's destinations. The option is on by
 default. Sentry videos and timeline metadata are still backed up according to the rule.
 Local thumbnails and files already uploaded are not deleted by this setting.
+
+In **SafeKeep → storage destination → Edit**, enable **Videos only** to omit JSON, SRT and
+photo sidecars from new media queue entries for that destination, including manual uploads
+and backfill. It is off by default. Local files, already queued or uploaded files, and the
+separate trip and settings backups are unchanged. Encrypted video uploads remain encrypted.
 
 In the web Events list, select one or more recordings and choose **Add to SafeKeep queue**
 to request manual uploads, including the paired windshield videos of grouped events. SafeKeep
@@ -118,6 +132,15 @@ for retry if any request fails.
 When SafeKeep is enabled, the web Dashboard shows its status, queued backups and
 live transfer progress in a reorderable card. Select its SafeKeep button to open
 the full backup page. The card is hidden and stops polling when SafeKeep is off.
+Queued backups waiting for connectivity are re-planned when the active network route changes;
+local-network destinations still need a reachable local route or VPN. When a destination can't be
+reached, SafeKeep waits longer between tries, up to 10 minutes. It tries again at once when the
+network changes or when you start an upload yourself. The Dashboard and SafeKeep page
+distinguish a connection problem from a generic retry wait. If the storage refuses a
+connection, check its address, listening port and firewall from the head unit.
+If an SFTP server refuses the login, queued backups stay and SafeKeep tries again after an hour.
+A successful connection test starts them sooner. If the login is still refused then, you get a
+notification. The Dashboard and SafeKeep page show when the next try is due.
 
 ### SafeKeep SMB backups
 
@@ -177,6 +200,8 @@ the dashboard over WireGuard is optional and disabled by default.
 | Zrok | Remote access over the internet | Available through the zrok HTTPS share |
 | Tailscale | Devices connected to the same tailnet | Available through Tailscale |
 | WireGuard | The car reaching services on a private network (such as MQTT) | Off by default; enable dashboard access in WireGuard settings if needed |
+
+When a recording takes more than three seconds to load its metadata, the web player can switch to segmented playback. **Retry** opens the original MP4. Both options use the recording's original bitrate.
 
 ### Local Network (LAN)
 Access at `http://<car-ip>:8080` when on the same WiFi. Zero setup, fastest streaming.
@@ -490,6 +515,13 @@ If you want to use Zrok tunneling for remote access, you need your own Zrok invi
 - No cloud upload — remote viewing is direct via tunnels
 - Open source — audit the code yourself
 
+## Debug mode
+
+Debug mode is off by default and stays off after restart. While parked, open **Settings → Privacy & data → Diagnostics**
+(**Data** in portrait), select a level and turn it on. The **DEBUG** badge indicates local recording.
+Switch it off to save. Under **Export session as ZIP**, use **Metrics** for relative times and selected counters.
+Choose **Full ZIP** for incident history, stacks and lifecycle events. Check for dropped rows and gaps in `summary.json` before drawing conclusions. Review the file before sharing.
+
 ## Translations
 
 OverDrive speaks 20 languages, all translated by drivers like you. Translating now works with one simple spreadsheet per language: no account, no coding.
@@ -509,25 +541,25 @@ Every line is checked before it ships (placeholders like `{name}` and `%s`, bran
 
 | Language | Translated | Sheet |
 |---|---|---|
-| العربية (Arabic) | 86% | [OverDrive-ar.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ar.xlsx) |
-| 简体中文 (Chinese, Simplified) | 51% | [OverDrive-zh-CN.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-CN.xlsx) |
-| 繁體中文 (Chinese, Traditional) | 93% | [OverDrive-zh-TW.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-TW.xlsx) |
-| Čeština (Czech) | 39% | [OverDrive-cs.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-cs.xlsx) |
-| Nederlands (Dutch) | 95% | [OverDrive-nl.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-nl.xlsx) |
-| Français (French) | 50% | [OverDrive-fr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-fr.xlsx) |
-| Deutsch (German) | 49% | [OverDrive-de.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-de.xlsx) |
-| עברית (Hebrew) | 97% | [OverDrive-he.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-he.xlsx) |
-| हिन्दी (Hindi) | 50% | [OverDrive-hi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-hi.xlsx) |
-| Italiano (Italian) | 50% | [OverDrive-it.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-it.xlsx) |
-| 日本語 (Japanese) | 50% | [OverDrive-ja.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ja.xlsx) |
-| 한국어 (Korean) | 50% | [OverDrive-ko.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ko.xlsx) |
-| Norsk bokmål (Norwegian) | 50% | [OverDrive-nb.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-nb.xlsx) |
-| Português (Portuguese, Brazil) | 51% | [OverDrive-pt-BR.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-pt-BR.xlsx) |
-| Русский (Russian) | 76% | [OverDrive-ru.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ru.xlsx) |
-| Español (Spanish) | 81% | [OverDrive-es.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-es.xlsx) |
-| ไทย (Thai) | 56% | [OverDrive-th.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-th.xlsx) |
-| Türkçe (Turkish) | 66% | [OverDrive-tr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-tr.xlsx) |
-| Tiếng Việt (Vietnamese) | 65% | [OverDrive-vi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-vi.xlsx) |
+| العربية (Arabic) | 57% | [OverDrive-ar.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ar.xlsx) |
+| 简体中文 (Chinese, Simplified) | 88% | [OverDrive-zh-CN.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-CN.xlsx) |
+| 繁體中文 (Chinese, Traditional) | 86% | [OverDrive-zh-TW.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-TW.xlsx) |
+| Čeština (Czech) | 25% | [OverDrive-cs.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-cs.xlsx) |
+| Nederlands (Dutch) | 62% | [OverDrive-nl.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-nl.xlsx) |
+| Français (French) | 83% | [OverDrive-fr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-fr.xlsx) |
+| Deutsch (German) | 85% | [OverDrive-de.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-de.xlsx) |
+| עברית (Hebrew) | 88% | [OverDrive-he.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-he.xlsx) |
+| हिन्दी (Hindi) | 32% | [OverDrive-hi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-hi.xlsx) |
+| Italiano (Italian) | 93% | [OverDrive-it.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-it.xlsx) |
+| 日本語 (Japanese) | 33% | [OverDrive-ja.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ja.xlsx) |
+| 한국어 (Korean) | 83% | [OverDrive-ko.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ko.xlsx) |
+| Norsk bokmål (Norwegian) | 32% | [OverDrive-nb.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-nb.xlsx) |
+| Português (Portuguese, Brazil) | 80% | [OverDrive-pt-BR.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-pt-BR.xlsx) |
+| Русский (Russian) | 98% | [OverDrive-ru.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ru.xlsx) |
+| Español (Spanish) | 91% | [OverDrive-es.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-es.xlsx) |
+| ไทย (Thai) | 72% | [OverDrive-th.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-th.xlsx) |
+| Türkçe (Turkish) | 42% | [OverDrive-tr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-tr.xlsx) |
+| Tiếng Việt (Vietnamese) | 63% | [OverDrive-vi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-vi.xlsx) |
 
 Developers can still send pull requests on the language files: `app/src/main/assets/web/i18n/<lang>.json`, `app/src/main/assets/server-i18n/<lang>.json` and `app/src/main/res/values-<lang>/`.
 
@@ -547,6 +579,240 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v74.1: Cluster Layouts That Switch by Themselves, Range at Your Driving & Calls That Stay on Your Phone
+
+#### 🎛️ Custom Layouts
+
+- **Layouts that switch by themselves** — Automations, steering-wheel keys and launcher shortcuts can now show any cluster layout or one of your own dashboards, and turn Custom Layouts on or off. For example: Navigator when a route starts, Horizon when it ends.
+- **App DPI for map apps** — Choose how large a map app draws on the cluster. A lower number shows more of the map, a higher one makes text and buttons bigger.
+- **DiLink 3** — The live copy of the cluster's map app works on the centre screen again, so you can use the map from there.
+
+#### 🚗 OverDrive Core
+
+- **Calls stay on your phone** — With "Keep calls and music on the phone while parked" on, walking up to the parked car no longer takes the call from your earbuds. Calls come back to the car when it powers on. Experimental, off by default.
+- **Route guidance in automations** — Automations can react when a route starts and when it ends, on the OverDrive map or in Google Maps or Waze on the head unit.
+- **Operating Mode in automations** — When an automation switches to "On Only" after you switch the car off, the head unit can now go to sleep. Until now it stayed awake until the next drive.
+- **Casting on Android 12 and 13** — Stopping a cast no longer keeps other apps from opening or closing.
+- **Seal D50F** — A new switch in the Projection settings tries casting to this cluster. Experimental, off by default: with some car software the picture shows through, with other versions nothing appears.
+- **Tyre temperatures** — They keep updating after the car was parked. On some DiLink 3 cars the old values stayed until the app restarted.
+- **Passenger seatbelt** — If the belt signal flickers over an empty seat, automations no longer fire again and again.
+- **Assistant** — Hands-free web search also works with your own SearXNG server, no key needed. Off by default.
+- **MQTT over Tailscale** — A broker in your Tailscale network no longer waits for WireGuard, and the MQTT page tells you when the Tailscale proxy has to be switched on.
+- **Steering-wheel keys** — Automations show names such as Next track or Volume up instead of internal ids.
+- **SafeKeep** — When an SFTP server refuses the login, uploads try again by themselves after an hour. If it still refuses, you get a notification.
+- **About page in the browser** — Turn on Screenshot privacy mode there too, and choose how much is logged. Shared logs no longer contain your phone's name.
+- **Thai and Korean** — About 6,000 more texts are translated, and the wording is clearer.
+
+#### 🏠 OverDrive Launcher
+
+- **Range at your driving** — The top strip can show the range OverDrive learned from your trips instead of the car's own figure. Turn it on in Customise → Top strip. Off by default.
+
+#### 🙏 Thanks
+
+Thanks to [Obegg](https://github.com/Obegg) for the seatbelt, tyre temperature, SafeKeep and log fixes and the screenshot switch, [K02ncha1K0](https://github.com/K02ncha1K0) for web search with SearXNG and the Thai translation, [kimrui9095-sketch](https://github.com/kimrui9095-sketch) for the Korean translation, [paalkr](https://github.com/paalkr) for the steering-wheel key names and a car test, and [centavodev](https://github.com/centavodev) for three rounds of call tests in the car.
+
+### v74.0: Sound, the New Equalizer for Your Car, Web Search by Voice & 15+ Improvements
+
+#### 🎚️ Sound: The Equalizer for Your Car
+
+Your music, the way you like it. Set it once and it stays, drive after drive. You'll find it in the OverDrive Launcher, and it's off until you turn it on.
+
+- **Draw your sound** — Drag the curve and hear the change while you move. Or keep it simple with Bass, Middle and Treble.
+- **One tap, done** — Pick Bass, Deep bass, Warm, Lively, Voices, Bright or Soft, and save your own next to them.
+- **The best seat is yours** — Tap your seat and the music is aimed at it. Or choose the front, the back or the whole car.
+- **It adjusts itself** — It can even out each song, stay full at low volume, add bass as the road gets louder, make voices clearer and calm loud parts at night. You switch on what you like.
+- **A sound for each app** — One sound for everything, or a different one for your music app, your videos and the radio.
+- **Tuned to your car** — Press Tune. Your car plays a soft hiss for up to half a minute, checks what really comes out of its speakers and corrects it.
+- **Always one tap away** — Open it from the Music card, the dock or a home tile. Modes, automations, steering-wheel keys and the hands-free assistant can change the sound too.
+- **Coming from another equalizer?** — Copy its curve in a few seconds and keep the sound you like.
+- **Good to know** — Changing the sound needs Launcher Pro or the free trial. Aiming and copying work where the car allows it, and Tune works on DiLink 3 so far. Turn Sound off, and your car's own settings are back.
+
+#### 🚗 OverDrive Core
+
+- **Voice with any AI provider** — Ask about the weather where the car is. With your own OpenAI or Gemini key, it can also look things up on the web, such as opening hours, prices or news. Web search is off by default.
+- **Your yes counts** — When the hands-free assistant asks before it does something, such as unlocking the car, it always waits for your own answer.
+- **Safer automatic unlock** — Only an encrypted Bluetooth link counts as your phone now, so another device can't pass for it. Please update if you use automatic unlock.
+- **Recordings** — Show up to 200 clips on a page, select everything that matches your filters with one tap, and stop a long delete halfway.
+- **Trips and charging as a spreadsheet** — Both pages have an Export CSV button for the period you choose.
+- **Sealion 7** — With the April firmware, Custom Layouts and app casts now open on the instrument cluster.
+- **DiLink 5** — The turn signal opens the blind-spot view after every app start.
+- **DiLink 3** — OverDrive now really keeps running after you switch the car off, so Proximity and key fob detection work while it's parked.
+- **SafeKeep** — Uploads go on within seconds after a recording ends, and when SafeKeep has to wait, it says why.
+- **Gemini web search** — It uses a newer model, because Google retired the old one. New keys need billing turned on.
+- **Parking** — A battery level that climbs a little while the car stands unplugged is no longer called charged.
+- **Small fixes** — A slider no longer changes when you scroll past it with your finger, and a long Wi-Fi name stays inside its tile.
+
+#### 🎛️ Custom Layouts
+
+- **Cars without a cluster connection** — When the head unit has no connection to the cluster, Custom Layouts now says so instead of asking you to try again.
+
+#### 🏠 OverDrive Launcher
+
+- **Edit button** — Don't need it? Take it off the top strip under Customise → Top strip. Hold an empty spot on Home to edit instead.
+- **Glass and Clear** — Switching between them shows the clock, gear and range at once.
+
+#### 🙏 Thanks
+
+Thanks to [K02ncha1K0](https://github.com/K02ncha1K0) for weather and web search by voice, [urfankhaliq](https://github.com/urfankhaliq) for the Recordings page, [centavodev](https://github.com/centavodev) for the trips and charging exports and the Wi-Fi tile, [Kiroha](https://github.com/Kiroha) for the sliders, and [Obegg](https://github.com/Obegg) for SafeKeep, the DiLink 3 fix and tidying the build.
+
+### v73.5: Battery Preheating Without BYD Cloud, One-Page Proximity & Rear View in Reverse
+
+#### 🎛️ Custom Layouts
+
+- **Road only** — A new switch for the layouts with the 3D road hides the buildings, trees, bridges and signs. The road, your car and the traffic around you stay. Off by default.
+- **Twin Dial** — Two new switches while Twin Dial is selected, both off by default. Swap dials puts power on the left and speed and gear on the right. Large text makes the clock, outside temperature, battery and fuel bigger.
+- **Country roads** — A fast country road shows open countryside instead of city blocks. City scenery comes back in town.
+- **Sealion 7** — When the car keeps its own picture over your map or layout, OverDrive asks for the cluster again. A layout closed with the wheel's return button comes back at once.
+
+#### 🚗 OverDrive Core
+
+- **Battery preheating** — On electric cars that have a preheat switch in their own Charging settings (not DiLink 5), it works without BYD Cloud while the car is on and unplugged. "Start Battery Preheat" and "Stop Battery Preheat" can also go into any automation or on the Shortcuts widget.
+- **Proximity in the new interface** — One simple page: automatic unlock and lock, a switch for each phone, and what happens as you walk up or away. When something needs you, one line says what, with a button to fix it. Everything else is under advanced options.
+- **Rear view in reverse** — On DiLink 3, the whole rear camera can show as a small picture in a top corner of BYD's reverse screen while you're in R. It appears while OverDrive's camera is running: when it records, or with Blind Spot on. Off by default; turn it on under RoadSense → Blind Spot. It's new, so try it somewhere safe first and pick the corner that covers none of your guidelines or warnings.
+- **Large clips on Telegram** — With "Split large videos" on, clips over 50 MB arrive in parts instead of a text notice. Off by default.
+- **Marked moments only** — A new setting under Playlist settings in Events plays only the marked moments of a Sentry clip and skips the rest. Off by default.
+- **SafeKeep** — Two new choices for each storage, both off by default. Flat media puts new clips straight into Dashcam, Recordings and Events, without dated folders. Videos only leaves out photos, subtitles and event timelines.
+- **Support logs** — Exported logs cover a longer time, because routine lines are much shorter.
+- **Hybrids** — The remaining battery energy no longer stays on a wrong first reading.
+- **Qin** — The 3D views and the dashboard picture show the Han's body instead of the Seal's.
+- **Translations** — Thai gains 2,800 texts, and 2,400 existing ones read more naturally.
+
+#### 🏠 OverDrive Launcher
+
+- **Battery temperature** — Two new car values for the home: Battery temperature, and Battery preheating (on or off). Edit the home, add a Car value and pick one.
+- **Large bar** — The home's cards and split screen end above the Large bar instead of running under it.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the Proximity page, [urfankhaliq](https://github.com/urfankhaliq) for sending large clips to Telegram, [paalkr](https://github.com/paalkr) for battery preheating without BYD Cloud and in automations, [Obegg](https://github.com/Obegg) for marked moments, the SafeKeep choices and the shorter logs, and [K02ncha1K0](https://github.com/K02ncha1K0) for the Thai translation.
+
+### v73.4: Trip Maps in Your Cluster Layout, Google Search in the Assistant & DiLink 5 Fixes
+
+#### 🎛️ Custom Layouts
+
+- **Trip map in your layout** — A Trip Briefing's map goes inside your own layout when the layout has a place for a map. If it doesn't, OverDrive asks before the map takes over the cluster, and your layout comes back when the trip ends.
+- **Smoother road** — On a busy head unit the road keeps moving when the speed comes late, and the scene steps down to an even, lower frame rate instead of stuttering.
+- **Sealion 7** — When the car switches the cluster out of its Full size during a layout or a cast, OverDrive asks for it back at once, every time.
+
+#### 🚗 OverDrive Core
+
+- **DiLink 5 in miles** — The odometer and range stay right after OverDrive restarts while the car is parked. Before, miles could be read as km until the next drive.
+- **Google Search in the assistant** — Text chats with Gemini can look up current facts, like the weather, and show their sources. Off by default. Searches use your own Google key, and a free key may need billing turned on first.
+- **SD card** — When a card is stuck so badly that only a restart helps, OverDrive tells you to restart the head unit instead of trying to mount it again. Recordings go to internal storage until then.
+- **SafeKeep** — When a storage can't be reached, SafeKeep waits longer between tries. It tries again at once when the network changes or when you start an upload yourself.
+- **Glass widgets** — In Home Screen mode they hide while a popup, such as the Wi-Fi list, or the keyboard is open, and come back when it closes.
+- **Proximity** — In the car app, the "New interface / Back to classic" strip stays at the top when you scroll.
+- **Microphone input** — The setting now says that its voice-tuned options also change how cabin audio sounds in recordings.
+
+#### 🙏 Thanks
+
+Thanks to [urfankhaliq](https://github.com/urfankhaliq) for Google Search in the assistant and for testing the miles and hotspot fixes, [Kiroha](https://github.com/Kiroha) for the stuck SD card alert and the Proximity fix, and [Obegg](https://github.com/Obegg) for the SafeKeep retries and the microphone note.
+
+### v73.3: Sealion 7 Cluster in Any Gear, One-Page SafeKeep & Chinese Translations
+
+#### 🎛️ Custom Layouts
+
+- **Sealion 7** — Custom Layouts can start in any gear, not only in P, and keep the cluster at the Full navigation size while they run. Your own size comes back when they end. The screen tells you while the car hasn't switched to Full yet.
+
+#### 🚗 OverDrive Core
+
+- **Cluster projection on Sealion 7** — Casting an app to the cluster also starts in any gear and keeps the Full size until you stop it.
+- **SafeKeep in the new interface** — One simple page: keep a safe copy, where it goes, mobile data, and dashcam recordings. One line says what it's doing, and a button appears when it needs you. Everything else is under advanced options.
+- **SD card and USB drive** — When the car turns on, OverDrive checks that the card or drive really accepts writes. If it doesn't, recordings go to internal storage from the start instead of losing the first clip.
+- **DiLink 5 in miles** — The assistant, ABRP, charging history, MQTT and distance alerts no longer read the miles odometer as km.
+- **Hotspot** — Switching it off checks that it really went off, and tries another way if Android refused.
+- **Proximity** — Changes made before the page has loaded no longer overwrite your saved rules, and Save tells you when monitoring couldn't start.
+- **Seat positions** — A position can carry the driver's Google account, which automations can pass on to an app.
+- **Translations** — Simplified and Traditional Chinese and Thai grow a lot, and Thai no longer says "engine" where it means the car.
+
+#### 🙏 Thanks
+
+Thanks to [Kiroha](https://github.com/Kiroha) for the SafeKeep page, the Proximity fixes and the storage check, [paalkr](https://github.com/paalkr) for the Google account on seat positions, [EpailXi](https://github.com/EpailXi) for both Chinese translations, and [K02ncha1K0](https://github.com/K02ncha1K0) for the Thai translation.
+
+### v73.2: Faster Recording Playback, OverDrive Map in the Launcher & DiLink 5 Fixes
+
+#### 🏠 OverDrive Launcher
+
+- **OverDrive Map** — Opens from the dock, the app drawer and the Maps key, full screen in the launcher's look and accent colour, with the traffic colours kept clear of the route. Modes keep it under OverDrive's lock.
+- **CarPlay and Android Auto** — Full screen, the top band and the bar fill BYD's two empty strips and never cover the phone's picture. In a pane, the phone's picture shows without the receiver's strips, fitted, and touches go through.
+- **OverDrive bar** — Maps and full-screen apps end exactly at the bar, with no black strip under them, and over apps the bar is as tall as BYD's.
+- **Full-width home** — Cards and app panes reach the bar's edge; turn it off in Customise → Layouts & panes → Use the full width.
+- **Music card** — Play starts the source that played last, also after a restart.
+- **Launcher editor** — The tray moves fully aside for the bottom rows, and Shortcuts keys are chosen from the editor in any view.
+- **Modes** — A Mode's end PIN pad closes once that Mode is off or replaced.
+- **Seat widget** — On DiLink 3 cars it no longer says "The seat didn't move" when the seat moved.
+
+##### 🎛️ Custom Layouts
+
+- **Sealion 7** — A Custom Layouts session keeps the cluster: it takes it back from CarPlay or Android Auto at once, in any gear, and a covered layout comes back on top. On Android 11 screens the layout window is no longer lost.
+- **DiLink 5 in miles** — The cluster's odometer and speed use the car's own unit.
+
+#### 🚗 OverDrive Core
+
+- **Faster recording playback** — Recordings start playing much sooner over a slow remote link. A clip that stalls switches to segmented streaming by itself, and dragging the timeline shows a preview frame before it jumps.
+- **Download one camera, save an excerpt** — Choose the 360° recording, a windshield recording or the whole event to download, with each size shown. **Save excerpt** keeps just the part you need in Replays.
+- **DiLink 5**
+  - Auto-start is set again by itself after an update once it was set up before; the setup guide only shows if that fails.
+  - The Trips distance unit stays on miles after an update.
+  - The hotspot name and password show on the Network page.
+  - A charged battery-electric car no longer shows 0 km range.
+  - Sport steering works in automations without the DiLink 5 camera mode.
+  - Folding and unfolding the mirrors checks that they moved.
+- **Voice** — Can switch the car off through the BYD cloud when the car has no local way to do it. Cloud voice gets an optional speaking style and chat temperature, and car commands now also work with providers that are strict about a command's fields.
+- **Automations** — A new "Seat position applied" trigger (from the page or a widget), and "Send command to app" can send a text, such as a profile name.
+- **Debug recorder** — An opt-in debug mode in Settings records timing and resource data on the car while you reproduce a problem, and exports it as a ZIP. Off by default.
+- **Trips storage** — The **No Limit** option is back.
+- **BYD Qin L DM-i** — New in Vehicle Setup, with its 15.9 kWh pack (10.08 kWh selectable).
+- **Traffic Monitor** — Says so when the head unit's firmware doesn't allow the change, instead of a confusing result.
+- **GPS** — Live positions no longer look hours old after the head unit sleeps.
+- **More robust storage** — The notification log, data usage, RoadSense, parking, SafeKeep and watched-recordings stores recover from a file that no longer opens, without losing clips. When the SD card drops, a recording already moved to internal storage keeps going.
+- **Phones** — A swipe that starts on a map scrolls the page; two fingers move the map.
+- **New interface** — Notifications is one simple page.
+- **Less work while parked** — Fewer background checks while the car is off.
+- **Plain wording** — Clearer messages for background services and Proximity.
+- **Companion apps** — A phone app can now read the car's 360 camera calibration and the radar's objects around the car, and a paired phone can send a signed Bluetooth signal so a parked car reconnects it sooner.
+- **Translations** — Hebrew is complete, Thai grows a lot, Russian is updated, and Spanish wording is corrected.
+
+#### 🙏 Thanks
+
+Thanks to [JSanchezFDZ](https://github.com/JSanchezFDZ) for faster playback, scrub previews, camera downloads and excerpts, the debug recorder, the Qin L DM-i, the DiLink 5 steering fix, Trips No Limit and the Spanish wording, [K02ncha1K0](https://github.com/K02ncha1K0) for the DiLink 5 mirrors, the cloud switch-off, the cloud voice settings and the Thai translation, [Kiroha](https://github.com/Kiroha) for the parked savings, the map swipe, the Notifications page and the plain wording, [Mackess1](https://github.com/Mackess1) for the companion app features, [paalkr](https://github.com/paalkr) for the seat position trigger and widget fix, [HTTPS1121](https://github.com/HTTPS1121) for completing Hebrew, [codeineget](https://github.com/codeineget) for the Russian update, and [Obegg](https://github.com/Obegg) for the background fixes.
+
+### v73.1: Update Notice in the Launcher, Air Vents & Automation Run History
+
+#### 🏠 OverDrive Launcher
+
+- **Update notice** — When a newer OverDrive release is out, the launcher shows an **OverDrive X.Y · Update** chip while parked. Its sheet shows what's new and installs the update when you tap it.
+- **Air vents** — On cars with electric vents, the climate panel has Vents cards for each side, a mode row and, in Free mode, a pad to aim each vent.
+- **Seats with a third level** — Seat heating and ventilation offer off and 1–3 on seats that have a third level, and 1–2 elsewhere. The third level no longer reads as off.
+- **Panes** — A **Size** per app (50–150 % or Auto) next to Fit, also in Layouts & panes, so a pane app's controls fit a small tile.
+- **PM2.5** — A single PM2.5 reading on the status strip says whether it's inside or outside.
+
+##### 🎛️ Custom Layouts
+
+- **Sealion 7** — When the car doesn't show the HDMI window, the hosted mode now takes over properly.
+
+#### 🚗 OverDrive Core
+
+- **Automation run history** — Each automation shows its last run and a history: what started it, how it ended, and which step failed and why.
+- **Steering-wheel keys in automations** — An automation can run on a steering-wheel key press (short or long), and then replaces that key's mapping. New media and car-key actions, and conditions for what's playing and the cluster projection. Needs steering-wheel key capture, so not on DiLink 5.
+- **App running condition** — On while an app is running, on screen or in the background.
+- **Hands-free cloud voice** — Shorter spoken replies, and you can end the talk by saying so. A short first word is no longer cut off, and one missed answer or a short outage no longer ends the conversation; a cue tells you the microphone opened again.
+- **Assistant speaks as** — A new setting (male, female or not specified) for languages where the speaker's gender changes the words, such as Thai or Portuguese.
+- **Voice navigation** — With one map app on the car, OverDrive opens it directly instead of Android's app chooser.
+- **Save one camera** — Save just one camera of the grid as its own video from a time range, with or without sound (up to 15 minutes). Works with DiLink 5 clips too.
+- **Muse** — Switch a token between read-only and control without making a new one. Muse is told its access when it connects.
+- **Sealion 7 cluster apps** — Touches on the projection preview reach the app on the cluster, and the cluster keyboard switches itself on.
+- **SafeKeep** — OneDrive no longer asks you to sign in again when an upload link expires. Queued backups start again when the network changes, and a local-network destination says it's waiting for Wi-Fi or VPN. SFTP backups pause for 30 seconds when the server can't be reached.
+- **DiLink 5 in miles** — The dashboard odometer shows the right value on cars set to miles.
+- **PM2.5** — A "not available" answer from the car no longer shows as a red reading, and the cloud's outside air state isn't shown as a value.
+- **SD card on Android 10** — Recordings on the card show up in the media library.
+- **Privacy and logs** — Exported support logs hide full VINs and the remaining tunnel IDs.
+- **Spanish** — The Spanish translation is complete.
+
+#### 🙏 Thanks
+
+Thanks to [K02ncha1K0](https://github.com/K02ncha1K0) for the hands-free voice improvements, the speaker setting and the map app fix, [batista16](https://github.com/batista16) for saving one camera of the grid, [paalkr](https://github.com/paalkr) for steering-wheel keys in automations, [JSanchezFDZ](https://github.com/JSanchezFDZ) for completing Spanish, and [Obegg](https://github.com/Obegg) for the SafeKeep, SD card, Sentry and log privacy fixes.
 
 ### v73.0: Muse, Your AI Agent for the Car, Voice With Any AI Provider & Steering-Wheel Key Capture
 

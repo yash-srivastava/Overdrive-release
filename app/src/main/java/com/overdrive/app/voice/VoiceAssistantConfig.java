@@ -20,6 +20,11 @@ public final class VoiceAssistantConfig {
     public static final String PATIENCE_NORMAL = "normal";
     public static final String PATIENCE_RELAXED = "relaxed";
 
+    /** Which gender the cloud voice uses for itself: unspecified (default), male or female. */
+    public static final String SPEAKS_AS_UNSPECIFIED = "unspecified";
+    public static final String SPEAKS_AS_MALE = "male";
+    public static final String SPEAKS_AS_FEMALE = "female";
+
     public static final int FOLLOW_UP_MIN_S = 0;
     public static final int FOLLOW_UP_MAX_S = 15;
     public static final int FOLLOW_UP_DEFAULT_S = 6;
@@ -110,6 +115,11 @@ public final class VoiceAssistantConfig {
     public final boolean fullDuplex;
     /** {@link #PATIENCE_QUICK}, {@code _NORMAL} or {@code _RELAXED} (Assistant settings page). */
     public final String endOfSpeechPatience;
+    /**
+     * {@link #SPEAKS_AS_UNSPECIFIED}, {@code _MALE} or {@code _FEMALE}: which gender the cloud
+     * voice uses for itself in languages that mark the speaker's gender.
+     */
+    public final String speaksAs;
     public final double echoRejectLikeness;
     /** Measured ERLE (references playing) a turn needs before barge-in opens, so our reply can't interrupt itself. */
     public final double bargeInMinErleDb;
@@ -170,7 +180,7 @@ public final class VoiceAssistantConfig {
                                  boolean wakeInputDenoised, boolean denoiseSpeech, boolean fullDuplex,
                                  String endOfSpeechPatience,
                                  double echoRejectLikeness, double bargeInMinErleDb,
-                                 boolean wakeWord) {
+                                 boolean wakeWord, String speaksAs) {
         this.enabled = enabled;
         this.mode = mode;
         this.sensitivity = sensitivity;
@@ -202,6 +212,7 @@ public final class VoiceAssistantConfig {
         this.echoRejectLikeness = echoRejectLikeness;
         this.bargeInMinErleDb = bargeInMinErleDb;
         this.wakeWord = wakeWord;
+        this.speaksAs = speaksAs;
     }
 
     /** Cheapest possible enabled check for the poll tick: no allocation beyond the lookup. */
@@ -258,7 +269,8 @@ public final class VoiceAssistantConfig {
                         ECHO_REJECT_MIN, ECHO_REJECT_MAX, MediaWakeGate.ECHO_REJECT_DEFAULT),
                 clampDouble(section.optDouble("bargeInMinErleDb", BARGE_IN_MIN_ERLE_DB_DEFAULT),
                         BARGE_IN_MIN_ERLE_DB_MIN, BARGE_IN_MIN_ERLE_DB_MAX, BARGE_IN_MIN_ERLE_DB_DEFAULT),
-                section.optBoolean("wakeWord", true));
+                section.optBoolean("wakeWord", true),
+                normalizeSpeaksAs(section.optString("speaksAs", SPEAKS_AS_UNSPECIFIED)));
     }
 
     /** One trained person: their lines, cutoffs and when they trained. */
@@ -508,6 +520,7 @@ public final class VoiceAssistantConfig {
             json.put("denoiseSpeech", denoiseSpeech);
             json.put("fullDuplex", fullDuplex);
             json.put("endOfSpeechPatience", endOfSpeechPatience);
+            json.put("speaksAs", speaksAs);
             json.put("echoRejectLikeness", echoRejectLikeness);
             json.put("bargeInMinErleDb", bargeInMinErleDb);
             JSONObject personal = new JSONObject()
@@ -630,6 +643,13 @@ public final class VoiceAssistantConfig {
                     throw new IllegalArgumentException("Unknown endOfSpeechPatience: " + p);
                 }
                 out.put("endOfSpeechPatience", p);
+            }
+            if (patch.has("speaksAs")) {
+                String s = patch.optString("speaksAs", "");
+                if (!s.equals(normalizeSpeaksAs(s))) {
+                    throw new IllegalArgumentException("Unknown speaksAs: " + s);
+                }
+                out.put("speaksAs", s);
             }
             if (patch.has("echoRejectLikeness")) {
                 out.put("echoRejectLikeness", requireRange(patch, "echoRejectLikeness",
@@ -760,6 +780,11 @@ public final class VoiceAssistantConfig {
     private static String normalizePatience(String p) {
         if (PATIENCE_QUICK.equals(p) || PATIENCE_RELAXED.equals(p)) return p;
         return PATIENCE_NORMAL;
+    }
+
+    private static String normalizeSpeaksAs(String s) {
+        if (SPEAKS_AS_MALE.equals(s) || SPEAKS_AS_FEMALE.equals(s)) return s;
+        return SPEAKS_AS_UNSPECIFIED;
     }
 
     private static String normalizeSensitivity(String s) {

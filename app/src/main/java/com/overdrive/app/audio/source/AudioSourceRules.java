@@ -25,8 +25,9 @@ import java.util.Set;
  *
  * <p>What plays ({@link #current}): a player that plays wins, in the order Android ranks its sessions; else BYD's media
  * centre playing a source it has no session for (the radio); else BYD's source when the driver changed it last (in
- * BYD's own screen or by its keys); else the player paused most recently; else BYD's own persisted media mode (what it
- * resumes); else what was decided before.
+ * BYD's own screen or by its keys) and it isn't the one it read while the source that played last played; else the
+ * source that played last ({@link Remembered}, kept across core's restarts) while it can play; else the player paused
+ * most recently; else BYD's own persisted media mode (what it resumes); else what was decided before.
  */
 public final class AudioSourceRules {
     private AudioSourceRules() {}
@@ -162,6 +163,39 @@ public final class AudioSourceRules {
         }
     }
 
+    /**
+     * The source that played last, as core keeps it across its restarts (a reboot, an update), and the source BYD's
+     * media centre read when it started playing (null where it has none): BYD's source changed since then outranks it.
+     */
+    public static final class Remembered {
+        public final String id;
+        @Nullable public final String byd;
+
+        public Remembered(@NonNull String id, @Nullable String byd) {
+            this.id = id;
+            this.byd = byd;
+        }
+
+        /** [id] and [byd] as kept, or null when [id] isn't a source id (an older or damaged file). */
+        @Nullable
+        public static Remembered of(@Nullable String id, @Nullable String byd) {
+            if (!AudioSources.validId(id)) return null;
+            return new Remembered(id, AudioSources.validId(byd) ? byd : null);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof Remembered)) return false;
+            Remembered r = (Remembered) o;
+            return id.equals(r.id) && eq(byd, r.byd);
+        }
+
+        @Override
+        public int hashCode() {
+            return id.hashCode() * 31 + (byd == null ? 0 : byd.hashCode());
+        }
+    }
+
     /** What plays: the source (null for none), whether it plays now and what it tunes. */
     public static final class Current {
         @Nullable public final String id;
@@ -170,7 +204,7 @@ public final class AudioSourceRules {
         @Nullable public final String detail;
         /** It was read from the car just now (a session, BYD's mode), not carried over. */
         public final boolean live;
-        /** What decided it, for the log: "session", "byd-playing", "byd-latest", "paused", "byd-mode", "kept", "none". */
+        /** What decided it, for the log: "session", "byd-playing", "byd-latest", "remembered", "paused", "byd-mode", "kept", "none". */
         public final String why;
 
         Current(@Nullable String id, boolean playing, @Nullable String detail, boolean live, String why) {
@@ -298,6 +332,16 @@ public final class AudioSourceRules {
     /** What plays on [car]; [before] is the last decision (kept while nothing on the car says otherwise). */
     @NonNull
     public static Current current(@NonNull Car car, @Nullable String before) {
+        return current(car, before, null);
+    }
+
+    /**
+     * What plays on [car]; [before] is the last decision (kept while nothing on the car says otherwise) and [last] the
+     * source that played last, as core remembers it across its restarts (null for none): while nothing plays it is the
+     * current source, so a reboot, a switch-off or an app the head unit stopped doesn't lose the driver's choice.
+     */
+    @NonNull
+    public static Current current(@NonNull Car car, @Nullable String before, @Nullable Remembered last) {
         for (Session s : car.sessions) {
             if (!s.playing) continue;
             String id = sourceOf(s.pkg, car);
@@ -305,8 +349,16 @@ public final class AudioSourceRules {
         }
         String byd = car.mediaCentre ? bydSource(car.bydType, car.bydMode) : null;
         if (byd != null && car.bydPlay == BYD_PLAYING) return new Current(byd, true, detail(byd, car, sessionOf(MEDIA_CENTRE, car)), true, "byd-playing");
-        // the driver changed BYD's source last (its own screen, its keys): that outranks a player left paused
-        if (byd != null && car.bydLatest) return new Current(byd, false, detail(byd, car, sessionOf(MEDIA_CENTRE, car)), true, "byd-latest");
+        Source kept = recalled(car, last);
+        // the driver changed BYD's source last (its own screen, its keys): that outranks a player left paused, and the
+        // source that played last once BYD reads another source than it did while that one played
+        if (byd != null && car.bydLatest && (kept == null || !eq(byd, last.byd))) {
+            return new Current(byd, false, detail(byd, car, sessionOf(MEDIA_CENTRE, car)), true, "byd-latest");
+        }
+        if (kept != null) {
+            // read from the car too when it is BYD's own source and BYD's media centre reads it
+            return new Current(kept.id, false, detail(kept.id, car, sessionFor(kept.id, car)), kept.id.equals(byd), "remembered");
+        }
         for (Session s : car.sessions) {
             if (s.title == null) continue;
             String id = sourceOf(s.pkg, car);
@@ -327,6 +379,30 @@ public final class AudioSourceRules {
         for (Session s : car.sessions) if (s.playing && id.equals(sourceOf(s.pkg, car))) return s.pkg;
         for (Session s : car.sessions) if (id.equals(sourceOf(s.pkg, car))) return s.pkg;
         return null;
+    }
+
+    /**
+     * The source that played last ([last]) as [car] has it now, or null: it must be there and able to play, and one of
+     * BYD's media centre's own only while BYD reads it (or reads no source): BYD resumes its own source, not ours.
+     */
+    @Nullable
+    static Source recalled(@NonNull Car car, @Nullable Remembered last) {
+        if (last == null) return null;
+        Source found = null;
+        for (Source s : sources(car)) if (s.id.equals(last.id)) { found = s; break; }
+        if (found == null || found.ready != AudioSources.READY) return null;
+        if (AudioSources.byd(found.kind) && MEDIA_CENTRE.equals(found.pkg)) {
+            String byd = car.mediaCentre ? bydSource(car.bydType, car.bydMode) : null;
+            if (byd != null && !byd.equals(found.id)) return null;
+        }
+        return found;
+    }
+
+    /** The session that carries source [id] on [car] (one that plays first), or null. */
+    @Nullable
+    private static Session sessionFor(@NonNull String id, @NonNull Car car) {
+        String pkg = player(id, car);
+        return pkg == null ? null : sessionOf(pkg, car);
     }
 
     @Nullable

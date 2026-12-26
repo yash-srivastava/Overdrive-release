@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.safekeep_title">SafeKeep - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/theme.js?v=15"></script>
     <script src="../shared/app-shell.js?v=42"></script>
     <script>
         window.OT_TABS = [
@@ -23,8 +23,21 @@
     </script>
     <script src="../shared/app-tabs.js?v=6"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/one-page.css?v=1">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
+        /* New interface (#1944): shared/one-page.css. The classic page gets no box around the lane cards. */
+        html:not([data-od-ui]) .sk-lanes-wrap { position: static; z-index: auto; overflow: visible; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+        html:not([data-od-ui]) .sk-lanes-wrap > .card-body { overflow: visible !important; padding: 0 !important; }
+        .rec-row .setting-desc { display: block; margin-top: 2px; font-weight: 400; }
+        #skSimpleDashcamNote { margin-top: 0; padding: 0 20px 16px 64px; line-height: 1.4; }
+        [dir="rtl"] #skSimpleDashcamNote { padding: 0 64px 16px 20px; }
+        /* The advanced settings come under their classic tab name (the titles sit first so classic card spacing is unchanged). */
+        html[data-od-ui] .page-body > [data-tab="overview"] { order: 1; }
+        html[data-od-ui] .page-body > [data-tab="storage"] { order: 2; }
+        html[data-od-ui] .page-body > [data-tab="backup"] { order: 3; }
+        html[data-od-ui] .page-body > [data-tab="limits"] { order: 4; }
+        html[data-od-ui] .page-body > [data-tab="activity"] { order: 5; }
         /* Chrome 58 WebView: no flex gap and no unprefixed grid gap, so spacing uses margins. */
         .sk-hero { display: flex; align-items: flex-start; }
         .sk-hero-icon { -webkit-margin-end: 16px; margin-inline-end: 16px; }
@@ -122,9 +135,43 @@
                 </div>
             </header>
 
-            <div class="page-body">
+            <div class="page-body" data-ot-flat-simple="always">
+                <!-- New interface (#1944): one switch, one state line, three rows; saved at each tap. -->
+                <div class="rec-new">
+                    <section class="card rec-dash" id="skDash">
+                        <label class="rec-row rec-main">
+                            <span class="rec-chip" aria-hidden="true"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"/><path d="M12 12v9"/><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/></svg></span>
+                            <span class="rec-row-text"><span class="setting-name" id="skDashName" data-i18n="safekeep.master_title">Keep a safe copy</span><span class="rec-state" id="skSimpleState" role="status"></span></span>
+                            <span class="toggle-switch"><input type="checkbox" id="skSimpleOn" disabled aria-labelledby="skDashName" aria-describedby="skSimpleState" onchange="SK.toggleMaster(this.checked)"><span class="toggle-slider"></span></span>
+                        </label>
+                        <div class="rec-fix" id="skSimpleFix" hidden><span id="skSimpleFixText"></span><button type="button" class="btn btn-primary" id="skSimpleFixBtn" onclick="SK._simpleFix()"></button></div>
+                    </section>
+                    <section class="card sk-hidden" id="skSimpleRows">
+                        <div class="rec-row">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
+                            <span class="rec-row-text" data-i18n="safekeep.simple_copy_to">Copy to</span><span class="rec-row-value" id="skSimpleDest"></span>
+                        </div>
+                        <label class="rec-row" id="skSimpleMobileRow">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+                            <span class="rec-row-text"><span class="setting-name" id="skSimpleMobileName" data-i18n="safekeep.simple_mobile">Use mobile data too</span><span class="setting-desc" id="skSimpleMobileValue"></span></span>
+                            <span class="toggle-switch"><input type="checkbox" id="skSimpleMobile" disabled aria-labelledby="skSimpleMobileName" aria-describedby="skSimpleMobileValue" onchange="SK._simpleMobile(this.checked)"><span class="toggle-slider"></span></span>
+                        </label>
+                        <label class="rec-row" id="skSimpleDashcamRow">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 8-6 4 6 4V8Z"/><rect width="14" height="12" x="2" y="6" rx="2"/></svg>
+                            <span class="rec-row-text"><span class="setting-name" id="skSimpleDashcamName" data-i18n="safekeep.simple_dashcam">Also copy dashcam recordings</span><span class="setting-desc" id="skSimpleDashcamHint" data-i18n="safekeep.simple_dashcam_hint">About 1.3 GB an hour.</span></span>
+                            <span class="toggle-switch"><input type="checkbox" id="skSimpleDashcam" disabled aria-labelledby="skSimpleDashcamName" aria-describedby="skSimpleDashcamHint" onchange="SK._simpleDashcam(this.checked)"><span class="toggle-slider"></span></span>
+                        </label>
+                        <div class="rec-note" id="skSimpleDashcamNote" hidden data-i18n="safekeep.archive_warning">Dashcam footage is about 1.3 GB per hour — a free 15 GB account fills in a day or two of driving. A NAS or S3 bucket is a better home for it.</div>
+                    </section>
+                    <div data-od-advanced-slot></div>
+                </div>
+                <h2 class="rec-group" data-tab="overview" data-i18n="safekeep.tab_overview">Overview</h2>
+                <h2 class="rec-group" data-tab="storage" data-i18n="safekeep.tab_storage">Storage</h2>
+                <h2 class="rec-group" data-tab="backup" data-i18n="safekeep.tab_backup">What &amp; when</h2>
+                <h2 class="rec-group" data-tab="limits" data-i18n="safekeep.tab_limits">Limits</h2>
+                <h2 class="rec-group" data-tab="activity" data-i18n="safekeep.tab_activity">Activity</h2>
                 <!-- ===== Overview ===== -->
-                <div class="card" data-tab="overview" id="skMasterCard" data-collapse="off">
+                <div class="card rec-classic" data-tab="overview" id="skMasterCard" data-collapse="off">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -151,7 +198,7 @@
                     </div>
                 </div>
 
-                <div class="card sk-hidden" data-tab="overview" id="skSetupCard" data-collapse="off">
+                <div class="card rec-classic sk-hidden" data-tab="overview" id="skSetupCard" data-collapse="off">
                     <div class="empty-state">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
                         <p data-i18n="safekeep.setup_empty">Connect your first storage to start backing up.</p>
@@ -159,7 +206,7 @@
                     </div>
                 </div>
 
-                <div class="card sk-hidden" data-tab="overview" id="skStatusCard" data-collapse="off">
+                <div class="card sk-hidden" data-advanced="1" data-collapse-default="closed-new" data-tab="overview" id="skStatusCard" data-collapse="off">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
@@ -191,7 +238,7 @@
                 </div>
 
                 <!-- ===== Storage ===== -->
-                <div class="card" data-tab="storage" id="skStorageCard" data-collapse="off">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="storage" id="skStorageCard" data-collapse="off">
                     <div class="card-header">
                         <div class="card-title">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>
@@ -211,17 +258,25 @@
                 </div>
 
                 <!-- ===== What & when ===== -->
-                <div id="skLanes" data-tab="backup"></div>
-                <div class="card" data-tab="backup" id="skLanesSave" data-collapse="off">
+                <div class="card sk-lanes-wrap" data-advanced="1" data-collapse-default="closed-new" data-tab="backup" id="skLanesCard">
+                    <div class="card-header rec-head"><div class="card-title">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>
+                        <span data-i18n="safekeep.simple_lanes_title">What to copy</span>
+                    </div></div>
                     <div class="card-body">
-                        <div class="byd-action-row">
-                            <button class="btn btn-primary" onclick="SK.saveLanes()" data-i18n="safekeep.save">Save</button>
+                    <div id="skLanes"></div>
+                    <div class="card" id="skLanesSave" data-collapse="off">
+                        <div class="card-body">
+                            <div class="byd-action-row">
+                                <button class="btn btn-primary" onclick="SK.saveLanes()" data-i18n="safekeep.save">Save</button>
+                            </div>
                         </div>
+                    </div>
                     </div>
                 </div>
 
                 <!-- ===== Limits ===== -->
-                <div class="card" data-tab="limits" id="skLimitsNet">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="limits" id="skLimitsNet">
                     <div class="card-header"><div class="card-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
                         <span data-i18n="safekeep.home_wifi_title">Home Wi-Fi</span>
@@ -236,7 +291,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="card" data-tab="limits" id="skLimitsData">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="limits" id="skLimitsData">
                     <div class="card-header"><div class="card-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
                         <span data-i18n="safekeep.data_title">Data and bandwidth</span>
@@ -258,7 +313,7 @@
                             <div class="setting-control"><div class="btn-group" id="skConcurrency"><button class="btn-toggle" data-value="1" onclick="SK.setToggle('skConcurrency','1')">1</button><button class="btn-toggle" data-value="2" onclick="SK.setToggle('skConcurrency','2')">2</button></div></div></div>
                     </div>
                 </div>
-                <div class="card" data-tab="limits" id="skLimitsPower">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="limits" id="skLimitsPower">
                     <div class="card-header"><div class="card-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="6" width="18" height="12" rx="2"/><line x1="23" y1="13" x2="23" y2="11"/></svg>
                         <span data-i18n="safekeep.power_title">Parked uploads</span>
@@ -278,7 +333,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="card" data-tab="limits" id="skLimitsCar">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="limits" id="skLimitsCar">
                     <div class="card-header"><div class="card-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
                         <span data-i18n="safekeep.car_storage_title">On the car</span>
@@ -292,7 +347,7 @@
                             <div class="setting-control"><input type="number" class="text-input" id="skLockGb" min="0.5" max="128" step="0.5" style="width:96px;min-width:96px;"></div></div>
                     </div>
                 </div>
-                <div class="card" data-tab="limits" id="skLimitsNotify">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="limits" id="skLimitsNotify">
                     <div class="card-header"><div class="card-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
                         <span data-i18n="safekeep.notify_title">Telegram notifications</span>
@@ -304,7 +359,7 @@
                         <div class="setting-row"><div class="setting-info"><div class="setting-name" data-i18n="safekeep.notify_saved">Each clip saved</div><div class="setting-desc" data-i18n="safekeep.notify_saved_desc">Includes a private link where the storage supports it.</div></div><div class="setting-control"><label class="toggle-switch"><input type="checkbox" id="skNotifySaved"><span class="toggle-slider"></span></label></div></div>
                     </div>
                 </div>
-                <div class="card" data-tab="limits" id="skLimitsHooks" data-collapse-default="closed">
+                <div class="card" data-advanced="1" data-tab="limits" id="skLimitsHooks" data-collapse-default="closed">
                     <div class="card-header"><div class="card-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                         <span data-i18n="safekeep.webhooks_title">Webhooks</span>
@@ -315,12 +370,12 @@
                         <div class="byd-action-row" style="margin-top:10px;"><button class="btn btn-secondary" onclick="SK.addWebhook()" data-i18n="safekeep.add_webhook">Add webhook</button></div>
                     </div>
                 </div>
-                <div class="card" data-tab="limits" id="skLimitsSave" data-collapse="off">
+                <div class="card" data-advanced="1" data-tab="limits" id="skLimitsSave" data-collapse="off">
                     <div class="card-body"><div class="byd-action-row"><button class="btn btn-primary" onclick="SK.saveLimits()" data-i18n="safekeep.save">Save</button></div></div>
                 </div>
 
                 <!-- ===== Activity ===== -->
-                <div class="card" data-tab="activity" id="skQueueCard" data-collapse="off">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="activity" id="skQueueCard" data-collapse="off">
                     <div class="card-header"><div class="card-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
                         <span data-i18n="safekeep.queue_title">Queue</span>
@@ -337,7 +392,7 @@
                         <div id="skQueue" style="margin-top:10px;"></div>
                     </div>
                 </div>
-                <div class="card" data-tab="activity" id="skCheckCard">
+                <div class="card" data-advanced="1" data-collapse-default="closed-new" data-tab="activity" id="skCheckCard">
                     <div class="card-header"><div class="card-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
                         <span data-i18n="safekeep.check_title">What would upload now?</span>
@@ -348,7 +403,7 @@
                         <div id="skDryRun" class="sk-result"></div>
                     </div>
                 </div>
-                <div class="card" data-tab="activity" id="skRestoreCard" data-collapse-default="closed">
+                <div class="card" data-advanced="1" data-tab="activity" id="skRestoreCard" data-collapse-default="closed">
                     <div class="card-header"><div class="card-title">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
                         <span data-i18n="safekeep.restore_title">Restore and history</span>
@@ -387,10 +442,10 @@
     <div id="toastContainer" class="toast-container"></div>
 
     <script src="../shared/auth.js?v=20"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/safekeep-common.js?v=1"></script>
-    <script src="../shared/safekeep.js?v=23"></script>
+    <script src="../shared/safekeep-common.js?v=5"></script>
+    <script src="../shared/safekeep.js?v=27"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

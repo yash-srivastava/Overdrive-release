@@ -1,5 +1,6 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import android.graphics.ImageFormat;
@@ -854,14 +855,22 @@ public class HardwareEventRecorderGpu {
         // for stats/PTS-tracking sees the original encoder timestamp.
         long absolutePts = info.presentationTimeUs;
         info.presentationTimeUs = rebasedPts;
+        long writeStart = PipelineStats.startWrite();
         try {
             mux.writeSampleData(trackIdx, data, info);
         } catch (Exception e) {
+            PipelineStats.count(PipelineStats.WRITE_FAILED);
             info.presentationTimeUs = absolutePts;
             throw e instanceof RuntimeException
                 ? (RuntimeException) e : new RuntimeException(e);
         }
         info.presentationTimeUs = absolutePts;
+        PipelineStats.count(PipelineStats.WRITE);
+        if (firstFramePtsUs < 0) PipelineStats.count(PipelineStats.FIRST_WRITE);
+        if (writeStart != 0L) {
+            PipelineStats.timing(PipelineStats.WRITE_TIME, System.nanoTime() - writeStart);
+            if (drainUs > 0) PipelineStats.timing(PipelineStats.PACKET_AGE, writeStart - drainUs * 1000L);
+        }
         // Track REBASED PTS for duration computation. The close path uses
         // (lastFramePtsUs - firstFramePtsUs) which on a rebased timeline
         // is just lastFramePtsUs (since firstFramePtsUs == 0).
@@ -1475,7 +1484,6 @@ public class HardwareEventRecorderGpu {
     // SOTA: Background drainer thread (moves SD card I/O off GL thread)
     private volatile boolean drainerRunning = false;
     private Thread drainerThread;
-    private static final int DRAIN_INTERVAL_MS = 16;  // ~60Hz cadence, matches frame arrival rate
     // Drainer thread: block in the codec for up to 50 ms (under one frame at 15 fps),
     // so an idle wait is one codec round trip instead of 10 ms polls plus sleeps.
     // It also bounds how long a stop waits for an idle drainer: the native dequeue
@@ -6430,7 +6438,7 @@ public class HardwareEventRecorderGpu {
             logger.info("Encoder drainer thread started");
             // SOTA Tier-A: replace poll+sleep with the encoder's native
             // blocking dequeue. Previously we did dequeueOutputBuffer(timeout=0)
-            // + Thread.sleep(DRAIN_INTERVAL_MS=16) which added up to 16 ms of
+            // + Thread.sleep(16) which added up to 16 ms of
             // post-encode latency between every drain tick. At 15 fps the
             // per-frame budget is 66 ms, so 16 ms idle was ~24% of budget; on
             // bursty pre-record flushes the encoder's output queue saturated
@@ -7427,6 +7435,7 @@ public class HardwareEventRecorderGpu {
                     // already filtered above).
                     lastEncodedFrameMs = System.currentTimeMillis();
                     lastEncodedFrameElapsedMs = android.os.SystemClock.elapsedRealtime();
+                    PipelineStats.count(PipelineStats.CODEC_OUTPUT);
                     codedFrameCount++;
                     logEncodedFps(lastEncodedFrameElapsedMs);
                     dispatchFreshFrameListener();

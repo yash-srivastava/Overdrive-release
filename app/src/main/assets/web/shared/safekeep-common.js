@@ -50,12 +50,15 @@ window.SafeKeepCommon = (function () {
             live_view: t('safekeep.r_live_view', 'Paused while live view is open'),
             interactive: t('safekeep.r_interactive', 'Paused for blind spot / voice / remote view'),
             mobile_cap: t('safekeep.r_mobile_cap', 'Monthly mobile data allowance used'),
-            waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for home Wi-Fi (local network destination)'),
+            mobile_repair: t('safekeep.r_mobile_repair', 'Mobile data waits for Wi-Fi: the upload record was repaired'),
+            waiting_lan: t('safekeep.r_waiting_lan', 'Waiting for local network (Wi-Fi or VPN)'),
             paused_by_user: t('safekeep.r_paused', 'Paused by you'),
             backoff: t('safekeep.r_backoff', 'Retrying shortly'),
             rate_limited: t('safekeep.r_rate_limited', 'Storage asked us to slow down; retrying'),
             dest_needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
             needs_auth: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
+            dest_auth_retry: t('safekeep.r_auth_retry', 'SFTP login rejected — will retry automatically'),
+            auth_retry: t('safekeep.r_auth_retry', 'SFTP login rejected — will retry automatically'),
             dest_quota_full: t('safekeep.r_quota_full', 'Storage is full'),
             quota_full: t('safekeep.r_quota_full', 'Storage is full'),
             LOCAL_IO: t('safekeep.r_local_io', 'Waiting for the SD card / file'),
@@ -65,6 +68,7 @@ window.SafeKeepCommon = (function () {
             disabled: t('safekeep.disabled', 'Disabled'),
             dest_unavailable: t('safekeep.r_dest_unavailable', 'Storage settings need attention'),
             NETWORK: t('safekeep.r_network', 'Connection problem; retrying'),
+            connection_refused: t('safekeep.r_connection_refused', 'Storage connection refused; check the server address, port and firewall. Retrying automatically.'),
             SESSION_GONE: t('safekeep.r_restarting', 'Restarting the upload'),
             CLOCK_SKEW: t('safekeep.r_clock', 'Waiting for the car clock to be set'),
             PERMANENT: t('safekeep.r_refused', 'The storage refused the upload'),
@@ -76,5 +80,26 @@ window.SafeKeepCommon = (function () {
         return Object.prototype.hasOwnProperty.call(m, code) ? m[code] : String(code).replace(/_/g, ' ');
     }
 
-    return { t: t, fmtBytes: fmtBytes, reasonText: reasonText };
+    // The daemon computes the relative delay, so the browser's clock and timezone do not matter.
+    function retryText(dest) {
+        var seconds = dest && dest.retryInSeconds;
+        if (typeof seconds !== 'number' || !isFinite(seconds) || seconds <= 0) return '';
+        return seconds < 90
+            ? t('safekeep.retry_in_seconds', 'Next try in {n} s', { n: BYD.units.num(Math.ceil(seconds), 0) })
+            : t('safekeep.retry_in_minutes', 'Next try in {n} min', { n: BYD.units.num(Math.ceil(seconds / 60), 0) });
+    }
+
+    function statusReason(status, code, dest) {
+        var text = reasonText(code);
+        if (!dest && code) {
+            (status.destinations || []).forEach(function (d) {
+                if (d && d.waitReason === code && d.retryInSeconds > 0
+                        && (!dest || d.retryInSeconds < dest.retryInSeconds)) dest = d;
+            });
+        }
+        var retry = retryText(dest);
+        return text && retry ? text + ' · ' + retry : text;
+    }
+
+    return { t: t, fmtBytes: fmtBytes, reasonText: reasonText, retryText: retryText, statusReason: statusReason };
 }());

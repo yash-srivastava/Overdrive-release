@@ -496,8 +496,10 @@ final class Transfer implements Runnable {
                 }
                 return;
             case AUTH_EXPIRED:
-                engine.setDestState(dcfg.id, "needs_auth", e.getMessage(), 0);
-                ledger.markRetry(item.id, "needs_auth", e.getMessage(), now + 3600_000L, false);
+                synchronized (engine) {
+                    long retryAt = engine.recordAuthFailure(dcfg.id, e.getMessage(), now);
+                    ledger.markRetry(item.id, Engine.authFailureState(dcfg.type), e.getMessage(), retryAt, false);
+                }
                 break;
             case QUOTA_FULL:
                 engine.setDestState(dcfg.id, "quota_full", e.getMessage(), now + 30 * 60_000L);
@@ -506,9 +508,7 @@ final class Transfer implements Runnable {
                 break;
             case RATE_LIMITED: {
                 long wait = e.retryAfterMs > 0 ? Math.min(e.retryAfterMs, 3600_000L) : 60_000L;
-                Ledger.DestState ds = engine.destState(dcfg.id);
-                ds.backoffUntil = now + wait;
-                engine.ledger.saveDestState(dcfg.id, ds);
+                engine.deferRateLimitedDestination(dcfg.id, now + wait);
                 ledger.markRetry(item.id, "rate_limited", e.getMessage(), now + wait, false);
                 break;
             }
@@ -531,7 +531,19 @@ final class Transfer implements Runnable {
             case NETWORK:
             default: {
                 int n = Math.min(priorAttempts(e), 6);
-                retryCounted(e, now + Math.min(10 * 60_000L, 10_000L << n), 50);
+                long retryDelay = Math.min(10 * 60_000L, 10_000L << n);
+                long destinationDelay = Engine.destinationNetworkBackoffMs(e, retryDelay);
+                synchronized (engine) {
+                    // The route watcher may have cancelled this transfer before the driver returned.
+                    if (destinationDelay > 0 && routeChanged && !cancel) {
+                        ledger.markRetry(item.id, "paused", "network changed", now + 3_000, false);
+                        return;
+                    }
+                    if (destinationDelay > 0 && !cancel && !routeChanged && !pause && !yield) {
+                        engine.deferUnavailableDestination(dcfg.id, now + destinationDelay, e);
+                    }
+                    retryCounted(e, now + retryDelay, 50);
+                }
                 break;
             }
         }

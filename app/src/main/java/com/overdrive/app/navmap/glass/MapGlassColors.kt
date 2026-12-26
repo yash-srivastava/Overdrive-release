@@ -3,12 +3,15 @@ package com.overdrive.app.navmap.glass
 /**
  * Colour roles for the map's floating controls (search, results, route options, stops, map buttons, chips,
  * dialogs), from the glass the HUD draws ([com.overdrive.app.overlay.glass.GlassTheme] through
- * [MapGlassPalette]). Picked by the map's own day/night, not the system's. Plain ARGB ints, worked out without
- * framework calls so the roles are unit-tested.
+ * [MapGlassPalette]): the reference looks, or a head-unit map's in the launcher's look and accent. Picked by the map's
+ * own day/night, not the system's. Plain ARGB ints, worked out without framework calls so the roles are unit-tested.
  */
-class MapGlassColors private constructor(val night: Boolean) {
-    // the same GlassTheme MapGlassPalette.theme holds
-    private val t = com.overdrive.app.overlay.glass.GlassTheme.of(night)
+class MapGlassColors private constructor(
+    /** The same GlassTheme MapGlassPalette.theme holds. */
+    val theme: com.overdrive.app.overlay.glass.GlassTheme,
+) {
+    val night: Boolean = theme.night
+    private val t = theme
 
     /** Primary text and icons on glass. */
     val text: Int = t.text
@@ -20,8 +23,15 @@ class MapGlassColors private constructor(val night: Boolean) {
     val accent: Int = t.accent
     /** Text and icons on [cta]. */
     val onAccent: Int = WHITE
-    /** The lit accent glass of a selected toggle or a primary button (the HUD's selected key). */
-    val cta: Int = if (night) 0xFF1B8B6D.toInt() else t.accent
+    /**
+     * The lit accent glass of a selected toggle or a primary button (the HUD's selected key: its glow deepened at night),
+     * deep enough for its white icons where a light accent's isn't.
+     */
+    val cta: Int = when {
+        !night -> t.accent
+        t.spec == null -> N_CTA
+        else -> MapGlassRoles.apart(darken(t.glowAccent, 0.42f), onAccent, ICON_MIN)
+    }
     val ctaRim: Int = alpha(t.glowAccent, if (night) 0.5f else 0.35f)
     /** Soft fill under icon discs, chips and pressed rows. */
     val fill: Int = if (night) alpha(WHITE, 0.06f) else alpha(t.ink, 0.05f)
@@ -46,14 +56,41 @@ class MapGlassColors private constructor(val night: Boolean) {
     val selection: Int = alpha(t.accent, 0.35f)
 
     companion object {
-        @JvmField val NIGHT = MapGlassColors(true)
-        @JvmField val DAY = MapGlassColors(false)
+        @JvmField val NIGHT = MapGlassColors(com.overdrive.app.overlay.glass.GlassTheme.NIGHT)
+        @JvmField val DAY = MapGlassColors(com.overdrive.app.overlay.glass.GlassTheme.DAY)
 
         @JvmStatic
         fun of(night: Boolean): MapGlassColors = if (night) NIGHT else DAY
 
+        /** The roles for [theme]: the reference ones for the reference looks, else made once per theme while in use. */
+        @JvmStatic
+        fun of(theme: com.overdrive.app.overlay.glass.GlassTheme): MapGlassColors {
+            if (theme === NIGHT.theme) return NIGHT
+            if (theme === DAY.theme) return DAY
+            synchronized(made) {
+                for (c in made) if (c.theme === theme) return c
+                val c = MapGlassColors(theme)
+                if (made.size >= MADE_MAX) made.removeAt(0)
+                made.add(c)
+                return c
+            }
+        }
+
+        private val made = ArrayList<MapGlassColors>(6)
+        private const val MADE_MAX = 6
+
         private const val WHITE = -0x1
         private const val BLACK = -0x1000000
+        /** The reference night's lit accent glass (Mint's). */
+        private const val N_CTA = 0xFF1B8B6D.toInt()
+        /** White icons on the lit accent glass: 3:1, for graphics. */
+        private const val ICON_MIN = 3.0
+
+        /** [c] moved [k] of the way to black (its alpha kept), as GlassColor.darken. */
+        private fun darken(c: Int, k: Float): Int {
+            fun ch(shift: Int) = ((c shr shift and 0xFF) * (1f - k) + 0.5f).toInt().coerceIn(0, 255)
+            return (c and 0xFF000000.toInt()) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+        }
 
         internal fun alpha(c: Int, a: Float): Int =
             (c and 0x00FFFFFF) or ((a.coerceIn(0f, 1f) * 255f + 0.5f).toInt() shl 24)

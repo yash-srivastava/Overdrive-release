@@ -1,5 +1,6 @@
 package com.overdrive.app.remoteaccess;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -9,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
 import org.json.JSONObject;
 import org.junit.Test;
 
@@ -23,6 +25,20 @@ public class ParkedPhoneAudioSettingsTest {
         JSONObject persisted = RemoteAccessSettings.fromPersisted(on);
         assertTrue(RemoteAccessSettings.parkedPhoneAudioOff(persisted));
         assertFalse(RemoteAccessSettings.parkedPhoneAudioOff(null));
+    }
+
+    @Test public void onlyEnabledTrustedPhonesAreHeldWithoutCalls() throws Exception {
+        JSONObject settings = new JSONObject().put("enabled", true)
+                .put(RemoteAccessSettings.PARKED_PHONE_AUDIO_OFF_KEY, true)
+                .put("phones", new org.json.JSONArray()
+                        .put(new JSONObject().put("address", "aa:bb:cc:dd:ee:01").put("enabled", true))
+                        .put(new JSONObject().put("address", "AA:BB:CC:DD:EE:02").put("enabled", false)));
+        assertEquals(Collections.singleton("AA:BB:CC:DD:EE:01"), RemoteAccessSettings.phonesHeldWithoutCalls(settings));
+        assertTrue(RemoteAccessSettings.phonesHeldWithoutCalls(
+                settings.put(RemoteAccessSettings.PARKED_PHONE_AUDIO_OFF_KEY, false)).isEmpty());
+        assertTrue(RemoteAccessSettings.phonesHeldWithoutCalls(
+                settings.put(RemoteAccessSettings.PARKED_PHONE_AUDIO_OFF_KEY, true).put("enabled", false)).isEmpty());
+        assertTrue(RemoteAccessSettings.phonesHeldWithoutCalls(RemoteAccessSettings.defaults()).isEmpty());
     }
 
     @Test public void rejectsANonBoolean() throws Exception {

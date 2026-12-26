@@ -545,8 +545,14 @@ public class TripDatabase {
      * Insert a new trip record and return the auto-generated id.
      */
     public synchronized long insertTrip(TripRecord trip) {
-        if (!ensureConnection()) return -1;
+        Object trace = com.overdrive.app.diagnostics.DebugTrace.tripStart(true);
+        if (!ensureConnection()) {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, null, -1);
+            return -1;
+        }
         tripsWriteGen++;
+        int outcome = 0;
+        Exception error = null;
 
         try (PreparedStatement pstmt = connection.prepareStatement(INSERT_TRIP_SQL, Statement.RETURN_GENERATED_KEYS)) {
             setTripParams(pstmt, trip);
@@ -556,13 +562,17 @@ public class TripDatabase {
                 if (keys.next()) {
                     long id = keys.getLong(1);
                     trip.id = id;
+                    outcome = 1;
                     logger.info("Inserted trip id=" + id);
                     return id;
                 }
             }
         } catch (Exception e) {
+            error = e;
             logger.error("Failed to insert trip", e);
             reconnect();
+        } finally {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, error, outcome);
         }
         return -1;
     }
@@ -576,18 +586,28 @@ public class TripDatabase {
      *         may keep ignoring the result.
      */
     public synchronized boolean updateTrip(TripRecord trip) {
-        if (!ensureConnection()) return false;
+        Object trace = com.overdrive.app.diagnostics.DebugTrace.tripStart(false);
+        if (!ensureConnection()) {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, null, -1);
+            return false;
+        }
         tripsWriteGen++;
+        int outcome = 0;
+        Exception error = null;
 
         try (PreparedStatement pstmt = connection.prepareStatement(UPDATE_TRIP_SQL)) {
             setTripParams(pstmt, trip);
             pstmt.setLong(TRIP_WRITE_COLUMNS.length + 1, trip.id);
             int rows = pstmt.executeUpdate();
+            outcome = rows;
             logger.debug("Updated trip id=" + trip.id + " (rows=" + rows + ")");
             return rows > 0;
         } catch (Exception e) {
+            error = e;
             logger.error("Failed to update trip id=" + trip.id, e);
             reconnect();
+        } finally {
+            if (trace != null) com.overdrive.app.diagnostics.DebugTrace.tripResult(trace, trip, error, outcome);
         }
         return false;
     }
@@ -642,20 +662,34 @@ public class TripDatabase {
      * older rows during a paging session.
      */
     public synchronized List<TripRecord> getTrips(int days, int limit, int offset) {
-        return getTrips(days, limit, offset, true);
+        return getTrips(days, limit, offset, true, false);
     }
 
-    private List<TripRecord> getTrips(int days, int limit, int offset, boolean includeMoments) {
-        if (!ensureConnection()) return new ArrayList<>();
+    /** {@link #getTripsWithoutMoments} that throws instead of returning an empty
+     *  list when the read fails, so an export cannot look like "no trips". */
+    public synchronized List<TripRecord> getTripsStrict(int days, int limit, int offset)
+            throws Exception {
+        return getTrips(days, limit, offset, false, true);
+    }
+
+    private List<TripRecord> getTrips(int days, int limit, int offset, boolean includeMoments,
+                                      boolean strict) {
+        if (!ensureConnection()) {
+            if (strict) throw new IllegalStateException("trips database unavailable");
+            return new ArrayList<>();
+        }
         long cutoff = System.currentTimeMillis() - ((long) days * 86400000L);
         // Half-open rows must not appear as zero-distance trips in the list.
         String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE start_time >= ? " +
                 "AND end_time > 0 ORDER BY start_time DESC LIMIT ? OFFSET ?";
-        return readList(sql, pstmt -> {
+        QueryBinder binder = pstmt -> {
             pstmt.setLong(1, cutoff);
             pstmt.setInt(2, limit);
             pstmt.setInt(3, Math.max(0, offset));
-        }, this::readTripFromResultSet, "Failed to get trips", true);
+        };
+        return strict
+                ? readListStrict(sql, binder, this::readTripFromResultSet, "Failed to get trips")
+                : readList(sql, binder, this::readTripFromResultSet, "Failed to get trips", true);
     }
 
     /**
@@ -663,7 +697,7 @@ public class TripDatabase {
      * CLOB makes H2 copy it into a temporary LOB, a store write on every read.
      */
     public synchronized List<TripRecord> getTripsWithoutMoments(int days, int limit, int offset) {
-        return getTrips(days, limit, offset, false);
+        return getTrips(days, limit, offset, false, false);
     }
 
     /** {@link #getTrip(long)} with micro_moments_json read as NULL; see {@link #getTripsWithoutMoments}. */
@@ -690,27 +724,41 @@ public class TripDatabase {
      * recent trips. The {@code start_time} index makes the range scan cheap.
      */
     public synchronized List<TripRecord> getTripsBetween(long fromMs, long toMs, int limit, int offset) {
-        return getTripsBetween(fromMs, toMs, limit, offset, true);
+        return getTripsBetween(fromMs, toMs, limit, offset, true, false);
+    }
+
+    /** {@link #getTripsBetween} for exports: micro_moments_json reads as NULL, and a
+     *  failed read throws instead of looking like "no trips". */
+    public synchronized List<TripRecord> getTripsBetweenStrict(long fromMs, long toMs,
+                                                               int limit, int offset)
+            throws Exception {
+        return getTripsBetween(fromMs, toMs, limit, offset, false, true);
     }
 
     private List<TripRecord> getTripsBetween(long fromMs, long toMs, int limit, int offset,
-                                            boolean includeMoments) {
-        if (!ensureConnection()) return new ArrayList<>();
+                                            boolean includeMoments, boolean strict) {
+        if (!ensureConnection()) {
+            if (strict) throw new IllegalStateException("trips database unavailable");
+            return new ArrayList<>();
+        }
         long upper = toMs <= 0 ? System.currentTimeMillis() : toMs;
         long start = Math.min(fromMs, upper);
         long end = Math.max(fromMs, upper);
 
         // end_time > 0: exclude in-flight / not-yet-finalized rows (see getTrips).
         String sql = "SELECT " + tripColumns(includeMoments) + " FROM trips WHERE start_time >= ? " +
-                "AND start_time <= ? AND end_time > 0 ORDER BY start_time DESC LIMIT ?" +
-                (includeMoments ? " OFFSET ?" : "");
-        return readList(sql, pstmt -> {
+                "AND start_time <= ? AND end_time > 0 ORDER BY start_time DESC LIMIT ? OFFSET ?";
+        QueryBinder binder = pstmt -> {
             pstmt.setLong(1, start);
             pstmt.setLong(2, end);
             pstmt.setInt(3, limit);
-            if (includeMoments) pstmt.setInt(4, Math.max(0, offset));
-        }, this::readTripFromResultSet,
-                includeMoments ? "Failed to get trips in range" : "Failed to get trips for period totals", true);
+            pstmt.setInt(4, Math.max(0, offset));
+        };
+        String error = includeMoments || strict ? "Failed to get trips in range"
+                : "Failed to get trips for period totals";
+        return strict
+                ? readListStrict(sql, binder, this::readTripFromResultSet, error)
+                : readList(sql, binder, this::readTripFromResultSet, error, true);
     }
 
     /**
@@ -719,7 +767,7 @@ public class TripDatabase {
      * totals on GET /api/trips/summary.
      */
     public synchronized List<TripRecord> getTripsBetweenWithoutMoments(long fromMs, long toMs, int limit) {
-        return getTripsBetween(fromMs, toMs, limit, 0, false);
+        return getTripsBetween(fromMs, toMs, limit, 0, false, false);
     }
 
     /**
@@ -2685,6 +2733,23 @@ public class TripDatabase {
         } catch (Exception e) {
             logger.error(error, e);
             if (reconnectOnError) reconnect();
+        }
+        return rows;
+    }
+
+    /** {@link #readList} that propagates failures instead of returning partial rows. */
+    private <T> List<T> readListStrict(String sql, QueryBinder binder, RowReader<T> reader,
+            String error) {
+        List<T> rows = new ArrayList<>();
+        try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
+            binder.bind(pstmt);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) rows.add(reader.read(rs));
+            }
+        } catch (Exception e) {
+            logger.error(error, e);
+            reconnect();
+            throw new IllegalStateException(error, e);
         }
         return rows;
     }

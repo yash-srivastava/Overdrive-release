@@ -810,6 +810,21 @@ public final class HomeFront {
         return theme;
     }
 
+    /**
+     * The launcher's theme as an intent's extras say it (the {@link BarContract#EXTRA_THEME_LOOK} family and
+     * {@link BarContract#EXTRA_HOME_NIGHT}, as on its broadcast: the launcher's start of OverDrive Map carries them),
+     * validated as the broadcast's are; null when they name no look this app knows, or can't be read. It says nothing of
+     * who sent it: a start any app may make. Any thread.
+     */
+    @Nullable
+    public static LauncherTheme themeOf(@NonNull Intent intent) {
+        try {
+            return ThemeState.parse(extras(intent));
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
     /** Hears every change of {@link #launcherTheme} from now on (not the current one). */
     public static void addThemeListener(@NonNull ThemeListener l) {
         themeListeners.addIfAbsent(l);

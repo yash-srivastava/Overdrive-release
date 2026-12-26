@@ -1,5 +1,6 @@
 package com.overdrive.app.byd;
 
+import com.overdrive.app.diagnostics.VehicleTrace;
 import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
@@ -165,6 +166,17 @@ public class BydDataCollector {
     private Object pm25Device;
     /** When the periodic path last read PM2.5 (elapsedRealtime; 0 = not yet). Poll thread only. */
     private long lastPm25ReadAt;
+    /**
+     * The PM2.5 device's dual-channel config this init ({@code hasFeature("DualChannelDetect")}):
+     * FEATURE_UNSUPPORTED when the car measures the cabin only, so its outside slot is no reading.
+     * PM25_CHANNEL_UNPROBED until the first read after init, which asks once.
+     */
+    private volatile int pm25DualChannel = PM25_CHANNEL_UNPROBED;
+    private static final int PM25_CHANNEL_UNPROBED = Integer.MIN_VALUE;
+    /** When the dual-channel config was last asked (elapsedRealtime): an unanswered ask is asked again later. */
+    private volatile long pm25DualChannelAt;
+    /** Whether this init's first PM2.5 answer was logged (one line per init, for car checks). */
+    private volatile boolean pm25FirstReadLogged;
     private Object lightDevice;
     private Object wiperDevice;
     private Object adasDevice;
@@ -592,6 +604,8 @@ public class BydDataCollector {
     private volatile long[] diLink5BsTurnRelay;
     private long diLink5TurnSourceEpoch;
     private long diLink5TurnSequence;
+    private static final long DILINK5_TURN_LOG_GAP_MS = 10_000L;
+    private long diLink5TurnLitLoggedAtMs = -DILINK5_TURN_LOG_GAP_MS;
     /** A listener-only indicator-on, with no valid getter read since, counts as unknown after this long. */
     static final long DILINK5_TURN_LISTENED_ON_MAX_MS = 30_000L;
     /** The blind-spot card trusts a relayed indicator-on at most this old. */
@@ -901,17 +915,59 @@ public class BydDataCollector {
             d = d.toBuilder().currentTripMileageKm(Double.NaN).tripDistanceUnit(0)
                     .buildPreservingTimestamp();
         }
-        if (d == null || !d.rangeInCarUnit) return d;
-        BydVehicleData.Builder b = d.toBuilder().rangeInCarUnit(false);
+        if (d == null || (!d.rangeInCarUnit && !d.mileageInCarUnit)) return d;
+        BydVehicleData.Builder b = d.toBuilder().rangeInCarUnit(false).mileageInCarUnit(false);
         if (Boolean.TRUE.equals(miles)) {
-            if (d.elecRangeKm != BydVehicleData.UNAVAILABLE && d.elecRangeKm >= 0) {
-                b.elecRangeKm((int) Math.round(d.elecRangeKm * MILES_TO_KM));
+            if (d.rangeInCarUnit) {
+                b.elecRangeKm(milesToKm(d.elecRangeKm)).fuelRangeKm(milesToKm(d.fuelRangeKm));
             }
-            if (d.fuelRangeKm != BydVehicleData.UNAVAILABLE && d.fuelRangeKm >= 0) {
-                b.fuelRangeKm((int) Math.round(d.fuelRangeKm * MILES_TO_KM));
+            // #2598: the odometer and its EV/HEV split come from the same statistic device.
+            if (d.mileageInCarUnit) {
+                b.totalMileageKm(milesToKm(d.totalMileageKm)).evMileageKm(milesToKm(d.evMileageKm))
+                        .hevMileageKm(milesToKm(d.hevMileageKm));
             }
         }
         return b.build();
+    }
+
+    /** Whole miles as whole km; an unavailable (or negative) reading stays as it is. */
+    private static int milesToKm(int miles) {
+        return miles == BydVehicleData.UNAVAILABLE || miles < 0 ? miles : (int) Math.round(miles * MILES_TO_KM);
+    }
+
+    /**
+     * The odometer register's own count behind a snapshot's {@code totalMileageKm}, for readers that
+     * compare it with other readings in the register's unit. A DiLink 5 register counts whole units, and
+     * a mile is longer than a km, so rounding gets the exact count back from the rounded km.
+     */
+    static double odometerRegister(int totalMileageKm, double appliedFactor, boolean wholeUnits) {
+        double count = totalMileageKm / appliedFactor;
+        return wholeUnits ? Math.rint(count) : count;
+    }
+
+    /** {@link #odometerRegister(int, double, boolean)} with the factor this car's odometer was converted with. */
+    public double odometerRegister(int totalMileageKm) {
+        double applied = getAppliedStatisticDistanceFactor();
+        return applied > 0 ? odometerRegister(totalMileageKm, applied, isDiLink5Vehicle()) : totalMileageKm;
+    }
+
+    // DiLink 5: km per unit the last accepted producer message's odometer was converted with.
+    private volatile double diLink5OdometerFactor = 1.0;
+    private String diLink5OdometerUnitLogged; // diLink5IngressLock
+
+    /** Below this state of charge a battery-electric car may really show 0 km electric range. */
+    static final double DILINK5_ZERO_RANGE_MIN_SOC_PERCENT = 5.0;
+
+    /**
+     * #2467: a battery-electric car that reports 0 km electric range while its battery is well above empty
+     * (seen at 90% on a Sealion 7) has not read its range. The reading is dropped (unavailable) instead of
+     * showing 0 everywhere and outranking OverDrive's own estimate. A hybrid can really read 0 at its battery
+     * floor, so [hybrid] must be FALSE (a known battery-electric car); an unknown drivetrain or charge keeps it.
+     */
+    static BydVehicleData withoutDiLink5ImpossibleZeroRange(BydVehicleData d, Boolean hybrid) {
+        if (d == null || d.elecRangeKm != 0 || !Boolean.FALSE.equals(hybrid)) return d;
+        if (!Double.isFinite(d.socPercent) || d.socPercent < DILINK5_ZERO_RANGE_MIN_SOC_PERCENT) return d;
+        return d.toBuilder().elecRangeKm(BydVehicleData.UNAVAILABLE).buildPreservingTimestamp();
     }
 
     /**
@@ -946,11 +1002,16 @@ public class BydDataCollector {
                         && isDiLink5DynamicObservationFresh(
                                 nowElapsed, dynamicsObservedAtElapsedMs)
                         ? dynamicsObservedAtElapsedMs : 0L;
-        BydVehicleData acceptedIncoming = withDiLink5CarDistanceUnit(withDiLink5CloudCabinFallback(
-                acceptedDynamicsObservedAt > 0L
-                        ? incoming : clearStaleDiLink5DrivingFields(incoming)),
-                incoming.rangeInCarUnit || incoming.tripDistanceUnit != 0
-                        ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null);
+        Boolean carMiles = incoming.rangeInCarUnit || incoming.mileageInCarUnit || incoming.tripDistanceUnit != 0
+                ? CarSvcTelemetry.distanceUnitMilesForIngress(
+                        nowElapsed, incoming.rangeInCarUnit ? incoming.elecRangeKm : -1)
+                : null;
+        BydVehicleData acceptedIncoming = withoutDiLink5ImpossibleZeroRange(
+                withDiLink5CarDistanceUnit(withDiLink5CloudCabinFallback(
+                        acceptedDynamicsObservedAt > 0L
+                                ? incoming : clearStaleDiLink5DrivingFields(incoming)),
+                        carMiles),
+                fuelCapableHybridAsProbed());
         int[] normalizedDoorStates = normalizeDiLink5DoorStates(doorStates);
         DiLink5DoorSafetySnapshot doorSafety = DiLink5DoorSafetySnapshot.fromBridge(
                 doorStates, doorStatesObservedAtElapsedMs, sampleElapsed, nowElapsed);
@@ -1029,6 +1090,16 @@ public class BydDataCollector {
             diLink5TelemetrySequence = sequence;
             diLink5BridgeReceivedAtElapsedMs = sampleElapsed;
             diLink5DynamicsObservedAtElapsedMs = acceptedDynamicsObservedAt;
+            if (incoming.mileageInCarUnit) {
+                diLink5OdometerFactor = Boolean.TRUE.equals(carMiles) ? MILES_TO_KM : 1.0;
+                // One line per change: a report about a wrong odometer then shows what was converted.
+                String unit = carMiles == null ? "unknown" : carMiles ? "miles" : "km";
+                if (incoming.totalMileageKm != BydVehicleData.UNAVAILABLE && !unit.equals(diLink5OdometerUnitLogged)) {
+                    diLink5OdometerUnitLogged = unit;
+                    logger.info("DI5 odometer: car unit " + unit + ", " + incoming.totalMileageKm + " -> "
+                            + acceptedIncoming.totalMileageKm + " km");
+                }
+            }
             previous = snapshot.getAndSet(acceptedIncoming);
             observeDiLink5CabinCpd(acceptedIncoming, sampleElapsed);
             diLink5BridgeConsumer = true;
@@ -1831,6 +1902,14 @@ public class BydDataCollector {
             }
             diLink5TurnSourceEpoch = sourceEpoch;
             diLink5TurnSequence = sequence;
+            long[] previous = diLink5BsTurnRelay;
+            boolean sideLit = (packed == 0x1 || packed == 0x2)
+                    && nowElapsed - diLink5TurnLitLoggedAtMs >= DILINK5_TURN_LOG_GAP_MS;
+            if (sideLit) diLink5TurnLitLoggedAtMs = nowElapsed;
+            if (sideLit || previous == null || (previous[0] < 0) != (packed < 0)) {
+                logger.info("DI5 turn signal: " + (packed < 0 ? "no reading" : packed == 0 ? "off"
+                        : packed == 0x1 ? "left" : packed == 0x2 ? "right" : "both"));
+            }
             diLink5BsTurnRelay = new long[]{packed, Math.min(nowElapsed, sentElapsedMs)};
         }
         return true;
@@ -3192,6 +3271,8 @@ public class BydDataCollector {
         gearboxDevice = initDevice("android.hardware.bydauto.gearbox.BYDAutoGearboxDevice", "Gearbox");
         acDevice = initDevice("android.hardware.bydauto.ac.BYDAutoAcDevice", "AC");
         pm25Device = initDevice("android.hardware.bydauto.pm2p5.BYDAutoPM2p5Device", "PM2.5");
+        pm25DualChannel = PM25_CHANNEL_UNPROBED;
+        pm25FirstReadLogged = false;
         lightDevice = initDevice("android.hardware.bydauto.light.BYDAutoLightDevice", "Light");
         wiperDevice = initDevice("android.hardware.bydauto.wiper.BYDAutoWiperDevice", "Wiper");
         adasDevice = initDevice("android.hardware.bydauto.adas.BYDAutoADASDevice", "ADAS");
@@ -3289,6 +3370,8 @@ public class BydDataCollector {
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
             reconcilePersistedDaemonEnergyState();
+            // The saved Trips unit applies from start here too, not only after it is chosen again.
+            loadSavedDistanceUnit();
             logger.info("=== BYD Data Collector Ready (DI5 bridge consumer) ===");
             return;
         }
@@ -3297,27 +3380,7 @@ public class BydDataCollector {
         detectMileageUnit();
         refreshDiLink5PressureUnit();
 
-        // Display preference is always loaded independently. Only when hardware distance-unit
-        // detection is unavailable do we retain the legacy behavior of using it as a
-        // distance-only source fallback; it never influences speed.
-        try {
-            com.overdrive.app.trips.TripConfig tripConfig =
-                    new com.overdrive.app.trips.TripConfig();
-            tripConfig.load();
-            String savedUnit = tripConfig.getDistanceUnit();
-            milesDisplayMode = "mi".equals(savedUnit);
-            if (!distanceHwUnitDetected) {
-                distanceToKmFactor = milesDisplayMode ? MILES_TO_KM : 1.0;
-                unitDetected = true;
-                logger.info("Mileage unit: "
-                        + (milesDisplayMode ? "MILES" : "KM")
-                        + " distance fallback from user config (factor="
-                        + distanceToKmFactor + "); speed unchanged");
-            }
-        } catch (Exception e) {
-            logger.info("Could not load distance display unit from TripConfig: "
-                    + e.getMessage());
-        }
+        loadSavedDistanceUnit();
 
         // Read initial values (full collection including display-only devices)
         collectAllFull();
@@ -3619,7 +3682,8 @@ public class BydDataCollector {
      * applied.
      */
     public double getAppliedStatisticDistanceFactor() {
-        return statisticDistanceFactor(isDiLink5Vehicle(), distanceToKmFactor);
+        return isDiLink5Vehicle() ? diLink5OdometerFactor
+                : statisticDistanceFactor(false, distanceToKmFactor);
     }
 
     /**
@@ -3672,6 +3736,31 @@ public class BydDataCollector {
         return convertRawSpeedToKmh(
                 ((Number) speed).doubleValue(),
                 dilink5 ? 1.0 : getSpeedToKmhFactor());
+    }
+
+    /**
+     * The saved Trips display unit. Only when hardware distance-unit detection is unavailable is it
+     * also the legacy distance-only source fallback; it never influences speed.
+     */
+    private void loadSavedDistanceUnit() {
+        try {
+            com.overdrive.app.trips.TripConfig tripConfig =
+                    new com.overdrive.app.trips.TripConfig();
+            tripConfig.load();
+            String savedUnit = tripConfig.getDistanceUnit();
+            milesDisplayMode = "mi".equals(savedUnit);
+            if (!distanceHwUnitDetected) {
+                distanceToKmFactor = milesDisplayMode ? MILES_TO_KM : 1.0;
+                unitDetected = true;
+                logger.info("Mileage unit: "
+                        + (milesDisplayMode ? "MILES" : "KM")
+                        + " distance fallback from user config (factor="
+                        + distanceToKmFactor + "); speed unchanged");
+            }
+        } catch (Exception e) {
+            logger.info("Could not load distance display unit from TripConfig: "
+                    + e.getMessage());
+        }
     }
 
     /**
@@ -4056,6 +4145,11 @@ public class BydDataCollector {
                         collectLockState();
                         refreshDiLink5AutomationSnapshot();
                         publishDiLink5FallbackEvents();
+                        if (com.overdrive.app.byd.dilink5.DiLink5SdkLink.check(context)) {
+                            // The app process's log is not uploadable: the daemon records it.
+                            com.overdrive.app.byd.dilink5.Dilink5PanelPower.report(
+                                    "sdk-link", "restored after a missed connection");
+                        }
                     }
                     // OTA lock rail (inactive unless enabled): enqueue only, 2 s cadence.
                     if ((currentTick & 0x7L) == 0L) submitDiLink5OtaLockRead();
@@ -5110,7 +5204,7 @@ public class BydDataCollector {
                 : bridge.gearMode;
     }
 
-    /** Live per-seat climate level normalized to 0=off/1=low/2=high (the wire format the
+    /** Live per-seat climate level normalized to 0=off/1=low/2=high/3=third (the wire format the
      *  {@code seatClimate} events use), or UNAVAILABLE on a miss. {@code heat=true} reads
      *  ventilation-OFF heating; {@code heat=false} reads cooling (ventilation). {@code area}
      *  is 1=driver, 2=passenger. Mirrors collectSettings' normalization exactly. */
@@ -5137,7 +5231,7 @@ public class BydDataCollector {
             int[] values = bridge == null ? null : heat ? bridge.seatHeat : bridge.seatCool;
             int index = area - 1;
             return values != null && index >= 0 && index < values.length
-                    && values[index] >= 0 && values[index] <= 2
+                    && values[index] >= 0 && values[index] <= SeatTopLevels.THIRD
                     ? values[index] : BydVehicleData.UNAVAILABLE;
         }
         if (settingDevice != null) {
@@ -5146,8 +5240,8 @@ public class BydDataCollector {
                 Object v = BydDeviceHelper.callGetter(settingDevice, getter, area);
                 if (v instanceof Number) {
                     int raw = ((Number) v).intValue();
-                    int norm = heat ? raw - 1 : coolLevelFromRaw(area, raw);
-                    if (norm >= 0 && norm <= (heat ? 2 : 3)) return norm;
+                    int norm = heat ? heatLevelFromRaw(area, raw) : coolLevelFromRaw(area, raw);
+                    if (norm >= 0) return norm;
                 }
                 // #1844: on DiLink 5 the passenger's plain getter answers 0 (invalid) and the level
                 // lives in the "NotL1P" getter, same 1 off / 2 low / 3 high encoding.
@@ -5162,7 +5256,7 @@ public class BydDataCollector {
         int[] values = bridge == null ? null : heat ? bridge.seatHeat : bridge.seatCool;
         int index = area - 1;
         if (values != null && index >= 0 && index < values.length
-                && values[index] >= 0 && values[index] <= 2) {
+                && values[index] >= 0 && values[index] <= SeatTopLevels.THIRD) {
             return values[index];
         }
         return BydVehicleData.UNAVAILABLE;
@@ -5170,7 +5264,7 @@ public class BydDataCollector {
 
     /**
      * seatcaps: BYD's raw answer for seat {@code area}'s heating ({@code heat}) or ventilation on DiLink 3/4 (1 off,
-     * 2 low, 3 high, 4 max cooling; 65535 for a seat without it), or UNAVAILABLE when the getter gave none. DiLink 5
+     * 2 low, 3 high, 4 a third level; 65535 for a seat without it), or UNAVAILABLE when the getter gave none. DiLink 5
      * reads its seats in the app process, so it always gets UNAVAILABLE here.
      */
     public int readSeatClimateRaw(boolean heat, int area) {
@@ -6000,14 +6094,22 @@ public class BydDataCollector {
      * One run of the periodic poll, whichever scheduler runs it (startPolling, or the ACC edge's restart at its new
      * rate): the sweep, the change log, and once a minute the signal hub's summary, which logs whatever the sweep did.
      */
-    private void pollTick(long schedulerGeneration) {
+    private void pollTick(long schedulerGeneration, boolean scheduledOn, long interval) {
+        long diagnosticStart = VehicleTrace.startPoll();
+        boolean accepted = false;
         try {
             if (collectAllFromScheduler(schedulerGeneration)) {
+                accepted = true;
                 // Log when data actually changes
                 logChangedPollSummary(snapshot.get());
             }
         } catch (Throwable t) {
             logger.debug("Poll error: " + t.getMessage());
+        }
+        if (diagnosticStart != 0 && schedulerGeneration == pollSchedulerGeneration.get()) {
+            BydVehicleData latest = snapshot.get();
+            VehicleTrace.poll(diagnosticStart, schedulerGeneration, interval, scheduledOn,
+                    latest == null ? 0L : latest.voltage12vAtMs, accepted);
         }
         if (schedulerGeneration == pollSchedulerGeneration.get()) logSignalHubSummary();
     }
@@ -6026,7 +6128,8 @@ public class BydDataCollector {
         // Honour the CURRENT ACC state. This used to hard-code the 5s ACC-on interval, so a
         // re-init while parked (context recovery / watchdog) left the poll at 5s for the whole
         // park — 18x the intended rate — with no ACC edge left to correct it.
-        long interval = pollIntervalMs(accIsOn, isDiLink5ProducerActive());
+        final boolean scheduledOn = accIsOn;
+        long interval = pollIntervalMs(scheduledOn, isDiLink5ProducerActive());
         long schedulerGeneration = pollSchedulerGeneration.incrementAndGet();
         pollScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "BydDataPoll");
@@ -6036,10 +6139,10 @@ public class BydDataCollector {
         // A broad HAL sweep can exceed its interval on slow head units.
         // Leave an idle gap instead of running overdue sweeps back-to-back.
         // The separate fast/event-driven telemetry paths are unchanged.
-        pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration),
+        pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration, scheduledOn, interval),
                 interval, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
         logger.info("BydDataPoll started at " + (interval / 1000) + "s (ACC "
-                + (accIsOn ? "ON" : "OFF") + ")");
+                + (scheduledOn ? "ON" : "OFF") + ")");
     }
 
     public synchronized void stop() {
@@ -6606,7 +6709,7 @@ public class BydDataCollector {
             // A broad HAL sweep can exceed its interval on slow head units.
             // Leave an idle gap instead of running overdue sweeps back-to-back.
             // The separate fast/event-driven telemetry paths are unchanged.
-            pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration),
+            pollScheduler.scheduleWithFixedDelay(() -> pollTick(schedulerGeneration, isOn, interval),
                     0, interval, java.util.concurrent.TimeUnit.MILLISECONDS);
             logger.info("BydDataPoll rate changed to " + (interval / 1000) + "s (ACC " + (isOn ? "ON" : "OFF") + ")");
         }
@@ -7278,14 +7381,32 @@ public class BydDataCollector {
      */
     private double phevGrossRemainKwh(double rawKwh, double socPercent,
                                       boolean assumeHalfWithoutNominal) {
-        double nominal = 0;
+        return resolvePhevGrossRemainKwh(
+                rawKwh, socPercent, nominalCapacityKwh(), assumeHalfWithoutNominal);
+    }
+
+    /** The pack size in use, or 0 when unknown. */
+    private static double nominalCapacityKwh() {
         try {
             com.overdrive.app.abrp.SohEstimator sohEst =
                 com.overdrive.app.monitor.SocHistoryDatabase.getInstance().getSohEstimator();
-            if (sohEst != null) nominal = sohEst.getNominalCapacityKwh();
-        } catch (Throwable ignored) { /* nominal stays 0 */ }
-        return resolvePhevGrossRemainKwh(
-                rawKwh, socPercent, nominal, assumeHalfWithoutNominal);
+            return sohEst != null ? sohEst.getNominalCapacityKwh() : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /**
+     * Whether a PHEV's kept gross {@code remainKwh} still fits the pack at this charge level. A getter that stopped
+     * moving fits at one level only (#2192). True when it can't be checked: no reading, or no usable SOC.
+     */
+    static boolean fitsPhevPack(double remainKwh, double socPercent, double nominalKwh) {
+        if (Double.isNaN(remainKwh) || Double.isNaN(socPercent) || socPercent <= 5) return true;
+        if (nominalKwh > 0) {
+            return resolvePhevGrossRemainKwh(remainKwh, socPercent, nominalKwh, false) == remainKwh;
+        }
+        double impliedCapacity = remainKwh / (socPercent / 100.0);
+        return impliedCapacity >= 6 && impliedCapacity <= 130;
     }
 
     static double resolvePhevGrossRemainKwh(double rawKwh, double socPercent, double nominal,
@@ -7468,7 +7589,8 @@ public class BydDataCollector {
                             boolean looksLikeSocPercent = !Double.isNaN(soc)
                                     && soc > 0 && Math.abs(hevVal - soc) < 3.0;
                             double hevKwh = phevGrossRemainKwh(hevVal, soc, false);
-                            if (!looksLikeSocPercent && !Double.isNaN(hevKwh)
+                            // Like the sources below, a PHEV reading waits for a SOC to check it against.
+                            if (soc > 5 && !looksLikeSocPercent && !Double.isNaN(hevKwh)
                                     && hevKwh > 1 && hevKwh < 120) {
                                 phevHevKwh = hevKwh;
                                 phevHevKwhUsable = true;
@@ -7699,12 +7821,20 @@ public class BydDataCollector {
                             : (capVal / 10.0);
                     // Plausible remaining energy range for any BYD model: 1-120 kWh
                     if (isPhevForKwh
-                            ? kwhFromCap > 1.0 && kwhFromCap < 120.0
+                            ? b.socPercent > 5 && kwhFromCap > 1.0 && kwhFromCap < 120.0
                             : isPlausibleBevRemainKwh(
                                     kwhFromCap, b.socPercent, bevNominalKwh)) {
                         b.remainKwh(kwhFromCap);
                     }
                 }
+            }
+
+            // Nothing fresh this cycle: a kept reading that no longer fits goes, and readers use SOC × pack size.
+            if (isPhevForKwh && !kwhWrittenThisCycle
+                    && !fitsPhevPack(b.remainKwh, b.socPercent, nominalCapacityKwh())) {
+                logger.debug("remainKwh " + String.format("%.1f", b.remainKwh) + " dropped: doesn't fit "
+                    + String.format("%.0f", b.socPercent) + "% SOC");
+                b.remainKwh(Double.NaN);
             }
 
             // ── PHEV energy diagnostic (INFO, throttled) ───────────────────
@@ -8312,6 +8442,13 @@ public class BydDataCollector {
                     double phm = ((Number) fuelPhm).doubleValue();
                     if (!Double.isNaN(phm) && phm >= 0 && phm <= 51.1) b.avgFuelConPer100Km(phm);
                 }
+            }
+
+            // The odometer and its split, in the car's unit on DiLink 5 (#2598); the daemon converts them.
+            if (diLink5 && (b.totalMileageKm != BydVehicleData.UNAVAILABLE
+                    || b.evMileageKm != BydVehicleData.UNAVAILABLE
+                    || b.hevMileageKm != BydVehicleData.UNAVAILABLE)) {
+                b.mileageInCarUnit(true);
             }
 
             // ==================== ELECTRIC DRIVING RANGE ====================
@@ -9810,6 +9947,38 @@ public class BydDataCollector {
         return state;
     }
 
+    /**
+     * Battery preheating on the head unit itself, where the stock Charging settings offer it: CHARGING_PREHEAT_SET 1 (on)
+     * or 2 (off), on only while CHARGING_PREHEAT_PERMIT is 0. False sends the request on to BYD Cloud.
+     */
+    public boolean setBatteryPreheat(boolean on) {
+        String refused = batteryPreheatRefusal(on);
+        if (refused != null) {
+            logger.info("setBatteryPreheat(" + on + "): not on the head unit, " + refused);
+            return false;
+        }
+        int code = BydDeviceHelper.sendSetCommandRaw(chargingDevice, BydFeatureIds.CHARGING_PREHEAT_SET, on ? 1 : 2);
+        logger.info("setBatteryPreheat(" + on + "): CHARGING_PREHEAT_SET -> " + code);
+        return code == 0;
+    }
+
+    private String batteryPreheatRefusal(boolean on) {
+        if (chargingDevice == null || isDiLink5Vehicle() || isPhevPublic()
+                || !BydFeatureIds.isResolved(BydFeatureIds.CHARGING_PREHEAT_SET)) return "no switch on this car";
+        // A car without the feature reads 0 for all of it, the permit too: the status is what tells them apart.
+        int state = readBatteryPreheatState();
+        if (state < 0 || state > 3) return "no switch on this car (status " + state + ")";
+        BydVehicleData now = getData();
+        boolean awake = now != null && now.powerLevel >= 2
+                || com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                && com.overdrive.app.monitor.AccMonitor.isAccOn();
+        if (!awake) return "the car is asleep";
+        if (now != null && now.chargingGunState >= 2 && now.chargingGunState <= 4) return "a charging cable is connected";
+        if (!on) return null;
+        int permit = readPreheatFeature(chargingDevice, BydFeatureIds.CHARGING_PREHEAT_PERMIT);
+        return permit == 0 ? null : "CHARGING_PREHEAT_PERMIT=" + permit;
+    }
+
     private int readPreheatFeature(Object device, int featureId) {
         if (device == null || !BydFeatureIds.isResolved(featureId)) return BydVehicleData.UNAVAILABLE;
         int value = BydManagerChannel.getInt(context, device, featureId);
@@ -11303,14 +11472,15 @@ public class BydDataCollector {
         if (settingDevice == null) return;
         try {
             int seatClimateReadCount = 0;
-            // SDK returns 1=off, 2=low, 3=high — normalize to 0/1/2 for the wire format.
+            // SDK returns 1=off, 2=low, 3=high, and 4 on a seat with a third level — normalize to
+            // 0..3 for the wire format.
             // Legacy displays retain their zero fallback; DiLink 5 keeps each unread
             // channel unavailable while allowing the channels that did answer to stay fresh.
             for (int i = 0; i < 2; i++) {
                 Object heat = BydDeviceHelper.callGetter(settingDevice, "getSeatHeatingState", i + 1);
                 if (heat instanceof Number) {
-                    int v = ((Number) heat).intValue() - 1;
-                    if (v >= 0 && v <= 2) {
+                    int v = heatLevelFromRaw(i + 1, ((Number) heat).intValue());
+                    if (v >= 0) {
                         seatHeat[i] = v;
                         seatClimateReadCount++;
                     }
@@ -11837,10 +12007,13 @@ public class BydDataCollector {
     /** Read the dedicated belt device. A real 0/1 is authoritative for the driver; the
      *  passenger value still goes through {@link PassengerSeatbeltTracker} (#1868). */
     static int readDedicatedSeatbeltState(Object device, int area) {
+        return sanitizeSeatbelt(readDedicatedSeatbeltRaw(device, area), false);
+    }
+
+    /** Preserve the raw SDK code for diagnostics before normalizing the belt state. */
+    static int readDedicatedSeatbeltRaw(Object device, int area) {
         Object value = BydDeviceHelper.callGetter(device, "getSafetyBeltStatus", area);
-        return value instanceof Number
-                ? sanitizeSeatbelt(((Number) value).intValue(), false)
-                : BydVehicleData.UNAVAILABLE;
+        return value instanceof Number ? ((Number) value).intValue() : Integer.MIN_VALUE;
     }
 
     /**
@@ -12070,8 +12243,8 @@ public class BydDataCollector {
     private int[] readSeatbeltPairUncached() {
         if (safetyBeltDevice == null && instrumentDevice == null) return null;
         try {
-            int driverRaw = Integer.MIN_VALUE;
-            int driver = readDedicatedSeatbeltState(safetyBeltDevice, 1);
+            int driverRaw = readDedicatedSeatbeltRaw(safetyBeltDevice, 1);
+            int driver = sanitizeSeatbelt(driverRaw, false);
             boolean driverDedicated = driver != BydVehicleData.UNAVAILABLE;
             // Driver best-effort INVALID(2)→UNBUCKLED mapping, DEBOUNCED. sanitizeSeatbelt with
             // driverBestEffort=true differs from the strict result ONLY in the INVALID(2) case
@@ -12102,8 +12275,8 @@ public class BydDataCollector {
                 }
             }
 
-            int passengerRaw = Integer.MIN_VALUE;
-            int passenger = readDedicatedSeatbeltState(safetyBeltDevice, 2);
+            int passengerRaw = readDedicatedSeatbeltRaw(safetyBeltDevice, 2);
+            int passenger = sanitizeSeatbelt(passengerRaw, false);
             boolean passengerDedicated = passenger != BydVehicleData.UNAVAILABLE;
             int passengerOccupant = BydVehicleData.UNAVAILABLE;
             PassengerSeatbeltTracker.Reading passengerReading = null;
@@ -12113,7 +12286,6 @@ public class BydDataCollector {
                 // 5 Sealion 7 it reads 1 (buckled) on an empty seat and 0 only once someone sits
                 // down. Apply the same session rule as the Instrument fallback (a 1 counts only
                 // after a closed-door 0), and report a confirmed-empty seat as unknown.
-                passengerRaw = passenger;
                 passengerOccupant = resolvePassengerOccupancy(
                         directFrontPassengerOccupancy(),
                         seatbeltReminderActive(REMINDER_BIT_PASSENGER),
@@ -13402,6 +13574,11 @@ public class BydDataCollector {
     // doesn't permanently block getTyreTemperatureState from being tried.
     private volatile int resolvedTyreTempCandidateIdx = 0;
     private volatile int tyreTempOutOfRangeCount = 0;
+    // Set once this getter gave a real temperature, or when no other getter had a reading either.
+    // From then on a value out of range means "no reading now" (a parked car answers 471, a
+    // restarting HAL an SDK failure code) and the getter is kept.
+    private volatile boolean tyreTempGetterKept;
+    private volatile boolean loggedTyrePollNoReading;
     private static final int TYRE_TEMP_OUT_OF_RANGE_THRESHOLD = 5; // after 5 bad reads, try next
     private final boolean[] loggedTyrePollHit = new boolean[]{false, false, false, false};
     // Diagnostics: surface the FIRST observation per failure mode so a single
@@ -13424,7 +13601,15 @@ public class BydDataCollector {
         java.lang.reflect.Method method = resolvedTyreTempMethod;
         if (method == NO_TYRE_TEMP_GETTER) return;
         if (method == null) {
+            tyreTempOutOfRangeCount = 0;
+            tyreTempGetterKept = false;
             method = resolveTyreTempMethod();
+            if (method == NO_TYRE_TEMP_GETTER && resolvedTyreTempCandidateIdx > 0) {
+                // Getters exist, but none had a reading (car parked): wait on the first one.
+                resolvedTyreTempCandidateIdx = 0;
+                method = resolveTyreTempMethod();
+                tyreTempGetterKept = true;
+            }
             resolvedTyreTempMethod = method;
             if (method == NO_TYRE_TEMP_GETTER) return;
         }
@@ -13473,12 +13658,19 @@ public class BydDataCollector {
         }
         double v = ((Number) raw).doubleValue();
         if (!(v >= -40.0 && v <= 125.0)) {
+            if (tyreTempGetterKept) {
+                if (!loggedTyrePollNoReading) {
+                    loggedTyrePollNoReading = true;
+                    logger.info("Tyre temp poll: " + method.getName() + "(" + wheel
+                            + ") returned " + v + " — no reading now, keeping this getter");
+                }
+                return;
+            }
             tyreTempOutOfRangeCount++;
             if (tyreTempOutOfRangeCount == 1) {
                 // Log on first occurrence
                 logger.info("Tyre temp poll: " + method.getName() + "(" + wheel
-                        + ") returned " + v + " — outside temperature range, "
-                        + "this firmware reports battery voltage via this getter. "
+                        + ") returned " + v + " — outside temperature range. "
                         + "Will try next candidate after " + TYRE_TEMP_OUT_OF_RANGE_THRESHOLD + " bad reads.");
             }
             if (tyreTempOutOfRangeCount >= TYRE_TEMP_OUT_OF_RANGE_THRESHOLD) {
@@ -13493,7 +13685,8 @@ public class BydDataCollector {
             }
             return;
         }
-        // Valid reading — reset the out-of-range counter
+        // Valid reading — keep this getter from now on
+        tyreTempGetterKept = true;
         tyreTempOutOfRangeCount = 0;
 
         int tempC = (int) Math.round(v);
@@ -14923,23 +15116,51 @@ public class BydDataCollector {
      * ("only if SDK returned UNAVAILABLE"), so populating it here makes local the primary
      * source and leaves cloud as the fallback, with no change to that merge.
      *
-     * <p>A negative slot is published as UNAVAILABLE: the HAL fills an unreadable sensor with a
-     * sentinel, and 0 µg/m³ is a legitimate reading that must not be invented. It clears the
-     * slot rather than leaving it: the builder carries the last reading forward, so a sensor
-     * that stops measuring would otherwise show its old value as current (and block the cloud
-     * fallback, which only fills an UNAVAILABLE field). A failed call keeps the last reading.
+     * <p>A slot outside BYD's 0..3000 µg/m³ is published as UNAVAILABLE: the HAL fills an
+     * unreadable sensor with a negative error code, or 65535 for a signal the car doesn't have,
+     * and 0 µg/m³ is a legitimate reading that must not be invented. It clears the slot rather
+     * than leaving it: the builder carries the last reading forward, so a sensor that stops
+     * measuring would otherwise show its old value as current (and block the cloud fallback,
+     * which only fills an UNAVAILABLE field). A failed call keeps the last reading.
+     *
+     * <p>A car whose PM2.5 device says it measures the cabin only (dual-channel config 0)
+     * publishes no outside reading, whatever that slot answers; a config the car didn't answer is
+     * asked again later and changes nothing meanwhile. The first answer of each init is logged
+     * with what it published, so a car log shows what the car said.
      */
     private void collectPm25(BydVehicleData.Builder b) {
-        if (pm25Device == null) return;
+        Object device = pm25Device;
+        if (device == null) return;
         try {
-            Object raw = BydDeviceHelper.callGetter(pm25Device, "getPM2p5Value");
+            Object raw = BydDeviceHelper.callGetter(device, "getPM2p5Value");
             if (!(raw instanceof int[])) return;
             int[] pm = (int[]) raw;
-            if (pm.length > 0) b.pm25Inside(Pm25Refresh.slot(pm[0]));
-            if (pm.length > 1) b.pm25Outside(Pm25Refresh.slot(pm[1]));
+            int dual = pm25DualChannel;
+            long now = SystemClock.elapsedRealtime();
+            if (Pm25Refresh.probeChannel(dual == PM25_CHANNEL_UNPROBED,
+                    dual == FEATURE_SUPPORTED || dual == FEATURE_UNSUPPORTED, now, pm25DualChannelAt)) {
+                dual = probeFeatureState(device, "DualChannelDetect");
+                pm25DualChannel = dual;
+                pm25DualChannelAt = now;
+            }
+            boolean cabinOnly = dual == FEATURE_UNSUPPORTED;
+            int inside = pm.length > 0 ? Pm25Refresh.slot(pm[0]) : BydVehicleData.UNAVAILABLE;
+            int outside = pm.length > 1 ? Pm25Refresh.outside(pm[1], cabinOnly) : BydVehicleData.UNAVAILABLE;
+            if (pm.length > 0) b.pm25Inside(inside);
+            if (pm.length > 1 || cabinOnly) b.pm25Outside(outside);
+            if (!pm25FirstReadLogged) {
+                pm25FirstReadLogged = true;
+                logger.info("PM2.5 first read: inside " + (pm.length > 0 ? pm[0] : "none")
+                        + " -> " + pm25Shown(inside) + ", outside " + (pm.length > 1 ? pm[1] : "none")
+                        + " -> " + pm25Shown(outside) + "; dual channel " + describeFeatureState(dual));
+            }
         } catch (Exception e) {
             logger.debug("collectPm25 error: " + e.getMessage());
         }
+    }
+
+    private static String pm25Shown(int slot) {
+        return slot == BydVehicleData.UNAVAILABLE ? "none" : slot + " ug/m3";
     }
 
     private void collectEngineExtended(BydVehicleData.Builder b) {
@@ -15123,14 +15344,17 @@ public class BydDataCollector {
             }
 
             // Odometer — only if SDK returned UNAVAILABLE
-            if (b.totalMileageKm == BydVehicleData.UNAVAILABLE && cs.hasTotalMileage())
+            // (and never beside an EV/HEV split still in the car's own unit, #2598).
+            if (b.totalMileageKm == BydVehicleData.UNAVAILABLE && !b.mileageInCarUnit && cs.hasTotalMileage())
                 b.totalMileageKm(cs.totalMileageKm);
 
-            // Air quality — only if SDK returned UNAVAILABLE
-            if (b.pm25Inside == BydVehicleData.UNAVAILABLE && cs.hasPm25Inside())
-                b.pm25Inside((int) cs.pm25Inside);
-            if (b.pm25Outside == BydVehicleData.UNAVAILABLE && cs.hasPm25Outside())
-                b.pm25Outside((int) cs.pm25Outside);
+            // Air quality — only if SDK returned UNAVAILABLE, and only the cabin's: the cloud's
+            // outside field (pm25StateOutCar) is a state, not µg/m³, so it never fills the outside
+            // reading. The cabin value gets the car's own range (Pm25Refresh.cloudInside).
+            if (b.pm25Inside == BydVehicleData.UNAVAILABLE) {
+                int cloudInside = Pm25Refresh.cloudInside(cs.pm25Inside, cs.isOnline());
+                if (cloudInside != BydVehicleData.UNAVAILABLE) b.pm25Inside(cloudInside);
+            }
 
         } catch (Exception e) {
             logger.debug("Cloud data merge error: " + e.getMessage());
@@ -15516,11 +15740,13 @@ public class BydDataCollector {
                     ? normalizePassengerSeatbeltCallback(args[0], args[1])
                     : BydVehicleData.UNAVAILABLE;
             if (passengerState != BydVehicleData.UNAVAILABLE) {
-                boolean changed = passengerSeatbeltTracker.recordCallback(passengerState);
+                PassengerSeatbeltTracker.CallbackResult result =
+                        passengerSeatbeltTracker.recordCallback(passengerState);
                 invalidateSeatbeltPairMemo();
-                if (changed) {
+                if (result.changed()) {
                     logPassengerBeltCallbackChange(passengerState);
                 }
+                if (!result.publishable()) return;
                 try {
                     if (isDiLink5ProducerActive()) {
                         com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.publishEvent(
@@ -16166,7 +16392,8 @@ public class BydDataCollector {
                                 isDiLink5Vehicle(), distanceToKmFactor);
                         publishNonChargingSnapshot(current.toBuilder()
                                 .totalMileageKm((int) Math.round(
-                                        normalizeRawTotalMileage(raw) * factor)).build());
+                                        normalizeRawTotalMileage(raw) * factor))
+                                .mileageInCarUnit(isDiLink5Vehicle() || current.mileageInCarUnit).build());
                     }
                 }
             } catch (Exception ignored) {}
@@ -16182,7 +16409,8 @@ public class BydDataCollector {
                         double factor = statisticDistanceFactor(
                                 isDiLink5Vehicle(), distanceToKmFactor);
                         publishNonChargingSnapshot(current.toBuilder()
-                                .evMileageKm((int) Math.round(raw * factor)).build());
+                                .evMileageKm((int) Math.round(raw * factor))
+                                .mileageInCarUnit(isDiLink5Vehicle() || current.mileageInCarUnit).build());
                     }
                 }
             } catch (Exception ignored) {}
@@ -17449,16 +17677,19 @@ public class BydDataCollector {
                 return;
             }
 
-            // SDK reports 1=off, 2=low, 3=high for seats; 4 is the max cooling level of some
-            // seats. Anything else is unknown — ignore.
+            // SDK reports 1=off, 2=low, 3=high for seats; 4 is the third level of the seats that
+            // have one. Anything else is unknown — ignore.
             boolean coolEvent = eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
                     || eventId == BydFeatureIds.SET_PASSENGER_SEAT_VENTILATING_STATE;
-            if (iVal < 1 || iVal > (coolEvent ? 4 : 3)) return;
-
+            boolean heatEvent = eventId == BydFeatureIds.SET_DRIVER_SEAT_HEATING_STATE
+                    || eventId == BydFeatureIds.SET_PASSENGER_SEAT_HEATING_STATE;
+            if (!coolEvent && !heatEvent) return;
+            int eventPosition = eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
+                    || eventId == BydFeatureIds.SET_DRIVER_SEAT_HEATING_STATE ? 1 : 2;
             int normalized = coolEvent
-                    ? coolLevelFromRaw(eventId == BydFeatureIds.SET_DRIVER_SEAT_VENTILATING_STATE
-                            ? 1 : 2, iVal)
-                    : iVal - 1;
+                    ? coolLevelFromRaw(eventPosition, iVal)
+                    : heatLevelFromRaw(eventPosition, iVal);
+            if (normalized < 0) return;
             BydVehicleData current = snapshot.get();
             if (current == null) return;
             BydVehicleData.Builder b = current.toBuilder();
@@ -18447,6 +18678,46 @@ public class BydDataCollector {
         } catch (Exception e) {
             logger.debug("readAcVentStateNow failed: " + e.getMessage());
             return null;
+        }
+    }
+
+    /**
+     * climate-vents: the front vents for the launcher's rails ({@link AcVentControl#read}) into {@code out}; false on
+     * DiLink 5 or without an AC device (nothing read).
+     */
+    public boolean readAcVentsNow(AcVentControl.Reading out) {
+        if (acDevice == null || isDiLink5Vehicle() || out == null) return false;
+        try {
+            AcVentControl.read(acVentHal(), out);
+            return true;
+        } catch (Exception e) {
+            logger.debug("readAcVentsNow failed: " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** climate-vents: one side's vent mode now (AcVentControl.MODE_*), for a command's read-back; null when unread. */
+    public String readAcVentModeNow(int side) {
+        if (acDevice == null || isDiLink5Vehicle()) return null;
+        try {
+            return AcVentControl.readMode(acVentHal(), side);
+        } catch (Exception e) {
+            logger.debug("readAcVentModeNow failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * climate-vents: one vent's direction now into {@code out} ({h, v} degrees, Integer.MIN_VALUE where no position), for
+     * a command's read-back; false when unread.
+     */
+    public boolean readAcVentDirectionNow(int vent, int[] out) {
+        if (acDevice == null || isDiLink5Vehicle()) return false;
+        try {
+            return AcVentControl.readDirection(acVentHal(), vent, out);
+        } catch (Exception e) {
+            logger.debug("readAcVentDirectionNow failed: " + e.getMessage());
+            return false;
         }
     }
 
@@ -23686,8 +23957,9 @@ public class BydDataCollector {
                 return false;
             }
             // SDK method: settingDevice.setSeatHeatingState(position, normalizedLevel)
-            // Level normalization: coerceIn(level, 0, 2) + 1 → 0→1(off), 1→2(low), 2→3(high)
-            int normalizedLevel = Math.min(level, 2) + 1;
+            // Level normalization: coerceIn(level, 0, top) + 1 → 0→1(off), 1→2(low), 2→3(high),
+            // and 3→4 (BYD's SEAT_HEATING_LEVEL3) only on a seat proven to have it.
+            int normalizedLevel = Math.min(level, seatTopForWrite(position, true)) + 1;
             Object result = BydDeviceHelper.callMethod(settingDevice, "setSeatHeatingState", position, normalizedLevel);
             boolean accepted =
                     result instanceof Integer && ((Integer) result).intValue() == 0;
@@ -23715,7 +23987,7 @@ public class BydDataCollector {
             }
             // Level normalization: coerceIn(level, 0, top) + 1 → 0→1(off), 1→2(low), 2→3(high),
             // and 3→4(max) only on a seat proven to have it.
-            int normalizedLevel = Math.min(level, getSeatCoolingTopLevel(position)) + 1;
+            int normalizedLevel = Math.min(level, seatTopForWrite(position, false)) + 1;
 
             // Capability probe via BYDAutoSettingDevice.hasFeature() — ADVISORY ONLY. A trim
             // without ventilated seats (e.g. Atto 3 base) reports NOT_HAS_THE_FEATURE, which is
@@ -24675,14 +24947,17 @@ public class BydDataCollector {
 
     /** A real level proves the heater; the 65535 not-available rail only counts with the car on. */
     static Boolean seatHeatSupportFromRead(int value, boolean accOn) {
-        if (value >= 1 && value <= 3) return Boolean.TRUE;
+        if (value >= 1 && value <= SeatTopLevels.SDK_THIRD) return Boolean.TRUE;
         if (value == 65535 && accOn) return Boolean.FALSE;
         return null;
     }
 
-    // Seats with a fourth cooling strength (SDK 4, level 3): proven by a read of 4, or on BYD100F
-    // by the car service's range. A write the car merely accepted never counts.
-    private final boolean[] seatCoolMax = new boolean[2];
+    // Seats with a third heating or cooling level (SDK 4): proven by a read of 4, or on BYD100F by
+    // the car service's cooling range, and kept across restarts (SeatTopLevels). A write the car
+    // merely accepted never counts.
+    private volatile SeatTopLevels seatTops;
+    private final Object seatTopsLock = new Object();
+    private static final String SEAT_TOPS_FILE = "seats/top-levels.json";
     private volatile boolean seatCoolRangeRead;
     private volatile long seatCoolRangeRetryAtMs;
     /** The page polls state every few seconds; don't ask a car service that isn't ready each time. */
@@ -24690,30 +24965,113 @@ public class BydDataCollector {
 
     /** Highest cooling level of seat 1/2: 3 once the seat has proven it, otherwise 2. */
     public int getSeatCoolingTopLevel(int position) {
-        if (position < 1 || position > 2) return 2;
-        long now = SystemClock.elapsedRealtime();
-        if (!seatCoolMax[position - 1] && !seatCoolRangeRead && now >= seatCoolRangeRetryAtMs
+        if (position < 1 || position > 2) return SeatTopLevels.USUAL;
+        SeatTopLevels tops = seatTops();
+        // Only BYD100F reads the car service's range (and the clock for its retry).
+        if (tops.top(position, false) < SeatTopLevels.THIRD && !seatCoolRangeRead
                 && com.overdrive.app.camera.DiLink100Platform.isByd100f()) {
-            int max = SeatVentilationRange.readFrontMax();
-            if (max == SeatVentilationRange.NOT_READ) {
-                seatCoolRangeRetryAtMs = now + SEAT_COOL_RANGE_RETRY_MS;
-            } else {
-                seatCoolRangeRead = true;
-                if (max >= 3) {
-                    seatCoolMax[0] = true;
-                    seatCoolMax[1] = true;
+            long now = SystemClock.elapsedRealtime();
+            if (now >= seatCoolRangeRetryAtMs) {
+                int max = SeatVentilationRange.readFrontMax();
+                if (max == SeatVentilationRange.NOT_READ) {
+                    seatCoolRangeRetryAtMs = now + SEAT_COOL_RANGE_RETRY_MS;
+                } else {
+                    seatCoolRangeRead = true;
+                    if (max >= 3) {
+                        proveSeatTop(1, false, "the car service's range");
+                        proveSeatTop(2, false, "the car service's range");
+                    }
+                    logger.info("Seat cooling range from the car service: max=" + max);
                 }
-                logger.info("Seat cooling range from the car service: max=" + max);
             }
         }
-        return seatCoolMax[position - 1] ? 3 : 2;
+        proveSeatTopFromSnapshot(position, false);
+        return tops.top(position, false);
+    }
+
+    /**
+     * Highest heating level of seat 1/2: 3 once the seat has proven it (a read of BYD's
+     * SEAT_HEATING_LEVEL3, 4), otherwise 2. DiLink 5's heating getters answer 1..3, so its seats
+     * stay at 2.
+     */
+    public int getSeatHeatingTopLevel(int position) {
+        if (position < 1 || position > 2) return SeatTopLevels.USUAL;
+        proveSeatTopFromSnapshot(position, true);
+        return seatTops().top(position, true);
+    }
+
+    /**
+     * The top level a seat write is capped at. DiLink 5's writes run in the app process, whose proofs live in memory
+     * only, while the daemon's seat route already checked the level against its own (kept) proof: there the level the
+     * daemon took stands, so a reboot can't quietly turn its third level into high.
+     */
+    private int seatTopForWrite(int position, boolean heat) {
+        boolean producer;
+        try {
+            producer = isDiLink5ProducerProcess();
+        } catch (Throwable noProcess) {
+            producer = false;
+        }
+        if (producer) return SeatTopLevels.THIRD;
+        return heat ? getSeatHeatingTopLevel(position) : getSeatCoolingTopLevel(position);
     }
 
     /** SDK cooling value as a level (-1 when unknown); a 4 proves the seat's max level. */
     private int coolLevelFromRaw(int position, int raw) {
         int level = seatCoolLevel(raw);
-        if (level == 3 && position >= 1 && position <= 2) seatCoolMax[position - 1] = true;
+        if (level == SeatTopLevels.THIRD) proveSeatTop(position, false, "read " + raw);
         return level;
+    }
+
+    /**
+     * SDK heating value as a level (-1 when unknown). On DiLink 3/4 a 4 is a seat's third level
+     * (BYD's SEAT_HEATING_LEVEL3) and proves it; DiLink 5 keeps 1 off, 2 low, 3 high.
+     */
+    private int heatLevelFromRaw(int position, int raw) {
+        int level = isDiLink5Vehicle()
+                ? (raw >= 1 && raw <= 3 ? raw - 1 : -1)
+                : SeatTopLevels.heatLevel(raw);
+        if (level == SeatTopLevels.THIRD) proveSeatTop(position, true, "read " + raw);
+        return level;
+    }
+
+    /**
+     * A seat whose published level is already 3 has its third level: a DiLink 5 bridge consumer
+     * gets the producer's reading of 4 that way, as a level, never as the raw read.
+     */
+    private void proveSeatTopFromSnapshot(int position, boolean heat) {
+        BydVehicleData current = snapshot.get();
+        int[] levels = current == null ? null : heat ? current.seatHeat : current.seatCool;
+        if (levels != null && levels.length >= position
+                && levels[position - 1] == SeatTopLevels.THIRD) {
+            proveSeatTop(position, heat, "its reading");
+        }
+    }
+
+    private void proveSeatTop(int position, boolean heat, String how) {
+        if (position < 1 || position > 2) return;
+        if (seatTops().prove(position, heat)) {
+            logger.info("Seat top level: " + (position == 1 ? "driver" : "passenger")
+                    + (heat ? " heating" : " ventilation") + " has a third level (" + how + ")");
+        }
+    }
+
+    private SeatTopLevels seatTops() {
+        SeatTopLevels tops = seatTops;
+        if (tops != null) return tops;
+        synchronized (seatTopsLock) {
+            if (seatTops == null) {
+                java.io.File file = null;
+                try {
+                    // The daemon keeps proofs on disk; the app process (DiLink 5's producer) in memory.
+                    if (!isMainAppProcess()) file = com.overdrive.app.util.ScratchRoot.file(SEAT_TOPS_FILE);
+                } catch (Throwable noProcess) {
+                    // A plain JVM: memory only.
+                }
+                seatTops = new SeatTopLevels(file);
+            }
+            return seatTops;
+        }
     }
 
     /** SDK cooling 1 off, 2 low, 3 high, 4 max as level 0..3, or -1. */
@@ -26512,46 +26870,68 @@ public class BydDataCollector {
 
     private boolean setDiLink5MirrorsFolded(int value, boolean folded) {
         Context bydContext = BydDeviceHelper.withBydPermissionBypass(context);
-        Object mirrorDevice = rearViewMirrorDevice;
-        if (mirrorDevice == null && bydContext != null) {
-            mirrorDevice = BydDeviceHelper.getDevice(
-                    BydConstants.REAR_VIEW_MIRROR_DEVICE_CLASS, bydContext);
-            if (mirrorDevice != null) rearViewMirrorDevice = mirrorDevice;
-        }
-
-        if (folded && drivingSafetyBlocked(DrivingSafetyGuard.GUARD_MIRROR_FOLD)) {
-            return false;
-        }
-        // The mirror device returns 0 while its cabin adapter is still connecting.
-        Object result = null;
-        if (BydDeviceHelper.isDiLink5AdapterReady(
-                context, mirrorDevice, "getCarCabinAdapterManager")) {
-            result = BydDeviceHelper.callMethod(
-                    mirrorDevice, "setAutoExternalRearMirrorFoldState", value);
-        } else {
-            logger.warn("setMirrorsFolded: cabin adapter is not ready — trying bodywork");
-        }
-        if (result instanceof Number && ((Number) result).intValue() == 0) {
-            logManualMirrorReadback(value);
-            return true;
-        }
-
         Object bodywork = bodyworkDevice;
         if (bodywork == null && bydContext != null) {
             bodywork = BydDeviceHelper.getDevice(
                     "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice", bydContext);
             if (bodywork != null) bodyworkDevice = bodywork;
         }
-        if (folded && drivingSafetyBlocked(DrivingSafetyGuard.GUARD_MIRROR_FOLD)) {
+        Object mirrorDevice = rearViewMirrorDevice;
+        if (mirrorDevice == null && bydContext != null) {
+            mirrorDevice = BydDeviceHelper.getDevice(
+                    BydConstants.REAR_VIEW_MIRROR_DEVICE_CLASS, bydContext);
+            if (mirrorDevice != null) rearViewMirrorDevice = mirrorDevice;
+        }
+        // Both devices write the same property; one press through whichever adapter is ready.
+        Object device;
+        String which;
+        if (BydDeviceHelper.isDiLink5AdapterReady(
+                context, bodywork, "getCarBodyManager")) {
+            device = bodywork;
+            which = "bodywork";
+        } else if (BydDeviceHelper.isDiLink5AdapterReady(
+                context, mirrorDevice, "getCarCabinAdapterManager")) {
+            device = mirrorDevice;
+            which = "rear-view mirror";
+        } else {
+            logger.warn("setMirrorsFolded: no DiLink 5 mirror adapter is ready");
             return false;
         }
-        result = BydDeviceHelper.callMethod(
-                bodywork, "setAutoExternalRearMirrorFoldState", value);
-        if (result instanceof Number && ((Number) result).intValue() == 0) {
-            logManualMirrorReadback(value);
-            return true;
-        }
-        return false;
+        final Object target = device;
+        final Object[] last = new Object[1];
+        boolean sent = DiLink5MirrorFold.run(new DiLink5MirrorFold.Car() {
+            @Override
+            public boolean blocked() {
+                return folded && drivingSafetyBlocked(DrivingSafetyGuard.GUARD_MIRROR_FOLD);
+            }
+
+            @Override
+            public Object send(int code) {
+                return BydDeviceHelper.callMethod(
+                        target, "setAutoExternalRearMirrorFoldState", code);
+            }
+
+            @Override
+            public Object release() {
+                return BydDeviceHelper.callMethodPastDeadline(
+                        target, "setAutoExternalRearMirrorFoldState", 0);
+            }
+
+            @Override
+            public Object position() {
+                last[0] = BydDeviceHelper.callGetter(
+                        target, "getAutoExternalRearMirrorFoldActionState");
+                return last[0];
+            }
+
+            @Override
+            public void pause(long ms) throws InterruptedException {
+                Thread.sleep(ms);
+            }
+        }, folded);
+        logger.info("setMirrorsFolded: DiLink 5 device=" + which + " want=" + value
+                + " lastPosition=" + last[0] + " sent=" + sent);
+        return sent;
     }
 
     private static boolean drivingSafetyBlocked(String guardKey) {
@@ -29833,6 +30213,13 @@ public class BydDataCollector {
     public boolean setSteerAssist(int mode) {
         if (isDiLink5Vehicle()) return setDiLink5SteerAssist(mode);
         if (settingDevice == null) return false;
+        // The DiLink 5 values belong to the head unit, not to the camera mode (#2556):
+        // a Sealion 7/D50F on the default mode still expects 2 comfort / 3 sport.
+        int rawMode = SteeringAssistValues.writeValue(mode, usesDiLink5SteeringValues());
+        if (rawMode < 0) {
+            logger.warn("setSteerAssis: mode " + mode + " is not available on this car");
+            return false;
+        }
         // Method name must match the SDK exactly — the earlier target string
         // "setSteerAssist" (with the trailing 't') resolved to nothing, so every
         // steering-mode command silently failed as NOT_SUPPORTED. The real
@@ -29861,10 +30248,13 @@ public class BydDataCollector {
         }
         try {
             if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
-            Object r = m.invoke(settingDevice, mode);
+            Object r = m.invoke(settingDevice, rawMode);
+            if (rawMode != mode) {
+                logger.info("setSteerAssis: mode " + mode + " sent as DiLink 5 value " + rawMode);
+            }
             return isSdkWriteSuccess(settingDevice, r, "setSteerAssis");
         } catch (Exception e) {
-            logger.warn("setSteerAssis(" + mode + ") failed: " + e.getMessage());
+            logger.warn("setSteerAssis(" + rawMode + ") failed: " + e.getMessage());
             return false;
         }
     }
@@ -30005,10 +30395,11 @@ public class BydDataCollector {
      * OEM firmware's own mapping: HAL {@code 1 → comfort(0)}, HAL {@code 2 → sport(1)}.
      */
     public int getSteerAssist() {
+        boolean diLink5Values = usesDiLink5SteeringValues();
         if (isDiLink5Vehicle()) {
             // DI5, car-tested: 2 = comfort, 3 = sport.
             int raw = readDiLink5Setting("getSteerAssis");
-            return raw == 2 ? 0 : raw == 3 ? 1 : -1;
+            return SteeringAssistValues.readMode(raw, true);
         }
         if (settingDevice == null) return -1;
         try {
@@ -30021,14 +30412,26 @@ public class BydDataCollector {
             Object r = m.invoke(settingDevice);
             if (!(r instanceof Number)) return -1;
             int hal = ((Number) r).intValue();
-            if (hal == 1) return 0;      // comfort
-            if (hal == 2) return 1;      // sport
-            return -1;                    // unknown / unavailable
+            return SteeringAssistValues.readMode(hal, diLink5Values);
         } catch (NoSuchMethodException nsme) {
             return -1;
         } catch (Exception e) {
             logger.debug("getSteerAssist failed: " + e.getMessage());
             return -1;
+        }
+    }
+
+    /** DiLink 5 steering-assist values on the head unit, even when the camera mode is default. */
+    private static boolean usesDiLink5SteeringValues() {
+        try {
+            return SteeringAssistValues.usesDiLink5Values(
+                    android.os.Build.MODEL,
+                    isDiLink5Vehicle(),
+                    com.overdrive.app.camera.dilink5.DiLink5Platform
+                            .hasDiLink5CameraHardware(),
+                    com.overdrive.app.camera.DiLink100Platform.isByd100f());
+        } catch (Throwable ignored) {
+            return isDiLink5Vehicle();
         }
     }
 
@@ -30041,7 +30444,7 @@ public class BydDataCollector {
 
     /** App level 1 = comfort, 2 = sport (the SDK's COMFORT = 1 is not one of the car's choices). */
     private boolean setDiLink5SteerAssist(int mode) {
-        int want = mode == 1 ? 2 : mode == 2 ? 3 : -1;
+        int want = SteeringAssistValues.writeValue(mode, true);
         if (want < 0) {
             logger.warn("setSteerAssis: mode " + mode + " is not available on DiLink 5");
             return false;

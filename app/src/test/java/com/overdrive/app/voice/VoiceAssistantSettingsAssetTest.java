@@ -32,10 +32,12 @@ public class VoiceAssistantSettingsAssetTest {
         assertTrue(html.contains("id=\"voiceRealtimeDirectFallback\""));
         assertTrue(html.contains("voice_assistant.direct_fallback_title"));
         assertTrue(html.contains("voice_assistant.direct_fallback_desc"));
-        // v=16: cloud voice readiness (v=15 live voice wording, v=14 push-to-talk reason, v=13 wake word switch, v=12 voice-match hint,
-        // v=9 confirm before forgetting voices, v=8 a trained voice per person, v=7 training over music, v=6 wake-word training,
-        // v=5 resume-media/location toggles, v=4 pause-media + mic select).
-        assertTrue(html.contains("../shared/voice-assistant.js?v=16"));
+        // v=18: shared recording input warning (v=17 assistant speaks-as, v=16 cloud voice readiness,
+        // v=15 live voice wording, v=14 push-to-talk reason,
+        // v=13 wake word switch, v=12 voice-match hint, v=9 confirm before forgetting voices, v=8 a trained voice per
+        // person, v=7 training over music, v=6 wake-word training, v=5 resume-media/location toggles, v=4 pause-media + mic select).
+        assertTrue(html.contains("../shared/voice-assistant.js?v=18"));
+        assertFalse(html.contains("voice-assistant.js?v=17"));
         assertFalse(html.contains("voice-assistant.js?v=14"));
         assertFalse(html.contains("voice-assistant.js?v=2"));
         assertFalse(html.contains("voice-assistant.js?v=3"));

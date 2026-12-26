@@ -160,6 +160,32 @@ async function main() {
         f.render([]);
         assert.strictEqual(f.revoked.length, 1);
     }
+    // Opening a clip keeps its poster alive, cancels downloads and resumes only pending cards.
+    for (const support of [true, false]) {
+        const f = fixture(support);
+        const cards = ['a', 'b', 'c'].map(key => f.card('/thumb/' + key));
+        f.render(cards);
+        f.requests[0].resolve(f.ok());
+        f.requests[1].resolve({ status: 202 });
+        await flush();
+        cards[0].img.onload();
+        f.ev._pauseThumbnails();
+        f.ev._activeRecording = { id: 'a' };
+        f.ev.loadThumbnailsAsync();
+        assert.strictEqual(f.liveUrls.size, 1);
+        assert.strictEqual(f.timers.size, 0);
+        assert.strictEqual(f.requests.length, 3);
+        if (support) assert(f.requests[2].options.signal.aborted);
+        f.ev._activeRecording = null;
+        f.ev.loadThumbnailsAsync();
+        assert.deepStrictEqual(f.requests.slice(3).map(r => r.url), ['/thumb/b', '/thumb/c']);
+        f.requests[2].resolve(f.ok());
+        await flush();
+        assert(!cards[2].img, 'the cancelled request cannot overwrite the resumed card');
+        f.requests[3].resolve({ status: 202 });
+        await flush();
+        assert.strictEqual(f.tick(), 1500, 'resuming keeps the previous retry count');
+    }
     // A long session must not accumulate successful blob URLs across pages.
     {
         const f = fixture(false);

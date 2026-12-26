@@ -7,7 +7,7 @@
 
     var t = window.SafeKeepCommon.t;
     var fmtBytes = window.SafeKeepCommon.fmtBytes;
-    var reasonText = window.SafeKeepCommon.reasonText;
+    var statusReason = window.SafeKeepCommon.statusReason;
 
     function el(id) { return document.getElementById('dashSafeKeep' + id); }
 
@@ -40,7 +40,7 @@
                 failed += number(b.failed);
             });
             var badDest = s.destinations.filter(function (d) {
-                return d && (d.state === 'needs_auth' || d.state === 'quota_full');
+                return d && (d.state === 'needs_auth' || d.state === 'quota_full' || d.state === 'auth_retry');
             })[0];
             if (failed || badDest) {
                 label = t('safekeep.badge_attention', 'CHECK');
@@ -57,7 +57,7 @@
                 label = t('safekeep.st_idle', 'Up to date');
                 dot = 'dot-good';
             }
-            reason = reasonText(badDest ? badDest.state : s.reason);
+            reason = statusReason(s, badDest ? badDest.state : s.reason, badDest);
             queue = t('safekeep.queue_title', 'Queue') + ': ' + BYD.units.num(count, 0);
             if (count) queue += ' · ' + t('safekeep.to_upload', '{size} to upload', { size: fmtBytes(bytes) });
             if (failed) queue += ' · ' + t('safekeep.n_failed', '{n} failed', { n: BYD.units.num(failed, 0) });
@@ -172,6 +172,9 @@
             if (document.hidden) stopTimer();
             else refresh();
         });
+        // Some background-opened tabs do not dispatch visibilitychange on first focus.
+        window.addEventListener('pageshow', refresh);
+        window.addEventListener('focus', refresh);
         refresh();
     }
 

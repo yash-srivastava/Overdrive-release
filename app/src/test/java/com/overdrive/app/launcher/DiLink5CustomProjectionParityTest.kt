@@ -102,29 +102,26 @@ class DiLink5CustomProjectionParityTest {
         assertTrue(method("recoverAtBootAttempt").contains("recoverInstrumentModeIfIdle()"))
     }
 
-    @Test fun aWindowSessionGoesHostedWithoutASecondSizeRequestOpenOrParkCheck() {
-        // Sealion 7: the stage's own window was not composed; the same session moves to the hosted path.
-        val entry = cast.substringAfter("fun hostCustomLayoutsOnHdmi(expectedGeneration: Long): Boolean {")
-            .substringBefore("\n    }")
-        // On the projection worker, so a stop's cleanup (also there) runs after it, never alongside.
-        assertTrue(entry.contains("operations.submit<Boolean> { hostWindowSession(expectedGeneration) }"))
-        val move = method("hostWindowSession")
-        for (never in listOf("raiseSize(", "DiLink5InstrumentFullSession.start(", "mayOpenNow()", "retryOpenAllowed()",
-                "isSupportedSelection(", "CarPlayClusterArbiter.start(", "startTarget(", "stopInternal(")) {
-            assertFalse("the hosted take-over must not call $never", move.contains(never))
+    @Test fun aSealion7HostedStartMakesItsDisplayBeforeBydsSizeRequest() {
+        // Sealion 7: the cluster shows a hosted start in this order. A window session moved to hosted in place had sent
+        // the size request before its hosted display existed, and was never shown; Custom Layouts now starts a fresh
+        // hosted session after a window this firmware does not show.
+        for (gone in listOf("hostCustomLayoutsOnHdmi", "hostWindowSession", "HOSTED_MOVE_WAIT_MS")) {
+            assertFalse("$gone is gone", cast.contains(gone))
         }
-        assertOrdered(move, "it.directWindow && it.sealion7Hdmi", "isLiveSession(it)",
-            "configureHostedProjectionTarget(", "if (!isLiveSession(window)) return false", "session = live",
-            "watchHdmiPanel(context, live)", "launchAndVerify(target, live.targetDisplayId, expectedGeneration)",
-            "restoreForSessionExceptDisplay(", "commitHostedTask(hosted", "commitHostedLeases(hosted",
-            "if (!isLiveSession(live)) return false", "withLiveSurfaceGeneration(live.hostedResourceGeneration)",
-            "pending = false", "startTaskGuardian(live, target)", "return true")
-        // A failure ends the session as a failed start does: instrument restored, hosted display released.
-        assertOrdered(move, "catch (t: Throwable)", "if (isCurrent(expectedGeneration, pkg))", "failCurrent(")
-        // The hosted placement commits the same ownership as a hosted start.
-        val start = method("startSession")
-        assertTrue(start.contains("if (activeTarget.transport == \"hosted\") commitHostedTask(activeTarget, pkg, expectedGeneration)"))
-        assertTrue(start.contains("if (activeTarget.transport == \"hosted\") commitHostedLeases(activeTarget, expectedGeneration)"))
+        assertOrdered(method("enableAndAwaitProjectionDisplay"), "if (Sealion7HdmiProjection.isEnabled(context))",
+            "DiLink5InstrumentFullSession.isSupportedSelection(expectedGeneration)",
+            "if (directWindow) return target.copy(transport = \"window\")",
+            "return configureHostedProjectionTarget(context, target, expectedGeneration, config)")
+        assertOrdered(method("configureHostedProjectionTarget"), "DiLink5HostedProjectionBridge.probeAppDisplay(",
+            "DiLink5HostedProjectionBridge.start(", "hosted panel=")
+        // The hosted display and the verified activity first, then the size request, the open, the CarPlay watch.
+        assertOrdered(method("startSession"), "enableAndAwaitProjectionDisplay(", "else launchAndVerify(",
+            "if (!launch.succeeded)", "if (activeTarget.transport == \"hosted\") commitHostedTask(activeTarget, pkg, expectedGeneration)",
+            "if (activeTarget.transport == \"hosted\") commitHostedLeases(activeTarget, expectedGeneration)",
+            "DiLink5InstrumentFullSession.raiseSize(context)", "DiLink5InstrumentFullSession.start(",
+            "phase = SessionPhase.ACTIVE", "CarPlayClusterArbiter.start(", "completeStart(expectedGeneration, success = true",
+            "remained foreground on OEM display", "if (!live.directWindow) startTaskGuardian(live, target)")
         // Relaunches are refused only while the session is still the window.
         assertTrue(cast.substringAfter("fun relaunchCustomLayouts(").substringBefore("\n    }").contains("!it.directWindow"))
     }

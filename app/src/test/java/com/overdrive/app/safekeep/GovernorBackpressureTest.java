@@ -110,6 +110,44 @@ public class GovernorBackpressureTest {
     }
 
     @Test
+    public void recorderWaitsReplanPromptlyForTwoMinutesThenBackOff() {
+        for (int idlePlans = 0; idlePlans <= 8; idlePlans++) {
+            assertEquals(5_000L, Engine.planDelayMs(idlePlans, 1));
+            assertEquals(5_000L, Engine.planDelayMs(idlePlans, Engine.RECORDER_RECHECKS));
+        }
+        for (int waits : new int[]{0, Engine.RECORDER_RECHECKS + 1}) {
+            assertEquals(30_000L, Engine.planDelayMs(0, waits));
+            assertEquals(60_000L, Engine.planDelayMs(1, waits));
+            assertEquals(120_000L, Engine.planDelayMs(8, waits));
+        }
+        assertTrue(Engine.waitsOnRecorder("recorder_busy"));
+        assertTrue(Engine.waitsOnRecorder("event_recording"));
+        for (String reason : new String[]{null, "waiting_wifi", "backoff", "paused_by_user", "too_hot"}) {
+            assertFalse(Engine.waitsOnRecorder(reason));
+        }
+    }
+
+    @Test
+    public void recorderRechecksKeepProtectionAndResumeWithoutIdleBackoff() {
+        Governor governor = new Governor();
+        UploadSignals.Snap s = new UploadSignals.Snap();
+        s.recorderTransition = true;
+        long now = 1_000;
+        String reason = governor.recorderBackpressure(s, 2, false, now);
+        assertEquals("recorder_busy", reason);
+        // A recorder still busy at the next poll renews its recovery hold.
+        now += Engine.planDelayMs(8, 1);
+        reason = governor.recorderBackpressure(s, 2, false, now);
+        assertEquals("recorder_busy", reason);
+        s.recorderTransition = false;
+        now += Engine.planDelayMs(8, 2);
+        reason = governor.recorderBackpressure(s, 2, false, now);
+        assertEquals("recorder_busy", reason);
+        now += Engine.planDelayMs(8, 3);
+        assertNull(governor.recorderBackpressure(s, 2, false, now));
+    }
+
+    @Test
     public void shortHoldsCanWaitInPlaceButRestrictedEventsAndTimeoutCannot() {
         UploadSignals.Snap s = activeEvent();
         assertTrue(Governor.canWaitForRecorder(s, 1, false, 10_999, 1_000));

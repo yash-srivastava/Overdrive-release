@@ -404,7 +404,7 @@
       "error": "⚠️ Lỗi: {0}"
     },
     "help": {
-      "text": "📖 *Lệnh*\n_OverDrive {0}_\n\n*Giám sát*\n`/start` - Bật giám sát\n`/stop` - Tắt giám sát\n`/status` - Trạng thái hệ thống\n\n*Sự kiện*\n`/events [giờ] [trang]` - Liệt kê bản ghi\n`/download <tệp>` - Tải video xuống\n\n*Daemon*\n`/daemons` - Liệt kê mọi daemon\n`/daemon <tên> start|stop`\n\n*Hệ thống*\n`/url` - URL tunnel\n`/update` - Kiểm tra cập nhật ứng dụng\n`/backup` - Xuất bản sao lưu cài đặt\n`/backup trips` - Sao lưu kèm lịch sử hành trình\n`/where` - Tôi đã đỗ xe ở đâu?\n`/help` - Tin nhắn này"
+      "text": "📖 *Lệnh*\n_OverDrive {0}_\n\n*Giám sát*\n`/start` - Bật giám sát\n`/stop` - Tắt giám sát\n`/status` - Trạng thái hệ thống\n\n*Sự kiện*\n`/events [giờ] [trang]` - Liệt kê bản ghi\n`/download <tệp>` - Tải video xuống\n\n*Daemon*\n`/daemons` - Liệt kê mọi daemon\n`/daemon <tên> start|stop`\n\n*Chế độ bảo dưỡng*\n`/service status|on [days]|off` - Đưa xe đi bảo dưỡng\n\n*Hệ thống*\n`/url` - URL tunnel\n`/update` - Kiểm tra cập nhật ứng dụng\n`/backup` - Xuất bản sao lưu cài đặt\n`/backup trips` - Sao lưu kèm lịch sử hành trình\n`/where` - Tôi đã đỗ xe ở đâu?\n`/help` - Tin nhắn này"
     },
     "parking": {
       "where": {

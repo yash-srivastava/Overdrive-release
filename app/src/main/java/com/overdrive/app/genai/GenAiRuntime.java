@@ -32,6 +32,7 @@ import java.util.function.BooleanSupplier;
 import okhttp3.Call;
 import okhttp3.ConnectionPool;
 import okhttp3.Dispatcher;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -64,7 +65,7 @@ public final class GenAiRuntime implements Closeable {
     private static final int MAX_STREAM_BYTES = 8 * 1024 * 1024;
     private static final int MAX_STREAM_LINE_BYTES = 1024 * 1024;
     private static final int MAX_STREAM_TEXT_CHARS = 128_000;
-    private static final int MAX_CONTEXT_CHARS = 48_000;
+    private static final int MAX_CONTEXT_CHARS = 52_000;
 
     // The embedded-in-a-vehicle-app persona alone was enough to make models decline
     // general questions, so the scope is now stated outright. Nothing here may give the
@@ -107,12 +108,18 @@ public final class GenAiRuntime implements Closeable {
             + "answer it, say so in one sentence.";
     // The search guide lists it as supporting web_search; used only when the configured
     // text model has rejected the tool.
-    private static final String WEB_SEARCH_FALLBACK_MODEL = "gpt-4.1-mini";
+    static final String WEB_SEARCH_FALLBACK_MODEL = "gpt-4.1-mini";
     private static final long WEB_SEARCH_TIMEOUT_MS = 20_000;
+    // The owner's own search server: a short call, within the voice turn's silence limit.
+    private static final long SEARXNG_TIMEOUT_MS = 10_000;
+    static final int MAX_SEARXNG_RESULTS = 6;
+    private static final int MAX_SEARXNG_ANSWERS = 2;
+    private static final int MAX_SEARXNG_TITLE_CHARS = 120;
+    private static final int MAX_SEARXNG_TEXT_CHARS = 300;
     private static final int MAX_WEB_SEARCH_ANSWER_CHARS = 1200;
-    // Free-tier keys get Google Search only on the 2.5 Flash family (one shared daily allowance);
-    // Gemini 3 and later have none there. Tried in order.
-    static final String[] GEMINI_SEARCH_MODELS = {"gemini-2.5-flash-lite", "gemini-2.5-flash"};
+    // 2.5 Flash-Lite still has free Google Search, but only for keys that used 2.5 before. Newer
+    // keys go on to 3.5 Flash-Lite, where search needs billing. Tried in order.
+    static final String[] GEMINI_SEARCH_MODELS = {"gemini-2.5-flash-lite", "gemini-3.5-flash-lite"};
     // Within the hands-free client's 12 s silence limit (VoiceEngine.CLOUD_STALL_MS).
     static final long GEMINI_SEARCH_BUDGET_MS = 10_000;
     static final long GEMINI_SEARCH_MIN_ATTEMPT_MS = 2_000;
@@ -299,8 +306,10 @@ public final class GenAiRuntime implements Closeable {
      * {@link #MAX_CONTEXT_TOOL_ROUNDS} rounds of the read-only context tool, each answered in the
      * provider's own tool-result format. After the last round, or when the provider refuses a
      * follow-up, one request without tools carries the results as attached context. An HTTP 400 to
-     * a first request with tools drops the context tool, then web search; the model is not offered
-     * the dropped tool again once the request without it succeeds.
+     * a first request with tools drops one tool and retries; with Google Search grounding that is
+     * search first, restoring it if the context tool alone is refused too, so a refused combination
+     * never disables the context tool. The model is not offered a dropped tool again once the
+     * request without it succeeds.
      */
     static JSONObject runTurn(
             GenAiConfig config, JSONArray messages, JSONObject context,
@@ -315,6 +324,8 @@ public final class GenAiRuntime implements Closeable {
         StringBuilder text = new StringBuilder();
         String id = "";
         JSONObject usage = null;
+        JSONArray citations = new JSONArray();
+        JSONArray searchSuggestions = new JSONArray();
         boolean followUpRefused = false;
         String dropped = null;
         GenAiException refusal = null;
@@ -337,6 +348,20 @@ public final class GenAiRuntime implements Closeable {
                     logger.warn("Provider refused the context tool result for model " + config.model
                             + "; answering with the fetched context attached: " + e.getMessage());
                     followUpRefused = true;
+                } else if ("search".equals(dropped) && tool) {
+                    // Context alone was refused too: it, not search, is the culprit.
+                    tool = false;
+                    search = true;
+                    dropped = "contextProven";
+                    refusal = e;
+                } else if ("contextProven".equals(dropped) && search) {
+                    search = false;
+                    dropped = "both";
+                    refusal = e;
+                } else if (tool && search && hasGoogleSearch(request)) {
+                    search = false;
+                    dropped = "search";
+                    refusal = e;
                 } else if (tool) {
                     tool = false;
                     dropped = "context";
@@ -348,8 +373,13 @@ public final class GenAiRuntime implements Closeable {
                 }
                 continue;
             }
-            if ("context".equals(dropped)) rememberContextToolRejected(config, refusal);
-            if ("search".equals(dropped)) rememberSearchRejected(config, refusal);
+            if ("context".equals(dropped) || "contextProven".equals(dropped)
+                    || "both".equals(dropped)) {
+                rememberContextToolRejected(config, refusal);
+            }
+            if ("search".equals(dropped) || "both".equals(dropped)) {
+                rememberSearchRejected(config, refusal);
+            }
             dropped = null;
             if (!round.text.isEmpty()) {
                 if (text.length() > 0) text.append("\n\n");
@@ -357,12 +387,15 @@ public final class GenAiRuntime implements Closeable {
             }
             if (!round.id.isEmpty()) id = round.id;
             usage = addUsage(usage, round.usage);
+            appendUnique(citations, round.citations);
+            appendUnique(searchSuggestions, round.searchSuggestions);
             if (last || !tool || round.calls.isEmpty()) {
                 if (round.text.trim().isEmpty()) {
                     throw failure(503, "empty_provider_response", "err_empty_text",
                             "The provider returned no text.");
                 }
-                return turnResult(config, text.toString(), id, usage);
+                return turnResult(config, text.toString(), id, usage,
+                        citations, searchSuggestions);
             }
             if (cancellation != null && cancellation.isCancelled()) throw cancelledException();
             answerContextCalls(round, fetcher);
@@ -434,7 +467,8 @@ public final class GenAiRuntime implements Closeable {
     }
 
     private static JSONObject turnResult(
-            GenAiConfig config, String text, String id, JSONObject usage)
+            GenAiConfig config, String text, String id, JSONObject usage,
+            JSONArray citations, JSONArray searchSuggestions)
             throws GenAiException {
         try {
             JSONObject result = new JSONObject()
@@ -444,10 +478,28 @@ public final class GenAiRuntime implements Closeable {
                     .put("model", config.model);
             if (!id.isEmpty()) result.put("requestId", id);
             if (usage != null) result.put("usage", usage);
+            if (citations.length() > 0 || searchSuggestions.length() > 0) {
+                result.put("grounding", new JSONObject()
+                        .put("citations", citations)
+                        .put("searchSuggestions", searchSuggestions));
+            }
             return result;
         } catch (Exception e) {
             throw failure(500, "response_build_failed", "err_response_build",
                     "Could not build the assistant response.");
+        }
+    }
+
+    /** Grounding metadata from each round, de-duplicated by exact JSON value. */
+    private static void appendUnique(JSONArray target, JSONArray values) {
+        for (int i = 0; values != null && i < values.length(); i++) {
+            Object value = values.opt(i);
+            String encoded = String.valueOf(value);
+            boolean seen = false;
+            for (int j = 0; j < target.length(); j++) {
+                if (encoded.equals(String.valueOf(target.opt(j)))) seen = true;
+            }
+            if (!seen) target.put(value);
         }
     }
 
@@ -502,6 +554,15 @@ public final class GenAiRuntime implements Closeable {
                 && "provider_error".equals(e.code);
     }
 
+    private static boolean hasGoogleSearch(ProviderRequest request) {
+        JSONArray tools = request.body.optJSONArray("tools");
+        for (int i = 0; tools != null && i < tools.length(); i++) {
+            JSONObject tool = tools.optJSONObject(i);
+            if (tool != null && "google_search".equals(str(tool, "type"))) return true;
+        }
+        return false;
+    }
+
     private static void rememberSearchRejected(GenAiConfig config, GenAiException e) {
         SEARCH_REJECTED.add(modelKey(config));
         logger.warn("Provider rejected the web search tool for model " + config.model
@@ -519,14 +580,22 @@ public final class GenAiRuntime implements Closeable {
     }
 
     /**
-     * One web search for a realtime session through OpenAI's own search tool — the Realtime
-     * API accepts only function and MCP tools. Uses the configured text model, retried once
-     * on {@link #WEB_SEARCH_FALLBACK_MODEL} when that model rejects the tool. Gemini keys
-     * search with Google Search grounding instead ({@link #geminiWebSearch}).
+     * One web search for a realtime session, on the configured text provider. The search itself
+     * is in {@link #webSearch(GenAiConfig, String, Cancellation)}.
      */
     public JSONObject webSearch(String query, Cancellation cancellation)
             throws GenAiException {
-        GenAiConfig config = GenAiConfig.fromUnifiedConfig();
+        return webSearch(GenAiConfig.fromUnifiedConfig(), query, cancellation);
+    }
+
+    /**
+     * One web search through OpenAI's own search tool — the Realtime API accepts only function
+     * and MCP tools — with {@code config}'s text model, retried once on
+     * {@link #WEB_SEARCH_FALLBACK_MODEL} when that model rejects the tool. Gemini keys search
+     * with Google Search grounding instead ({@link #geminiWebSearch}).
+     */
+    private JSONObject webSearch(GenAiConfig config, String query, Cancellation cancellation)
+            throws GenAiException {
         if (config.enabled && config.isConfigured()
                 && GenAiConfig.PROVIDER_GEMINI.equals(config.provider)) {
             return geminiWebSearch(config, query, cancellation);
@@ -617,7 +686,8 @@ public final class GenAiRuntime implements Closeable {
         if (last.status == 429) {
             try {
                 return new JSONObject().put("status", "failed")
-                        .put("detail", "The free web search allowance of this API key is used up for now.");
+                        .put("detail", "This API key has no web search allowance left for now, "
+                                + "or needs billing for web search.");
             } catch (Exception e) {
                 throw last;
             }
@@ -896,14 +966,25 @@ public final class GenAiRuntime implements Closeable {
                 .post(RequestBody.create(providerRequest.body.toString(), JSON));
         addAuthentication(config, request);
         addCustomHeaders(config, request);
+        return executeRequest(request.build(), requestGeneration, cancellation,
+                callTimeoutMs, (httpStatus, parsed) -> providerRefusal(
+                        mapProviderStatus(httpStatus), parsed, httpStatus, config.apiKey));
+    }
 
+    /**
+     * The shared one-call path of {@link #execute} and {@link #searxngSearch}: the request is
+     * already built, so only its headers differ. {@code statuses} reads a non-2xx answer.
+     */
+    private JSONObject executeRequest(Request request,
+            long requestGeneration, Cancellation cancellation, long callTimeoutMs,
+            StatusMapper statuses) throws GenAiException {
         Call call;
         synchronized (clientLock) {
             ensureGenerationMatches(requestGeneration);
             if (cancellation != null && cancellation.isCancelled()) {
                 throw cancelledException();
             }
-            call = getOrCreateClientLocked().newCall(request.build());
+            call = getOrCreateClientLocked().newCall(request);
             if (callTimeoutMs > 0) {
                 call.timeout().timeout(callTimeoutMs, TimeUnit.MILLISECONDS);
             }
@@ -918,8 +999,7 @@ public final class GenAiRuntime implements Closeable {
             String raw = readBoundedBody(response.body());
             JSONObject parsed = parseObject(raw);
             if (!response.isSuccessful()) {
-                throw providerRefusal(mapProviderStatus(response.code()),
-                        parsed, response.code(), config.apiKey);
+                throw statuses.refusal(response.code(), parsed);
             }
             if (parsed == null) {
                 throw failure(503, "invalid_provider_response", "err_invalid_json",
@@ -1009,6 +1089,165 @@ public final class GenAiRuntime implements Closeable {
         return execute(base, new ProviderRequest(
                         endpoint(base.baseUrl, "/v1/chat/completions"), payload),
                 generation.get(), cancellation, 45_000L);
+    }
+
+    /** One web search for cloud voice, sent only to the owner's search provider with its own key. */
+    public JSONObject cloudWebSearch(String query, Cancellation cancellation)
+            throws GenAiException {
+        GenAiConfig config = requireCloudVoiceConfig();
+        CloudSearchSettings search = config.cloudVoice.search;
+        if (CloudSearchSettings.PROVIDER_SEARXNG.equals(search.provider)) {
+            if (!search.isConfigured()) {
+                throw new GenAiException(409, "web_search_unavailable",
+                        "Web search is not set up.");
+            }
+            return searxngSearch(search.baseUrl, query, cancellation);
+        }
+        GenAiConfig target = config.searchTarget();
+        if (target == null) {
+            throw new GenAiException(409, "web_search_unavailable",
+                    "Web search is not set up.");
+        }
+        return webSearch(target, query, cancellation);
+    }
+
+    /**
+     * One search on the owner's own SearXNG server: a plain GET with no key and no custom
+     * header, so nothing of the AI provider crosses to it. A search server answers as
+     * {@link #searxngResult}.
+     */
+    JSONObject searxngSearch(String baseUrl, String query, Cancellation cancellation)
+            throws GenAiException {
+        Request request;
+        try {
+            String root = baseUrl == null ? "" : baseUrl.trim();
+            while (root.endsWith("/")) root = root.substring(0, root.length() - 1);
+            HttpUrl base = HttpUrl.parse(root);
+            if (base == null) {
+                throw new GenAiException(400, "invalid_request",
+                        "The search server address is invalid.");
+            }
+            HttpUrl url = base.newBuilder()
+                    .addPathSegment("search")
+                    .addQueryParameter("q", query == null ? "" : query)
+                    .addQueryParameter("format", "json")
+                    .build();
+            request = new Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "OverDrive/GenAI")
+                    .get()
+                    .build();
+        } catch (GenAiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new GenAiException(400, "invalid_request",
+                    "The search server address is invalid.");
+        }
+        return searxngResult(executeRequest(request, generation.get(), cancellation,
+                SEARXNG_TIMEOUT_MS, (httpStatus, parsed) -> searxngRefusal(httpStatus)));
+    }
+
+    /** How a call's non-2xx answer is read: the AI providers and SearXNG differ. */
+    private interface StatusMapper {
+        GenAiException refusal(int httpStatus, JSONObject parsed);
+    }
+
+    /** The search server's own refusals; it has no key, so a 403 is JSON turned off. */
+    private static GenAiException searxngRefusal(int httpStatus) {
+        if (httpStatus == 403) {
+            return new GenAiException(503, "search_server_json_off",
+                    "The search server does not allow JSON results.");
+        }
+        if (httpStatus == 429) {
+            return new GenAiException(429, "search_server_busy",
+                    "The search server is limiting requests.");
+        }
+        return new GenAiException(503, "provider_error",
+                "The search server returned an error.");
+    }
+
+    /**
+     * The spoken shape of a SearXNG reply: at most six results with their title, site, text
+     * and date, plus at most two direct answers. A result with neither title nor text is
+     * dropped; nothing usable is a "no_result". The shapes come from the search server, so
+     * every text is trimmed and bounded before it is spoken.
+     */
+    static JSONObject searxngResult(JSONObject response) throws GenAiException {
+        JSONArray results = new JSONArray();
+        JSONArray answers = new JSONArray();
+        try {
+            JSONArray rawResults = response == null ? null : response.optJSONArray("results");
+            for (int i = 0; rawResults != null && i < rawResults.length()
+                    && results.length() < MAX_SEARXNG_RESULTS; i++) {
+                JSONObject raw = rawResults.optJSONObject(i);
+                if (raw == null) continue;
+                String title = searxngText(str(raw, "title"));
+                String text = searxngText(str(raw, "content"));
+                if (title.isEmpty() && text.isEmpty()) continue;
+                JSONObject result = new JSONObject();
+                result.put("title", bound(title, MAX_SEARXNG_TITLE_CHARS));
+                String site = searxngSite(str(raw, "url"));
+                if (!site.isEmpty()) result.put("site", site);
+                result.put("text", bound(text, MAX_SEARXNG_TEXT_CHARS));
+                String date = str(raw, "publishedDate").trim();
+                if (!date.isEmpty()) {
+                    result.put("date", date.length() <= 10 ? date : date.substring(0, 10));
+                }
+                results.put(result);
+            }
+            JSONArray rawAnswers = response == null ? null : response.optJSONArray("answers");
+            for (int i = 0; rawAnswers != null && i < rawAnswers.length()
+                    && answers.length() < MAX_SEARXNG_ANSWERS; i++) {
+                Object raw = rawAnswers.opt(i);
+                String answer = "";
+                if (raw instanceof JSONObject) {
+                    answer = searxngText(str((JSONObject) raw, "answer"));
+                } else if (raw != null && !JSONObject.NULL.equals(raw)) {
+                    answer = searxngText(String.valueOf(raw));
+                }
+                if (!answer.isEmpty()) {
+                    answers.put(bound(answer, MAX_SEARXNG_TEXT_CHARS));
+                }
+            }
+        } catch (Exception e) {
+            throw new GenAiException(500, "response_build_failed",
+                    "Could not build the search result.");
+        }
+        try {
+            // An answer on its own is still useful, so only nothing at all is a no_result.
+            if (results.length() == 0 && answers.length() == 0) {
+                return new JSONObject().put("status", "no_result")
+                        .put("detail", "The search found nothing useful.");
+            }
+            JSONObject out = new JSONObject().put("status", "ok").put("results", results);
+            if (answers.length() > 0) out.put("answers", answers);
+            return out;
+        } catch (Exception e) {
+            throw new GenAiException(500, "response_build_failed",
+                    "Could not build the search result.");
+        }
+    }
+
+    /** Whitespace collapsed and trimmed; JSON null is "". */
+    private static String searxngText(String raw) {
+        return raw == null ? "" : raw.replaceAll("\\s+", " ").trim();
+    }
+
+    /** The host of a result URL, without "www."; "" when it cannot be read. */
+    private static String searxngSite(String raw) {
+        String host = hostOf(raw == null ? null : raw.trim());
+        if (host == null || host.isEmpty()) return "";
+        host = host.toLowerCase(java.util.Locale.ROOT);
+        return host.startsWith("www.") ? host.substring(4) : host;
+    }
+
+    /** At most {@code max} chars, never splitting a surrogate pair. */
+    private static String bound(String text, int max) {
+        if (text == null || text.length() <= max) return text == null ? "" : text;
+        int end = max;
+        if (Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        return text.substring(0, end);
     }
 
     /** Cloud voice must be ready before a speech call; the same not-configured failure as text. */
@@ -1342,18 +1581,10 @@ public final class GenAiRuntime implements Closeable {
         }
     }
 
-    private ProviderRequest buildProviderRequest(
-            GenAiConfig config, JSONArray messages, String instructions,
-            boolean stream, String schemaName, JSONObject schema)
-            throws GenAiException {
-        return buildProviderRequest(config, messages, instructions, stream,
-                schemaName, schema, false, false, null);
-    }
-
     /**
      * {@code webSearch} attaches the provider's own web-search tool to a free-form request
-     * (never to a structured one). Only OpenAI's is wired: Gemini text grounding would
-     * have to render Google's search suggestions, which this UI does not.
+     * (never to a structured one). Gemini's is opt-in because it can consume search
+     * allowance; its citations and Search Suggestions are returned for the UI to render.
      * {@code contextTool} offers the read-only context tool the same way, and {@code rounds}
      * are the turn's earlier responses with their tool results.
      */
@@ -1389,9 +1620,14 @@ public final class GenAiRuntime implements Closeable {
                         .put("store", false);
                 applyStructuredOutput(
                         config.provider, body, schemaName, schema);
-                if (offerContext) {
-                    body.put("tools", new JSONArray().put(contextToolDefinition(config.provider)));
+                JSONArray tools = new JSONArray();
+                if (webSearch && schemaName == null
+                        && config.geminiTextGroundingEnabled
+                        && !SEARCH_REJECTED.contains(modelKey(config))) {
+                    tools.put(new JSONObject().put("type", "google_search"));
                 }
+                if (offerContext) tools.put(contextToolDefinition(config.provider));
+                if (tools.length() > 0) body.put("tools", tools);
                 appendRounds(config.provider, body.getJSONArray("input"), rounds);
                 return new ProviderRequest(
                         endpoint(config.baseUrl, "/v1beta/interactions"), body);
@@ -1512,6 +1748,13 @@ public final class GenAiRuntime implements Closeable {
         out.id = str(json, "id");
         out.usage = json.optJSONObject("usage") != null
                 ? json.optJSONObject("usage") : json.optJSONObject("usageMetadata");
+        if (GenAiConfig.PROVIDER_GEMINI.equals(provider)) {
+            JSONObject grounding = geminiGrounding(json);
+            JSONArray parsedCitations = grounding.optJSONArray("citations");
+            JSONArray parsedSuggestions = grounding.optJSONArray("searchSuggestions");
+            if (parsedCitations != null) out.citations = parsedCitations;
+            if (parsedSuggestions != null) out.searchSuggestions = parsedSuggestions;
+        }
         try {
             if (GenAiConfig.PROVIDER_ANTHROPIC.equals(provider)
                     || GenAiConfig.PROVIDER_GEMINI.equals(provider)) {
@@ -1586,6 +1829,88 @@ public final class GenAiRuntime implements Closeable {
             out.calls.clear();
         }
         return out;
+    }
+
+    /**
+     * Citations and Google's unmodified Search Suggestions HTML from an Interactions
+     * response (with the generateContent shape as a fallback). Suggestions must be
+     * displayed with a grounded answer, so they are passed through exactly as received.
+     */
+    static JSONObject geminiGrounding(JSONObject json) {
+        JSONArray citations = new JSONArray();
+        JSONArray suggestions = new JSONArray();
+        try {
+            JSONArray steps = json == null ? null : json.optJSONArray("steps");
+            for (int i = 0; steps != null && i < steps.length(); i++) {
+                JSONObject step = steps.optJSONObject(i);
+                if (step == null) continue;
+                if ("google_search_result".equals(str(step, "type"))) {
+                    JSONArray results = step.optJSONArray("result");
+                    JSONObject single = step.optJSONObject("result");
+                    if (results == null && single != null) {
+                        results = new JSONArray().put(single);
+                    }
+                    for (int j = 0; results != null && j < results.length(); j++) {
+                        JSONObject result = results.optJSONObject(j);
+                        String html = str(result, "search_suggestions");
+                        if (!html.isEmpty()) appendUnique(suggestions,
+                                new JSONArray().put(html));
+                    }
+                    String html = str(step, "search_suggestions");
+                    if (!html.isEmpty()) appendUnique(suggestions,
+                            new JSONArray().put(html));
+                }
+                JSONArray stepNotes = step.optJSONArray("annotations");
+                for (int j = 0; stepNotes != null && j < stepNotes.length(); j++) {
+                    JSONObject note = stepNotes.optJSONObject(j);
+                    if (note == null || !"url_citation".equals(str(note, "type"))) continue;
+                    String url = str(note, "url");
+                    if (url.startsWith("https://") || url.startsWith("http://")) {
+                        appendUnique(citations, new JSONArray().put(new JSONObject()
+                                .put("title", str(note, "title")).put("url", url)));
+                    }
+                }
+                JSONArray content = step.optJSONArray("content");
+                for (int j = 0; content != null && j < content.length(); j++) {
+                    JSONObject part = content.optJSONObject(j);
+                    JSONArray notes = part == null ? null : part.optJSONArray("annotations");
+                    for (int k = 0; notes != null && k < notes.length(); k++) {
+                        JSONObject note = notes.optJSONObject(k);
+                        if (note == null || !"url_citation".equals(str(note, "type"))) continue;
+                        String url = str(note, "url");
+                        if (url.startsWith("https://") || url.startsWith("http://")) {
+                            appendUnique(citations, new JSONArray().put(new JSONObject()
+                                    .put("title", str(note, "title"))
+                                    .put("url", url)));
+                        }
+                    }
+                }
+            }
+            JSONArray candidates = json == null ? null : json.optJSONArray("candidates");
+            for (int i = 0; candidates != null && i < candidates.length(); i++) {
+                JSONObject candidate = candidates.optJSONObject(i);
+                JSONObject metadata = candidate == null ? null
+                        : candidate.optJSONObject("groundingMetadata");
+                if (metadata == null) continue;
+                JSONObject entry = metadata.optJSONObject("searchEntryPoint");
+                String html = str(entry, "renderedContent");
+                if (!html.isEmpty()) appendUnique(suggestions, new JSONArray().put(html));
+                JSONArray chunks = metadata.optJSONArray("groundingChunks");
+                for (int j = 0; chunks != null && j < chunks.length(); j++) {
+                    JSONObject chunk = chunks.optJSONObject(j);
+                    JSONObject web = chunk == null ? null : chunk.optJSONObject("web");
+                    String url = str(web, "uri");
+                    if (url.startsWith("https://") || url.startsWith("http://")) {
+                        appendUnique(citations, new JSONArray().put(new JSONObject()
+                                .put("title", str(web, "title")).put("url", url)));
+                    }
+                }
+            }
+            return new JSONObject().put("citations", citations)
+                    .put("searchSuggestions", suggestions);
+        } catch (Exception e) {
+            return new JSONObject();
+        }
     }
 
     private static String callId(int round, int index) {
@@ -2088,6 +2413,8 @@ public final class GenAiRuntime implements Closeable {
         String text = "";
         String id = "";
         JSONObject usage;
+        JSONArray citations = new JSONArray();
+        JSONArray searchSuggestions = new JSONArray();
         final List<ToolCall> calls = new ArrayList<>();
         /** The model's output as the provider takes it back in a follow-up request. */
         final JSONArray output = new JSONArray();
@@ -2168,11 +2495,72 @@ public final class GenAiRuntime implements Closeable {
                 String type = str(event, "event_type");
                 JSONObject step = event.optJSONObject("step");
                 JSONObject delta = event.optJSONObject("delta");
-                if ("step.start".equals(type) && step != null && index >= 0) {
-                    parts.put(index, new JSONObject(step.toString()));
-                } else if ("step.delta".equals(type) && delta != null && parts.containsKey(index)) {
+                if (("step.start".equals(type) || "step.stop".equals(type)
+                        || "step.done".equals(type) || "step.completed".equals(type))
+                        && step != null && index >= 0) {
+                    JSONObject previous = parts.get(index);
+                    JSONObject kept = new JSONObject(step.toString());
+                    // A closing step may omit pieces streamed earlier; keep them.
+                    if (previous != null) {
+                        Iterator<String> keys = previous.keys();
+                        while (keys.hasNext()) {
+                            String key = keys.next();
+                            if (!kept.has(key)) kept.put(key, previous.get(key));
+                        }
+                    }
+                    parts.put(index, kept);
+                } else if ("step.delta".equals(type) && delta != null) {
+                    if (!parts.containsKey(index) && index >= 0) {
+                        // A delta can arrive without its step.start; keep its payload.
+                        parts.put(index, new JSONObject().put("type",
+                                "google_search_result".equals(str(delta, "type"))
+                                        || delta.has("result")
+                                        || delta.has("search_suggestions")
+                                        ? "google_search_result" : "model_output"));
+                    }
+                    if (!parts.containsKey(index)) return;
                     String kind = str(delta, "type");
                     JSONObject started = parts.get(index);
+                    JSONArray annotations = delta.optJSONArray("annotations");
+                    if (annotations != null) {
+                        JSONArray kept = started.optJSONArray("annotations");
+                        if (kept == null) started.put("annotations", kept = new JSONArray());
+                        for (int i = 0; i < annotations.length(); i++) {
+                            kept.put(annotations.opt(i));
+                        }
+                    }
+                    // Search Suggestions can stream in the delta, not the started step.
+                    JSONArray results = delta.optJSONArray("result");
+                    JSONObject single = delta.optJSONObject("result");
+                    if (results == null && single != null) {
+                        results = new JSONArray().put(single);
+                    }
+                    if (results != null) {
+                        JSONArray keptResults = started.optJSONArray("result");
+                        if (keptResults == null) {
+                            started.put("result", keptResults = new JSONArray());
+                        }
+                        for (int i = 0; i < results.length(); i++) {
+                            keptResults.put(results.opt(i));
+                        }
+                    }
+                    String suggestions = str(delta, "search_suggestions");
+                    if (!suggestions.isEmpty()) {
+                        started.put("search_suggestions", suggestions);
+                    }
+                    JSONArray deltaContent = delta.optJSONArray("content");
+                    for (int i = 0; deltaContent != null && i < deltaContent.length(); i++) {
+                        JSONObject part = deltaContent.optJSONObject(i);
+                        JSONArray notes = part == null ? null
+                                : part.optJSONArray("annotations");
+                        if (notes != null) {
+                            JSONArray kept = started.optJSONArray("annotations");
+                            if (kept == null) {
+                                started.put("annotations", kept = new JSONArray());
+                            }
+                            for (int j = 0; j < notes.length(); j++) kept.put(notes.opt(j));
+                        }
+                    }
                     if ("text".equals(kind)) fragment(index, "text").append(str(delta, "text"));
                     if ("arguments_delta".equals(kind)) {
                         fragment(index, "arguments").append(str(delta, "arguments"));
@@ -2286,8 +2674,12 @@ public final class GenAiRuntime implements Closeable {
                     if ("model_output".equals(type)) {
                         if (partText.isEmpty() && part.optJSONArray("content") == null) continue;
                         if (!partText.isEmpty()) {
-                            part.put("content", new JSONArray().put(new JSONObject()
-                                    .put("type", "text").put("text", partText)));
+                            JSONObject textPart = new JSONObject()
+                                    .put("type", "text").put("text", partText);
+                            // On the text only: the step goes back to Gemini in the next round.
+                            Object annotations = part.remove("annotations");
+                            if (annotations instanceof JSONArray) textPart.put("annotations", annotations);
+                            part.put("content", new JSONArray().put(textPart));
                         }
                     }
                     if (!arguments.trim().isEmpty()) part.put("arguments", objectOrEmpty(arguments));

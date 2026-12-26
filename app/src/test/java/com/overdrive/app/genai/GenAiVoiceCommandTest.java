@@ -300,6 +300,17 @@ public class GenAiVoiceCommandTest {
     }
 
     @Test
+    public void theToolDescriptionNamesTurningTheWholeCarOff() throws Exception {
+        String description = GenAiVoiceCommand.openAiTool().getString("description");
+        assertTrue(description.contains("vehicle.power_off"));
+        assertTrue(description.contains("the car itself asks for a yes first"));
+        // "Stop the engine" on a parked hybrid can mean EV mode, so the description must not
+        // name the engine or the motor as the power-off trigger.
+        assertTrue(!description.contains("the engine or the motor"));
+        assertTrue(!description.contains("call it at once instead of asking"));
+    }
+
+    @Test
     public void theToolTellsTheModelToCarryANewlyNamedMapIntoTheConfirmation() throws Exception {
         String description = GenAiVoiceCommand.openAiTool().getString("description");
         assertTrue(description.contains("the same fields and its confirm_token"));

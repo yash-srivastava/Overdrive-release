@@ -646,7 +646,7 @@ public class CameraDaemon {
         try {
             log("Cluster transport: "
                     + com.overdrive.app.camera.dilink5.ClusterTransport
-                            .refresh());
+                            .refresh() + ", build " + android.os.Build.VERSION.INCREMENTAL);
         } catch (Throwable t) {
             log("Cluster transport resolution failed: " + t.getMessage());
         }
@@ -681,6 +681,7 @@ public class CameraDaemon {
         // Global exception handler - NEVER let the daemon die from uncaught exceptions
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
             if (!(throwable instanceof ThreadDeath)) {
+                com.overdrive.app.diagnostics.DebugTrace.fatal(throwable);
                 log("FATAL: Uncaught exception in " + thread.getName() + ": " + throwable);
                 Throwable current = throwable;
                 int depth = 0;
@@ -863,6 +864,8 @@ public class CameraDaemon {
         com.overdrive.app.camera.BydCameraViewWatch.start();
         // OverDrive steps back while BYD's camera view is up, and non-critical work waits out the ACC-on start-up.
         com.overdrive.app.priority.ReversePriority.start();
+        // The small rear view over BYD's reverse screen; nothing runs unless it's turned on.
+        com.overdrive.app.camera.rearview.ReverseRearView.sync();
 
         try {
             com.overdrive.app.launcher.ClusterAppDensity.recoverAtBoot();
@@ -873,6 +876,11 @@ public class CameraDaemon {
             com.overdrive.app.launcher.ClusterLayouts.recoverAtBoot();
         } catch (Throwable failure) {
             log("Cluster layout boot recovery unavailable: " + failure.getClass().getSimpleName());
+        }
+        try {
+            com.overdrive.app.launcher.DiLink5ClusterCast.finishD50fCastAtBoot();
+        } catch (Throwable failure) {
+            log("D50F cluster recovery unavailable: " + failure.getClass().getSimpleName());
         }
         // Custom Layouts: owner of its cluster session in this process only; idle costs nothing.
         try {
@@ -4026,6 +4034,13 @@ public class CameraDaemon {
                     com.overdrive.app.geo.GeoCache.getInstance().flushNow();
                 } catch (Exception e) {
                     log("Shutdown hook: GeoCache flush error: " + e.getMessage());
+                }
+                // Automation run history writes are coalesced the same way; keep the runs
+                // (e.g. a car-off rule) that finished just before this shutdown.
+                try {
+                    com.overdrive.app.automation.AutomationRunHistory.flushIfLoaded();
+                } catch (Exception e) {
+                    log("Shutdown hook: automation run history flush error: " + e.getMessage());
                 }
 
                 // 1.6 Stop the OEM Dashcam pipeline outright. Pano's stop()
@@ -8844,6 +8859,7 @@ public class CameraDaemon {
         }
 
         log("ACC state changed: " + (accIsOff ? "OFF (entering sentry)" : "ON (exiting sentry)"));
+        DaemonThreads.accChanged(accIsOff);
         com.overdrive.app.telenav.DeferredNavManager.onAccStateChanged(accIsOff);
         try {
             com.overdrive.app.briefing.daemon.TripBriefingService.get().onAccChanged(!accIsOff);
@@ -9632,6 +9648,10 @@ public class CameraDaemon {
         try {
             // R: OverDrive steps back for BYD's camera view (posts and returns).
             com.overdrive.app.priority.ReversePriority.onGear(gear);
+        } catch (Throwable ignored) {}
+        try {
+            // R: the small rear view over BYD's reverse screen, when it's turned on (posts and returns).
+            com.overdrive.app.camera.rearview.ReverseRearView.onGear(gear);
         } catch (Throwable ignored) {}
         try {
             com.overdrive.app.briefing.daemon.DaemonBriefingEnv.onGear(gear);

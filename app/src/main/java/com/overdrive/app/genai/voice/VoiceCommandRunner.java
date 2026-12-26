@@ -3,6 +3,7 @@ package com.overdrive.app.genai.voice;
 import com.overdrive.app.genai.GenAiVoiceCommand;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.StepUpGate;
+import com.overdrive.app.voice.daemon.VoiceConfirmations;
 import com.overdrive.app.voice.daemon.VoiceIntentExecutor;
 
 import org.json.JSONException;
@@ -55,6 +56,11 @@ final class VoiceCommandRunner implements VoiceChat.Commands {
         this.stepUpExempt = stepUpExempt;
         this.timeoutMs = timeoutMs;
         this.executor = executor;
+    }
+
+    @Override
+    public void driverTurn() {
+        VoiceConfirmations.driverTurn(sessionId);
     }
 
     @Override

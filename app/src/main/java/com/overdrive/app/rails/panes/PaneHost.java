@@ -96,6 +96,8 @@ public final class PaneHost {
     private int clientUid = -1;
     /** panefit: the attached launcher lays its panes' layers out by their fit (contract 2). */
     private boolean clientFits;
+    /** panesize: the attached launcher sends the owner's Size per app (contract 3). */
+    private boolean clientSizes;
     @Nullable private IBinder.DeathRecipient death;
     private long clientGoneAt;
     private int launcherTask = -1;
@@ -177,7 +179,8 @@ public final class PaneHost {
             if (clientVersion < 1) return PanesContract.ERR_INCOMPATIBLE;
             int uid = Binder.getCallingUid();
             boolean fits = clientVersion >= PanesContract.VERSION_FIT;
-            return call(() -> attachClient(cb, uid, fits), PanesContract.ERR_UNAVAILABLE);
+            boolean sizes = clientVersion >= PanesContract.VERSION_SIZE;
+            return call(() -> attachClient(cb, uid, fits, sizes), PanesContract.ERR_UNAVAILABLE);
         }
 
         @Override
@@ -327,6 +330,20 @@ public final class PaneHost {
                 if (p != null) p.setFit(packageName, mode);
             });
         }
+
+        @Override
+        public void setSize(int paneId, String packageName, int percent) {
+            if (!RailsExtensions.callerAllowed("panes.setSize")) return;
+            // panesize: a package name the launcher knows (OverDrive Map's included), and a Size the owner can choose
+            if (packageName == null || !new PaneApp(packageName, null).valid() || !PaneFit.sizeChoosable(percent)) {
+                return;
+            }
+            int uid = Binder.getCallingUid();
+            post(() -> {
+                Pane p = owned(paneId, uid);
+                if (p != null) p.setSize(packageName, percent);
+            });
+        }
     };
 
     private void post(Runnable r) {
@@ -357,11 +374,11 @@ public final class PaneHost {
 
     // ── Host thread ──────────────────────────────────────────────────────────────────────────────────────────────
 
-    private int attachClient(IPaneCallback cb, int uid, boolean fits) {
+    private int attachClient(IPaneCallback cb, int uid, boolean fits, boolean sizes) {
         IBinder b = cb.asBinder();
         IPaneCallback old = callback;
         if (old != null && old.asBinder() == b) {
-            fitClient(fits);
+            fitClient(fits, sizes);
             return PanesContract.OK;
         }
         dropClient();
@@ -375,16 +392,20 @@ public final class PaneHost {
         death = d;
         clientUid = uid;
         clientGoneAt = 0L;
-        fitClient(fits);
+        fitClient(fits, sizes);
         logger.info("Launcher attached to panes: uid " + uid + " (" + panes.size() + " pane(s) kept"
-                + (fits ? ", fits panes" : "") + ")");
+                + (fits ? ", fits panes" : "") + (sizes ? ", sizes apps" : "") + ")");
         return PanesContract.OK;
     }
 
-    /** panefit: the attached launcher does (or doesn't) lay layers out by their fit; every pane follows. Host thread. */
-    private void fitClient(boolean fits) {
+    /**
+     * panefit: the attached launcher does (or doesn't) lay layers out by their fit; panesize: and sends the owner's
+     * Size per app. Every pane follows. Host thread.
+     */
+    private void fitClient(boolean fits, boolean sizes) {
         clientFits = fits;
-        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).setFitAware(fits);
+        clientSizes = sizes;
+        for (int i = 0; i < panes.size(); i++) panes.valueAt(i).setAware(fits, sizes);
     }
 
     private void dropClient() {
@@ -446,7 +467,7 @@ public final class PaneHost {
         Context ctx = shell();
         if (ctx == null) return PanesContract.ERR_UNAVAILABLE;
         Pane p = new Pane(nextId++, spec, uid, handler, ctx, this);
-        p.setFitAware(clientFits); // panefit
+        p.setAware(clientFits, clientSizes); // panefit, panesize
         panes.put(p.id, p);
         if (!p.create(spec)) {
             panes.remove(p.id);

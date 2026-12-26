@@ -259,7 +259,7 @@ class GlassTheme private constructor(val night: Boolean, val spec: GlassThemeSpe
     }
 }
 
-/** Colour maths shared by the widgets. All inputs and outputs are ARGB ints. */
+/** Colour maths shared by the widgets. All inputs and outputs are ARGB ints (plain bit maths, so it runs on the JVM too). */
 object GlassColor {
     fun alpha(c: Int, a: Float): Int = (c and 0x00FFFFFF) or ((a.coerceIn(0f, 1f) * 255f).roundToInt() shl 24)
 
@@ -268,17 +268,17 @@ object GlassColor {
 
     fun mix(a: Int, b: Int, t: Float): Int {
         val k = t.coerceIn(0f, 1f)
-        return Color.argb(
-            (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * k).roundToInt(),
-            (Color.red(a) + (Color.red(b) - Color.red(a)) * k).roundToInt(),
-            (Color.green(a) + (Color.green(b) - Color.green(a)) * k).roundToInt(),
-            (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * k).roundToInt(),
-        )
+        fun ch(shift: Int): Int {
+            val x = a ushr shift and 0xFF
+            return (x + ((b ushr shift and 0xFF) - x) * k).roundToInt()
+        }
+        return (ch(24) shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 
-    fun lighten(c: Int, t: Float) = mix(c, alpha(Color.WHITE, Color.alpha(c) / 255f), t)
-    fun darken(c: Int, t: Float) = mix(c, alpha(Color.BLACK, Color.alpha(c) / 255f), t)
+    fun lighten(c: Int, t: Float) = mix(c, alpha(Color.WHITE, (c ushr 24) / 255f), t)
+    fun darken(c: Int, t: Float) = mix(c, alpha(Color.BLACK, (c ushr 24) / 255f), t)
 
+    private const val OPAQUE = 0xFF shl 24
     private val hslA = FloatArray(3)
     private val hslB = FloatArray(3)
 
@@ -304,7 +304,7 @@ object GlassColor {
     fun hue(c: Int): Float { toHsl(c, hslA); return hslA[0] }
 
     private fun toHsl(c: Int, out: FloatArray) {
-        val r = Color.red(c) / 255f; val g = Color.green(c) / 255f; val b = Color.blue(c) / 255f
+        val r = (c shr 16 and 0xFF) / 255f; val g = (c shr 8 and 0xFF) / 255f; val b = (c and 0xFF) / 255f
         val mx = max(r, max(g, b)); val mn = min(r, min(g, b)); val l = (mx + mn) / 2f
         if (mx == mn) { out[0] = 0f; out[1] = 0f; out[2] = l; return }
         val d = mx - mn
@@ -320,6 +320,6 @@ object GlassColor {
     private fun fromHsl(h: Float, s: Float, l: Float): Int {
         val a = s * min(l, 1f - l)
         fun f(n: Float): Float { val k = (n + h / 30f) % 12f; return l - a * max(-1f, min(k - 3f, min(9f - k, 1f))) }
-        return Color.rgb((f(0f) * 255f).roundToInt(), (f(8f) * 255f).roundToInt(), (f(4f) * 255f).roundToInt())
+        return OPAQUE or ((f(0f) * 255f).roundToInt() shl 16) or ((f(8f) * 255f).roundToInt() shl 8) or (f(4f) * 255f).roundToInt()
     }
 }

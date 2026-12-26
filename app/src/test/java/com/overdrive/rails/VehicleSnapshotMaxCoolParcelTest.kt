@@ -41,13 +41,14 @@ class VehicleSnapshotMaxCoolParcelTest {
         a.writeGroups(p, VehicleSnapshot.GROUP_CLIMATE)
         val full = p.marshall()
         val b = roundTrip { q ->
-            // the header, then the section with its last int (maxCool) dropped and its length a word shorter
+            // the header, then the section cut after the seat fitments: maxCool and what came after it (seat-levels'
+            // four seat tops, climate-vents' 27) dropped, its length that many words shorter
             val r = Parcel.obtain()
             r.unmarshall(full, 0, full.size)
             r.setDataPosition(0)
             q.writeLong(r.readLong()); q.writeLong(r.readLong()); q.writeInt(r.readInt())
             val len = r.readInt()
-            val body = IntArray((len - 4) / 4) { r.readInt() }
+            val body = IntArray((len - 4 * AFTER_FITMENTS) / 4) { r.readInt() }
             val start = ParcelGroups.begin(q)
             for (x in body) q.writeInt(x)
             ParcelGroups.end(q, start)
@@ -61,5 +62,13 @@ class VehicleSnapshotMaxCoolParcelTest {
         val a = VehicleSnapshot().apply { maxCool = VehicleSnapshot.NO }
         val b = a.copy().apply { maxCool = VehicleSnapshot.YES }
         assertEquals(VehicleSnapshot.GROUP_CLIMATE, b.differingGroups(a))
+    }
+
+    private companion object {
+        /**
+         * The ints the CLIMATE section writes after the seat fitments: maxCool, the four seat tops, then the air vents
+         * (fitted, two modes, four and four angles, sixteen reach limits).
+         */
+        const val AFTER_FITMENTS = 5 + 27
     }
 }

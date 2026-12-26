@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.assistant_title">Assistant - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/theme.js?v=15"></script>
     <script src="../shared/app-shell.js?v=42"></script>
     <script>
         window.OT_TABS = [
@@ -186,6 +186,19 @@
         .ai-result-meta {
             margin-top: 6px; color: var(--on-surface-variant);
             font-size: var(--fs-caption); font-variant-numeric: tabular-nums;
+        }
+        .ai-grounding { margin-top: 10px; }
+        .ai-grounding-sources { display: flex; flex-wrap: wrap; }
+        .ai-grounding-sources a {
+            margin: 0 8px 8px 0; padding: 3px 10px;
+            border-radius: var(--radius-full);
+            color: var(--primary); background: var(--primary-soft);
+            font-size: var(--fs-caption); font-weight: 600;
+            text-decoration: none; overflow-wrap: anywhere;
+        }
+        .ai-search-suggestions {
+            display: block; width: 100%; min-height: 64px;
+            border: 0; background: transparent;
         }
         .ai-result-actions {
             display: flex; flex-wrap: wrap; margin: 12px 0 -8px;
@@ -979,6 +992,19 @@
                                 </div>
                             </div>
 
+                            <div class="setting-row" id="genAiGeminiGroundingRow" style="display:none;">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="genai.gemini_grounding_title">Google Search grounding in text chat</div>
+                                    <div class="setting-desc" data-i18n="genai.gemini_grounding_desc">Off by default. When on, Gemini may search Google for current facts in text chat and show citations and Google Search Suggestions. Searches can use your API key's search allowance or paid quota, and one message may search more than once. A free key may need billing turned on first.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="genAiGeminiTextGroundingEnabled">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+
                             <div class="ai-form-grid" style="margin-top:16px;">
                                 <div class="md-field">
                                     <div class="md-field-box">
@@ -1068,6 +1094,20 @@
                                                 <label class="md-label" for="genAiTtsVoice" data-i18n="genai.voice_name">Voice</label>
                                             </div>
                                         </div>
+                                        <div class="md-field wide">
+                                            <div class="md-field-box">
+                                                <textarea class="md-input md-textarea" id="genAiTtsInstructions" rows="3" maxlength="500" placeholder=" "></textarea>
+                                                <label class="md-label" for="genAiTtsInstructions" data-i18n="genai.voice_style">Speaking style (optional)</label>
+                                            </div>
+                                            <span class="md-supporting" data-i18n="genai.voice_style_hint">How the voice should speak, for example calm and a little slower, or with a local accent. Up to 500 characters. Some speech models ignore it, such as tts-1.</span>
+                                        </div>
+                                        <div class="md-field">
+                                            <div class="md-field-box">
+                                                <input class="md-input" id="genAiChatTemperature" type="number" min="0" max="2" step="0.1" inputmode="decimal" placeholder=" ">
+                                                <label class="md-label" for="genAiChatTemperature" data-i18n="genai.chat_temperature">Chat temperature (optional)</label>
+                                            </div>
+                                            <span class="md-supporting" data-i18n="genai.chat_temperature_hint">From 0 to 2. Lower gives steadier answers and car commands, higher gives more varied chat. Leave blank to use the model's default. Some models refuse it, and the provider's error then shows as it does for a wrong model name.</span>
+                                        </div>
                                         <span class="md-supporting" data-i18n="genai.voice_hint">Fill in all three to talk with the assistant hands-free in the car through this provider. Your recorded speech is sent to it.</span>
                                     </div>
                                     <details class="ai-voice-advanced">
@@ -1101,6 +1141,34 @@
                                             <span class="md-supporting" id="genAiTtsKeyHint" data-i18n="genai.key_keep">Leave blank to keep the saved key.</span>
                                         </div>
                                     </details>
+                                    <div class="ai-form-grid" style="margin-top:16px;">
+                                        <div class="md-field">
+                                            <div class="md-field-box">
+                                                <select class="md-input" id="genAiSearchProvider">
+                                                    <option value="" data-i18n="genai.voice_search_off">Off</option>
+                                                    <option value="openai">OpenAI</option>
+                                                    <option value="gemini">Google Gemini</option>
+                                                    <option value="searxng">SearXNG</option>
+                                                </select>
+                                                <label class="md-label" for="genAiSearchProvider" data-i18n="genai.voice_search">Web search (optional)</label>
+                                            </div>
+                                            <span class="md-supporting" data-i18n="genai.voice_search_hint">Lets the hands-free assistant look things up online, such as news, prices and opening hours. The search words go to this provider, and searches can use your key's allowance or paid quota. Without a key, or an address for SearXNG, web search stays off.</span>
+                                        </div>
+                                        <div class="md-field" id="genAiSearchKeyField" hidden>
+                                            <div class="md-field-box">
+                                                <input class="md-input" id="genAiSearchApiKey" type="password" maxlength="8192" autocomplete="off" placeholder=" ">
+                                                <label class="md-label" for="genAiSearchApiKey" data-i18n="genai.voice_search_key">Web search API key</label>
+                                            </div>
+                                            <span class="md-supporting" id="genAiSearchKeyHint" data-i18n="genai.key_keep">Leave blank to keep the saved key.</span>
+                                        </div>
+                                        <div class="md-field wide" id="genAiSearchUrlField" hidden>
+                                            <div class="md-field-box">
+                                                <input class="md-input" id="genAiSearchBaseUrl" type="url" maxlength="2048" placeholder=" ">
+                                                <label class="md-label" for="genAiSearchBaseUrl" data-i18n="genai.voice_search_url">SearXNG address</label>
+                                            </div>
+                                            <span class="md-supporting" data-i18n="genai.voice_search_url_hint">The address of your own SearXNG server, with its JSON format turned on. No key is needed. Use HTTPS, or HTTP on your home network.</span>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
 
@@ -1256,6 +1324,17 @@
                                 </div>
                                 <div class="md-field">
                                     <div class="md-field-box">
+                                        <select class="md-input" id="voiceSpeaksAs" disabled>
+                                            <option value="unspecified" data-i18n="voice_assistant.speaks_as_unspecified">Not specified</option>
+                                            <option value="male" data-i18n="voice_assistant.speaks_as_male">Male</option>
+                                            <option value="female" data-i18n="voice_assistant.speaks_as_female">Female</option>
+                                        </select>
+                                        <label class="md-label" for="voiceSpeaksAs" data-i18n="voice_assistant.speaks_as">Assistant speaks as</label>
+                                    </div>
+                                    <span class="md-supporting" data-i18n="voice_assistant.speaks_as_hint">Sets how the assistant refers to itself in languages that mark the speaker's gender, such as Thai or Portuguese. Used by the hands-free cloud voice.</span>
+                                </div>
+                                <div class="md-field">
+                                    <div class="md-field-box">
                                         <select class="md-input" id="voiceCommandLanguage" disabled>
                                             <option value="" data-i18n="voice_assistant.command_language_auto">Automatic (follow the app language)</option>
                                             <option value="en" data-i18n="voice_assistant.command_language_en">English</option>
@@ -1279,7 +1358,7 @@
                                 </div>
                                 <div class="md-field wide">
                                     <div class="md-field-box">
-                                        <select class="md-input" id="voiceMicSource" disabled>
+                                        <select class="md-input" id="voiceMicSource" aria-describedby="voiceMicSourceHint voiceMicSourceRecordingHint" disabled>
                                             <option value="mic" data-i18n="voice_assistant.mic_source_mic">Standard microphone</option>
                                             <option value="voice_recognition" data-i18n="voice_assistant.mic_source_voice_recognition">Voice recognition</option>
                                             <option value="voice_communication" data-i18n="voice_assistant.mic_source_voice_communication">Voice communication (echo cancelling)</option>
@@ -1287,7 +1366,8 @@
                                         </select>
                                         <label class="md-label" for="voiceMicSource" data-i18n="voice_assistant.mic_source">Microphone input (experimental)</label>
                                     </div>
-                                    <span class="md-supporting" data-i18n="voice_assistant.mic_source_hint">Voice communication may let the car cancel its own speakers so the wake word is heard over music. Try it if OverDrive misses you while media plays.</span>
+                                    <span class="md-supporting" id="voiceMicSourceHint" data-i18n="voice_assistant.mic_source_hint">Voice communication may let the car cancel its own speakers so the wake word is heard over music. Try it if OverDrive misses you while media plays.</span>
+                                    <span class="md-supporting" id="voiceMicSourceRecordingHint" data-i18n="voice_assistant.mic_source_recording_hint">Voice recognition and Voice communication share their microphone input with Cabin Audio recordings. Voice processing may change how saved clips sound. If recordings sound muffled, try Standard microphone while parked and compare; this also changes the shared input for the assistant and live listening.</span>
                                 </div>
                             </div>
 
@@ -1424,10 +1504,10 @@
     <div id="toastContainer" class="toast-container"></div>
 
     <script src="../shared/auth.js?v=20"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/genai.js?v=25"></script>
-    <script src="../shared/voice-assistant.js?v=16"></script>
+    <script src="../shared/genai.js?v=29"></script>
+    <script src="../shared/voice-assistant.js?v=18"></script>
     <script src="../shared/trip-briefing.js?v=3"></script>
     <script>
         function toggleSidebar() {

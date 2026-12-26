@@ -39,6 +39,12 @@ public final class ParkingStore {
 
     private final String jdbcUrl;
     private volatile Connection connection;
+    // A store file that no longer opens is replaced at open; the original stays in <db>.corrupt-<ms>/.
+    private final com.overdrive.app.storage.H2StoreSalvage storeSalvage;
+    private final String dbPath;
+    private final boolean oneCall;
+    // Held by a one-call store while it is open, so no repair moves the file under it.
+    private java.util.concurrent.locks.ReentrantReadWriteLock heldPath;
     // Dead-store reopen state, guarded by this.
     private static final long HEAL_COOLDOWN_NANOS = 10_000_000_000L;
     private boolean ownerClosed;
@@ -51,11 +57,32 @@ public final class ParkingStore {
 
     public ParkingStore() { this(defaultJdbcUrl()); }
 
-    public ParkingStore(String jdbcUrl) { this.jdbcUrl = jdbcUrl; }
+    public ParkingStore(String jdbcUrl) { this(jdbcUrl, false); }
+
+    /**
+     * A store for one request on one thread while the feature is off: it never repairs the file, shares
+     * it with other such reads, and stays away (open fails) while a store holds it to open or repair it.
+     */
+    public static ParkingStore forOneCall(String jdbcUrl) { return new ParkingStore(jdbcUrl, true); }
+
+    private ParkingStore(String jdbcUrl, boolean oneCall) {
+        this.jdbcUrl = jdbcUrl;
+        String prefix = "jdbc:h2:file:";
+        dbPath = jdbcUrl != null && jdbcUrl.startsWith(prefix)
+                ? jdbcUrl.substring(prefix.length()).split(";", 2)[0] : null;
+        this.oneCall = oneCall;
+        // An in-memory store has no file to replace.
+        storeSalvage = dbPath == null || oneCall ? null : new com.overdrive.app.storage.H2StoreSalvage(dbPath, logger);
+    }
 
     // ==================== LIFECYCLE ====================
 
     public synchronized boolean open() {
+        return open(true);
+    }
+
+    /** {@code repair}: false for heals, which a stop may interrupt; a file that needs repair waits for the next start. */
+    private boolean open(boolean repair) {
         ownerClosed = false;
         if (isOpen()) return true;
         try {
@@ -64,18 +91,36 @@ public final class ParkingStore {
             logger.error("H2 driver not found", e);
             return false;
         }
-        try {
-            connection = com.overdrive.app.storage.H2CommitPoint.wrap(
-                    DriverManager.getConnection(jdbcUrl, "sa", ""));
-            try (Statement st = connection.createStatement()) {
-                st.execute("SET CACHE_SIZE 1024");
+        if (oneCall && dbPath != null && heldPath == null) {
+            java.util.concurrent.locks.ReentrantReadWriteLock lock = com.overdrive.app.storage.H2StoreSalvage.pathLock(dbPath);
+            // A zero-timeout tryLock respects a store waiting to open or repair, unlike the plain one.
+            boolean got;
+            try {
+                got = lock.readLock().tryLock(0, java.util.concurrent.TimeUnit.NANOSECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                got = false;
             }
-            createTables();
+            if (!got) return false;
+            heldPath = lock;
+        }
+        try {
+            com.overdrive.app.storage.H2StoreSalvage.Opener<Connection> opener = () -> {
+                connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                        DriverManager.getConnection(jdbcUrl, "sa", ""));
+                try (Statement st = connection.createStatement()) {
+                    st.execute("SET CACHE_SIZE 1024");
+                }
+                createTables();
+                return connection;
+            };
+            connection = storeSalvage != null && repair ? storeSalvage.open(opener, this::closeQuietly) : opener.open();
             healPending = false;
             return true;
         } catch (Exception e) {
             logger.error("Parking store open failed: " + e.getMessage());
             closeQuietly();
+            releasePath();
             return false;
         }
     }
@@ -84,6 +129,7 @@ public final class ParkingStore {
         ownerClosed = true;
         healPending = false;
         closeQuietly();
+        releasePath();
     }
 
     public synchronized boolean isOpen() {
@@ -94,6 +140,12 @@ public final class ParkingStore {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    private void releasePath() {
+        java.util.concurrent.locks.ReentrantReadWriteLock lock = heldPath;
+        heldPath = null;
+        if (lock != null && lock.getReadHoldCount() > 0) lock.readLock().unlock();
     }
 
     private void closeQuietly() {
@@ -152,7 +204,7 @@ public final class ParkingStore {
                 + com.overdrive.app.storage.H2StoreFaults.describe(failure));
         closeQuietly();
         healPending = false;   // else open() sees isOpen() and skips the reopen
-        boolean reopened = open();
+        boolean reopened = open(false);
         healPending = !reopened;
         // Stamped after the attempt; retryAfterHeal clears it again if the retry finds the store healthy.
         healAttempted = true;
@@ -223,6 +275,10 @@ public final class ParkingStore {
                     + " ON parking_sessions(started_ms DESC)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_parking_sessions_ended"
                     + " ON parking_sessions(ended_ms)");
+
+            // Sessions the owner deleted: their folders go even when a late write brings one back.
+            st.execute("CREATE TABLE IF NOT EXISTS parking_deleted ("
+                    + "session_id VARCHAR(48) PRIMARY KEY, deleted_ms BIGINT NOT NULL)");
 
             st.execute("CREATE TABLE IF NOT EXISTS parking_neighbours ("
                     + "id IDENTITY PRIMARY KEY,"
@@ -370,6 +426,34 @@ public final class ParkingStore {
         }
     }
 
+    /** Whether the owner deleted this session; null when the store could not answer. */
+    public synchronized Boolean isDeleted(String sessionId) {
+        if (sessionId == null) return Boolean.FALSE;
+        try (PreparedStatement ps = conn().prepareStatement(
+                "SELECT 1 FROM parking_deleted WHERE session_id=?")) {
+            ps.setString(1, sessionId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        } catch (Exception e) {
+            if (healDeadStore(e)) return retryAfterHeal(() -> isDeleted(sessionId));
+            logger.warn("isDeleted failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** Drops deletion records written with a set clock before {@code beforeMs}; unset-clock ones stay. */
+    public synchronized void forgetDeletedBefore(long beforeMs) {
+        try (PreparedStatement ps = conn().prepareStatement(
+                "DELETE FROM parking_deleted WHERE deleted_ms >= ? AND deleted_ms < ?")) {
+            ps.setLong(1, ParkingSession.CLOCK_FLOOR_MS);
+            ps.setLong(2, beforeMs);
+            ps.executeUpdate();
+        } catch (Exception e) {
+            logger.warn("forgetDeletedBefore failed: " + e.getMessage());
+        }
+    }
+
     /** The most recent session that has not been closed, or null. */
     public synchronized ParkingSession getOpenSession() {
         try (PreparedStatement ps = conn().prepareStatement(
@@ -443,6 +527,12 @@ public final class ParkingStore {
     public synchronized boolean deleteSession(String sessionId) {
         if (sessionId == null) return false;
         try {
+            try (PreparedStatement ps = conn().prepareStatement(
+                    "MERGE INTO parking_deleted (session_id, deleted_ms) KEY(session_id) VALUES (?, ?)")) {
+                ps.setString(1, sessionId);
+                ps.setLong(2, System.currentTimeMillis());
+                ps.executeUpdate();
+            }
             try (PreparedStatement ps = conn().prepareStatement(
                     "DELETE FROM parking_neighbours WHERE session_id=?")) {
                 ps.setString(1, sessionId);

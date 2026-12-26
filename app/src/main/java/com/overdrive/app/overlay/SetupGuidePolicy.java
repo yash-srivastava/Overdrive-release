@@ -16,15 +16,15 @@ final class SetupGuidePolicy {
 
     /** The automatic re-apply as the guide sees it. */
     enum Reapply {
-        /** Not opted in, or no BYD dialog to drive on this car. */
+        /** Not opted in, or no BYD dialog to drive on this car (DiLink 5: no earlier install had the step). */
         OFF,
         /** Re-applied for this install. */
         DONE,
-        /** Out of attempts for this install. */
+        /** Out of attempts for this install (DiLink 5: the launch's apply failed). */
         GAVE_UP,
-        /** Its service is connected and it will run. */
+        /** Its service is connected and it will run (DiLink 5: the launch's apply is running). */
         ACTING,
-        /** Its service isn't connected (yet). */
+        /** Its service isn't connected (yet) (DiLink 5: the launch's apply hasn't started yet). */
         CONNECTING
     }
 

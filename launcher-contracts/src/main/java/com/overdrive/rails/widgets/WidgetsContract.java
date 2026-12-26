@@ -19,9 +19,11 @@ public final class WidgetsContract {
      * control tiles: the car values core reads asked for by key (IRailsWidgets.setValueKeys, WidgetsState.SECTION_VALUES),
      * this car's controls (IRailsWidgets.controlsJson) and their run (IRailsWidgets.runControl). 9 (audiosrc): the car's
      * audio sources and the one playing (WidgetsState.SECTION_AUDIO, {@link #INTEREST_AUDIO}, {@link #INTEREST_AUDIO_PICKER})
-     * and the switch between them ({@link #ACTION_AUDIO_SOURCE}).
+     * and the switch between them ({@link #ACTION_AUDIO_SOURCE}). 10 (updnotice): the newer OverDrive release core offers
+     * for the home's update notice and its install's progress (WidgetsState.SECTION_UPDATE), and the install itself
+     * ({@link #ACTION_UPDATE}). 11 (climate-vents): {@link #INTEREST_AIR_VENTS}.
      */
-    public static final int VERSION = 9;
+    public static final int VERSION = 11;
 
     // ── Interest: what the launcher shows, so core reads those parts more often ──────────────────────────────────
     /** The charging screen is up: the session's figures every few seconds. */
@@ -95,6 +97,14 @@ public final class WidgetsContract {
      * a source changes while it stays open. An older core ignores it.
      */
     public static final int INTEREST_AUDIO_PICKER = 1 << 10;
+
+    /**
+     * climate-vents (version 11): a climate panel is open on a car that may have electric front vents. While the car is
+     * on, core then reads the vents (whether the car has them, each side's mode, each vent's direction) into the vehicle
+     * snapshot's CLIMATE section every couple of seconds, and again after a vent command; otherwise it reads none. An
+     * older core ignores it.
+     */
+    public static final int INTEREST_AIR_VENTS = 1 << 11;
 
     // the catalog's keys of each group, in the order WidgetsState carries them
     private static final String[] PEDAL_KEYS = {"accel_pct", "brake_pct", "motor_front_rpm", "motor_rear_rpm"};
@@ -214,6 +224,67 @@ public final class WidgetsContract {
     public static final int ACTION_AUDIO_SOURCE = 11;
     /** audiosrc: {@link #ACTION_AUDIO_SOURCE}'s arg: play it (switch to it), pause, next, previous. */
     public static final int AUDIO_PLAY = 0, AUDIO_PAUSE = 1, AUDIO_NEXT = 2, AUDIO_PREVIOUS = 3;
+    /**
+     * updnotice: installs the OverDrive release WidgetsState.updateVersion offers, {@code text} that version (arg 0), the
+     * way the main app's Update button does it (core downloads, verifies and installs it, then starts again as the new
+     * version). Only while the car is parked and that version is still the one core offers. CONFIRMED once the install
+     * is under way (or one already was: its progress follows in WidgetsState.SECTION_UPDATE); REVERTED with
+     * CommandResult.REASON_BLOCKED while not parked, REASON_INVALID for another version, REASON_FAILED when it couldn't
+     * start (WidgetsState.updateMessage then says why). Version 10.
+     */
+    public static final int ACTION_UPDATE = 12;
+
+    // ── updnotice: the update offer (version 10) ─────────────────────────────────────────────────────────────────
+    /** The longest line of what's new, and the longest message, sent in WidgetsState.SECTION_UPDATE. */
+    public static final int UPDATE_LINE_MAX = 96;
+    public static final int UPDATE_MESSAGE_MAX = 160;
+
+    /** Whether {@code version} can be an offered release's: 1..4 numbers of 1..4 digits, dotted ("73.1"). */
+    public static boolean validUpdateVersion(String version) {
+        if (version == null || version.isEmpty() || version.length() > 19) return false;
+        int parts = 1;
+        int digits = 0;
+        for (int i = 0; i < version.length(); i++) {
+            char c = version.charAt(i);
+            if (c == '.') {
+                if (digits == 0 || ++parts > 4) return false;
+                digits = 0;
+            } else if (c >= '0' && c <= '9') {
+                if (++digits > 4) return false;
+            } else {
+                return false;
+            }
+        }
+        return digits > 0;
+    }
+
+    /**
+     * {@code s} as one plain line of at most {@code max} characters: spaces, tabs, line breaks and control characters
+     * become single spaces, the ends are trimmed, and a longer one ends in "…"; null for nothing left.
+     */
+    public static String updateText(String s, int max) {
+        if (s == null || max < 1) return null;
+        StringBuilder b = new StringBuilder(Math.min(s.length(), max + 1));
+        boolean gap = false;
+        for (int i = 0; i < s.length() && b.length() <= max; i++) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c) || Character.isISOControl(c)) {
+                gap = b.length() > 0;
+                continue;
+            }
+            if (gap) {
+                b.append(' ');
+                gap = false;
+            }
+            b.append(c);
+        }
+        if (b.length() == 0) return null;
+        if (b.length() <= max) return b.toString();
+        int cut = max - 1;
+        if (Character.isHighSurrogate(b.charAt(cut - 1))) cut--; // never half a pair
+        while (cut > 0 && b.charAt(cut - 1) == ' ') cut--;
+        return b.substring(0, cut) + "…";
+    }
 
     // ── The head unit's radios (version 7) ───────────────────────────────────────────────────────────────────────
     /** {@link #ACTION_RADIO}'s radios, by the names core's radio actions use. */
@@ -291,6 +362,7 @@ public final class WidgetsContract {
             case ACTION_STATUS_OVERLAY: return "status-overlay";
             case ACTION_RADIO: return "radio";
             case ACTION_AUDIO_SOURCE: return "audio-source";
+            case ACTION_UPDATE: return "update";
             default: return "action-" + action;
         }
     }

@@ -618,14 +618,35 @@ public final class VehicleCommandRouter {
         public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_VEHICLE_POWER; }
     }
 
-    /** Vehicle power off (local remote-key frame). Never while moving; the guard cannot be disabled. */
+    /**
+     * Vehicle power off. The default instance is the local remote-key frame and is never sent
+     * while moving. A car with no local remote-key rail (DiLink 5) uses the BYD cloud's
+     * one-click shutdown instead: {@code cloudOnly} keeps the SDK leg out of it entirely, while
+     * the same motion gate and guard key apply, so it is never sent unless the car is parked.
+     */
     public static final class VehiclePowerOffCommand extends VehicleCommand {
+        private final boolean cloudOnly;
+        public VehiclePowerOffCommand() { this(false); }
+        public VehiclePowerOffCommand(boolean cloudOnly) { this.cloudOnly = cloudOnly; }
         public String name() { return "vehicle-power-off"; }
-        public Capability sdkCapability() { return Capability.REQUIRED; }
-        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public Capability cloudCapability() { return cloudOnly ? Capability.REQUIRED : Capability.NONE; }
+        public Capability sdkCapability() { return cloudOnly ? Capability.NONE : Capability.REQUIRED; }
+        public RoutePreference defaultPreference() {
+            return cloudOnly ? RoutePreference.CLOUD_ONLY : RoutePreference.SDK_ONLY;
+        }
+        public CloudOutcome executeViaCloud(BydCloudClient client, String vin) throws Exception {
+            return cloudOnly
+                    ? remoteCommand(client, vin, "TURNOFFENGINE", null)
+                    : CloudOutcome.unsupported();
+        }
         public boolean executeViaSdk(BydDataCollector c) {
+            if (cloudOnly) return false;
             return com.overdrive.app.byd.RemoteKeyControl.powerOff(c.getRuntimeContext());
         }
+        public CloudCapabilities.Feature cloudFeature() {
+            return cloudOnly ? CloudCapabilities.Feature.POWER_OFF : CloudCapabilities.Feature.NONE;
+        }
+        public boolean requiresKnownCloudFeature() { return cloudOnly; }
         public MotionSafety motionSafety() { return MotionSafety.BLOCK_WHILE_MOVING; }
         public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_VEHICLE_POWER; }
     }
@@ -834,8 +855,12 @@ public final class VehicleCommandRouter {
         public final boolean enabled;
         public BatteryHeatCommand(boolean on) { this.enabled = on; }
         public String name() { return "battery-heat"; }
-        public Capability cloudCapability() { return Capability.REQUIRED; }
-        public RoutePreference defaultPreference() { return RoutePreference.CLOUD_ONLY; }
+        public Capability cloudCapability() { return Capability.AVAILABLE; }
+        // The head unit's own switch while the car is awake; BYD Cloud when it is asleep.
+        public Capability sdkCapability() { return Capability.AVAILABLE; }
+        public RoutePreference defaultPreference() { return RoutePreference.CLOUD_FIRST; }
+        public boolean preferLocalWhenOccupiedOrAwake() { return true; }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setBatteryPreheat(enabled); }
         public CloudOutcome executeViaCloud(BydCloudClient client, String vin) throws Exception {
             JSONObject extra = new JSONObject();
             extra.put("batteryHeatSwitch", enabled ? 1 : 0);
@@ -1230,6 +1255,7 @@ public final class VehicleCommandRouter {
 
     public static final class SeatHeatCommand extends VehicleCommand implements SeatClimateCommand {
         public final int position; public final int level;
+        private final int sdkLevel;
         public final int driverHeat, driverVent, passengerHeat, passengerVent;
         private final boolean cloudFallbackSafe;
         private final long seatSnapshotAtMs;
@@ -1244,6 +1270,9 @@ public final class VehicleCommandRouter {
                                boolean allowCloudFallback, long snapshotAtMs) {
             this.position = p;
             this.level = normalizeLegacySeatLevel(l);
+            // 3 is a third level on a seat that has one; the SDK write caps it at the seat's top
+            // level. The cloud has no third level, so its composite keeps high.
+            this.sdkLevel = l;
             this.driverHeat = normalizeLegacySeatLevel(dh);
             this.driverVent = normalizeLegacySeatLevel(dv);
             this.passengerHeat = normalizeLegacySeatLevel(ph);
@@ -1260,6 +1289,8 @@ public final class VehicleCommandRouter {
         public Capability cloudCapability() {
             return cloudFallbackSafe ? Capability.AVAILABLE : Capability.NONE;
         }
+        /** The level the SDK write asks for: 0..3 (3 a seat's third level, checked against the seat first). */
+        public int sdkLevel() { return sdkLevel; }
         public Capability sdkCapability() { return Capability.AVAILABLE; }
         // SDK_FIRST (not CLOUD_FIRST): the local setSeatHeatingState(position,level) is
         // genuinely PER-SEAT, whereas the cloud VENTILATIONHEATING command is COMPOSITE —
@@ -1273,7 +1304,7 @@ public final class VehicleCommandRouter {
             // the current steering-wheel field, immediately before dispatch.
             return CloudOutcome.unsupported();
         }
-        public boolean executeViaSdk(BydDataCollector c) { return c.setSeatHeating(position, level); }
+        public boolean executeViaSdk(BydDataCollector c) { return c.setSeatHeating(position, sdkLevel); }
         public CloudCapabilities.Feature cloudFeature() {
             return position == 1
                     ? CloudCapabilities.Feature.SEAT_DRIVER
@@ -1322,6 +1353,8 @@ public final class VehicleCommandRouter {
         public Capability cloudCapability() {
             return cloudFallbackSafe ? Capability.AVAILABLE : Capability.NONE;
         }
+        /** The level the SDK write asks for: 0..3 (3 a seat's third level, checked against the seat first). */
+        public int sdkLevel() { return sdkLevel; }
         public Capability sdkCapability() { return Capability.AVAILABLE; }
         // SDK_FIRST — same rationale as SeatHeatCommand: the local setSeatVentilation
         // (position,level) is per-seat; the cloud path is a composite that would drive

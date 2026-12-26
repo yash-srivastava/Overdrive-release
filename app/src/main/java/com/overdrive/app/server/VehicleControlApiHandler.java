@@ -56,7 +56,7 @@ import java.util.Map;
  *   POST /api/vehicle/setting       — SDK_ONLY
  *   POST /api/vehicle/media         — media volume (AudioManager) + screen brightness (setting HAL)
  *   POST /api/system/ivi-reboot     — parked-only Android head-unit reboot
- *   POST /api/vehicle/battery-heat  — CLOUD_ONLY
+ *   POST /api/vehicle/battery-heat  — CLOUD_FIRST (SDK while awake)
  *   GET  /api/vehicle/charging-schedule  — cloud state with local last-known fallback
  *   POST /api/vehicle/charging-schedule  — { startChargeTime, endChargeTime, chargeWay, enabled } cloud-first, local fallback
  *   POST /api/vehicle/start-charging      — CLOUD_ONLY, terminally confirmed
@@ -1166,6 +1166,11 @@ public class VehicleControlApiHandler {
                         com.overdrive.app.launcher.DiLink5ClusterCast.onInstrumentAccOn();
                     }
                 }
+                if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
+                    response.put("d50fClusterDisplayAvailable", true);
+                    response.put(com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay.CONFIG_KEY,
+                            com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay.isOn(projectionConfig));
+                }
                 response.put("di5HostedWidthPercent", di5Config.getWidthPercent());
                 response.put("di5HostedHeightPercent", di5Config.getHeightPercent());
                 response.put("di5HostedXOffsetPercent", di5Config.getXOffsetPercent());
@@ -1684,10 +1689,14 @@ public class VehicleControlApiHandler {
         }
         // 3 on a seat that has a max cooling level, so the page can offer it.
         JSONArray coolTop = new JSONArray();
+        // The same for heating: 3 on a seat that proved a third level, else 2.
+        JSONArray heatTop = new JSONArray();
         for (int position = 1; position <= 2; position++) {
             coolTop.put(collector.getSeatCoolingTopLevel(position));
+            heatTop.put(collector.getSeatHeatingTopLevel(position));
         }
         seats.put("coolTopLevel", coolTop);
+        seats.put("heatTopLevel", heatTop);
         // Equipment the car says it lacks, so the page can disable those tiles. Unknown is
         // left out (seat heat as null), which keeps the control usable.
         JSONArray heatSupport = new JSONArray();
@@ -2152,6 +2161,17 @@ public class VehicleControlApiHandler {
         }
     }
 
+    /** Whether the traction battery is being preheated, as the vehicle page shows it; null when nothing fresh says. */
+    public static Boolean batteryHeating(BydVehicleData data, VehicleCloudSnapshot cloud, long nowMs) {
+        try {
+            JSONObject status = new JSONObject();
+            putBatteryHeatStatus(status, data, cloud, nowMs);
+            return status.has("batteryHeat") ? (Boolean) status.getBoolean("batteryHeat") : null;
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
     static void putBatteryHeatStatus(JSONObject response, BydVehicleData data,
                                      VehicleCloudSnapshot cloud, long nowMs) throws org.json.JSONException {
         String status = "unknown";
@@ -2179,7 +2199,7 @@ public class VehicleControlApiHandler {
         if (observedAt > 0L) response.put("batteryHeat", "on".equals(status));
     }
 
-    /** Dispatch the manual preheating request through the existing cloud route. */
+    /** Dispatch the manual preheating request: the head unit's own switch while awake, else BYD Cloud. */
     private static void handleBatteryHeat(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
         try {
@@ -2978,7 +2998,7 @@ public class VehicleControlApiHandler {
                     }
                     VehicleCommandRouter.AcVentDirectionCommand dir =
                             new VehicleCommandRouter.AcVentDirectionCommand(
-                                    vent, h.intValue(), v.intValue(), isRightHandDrive());
+                                    vent, h.intValue(), v.intValue(), ventsRightHandDrive());
                     CommandResult dr = VehicleCommandRouter.getInstance().execute(dir);
                     invalidateClimateLiveReadbacks();
                     logger.info("Climate: action=vent_direction vent=" + vent + " h=" + h + " v=" + v
@@ -3239,13 +3259,14 @@ public class VehicleControlApiHandler {
      * fresh complete driver/passenger state from local telemetry or BYD cloud.
      *
      * Body: { "action": "heating"|"ventilation"|"position"|"save",
-     *         "position": 1|2, "level": 0-2 (0-3 for cooling on a seat with max),
+     *         "position": 1|2, "level": 0-2 (0-3 on a seat with a third level),
      *         "driverHeat": 0-2, "driverVent": 0-3,
      *         "passengerHeat": 0-2, "passengerVent": 0-3 }
      *
-     * <p>{@code level} is 0=off / 1=low / 2=high — the HAL has three states. The doc previously
-     * advertised 0-3; a 3 was accepted, silently collapsed to 2, and echoed back as 3, so a caller
-     * was told a level the seat never reached. Out-of-range is now refused.
+     * <p>{@code level} is 0=off / 1=low / 2=high, and 3 on a seat that proved a third level
+     * ({@code coolTopLevel} / {@code heatTopLevel} 3). A 3 used to be accepted, silently collapsed
+     * to 2, and echoed back as 3, so a caller was told a level the seat never reached; a level above
+     * the seat's top is refused.
      *
      * <p>"position" recalls a stored driver-seat memory slot (1-2); "save" stores
      * the seat's current physical position into that slot. Both are driver-only,
@@ -3308,7 +3329,8 @@ public class VehicleControlApiHandler {
                 cmd = new VehicleCommandRouter.SeatMemoryCommand(position, true);
             } else {
                 int topLevel = "ventilation".equals(action)
-                        ? BydDataCollector.getInstance().getSeatCoolingTopLevel(position) : 2;
+                        ? BydDataCollector.getInstance().getSeatCoolingTopLevel(position)
+                        : BydDataCollector.getInstance().getSeatHeatingTopLevel(position);
                 if (levelValue == null || levelValue.intValue() < 0 || levelValue.intValue() > topLevel) {
                     response.put("success", false);
                     response.put("error", Messages.get("errors.vehicle_seat_level_range",
@@ -5423,7 +5445,7 @@ public class VehicleControlApiHandler {
             putIfKnown(live, "auto", collector.readAcAutoModeNow());
             putIfKnown(live, "defrostFront", collector.readAcDefrostNow(1));
             putIfKnown(live, "defrostRear", collector.readAcDefrostNow(2));
-            JSONObject vents = collector.readAcVentStateNow(isRightHandDrive());
+            JSONObject vents = collector.readAcVentStateNow(ventsRightHandDrive());
             if (vents != null) live.put("vents", vents);
             climateLiveCache = live;
             climateLiveAtMs = android.os.SystemClock.elapsedRealtime();
@@ -5455,6 +5477,15 @@ public class VehicleControlApiHandler {
      * — `message` is a localized user-facing string,
      * — `commandSuccess` mirrors `success` so legacy UI branches still work.
      */
+    /**
+     * climate-vents: the drive side a front vent's reach is taken for: the car's own (DriveSide), else the app's setting,
+     * as the launcher's snapshot lays the vents out. The setting alone defaults to right-hand drive, which gave a
+     * left-hand-drive car's vents each other's reach.
+     */
+    private static boolean ventsRightHandDrive() {
+        return com.overdrive.app.byd.DriveSide.rightHandDrive(isRightHandDrive());
+    }
+
     /** Same setting and default as DoorEventNotifier: anything but "lhd" is right-hand drive. */
     private static boolean isRightHandDrive() {
         try {

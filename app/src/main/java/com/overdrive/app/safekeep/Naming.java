@@ -107,7 +107,24 @@ public final class Naming {
                                    String fileName, long ts, String eventFolder, boolean encrypted) {
         String root = root(cfg, d);
         String p;
-        if (d.humanLayout) {
+        if (d.flatMediaLayout) {
+            String folder;
+            switch (kind) {
+                case DVR_CLIP:
+                    folder = "Dashcam";
+                    break;
+                case LOOP_CLIP:
+                    folder = "Recordings";
+                    break;
+                case CLIP_SIDECAR:
+                    folder = eventFolder != null ? "Events" : (isDvr(fileName) ? "Dashcam" : "Recordings");
+                    break;
+                default:
+                    folder = "Events";
+                    break;
+            }
+            p = root + "/" + folder + "/" + fileName;
+        } else if (d.humanLayout) {
             switch (kind) {
                 case EVENT_CLIP:
                 case EVENT_SIDECAR:
@@ -150,6 +167,12 @@ public final class Naming {
             p = root + "/" + lane + "/" + fmt("yyyy/MM/dd", ts) + group + "/" + fileName;
         }
         return encrypted ? p + ".age" : p;
+    }
+
+    /** Keep late sidecars in the parent directory already assigned to their video. */
+    static String alongsideClip(String clipPath, String fileName, boolean encrypted, String fallback) {
+        int slash = clipPath == null ? -1 : clipPath.lastIndexOf('/');
+        return slash < 0 ? fallback : clipPath.substring(0, slash + 1) + fileName + (encrypted ? ".age" : "");
     }
 
     public static String tripRowPath(SafeKeepConfig cfg, SafeKeepConfig.Destination d, long start, boolean enc) {

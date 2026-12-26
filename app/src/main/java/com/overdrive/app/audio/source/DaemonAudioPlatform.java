@@ -36,6 +36,9 @@ import java.util.Set;
  * installed receivers and music apps are listed only on a full read; an app holding a session is named at every read
  * (looked up once per package until the next full read).
  *
+ * <p>The source that played last is kept in a small file in core's scratch directory ({@link #MEMORY}), written only
+ * when it changes, so it outlives a reboot.
+ *
  * <p>Tracks, stations and app names are never logged.
  */
 final class DaemonAudioPlatform implements AudioSourceHub.Platform {
@@ -45,6 +48,9 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
     private static final String MEDIA_MODE = "persist.sys.byd.mediaMode";
     private static final String HAS_DAB = "persist.sys.has.dab";
     private static final String MEDIA_BROWSER = "android.media.browse.MediaBrowserService";
+    /** The source that played last: {"id": a source id, "byd": BYD's source when it started playing}. */
+    static final String MEMORY = "audio_source.json";
+    private static final int MEMORY_MAX_BYTES = 4096;
 
     private final BydMediaCentre byd = new BydMediaCentre(DaemonAudioPlatform::context);
     private HandlerThread thread;
@@ -223,7 +229,7 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
             com.overdrive.app.monitor.PhoneLink.Snapshot s = com.overdrive.app.monitor.PhoneLinkReader.read(
                     BluetoothAdapter.getDefaultAdapter(), null, true);
             if (!s.known) return AudioSourceRules.UNKNOWN;
-            return s.connected ? AudioSourceRules.YES : AudioSourceRules.NO;
+            return s.carriesAudio() ? AudioSourceRules.YES : AudioSourceRules.NO;
         } catch (Throwable t) {
             return AudioSourceRules.UNKNOWN;
         }
@@ -426,6 +432,46 @@ final class DaemonAudioPlatform implements AudioSourceHub.Platform {
         Context ctx = context();
         String p = ctx == null ? null : ctx.getPackageName();
         return p == null ? "com.overdrive.app" : p;
+    }
+
+    // ── the source that played last ──────────────────────────────────────────────────────────────────────────────
+
+    @Nullable
+    @Override
+    public AudioSourceRules.Remembered recall() {
+        try {
+            java.io.File f = new java.io.File(com.overdrive.app.util.ScratchRoot.path(MEMORY));
+            if (!f.isFile() || f.length() > MEMORY_MAX_BYTES) return null;
+            org.json.JSONObject o = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8));
+            return AudioSourceRules.Remembered.of(o.optString("id", null), o.optString("byd", null));
+        } catch (Throwable t) {
+            return null; // none kept yet, or unreadable: the car's own read decides
+        }
+    }
+
+    @Override
+    public void remember(@NonNull AudioSourceRules.Remembered last) {
+        String path = com.overdrive.app.util.ScratchRoot.path(MEMORY);
+        try {
+            org.json.JSONObject o = new org.json.JSONObject().put("id", last.id);
+            if (last.byd != null) o.put("byd", last.byd);
+            byte[] bytes = o.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            java.io.File target = new java.io.File(path);
+            java.io.File tmp = new java.io.File(path + ".tmp");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(bytes);
+            }
+            if (!tmp.renameTo(target)) {
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(target)) {
+                    out.write(bytes);
+                }
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        } catch (Throwable t) {
+            logger.warn("audio sources: the source that played last wasn't kept: " + t.getClass().getSimpleName());
+        }
     }
 
     // ── the hub's thread and log ─────────────────────────────────────────────────────────────────────────────────

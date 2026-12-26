@@ -201,7 +201,7 @@ public class GenAiRuntimeSpeechTest {
     private static CloudVoiceSettings voice(String sttUrl, String sttKey,
             String ttsUrl, String ttsKey) {
         return new CloudVoiceSettings("stt-model", sttUrl, sttKey,
-                "tts-model", "Nova", ttsUrl, ttsKey);
+                "tts-model", "Nova", ttsUrl, ttsKey, "", null);
     }
 
     /**

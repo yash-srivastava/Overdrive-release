@@ -515,8 +515,8 @@ final class VoiceEngine implements PcmSink {
     private static final long SEGMENT_GAP_SAMPLES = 300L * RATE / 1000;
     /** Lead sent ahead of speech that resumes after an end of speech (the provider's prefix padding). */
     private static final int REOPEN_LEAD_SAMPLES = RATE / 2;
-    /** Cloud voice: audio kept from before the driver's first words. */
-    private static final int START_LEAD_SAMPLES = RATE * 3 / 10;
+    /** Cloud voice: audio kept from before the driver's first words; the detector can miss a short first syllable, so the lead reaches back past it; it stops at the end of the previous speech run, such as the wake word. */
+    private static final int START_LEAD_SAMPLES = RATE;
     /** Cloud voice: speech must reach this far past the wake word, so the word's own tail does not count. */
     private static final int START_TAIL_SAMPLES = RATE / 5;
     /** Cloud voice: paused music still rings in the cabin this long after its hold ends. */
@@ -533,6 +533,8 @@ final class VoiceEngine implements PcmSink {
     private boolean startGated;
     /** Turn sample at which the current stretch of speech began. */
     private long speechRunSample;
+    /** Where the speech run before the current one ended; the start lead never reaches back past it. */
+    private long previousRunEndSample;
     /** Cloud voice finished the command and its reply asks nothing: the session closes after the reply. */
     private boolean closeAfterReply;
     private long gatedAtSample;
@@ -596,6 +598,8 @@ final class VoiceEngine implements PcmSink {
     private int turnInputChars;
     private int turnToolCalls;
     private boolean turnAnswered;
+    /** The one follow-up window reopened after a reply whose answer was not heard. */
+    private boolean followUpRetried;
     private int asrQueueMs = -1;
 
     // Trip Briefing turn (askBriefing): engine thread only.
@@ -1480,7 +1484,7 @@ final class VoiceEngine implements PcmSink {
             if (startGated) {
                 long floor = startFloor();
                 if (floor == Long.MAX_VALUE || lastSpeechSample <= floor + START_TAIL_SAMPLES) return;
-                long from = Math.max(floor, speechRunSample - START_LEAD_SAMPLES);
+                long from = Math.max(Math.max(floor, previousRunEndSample), speechRunSample - START_LEAD_SAMPLES);
                 want = (int) Math.max(n, Math.min(cloudPcm.length, turnSamples - from));
             } else if (lastSpeechSample <= gatedAtSample) {
                 return;
@@ -1970,6 +1974,7 @@ final class VoiceEngine implements PcmSink {
         speechStartAt = 0;
         lastSpeechAt = 0;
         lastSpeechSample = 0;
+        previousRunEndSample = 0;
         speechMs = 0;
         speechRun = 0;
         speechOnsetSample = spokeOn ? wakeEnd : -1;
@@ -2197,9 +2202,11 @@ final class VoiceEngine implements PcmSink {
         mediaHoldUntilSample = -1;
         holdAudioUntilSample = -1;
         turnReplyHeard = false;
+        followUpRetried = false;
         resetTurnDiagnostics();
         wakeIgnoreUntilSample = 0;
         lastSpeechSample = 0;
+        previousRunEndSample = 0;
         // Before any session opens: a new session's first "listening" would end the turn on the last turn's flag.
         closeAfterReply = false;
         utteranceFull = false;
@@ -3590,6 +3597,7 @@ final class VoiceEngine implements PcmSink {
         speechStartAt = 0;
         lastSpeechAt = 0;
         lastSpeechSample = 0;
+        previousRunEndSample = 0;
         speechMs = 0;
         speechRun = 0;
         speechOnsetSample = -1;
@@ -3903,7 +3911,7 @@ final class VoiceEngine implements PcmSink {
                     .put("apps", new JSONArray(brief.apps));
             // Only an AI that asks the question itself gets the destination; a reply needs none of it.
             if (com.overdrive.app.genai.GenAiTripBriefing.MODE_CLUSTER.equals(mode)) {
-                b.put("line", clipText(brief.spokenLine, 300));
+                b.put("line", clipText(brief.spokenLine, 300)).put("takeover", brief.takesCluster);
             } else if (com.overdrive.app.genai.GenAiTripBriefing.MODE_ASK.equals(mode)) {
                 b.put("dest", clipText(brief.destLabel, 60))
                         .put("min", Math.max(0, brief.durationMin))
@@ -4740,7 +4748,11 @@ final class VoiceEngine implements PcmSink {
         boolean firstSpeech = speechStartAt == 0;
         if (firstSpeech) speechStartAt = now;
         lastSpeechAt = now;
-        if (lastSpeechSample == 0 || turnSamples - lastSpeechSample > SEGMENT_GAP_SAMPLES) speechRunSample = turnSamples;
+        if (lastSpeechSample == 0 || turnSamples - lastSpeechSample > SEGMENT_GAP_SAMPLES) {
+            // The new run's lead must not reach back into the previous run, such as the wake word.
+            if (lastSpeechSample != 0) previousRunEndSample = lastSpeechSample;
+            speechRunSample = turnSamples;
+        }
         lastSpeechSample = turnSamples + n;
         speechMs += n * 1000L / RATE;
         if (firstSpeech && !turnGainMeasured) remeasureGain();
@@ -5552,6 +5564,33 @@ final class VoiceEngine implements PcmSink {
                 // Nothing the driver said is being waited for: the window or the reply runs on.
                 if (phase != CLOUD || followUpUntil > 0 || replySpeaking) return;
                 if (startGated || (speechStartAt == 0 && utteranceLen == 0)) return;
+                long now = SystemClock.elapsedRealtime();
+                // The reply already asked its question, so a rejected answer needs the command
+                // said again unless one listening window is reopened first.
+                if (turnReplyHeard || turnAnswered) {
+                    if (!followUpRetried) {
+                        followUpRetried = true;
+                        // The state after a finished turn: a new user segment, nothing awaited.
+                        // The uplink gate that endpoint() set is kept, so the next speech reopens it.
+                        deadline.reset();
+                        segmentStartedAt = 0;
+                        followUpUntil = 0;
+                        turnComplete = true;
+                        thinkingShown = false;
+                        lastCloudActivityAt = now;
+                        startFollowUp();
+                        // Cue the reopen only when a window really opened (startFollowUp() may close).
+                        // The mic is open again, so the input stays muted while the cue plays.
+                        if (followUpUntil > 0) {
+                            mutedUntil = Math.max(mutedUntil, now + earcons.play(Earcons.WAKE, channel()) + CUE_SETTLE_MS);
+                        }
+                        return;
+                    }
+                    // The second unheard answer ends the session; cue the failure.
+                    earcons.play(Earcons.FAILURE, channel());
+                    closeSession("cloud");
+                    return;
+                }
                 failures.incrementAndGet();
                 noteTurn("cloud_no_response");
                 finishTurn(VoiceOrbView.STATE_ERROR, R.string.voice_overlay_not_understood, Earcons.FAILURE, VoicePrompts.NOT_UNDERSTOOD);
@@ -5611,6 +5650,7 @@ final class VoiceEngine implements PcmSink {
                 if (phase != CLOUD || partial == null) return;
                 String text = partial.trim();
                 if (text.isEmpty()) return;
+                followUpRetried = false;
                 turnInputChars = Math.max(turnInputChars, text.length());
                 inputTranscript = text;
                 lastCloudActivityAt = SystemClock.elapsedRealtime();

@@ -44,10 +44,13 @@ final class BluetoothPhoneReconnectController {
     }
 
     interface Profile {
-        Collection<?> busyDevices() throws Exception;
+        /** Phones that keep this one waiting. */
+        Collection<?> busyDevices(String address) throws Exception;
         int connectionState(String address) throws Exception;
         int priority(String address) throws Exception;
         boolean connect(String address) throws Exception;
+        /** The last request showed as connecting from the start, so it is over once it doesn't. */
+        default boolean connectsAtOnce() { return false; }
     }
 
     interface ProfileListener {
@@ -117,6 +120,7 @@ final class BluetoothPhoneReconnectController {
         String reason = "disconnected";
         long lastAttemptMs;
         long lastAttemptOrdinal;
+        long priorityUntil;
         long nextAttemptElapsedMs;
         /** M3 backoff end; honoured only while another roster phone is connected (see readyAt). */
         long backoffUntilElapsedMs;
@@ -166,7 +170,11 @@ final class BluetoothPhoneReconnectController {
     }
 
     /** Called by each existing phone worker; a successful request never fabricates a connection. */
-    synchronized void tick(String address, boolean observedConnected) {
+    void tick(String address, boolean observedConnected) {
+        tick(address, observedConnected, false);
+    }
+
+    synchronized void tick(String address, boolean observedConnected, boolean expedite) {
         Phone phone = phones.get(address);
         if (phone == null || stopped) return;
         long now = clock.elapsedRealtime();
@@ -190,6 +198,7 @@ final class BluetoothPhoneReconnectController {
             return;
         }
         if (independentlyConnected) {
+            phone.priorityUntil = 0;
             phone.nextAttemptElapsedMs = 0;
             phone.backoffUntilElapsedMs = 0;
             phone.attemptCount = 0;
@@ -246,7 +255,7 @@ final class BluetoothPhoneReconnectController {
                 // An accepted request may still be queued with native state 0.
                 // Only a witnessed CONNECTING -> DISCONNECTED transition ends
                 // that grace early; this never cancels a native connection.
-                if (state == 0 && nativeConnectingObserved) {
+                if (state == 0 && (nativeConnectingObserved || profile.connectsAtOnce())) {
                     clearPendingConnection();
                     set(pending, "waiting", "connection_failed");
                     backOff(pending, now);
@@ -266,6 +275,11 @@ final class BluetoothPhoneReconnectController {
                 if (pending != phone) set(phone, "waiting", "retry_backoff");
                 return;
             }
+        }
+        // A verified hint only shortens the extended multi-phone wait. Keep shared HFP spacing.
+        if (expedite && !observedConnected) {
+            phone.backoffUntilElapsedMs = 0;
+            phone.priorityUntil = now + 2 * RETRY_INTERVAL_MS;
         }
         if (now < readyAt(phone) || now < nextGlobalAttempt) {
             set(phone, "waiting", "retry_backoff");
@@ -289,7 +303,7 @@ final class BluetoothPhoneReconnectController {
         String stage = "profile_busy_devices";
         boolean otherPhoneBinding = false;
         try {
-            if (busy(profile)) {
+            if (busy(profile, address)) {
                 if (phone.switchRefused && requestSwitch(address, phone, now)) return;
                 set(phone, "waiting", "profile_busy");
                 return;
@@ -314,7 +328,7 @@ final class BluetoothPhoneReconnectController {
             // Recheck global profile ownership and persisted consent at the final call boundary.
             // HFP connect can otherwise evict another phone on a single-connection implementation.
             stage = "profile_busy_devices";
-            if (busy(profile)) {
+            if (busy(profile, address)) {
                 set(phone, "waiting", "profile_busy");
                 return;
             }
@@ -339,6 +353,7 @@ final class BluetoothPhoneReconnectController {
                 set(phone, "binding", "profile_loading");
                 return;
             }
+            phone.priorityUntil = 0;
             phone.lastAttemptMs = clock.wallTimeMillis();
             phone.lastAttemptOrdinal = ++attemptOrdinal;
             if (phone.attemptCount < Integer.MAX_VALUE) phone.attemptCount++;
@@ -381,7 +396,7 @@ final class BluetoothPhoneReconnectController {
         if (profile == null || binding || now < phone.switchRequestAllowedAt) return false;
         String stage = "profile_busy_devices";
         try {
-            if (!busy(profile)) return false;
+            if (!busy(profile, address)) return false;
             stage = "profile_connection_state";
             if (profile.connectionState(address) != 0) return false;
             stage = "profile_priority";
@@ -534,8 +549,8 @@ final class BluetoothPhoneReconnectController {
         return null;
     }
 
-    private static boolean busy(Profile profile) throws Exception {
-        Collection<?> devices = profile.busyDevices();
+    private static boolean busy(Profile profile, String address) throws Exception {
+        Collection<?> devices = profile.busyDevices(address);
         if (devices == null) throw new IllegalStateException("Profile state unavailable");
         return !devices.isEmpty();
     }
@@ -676,9 +691,10 @@ final class BluetoothPhoneReconnectController {
                     || "unsupported".equals(candidate.state)
                     || "disabled".equals(candidate.state))) continue;
             if (now < readyAt(candidate)) continue;
-            if (selected == null || candidate.lastAttemptOrdinal < oldest) {
+            long order = now < candidate.priorityUntil ? -1 : candidate.lastAttemptOrdinal;
+            if (selected == null || order < oldest) {
                 selected = entry.getKey();
-                oldest = candidate.lastAttemptOrdinal;
+                oldest = order;
             }
         }
         return address.equals(selected);

@@ -55,6 +55,7 @@ import com.overdrive.app.overlay.glass.GlassWidgetsHost
 import com.overdrive.app.overlay.glass.TemplateWords
 import com.overdrive.app.server.LocaleManager
 import com.overdrive.app.services.DaemonKeepaliveService
+import com.overdrive.app.services.KeepAliveAccessibilityService
 import com.overdrive.app.services.KeyMapDispatcher
 import com.overdrive.app.util.AppLocaleContext
 import com.overdrive.app.util.ScratchRoot
@@ -222,7 +223,7 @@ class GlassWidgetsOverlayService : Service() {
     private var customScale = 1f
     private var customBeside: List<String> = emptyList()
     private var free: GlassFreeLayout? = null
-    private var arrange: GlassArrangeLayer? = null
+    @Volatile private var arrange: GlassArrangeLayer? = null
     private var pendingArrange = false
     private var pendingArrangeAt = 0L
     // Home (and Recents) leave arrange mode as Back does: it must never hold the screen
@@ -373,6 +374,9 @@ class GlassWidgetsOverlayService : Service() {
     private var probeBase: String? = null
     private var probeHomeTask: Boolean? = null
     private var probeAt = 0L
+    // a popup or the keyboard was over the home screen at the last look (io thread)
+    private var covered = false
+    private var coveredReadAt = 0L
     // the powertrain from the last summary that said (feed thread)
     private var lastPhev: Boolean? = null
     // the last full summary's version, the powertrain it was parsed with and the result (feed thread)
@@ -657,6 +661,7 @@ class GlassWidgetsOverlayService : Service() {
         settings?.let { placeWindow(it, update = false) }
         try {
             windowManager.addView(h, params)
+            com.overdrive.app.diagnostics.WorkTrace.state(3, true)
         } catch (e: Exception) {
             Log.e(TAG, "addView failed: ${e.message}")
             h.release()
@@ -672,7 +677,10 @@ class GlassWidgetsOverlayService : Service() {
         lp = null
         if (surface === v) surface = null
         v.release()
-        try { windowManager.removeView(v) } catch (_: Exception) { }
+        try {
+            windowManager.removeView(v)
+            com.overdrive.app.diagnostics.WorkTrace.state(3, false)
+        } catch (_: Exception) { }
     }
 
     /** Anchor the stack by its glass, not its window: the widgets' shadow margins are left out of the offsets. */
@@ -2116,7 +2124,7 @@ class GlassWidgetsOverlayService : Service() {
                 main.post { road = r; bindRoad(animate = true); bindCustom(animate = true) }
             }
         }
-        val hide = s.mode == "home" && !homeVisible()
+        val hide = s.mode == "home" && (!homeVisible() || homeCovered())
         if (hide != hiddenSent) {
             hiddenSent = hide
             main.post { homeHidden = hide; refreshStack() }
@@ -2206,6 +2214,29 @@ class GlassWidgetsOverlayService : Service() {
         probeIfDue()
         daemonHome()?.let { return it }
         return accessibilityHome()
+    }
+
+    /**
+     * A popup or the keyboard is over the home screen ([GlassHomeRule.coversHome]). Read with each probe, and at every
+     * turn while one is up, so the widgets come back soon after it closes. False while the accessibility service
+     * isn't connected.
+     */
+    private fun homeCovered(): Boolean {
+        // arrange mode's own window has the focus
+        if (arrange != null) return false
+        if (!covered && coveredReadAt >= probeAt) return false
+        coveredReadAt = SystemClock.elapsedRealtime()
+        val was = covered
+        covered = try {
+            val dm = realMetrics()
+            val r = android.graphics.Rect()
+            KeepAliveAccessibilityService.getInstance()?.windows.orEmpty().any { w ->
+                w.getBoundsInScreen(r)
+                GlassHomeRule.coversHome(w.type, w.isFocused, r.width(), r.height(), dm.widthPixels, dm.heightPixels)
+            }
+        } catch (_: Throwable) { false }
+        if (covered != was) Log.i(TAG, if (covered) "a popup or the keyboard is over home" else "home is clear again")
+        return covered
     }
 
     private fun probeIfDue() {

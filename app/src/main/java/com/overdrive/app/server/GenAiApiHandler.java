@@ -282,7 +282,8 @@ public final class GenAiApiHandler {
                     .put("enabled", false)
                     .put("clearApiKey", true)
                     .put("clearSttApiKey", true)
-                    .put("clearTtsApiKey", true);
+                    .put("clearTtsApiKey", true)
+                    .put("clearSearchApiKey", true);
             GenAiConfig.SaveResult saved = GenAiConfig.save(clear);
             if (!saved.success) {
                 sendError(out, 500, "clear_failed", saved.error);
@@ -585,7 +586,8 @@ public final class GenAiApiHandler {
                 }
             }
             if (!StepUpGate.requireBundle("run", Messages.get("stepup.run_an_automation"), out)) return;
-            AutomationApiHandler.dispatchExplicitAutomation(id, false);
+            AutomationApiHandler.dispatchExplicitAutomation(id, false,
+                    com.overdrive.app.automation.AutomationRunHistory.SOURCE_ASSISTANT);
             JSONObject accepted = new JSONObject()
                     .put("success", true)
                     .put("accepted", true)

@@ -1,5 +1,6 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.genai.GenAiWebSearch;
 import com.overdrive.app.server.WebSocketFrames.Frame;
 import com.overdrive.app.server.WebSocketFrames.IdleReadTimeout;
 
@@ -343,6 +344,127 @@ public class CloudVoiceWebSocketTest {
         String opening = source.substring(live, pump);
         assertFalse("the session must not send a listening state right after live: " + opening,
                 opening.contains("\"listening\""));
+    }
+
+    @Test
+    public void repliesUseOneFormOnly() throws Exception {
+        String source = readSource("src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java",
+                "app/src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java");
+        int note = source.indexOf("CLOUD_NOTE =");
+        int active = source.indexOf("ACTIVE =");
+        int rule = source.indexOf("Never give two forms of a word side by side");
+        assertTrue("CLOUD_NOTE not found in the source", note >= 0);
+        assertTrue("one-form rule not in CLOUD_NOTE", rule > note);
+        assertTrue("one-form rule after CLOUD_NOTE", rule < active);
+    }
+
+    @Test
+    public void theCloudNoteOffersTheWeatherAndKeepsTheSharingSwitches() throws Exception {
+        String source = readSource("src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java",
+                "app/src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java");
+        int note = source.indexOf("CLOUD_NOTE =");
+        int active = source.indexOf("ACTIVE =");
+        assertTrue("CLOUD_NOTE not found in the source", note >= 0);
+        assertTrue("the note must name the context tool",
+                source.indexOf("GenAiContext.REALTIME_TOOL_NAME", note) > note
+                        && source.indexOf("GenAiContext.REALTIME_TOOL_NAME", note) < active);
+        assertTrue("the note must name the weather mode",
+                source.indexOf("GenAiContext.WEATHER", note) > note);
+        int tools = source.indexOf("static String toolsNote(");
+        assertTrue("the limits moved into toolsNote", tools > note);
+        assertTrue("the limits must still say there is no web search",
+                source.indexOf("no web search", tools) > tools);
+        assertTrue("the limits must say there is no vehicle data tool, not no vehicle data",
+                source.indexOf("no other vehicle data tool", tools) > tools);
+        int create = source.indexOf("conversation = CloudVoiceConversation.create(");
+        assertTrue("the create call not found", create > 0);
+        int createEnd = source.indexOf("events);", create);
+        int vehicleSwitch = source.indexOf("voice.shareVehicleState,", create);
+        int locationSwitch = source.indexOf("voice.shareLocationWithAi,", create);
+        assertTrue("voice.shareVehicleState must reach create",
+                vehicleSwitch > create && vehicleSwitch < createEnd);
+        assertTrue("voice.shareLocationWithAi must reach create",
+                locationSwitch > vehicleSwitch && locationSwitch < createEnd);
+    }
+
+    @Test
+    public void withoutASearchTheToolsNoteSaysThereIsNone() {
+        String note = CloudVoiceWebSocket.toolsNote(false);
+        assertTrue(note.contains("no web search"));
+        assertFalse(note.contains(GenAiWebSearch.TOOL_NAME));
+        assertTrue(note.contains("no other vehicle data tool"));
+    }
+
+    @Test
+    public void withASearchTheToolsNoteSaysHowToUseIt() {
+        String note = CloudVoiceWebSocket.toolsNote(true);
+        assertTrue(note.contains(GenAiWebSearch.TOOL_NAME));
+        assertFalse(note.contains("no web search"));
+        assertTrue(note.contains("no other vehicle data tool"));
+    }
+
+    @Test
+    public void speaksAsNotePicksTheGenderWording() {
+        String male = CloudVoiceWebSocket.speaksAsNote("male");
+        assertTrue(male.contains("male assistant"));
+        assertTrue(male.contains("a man uses"));
+        String female = CloudVoiceWebSocket.speaksAsNote("female");
+        assertTrue(female.contains("female assistant"));
+        assertTrue(female.contains("a woman uses"));
+        for (String value : new String[] {"unspecified", "", null}) {
+            String note = CloudVoiceWebSocket.speaksAsNote(value);
+            assertTrue(note.contains("no gender was chosen"));
+        }
+    }
+
+    @Test
+    public void theSpeaksAsNoteFollowsTheCloudNote() throws Exception {
+        String source = readSource("src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java",
+                "app/src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java");
+        int build = source.indexOf("String instructions =");
+        int note = source.indexOf("+ CLOUD_NOTE", build);
+        int speaksAs = source.indexOf("speaksAsNote(voice.speaksAs)", build);
+        assertTrue("instructions build not found", build >= 0);
+        assertTrue("CLOUD_NOTE not in the instructions", note > build);
+        assertTrue("speaksAsNote not after CLOUD_NOTE", speaksAs > note);
+        // The gender rule moved out of CLOUD_NOTE into the speaksAs note.
+        assertFalse("CLOUD_NOTE still forces the masculine form", source.contains("the masculine one"));
+    }
+
+    @Test
+    public void repliesAreAsLongAsTheQuestionNeeds() throws Exception {
+        String source = readSource("src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java",
+                "app/src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java");
+        assertTrue("the reply-length note is missing",
+                source.contains("LENGTH OF REPLIES in this session"));
+        int build = source.indexOf("String instructions =");
+        int note = source.indexOf("+ CLOUD_NOTE", build);
+        int length = source.indexOf("+ REPLY_LENGTH_NOTE", build);
+        int snapshot = source.indexOf("+ snapshot", build);
+        assertTrue("instructions build not found", build >= 0);
+        assertTrue("CLOUD_NOTE not in the instructions", note > build);
+        assertTrue("reply-length note not after CLOUD_NOTE", length > note);
+        assertTrue("reply-length note not before the snapshot", snapshot > length);
+    }
+
+    @Test
+    public void theSpokenTurnRulesAreInTheInstructions() throws Exception {
+        String source = readSource("src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java",
+                "app/src/main/java/com/overdrive/app/server/CloudVoiceWebSocket.java");
+        assertTrue(source.contains("NUMBERS: write every number"));
+        assertTrue(source.contains("STRAY WORDS:"));
+        assertTrue(source.contains("ENDING: when the driver is clearly finished"));
+        int build = source.indexOf("String instructions =");
+        int length = source.indexOf("+ REPLY_LENGTH_NOTE", build);
+        int spoken = source.indexOf("+ SPOKEN_TURN_NOTE", build);
+        int snapshot = source.indexOf("+ snapshot", build);
+        assertTrue("spoken-turn note after the reply-length note", spoken > length);
+        assertTrue("spoken-turn note before the snapshot", snapshot > spoken);
+        // The tool name in the note is the one VoiceChat declares.
+        String voiceChat = readSource("src/main/java/com/overdrive/app/genai/voice/VoiceChat.java",
+                "app/src/main/java/com/overdrive/app/genai/voice/VoiceChat.java");
+        assertTrue(voiceChat.contains("END_TOOL_NAME = \"end_conversation\""));
+        assertTrue(source.contains("end_conversation"));
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────────

@@ -229,10 +229,15 @@ class NavRouteOptionAdapter(
             }
         }
 
-        /** The severity colours stay; a neutral pill takes the glass's neutral pill on the head unit. */
+        /**
+         * On the head unit's glass a delay takes the map's slow or jam colours (its ribbons', out of the accent's way) and
+         * a neutral pill the glass's neutral one; the cluster keeps the pills' own.
+         */
         private fun paintTrafficPill(bg: Int, neutralText: Int) {
             val g = glass
             when {
+                g != null && bg != R.drawable.bg_route_status_pill ->
+                    RouteSheetGlass.pill(pillTraffic, RouteSheetGlass.Pill.traffic(g.colors, jam = bg == R.drawable.bg_hazard_pill_severe))
                 bg != R.drawable.bg_route_status_pill -> {
                     pillTraffic.setBackgroundResource(bg)
                     pillTraffic.setTextColor(android.graphics.Color.WHITE)

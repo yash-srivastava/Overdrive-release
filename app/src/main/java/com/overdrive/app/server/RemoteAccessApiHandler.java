@@ -308,7 +308,7 @@ public final class RemoteAccessApiHandler {
         long sourceSequence;
         long stateSequence;
         long satisfiedEpisodeId;
-        String lastDiagnostic = "";
+        String lastDiagnostic = "", lastParkedLink = "";
         long nextDiagnosticAt;
         // 18 Oct multi-phone bookkeeping (daemon side; survives evaluator resets and signal revocation).
         long generationStartedElapsedMs = -1;   // first accepted observation of the current source instance
@@ -372,6 +372,10 @@ public final class RemoteAccessApiHandler {
             else HttpResponse.sendJson(out, response.metadata.toString());
             return true;
         }
+        if (route.equals("/api/remote-access/beacon") && ("POST".equals(method) || "DELETE".equals(method))) {
+            saveBeacon(body, "POST".equals(method), out);
+            return true;
+        }
         if ("POST".equals(method) && route.equals("/api/remote-access/config")) {
             saveConfig(body, out);
             return true;
@@ -410,6 +414,39 @@ public final class RemoteAccessApiHandler {
             return true;
         }
         return false;
+    }
+
+    private static void saveBeacon(String body, boolean register, OutputStream out) throws Exception {
+        synchronized (MUTATION) {
+            if (!StepUpGate.requireBundle("config", Messages.get("stepup.change_proximity_settings"), out)) return;
+            JSONObject command = new JSONObject().put("command", "remoteAccess").put("operation", "beacon");
+            try {
+                JSONObject request = new JSONObject(body);
+                String address = request.getString("address").trim().toUpperCase(java.util.Locale.US);
+                JSONArray phones = RemoteAccessSettings.read().getJSONArray("phones");
+                boolean approved = false;
+                for (int i = 0; i < phones.length(); i++)
+                    approved |= address.equals(phones.getJSONObject(i).getString("address"));
+                if (!approved) throw new IllegalArgumentException();
+                command.put("address", address);
+                if (register) {
+                    if (!(request.opt("phoneId") instanceof Integer) || !(request.opt("name") instanceof String)
+                            || !(request.opt("key") instanceof String)) throw new IllegalArgumentException();
+                    byte[] key = java.util.Base64.getDecoder().decode(request.getString("key"));
+                    if (key.length != 32) throw new IllegalArgumentException();
+                    command.put("phoneId", request.getInt("phoneId"))
+                            .put("key", java.util.Base64.getEncoder().encodeToString(key));
+                }
+            } catch (Exception invalid) {
+                // JSON parser diagnostics can include the entire input.
+                HttpResponse.sendJson(out, 400, "{\"success\":false,\"error\":\"Invalid beacon or unapproved phone\"}");
+                return;
+            }
+            RemoteDevViewBridgeClient.Response reply = new RemoteDevViewBridgeClient().send(command, 1000, 5000, false);
+            if (reply == null || !reply.metadata.optBoolean("success"))
+                HttpResponse.sendJson(out, 503, "{\"success\":false,\"error\":\"Beacon update failed\"}");
+            else HttpResponse.sendJson(out, "{\"success\":true}");
+        }
     }
 
     private static void saveConfig(String body, OutputStream out) throws Exception {
@@ -2220,8 +2257,13 @@ public final class RemoteAccessApiHandler {
                 + " connectionKnown=" + evaluated.connectionKnown
                 + " radioKnown=" + diagnosticBoolean(phone.signal, "radioReadKnown")
                 + " radioOn=" + evaluated.radioOn;
-        if (diagnostic.equals(phone.lastDiagnostic) || now < phone.nextDiagnosticAt) return;
+        String parkedLink = parkedLinkSuffix(sample), linkState = parkedLink.replace("_connecting", "_waiting");
+        // A phone that was linked, left or had its calls switched shows sooner than a change in signal.
+        boolean relinked = !linkState.equals(phone.lastParkedLink);
+        if (diagnostic.equals(phone.lastDiagnostic) && !relinked
+                || now < phone.nextDiagnosticAt - (relinked ? 20_000 : 0)) return;
         phone.lastDiagnostic = diagnostic;
+        phone.lastParkedLink = linkState;
         phone.nextDiagnosticAt = now + 30_000;
         int index = 1;
         for (PhoneState value : PHONES.values()) {
@@ -2231,7 +2273,21 @@ public final class RemoteAccessApiHandler {
         com.overdrive.app.daemon.CameraDaemon.log("Proximity: phone=" + index
                 + " mode=" + com.overdrive.app.camera.dilink5.DiLink5Platform.currentActiveMode()
                 + " sdk=" + android.os.Build.VERSION.SDK_INT + " " + diagnostic
-                + reconnectErrorSuffix(reconnect));
+                + parkedLink + reconnectErrorSuffix(reconnect));
+    }
+
+    /** Which link holds the parked phone and whether its calls are off; only where phones are linked without hands-free. */
+    private static String parkedLinkSuffix(JSONObject sample) {
+        JSONObject reconnect = sample.optJSONObject("reconnect"), audio = sample.optJSONObject("parkedAudio");
+        if (reconnect == null || !reconnect.has("link")) return "";
+        String detail = audio == null ? "" : audio.optString("detail");
+        String end = reconnect.optString("linkEnd"), services = reconnect.optString("linkServices");
+        return " link=" + diagnosticCode(reconnect.optString("link"))
+                + (end.matches("[a-z0-9_]{1,64}") ? " linkEnd=" + end : "")
+                + (services.matches("[a-f0-9_]{1,200}") ? " phoneServices=" + services : "")
+                + " audio=" + diagnosticCode(audio == null ? "" : audio.optString("state"))
+                + " callsReturned=" + diagnosticInteger(audio, "callsReturned")
+                + (detail.matches("[A-Za-z0-9_:]{1,96}") ? " audioDetail=" + detail : "");
     }
 
     /** Appended only after a reconnect failure, so healthy log lines stay unchanged. */
@@ -2745,6 +2801,11 @@ public final class RemoteAccessApiHandler {
                 .put("events", events).put("lastAction", lastAction)
                 .put("allPhonesAway", allPhonesAway(now))
                 .put("vehicleOn", collectorFresh && lastObservedPower > 0)
+                // Why proximity cannot act at all; put(null) leaves the key out.
+                .put("blockedBy", com.overdrive.app.remoteaccess.ProximityBlockedBy.of(
+                        com.overdrive.app.config.ServiceModeFeatureGate.isPaused("proximity"),
+                        com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched(),
+                        UnifiedConfigManager.isVehicleOnOnlyMode()))
                 .put("capabilities", new JSONObject()
                         .put("bluetooth", connectedRssi)
                         .put("bluetoothReconnect", BluetoothPlatformSupport.reconnectSupported())

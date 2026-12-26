@@ -38,6 +38,7 @@ public class BluetoothPhoneReconnectControllerTest {
         int state;
         int priority = 100;
         boolean accepted = true;
+        boolean atOnce;
         boolean queryFailure;
         RuntimeException busyFailure;
         RuntimeException stateFailure;
@@ -50,7 +51,7 @@ public class BluetoothPhoneReconnectControllerTest {
         List<String> requestedAddresses = new ArrayList<>();
         Runnable duringPriority;
 
-        @Override public Collection<?> busyDevices() throws Exception {
+        @Override public Collection<?> busyDevices(String address) throws Exception {
             if (busyFailure != null) throw busyFailure;
             if (queryFailure) throw new Exception("Native service unavailable");
             return busy;
@@ -73,6 +74,7 @@ public class BluetoothPhoneReconnectControllerTest {
             if (connectFailure != null) throw connectFailure;
             return accepted;
         }
+        @Override public boolean connectsAtOnce() { return atOnce; }
     }
 
     private static final class FakePlatform implements BluetoothPhoneReconnectController.Platform {
@@ -850,6 +852,20 @@ public class BluetoothPhoneReconnectControllerTest {
         assertEquals(3, f.profile.connects);
     }
 
+    @Test public void requestThatConnectsAtOnceIsOverWhenItNoLongerShows() {
+        Fixture f = new Fixture(Collections.singletonList(PHONE));
+        f.profile.atOnce = true;
+        f.ready();
+        f.controller.tick(PHONE, false);
+        f.clock.now = 2_000;
+        f.controller.tick(PHONE, false);
+        assertEquals("the phone refused it before anyone looked", "connection_failed",
+                f.controller.snapshot(PHONE).reason);
+        f.clock.now = 3_000;
+        f.controller.tick(PHONE, false);
+        assertEquals(2, f.profile.connects);
+    }
+
     @Test public void initialDisconnectedStateAndMissedConnectingRetainTheFullGrace() {
         for (int interimState : new int[]{0, 2, 3}) {
             Fixture f = new Fixture(Collections.singletonList(PHONE));
@@ -1109,6 +1125,24 @@ public class BluetoothPhoneReconnectControllerTest {
         f.controller.tick(PHONE, false);
         assertEquals("profile_busy", f.controller.snapshot(PHONE).reason);
         assertEquals(3_000, f.controller.snapshot(PHONE).retryInMs);
+    }
+
+    @Test public void beaconShortensBackoffOnlyForDisconnectedPairedPhone() {
+        Fixture f = new Fixture();
+        f.platform.connected.add(OTHER);
+        f.controller.tick(OTHER, true);
+        f.ready();
+        attempt(f, PHONE, 0, 1);
+        f.clock.now = 15_000;
+        f.controller.tick(PHONE, false);
+        f.clock.now = 30_000;
+        f.controller.tick(PHONE, false);
+        assertEquals(15_000, f.controller.snapshot(PHONE).retryInMs);
+        f.controller.tick(OTHER, true, true);
+        assertEquals(2, f.profile.connects);
+        f.controller.tick(PHONE, false, true);
+        assertEquals(3, f.profile.connects);
+        assertEquals("attempt_accepted", f.controller.snapshot(PHONE).reason);
     }
 
     @Test public void radioRestoreClearsLongBackoffForShortReturnVisits() {

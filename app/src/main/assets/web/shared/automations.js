@@ -152,6 +152,9 @@ const AUTOMATION_SORT_MODES = ['default', 'name_az', 'name_za', 'recent', 'runs'
 
 BYD.automations = {
     automations: {},
+    // id -> { lastRun, lastCheck } from the list response, kept apart from the automation
+    // objects so Copy / Edit / Save and a community share never carry them.
+    runSummaries: {},
     schema: [],
     formData: {},
     editingId: null,
@@ -492,6 +495,17 @@ BYD.automations = {
         if (seq > (this._listLast || 0)) this._listLast = seq;
         if (seq === this._listSeq) this._listPending = false;
         this._listFailed = !ok;
+        const runs = {};
+        if (ok) {
+            for (const id of Object.keys(data)) {
+                const a = data[id];
+                if (!a || typeof a !== 'object') continue;
+                if (a.lastRun || a.lastCheck) runs[id] = { lastRun: a.lastRun || null, lastCheck: a.lastCheck || null };
+                delete a.lastRun;
+                delete a.lastCheck;
+            }
+        }
+        this.runSummaries = runs;
         this.automations = ok ? data : {};
         this.render();
     },
@@ -762,6 +776,9 @@ BYD.automations = {
         // Icon-only buttons: the tooltip text doubles as the accessible name.
         for (const b of [triggerBtn, copyBtn, editBtn, deleteBtn]) b.setAttribute('aria-label', b.title);
 
+        const lastRunBox = this.createLastRunElement(key, automation);
+        if (lastRunBox) automationDiv.append(lastRunBox);
+
         const automationBody = document.createElement('div');
         automationBody.classList.add(token + '-body', 'body');
         automationDiv.append(automationBody);
@@ -795,6 +812,324 @@ BYD.automations = {
         automationBody.append(modeSelect);
 
         return automationDiv;
+    },
+
+    // ── Run history: the card's "Last run" box and the History dialog ───────────
+    // Every server string (messages, ids) goes in through textContent, never innerHTML.
+
+    /** The "Last run" box for a card, or null when the automation has no history yet. */
+    createLastRunElement(key, automation) {
+        const summary = this.runSummaries[key];
+        if (!summary || (!summary.lastRun && !summary.lastCheck)) return null;
+        const box = document.createElement('div');
+        box.classList.add('automation-last-run');
+        const run = summary.lastRun;
+        if (run) box.classList.add('is-' + this.runStatusTone(run.status));
+
+        const top = document.createElement('div');
+        top.classList.add('last-run-top');
+        const label = document.createElement('span');
+        label.classList.add('last-run-label');
+        label.textContent = BYD.i18n.t('automation.run_last');
+        top.append(label);
+        const historyBtn = document.createElement('button');
+        historyBtn.type = 'button';
+        historyBtn.classList.add('btn', 'btn-ghost', 'last-run-history');
+        historyBtn.textContent = BYD.i18n.t('automation.run_history');
+        historyBtn.addEventListener('click', () => this.showRunHistory(key, automation));
+        top.append(historyBtn);
+        box.append(top);
+
+        if (run) {
+            box.append(this.createRunEntryElement(run, false));
+        } else {
+            const none = document.createElement('div');
+            none.classList.add('run-entry-source');
+            none.textContent = BYD.i18n.t('automation.run_not_yet');
+            box.append(none);
+        }
+        // A trigger since the last run that did not run the actions (conditions not met, skipped).
+        const check = summary.lastCheck;
+        if (check) {
+            const since = document.createElement('div');
+            since.classList.add('last-run-since');
+            since.textContent = (run ? BYD.i18n.t('automation.run_since') + ': ' : '')
+                + this.runCheckText(check);
+            box.append(since);
+        }
+        return box;
+    },
+
+    /** One run (or one coalesced trigger that did not run), optionally with its steps. */
+    createRunEntryElement(entry, withSteps) {
+        const box = document.createElement('div');
+        box.classList.add('run-entry');
+        const head = document.createElement('div');
+        head.classList.add('run-entry-head');
+        const badge = document.createElement('span');
+        badge.classList.add('run-badge', 'run-badge-' + this.runStatusTone(entry.status));
+        badge.textContent = this.runStatusText(entry.status);
+        head.append(badge);
+        const when = document.createElement('span');
+        when.classList.add('run-time');
+        when.textContent = this.formatRunTime(entry.at);
+        head.append(when);
+        if (entry.run && typeof entry.durationMs === 'number' && entry.status !== 'running'
+                && entry.status !== 'deferred') {
+            const took = document.createElement('span');
+            took.classList.add('run-duration');
+            took.textContent = this.formatRunDuration(entry.durationMs);
+            head.append(took);
+        }
+        box.append(head);
+
+        const source = document.createElement('div');
+        source.classList.add('run-entry-source');
+        let sourceText = this.runSourceText(entry);
+        if (entry.branch === 'else') sourceText += ' · ' + BYD.i18n.t('automation.run_else_branch');
+        if (!entry.run && entry.count > 1) {
+            sourceText += ' · ' + countText('automation.run_times', entry.count, { n: entry.count })
+                + ' · ' + BYD.i18n.t('automation.stats_last')
+                    .replace('{when}', this.formatRelativeTime(entry.lastAt));
+        }
+        source.textContent = sourceText;
+        box.append(source);
+
+        const reason = this.runProblemText(entry);
+        if (reason) {
+            const line = document.createElement('div');
+            line.classList.add('run-entry-reason');
+            if (entry.status === 'aborted' || entry.status === 'interrupted'
+                    || entry.status === 'skipped') {
+                line.classList.add('is-stop');
+            }
+            line.textContent = reason;
+            box.append(line);
+        }
+
+        if (withSteps && entry.run && Array.isArray(entry.steps) && entry.steps.length) {
+            const steps = document.createElement('ol');
+            steps.classList.add('run-steps');
+            for (const step of entry.steps) {
+                if (!step) continue;
+                const item = document.createElement('li');
+                item.classList.add('run-step', 'run-step-' + sanitizeToken(step.status || 'pending'));
+                const name = document.createElement('span');
+                name.classList.add('run-step-label');
+                name.textContent = this.runActionLabel(step.type);
+                item.append(name);
+                const state = document.createElement('span');
+                state.classList.add('run-step-status');
+                state.textContent = this.runStepStatusText(step.status);
+                item.append(state);
+                if (step.status === 'failed' || step.status === 'aborted') {
+                    const why = this.runReasonText(step);
+                    if (why) {
+                        const detail = document.createElement('div');
+                        detail.classList.add('run-step-reason');
+                        detail.textContent = (step.failedAction
+                            ? this.runActionLabel(step.failedAction) + ': ' : '') + why;
+                        item.append(detail);
+                    }
+                }
+                steps.append(item);
+            }
+            if (entry.moreSteps > 0) {
+                const more = document.createElement('li');
+                more.classList.add('run-step', 'run-step-more');
+                more.textContent = countText('automation.run_more_steps', entry.moreSteps, { n: entry.moreSteps });
+                steps.append(more);
+            }
+            box.append(steps);
+        }
+        return box;
+    },
+
+    /** The History dialog: the automation's recent runs, newest first, with their steps. */
+    async showRunHistory(key, automation) {
+        const backdrop = document.createElement('div');
+        backdrop.className = 'modal-backdrop';
+        backdrop.style.display = 'flex';
+        const card = document.createElement('div');
+        card.className = 'modal-card automation-history-card';
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-modal', 'true');
+        const title = document.createElement('h3');
+        title.className = 'soh-modal-title';
+        title.id = 'automationHistoryTitle';
+        title.textContent = BYD.i18n.t('automation.run_history_title');
+        card.setAttribute('aria-labelledby', title.id);
+        card.append(title);
+        if (automation && automation.name) {
+            const name = document.createElement('div');
+            name.className = 'automation-history-name';
+            name.textContent = automationDisplayName(automation.name);
+            card.append(name);
+        }
+        const list = document.createElement('div');
+        list.className = 'automation-history-list';
+        list.setAttribute('aria-live', 'polite');
+        list.textContent = BYD.i18n.t('common.loading');
+        card.append(list);
+        const actions = document.createElement('div');
+        actions.className = 'soh-modal-actions';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn btn-secondary';
+        closeBtn.textContent = BYD.i18n.t('common.close');
+        actions.append(closeBtn);
+        card.append(actions);
+        backdrop.append(card);
+
+        let open = true;
+        const onKey = (ev) => { if (ev.key === 'Escape') dismiss(); };
+        const dismiss = () => {
+            if (!open) return;
+            open = false;
+            document.removeEventListener('keydown', onKey);
+            try { backdrop.remove(); } catch (_) {}
+        };
+        closeBtn.addEventListener('click', dismiss);
+        backdrop.addEventListener('click', (ev) => { if (ev.target === backdrop) dismiss(); });
+        document.addEventListener('keydown', onKey);
+        document.body.append(backdrop);
+        try { closeBtn.focus(); } catch (_) {}
+
+        let entries = null;
+        try {
+            const resp = await fetch('/api/automations/history/' + encodeURIComponent(key) + '?limit=20',
+                { cache: 'no-store' });
+            const data = await resp.json();
+            if (data && data.success && Array.isArray(data.entries)) entries = data.entries;
+        } catch (e) { /* reported below */ }
+        if (!open) return;
+        list.textContent = '';
+        if (!entries) {
+            list.textContent = BYD.i18n.t('automation.run_history_failed');
+        } else if (!entries.length) {
+            list.textContent = BYD.i18n.t('automation.run_history_empty');
+        } else {
+            for (const entry of entries) {
+                if (entry && typeof entry === 'object') list.append(this.createRunEntryElement(entry, true));
+            }
+        }
+    },
+
+    // Badge colour family for a run status.
+    runStatusTone(status) {
+        if (status === 'completed') return 'ok';
+        if (status === 'failed') return 'error';
+        if (status === 'aborted' || status === 'interrupted') return 'warn';
+        if (status === 'running' || status === 'deferred') return 'info';
+        return 'muted';
+    },
+
+    runStatusText(status) {
+        const key = 'automation.run_status_' + sanitizeToken(status || '');
+        const text = BYD.i18n.t(key);
+        return text && text !== key ? text : String(status || '');
+    },
+
+    runStepStatusText(status) {
+        if (status === 'ok') return BYD.i18n.t('automation.run_step_ok');
+        if (status === 'pending') return BYD.i18n.t('automation.run_step_pending');
+        return this.runStatusText(status);
+    },
+
+    // What started it: a trigger (by its schema label), Run now, a key, the assistant…
+    runSourceText(entry) {
+        const source = entry && entry.source;
+        if (!source || source === 'trigger') {
+            return entry && entry.trigger
+                ? BYD.i18n.t('automation.run_source_trigger').replace('{trigger}', this.runTriggerLabel(entry.trigger))
+                : BYD.i18n.t('automation.run_source_automatic');
+        }
+        const key = 'automation.run_source_' + sanitizeToken(source);
+        const text = BYD.i18n.t(key);
+        return text && text !== key ? text : source;
+    },
+
+    // "Conditions not met · Trigger: Gear · 3 times · 2 min ago" for a trigger that did not run.
+    runCheckText(check) {
+        const parts = [this.runStatusText(check.status), this.runSourceText(check)];
+        if (check.count > 1) parts.push(countText('automation.run_times', check.count, { n: check.count }));
+        parts.push(this.formatRelativeTime(check.lastAt || check.at));
+        return parts.join(' · ');
+    },
+
+    // "Action failed: Unlock Vehicle. Couldn't reach the car…" (or where a chain stopped).
+    runProblemText(entry) {
+        const why = this.runReasonText(entry);
+        if (!entry.failedAction) return why;
+        const key = entry.status === 'failed' ? 'automation.run_failed_action' : 'automation.run_stopped_at';
+        const lead = BYD.i18n.t(key).replace('{action}', this.runActionLabel(entry.failedAction));
+        return why ? lead + ' ' + why : lead;
+    },
+
+    // The action's own message when it gave one, else the translated reason code.
+    runReasonText(entry) {
+        if (!entry) return '';
+        if (entry.message) return String(entry.message);
+        if (!entry.reason) return '';
+        const alias = { accepted_unverified: 'not_confirmed', unconfirmed: 'not_confirmed',
+            cloud_acknowledged: 'not_confirmed', unknown: 'not_confirmed' };
+        const code = alias[entry.reason] || sanitizeToken(entry.reason);
+        const key = 'automation.run_reason_' + code;
+        const text = BYD.i18n.t(key);
+        return text && text !== key ? text : BYD.i18n.t('automation.run_reason_failed');
+    },
+
+    runActionLabel(type) {
+        const option = this.actionCatalog().find(o => o && o.id === type);
+        return option && option.label ? option.label : String(type || '');
+    },
+
+    runTriggerLabel(type) {
+        const section = this.schemaSections().find(s => s.id === 'triggers');
+        const options = section && Array.isArray(section.options) ? section.options : [];
+        const option = options.find(o => o && o.id === type);
+        return option && option.label ? option.label : String(type || '');
+    },
+
+    // "14:05 · 3 min ago" today, "20 Dec, 14:05 · 2 d ago" before.
+    formatRunTime(ts) {
+        if (!ts || ts <= 0) return '';
+        const date = new Date(ts);
+        const lang = document.documentElement.lang || undefined;
+        let clock = '';
+        try {
+            clock = new Date().toDateString() === date.toDateString()
+                ? date.toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })
+                : date.toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        } catch (_) {
+            clock = date.toLocaleString();
+        }
+        return clock + ' · ' + this.formatRelativeTime(ts);
+    },
+
+    formatRunDuration(ms) {
+        if (ms < 1000) return BYD.i18n.t('automation.run_duration_ms').replace('{n}', Math.max(0, Math.round(ms)));
+        if (ms < 60000) return BYD.i18n.t('automation.run_duration_s').replace('{n}', (ms / 1000).toFixed(1));
+        return BYD.i18n.t('automation.run_duration_min').replace('{n}', Math.round(ms / 60000));
+    },
+
+    // Run now returns before the actions finish: reload the list a few times so the card's
+    // Last run box shows how the test ended.
+    _followTestRun(key) {
+        const delays = [2000, 5000, 12000];
+        let attempt = 0;
+        const next = () => {
+            if (attempt >= delays.length) return;
+            setTimeout(async () => {
+                attempt++;
+                if (document.hidden) return;
+                await this.loadAutomations();
+                const summary = this.runSummaries[key];
+                const run = summary && summary.lastRun;
+                if (run && (run.status === 'running' || run.status === 'deferred')) next();
+            }, delays[attempt]);
+        };
+        next();
     },
 
     // `opts.recipe` (local list cards only): wrap the SAME text pieces in recipe markup —
@@ -3604,7 +3939,8 @@ BYD.automations = {
 
     automationValueToText(spec, rawVal) {
         const option = spec && spec.options && spec.options.find(o => o.id === rawVal);
-        if (option && option.label != null) return this.optionLabel(option);
+        // Escaped: a feature's options may carry names the owner typed.
+        if (option && option.label != null) return this._escVal(this.optionLabel(option));
         if (spec && spec.type === 'time' && rawVal != null && !isNaN(rawVal)) return this.timeToString(rawVal);
         // lv2-ambientaccent: a colour accent as its swatch and code (validated, so the style can't carry markup)
         if (spec && spec.type === 'accent' && typeof rawVal === 'string' && /^#[0-9A-Fa-f]{6}$/.test(rawVal)) {
@@ -3619,6 +3955,7 @@ BYD.automations = {
             // Stored value is the position id; show the position's NAME. Distinguish "cache
             // not loaded yet" from "loaded and the id is gone" — collapsing the two would
             // label every position as missing for the moment before loadPositionList lands.
+            if (spec.any && rawVal === 'any') return this._escVal(BYD.i18n.t('automation.position_any'));
             const list = this._positionList;
             if (!list) return this._escVal(rawVal);
             const pos = list.find(p => p.id === rawVal);
@@ -3637,7 +3974,7 @@ BYD.automations = {
         // interpolates into an innerHTML string. Escape it so a shared automation whose
         // variable value contains markup can't inject script when its rule prose renders
         // (community detail preview AND the local card, which renders imported automations
-        // too). The schema option.label + computed time string above are trusted.
+        // too). The computed time string above is trusted.
         return this._escVal(rawVal);
     },
 
@@ -3719,6 +4056,7 @@ BYD.automations = {
             value: p => p.id, label: p => p.name || p.id,
             missingLabel: value => value + ' (' + BYD.i18n.t('automation.position_missing') + ')',
             render: (selector, positions, add) => {
+                if (data.any) add(selector, { id: 'any', name: BYD.i18n.t('automation.position_any') });
                 const group = label => {
                     const g = document.createElement('optgroup');
                     g.label = label;
@@ -3942,7 +4280,10 @@ BYD.automations = {
             ok = !!result.success;
         } catch (e) {}
         if (btn) this._setRunState(btn, card, ok ? 'done' : 'failed');
-        if (ok) return this.toast(BYD.i18n.t('automation.toast_triggered'), 'success');
+        if (ok) {
+            this._followTestRun(key);
+            return this.toast(BYD.i18n.t('automation.toast_triggered'), 'success');
+        }
         this.toast(BYD.i18n.t('errors.generic'), 'error');
     },
 

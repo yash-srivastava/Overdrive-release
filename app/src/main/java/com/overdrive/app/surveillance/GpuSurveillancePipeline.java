@@ -1,5 +1,6 @@
 package com.overdrive.app.surveillance;
 
+import com.overdrive.app.diagnostics.PipelineStats;
 import com.overdrive.app.storage.removable.RemovableStorageFs;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.storage.StorageManager;
@@ -1525,6 +1526,9 @@ public class GpuSurveillancePipeline {
         if (rec == null) return;
         int layoutMode = camera != null ? camera.getCameraLayoutMode() : 0;
         boolean dilink5 = com.overdrive.app.camera.dilink5.DiLink5Platform.isEnabled();
+        // DiLink 5's passthrough frame is the native 2x2 (DiLink5MosaicLayout): clips get the grid tag.
+        // Set before the layout so a fresh recorder stays grid throughout (no pre-roll restart).
+        rec.setPassthroughGrid(dilink5 && layoutMode == 1);
         rec.setCameraLayout(layoutMode);
         if (layoutMode == 3 && !dilink5) {
             rec.setProducerLayout(
@@ -2820,6 +2824,7 @@ public class GpuSurveillancePipeline {
             // FIX (audit R5): bump generation on start so a retry scheduled
             // by a previous lifecycle that's still hanging around exits.
             long newGen = pipelineGen.incrementAndGet();
+            PipelineStats.generationChanged(newGen);
             logger.info("Pipeline generation bumped on start: " + newGen);
             startCallsInFlight++;   // last: the try/finally below always balances it
         }
@@ -3371,6 +3376,7 @@ public class GpuSurveillancePipeline {
             // FIX (audit R5): bump generation so any in-flight storage retry
             // captured an older value and exits before touching torn-down state.
             long newGen = pipelineGen.incrementAndGet();
+            PipelineStats.generationChanged(newGen);
             logger.info("Pipeline generation bumped on stop: " + newGen);
             try {
                 com.overdrive.app.daemon.CameraDaemon
@@ -3473,6 +3479,12 @@ public class GpuSurveillancePipeline {
                 disableCamView();
             } catch (Throwable t) {
                 logger.warn("stop: disableCamView failed: " + t.getMessage());
+            }
+            // The rear view in reverse has its own layer on this camera's GL context.
+            try {
+                com.overdrive.app.camera.rearview.ReverseRearView.onPipelineStopping();
+            } catch (Throwable t) {
+                logger.warn("stop: rear view release failed: " + t.getMessage());
             }
 
             // Disable surveillance
@@ -6272,6 +6284,16 @@ public class GpuSurveillancePipeline {
      *  isBlindSpotEnabled() (lane armed but possibly hidden). Drives the BS
      *  idle↔active global-fps ramp in RecordingModeManager. */
     public boolean isBlindSpotLayerVisible() { return bsLayerVisible; }
+
+    /** A blind-spot card or a camera view is on the head unit's own screen now. */
+    public boolean isHeadUnitCardVisible() {
+        return bsLayerVisible && !isClusterTarget() && !clSlotOwnsCard();
+    }
+
+    /** Where each camera sits in the camera's strip, for a view of its own (the rear view in reverse). */
+    public float[] quadrantStripOffsets() {
+        return com.overdrive.app.camera.CameraConfigResolver.resolve(getVehicleModel()).getQuadrantStripOffsetX();
+    }
 
     /**
      * True when the BLIND-SPOT card specifically is on screen — the signal the floating

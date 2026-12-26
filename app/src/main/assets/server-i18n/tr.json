@@ -264,7 +264,7 @@
       "error": "⚠️ Hata: {0}"
     },
     "help": {
-      "text": "📖 *Komutlar*\n_OverDrive {0}_\n\n*Gözetim*\n`/start` - Gözetimi başlat\n`/stop` - Gözetimi durdur\n`/status` - Sistem durumu\n\n*Olaylar*\n`/events [hours] [page]` - Kayıtları listele\n`/download <file>` - Videoyu indir\n\n*Daemon'lar*\n`/daemons` - Tüm daemon'ları listele\n`/daemon <name> start|stop`\n\n*Sistem*\n`/url` - Tünel URL'si\n`/update` - Uygulama güncellemesini kontrol et\n`/backup` - Ayar yedeğini dışa aktar\n`/backup trips` - Yolculuk geçmişi dahil yedek\n`/where` - Aracın park konumu\n`/help` - Bu mesaj"
+      "text": "📖 *Komutlar*\n_OverDrive {0}_\n\n*Gözetim*\n`/start` - Gözetimi başlat\n`/stop` - Gözetimi durdur\n`/status` - Sistem durumu\n\n*Olaylar*\n`/events [hours] [page]` - Kayıtları listele\n`/download <file>` - Videoyu indir\n\n*Daemon'lar*\n`/daemons` - Tüm daemon'ları listele\n`/daemon <name> start|stop`\n\n*Servis modu*\n`/service status|on [days]|off` - Servis ziyareti\n\n*Sistem*\n`/url` - Tünel URL'si\n`/update` - Uygulama güncellemesini kontrol et\n`/backup` - Ayar yedeğini dışa aktar\n`/backup trips` - Yolculuk geçmişi dahil yedek\n`/where` - Aracın park konumu\n`/help` - Bu mesaj"
     },
     "surveillance": {
       "started": "✅ Gözetim başlatıldı",

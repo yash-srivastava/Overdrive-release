@@ -113,4 +113,13 @@
     <plurals name="timeline_day_cd_alerts">
         <item quantity="other">%d 个警报</item>
     </plurals>
+    <string name="timeline_source_dashcam_view">行车记录仪视图</string>
+    <string name="timeline_dashcam_view">行车记录仪视图</string>
+    <string name="timeline_dashcam_view_desc">前挡风摄像头在上，侧面和后方摄像头在下，与行车记录仪布局相同。播放时根据录像生成，因此行车时车辆无需额外运算。关闭后一次只观看一个摄像头画面。</string>
+    <string name="timeline_cd_fullscreen">全屏</string>
+    <string name="timeline_cd_exit_fullscreen">退出全屏</string>
+    <string name="timeline_cd_share">分享片段</string>
+    <string name="timeline_share_unavailable">没有可分享的片段</string>
+    <string name="timeline_share_failed">无法分享此片段</string>
+    <string name="timeline_share_recording">此片段仍在录制中。保存后再分享。</string>
 </resources>

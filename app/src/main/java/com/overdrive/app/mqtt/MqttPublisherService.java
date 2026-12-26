@@ -1,5 +1,6 @@
 package com.overdrive.app.mqtt;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.Messages;
 
@@ -160,7 +161,8 @@ public class MqttPublisherService implements MqttCallback {
         // instant the proxy binds. Bounded by PROXY_WARMUP_GRACE_MS so a genuinely dead proxy can't
         // permanently refuse a directly-reachable broker: after the grace window we fall through and
         // try a direct dial as a last resort.
-        if (ProxyHelper.isMqttProxyExpected() && !ProxyHelper.isProxyAvailable()) {
+        boolean needsTailscaleProxy = ProxyHelper.needsTailscaleProxy(brokerHost(brokerUri));
+        if (!needsTailscaleProxy && ProxyHelper.isMqttProxyExpected() && !ProxyHelper.isProxyAvailable()) {
             long now = System.currentTimeMillis();
             if (proxyWaitStartMs == 0L) proxyWaitStartMs = now;
             long waitedMs = now - proxyWaitStartMs;
@@ -384,6 +386,10 @@ public class MqttPublisherService implements MqttCallback {
             String rootCause = extractRootCause(e);
             logger.error(setLastError("network.mqtt_connect_failed",
                     String.valueOf(e.getReasonCode()), String.valueOf(rootCause)));
+            // The page names what the driver can change; the timeout stays in the log.
+            if (needsTailscaleProxy && !lastFailureRefused) {
+                logger.warn(setLastError("network.mqtt_tailscale_proxy_off"));
+            }
 
             // Invalidate proxy cache on connection failure — proxy state may have changed
             ProxyHelper.invalidateCache();
@@ -639,6 +645,17 @@ public class MqttPublisherService implements MqttCallback {
 
     /** Low-level single-message publish with reconnect + stats handling. */
     private boolean publishString(String topic, String payload, boolean retain, int qos) {
+        Object trace = WorkTrace.start(0);
+        boolean success = false;
+        try {
+            success = publishMessage(topic, payload, retain, qos);
+            return success;
+        } finally {
+            if (trace != null) WorkTrace.end(trace, null, success);
+        }
+    }
+
+    private boolean publishMessage(String topic, String payload, boolean retain, int qos) {
         if (!ensureConnected()) {
             failedPublishes++;
             return false;
@@ -721,10 +738,14 @@ public class MqttPublisherService implements MqttCallback {
 
     /** A broker on the head unit itself is dialled directly, never through a local SOCKS proxy. */
     static boolean isLoopbackBroker(String brokerUri) {
+        return ProxyHelper.isLoopbackHost(brokerHost(brokerUri));
+    }
+
+    private static String brokerHost(String brokerUri) {
         try {
-            return ProxyHelper.isLoopbackHost(java.net.URI.create(brokerUri).getHost());
+            return java.net.URI.create(brokerUri).getHost();
         } catch (IllegalArgumentException e) {
-            return false;
+            return null;
         }
     }
 
@@ -1000,6 +1021,7 @@ public class MqttPublisherService implements MqttCallback {
 
     @Override
     public void connectionLost(Throwable cause) {
+        WorkTrace.state(4, false);
         connected = false;
         logger.warn(cause != null
                 ? setLastError("network.mqtt_connection_lost", String.valueOf(extractRootCause(cause)))

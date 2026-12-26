@@ -894,6 +894,9 @@
     <string name="dialog_traffic_cannot_check_title">Cannot Check Status</string>
     <string name="dialog_traffic_cannot_check_message">ADB connection is not ready yet.\n\nThe app needs ADB access to manage system packages. Please ensure:\n\n• USB Debugging is enabled in Developer Options\n• The ADB authorization prompt has been accepted\n\nThe status will update automatically once connected.</string>
 
+    <string name="dialog_traffic_blocked_title">Not Possible on This Head Unit</string>
+    <string name="dialog_traffic_blocked_message">This head unit\'s firmware does not allow OverDrive to enable or disable the BYD Traffic Monitor app. Traffic Monitor stays as it is.</string>
+
     <string name="dialog_traffic_disable_title">Disable BYD Traffic Monitor?</string>
     <string name="dialog_traffic_disable_message">The BYD Traffic Monitor (com.byd.trafficmonitor) is a built-in system app that controls which apps may use mobile data. It blocks third-party apps, including OverDrive, from using the car\'s built-in SIM.\n\nWhy disable it?\n\n• Lets OverDrive and other apps you install use the internet over the BYD SIM\n• Required to reach your car remotely over the BYD SIM\n\nYour navigation, Bluetooth, and all other car functions remain unaffected.\n\nA hard reboot is required after disabling (hold center console button 5 seconds).</string>
 
@@ -994,14 +997,14 @@
     <string name="cloudflared_error_connection">Cloudflared connection error: %1$s</string>
     <!-- Daemon card error texts from the launchers; %1$s etc. carry names and raw error output. -->
     <string name="daemon_err_service_start_failed">Service start failed: %1$s</string>
-    <string name="daemon_err_free_tunnel_stop_failed">Could not stop the free tunnel before switching to paid: %1$s</string>
-    <string name="daemon_err_still_running_after_kill">%1$s is still running after kill</string>
+    <string name="daemon_err_free_tunnel_stop_failed">Could not stop the free tunnel: %1$s</string>
+    <string name="daemon_err_still_running_after_kill">%1$s is still running after being forced to stop</string>
     <string name="daemon_err_tunnel_stop_unverified">Could not verify that the tunnel stopped</string>
-    <string name="daemon_err_tunnel_stop_failed">Failed to stop tunnel: %1$s</string>
-    <string name="daemon_err_tailscale_no_url">Failed to get tailscale url. Are you logged in?</string>
-    <string name="daemon_err_tailscale_start_failed">Failed to start tailscale daemon: %1$s</string>
-    <string name="daemon_err_install_failed">Failed to install %1$s: %2$s</string>
-    <string name="daemon_err_update_failed">Failed to update %1$s: %2$s</string>
+    <string name="daemon_err_tunnel_stop_failed">The tunnel may still be running: %1$s</string>
+    <string name="daemon_err_tailscale_no_url">Tailscale has no address yet. Check that you are logged in.</string>
+    <string name="daemon_err_tailscale_start_failed">Could not start Tailscale: %1$s</string>
+    <string name="daemon_err_install_failed">Could not set up %1$s: %2$s</string>
+    <string name="daemon_err_update_failed">Could not stop the old %1$s to update it: %2$s</string>
     <string name="daemon_err_start_failed">Failed to start %1$s: %2$s</string>
     <string name="daemon_err_restart_failed">Failed to restart %1$s: %2$s</string>
     <string name="daemon_err_location_start_failed">Location service start failed: %1$s</string>
@@ -1011,35 +1014,35 @@
     <string name="daemon_err_write_config_failed">Failed to write config: %1$s</string>
     <string name="daemon_err_startup_timeout">Startup timed out</string>
     <string name="daemon_err_startup_timeout_log">Startup timed out. Log:\n%1$s</string>
-    <string name="daemon_err_failed_to_start_log">%1$s failed to start. Log:\n%2$s</string>
-    <string name="daemon_err_process_not_found">%1$s process not found and no log output</string>
-    <string name="daemon_err_process_not_found_debug">%1$s process not found and no log output.\nDebug: %2$s</string>
-    <string name="daemon_err_launch_in_progress">%1$s launch already in progress</string>
-    <string name="daemon_err_failed_log">%1$s failed:\n%2$s</string>
-    <string name="daemon_err_not_found">%1$s not found</string>
-    <string name="daemon_err_not_found_no_log">%1$s not found and no log</string>
-    <string name="daemon_err_verify_failed">Failed to verify %1$s: %2$s</string>
-    <string name="daemon_err_stopped_by_user">Daemon was stopped by the user</string>
-    <string name="daemon_err_stopped_by_system">Daemon was stopped by the system (%1$s)</string>
+    <string name="daemon_err_failed_to_start_log">%1$s did not start. Last log lines:\n%2$s</string>
+    <string name="daemon_err_process_not_found">%1$s did not start and left no log</string>
+    <string name="daemon_err_process_not_found_debug">%1$s did not start and left no log.\nDetails: %2$s</string>
+    <string name="daemon_err_launch_in_progress">%1$s is already starting</string>
+    <string name="daemon_err_failed_log">%1$s did not start. Last log lines:\n%2$s</string>
+    <string name="daemon_err_not_found">%1$s is not running</string>
+    <string name="daemon_err_not_found_no_log">%1$s is not running and left no log</string>
+    <string name="daemon_err_verify_failed">Could not check whether %1$s is running: %2$s</string>
+    <string name="daemon_err_stopped_by_user">The Telegram bot was turned off</string>
+    <string name="daemon_err_stopped_by_system">The Telegram bot was stopped automatically (%1$s)</string>
     <string name="daemon_err_telegram_check_failed">Could not check the Telegram bot: %1$s</string>
-    <string name="daemon_err_watchdog_write_failed">Watchdog script write failed: %1$s</string>
-    <string name="daemon_err_watchdog_launch_failed">Watchdog launch failed: %1$s</string>
-    <string name="daemon_err_disable_failed">Failed to disable: %1$s</string>
-    <string name="daemon_err_zrok_no_token">❌ No Zrok token configured. Please set your token in Background services settings.</string>
-    <string name="daemon_err_zrok_prepare_failed">Failed to prepare zrok</string>
-    <string name="daemon_err_zrok_prepare_failed_detail">Failed to prepare zrok: %1$s</string>
-    <string name="daemon_err_zrok_env_limit">❌ Zrok environment limit reached: %1$s</string>
-    <string name="daemon_err_zrok_enable_failed">Failed to enable zrok: %1$s</string>
-    <string name="daemon_err_zrok_token_undecryptable">Reserved token could not be decrypted. Retry shortly, or re-set it from the app UI.</string>
-    <string name="daemon_err_zrok_reserve_retries">Failed to reserve URL after multiple attempts</string>
-    <string name="daemon_err_zrok_reserve_url_failed">Failed to reserve URL: %1$s</string>
-    <string name="daemon_err_zrok_reserve_failed">Reserve failed: %1$s</string>
-    <string name="daemon_err_zrok_connection">Zrok connection error: %1$s</string>
-    <string name="daemon_err_zrok_invalid_token">Invalid zrok token. Please check your token.</string>
-    <string name="daemon_err_zrok_identity_missing">Identity not found. Device may need re-registration.</string>
-    <string name="daemon_err_stale_stop_failed">Could not stop the stale %1$s process for update</string>
+    <string name="daemon_err_watchdog_write_failed">Could not start the Telegram bot: %1$s</string>
+    <string name="daemon_err_watchdog_launch_failed">Could not start Zrok: %1$s</string>
+    <string name="daemon_err_disable_failed">Could not unregister this car from Zrok: %1$s</string>
+    <string name="daemon_err_zrok_no_token">No Zrok token yet. Tap the Zrok card to add it.</string>
+    <string name="daemon_err_zrok_prepare_failed">Could not set up Zrok</string>
+    <string name="daemon_err_zrok_prepare_failed_detail">Could not set up Zrok: %1$s</string>
+    <string name="daemon_err_zrok_env_limit">Zrok refused to register this car (limit reached): %1$s</string>
+    <string name="daemon_err_zrok_enable_failed">Could not register this car with Zrok: %1$s</string>
+    <string name="daemon_err_zrok_token_undecryptable">Could not read the saved Zrok address. Try again in a moment. If it keeps failing, reset the Zrok environment and add the token again.</string>
+    <string name="daemon_err_zrok_reserve_retries">Could not create the permanent Zrok address after several tries</string>
+    <string name="daemon_err_zrok_reserve_url_failed">Could not create the permanent Zrok address: %1$s</string>
+    <string name="daemon_err_zrok_reserve_failed">Could not create the permanent Zrok address: %1$s</string>
+    <string name="daemon_err_zrok_connection">Zrok cannot reach its servers: %1$s</string>
+    <string name="daemon_err_zrok_invalid_token">Zrok did not accept the token. Check it on the Zrok card.</string>
+    <string name="daemon_err_zrok_identity_missing">Zrok may no longer know this car. Reset the Zrok environment, then add the token again.</string>
+    <string name="daemon_err_stale_stop_failed">Could not stop the old %1$s to update it</string>
     <string name="daemon_err_reported_error">%1$s error</string>
-    <string name="daemon_err_tailscale_stale_stop_failed">Could not stop the stale tailscale daemon for update</string>
+    <string name="daemon_err_tailscale_stale_stop_failed">Could not stop the old Tailscale to update it</string>
     <string name="daemon_uptime_fmt">Uptime: %1$s</string>
     <string name="daemon_subprocess_pid">%1$s (PID: %2$d)</string>
     <string name="toast_cloudflared_encrypt_failed">Could not secure Cloudflared token.</string>
@@ -2024,6 +2027,29 @@
     <!-- Diagnostics — log verbosity. On the Privacy pane because logs are on-device
          data and this decides how much gets written. Segment labels are single words;
          the paragraph below carries the meaning. -->
+    <string name="debug_capture_title">Debug mode</string>
+    <string name="debug_capture_badge">● DEBUG</string>
+    <string name="debug_capture_off">Records technical data locally until you switch it off. Older sessions expire at the storage limit. Exhaustive capture uses more CPU and battery.</string>
+    <string name="debug_capture_starting">Starting local capture…</string>
+    <string name="debug_capture_local">Recording the app · Waiting for the camera daemon</string>
+    <string name="debug_capture_connected">Recording the app and camera daemon locally</string>
+    <string name="debug_capture_saving">Finishing session…</string>
+    <string name="debug_capture_saved">Session saved on this device.</string>
+    <string name="debug_capture_exporting">Writing archive…</string>
+    <string name="debug_capture_exported">Archive saved.</string>
+    <string name="debug_capture_failed">Could not complete the operation. Check free space and the save location.</string>
+    <string name="debug_capture_detail">Capture detail</string>
+    <string name="debug_capture_limit">Local storage limit</string>
+    <string name="debug_capture_mib">%1$d MiB</string>
+    <string name="debug_capture_standard">Standard</string>
+    <string name="debug_capture_detailed">Detailed</string>
+    <string name="debug_capture_exhaustive">Exhaustive</string>
+    <string name="debug_capture_export">Export session as ZIP</string>
+    <string name="debug_capture_privacy">Metrics uses relative times and selected counters. Full includes timestamps, lifecycle events and code stacks that may reveal routines. Review the file before sharing.</string>
+    <string name="debug_capture_reduced">Metrics</string>
+    <string name="debug_capture_full">Full ZIP</string>
+    <string name="debug_capture_pick">Choose a session (UTC)</string>
+    <string name="debug_capture_missing_picker">No local document picker is available.</string>
     <string name="settings_privacy_overline_diagnostics">DIAGNOSTICS</string>
     <string name="settings_privacy_log_level_label">Log detail</string>
     <string name="settings_privacy_log_level_debug">Debug</string>
@@ -2264,6 +2290,8 @@
     <!-- RoadSense Map (native MapLibre map view + tap-to-verify sheet). -->
     <!-- ============================================================== -->
     <string name="roadsense_map_title">Map</string>
+    <!-- OverDrive Map opened from OverDrive Launcher: its name in recents. -->
+    <string name="navmap_home_label">OverDrive Map</string>
     <string name="roadsense_map_route_clear">Clear</string>
     <string name="roadsense_map_route_unmapped">Not mapped yet</string>
     <string name="roadsense_map_back">Back</string>
@@ -2369,6 +2397,9 @@
     <string name="roadsense_map_cluster_offer">Show it on the cluster too?</string>
     <string name="roadsense_map_cluster_show">Show</string>
     <string name="roadsense_map_cluster_failed">Couldn\'t show it on the cluster.</string>
+    <!-- Asked instead when the driver's cluster layout has no place for a map; the layout comes back when the trip ends. -->
+    <string name="roadsense_map_cluster_takeover">Your cluster layout has no map. Let the map take over the cluster until you arrive?</string>
+    <string name="roadsense_map_cluster_takeover_show">Show map</string>
     <string name="roadsense_map_remove_stop">Remove stop</string>
     <string name="roadsense_map_move_stop_up">Move stop up</string>
     <string name="roadsense_map_move_stop_down">Move stop down</string>
@@ -2765,6 +2796,8 @@
     <string name="projection_sealion7_hdmi_description">Use the full navigation region for projection. Allow OverDrive to display over other apps in Android Settings. Test while parked.</string>
     <string name="projection_sealion7_hdmi_idle">Set Instrument navigation to Off, Simple or Full in the vehicle settings.</string>
     <string name="projection_sealion7_hdmi_active">Projection is using the full navigation region. Check its output on the instrument cluster.</string>
+    <string name="projection_d50f_display_title">Experimental: cast to this cluster (D50F)</string>
+    <string name="projection_d50f_display_description">This head unit only lets apps draw behind the car\'s own cluster picture. With some car software that shows through, with other versions nothing appears. Turn it on, cast an app or the OverDrive map while parked, and look at the cluster.</string>
     <string name="projection_di5_hdmi_experiment_title">Experimental: full HDMI cluster projection</string>
     <string name="projection_di5_hdmi_experiment_description">Try full HDMI cluster projection and Custom Layouts on this head unit. Not yet tested on this car. Allow OverDrive to display over other apps, set Instrument navigation to Off, Simple or Full, and test while parked. Turn off to go back to the standard cast; the instrument navigation mode is restored.</string>
     <string name="aaos_map_area_permission">In Android Settings, open Apps → Special app access → Display over other apps and allow OverDrive. Then return here to run the check.</string>

@@ -31,9 +31,9 @@ public class CloudVoiceConversationTest {
 
     /** Loud audio, full scale. */
     private static final short LOUD = 10_000;
-    /** 600 ms of pre-roll, in samples. */
-    private static final int PRE_ROLL = 9_600;
-    /** Loud blocks that start speech (200 ms threshold) and quiet blocks that end it (400 ms). */
+    /** 1500 ms of pre-roll, in samples. */
+    private static final int PRE_ROLL = 24_000;
+    /** Loud blocks that start speech (120 ms threshold) and quiet blocks that end it (400 ms). */
     private static final int LOUD_BLOCKS = 15;
     private static final int QUIET_BLOCKS = 25;
 
@@ -73,13 +73,13 @@ public class CloudVoiceConversationTest {
     }
 
     @Test
-    public void longSilenceThenSpeechKeepsOnlyTheLastSixHundredMs() throws Exception {
+    public void longSilenceThenSpeechKeepsOnlyTheLastPreRoll() throws Exception {
         Recording recording = new Recording();
         Steps steps = new Steps("hello", "ok", false, false, audio(100));
         CloudVoiceConversation conversation = newConversation(recording, steps);
         try {
-            // Four seconds of silence: the pre-roll must stay capped at 600 ms.
-            for (int i = 0; i < 200; i++) {
+            // Eight seconds of silence: the pre-roll must stay capped at 1500 ms.
+            for (int i = 0; i < 400; i++) {
                 conversation.accept(block(0));
             }
             // Speech, then enough quiet to end the turn.
@@ -96,7 +96,40 @@ public class CloudVoiceConversationTest {
             assertTrue("the pre-speech silence must be kept", zeros >= PRE_ROLL / 2);
             assertTrue("the long silence must not fill the buffer", zeros <= PRE_ROLL);
             assertTrue("the loud audio must be kept", steps.transcribed.length > zeros);
-            assertTrue("the 4 s of silence must not all be kept", steps.transcribed.length < 40_000);
+            assertTrue("the 8 s of silence must not all be kept", steps.transcribed.length < 41_000);
+        } finally {
+            conversation.close();
+        }
+    }
+
+    @Test
+    public void shortSyllablesAtTheStartOfATurnAreKept() throws Exception {
+        Recording recording = new Recording();
+        Steps steps = new Steps("hello", "ok", false, false, audio(100));
+        CloudVoiceConversation conversation = newConversation(recording, steps);
+        try {
+            for (int i = 0; i < 100; i++) {
+                conversation.accept(block(0)); // 2 s of silence
+            }
+            // Only short syllables: no unbroken 200 ms, so the start comes from the window.
+            acceptBlocks(conversation, 20_000, 3); // 60 ms, its own amplitude
+            acceptBlocks(conversation, 0, 6);      // 120 ms stop between syllables
+            acceptBlocks(conversation, LOUD, 3);   // 60 ms
+            acceptBlocks(conversation, 0, 6);
+            acceptBlocks(conversation, LOUD, 3);   // 60 ms: the start is reached here
+            for (int i = 0; i < QUIET_BLOCKS; i++) {
+                conversation.accept(block(0));
+            }
+            assertTrue("the turn must run", steps.transcribeEntered.await(3, TimeUnit.SECONDS));
+            short[] pcm = steps.transcribed;
+            assertNotNull(pcm);
+            int firstBurst = 0;
+            for (short value : pcm) {
+                if (value == 20_000) firstBurst++;
+            }
+            assertEquals("the first loud burst must reach the transcriber",
+                    3 * BLOCK_SAMPLES, firstBurst);
+            waitForIdle(conversation);
         } finally {
             conversation.close();
         }
@@ -223,6 +256,98 @@ public class CloudVoiceConversationTest {
                     "speechStarted", "thinking:speech_stopped", "notHeard", "listening");
             assertEquals("no chat request", 0, steps.replyCalls);
             waitForIdle(conversation);
+        } finally {
+            conversation.close();
+        }
+    }
+
+    @Test
+    public void aPassingOutageIsTriedOnceMore() throws Exception {
+        Recording recording = new Recording();
+        Steps steps = new Steps("hello", "ok", false, false, audio(100));
+        steps.transcribeFailureOnce =
+                new GenAiRuntime.GenAiException(503, "provider_unreachable", "down");
+        CloudVoiceConversation conversation = newConversation(recording, steps);
+        try {
+            feedTurn(conversation);
+            waitForIdle(conversation);
+            assertEquals(2, steps.transcribeCalls);
+            assertEquals(1, steps.replyCalls);
+            assertFalse(recording.failed);
+        } finally {
+            conversation.close();
+        }
+    }
+
+    @Test
+    public void aLastingOutageIsTriedOnlyTwice() throws Exception {
+        Recording recording = new Recording();
+        Steps steps = new Steps("hello", "ok", false, false, audio(100));
+        steps.transcribeFailure =
+                new GenAiRuntime.GenAiException(503, "provider_unreachable", "down");
+        CloudVoiceConversation conversation = newConversation(recording, steps);
+        try {
+            feedTurn(conversation);
+            waitForIdle(conversation);
+            assertEquals(2, steps.transcribeCalls);
+            assertEquals(0, steps.replyCalls);
+        } finally {
+            conversation.close();
+        }
+    }
+
+    @Test
+    public void onlyPassingFailuresAreRetried() throws Exception {
+        assertTrue(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(503, "provider_unreachable", "down")));
+        assertTrue(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(0, "provider_unreachable", "down")));
+        // A status alone is never retried: the runtime maps provider errors to a final code.
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(502, "provider_error", "down")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(503, "provider_error", "down")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(504, "provider_error", "down")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(404, "provider_error", "down")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(401, "unauthorized", "no")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(429, "rate_limited", "slow down")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(500, "provider_error", "down")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(
+                new GenAiRuntime.GenAiException(503, "stt_invalid_reply", "unreadable")));
+        assertFalse(CloudVoiceConversation.transientTranscriptionFailure(null));
+    }
+
+    @Test
+    public void aSlowFailureIsNotRetried() throws Exception {
+        GenAiRuntime.GenAiException passing =
+                new GenAiRuntime.GenAiException(503, "provider_unreachable", "down");
+        assertTrue(CloudVoiceConversation.retriesTranscription(passing, 0));
+        assertTrue(CloudVoiceConversation.retriesTranscription(passing, 5_000));
+        assertFalse(CloudVoiceConversation.retriesTranscription(passing, 5_001));
+        GenAiRuntime.GenAiException refusal =
+                new GenAiRuntime.GenAiException(401, "unauthorized", "no");
+        assertFalse(CloudVoiceConversation.retriesTranscription(refusal, 0));
+    }
+
+    @Test
+    public void closingDuringTheRetryPauseStopsTheRetry() throws Exception {
+        Recording recording = new Recording();
+        Steps steps = new Steps("hello", "ok", false, false, audio(100));
+        steps.transcribeFailure =
+                new GenAiRuntime.GenAiException(503, "provider_unreachable", "down");
+        CloudVoiceConversation conversation = newConversation(recording, steps);
+        try {
+            feedTurn(conversation);
+            assertTrue("the first attempt must start",
+                    steps.transcribeEntered.await(3, TimeUnit.SECONDS));
+            conversation.close();
+            Thread.sleep(600);
+            assertEquals(1, steps.transcribeCalls);
         } finally {
             conversation.close();
         }
@@ -510,6 +635,12 @@ public class CloudVoiceConversationTest {
         }
     }
 
+    private static void acceptBlocks(CloudVoiceConversation conversation, int value, int blocks) {
+        for (int i = 0; i < blocks; i++) {
+            conversation.accept(block(value));
+        }
+    }
+
     private static void waitForIdle(CloudVoiceConversation conversation) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 3_000L;
         while (conversation.busy() && System.currentTimeMillis() < deadline) {
@@ -706,6 +837,7 @@ public class CloudVoiceConversationTest {
         volatile boolean jobDone;
         volatile byte[] audio;
         volatile GenAiRuntime.GenAiException transcribeFailure;
+        volatile GenAiRuntime.GenAiException transcribeFailureOnce;
         volatile GenAiRuntime.GenAiException replyFailure;
         volatile GenAiRuntime.GenAiException speakFailure;
         volatile boolean blockTranscribe;
@@ -726,6 +858,11 @@ public class CloudVoiceConversationTest {
                 transcribed = pcm;
                 transcribeEntered.countDown();
                 blockWhile(() -> blockTranscribe);
+                GenAiRuntime.GenAiException once = transcribeFailureOnce;
+                if (once != null) {
+                    transcribeFailureOnce = null;
+                    throw once;
+                }
                 if (transcribeFailure != null) throw transcribeFailure;
                 return text;
             } finally {

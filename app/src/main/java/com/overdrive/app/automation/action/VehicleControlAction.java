@@ -226,6 +226,7 @@ public class VehicleControlAction extends DeclaredAction {
         if (entity == null) entity = VehicleControlCatalog.get(getLabel().getId());
         if (entity == null) {
             logger.error("Entity for vehicle control automation missing: " + getLabel().getId());
+            com.overdrive.app.automation.Automations.noteActionFailure("not_supported", null);
             return false;
         }
         // Vehicle control currently only uses a single variable for an action
@@ -240,6 +241,7 @@ public class VehicleControlAction extends DeclaredAction {
         VehicleControlCatalog.ControlAction action = entity.toAction(null, payload, snapshot);
         if (action == null || action.command == null) {
             logger.error("Action for vehicle control automation entity missing: " + getLabel().getId());
+            com.overdrive.app.automation.Automations.noteActionFailure("not_supported", null);
             return false;
         }
 
@@ -346,6 +348,11 @@ public class VehicleControlAction extends DeclaredAction {
             logger.warn("Vehicle control '" + entityId + "' payload='" + payload
                     + "' -> " + action.command.name() + " " + result.outcome
                     + " (" + result.displayMessage + ")");
+            // The router's own outcome and user-facing message; never the payload.
+            com.overdrive.app.automation.Automations.noteActionFailure(
+                    result.outcome.name(), result.displayMessage);
+        } else if (result == null) {
+            com.overdrive.app.automation.Automations.noteActionFailure("failed", null);
         }
         return result != null
                 && result.outcome == VehicleCommandRouter.Outcome.SUCCESS;

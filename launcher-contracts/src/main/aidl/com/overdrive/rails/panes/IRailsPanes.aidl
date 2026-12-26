@@ -61,4 +61,11 @@ interface IRailsPanes {
      * follows at once while that app runs here (the app relayouts once), else when it comes back.
      */
     oneway void setFit(int paneId, String packageName, int mode);
+
+    /**
+     * panesize (contract 3): the owner chose a Size of {@code percent} (PaneFit.SIZE_MIN to SIZE_MAX, SIZE_AUTO = 100)
+     * for {@code packageName}: the density its fit plans, scaled. The pane's display follows at once while that app
+     * runs here (the app relayouts once), else when it comes back.
+     */
+    oneway void setSize(int paneId, String packageName, int percent);
 }

@@ -252,6 +252,14 @@ final class WidgetsSources {
         } catch (Throwable ignored) {
             // unknown
         }
+        try {
+            Boolean heating = com.overdrive.app.server.VehicleControlApiHandler.batteryHeating(
+                    com.overdrive.app.byd.BydDataCollector.getInstance().getData(),
+                    com.overdrive.app.byd.cloud.BydCloudDataProvider.getInstance().getSnapshot(), nowWall);
+            if (heating != null) out.batteryHeating = heating ? YES : NO;
+        } catch (Throwable ignored) {
+            // unknown
+        }
     }
 
     // ── DEPART ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -328,22 +336,24 @@ final class WidgetsSources {
 
     // ── RANGE ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-    void range(WidgetsState out) {
+    /** The learned electric range; false while the trip history or the battery reading isn't there yet after a start. */
+    boolean range(WidgetsState out) {
         out.reset(WidgetsState.SECTION_RANGE);
         units(out); // lv2-fixmisc, lv2-units
         try {
             com.overdrive.app.trips.TripAnalyticsManager tam = com.overdrive.app.daemon.CameraDaemon.getTripAnalyticsManager();
             com.overdrive.app.trips.RangeEstimator re = tam != null ? tam.getRangeEstimator() : null;
-            if (re == null) return;
+            if (re == null) return false;
             com.overdrive.app.byd.BydVehicleData vd = com.overdrive.app.byd.BydDataCollector.getInstance().getData();
             double soc = vd != null ? vd.socPercent : Double.NaN;
             double temp = vd != null && finite(vd.outsideTempC) ? vd.outsideTempC : 20.0;
-            if (!finite(soc) || soc <= 0) return;
+            if (!finite(soc) || soc <= 0) return false;
             com.overdrive.app.trips.RangeEstimate est = re.estimate(soc, temp, tam.getLiveTripSnapshot());
             if (est != null && finite(est.predictedRangeKm) && est.predictedRangeKm > 0) out.calibratedKm = (int) Math.round(est.predictedRangeKm);
         } catch (Throwable t) {
             warnOnce("range", t);
         }
+        return true;
     }
 
     // lv2-units: the car's temperature unit as last read, kept while the car can't say

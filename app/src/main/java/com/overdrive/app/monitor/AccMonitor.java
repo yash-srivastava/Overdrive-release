@@ -1,5 +1,6 @@
 package com.overdrive.app.monitor;
 
+import com.overdrive.app.diagnostics.VehicleTrace;
 import com.overdrive.app.daemon.CameraDaemon;
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection;
 import com.overdrive.app.ui.model.ParkedShutdown;
@@ -418,6 +419,7 @@ public class AccMonitor {
         int previousEdgeState = lastEdgeState;
         if (previousEdgeState == (isAccOn ? 1 : 0)) return;  // no real transition
         lastEdgeState = isAccOn ? 1 : 0;
+        VehicleTrace.ignition(isAccOn, previousEdgeState < 0, accOnAuthoritative);
         if (!isAccOn && previousEdgeState == 1) {
             lastAccOffEdgeElapsedMs = android.os.SystemClock.elapsedRealtime();
         }
@@ -433,6 +435,9 @@ public class AccMonitor {
         try {
             // ACC-on starts the start-up hold for non-critical work; ACC-off ends every hold (posts and returns).
             com.overdrive.app.priority.ReversePriority.onAcc(isAccOn);
+        } catch (Throwable ignored) {}
+        try {
+            com.overdrive.app.camera.rearview.ReverseRearView.onAcc(isAccOn);
         } catch (Throwable ignored) {}
         if (!isAccOn) {
             // Load-bearing ordering for BOTH legacy and DI5: every map/app stop

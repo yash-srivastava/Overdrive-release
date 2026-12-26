@@ -65,6 +65,16 @@ class OverdriveApplication : Application() {
         // never reached it (dead config), and LogCleaner was never scheduled
         // (dead retention). setupLogging() closes both gaps.
         setupLogging()
+        if (packageName == android.app.Application.getProcessName()) {
+            // Read the daemon-owned preference once, without blocking startup.
+            Thread({
+                try {
+                    ConfigManager.getInstance(this).refreshSharedLogLevel()
+                } catch (e: Exception) {
+                    Log.w("OverdriveApplication", "Shared log level unavailable: ${e.message}")
+                }
+            }, "SharedLogLevel").apply { isDaemon = true }.start()
+        }
 
         // Initialize PreferencesManager before any ViewModel is created
         PreferencesManager.init(this)
@@ -145,6 +155,10 @@ class OverdriveApplication : Application() {
             } catch (ignored: Throwable) {
                 // Guard only: the a11y hook calls start() again if it ever binds.
             }
+            com.overdrive.app.navmap.RouteSignal.start()
+            // BYD's switch-off force-stop took the cluster keyboard's service out of the enabled list.
+            com.overdrive.app.services.ClusterTextInputAccess.relistAfterStart(this)
+            com.overdrive.app.AppStartHook.onMainProcess(this)
         }
     }
 

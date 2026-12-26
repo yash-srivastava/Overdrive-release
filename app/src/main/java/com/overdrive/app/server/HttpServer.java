@@ -1,10 +1,13 @@
 package com.overdrive.app.server;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import android.content.res.AssetManager;
 import android.util.Base64;
 
 import com.overdrive.app.auth.AuthManager;
 import com.overdrive.app.daemon.CameraDaemon;
+import com.overdrive.app.diagnostics.DebugTrace;
+import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.genai.GenAiConfig;
 import com.overdrive.app.monitor.AccMonitor;
 import com.overdrive.app.monitor.BatteryMonitor;
@@ -404,6 +407,7 @@ public class HttpServer {
                         // /api/stream/turn poll, flooding the daemon log. The
                         // per-request line below already records real requests and
                         // now skips the high-frequency polling endpoints.)
+                        WorkTrace.Handoff queued = WorkTrace.submit();
                         boolean accepted = false;
                         synchronized (clientLock) {
                             if (running) {
@@ -411,8 +415,10 @@ public class HttpServer {
                                 try {
                                     threadPool.execute(() -> {
                                         try {
+                                            if (queued != null) WorkTrace.enter(queued);
                                             handleClient(client);
                                         } finally {
+                                            if (queued != null) WorkTrace.leave(queued);
                                             synchronized (clientLock) {
                                                 clientSockets.remove(client);
                                             }
@@ -420,6 +426,7 @@ public class HttpServer {
                                     });
                                     accepted = true;
                                 } catch (RejectedExecutionException rejected) {
+                                    WorkTrace.rejected(queued);
                                     clientSockets.remove(client);
                                 }
                             }
@@ -806,6 +813,8 @@ public class HttpServer {
     }
 
     private void handleClient(Socket client) {
+        Object trace = DebugTrace.httpStart();
+        Throwable traceError = null;
         OutputStream out = null;
         MarkerHeaderOutputStream marked = null;
         GrowingBufferedOutputStream responseBuffer = null;
@@ -932,6 +941,9 @@ public class HttpServer {
 
             while (!(line = head.readHeaderLine()).isEmpty()) {
                 framing.accept(line);
+                if (trace != null && line.regionMatches(true, 0, "X-OD-Trace:", 0, 11)) {
+                    DebugTrace.httpLink(trace, line);
+                }
                 String lower = line.toLowerCase(java.util.Locale.ROOT);
                 if (lower.startsWith("sec-websocket-key:")) {
                     websocketKey = line.substring(18).trim();
@@ -1051,6 +1063,7 @@ public class HttpServer {
 
             String method = parts[0];
             String path = parts[1];
+            if (trace != null) DebugTrace.httpRoute(trace, method, path);
             
             // Extend timeout for slow BYD cloud API calls (login + verify can take 10-15s)
             if (path.startsWith("/api/bydcloud") || path.startsWith("/api/vehicle/lock") || 
@@ -1317,7 +1330,8 @@ public class HttpServer {
                 client.close();
                 return;
             }
-            if (pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+            if ((pathOnly.equals("/api/remote-access/ble-probe") && method.equals("POST")
+                    || pathOnly.equals("/api/remote-access/beacon") && (method.equals("POST") || method.equals("DELETE")))
                     && !GenAiRequestSecurity.isAllowedOrigin(originHeader, hostHeader, forwardedHostHeader)) {
                 HttpResponse.sendError(out, 403, "Forbidden origin");
                 client.close();
@@ -1614,6 +1628,7 @@ public class HttpServer {
                 HttpResponse.sendError(out, 404, Messages.get("errors.page_not_found"));
             }
         } catch (HttpRequestHead.HeadException e) {
+            traceError = e;
             // Fail before authentication/routing: do not echo attacker-supplied
             // header values or request targets in this response.
             CameraDaemon.log("HTTP: rejected request head " + e.status + " " + e.getMessage());
@@ -1623,11 +1638,12 @@ public class HttpServer {
             }
         } catch (Exception e) {
             if (responseBuffer != null && responseBuffer.isPeerDisconnect(e)) {
-                com.overdrive.app.logging.DaemonLogger.log("CameraDaemon",
-                        "HTTP: peer disconnected during response: " + e.getMessage(),
-                        com.overdrive.app.logging.DaemonLogger.Level.DEBUG);
+                DebugTrace.httpDisconnected(trace);
+                DaemonLogger.log("CameraDaemon", "HTTP: peer disconnected during response: " + e.getMessage(),
+                        DaemonLogger.Level.DEBUG);
                 return;
             }
+            traceError = e;
             CameraDaemon.log("HTTP error: " + e.getMessage());
             if (routed && marked != null && marked.status() < 0) {
                 try {
@@ -1645,6 +1661,9 @@ public class HttpServer {
             try { StepUpGate.clearThread(); } catch (Throwable ignored) {}
             TimelineApiHandler.bindRequest(null, null);
             try { client.close(); } catch (Exception e) {}
+            if (trace != null) DebugTrace.httpEnd(trace,
+                    marked != null ? marked.status() : -1, traceError,
+                    ((ThreadPoolExecutor) threadPool).getQueue().size());
         }
     }
 
@@ -2402,6 +2421,10 @@ public class HttpServer {
                     new com.overdrive.app.charging.ChargingApiHandler(
                         csm,
                         CameraDaemon::getTripAnalyticsManager);
+                // CSV download is a binary response; everything else is JSON.
+                if (handler.handleCsvExport(path, method, out)) {
+                    return true;
+                }
                 org.json.JSONObject result = handler.handleRequest(path, method, null, body);
                 if (result != null) {
                     int status = result.optInt("_status", 200);
@@ -2556,6 +2579,9 @@ public class HttpServer {
             return AdasDebugApiHandler.handle(method, path, body, out);
         }
 
+        // The radar's objects around the car, live. Read-only.
+        if (AdasObjectsApiHandler.handle(method, path, out)) return true;
+
         // Performance API
         if (path.startsWith("/api/performance")) {
             return PerformanceApiHandler.handle(method, path, body, out);
@@ -2617,6 +2643,9 @@ public class HttpServer {
         if (path.startsWith("/api/oem-dashcam/")) {
             return OemDashcamApiHandler.handle(method, path, body, out);
         }
+
+        // Read-only 360 camera calibration from the car's own 360 app.
+        if (CameraCalibrationApiHandler.handle(method, path, out)) return true;
 
         return false;
     }
@@ -3506,6 +3535,7 @@ public class HttpServer {
             out.write(response.getBytes());
             out.flush();
             
+            DebugTrace.httpStream(true);
             CameraDaemon.log("WebSocket handshake complete"
                     + (tunnelRelayed ? " (tunnel-relayed viewer)" : ""));
             streamH264ToWebSocket(client, broadwayDecoder, tunnelRelayed);

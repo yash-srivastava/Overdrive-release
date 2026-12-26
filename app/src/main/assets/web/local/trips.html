@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
-    <script src="../shared/theme.js?v=14"></script>
+    <script src="../shared/theme.js?v=15"></script>
     <script src="../shared/app-shell.js?v=42"></script>
     <!--
       Bottom-tab manifest for Trips. Tabs apply to the LIST VIEW only;
@@ -629,6 +629,9 @@
            same tile as the charging stats). The group title stays for screen
            readers only; column-reverse keeps the value-then-label DOM order. */
         .summary-card { position: relative; margin-bottom: 24px; }
+        /* Export row above the period tiles, same look as the charging page. */
+        .trip-summary-actions { margin: 0 0 12px; }
+        .trip-summary-actions .trip-export-btn { min-height: 44px; background: var(--well); color: var(--on-surface); }
         .summary-card > .card-title {
             position: absolute;
             width: 1px;
@@ -1006,8 +1009,9 @@
         }
 
         /* Touch scrolling — allow horizontal scrub on charts, vertical scroll on page */
-        #tripMap,
-        .leaflet-container {
+        /* Car only: phones get pan-x pan-y from Leaflet once one-finger drag is off (theme.js). */
+        html[data-android-embed="1"] #tripMap,
+        html[data-android-embed="1"] .leaflet-container {
             touch-action: manipulation !important;
         }
         .chart-canvas-wrap canvas {
@@ -1015,7 +1019,7 @@
             cursor: crosshair;
         }
         #timelineSlider {
-            touch-action: pan-x !important;
+            touch-action: pan-y;
         }
         /* Cost hint on hover */
         #costNoRate:hover .cost-hint { opacity: 1 !important; }
@@ -2164,6 +2168,9 @@
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
                             <span id="tripSummaryTitle" data-i18n="trip.period_summary">Period Summary</span>
                         </div>
+                        <div class="trip-summary-actions">
+                            <button type="button" class="filter-tab trip-export-btn" onclick="TRIPS.exportCsv()" data-i18n="trip.export_csv">Export CSV</button>
+                        </div>
                         <div class="summary-grid" id="weeklySummary" role="group" aria-labelledby="tripSummaryTitle">
                             <div class="summary-stat"><div class="summary-stat-value" id="summaryTrips">--</div><div class="summary-stat-label" data-i18n="trip.summary.trips">Trips</div></div>
                             <div class="summary-stat"><div class="summary-stat-value" id="summaryDistance">--</div><div class="summary-stat-label" id="summaryDistanceLabel">km</div></div>
@@ -2618,12 +2625,12 @@
     <script src="../shared/leaflet.js"></script>
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/pwa-init.js?v=index1"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/storage-budget.js?v=9"></script>
     <script src="../shared/range-calendar.js?v=3"></script>
-    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-batt1-tripdata1"></script>
+    <script src="../shared/trips.js?v=routebatch1-calendar1-ratesave2-metrics1-cdrstorage1-i18nlabels1-rangei18n1-signagei18n1-numfmt1-decimals1-batt1-tripdata1-csvexport1"></script>
     <script>
         // ES5-only — Chrome 58 / Android 7.1 head-unit floor.
         // Per-trip GPX / KML / CSV download (served on demand; no background work).

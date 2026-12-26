@@ -61,7 +61,9 @@
     <string name="cv_auto_wipers">Auto wipers</string>
     <string name="cv_aux_12v_state">12 V battery state</string>
     <string name="cv_aux_12v_v">12 V battery</string>
+    <string name="cv_battery_preheat">Battery preheating</string>
     <string name="cv_battery_soh">Battery health</string>
+    <string name="cv_battery_temp">Battery temperature</string>
     <string name="cv_blind_spot">Blind spot</string>
     <string name="cv_blind_spot_left">Blind spot left</string>
     <string name="cv_blind_spot_right">Blind spot right</string>

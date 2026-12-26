@@ -34,6 +34,11 @@ object NavSession {
     var state: State = State(null, "")
         private set
 
+    /** The last route went because its trip ended, not only because its map closed ([release]). */
+    @Volatile
+    var tripEnded = false
+        private set
+
     /** elapsedRealtime of the last guidance step on either screen: guidance left running behind a closed map goes quiet. */
     @Volatile
     var guidanceTickAt = 0L
@@ -88,6 +93,13 @@ object NavSession {
     @Volatile
     internal var clearTurn: () -> Unit = { com.overdrive.app.navmap.cluster.ClusterGuidanceClient.clear("roadsense") }
 
+    /** Automations hear that a route runs or has ended: [RouteSignal], replaced in tests. */
+    @Volatile
+    internal var routeRuns: (Boolean) -> Unit = { runs ->
+        if (runs) RouteSignal.running(RouteSignal.OVERDRIVE_MAP)
+        else RouteSignal.ended(RouteSignal.OVERDRIVE_MAP, RouteSignal.SETTLE_MS)
+    }
+
     /**
      * [by] guides a trip to [dest] on [route]. Published (navigating=true) when [by] leads it: nobody else does, or
      * [takes] (the driver started or changed the trip on that map; a new destination replaces the old trip on every
@@ -96,6 +108,7 @@ object NavSession {
     fun publishRoute(route: NavRoute, destLabel: String, by: Guide, dest: GeoPoint?, takes: Boolean): Boolean {
         val p = trip.publish(by, dest, takes)
         if (!p.publishes) return false
+        tripEnded = false
         update(State(route, destLabel))
         for (g in p.ended) try { g.onTripEnded() } catch (_: Throwable) {}
         return true
@@ -108,6 +121,7 @@ object NavSession {
     fun endTrip(by: Guide) {
         val e = trip.end(by)
         if (!e.clears) return
+        tripEnded = true
         clearShown()
         for (g in e.ended) try { g.onTripEnded() } catch (_: Throwable) {}
     }
@@ -131,6 +145,7 @@ object NavSession {
         if (next.route == null) clearTurn()
         if (next.route == null || traffic?.route !== next.route) traffic = null
         state = next
+        routeRuns(next.route != null)
         for (l in listeners) {
             try { l.onNavStateChanged(next) } catch (_: Throwable) {}
         }

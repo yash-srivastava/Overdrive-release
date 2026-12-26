@@ -61,11 +61,56 @@ public class VoiceEngineCloudVoiceContractTest {
     }
 
     @Test
+    public void theStartLeadReachesBackPastAShortFirstSyllable() throws Exception {
+        String src = readProjectFile(ENGINE);
+        assertTrue(src.contains("private static final int START_LEAD_SAMPLES = RATE;"));
+        String uplink = block(src, "    private void uplink(short[] pcm, int off, int n) {");
+        // The floor and the previous run's end still bound it, and the lead fits in the ring kept.
+        assertTrue(uplink.contains(
+                "long from = Math.max(Math.max(floor, previousRunEndSample),"
+                        + " speechRunSample - START_LEAD_SAMPLES);"));
+        assertTrue(src.contains("previousRunEndSample = lastSpeechSample"));
+        assertTrue(src.contains("private final short[] cloudPcm = new short[RATE * 2];"));
+    }
+
+    @Test
     public void aFinishedCommandClosesAfterTheReply() throws Exception {
         String follow = block(readProjectFile(ENGINE), "    private void startFollowUp() {");
         int close = follow.indexOf("if (closeAfterReply) {");
         int window = follow.indexOf("followUpUntil =");
         assertTrue(close >= 0 && window > close);
+    }
+
+    @Test
+    public void anUnheardAnswerReopensOneWindowInsteadOfFailing() throws Exception {
+        String src = readProjectFile(ENGINE);
+        String events = src.substring(src.indexOf(
+                "    private final class SessionEvents implements VoiceSessionClient.Listener {"));
+        String noSpeech = events.substring(events.indexOf("public void onNoSpeech() {"));
+        noSpeech = noSpeech.substring(0, noSpeech.indexOf("\n        }\n"));
+        int retry = noSpeech.indexOf("if (!followUpRetried) {");
+        int failure = noSpeech.indexOf("failures.incrementAndGet();");
+        assertTrue(retry >= 0);
+        assertTrue(retry < failure);
+        assertTrue(noSpeech.contains("followUpRetried = true;"));
+        assertTrue(noSpeech.contains("startFollowUp();"));
+        // The reopen is cued (input muted) only when a window really opened; the second miss is cued too.
+        int followUp = noSpeech.indexOf("startFollowUp();");
+        int wakeCue = noSpeech.indexOf(
+                "mutedUntil = Math.max(mutedUntil, now + earcons.play(Earcons.WAKE, channel()) + CUE_SETTLE_MS);");
+        assertTrue(followUp >= 0 && wakeCue > followUp);
+        assertTrue(noSpeech.contains("if (followUpUntil > 0)"));
+        int failCue = noSpeech.indexOf("earcons.play(Earcons.FAILURE");
+        assertTrue(failCue >= 0 && failCue < noSpeech.indexOf("closeSession(\"cloud\");"));
+        // Only after a reply was given; a first turn with nothing heard still fails as today.
+        assertTrue(noSpeech.indexOf("turnReplyHeard || turnAnswered") < retry);
+        // The flag is cleared for every new turn and once the driver was heard again.
+        assertTrue(block(src, "    private void beginTurn(boolean manual, float gain) {")
+                .contains("followUpRetried = false;"));
+        String transcript = events.substring(
+                events.indexOf("public void onInputTranscript(String partial, boolean done) {"));
+        transcript = transcript.substring(0, transcript.indexOf("\n        }\n"));
+        assertTrue(transcript.contains("followUpRetried = false;"));
     }
 
     @Test

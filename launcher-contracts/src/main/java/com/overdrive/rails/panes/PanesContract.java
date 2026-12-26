@@ -22,11 +22,18 @@ public final class PanesContract {
      * ({@link PaneState#fitKind}), fills those itself and sends no touches from them; core then plans each pane's
      * display by its app's fit ({@link PaneFit}, {@link PaneApp#fit}, {@code setFit}). A version 1 client keeps the
      * display the pane's size (the head unit's for an app that can't resize), as before.
+     *
+     * <p>3 (panesize): the client sends the owner's Size for an app ({@link PaneApp#size}, {@code setSize}), which
+     * scales the density its fit plans ({@link PaneFit.Plan#sized}); core reports it ({@link PaneState#sizePercent}).
+     * The display's pixels stay the fit's, so a client lays it out as for contract 2. A version 2 client gets Auto.
      */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     /** panefit: the first client version that lays its panes out by their fit. */
     public static final int VERSION_FIT = 2;
+
+    /** panesize: the first client version that sends the owner's Size per app. */
+    public static final int VERSION_SIZE = 3;
 
     /** Most panes one launcher may hold open at once (layout panes, the split pair and the floating pane). */
     public static final int MAX_PANES = 6;

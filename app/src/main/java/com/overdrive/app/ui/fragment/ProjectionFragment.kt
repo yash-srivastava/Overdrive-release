@@ -40,6 +40,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.overdrive.app.R
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionConfig.Transport.FACTORY_MINI
+import com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
 import com.overdrive.app.ui.MainActivity
 import com.overdrive.app.ui.view.AaosMapAreaCheck
@@ -156,8 +157,7 @@ class ProjectionFragment : Fragment() {
     private var sealion7HdmiSupported = false
     private var sealion7HdmiEnabled = false
     private var sealion7HdmiWriteInFlight = false
-    /** #1827: the row writes the opt-in test mode instead of the measured Sealion 7 switch. */
-    private var hdmiExperiment = false
+    private var panelSwitch = PanelSwitch.SEALION7
     private var projectionPathDescription: TextView? = null
     private var projectionTargetGroup: MaterialButtonToggleGroup? = null
     private var projectionPathStatus: TextView? = null
@@ -492,7 +492,7 @@ class ProjectionFragment : Fragment() {
         sealion7HdmiSwitch = null
         sealion7HdmiSupported = false
         sealion7HdmiWriteInFlight = false
-        hdmiExperiment = false
+        panelSwitch = PanelSwitch.SEALION7
         alive = false
         mirrorRequested = false
         mirrorRequestGeneration++
@@ -957,7 +957,6 @@ class ProjectionFragment : Fragment() {
             if (start != null && end != null) submitIo { postSwipe(start, end, ms, generation, epoch) }
         }
         b.onTouchFrame = stream@{ event ->
-            if (aaosHostedMap) return@stream false
             if (event.actionMasked == MotionEvent.ACTION_DOWN
                 && !ClusterViewMirrorClient.supportsTouchStream(mirrorSessionId)) return@stream false
             val rect = lastPaneRect
@@ -1416,10 +1415,9 @@ class ProjectionFragment : Fragment() {
             if (!saved && alive) notifyToast(getString(R.string.projection_setting_save_failed), AppToast.Kind.ERROR)
         }
         if (!submitIo {
-                val key = if (hdmiExperiment) Sealion7HdmiProjection.EXPERIMENT_KEY else Sealion7HdmiProjection.CONFIG_KEY
-                val patch = JSONObject().put(key, enabled)
+                val patch = JSONObject().put(panelSwitch.key, enabled)
                 // An unmeasured Android 11 Sealion 7 is on with either switch: off clears both.
-                if (!enabled) patch.put(Sealion7HdmiProjection.EXPERIMENT_KEY, false)
+                if (!enabled && panelSwitch != PanelSwitch.D50F) patch.put(Sealion7HdmiProjection.EXPERIMENT_KEY, false)
                 val saved = postUnified("projection", patch)
                 postMain { complete(saved) }
             }) complete(false)
@@ -1765,12 +1763,11 @@ class ProjectionFragment : Fragment() {
         }
     }
 
-    /** Box mode follows: ADJUST when the user is adjusting; CONTROL when a mirror is live;
-     *  IDLE otherwise. */
+    /** Box mode follows: ADJUST when the user is adjusting; CONTROL when a mirror is live (on the
+     *  Sealion 7's HDMI cluster too, whose fixed window is never adjusted); IDLE otherwise. */
     private fun applyBoundsMode() {
         val b = bounds ?: return
         b.mode = when {
-            aaosHostedMap -> ProjectionBoundsView.Mode.IDLE
             adjusting -> ProjectionBoundsView.Mode.ADJUST
             mirrorMode == MODE_ACTIVE -> ProjectionBoundsView.Mode.CONTROL
             else -> ProjectionBoundsView.Mode.IDLE
@@ -1995,15 +1992,11 @@ class ProjectionFragment : Fragment() {
         daemonOwnsWindow = st.projectionPathActive == "hosted" || st.factoryMiniMap
         activeWindowBounds = st.activeWindowBounds
         sealion7HdmiSupported = st.sealion7HdmiSupported
-        if (hdmiExperiment != st.hdmiExperiment) {
-            hdmiExperiment = st.hdmiExperiment
-            view?.findViewById<TextView>(R.id.projectionSealion7HdmiTitle)?.setText(
-                if (hdmiExperiment) R.string.projection_di5_hdmi_experiment_title else R.string.projection_sealion7_hdmi_title)
-            view?.findViewById<TextView>(R.id.projectionSealion7HdmiDescription)?.setText(
-                if (hdmiExperiment) R.string.projection_di5_hdmi_experiment_description
-                else R.string.projection_sealion7_hdmi_description)
-            sealion7HdmiSwitch?.contentDescription = getString(
-                if (hdmiExperiment) R.string.projection_di5_hdmi_experiment_title else R.string.projection_sealion7_hdmi_title)
+        if (panelSwitch != st.panelSwitch) {
+            panelSwitch = st.panelSwitch
+            view?.findViewById<TextView>(R.id.projectionSealion7HdmiTitle)?.setText(panelSwitch.title)
+            view?.findViewById<TextView>(R.id.projectionSealion7HdmiDescription)?.setText(panelSwitch.description)
+            sealion7HdmiSwitch?.contentDescription = getString(panelSwitch.title)
         }
         updateSealion7HdmiVisibility()
         if (!sealion7HdmiWriteInFlight) {
@@ -2555,6 +2548,14 @@ class ProjectionFragment : Fragment() {
         return icon
     }
 
+    /** The opt-in switch this head unit's row writes: the measured Sealion 7's, the #1827 test mode or the D50F's (#2716). */
+    private enum class PanelSwitch(val key: String, val title: Int, val description: Int) {
+        SEALION7(Sealion7HdmiProjection.CONFIG_KEY, R.string.projection_sealion7_hdmi_title, R.string.projection_sealion7_hdmi_description),
+        HDMI_TEST(Sealion7HdmiProjection.EXPERIMENT_KEY, R.string.projection_di5_hdmi_experiment_title,
+            R.string.projection_di5_hdmi_experiment_description),
+        D50F(D50fClusterDisplay.CONFIG_KEY, R.string.projection_d50f_display_title, R.string.projection_d50f_display_description),
+    }
+
     private class Status(
         val casting: Boolean,
         val panelW: Int,
@@ -2566,7 +2567,7 @@ class ProjectionFragment : Fragment() {
         val clusterTransportConfigured: String,
         val sealion7HdmiSupported: Boolean,
         val sealion7HdmiEnabled: Boolean,
-        val hdmiExperiment: Boolean,
+        val panelSwitch: PanelSwitch,
         val projectionPathConfigured: String,
         val projectionTargetConfigured: String,
         val projectionValues: IntArray,
@@ -2596,9 +2597,12 @@ class ProjectionFragment : Fragment() {
                             .equals("dilink5", ignoreCase = true) &&
                         !j.optString("clusterTransport", "legacy")
                             .equals("dilink5", ignoreCase = true)
-            // #1827: the same row offers the opt-in test mode on untested HDMI-cluster head units.
-            val sealion7Supported = j.optBoolean("sealion7FullHdmiSupported")
-            val hdmiExperiment = !sealion7Supported && j.optBoolean("di5HdmiExperimentAvailable")
+            val panelSwitch = when {
+                j.optBoolean("sealion7FullHdmiSupported") -> PanelSwitch.SEALION7
+                j.optBoolean("di5HdmiExperimentAvailable") -> PanelSwitch.HDMI_TEST
+                j.optBoolean("d50fClusterDisplayAvailable") -> PanelSwitch.D50F
+                else -> null
+            }
             val layouts = j.optJSONObject("layouts")
             val layoutsActive = j.optBoolean("layoutActive", layouts?.optBoolean("active", false) ?: false)
             Status(
@@ -2612,9 +2616,9 @@ class ProjectionFragment : Fragment() {
                 j.optString("clusterTransport", ""),
                 j.optString("clusterTransportSource", ""),
                 j.optString("clusterTransportConfigured", "auto"),
-                sealion7Supported || hdmiExperiment,
-                j.optBoolean(if (hdmiExperiment) Sealion7HdmiProjection.EXPERIMENT_KEY else Sealion7HdmiProjection.CONFIG_KEY),
-                hdmiExperiment,
+                panelSwitch != null,
+                j.optBoolean((panelSwitch ?: PanelSwitch.SEALION7).key),
+                panelSwitch ?: PanelSwitch.SEALION7,
                 j.optString("projectionPathConfigured", "auto"),
                 j.optString("projectionTargetConfigured", "standard"),
                 intArrayOf(
@@ -2763,14 +2767,14 @@ class ProjectionFragment : Fragment() {
     }
 
     private fun postTap(v: DoubleArray, generation: Long, epoch: Long) {
-        if (aaosHostedMap || epoch != ClusterViewMirrorClient.currentInputEpoch()) return
+        if (epoch != ClusterViewMirrorClient.currentInputEpoch()) return
         httpPostSuccess("/api/vehicle/cluster-touch",
             JSONObject().put("type", "tap").put("sx", v[0]).put("sy", v[1])
                 .put("layoutGeneration", generation))
     }
 
     private fun postSwipe(a: DoubleArray, b: DoubleArray, ms: Int, generation: Long, epoch: Long) {
-        if (aaosHostedMap || epoch != ClusterViewMirrorClient.currentInputEpoch()) return
+        if (epoch != ClusterViewMirrorClient.currentInputEpoch()) return
         httpPostSuccess("/api/vehicle/cluster-touch", JSONObject().put("type", "swipe")
             .put("sx", a[0]).put("sy", a[1]).put("sx2", b[0]).put("sy2", b[1]).put("ms", ms)
             .put("layoutGeneration", generation))

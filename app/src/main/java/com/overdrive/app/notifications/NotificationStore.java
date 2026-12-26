@@ -82,6 +82,9 @@ public final class NotificationStore {
     // threads, prune on the scheduler thread).
     private final Object lock = new Object();
     private Connection connection;
+    // A store file that no longer opens is replaced once per process; the original stays in <db>.corrupt-<ms>/.
+    private final com.overdrive.app.storage.H2StoreSalvage storeSalvage =
+            new com.overdrive.app.storage.H2StoreSalvage(DB_PATH, logger);
     private volatile boolean isInitialized = false;
     // Distinct from isInitialized: gates reconnect() so a stale-connection
     // recovery attempt can't reopen the DB after stop() has begun teardown —
@@ -129,12 +132,15 @@ public final class NotificationStore {
             int retryDelayMs = 500;
             for (int attempt = 1; attempt <= maxRetries; attempt++) {
                 try {
-                    connection = com.overdrive.app.storage.H2CommitPoint.wrap(
-                            DriverManager.getConnection(JDBC_URL, "sa", ""));
-                    try (Statement stmt = connection.createStatement()) {
-                        stmt.execute("SET CACHE_SIZE 2048");
-                    }
-                    createTable();
+                    connection = storeSalvage.open(() -> {
+                        connection = com.overdrive.app.storage.H2CommitPoint.wrap(
+                                DriverManager.getConnection(JDBC_URL, "sa", ""));
+                        try (Statement stmt = connection.createStatement()) {
+                            stmt.execute("SET CACHE_SIZE 2048");
+                        }
+                        createTable();
+                        return connection;
+                    }, this::dropConnection);
                     isInitialized = true;
                     isRunning = true;
                     logger.info("NotificationStore initialized via H2: " + DB_PATH);
@@ -190,6 +196,15 @@ public final class NotificationStore {
             // stop() shut the executor down between creation and scheduling —
             // benign shutdown race; the store is being torn down anyway.
             logger.debug("NotificationStore prune scheduler rejected (shutting down)");
+        }
+    }
+
+    /** Drops a half-open connection before its store file is replaced. */
+    private void dropConnection() {
+        Connection c = connection;
+        connection = null;
+        if (c != null) {
+            try { c.close(); } catch (Exception ignored) { /* a corrupt store may throw here */ }
         }
     }
 
@@ -554,6 +569,7 @@ public final class NotificationStore {
                 ps.setLong(2, toMs);
                 int n = ps.executeUpdate();
                 logger.info("NotificationStore.clear removed " + n + " rows");
+                com.overdrive.app.storage.H2StoreSalvage.deleteIncidents(DB_PATH);
                 return n;
             } catch (Exception e) {
                 if (healDeadStore(e)) return retryAfterHeal(() -> clear(fromMs, toMs));

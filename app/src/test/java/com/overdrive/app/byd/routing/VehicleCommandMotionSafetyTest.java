@@ -59,6 +59,18 @@ public class VehicleCommandMotionSafetyTest {
     @Test public void trunkOpenSdkIsBlocked() { assertEquals(MotionSafety.BLOCK_WHILE_MOVING, new TrunkOpenSdkCommand().motionSafety()); }
     @Test public void trunkCloseIsBlocked() { assertEquals(MotionSafety.BLOCK_WHILE_MOVING, new TrunkCloseCommand().motionSafety()); }
 
+    // Power off is gated in both rails: the local frame and the cloud's one-click shutdown.
+    @Test public void powerOffIsBlockedOnBothRails() {
+        assertEquals(MotionSafety.BLOCK_WHILE_MOVING,
+                new VehicleCommandRouter.VehiclePowerOffCommand().motionSafety());
+        assertEquals(MotionSafety.BLOCK_WHILE_MOVING,
+                new VehicleCommandRouter.VehiclePowerOffCommand(true).motionSafety());
+        assertEquals(DrivingSafetyGuard.GUARD_VEHICLE_POWER,
+                new VehicleCommandRouter.VehiclePowerOffCommand().motionSafetyGuardKey());
+        assertEquals(DrivingSafetyGuard.GUARD_VEHICLE_POWER,
+                new VehicleCommandRouter.VehiclePowerOffCommand(true).motionSafetyGuardKey());
+    }
+
     // ── UNRESTRICTED: everything else. A representative spread, weighted ────
     //    toward commands that were blocked in the earlier, broader design. ──
 

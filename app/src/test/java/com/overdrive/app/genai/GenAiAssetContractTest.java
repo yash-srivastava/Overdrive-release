@@ -118,7 +118,7 @@ public class GenAiAssetContractTest {
         assertTrue(html.contains("margin: 0 !important;"));
         assertTrue(html.contains(
                 "class=\"card ai-insight-card\""));
-        assertTrue(html.contains("core.js?v=33"));
+        assertTrue(html.contains("core.js?v=34"));
         assertTrue(html.contains("placeholder=\"Ask OverDrive…\""));
         assertTrue(html.contains(
                 "min-height: 180px; max-height: 720px"));
@@ -155,6 +155,37 @@ public class GenAiAssetContractTest {
     }
 
     @Test
+    public void speakingStyleAndTemperatureAreWiredToTheVoiceForm() throws Exception {
+        String html = readProjectFile(
+                "src/main/assets/web/local/assistant.html");
+        String javascript = readProjectFile(
+                "src/main/assets/web/shared/genai.js");
+
+        // The speaking style is a 500-character textarea.
+        assertTrue(html.contains("id=\"genAiTtsInstructions\""));
+        assertTrue(html.contains(
+                "<textarea class=\"md-input md-textarea\" id=\"genAiTtsInstructions\""
+                        + " rows=\"3\" maxlength=\"500\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_style\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_style_hint\""));
+        // The temperature is a 0..2 number input.
+        assertTrue(html.contains("id=\"genAiChatTemperature\""));
+        assertTrue(html.contains(
+                "<input class=\"md-input\" id=\"genAiChatTemperature\" type=\"number\""
+                        + " min=\"0\" max=\"2\" step=\"0.1\""));
+        assertTrue(html.contains("data-i18n=\"genai.chat_temperature\""));
+        assertTrue(html.contains("data-i18n=\"genai.chat_temperature_hint\""));
+        // Both are loaded and sent only with the visible voice section.
+        assertTrue(javascript.contains(
+                "this.setValue('genAiTtsInstructions', s.ttsInstructions || '')"));
+        assertTrue(javascript.contains("this.setValue('genAiChatTemperature',"));
+        assertTrue(javascript.contains(
+                "payload.ttsInstructions = this.value('genAiTtsInstructions')"));
+        assertTrue(javascript.contains(
+                "payload.chatTemperature = this.value('genAiChatTemperature').trim()"));
+    }
+
+    @Test
     public void theClearButtonRemovesTheSpeechKeysToo() throws Exception {
         // DELETE /api/genai/config disables GenAI and clears the main key; it
         // must clear the speech keys as well, or they would be left behind.
@@ -163,6 +194,61 @@ public class GenAiAssetContractTest {
         assertTrue(handler.contains(".put(\"clearApiKey\", true)"));
         assertTrue(handler.contains(".put(\"clearSttApiKey\", true)"));
         assertTrue(handler.contains(".put(\"clearTtsApiKey\", true)"));
+        assertTrue(handler.contains(".put(\"clearSearchApiKey\", true)"));
+    }
+
+    @Test
+    public void webSearchIsWiredToTheVoiceForm() throws Exception {
+        String html = readProjectFile(
+                "src/main/assets/web/local/assistant.html");
+        String javascript = readProjectFile(
+                "src/main/assets/web/shared/genai.js");
+
+        // The provider select offers off, OpenAI and Gemini; the key is a
+        // password field that is sent only when typed and with a provider.
+        assertTrue(html.contains("id=\"genAiSearchProvider\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_off\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_hint\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_key\""));
+        assertTrue(html.contains("id=\"genAiSearchApiKey\" type=\"password\""));
+        assertTrue(html.contains("id=\"genAiSearchKeyField\" hidden"));
+        assertTrue(html.contains("id=\"genAiSearchKeyHint\""));
+        assertTrue(javascript.contains(
+                "this.setValue('genAiSearchProvider', s.searchProvider || '')"));
+        assertTrue(javascript.contains(
+                "this.applyVoiceKey('genAiSearchApiKey', 'genAiSearchKeyHint',"));
+        assertTrue(javascript.contains(
+                "payload.searchProvider = this.value('genAiSearchProvider')"));
+        assertTrue(javascript.contains("payload.searchApiKey = searchKey"));
+    }
+
+    @Test
+    public void searxngIsAThirdSearchProviderWithAnAddress() throws Exception {
+        String html = readProjectFile(
+                "src/main/assets/web/local/assistant.html");
+        String javascript = readProjectFile(
+                "src/main/assets/web/shared/genai.js");
+        String english = readProjectFile("src/main/assets/web/i18n/en.json");
+
+        // The select offers SearXNG, and the address field stands where its key would be.
+        assertTrue(html.contains("<option value=\"searxng\">SearXNG</option>"));
+        assertTrue(html.contains("id=\"genAiSearchUrlField\" hidden"));
+        assertTrue(html.contains("id=\"genAiSearchBaseUrl\" type=\"url\" maxlength=\"2048\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_url\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_url_hint\""));
+        assertTrue(html.contains("genai.js?v=29"));
+        assertTrue(english.contains("\"voice_search_url\": \"SearXNG address\""));
+        assertTrue(english.contains("\"voice_search_url_hint\":"));
+        assertTrue(english.contains(
+                "Without a key, or an address for SearXNG, web search stays off."));
+
+        assertTrue(javascript.contains(
+                "this.setValue('genAiSearchBaseUrl', s.searchBaseUrl || '')"));
+        assertTrue(javascript.contains(
+                "payload.searchBaseUrl = this.value('genAiSearchBaseUrl')"));
+        assertTrue(javascript.contains("provider === 'openai' || provider === 'gemini'"));
+        assertTrue(javascript.contains("urlField.hidden = provider !== 'searxng'"));
     }
 
     @Test

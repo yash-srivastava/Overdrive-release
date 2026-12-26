@@ -19,6 +19,7 @@ import android.view.View
 import android.view.WindowManager
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.overlay.OverlayPermissionChecker
+import com.overdrive.app.remoteaccess.KeyFobD50fExperiment
 import com.overdrive.app.ui.view.AaosMapAreaCheck
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -82,6 +83,10 @@ class DiLink5HostedProjectionService : Service() {
     private val overlays = HashMap<Long, Overlay>()
     private val pendingCreates = HashMap<Long, PendingCreate>()
     private val main = Handler(Looper.getMainLooper())
+    /** D50F: without its daemon nothing feeds a window any more, and the cluster would go on showing the last map (#2716). */
+    private val daemonDeath = IBinder.DeathRecipient {
+        main.post { overlays.values.filter { !it.sealion7Hdmi && !it.bridge.isBinderAlive }.forEach { release(it.generation) } }
+    }
     private val createChecks = Executors.newSingleThreadExecutor()
     private var latestStartId = 0
     private var destroyed = false
@@ -110,6 +115,10 @@ class DiLink5HostedProjectionService : Service() {
                     intent.extras?.getBinder(DiLink5HostedProjectionBridge.EXTRA_BRIDGE),
                     intent.getBooleanExtra(DiLink5HostedProjectionBridge.EXTRA_SEALION7_HDMI, false),
                 )
+            DiLink5HostedProjectionBridge.ACTION_RAISE -> raiseSealion(
+                intent.getLongExtra(DiLink5HostedProjectionBridge.EXTRA_GENERATION, -1L),
+                intent.extras?.getBinder(DiLink5HostedProjectionBridge.EXTRA_BRIDGE),
+            )
         }
         stopIfIdle()
         return START_NOT_STICKY
@@ -500,7 +509,7 @@ class DiLink5HostedProjectionService : Service() {
                 y = top
             }
         }
-        params.title = "OverDrive cluster projection"
+        params.title = DiLink5HostedProjectionBridge.WINDOW_TITLE
         if (sealion7Hdmi) {
             view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
                 if (!sealion7WindowMatches()) {
@@ -531,6 +540,7 @@ class DiLink5HostedProjectionService : Service() {
         overlays[generation] = Overlay(generation, windowManager, view, callback, bridge, sealion7Hdmi,
             if (sealion7Hdmi) SealionWindow(physicalId, params) else null)
         try {
+            if (KeyFobD50fExperiment.isD50f()) bridge.linkToDeath(daemonDeath, 0)
             windowManager.addView(view, params)
         } catch (error: Throwable) {
             diagnostic?.let { logger.warn("$it addView failed ${hostedProjectionFailure(error)}") }
@@ -553,6 +563,23 @@ class DiLink5HostedProjectionService : Service() {
         try { overlay.windowManager.removeViewImmediate(overlay.view) } catch (_: Throwable) {}
         watchPanelEvents()
         scheduleReadd(SEALION_READD_MS)
+    }
+
+    /**
+     * Sealion 7, Custom Layouts keeping the cluster: [generation]'s published window goes back on top of the panel, over
+     * a window a phone map put above it. It is taken down and re-added at once the way a hidden one comes back (its new
+     * Surface goes to the same content display); no hide of the session is counted. Only its own daemon bridge asks.
+     */
+    private fun raiseSealion(generation: Long, bridge: IBinder?) {
+        val overlay = overlays[generation] ?: return
+        val state = overlay.sealion ?: return
+        if (destroyed || bridge == null || bridge != overlay.bridge || !state.published || state.hidden) return
+        // Hidden while it is down, so the Surface it loses here hides nothing; the re-add brings it back on top.
+        state.hidden = true
+        try { overlay.windowManager.removeViewImmediate(overlay.view) } catch (_: Throwable) {}
+        logger.info("Sealion 7 hosted window generation=$generation raised on the panel")
+        watchPanelEvents()
+        scheduleReadd(0L)
     }
 
     /** A re-added window: an exact placement hands its Surface over, anything else hides it again. */
@@ -692,6 +719,7 @@ class DiLink5HostedProjectionService : Service() {
         }
         val overlayReleased = RetriableHostedResources.release(overlays, generation) { current ->
             try { current.view.holder.removeCallback(current.callback) } catch (_: Throwable) {}
+            try { current.bridge.unlinkToDeath(daemonDeath, 0) } catch (_: NoSuchElementException) {}
             try {
                 current.windowManager.removeViewImmediate(current.view)
                 true
@@ -699,6 +727,7 @@ class DiLink5HostedProjectionService : Service() {
                 !current.view.isAttachedToWindow && current.view.parent == null
             }
         }
+        if (overlays.isEmpty()) D50fClusterDisplay.leaveBlack(this)
 
         var daemonReleased = false
         if (bridge != null) {

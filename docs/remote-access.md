@@ -66,9 +66,36 @@ Keep proximity monitoring and **Keep Bluetooth on while parked** enabled,
 select the intended bonded phones, enable the audio option and save the rules.
 Keep Learning mode on during acceptance.
 
-For a connected roster phone while vehicle power is confirmed off,
+On Android 10 head units, a parked car then links to a roster phone with a plain
+classic Bluetooth connection (`ParkedPlainLink`) instead of hands-free. Phones move
+their calls to any hands-free device that connects, even during a call; this link
+carries neither calls nor music, and RSSI is read from it in the same way. It is an idle
+connection to the phone's Bluetooth file sharing, which every paired device may open and
+which asks nothing until a file is sent; while it is held, the phone can't receive a
+Bluetooth file from another device. A phone without file sharing, such as an iPhone, or
+one that refuses it, gets a classic GATT connection instead.
+
+The car connects hands-free by itself when its Bluetooth comes on, when a door opens and
+for ten minutes after it lost the phone, so the plain link is added beside it. Once that
+holds, `ParkedPhoneAudioGuard` turns off the car's own switch for the phone's calls (the
+hands-free profile priority, which the car's Bluetooth page also sets) and disconnects
+hands-free, so it also stays away when the phone leaves and returns. At power-on it puts
+the switch back to what it was and asks for hands-free, which the car itself does not do
+then. If BYD's service refuses because another phone used hands-free last, OverDrive
+starts the car's own reconnect instead. A phone that refuses both links gets hands-free
+back until the car powers on. A phone that has held one before has its calls switched off
+as soon as the parked car's Bluetooth is on, also when it has already left, because its
+driver can be gone before the first link is up.
+
+What the switch was is saved before it changes, and put back after a crash. Only
+removing OverDrive, or installing a version without this, while the car is off leaves it
+off; tapping the phone in the car's Bluetooth list turns it on again. Automations still
+see a phone that is held this way as connected.
+
+On other Android versions, and while hands-free holds the phone with vehicle power confirmed off,
 `ParkedPhoneAudioGuard` attempts to refuse HFP call-audio routing without
 tearing down HFP itself, and to disconnect the media audio profile (A2DP).
+Many Android 10 to 12 head units do not implement the call-audio part.
 The guard requests restoration when power is on or unknown, the option is
 turned off or the collector stops. It also attempts to recover persisted
 restoration records after an app restart. These operations are best effort:

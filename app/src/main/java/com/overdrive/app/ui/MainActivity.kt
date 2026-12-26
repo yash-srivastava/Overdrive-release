@@ -1,5 +1,7 @@
 package com.overdrive.app.ui
 
+import com.overdrive.app.diagnostics.bindDebugIndicator
+
 import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -329,6 +331,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         }
 
         setContentView(R.layout.activity_main_new)
+        bindDebugIndicator(com.overdrive.app.diagnostics.DebugSessions)
         showThemeSnapshot()
 
         // Storage setup is posted off the onCreate critical path so a failure
@@ -1023,8 +1026,18 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         super.onStop()
     }
 
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) {
+            com.overdrive.app.diagnostics.DebugTrace.active?.event(
+                "ui", "touchUp", 1, "ui.MainActivity#dispatchTouchEvent")
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onResume() {
         super.onResume()
+        screenshotPrivacyController?.refresh()
+        com.overdrive.app.diagnostics.DebugTrace.active?.event("ui", "resume", site = "ui.MainActivity#onResume")
         // PIN gate: if Settings → Security has the app lock enabled and the
         // session isn't currently unlocked (or the auto-lock timeout has
         // elapsed since last pause), bring up the lock screen on top of
@@ -1140,6 +1153,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
 
     override fun onPause() {
         super.onPause()
+        com.overdrive.app.diagnostics.DebugTrace.active?.event("ui", "pause", site = "ui.MainActivity#onPause")
         // Consume the one-shot headless-boot silence latch here rather than at
         // the end of onCreate. A minimized boot/post-update launch goes
         // onCreate (latch set, maybeShowPinLock suppressed) → onResume (still
@@ -2011,6 +2025,9 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         // up caret; it has to be restored when Recordings opens it as a child.
         // The toolbar is a sub-page header: shown only where there is an up caret.
         navController.addOnDestinationChangedListener { _, destination, arguments ->
+            com.overdrive.app.diagnostics.DebugTrace.active?.event(
+                "ui", "destination", site = "ui.MainActivity#onDestinationChanged"
+            ) { put("destinationId", destination.id) }
             val fromRecordings = destination.id == R.id.settingsFragment &&
                 arguments?.getBoolean(SettingsFragment.KEY_FROM_RECORDINGS) == true
             if (fromRecordings) {
@@ -4945,6 +4962,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
             "shark" -> "BYD Shark"
             "sealu", "seal-u" -> "BYD Seal U"
             "seal6ev", "seal6-ev", "seal-6-ev" -> "BYD Seal 6 EV / Qin L EV"
+            "qinldmi", "qin-l-dmi" -> "BYD Qin L DM-i"
             "songplusev", "song-plus-ev" -> "BYD Song Plus EV"
             "destroyer", "destroyer05", "king", "kinggs", "king-gs" ->
                 "BYD King GS / Destroyer 05"
@@ -5310,6 +5328,24 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
 
             override fun onLaunched() {
                 val verified = TrafficMonitorPolicy.stateAfterApply(shellOutput)
+                if (TrafficMonitorPolicy.isChangeBlocked(shellOutput)) {
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        trafficMonitorEnabled = when (verified) {
+                            TrafficMonitorPolicy.STATE_ENABLED -> true
+                            TrafficMonitorPolicy.STATE_DISABLED -> false
+                            else -> null
+                        }
+                        trafficMonitorEnabled?.let { updateTrafficMonitorMenuItem(it) }
+                        com.google.android.material.dialog.MaterialAlertDialogBuilder(this@MainActivity, R.style.Theme_Overdrive_M3_Dialog)
+                            .setIcon(R.drawable.ic_warning)
+                            .setTitle(getString(R.string.dialog_traffic_blocked_title))
+                            .setMessage(getString(R.string.dialog_traffic_blocked_message))
+                            .setPositiveButton(getString(R.string.dialog_ok), null)
+                            .show()
+                    }
+                    return
+                }
                 val expected = if (wantDisabled) TrafficMonitorPolicy.STATE_DISABLED
                                else TrafficMonitorPolicy.STATE_ENABLED
                 if (verified != expected) {

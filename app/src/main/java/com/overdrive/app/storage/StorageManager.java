@@ -439,6 +439,7 @@ public class StorageManager {
     // returns EIO (log_NPEYZRMQ). A writer's failed open + a failed write test latch
     // the volume; while latched every category on it writes to internal storage.
     private static final long WRITE_TEST_TIMEOUT_MS = 3_000L;
+    private static final String WRITE_TEST_NO_ANSWER = "no answer within " + WRITE_TEST_TIMEOUT_MS / 1000 + " s";
     // Just after a mount a card can be briefly unwritable: failures must persist
     // this long (with gaps under RUN_GAP) before latching.
     private static final long WRITE_FAULT_MOUNT_SETTLE_MS = 60_000L;
@@ -525,6 +526,8 @@ public class StorageManager {
     private boolean writeFaultRemountLoaded = false;          // under writeFaultLock
     // "SD"/"USB" while that volume is being remounted: other mount callers fail fast.
     private volatile String writeFaultRemountClass = null;
+    // Reader request count when the SD card was found stuck; -1 = not stuck. It stays frozen until a re-enumeration.
+    private volatile long sdStuckAtRequests = -1;
     private final java.util.concurrent.atomic.AtomicReferenceArray<WriteTest> writeTests =
             new java.util.concurrent.atomic.AtomicReferenceArray<>(2);
 
@@ -1402,6 +1405,7 @@ public class StorageManager {
         if (sdCameOnline || sdMoved) {
             unreadableSdRetry.reset();  // a later drop starts the back-off over
             sdUnreadableVolumeId = null;
+            sdStuckAtRequests = -1;
         }
         if (sdCameOnline || usbCameOnline || sdMoved || usbMoved) {
             if (sdCameOnline || sdMoved) onVolumeOnlineForWriteFault(StorageType.SD_CARD);
@@ -2355,6 +2359,11 @@ public class StorageManager {
                     }
                     if (unreadable == null) {
                         unreadableSdRetry.onNoCandidate(android.os.SystemClock.elapsedRealtime());
+                    } else if (isSdStillStuck(sdIoCounters(unreadable[0]))) {
+                        // `sm mount` can't help; it only makes Android report the card unmountable again.
+                        unreadableSdRetry.startTry();
+                        unreadableSdRetry.onFailure(android.os.SystemClock.elapsedRealtime());
+                        logDebug("SD volume " + unreadable[0] + " is still stuck — not remounted");
                     } else {
                         int tryNumber = unreadableSdRetry.startTry();
                         unreadableSdRetryRunning = true;
@@ -2402,6 +2411,7 @@ public class StorageManager {
                 // loops ran UNBOUNDED before waitForBounded, so a vold that
                 // hung without closing its pipe blocked here forever while
                 // holding mountLock.
+                long[] ioBefore = uuidlessSdVolume != null ? sdIoCounters(volumeId) : null;
                 Process mountProcess = Runtime.getRuntime().exec(new String[]{"sm", "mount", volumeId});
                 ProcessLines mountOut = readProcessLinesBounded(
                     mountProcess, true, 8_000, "sm mount " + volumeId);
@@ -2417,6 +2427,8 @@ public class StorageManager {
                     volumeUuid = smRefusedMount(exitCode) ? null : awaitUuidAfterMount(volumeId);
                     if (volumeUuid != null) {
                         logInfo("SD volume " + volumeId + ": vold read filesystem UUID " + volumeUuid);
+                    } else {
+                        checkSdStuck(volumeId, ioBefore);
                     }
                 }
 
@@ -2481,8 +2493,10 @@ public class StorageManager {
         }
         if (uuidlessSdVolume != null) {  // the retry above did not mount it
             long delayMs = unreadableSdRetry.onFailure(android.os.SystemClock.elapsedRealtime());
-            logWarn("SD volume " + uuidlessSdVolume + " still can't be mounted — next try in "
-                + (delayMs / 1000) + "s");
+            if (!isSdStillStuck(sdIoCounters(uuidlessSdVolume))) {
+                logWarn("SD volume " + uuidlessSdVolume + " still can't be mounted — next try in "
+                    + (delayMs / 1000) + "s");
+            }
         }
 
         // TODO: USB has no analogous kernel-level fallback. /sys/class/mmc_host
@@ -3198,8 +3212,7 @@ public class StorageManager {
     static String sdAbsentWatchdogMessage(int attempt, String unreadableVolumeId) {
         if (unreadableVolumeId != null) {
             return "SD card watchdog: card " + unreadableVolumeId + " is in the reader but Android can't"
-                + " read it (attempt #" + attempt + ") — asking vold to read it again with back-off;"
-                + " restarting the head unit also makes it re-read the card";
+                + " read it (attempt #" + attempt + ") — restarting the head unit makes it re-read the card";
         }
         return "SD card watchdog: card is not on the bus (attempt #" + attempt + ") — remounting every"
             + " ~5 min until it reappears; restarting the head unit usually brings it back";
@@ -4621,6 +4634,11 @@ public class StorageManager {
      * category on it writes to internal. Returns true while the volume is latched.
      */
     public boolean reportWriteFault(File dir) {
+        return reportWriteFault(dir, true);
+    }
+
+    /** {@code slowIsFault} false: a test that got no answer in time latches nothing, only a refused write does. */
+    private boolean reportWriteFault(File dir, boolean slowIsFault) {
         StorageType type = externalVolumeOf(dir);
         if (type == null) return false;
         if (isWriteFaulted(type)) return true;
@@ -4640,6 +4658,10 @@ public class StorageManager {
             return false;
         }
         boolean passed = result == WRITE_TEST_PASS;
+        if (!passed && !slowIsFault && WRITE_TEST_NO_ANSWER.equals(why[0])) {
+            logInfo("Write test in " + dir + " got " + why[0] + " — a slow card is not treated as faulty here");
+            return false;
+        }
         long now = android.os.SystemClock.elapsedRealtime();
         int i = sd ? 0 : 1;
         boolean runStarted = false;
@@ -5978,7 +6000,7 @@ public class StorageManager {
         }
         try {
             if (!test.done.await(WRITE_TEST_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                why[0] = "no answer within " + WRITE_TEST_TIMEOUT_MS / 1000 + " s";
+                why[0] = WRITE_TEST_NO_ANSWER;
                 return WRITE_TEST_FAIL;  // stuck in the kernel: the card is not taking writes
             }
         } catch (InterruptedException e) {
@@ -6056,6 +6078,10 @@ public class StorageManager {
             clearWriteFault(type, f, card + " path changed", false);
             return;
         }
+        String uuid = new File(f.volumePath).getName();
+        String[] sdRow = type == StorageType.SD_CARD ? publicVolumeRow(p -> p[2].equalsIgnoreCase(uuid)) : null;
+        // Counted from before the write test: the read probe alone may be served from the page cache.
+        long[] ioBefore = sdRow != null ? sdIoCounters(sdRow[0]) : null;
         String[] failure = new String[1];
         int result = writeTest(type, f.testDir, failure);
         if (failure[0] != null) f.reason = failure[0];
@@ -6097,9 +6123,71 @@ public class StorageManager {
         }
         logWarn(card + " still refuses writes (" + f.testDir + writeTestReason(failure[0])
             + "); next re-test in " + delayMs / 1000 + " s");
+        if (conclusive && ioBefore != null && probeSdStuck(f, sdRow[0], ioBefore)) return;  // the driver was told; a remount can't help
         // Alert only once a re-test confirms it, so a one-off glitch stays silent.
         if (alert) notifyWriteFault(type, f);
         if (conclusive) requestWriteFaultRecovery(type, "re-test");
+    }
+
+    /** Whether the failed write test, or else a read, shows I/O that never reaches the reader. */
+    private boolean probeSdStuck(WriteFault f, String volumeId, long[] before) {
+        if (!isIoClassWriteFailure(f.reason)) return false;
+        if (isSdStillStuck(sdIoCounters(volumeId)) || checkSdStuck(volumeId, before)) return true;
+        readProbe(f.testDir, f.volumePath);
+        return checkSdStuck(volumeId, before);
+    }
+
+    private boolean isSdStillStuck(long[] io) {
+        return io != null && io[1] == sdStuckAtRequests;
+    }
+
+    /** True when the I/O since {@code before} failed inside the kernel; tells the driver once per outage. */
+    private boolean checkSdStuck(String volumeId, long[] before) {
+        long[] after = sdIoCounters(volumeId);
+        if (!failedBeforeReader(before, after)) return false;
+        boolean first = sdStuckAtRequests == -1;
+        sdStuckAtRequests = after[1];
+        logWarn("SD volume " + volumeId + " is stuck: " + (after[0] - before[0])
+            + " I/Os ended without a request to the card reader — not remounting it; only a head unit"
+            + " restart brings it back");
+        if (first) notifySdStuck();
+        return true;
+    }
+
+    /** I/O counters of the disk behind an SD volume id, or null (see {@link #scsiIoCounters}). */
+    private static long[] sdIoCounters(String volumeId) {
+        int[] dev = parsePublicVolumeDevice(volumeId);
+        if (dev == null) return null;
+        try {
+            File node = new File("/sys/dev/block/" + dev[0] + ":" + dev[1]).getCanonicalFile();
+            return scsiIoCounters(new File(node, "partition").exists() ? node.getParentFile() : node);
+        } catch (java.io.IOException e) {
+            return null;
+        }
+    }
+
+    /**
+     * {I/Os the block layer completed, requests sent to the device, requests it answered}, or null when
+     * unknown (not a SCSI disk) or when the kernel can clear a media change itself (it has an events
+     * file): a remount may work there.
+     */
+    static long[] scsiIoCounters(File disk) {
+        String[] names = disk.list();
+        if (names == null || java.util.Arrays.asList(names).contains("events")) return null;
+        try {
+            long requests = Long.decode(readSysfsLine(disk, "device/iorequest_cnt"));
+            long answered = Long.decode(readSysfsLine(disk, "device/iodone_cnt"));
+            String[] stat = readSysfsLine(disk, "stat").split("\\s+");  // [0] reads, [4] writes
+            return new long[]{Long.parseLong(stat[0]) + Long.parseLong(stat[4]), requests, answered};
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** I/Os completed while the device neither got nor answered a request: the kernel failed them itself. */
+    static boolean failedBeforeReader(long[] before, long[] after) {
+        return before != null && after != null
+                && after[0] - before[0] >= 2 && after[1] == before[1] && after[2] == before[2];
     }
 
     /** Clears type's latch iff it is still {@code f}; a passed re-test arms flap detection. */
@@ -6110,6 +6198,7 @@ public class StorageManager {
             int i = type == StorageType.USB ? 1 : 0;
             writeFaultClearedAtMs[i] = passedRetest ? android.os.SystemClock.elapsedRealtime() : 0;
             writeFaultClearedDelayMs[i] = f.retestDelayMs;
+            if (passedRetest && i == 0) sdStuckAtRequests = -1;
         }
         logInfo("Write fault cleared (" + why + "): " + f.testDir);
         markStorageDirty();  // idle gate: the pools rescope back to the card
@@ -6190,6 +6279,12 @@ public class StorageManager {
         }
     }
 
+    /** True when path is a file under the internal recordings folder. */
+    private boolean isInternalRecordingPath(String path) {
+        File dir = internalRecordingsDir;
+        return path != null && dir != null && path.startsWith(dir.getAbsolutePath() + File.separator);
+    }
+
     /** sm unmount + sm mount of the volume's own id; the came-online hook then re-tests it. */
     private void runWriteFaultRecovery(StorageType type, WriteFault f, String trigger) {
         boolean sd = type == StorageType.SD_CARD;
@@ -6247,12 +6342,14 @@ public class StorageManager {
                 logRemountSkip(i, card + " remount skipped: the mounted volumes changed");
                 return;
             }
+            long[] ioBefore = sd ? sdIoCounters(volumeId) : null;
             readable = readProbe(f.testDir, f.volumePath);
             if (readable == null || readable) {
                 logRemountSkip(i, card + " remount skipped: "
                     + readProbeSkipReason(readable));
                 return;
             }
+            if (isSdStillStuck(ioBefore) || checkSdStuck(volumeId, ioBefore)) return;
             holder = findOverdriveFileHolderBounded(uuid);
             if (holder != null) {
                 logRemountSkip(i, card + " remount skipped: " + holder);
@@ -6760,6 +6857,23 @@ public class StorageManager {
         }
     }
 
+    /** Same type and tag as the write-fault alert, which it replaces. */
+    private void notifySdStuck() {
+        try {
+            com.overdrive.app.notifications.NotificationBus.get().publish(
+                new com.overdrive.app.notifications.NotificationEvent(
+                    "storage.write.error",
+                    com.overdrive.app.notifications.NotificationEvent.Severity.WARN,
+                    com.overdrive.app.server.Messages.get("notifications.storage_stuck_title_sd"),
+                    com.overdrive.app.server.Messages.get("notifications.storage_stuck_body_sd"),
+                    "storage-write-fault-sd",
+                    "/storage.html",
+                    new JSONObject().put("volume", StorageType.SD_CARD.name())));
+        } catch (Throwable t) {
+            logDebug("Stuck-card notification failed: " + t.getMessage());
+        }
+    }
+
     /**
      * Emit the canonical "<Category> using <type>: <path>" line. When the
      * resolved type doesn't match what the user configured (external volume
@@ -6939,7 +7053,7 @@ public class StorageManager {
                     recordingsLimitMb = recordingsLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(recordingsStorageType),   recordingsLimitMb));
                     surveillanceLimitMb = surveillanceLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(surveillanceStorageType), surveillanceLimitMb));
                     proximityLimitMb = proximityLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(recordingsStorageType), proximityLimitMb));  // proximity follows recordings (ACC-ON) volume
-                    tripsLimitMb        = Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(tripsStorageType),        tripsLimitMb));
+                    tripsLimitMb        = tripsLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(tripsStorageType),        tripsLimitMb));
                     
                     logInfo("Loaded storage config: recordings=" + recordingsLimitMb + "MB (" + recordingsStorageType + 
                         "), surveillance=" + surveillanceLimitMb + "MB (" + surveillanceStorageType + 
@@ -8060,7 +8174,7 @@ public class StorageManager {
 
     public void setTripsLimitMb(long limitMb) {
         synchronized (configChangeLock) {
-            tripsLimitMb = Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(tripsStorageType), limitMb));
+            tripsLimitMb = limitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(loadTimeCeilingMb(tripsStorageType), limitMb));
             saveConfig();
         }
         markStorageDirty();  // idle gate: a lowered cap may need a reap
@@ -8410,7 +8524,7 @@ public class StorageManager {
             // Reuse the single guard-clearing read; getEffectiveMaxLimitMb(type)
             // would do a second StatFs read that can race to 0 and collapse to
             // internal's ~8GB ceiling (see setRecordingsStorageType).
-            tripsLimitMb = Math.max(MIN_LIMIT_MB, Math.min(volumeCeilingMb(liveTotal), tripsLimitMb));
+            tripsLimitMb = tripsLimitMb == 0 ? 0 : Math.max(MIN_LIMIT_MB, Math.min(volumeCeilingMb(liveTotal), tripsLimitMb));
         }
         updateActiveDirectories();
         saveConfig();
@@ -8574,8 +8688,16 @@ public class StorageManager {
      * <p>Resets the two-strikes watchdog counters + one-shot internal-fallback
      * latches so a successful remount here is treated as a clean session (a
      * later drop re-runs the watchdog's recovery once more) and the watchdog
-     * doesn't immediately re-log a stale failure streak. Blocking (up to the
-     * per-class mount ceiling) — callers on a latency-sensitive path (the ACC-ON
+     * doesn't immediately re-log a stale failure streak.
+     *
+     * <p>A volume that mounts is then write-tested: after a parked night a card
+     * can answer statfs while every open returns EIO, and only the drive's first
+     * clip would have found out (#2551). One that came online under a minute ago
+     * keeps the usual settle rule: a refusal latches it only if it persists. One that is
+     * only slow to answer at wake is left alone; the first clip still reports a real hang.
+     *
+     * <p>Blocking (up to the per-class mount ceiling, plus the bounded write
+     * test) — callers on a latency-sensitive path (the ACC-ON
      * handler) MUST invoke this off-thread; the ACC-OFF handler already blocks on
      * the equivalent call so the cost is well-characterised.
      *
@@ -8616,7 +8738,7 @@ public class StorageManager {
                 if (isWriteFaulted(StorageType.SD_CARD)) {
                     logWarn("ACC ON: SD card is mounted but still refuses writes (" + sdCardPath + ")");
                     retestWriteFaultNow(StorageType.SD_CARD);
-                } else {
+                } else if (!reportWriteFault(sdCardRecordingsDir, false)) {  // true = latched, already logged
                     logInfo("ACC ON: SD card remounted (" + sdCardPath + ")");
                 }
             } else {
@@ -8633,7 +8755,7 @@ public class StorageManager {
                 if (isWriteFaulted(StorageType.USB)) {
                     logWarn("ACC ON: USB drive is mounted but still refuses writes (" + usbPath + ")");
                     retestWriteFaultNow(StorageType.USB);
-                } else {
+                } else if (!reportWriteFault(usbRecordingsDir, false)) {
                     logInfo("ACC ON: USB drive remounted (" + usbPath + ")");
                 }
             } else {
@@ -12208,7 +12330,7 @@ public class StorageManager {
         
         // Method 2: Direct MediaStore insert for cross-UID visibility (Android 10 only;
         // API 30+ MediaProvider indexes the file from the broadcast itself)
-        if (sdkInt < 30 && !insertVideoRow(path, file.getName(), starter, inProcess)) {
+        if (sdkInt < 30 && !insertVideoRow(path, file.getName(), sdkInt, starter, inProcess)) {
             return false;
         }
         
@@ -12257,7 +12379,7 @@ public class StorageManager {
             }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "am-broadcast(" + name + ")");
     }
 
-    private static boolean insertVideoRow(String path, String name, ScanProcessStarter starter,
+    private static boolean insertVideoRow(String path, String name, int sdkInt, ScanProcessStarter starter,
                                           MediaIndexer inProcess) {
         if (inProcess != null && !videoInsertUnbound) {
             try {
@@ -12276,11 +12398,16 @@ public class StorageManager {
                 }
             }
         }
-        return runBoundedScanCommand(starter, new String[]{
+        return runBoundedScanCommand(starter, videoInsertCommand(path, sdkInt),
+                MEDIA_SCAN_EXEC_TIMEOUT_MS, "content-insert(" + name + ")");
+    }
+
+    static String[] videoInsertCommand(String path, int sdkInt) {
+        return new String[]{
                 "content", "insert",
-                "--uri", "content://media/external/video/media",
+                "--uri", InProcessMediaIndex.videoUri(path, sdkInt),
                 "--bind", "_data:s:" + path
-            }, MEDIA_SCAN_EXEC_TIMEOUT_MS, "content-insert(" + name + ")");
+        };
     }
 
     /** Names what a reflective call threw, not its InvocationTargetException wrapper. */
@@ -13732,6 +13859,11 @@ public class StorageManager {
                                         // not recorder.stopRecording(); see
                                         // setRecordingsStorageType for rationale.
                                         pipeline.stopRecording();
+                                    } else if (pipeline.getRecorder().isRecording()
+                                            && isInternalRecordingPath(enc == null ? null : enc.getCurrentOutputPath())) {
+                                        // A write fault already moved this recording to internal storage.
+                                        logInfo("SD card watchdog: remount FAILED, but the recording is already on "
+                                            + "internal storage; it keeps going");
                                     } else if (pipeline.getRecorder().isRecording()) {
                                         logWarn("SD card watchdog: remount FAILED while recording — "
                                             + "forcing pipeline.stopRecording so internal-fallback setOutputDir "
@@ -13975,6 +14107,11 @@ public class StorageManager {
                                         // not recorder.stopRecording(); see
                                         // setRecordingsStorageType for rationale.
                                         pipeline.stopRecording();
+                                    } else if (pipeline.getRecorder().isRecording()
+                                            && isInternalRecordingPath(enc == null ? null : enc.getCurrentOutputPath())) {
+                                        // A write fault already moved this recording to internal storage.
+                                        logInfo("USB watchdog: remount FAILED, but the recording is already on "
+                                            + "internal storage; it keeps going");
                                     } else if (pipeline.getRecorder().isRecording()) {
                                         logWarn("USB watchdog: remount FAILED while recording — "
                                             + "forcing pipeline.stopRecording so internal-fallback setOutputDir "

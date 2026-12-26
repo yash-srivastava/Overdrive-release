@@ -131,6 +131,13 @@ final class DaemonVehicleSource implements RailsHost.Source {
     private long seatFitAt;
     private long seatFitDrive = -1L;
     private final SeatFitment seatFit = new SeatFitment();
+    // climate-vents: the vents' last read (uptime), whether a panel showed them at the last pass, the reading reused, and
+    // what the log last said the car has
+    private long airVentsAt;
+    private boolean airVentsWereShown;
+    private final com.overdrive.app.byd.AcVentControl.Reading airVentReading = new com.overdrive.app.byd.AcVentControl.Reading();
+    private int airVentsLogged = UNKNOWN;
+    private long airVentsNoSince; // when the car began answering NO (uptime), 0 while it doesn't
     private final int[] seatFitLogged = {UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN};
     private final boolean[] seatFitRawLogged = new boolean[4];
     /** What the last "car day/night" line said: the light level's band, BYD's display day/night, the GPS sunset. */
@@ -246,6 +253,15 @@ final class DaemonVehicleSource implements RailsHost.Source {
         // seatcaps: YES, NO or UNKNOWN per front seat (SeatFitment)
         final int[] seatHeatFitted = {UNKNOWN, UNKNOWN};
         final int[] seatVentFitted = {UNKNOWN, UNKNOWN};
+        // seat-levels: each front seat's top heating and ventilation level as core decided it (2, or 3 once proven)
+        final int[] seatHeatTop = {UNKNOWN, UNKNOWN};
+        final int[] seatVentTop = {UNKNOWN, UNKNOWN};
+        // climate-vents: the front electric vents, read only while a climate panel shows them (AirVents)
+        int airVents = UNKNOWN;
+        final int[] airVentMode = {UNKNOWN, UNKNOWN};
+        final int[] airVentH = {UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN};
+        final int[] airVentV = {UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN};
+        final int[] airVentRange = unknowns(16);
 
         void copyFrom(Slow o) {
             speedKmh = o.speedKmh; speedAtMs = o.speedAtMs; turnMask = o.turnMask; turnKnown = o.turnKnown;
@@ -269,7 +285,18 @@ final class DaemonVehicleSource implements RailsHost.Source {
             livePowerKw = o.livePowerKw; livePowerAtMs = o.livePowerAtMs; // lv2-power
             System.arraycopy(o.seatHeatFitted, 0, seatHeatFitted, 0, 2); // seatcaps
             System.arraycopy(o.seatVentFitted, 0, seatVentFitted, 0, 2);
+            System.arraycopy(o.seatHeatTop, 0, seatHeatTop, 0, 2); // seat-levels
+            System.arraycopy(o.seatVentTop, 0, seatVentTop, 0, 2);
+            airVents = o.airVents; System.arraycopy(o.airVentMode, 0, airVentMode, 0, 2); // climate-vents
+            System.arraycopy(o.airVentH, 0, airVentH, 0, 4); System.arraycopy(o.airVentV, 0, airVentV, 0, 4);
+            System.arraycopy(o.airVentRange, 0, airVentRange, 0, 16);
         }
+    }
+
+    private static int[] unknowns(int n) {
+        int[] a = new int[n];
+        java.util.Arrays.fill(a, UNKNOWN);
+        return a;
     }
 
     // ── Feed thread ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -344,6 +371,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
         livePowerKw = liveOrNaN(s.livePowerKw, s.livePowerAtMs, now); // lv2-power
         System.arraycopy(s.seatHeatFitted, 0, out.seatHeatFitted, 0, 2); // seatcaps
         System.arraycopy(s.seatVentFitted, 0, out.seatVentFitted, 0, 2);
+        System.arraycopy(s.seatHeatTop, 0, out.seatHeatTop, 0, 2); // seat-levels
+        System.arraycopy(s.seatVentTop, 0, out.seatVentTop, 0, 2);
+        out.airVents = s.airVents; System.arraycopy(s.airVentMode, 0, out.airVentMode, 0, 2); // climate-vents
+        System.arraycopy(s.airVentH, 0, out.airVentH, 0, 4); System.arraycopy(s.airVentV, 0, out.airVentV, 0, 4);
+        System.arraycopy(s.airVentRange, 0, out.airVentRange, 0, 16);
         int lamps = out.lamps & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         int known = out.lampsKnown & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         if (s.turnKnown) {
@@ -560,6 +592,11 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.airDirection = vd.acWindMode != BydVehicleData.UNAVAILABLE ? vd.acWindMode : UNKNOWN;
         seat(out.seatHeat, vd.seatHeat);
         seatVent(out.seatVent, vd.seatCool, di5, vd.seatClimateAtMs);
+        // seat-levels: a seat reading its third level has one now, before the next decided top comes
+        for (int i = 0; i < 2; i++) {
+            out.seatHeatTop[i] = seatTop(out.seatHeatTop[i], out.seatHeat[i]);
+            out.seatVentTop[i] = seatTop(out.seatVentTop[i], out.seatVent[i]);
+        }
         out.steeringHeat = vd.steeringWheelHeat == 2 ? YES : vd.steeringWheelHeat == 1 ? NO : UNKNOWN;
         out.cabinTempC = vd.hasFreshCabinTemperature() && finite(vd.insideTempC) ? round(vd.insideTempC, 2f)
                 : Float.NaN;
@@ -593,6 +630,14 @@ final class DaemonVehicleSource implements RailsHost.Source {
             int v = in != null && in.length > i ? in[i] : BydVehicleData.UNAVAILABLE;
             out[i] = v >= 0 && v <= 3 ? v : UNKNOWN;
         }
+    }
+
+    /**
+     * seat-levels: a front seat's top level for the rails: core's decision ({@code decided}: 2, 3, or UNKNOWN before the
+     * first), and 3 while the seat reads its third level ({@code level} 3), which is itself the car's proof.
+     */
+    static int seatTop(int decided, int level) {
+        return level == 3 ? 3 : decided;
     }
 
     /**
@@ -862,6 +907,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
             readConfig(collector);
             changed = true;
         }
+        if (readAirVentsIfDue(collector, vd, di5, refresh, now)) changed = true; // climate-vents
         if (due(now, envAt, ENV_MS)) {
             envAt = now;
             readEnv();
@@ -901,6 +947,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
         energyModeAt = 0L; // lv2-drive2
         powerAt = 0L; // lv2-power
         seatFitAt = 0L; // seatcaps
+        airVentsAt = 0L; // climate-vents
         lightAt = displayDayNightAt = 0L;
         if (next.ambientPalette == null) ambientAt = 0L; // lv2-ambientaccent: a known palette is the trim's, kept
         eventsTotal = -1L;
@@ -1210,6 +1257,50 @@ final class DaemonVehicleSource implements RailsHost.Source {
         next.chargePortOpen = port == 1 ? YES : port == 0 ? NO : UNKNOWN;
     }
 
+    /**
+     * climate-vents: the front electric vents, only while a launcher's climate panel shows them (RailsHost.airVentsShown)
+     * and the car is on: at once when the panel opens or a command ends, then every couple of seconds ({@link AirVents}).
+     * DiLink 5 has no route for them and reads none; a car that is off says nothing of them. True when the fields
+     * changed.
+     */
+    private boolean readAirVentsIfDue(BydDataCollector collector, BydVehicleData vd, boolean di5, boolean refresh,
+                                      long now) {
+        boolean shown = RailsHost.airVentsShown();
+        boolean opened = shown && !airVentsWereShown;
+        airVentsWereShown = shown;
+        boolean powered = vd != null && vd.powerLevel != BydVehicleData.UNAVAILABLE && vd.powerLevel >= 2;
+        if (di5 || !powered) {
+            airVentsAt = 0L;
+            airVentsNoSince = 0L;
+            int idle = AirVents.idleFitted(di5);
+            if (next.airVents == idle && next.airVentMode[0] == UNKNOWN && next.airVentRange[0] == UNKNOWN) return false;
+            next.airVents = idle;
+            AirVents.clear(next.airVentMode, next.airVentH, next.airVentV, next.airVentRange);
+            return true;
+        }
+        if (!AirVents.due(shown, refresh || opened, now, airVentsAt)) return false;
+        airVentsAt = now;
+        boolean read = collector != null && collector.readAcVentsNow(airVentReading);
+        int fitted = read ? AirVents.fitted(airVentReading.supported, false) : UNKNOWN;
+        // a NO only once it holds (the AC may answer 0 at first); no answer keeps the last word and the last reading
+        if (fitted != NO) airVentsNoSince = 0L;
+        else if (airVentsNoSince == 0L) airVentsNoSince = now;
+        next.airVents = AirVents.settle(next.airVents, fitted, airVentsNoSince, now);
+        int act = AirVents.action(read, airVentReading.supported, next.airVents);
+        if (act == AirVents.FILL) {
+            AirVents.fill(airVentReading, next.airVents, next.rightHandDrive == YES, next.airVentMode, next.airVentH,
+                    next.airVentV, next.airVentRange);
+        } else if (act == AirVents.CLEAR) {
+            AirVents.clear(next.airVentMode, next.airVentH, next.airVentV, next.airVentRange);
+        }
+        if (next.airVents != airVentsLogged) {
+            airVentsLogged = next.airVents;
+            log.info("Air vents: " + (next.airVents == YES ? "electric front vents, read while a climate panel is open"
+                    : next.airVents == NO ? "the car says it has no electric front vents" : "the car doesn't say"));
+        }
+        return true;
+    }
+
     private void readClimateLive(BydDataCollector collector, BydVehicleData vd, boolean di5) {
         boolean powered = vd != null && vd.powerLevel != BydVehicleData.UNAVAILABLE && vd.powerLevel >= 2;
         // The climate's zones while powered: DiLink 3/4's control register, else both setpoints reading (DiLink 5).
@@ -1268,6 +1359,17 @@ final class DaemonVehicleSource implements RailsHost.Source {
         for (int i = 0; i < 2; i++) {
             next.seatHeatFitted[i] = seatFit.fitted(i, true);
             next.seatVentFitted[i] = seatFit.fitted(i, false);
+        }
+        // seat-levels: each seat's top level as core decided it from the car (a read of its third level, or BYD100F's
+        // cooling range); 2 until proven
+        if (collector != null) {
+            for (int i = 0; i < 2; i++) {
+                final int position = i + 1;
+                int heatTop = readInt(() -> collector.getSeatHeatingTopLevel(position));
+                int ventTop = readInt(() -> collector.getSeatCoolingTopLevel(position));
+                next.seatHeatTop[i] = heatTop == 2 || heatTop == 3 ? heatTop : UNKNOWN;
+                next.seatVentTop[i] = ventTop == 2 || ventTop == 3 ? ventTop : UNKNOWN;
+            }
         }
         for (int c = 0; c < 4; c++) {
             int seat = c / 2;

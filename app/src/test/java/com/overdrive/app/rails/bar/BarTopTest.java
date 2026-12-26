@@ -12,6 +12,7 @@ import android.view.MotionEvent;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.overdrive.rails.ProjectionApps;
 import com.overdrive.rails.bar.BarContract;
 import com.overdrive.rails.bar.BarState;
 
@@ -36,6 +37,8 @@ public class BarTopTest {
         int displayH = 1080;
         /** The status bar's frame as the insets say (null: none). */
         @Nullable Rect status = TopDumps.rect(0, 0, 1920, 36);
+        /** projbands: the framework's status_bar_height, BYD's receivers' top strip. */
+        int statusStrip = 36;
         String pullWindow = TopDumps.NOTIFICATION_SHADE;
         int pull = TopDumps.PULL_CLOSED;
         boolean expandOpens = true;
@@ -81,6 +84,7 @@ public class BarTopTest {
         @Override public void cancel(@NonNull Runnable r) { clock.cancel(r); }
         @Override public int sdk() { return sdk; }
         @Override public int displayHeight() { return displayH; }
+        @Override public int statusStripPx() { return statusStrip; }
 
         @Override
         public void show(@NonNull Rect frame, boolean touchable, boolean cover) {
@@ -803,6 +807,93 @@ public class BarTopTest {
         u.top.onForeground(VIDEO, false, false);
         u.advance(BarTop.FULLSCREEN_CONFIRM_MS + 50L);
         assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+    }
+
+    // ── projbands: over BYD's receivers whose strips are known ─────────────────────────────────────────────────
+
+    @Test
+    public void overAReceiver_theBandIsExactlyItsTopStrip() {
+        // BYD's status bar a little taller than the framework's status_bar_height the receivers leave free
+        Unit u = new Unit();
+        u.status = TopDumps.rect(0, 0, 1920, 40);
+        up(u);
+        assertEquals("an ordinary app: the status bar's frame", "[0,0][1920,40]", TopDumps.describe(u.shownFrame));
+        for (String receiver : new String[] {ProjectionApps.CARPLAY, ProjectionApps.ANDROID_AUTO,
+                ProjectionApps.ANDROID_AUTO_SINK}) {
+            u.top.onForeground(receiver, false, false);
+            assertEquals(receiver, "[0,0][1920,36]", TopDumps.describe(u.shownFrame));
+            assertEquals(receiver, 36, state(u.top).topBottom);
+            assertEquals(receiver, BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+            assertTrue(receiver, u.touchable);
+        }
+        // An ordinary app again, and DiLink 5's receivers (their layout unknown): the status bar's frame
+        for (String app : new String[] {APP, ProjectionApps.ANDROID_AUTO_DILINK5, ProjectionApps.CARPLAY_DILINK5}) {
+            u.top.onForeground(app, false, false);
+            assertEquals(app, "[0,0][1920,40]", TopDumps.describe(u.shownFrame));
+        }
+        // A status bar shorter than the strip: the band still fills the whole strip
+        u.status = TopDumps.rect(0, 0, 1920, 30);
+        u.top.onDisplayChanged();
+        u.advance(3_000L);
+        assertEquals("[0,0][1920,30]", TopDumps.describe(u.shownFrame));
+        u.top.onForeground(ProjectionApps.CARPLAY, false, false);
+        assertEquals("[0,0][1920,36]", TopDumps.describe(u.shownFrame));
+        // The strip unreadable: the status bar's frame, as before
+        u.statusStrip = 0;
+        u.top.onForeground(APP, false, false);
+        u.top.onForeground(ProjectionApps.CARPLAY, false, false);
+        assertEquals("[0,0][1920,30]", TopDumps.describe(u.shownFrame));
+        assertEquals("one window all along", 1, u.adds);
+    }
+
+    @Test
+    public void aReceiverHidingTheStatusBar_keepsTheBand() {
+        // Its picture never grows into the strip: the band stays over it, where an ordinary app's steps aside
+        Unit u = up();
+        u.topFullscreen = ProjectionApps.ANDROID_AUTO;
+        u.topOwner = ProjectionApps.ANDROID_AUTO;
+        u.top.onForeground(ProjectionApps.ANDROID_AUTO, false, true);
+        u.advance(BarTop.FULLSCREEN_CHECKS_MS[BarTop.FULLSCREEN_CHECKS_MS.length - 1] + 100L);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        assertTrue(u.shown);
+        assertTrue(u.touchable);
+        // BYD's status bar under the band is hidden: no pull-down opens from it, and none counts as failed
+        u.top.openPullDown(400);
+        u.advance(3_000L);
+        assertEquals(0, u.injections);
+        assertEquals(TopDumps.PULL_CLOSED, u.pull);
+        assertEquals(BarContract.TOP_OK, state(u.top).topSupport);
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(u.top).topAside);
+        u.topFullscreen = VIDEO;
+        u.topOwner = VIDEO;
+        u.top.onForeground(VIDEO, false, true);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+        // The strip unreadable: a receiver hiding the status bar is any app hiding it
+        u.statusStrip = 0;
+        u.topFullscreen = ProjectionApps.CARPLAY;
+        u.topOwner = ProjectionApps.CARPLAY;
+        u.top.onForeground(ProjectionApps.CARPLAY, false, true);
+        assertEquals(BarContract.TOP_ASIDE_FULLSCREEN, state(u.top).topAside);
+    }
+
+    @Test
+    public void selfCheckOverAReceiver_readsTheStatusBarsOwnFrameThenFitsTheStrip() {
+        Unit u = new Unit();
+        u.status = TopDumps.rect(0, 0, 1920, 40);
+        BarTop t = new BarTop(u);
+        u.top = t;
+        t.onScreen(true);
+        t.onForeground(ProjectionApps.CARPLAY, false, false);
+        t.onRenderer(true);
+        t.setSpec(true);
+        t.onTrusted(true);
+        t.onFirstFrame();
+        u.advance(100L);
+        assertEquals("checked on the status bar's own frame", "[0,0][1920,40]", TopDumps.describe(u.shownFrame));
+        u.advance(3_000L);
+        assertEquals("self-check: " + u.log, BarContract.TOP_OK, state(t).topSupport);
+        assertEquals("[0,0][1920,36]", TopDumps.describe(u.shownFrame));
+        assertEquals(BarContract.TOP_ASIDE_NONE, state(t).topAside);
     }
 
     @Test

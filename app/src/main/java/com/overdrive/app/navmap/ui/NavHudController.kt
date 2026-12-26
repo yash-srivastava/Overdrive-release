@@ -35,7 +35,7 @@ class NavHudController(private val root: NavHudLayout, private val listener: Lis
     private val volumeIcon = icon(R.drawable.ic_hud_volume)
     private val mutedIcon = icon(R.drawable.ic_hud_muted)
 
-    private var night = true
+    private var theme: com.overdrive.app.overlay.glass.GlassTheme = com.overdrive.app.overlay.glass.GlassTheme.NIGHT
     private var cluster = false
     private var imperial = false
     private var guidance = false
@@ -63,9 +63,12 @@ class NavHudController(private val root: NavHudLayout, private val listener: Lis
         applyNight()
     }
 
-    fun setNight(night: Boolean) {
-        if (this.night == night) return
-        this.night = night
+    fun setNight(night: Boolean) = setTheme(com.overdrive.app.overlay.glass.GlassTheme.of(night))
+
+    /** The HUD's glass: the map's day/night and, on the head unit, the launcher's look and accent. */
+    fun setTheme(t: com.overdrive.app.overlay.glass.GlassTheme) {
+        if (theme === t) return
+        theme = t
         applyNight()
     }
 
@@ -171,9 +174,10 @@ class NavHudController(private val root: NavHudLayout, private val listener: Lis
     }
 
     private fun applyNight() {
-        haze.setNight(night)
-        then.setNight(night); card.setNight(night); compass.setNight(night); back.setNight(night)
-        speed.setNight(night); trip.setNight(night); recenter.setNight(night); attribution.setNight(night)
+        val t = theme
+        haze.setNight(t.night)
+        then.setTheme(t); card.setTheme(t); compass.setTheme(t); back.setTheme(t)
+        speed.setTheme(t); trip.setTheme(t); recenter.setTheme(t); attribution.setTheme(t)
     }
 
     private fun applyChrome() {

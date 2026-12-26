@@ -1,5 +1,6 @@
 package com.overdrive.app.mqtt;
 
+import com.overdrive.app.diagnostics.WorkTrace;
 import com.overdrive.app.byd.BydDataCollector;
 import com.overdrive.app.byd.BydVehicleData;
 import com.overdrive.app.logging.DaemonLogger;
@@ -259,7 +260,13 @@ public class MqttConnectionManager {
             MqttPublisherService publisher = new MqttPublisherService(config, deviceId);
 
             // Attempt initial connection (non-blocking — will retry on first publish if fails)
-            boolean connected = publisher.connect();
+            Object trace = WorkTrace.start(1);
+            boolean connected = false;
+            try {
+                connected = publisher.connect();
+            } finally {
+                if (trace != null) WorkTrace.end(trace, null, connected);
+            }
             logger.info("Connection " + config.name + " (" + config.id + "): "
                     + (connected ? "connected" : "will retry on first publish"));
 

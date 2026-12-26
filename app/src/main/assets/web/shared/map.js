@@ -76,6 +76,10 @@ BYD.map = {
         // our own panTo()/setView() calls.
         this._addFollowControl();
         this.map.on('dragstart', () => this.pauseFollow());
+        // Phones pan with two fingers (theme.js scrollSafeTouch), which never fires dragstart.
+        this.map.getContainer().addEventListener('touchstart', (e) => {
+            if (e.touches.length > 1 && !this.map.dragging.enabled()) this.pauseFollow();
+        }, { passive: true });
         
         // Create car marker with custom icon
         this.carMarker = L.marker([0, 0], {
