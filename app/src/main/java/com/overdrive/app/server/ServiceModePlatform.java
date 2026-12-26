@@ -125,7 +125,7 @@ interface ServiceModePlatform {
     /** Replaces the saved config section [name]; false when it could not be saved. */
     boolean writeSection(String name, JSONObject value);
 
-    /** The live service of [feature] (proximity, roadsense, widgets) follows its pause changing. */
+    /** Live services follow a pause changing (proximity, roadsense, widgets, dashcam). */
     void featurePauseChanged(String feature);
 
     /** Automations' runtime Service Mode gate. */
@@ -489,6 +489,10 @@ interface ServiceModePlatform {
                     sync.setDaemon(true);
                     sync.start();
                 }
+            } else if ("dashcam".equals(feature)) {
+                com.overdrive.app.recording.RecordingModeManager manager =
+                        CameraDaemon.getRecordingModeManager();
+                if (manager != null) manager.onServiceModeFeatureChanged();
             }
         }
 

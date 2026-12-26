@@ -1610,7 +1610,7 @@ public class HardwareEventRecorderGpu {
     // volatile, weak-memory-model devices may publish stale values to
     // these readers across thread boundaries.
     private volatile boolean recording = false;
-    private String outputPath;
+    private volatile String outputPath;
     private File tempFile;
     /** Controls who may initiate Telegram upload when this clip finalizes. */
     public enum VideoUploadPolicy {

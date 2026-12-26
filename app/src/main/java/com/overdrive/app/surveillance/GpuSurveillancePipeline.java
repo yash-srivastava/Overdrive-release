@@ -10852,6 +10852,12 @@ public class GpuSurveillancePipeline {
         return enc.getLastDiskWrittenMs();
     }
 
+    /** Current muxer output, read by the recording watchdog when a disk write stalls. */
+    public String getCurrentOutputPath() {
+        HardwareEventRecorderGpu enc = encoder;
+        return enc != null ? enc.getCurrentOutputPath() : null;
+    }
+
     /**
      * Sets the telemetry collector instance for overlay data.
      */

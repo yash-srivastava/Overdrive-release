@@ -14,6 +14,7 @@ import android.util.Log;
 import com.overdrive.app.R;
 import com.overdrive.app.audio.AppAudioCaptureController;
 import com.overdrive.app.communication.RemoteCommunicationSettings;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.ui.MainActivity;
 
@@ -77,10 +78,9 @@ public final class CabinAudioCaptureService extends Service {
         }
         RemoteCommunicationSettings.Snapshot settings =
                 RemoteCommunicationSettings.load();
-        // The daemon refuses a listener during a hidden Service Mode visit that doesn't keep cabin audio; this
-        // catches a start that raced the visit.
-        if (settings.emergencyDisabled || !settings.listenerEnabled
-                || ServiceVisit.suppressesInConfig(ServiceVisit.KEEP_CABIN_AUDIO)) {
+        // The daemon refuses a listener during a Service Mode pause; this catches a start that raced the pause.
+        // Hide OverDrive's Keep cabin audio choice overrides the listener pause.
+        if (settings.emergencyDisabled || !settings.listenerEnabled || serviceModePaused()) {
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -94,6 +94,10 @@ public final class CabinAudioCaptureService extends Service {
         if (healthFuture != null) healthFuture.cancel(false);
         healthFuture = worker.scheduleWithFixedDelay(() -> {
             if (!active || generation != session) return;
+            if (serviceModePaused()) {
+                stopSelf();
+                return;
+            }
             boolean available =
                     AppAudioCaptureController.setListenerDemand(
                             true, diPlusCompatibility);
@@ -114,6 +118,12 @@ public final class CabinAudioCaptureService extends Service {
             }
         }, 0L, HEALTH_CHECK_MS, TimeUnit.MILLISECONDS);
         return START_NOT_STICKY;
+    }
+
+    private static boolean serviceModePaused() {
+        return ServiceVisit.suppressesInConfig(ServiceVisit.KEEP_CABIN_AUDIO)
+                || (!ServiceVisit.isHiddenInConfig()
+                && ServiceModeFeatureGate.isPausedInConfig("remote_communication"));
     }
 
     @Override public void onDestroy() {

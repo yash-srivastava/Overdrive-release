@@ -48,6 +48,7 @@ public class NavigationRailLayoutParityTest {
                 "railDestProjection",
                 "railDestTrips",
                 "railDestCharging",
+                "railDestMaintenance",
                 "railDestAutomations",
                 "railDestKeyMapping",
                 "railDestIntegrations",
@@ -118,6 +119,43 @@ public class NavigationRailLayoutParityTest {
             int proximityIndex = rows.indexOf("railDestProximity");
             assertTrue(layout, proximityIndex > rows.indexOf("railSectionControls"));
             assertTrue(layout, proximityIndex < rows.indexOf("railSectionDriving"));
+        }
+    }
+
+    @Test
+    public void maintenanceOpensItsOwnCanonicalWebViewDestination() throws Exception {
+        String navigation = readProjectFile("src/main/res/navigation/nav_graph.xml");
+        String activity = readProjectFile(
+                "src/main/java/com/overdrive/app/ui/MainActivity.kt");
+        String catalog = readProjectFile(
+                "src/main/java/com/overdrive/app/ui/navigation/NavigationRailCatalog.kt");
+
+        Matcher fragment = Pattern.compile(
+                "<fragment\\s+android:id=\"@\\+id/maintenanceFragment\"[\\s\\S]*?</fragment>")
+                .matcher(navigation);
+        assertTrue("Maintenance has a destination", fragment.find());
+        assertTrue(fragment.group().contains(
+                "android:name=\"com.overdrive.app.ui.fragment.WebViewFragment\""));
+        assertTrue(fragment.group().contains("android:defaultValue=\"/maintenance\""));
+
+        String maintenance = railItem(activity, "MAINTENANCE");
+        assertTrue(maintenance.contains("R.id.railDestMaintenance"));
+        assertTrue(maintenance.contains("R.id.maintenanceFragment"));
+        assertTrue("Appearance offers the destination",
+                catalog.contains("NavigationRailOption(MAINTENANCE,"));
+        String topLevel = activity.substring(
+                activity.indexOf("appBarConfiguration = AppBarConfiguration("),
+                activity.indexOf("setupActionBarWithNavController("));
+        assertTrue("Maintenance is a top-level page, without a child-only back arrow",
+                topLevel.contains("R.id.maintenanceFragment"));
+
+        for (String layout : Arrays.asList(
+                "src/main/res/layout/activity_main_new.xml",
+                "src/main/res/layout-land/activity_main_new.xml")) {
+            List<String> rows = railRowOrder(readProjectFile(layout));
+            int maintenanceIndex = rows.indexOf("railDestMaintenance");
+            assertTrue(layout, maintenanceIndex > rows.indexOf("railDestCharging"));
+            assertTrue(layout, maintenanceIndex < rows.indexOf("railSectionDriving"));
         }
     }
 

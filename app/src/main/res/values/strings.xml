@@ -1252,6 +1252,7 @@
     <string name="rail_trips">Trips</string>
     <string name="rail_parking">Parking</string>
     <string name="rail_charging">Charging</string>
+    <string name="rail_maintenance">Maintenance</string>
     <string name="rail_automations">Automations</string>
     <string name="rail_key_mapping">Key Mapping</string>
     <string name="rail_seat_positions">Seat Positions</string>
