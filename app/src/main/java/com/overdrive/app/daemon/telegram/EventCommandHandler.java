@@ -4,6 +4,7 @@ import com.overdrive.app.storage.removable.RemovableStorageFs;
 
 import com.overdrive.app.server.LocaleManager;
 import com.overdrive.app.storage.StorageManager;
+import com.overdrive.app.telegram.config.UnifiedTelegramConfig;
 
 import java.io.File;
 import java.text.NumberFormat;
@@ -13,6 +14,10 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Handles sentry event commands: /events, /download
@@ -23,7 +28,23 @@ import java.util.Locale;
  */
 public class EventCommandHandler implements TelegramCommandHandler {
     
-    private static final long MAX_VIDEO_SIZE_BYTES = 50 * 1024 * 1024; // 50MB Telegram limit
+    static final long MAX_VIDEO_SIZE_BYTES = 50L * 1000L * 1000L; // Telegram bot upload limit
+
+    /** Off the bot's poll thread, one at a time: a split clip can upload for many minutes, and other commands must answer. */
+    private static final ExecutorService UPLOADS = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "TelegramEventUpload");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final Set<String> UPLOADING = ConcurrentHashMap.newKeySet();
+
+    static boolean canDownload(long fileSize, boolean splitLargeVideos) {
+        return fileSize <= MAX_VIDEO_SIZE_BYTES || splitLargeVideos;
+    }
+
+    static String legendKey(boolean splitLargeVideos) {
+        return splitLargeVideos ? "events.legend_split" : "events.legend";
+    }
     
     // Fallback path if StorageManager is not available
     private static final String FALLBACK_SURVEILLANCE_DIR = "/storage/emulated/0/Overdrive/surveillance";
@@ -142,6 +163,7 @@ public class EventCommandHandler implements TelegramCommandHandler {
         sb.append("\n\n");
         
         // Build buttons - one row per event with download button
+        boolean splitLargeVideos = UnifiedTelegramConfig.isSplitLargeVideos();
         List<String[][]> buttonRows = new ArrayList<>();
         Locale locale = displayLocale();
         SimpleDateFormat sdf = new SimpleDateFormat(eventListDatePattern(locale), locale);
@@ -155,7 +177,7 @@ public class EventCommandHandler implements TelegramCommandHandler {
             String status;
             if (isFileStillWriting(f)) {
                 status = "⏺️";
-            } else if (RemovableStorageFs.length(f) > MAX_VIDEO_SIZE_BYTES) {
+            } else if (!canDownload(RemovableStorageFs.length(f), splitLargeVideos)) {
                 status = "⚠️";
             } else {
                 status = "📥";
@@ -182,7 +204,7 @@ public class EventCommandHandler implements TelegramCommandHandler {
             }
         }
         
-        sb.append(ctx.tr("events.legend"));
+        sb.append(ctx.tr(legendKey(splitLargeVideos)));
         
         // Convert to array
         String[][][] buttons = buttonRows.toArray(new String[0][][]);
@@ -218,8 +240,8 @@ public class EventCommandHandler implements TelegramCommandHandler {
         
         long fileSize = RemovableStorageFs.length(videoFile);
         
-        // Check file size
-        if (fileSize > MAX_VIDEO_SIZE_BYTES) {
+        // Large clips go through sendVideo's splitter when enabled.
+        if (!canDownload(fileSize, UnifiedTelegramConfig.isSplitLargeVideos())) {
             String sizeStr = formatFileSize(fileSize, ctx);
             ctx.sendMessage(chatId, ctx.tr("events.file_too_large", filename, sizeStr));
             return;
@@ -227,15 +249,23 @@ public class EventCommandHandler implements TelegramCommandHandler {
         
         // Send uploading message
         ctx.sendMessage(chatId, ctx.tr("events.uploading", filename, formatFileSize(fileSize, ctx)));
-        
+
+        // Already on its way: a second tap must not send it twice.
+        String name = filename;
+        if (!UPLOADING.add(name)) return;
+
         // Extract timestamp from filename for caption
-        String caption = ctx.tr("events.video_caption", extractEventInfo(filename));
-        
-        boolean success = ctx.sendVideo(chatId, videoFile.getAbsolutePath(), caption);
-        
-        if (!success) {
-            ctx.sendMessage(chatId, ctx.tr("events.upload_failed"));
-        }
+        String caption = ctx.tr("events.video_caption", extractEventInfo(name));
+        String path = videoFile.getAbsolutePath();
+        UPLOADS.execute(() -> {
+            try {
+                if (!ctx.sendVideo(chatId, path, caption)) {
+                    ctx.sendMessage(chatId, ctx.tr("events.upload_failed"));
+                }
+            } finally {
+                UPLOADING.remove(name);
+            }
+        });
     }
     
     /**
