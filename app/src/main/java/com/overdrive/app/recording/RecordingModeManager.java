@@ -2,6 +2,8 @@ package com.overdrive.app.recording;
 
 import android.content.Context;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import com.overdrive.app.camera.AvcHalWarmup;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
@@ -55,6 +57,7 @@ public class RecordingModeManager {
     private final GpuSurveillancePipeline pipeline;
     private final ProximityGuardController proximityController;
     private final AvcHalWarmup avcWarmup;
+    private final AtomicBoolean diskWriteFaultProbeInFlight = new AtomicBoolean(false);
     
     // User selection loaded from persisted config. DiLink 5 ACC/gear lifecycle
     // transitions change modeActive only; they must not overwrite this value.
@@ -462,13 +465,41 @@ public class RecordingModeManager {
 
     private static final long PERIODIC_RESYNC_INTERVAL_MS = 30_000L;
 
-    // FIX (false-GREEN): how long isRecording() may be true with NO video
-    // sample reaching disk before we treat the session as wedged. Must exceed
-    // a normal between-segments gap and any brief writer backpressure, but be
-    // short enough that a real SD-unmount / ENOSPC stall surfaces as a fault
-    // rather than a sticky false-GREEN. 8s: longer than the 5s rotation grace,
-    // shorter than the 30s resync tick so a stall is caught on the first tick
-    // after it crosses the threshold.
+    /** Whether an open clip has taken no video sample for too long, whoever records it. */
+    static boolean isOutputStalled(boolean recording, boolean sourcePaused, boolean inRotationGrace,
+                                   long lastDiskWrittenAgeMs) {
+        return recording && !sourcePaused && !inRotationGrace
+                && lastDiskWrittenAgeMs > DISK_WRITE_STALL_THRESHOLD_MS;
+    }
+
+    /** Latch an external volume that stopped accepting samples without blocking the camera tick. */
+    private void reportDiskWriteFaultAsync() {
+        if (!diskWriteFaultProbeInFlight.compareAndSet(false, true)) return;
+        try {
+            Thread probe = new Thread(() -> {
+                try {
+                    String path = pipeline.getCurrentOutputPath();
+                    java.io.File dir = path != null ? new java.io.File(path).getParentFile() : null;
+                    if (dir != null) {
+                        com.overdrive.app.storage.StorageManager.getInstance().reportWriteFault(dir);
+                    }
+                } catch (Throwable t) {
+                    logger.warn("Disk-stall storage probe failed: " + t.getMessage());
+                } finally {
+                    diskWriteFaultProbeInFlight.set(false);
+                }
+            }, "RecordingDiskFaultProbe");
+            probe.setDaemon(true);
+            probe.start();
+        } catch (Throwable t) {
+            diskWriteFaultProbeInFlight.set(false);
+            logger.warn("Could not start disk-stall storage probe: " + t.getMessage());
+        }
+    }
+
+    // How long an active muxer may go without a video sample before probing its
+    // storage target. Longer than normal segment gaps/backpressure and the 5s
+    // rotation grace, shorter than the 30s resync tick.
     private static final long DISK_WRITE_STALL_THRESHOLD_MS = 8_000L;
 
     /**
@@ -743,18 +774,19 @@ public class RecordingModeManager {
             } catch (Throwable ignored) {
                 // Older pipeline build without the accessor — fall through.
             }
+            // The storage check follows the open clip, not the mode: a parked Sentry clip runs
+            // with no active mode, and Proximity Guard clips have no wedge recovery either.
+            boolean outputStalled = isOutputStalled(pipeline.isRecording(),
+                    sourcePausedForSystemAvm, inRotationGrace, lastDiskWrittenAgeMs);
             boolean diskStalled = modeActive
                     && currentMode != Mode.PROXIMITY_GUARD
-                    && !sourcePausedForSystemAvm
-                    && !inRotationGrace
-                    && pipeline.isRecording()
-                    && lastDiskWrittenAgeMs > DISK_WRITE_STALL_THRESHOLD_MS;
-            if (diskStalled) {
+                    && outputStalled;
+            if (outputStalled) {
                 logger.warn("Recording disk-write stalled (" + reason + ") — "
                     + lastDiskWrittenAgeMs + "ms since last sample written to disk "
                     + "(threshold " + DISK_WRITE_STALL_THRESHOLD_MS + "ms) while "
-                    + "isRecording()==true; treating as wedged (likely SD unmount / "
-                    + "ENOSPC / write failures — recording is NOT being saved)");
+                    + "isRecording()==true; checking the active storage target");
+                reportDiskWriteFaultAsync();
             }
             boolean wedgeSymptoms = modeActive
                     && (!recordingHealthy || pendingPrefixStuck || encoderStalled || diskStalled)
