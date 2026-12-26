@@ -707,6 +707,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         val destinationId = when (target) {
             "trips" -> R.id.tripsFragment
             "charging" -> R.id.chargingFragment
+            "maintenance" -> R.id.maintenanceFragment
             "roadsense" -> R.id.roadSenseFragment
             "widgets" -> R.id.widgetsFragment
             "custom_layouts" -> R.id.customLayoutsFragment
@@ -1036,6 +1037,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
 
     override fun onResume() {
         super.onResume()
+        screenshotPrivacyController?.refresh()
         com.overdrive.app.diagnostics.DebugTrace.active?.event("ui", "resume", site = "ui.MainActivity#onResume")
         // PIN gate: if Settings → Security has the app lock enabled and the
         // session isn't currently unlocked (or the auto-lock timeout has
@@ -2004,6 +2006,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
                 R.id.customLayoutsFragment,
                 R.id.tripsFragment,
                 R.id.chargingFragment,
+                R.id.maintenanceFragment,
                 R.id.automationsFragment,
                 R.id.keyMappingFragment,
                 R.id.integrationsFragment,
@@ -2087,6 +2090,9 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
             RailItem(NavigationRailCatalog.CHARGING, R.id.railDestCharging,
                 R.id.chargingFragment,
                 R.drawable.ic_charging, R.string.rail_charging),
+            RailItem(NavigationRailCatalog.MAINTENANCE, R.id.railDestMaintenance,
+                R.id.maintenanceFragment,
+                R.drawable.ic_maintenance, R.string.rail_maintenance),
             RailItem(NavigationRailCatalog.TRIPS, R.id.railDestTrips, R.id.tripsFragment,
                 R.drawable.ic_trips, R.string.rail_trips),
             RailItem(NavigationRailCatalog.ROAD_SENSE, R.id.railDestRoadSense,
