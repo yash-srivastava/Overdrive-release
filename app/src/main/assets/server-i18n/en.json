@@ -189,6 +189,7 @@
     "maintenance_last_done": "Each item needs its last-done odometer and/or date",
     "maintenance_save_failed": "Maintenance items could not be saved",
     "maintenance_not_found": "Maintenance item not found",
+    "maintenance_no_odometer": "The car hasn't reported its odometer yet. Try again in a moment.",
     "tyres_invalid_json": "Invalid JSON",
     "tyres_not_integer": "Value for {0} must be a whole number of kPa",
     "tyres_out_of_range": "Value for {0} must be between {1} and {2} kPa",

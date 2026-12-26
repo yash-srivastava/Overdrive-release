@@ -1751,7 +1751,8 @@
       "vehicle_security_login_success": "New sign-in",
       "vehicle_security_login_failed": "Failed sign-in",
       "service_visit": "Service visit",
-      "remote_agent": "Agent actions"
+      "remote_agent": "Agent actions",
+      "vehicle_maintenance_due": "Maintenance due"
     },
     "category_notes": {
       "surveillance_motion": "Legacy single-stream category, kept for backwards compatibility. Prefer the three Notice / Alert / Critical tiers below.",
@@ -1782,7 +1783,8 @@
       "vehicle_security_login_success": "Shows the browser and the address it came from.",
       "vehicle_security_login_failed": "The address can be spoofed through some tunnels, so the connecting address is shown too.",
       "service_visit": "While OverDrive is hidden for a service visit: when the visit starts and ends, when the car is switched on or driven, and any problem putting everything back. Delivered during quiet hours too.",
-      "remote_agent": "When a connected agent such as Muse changes something on the car, and when someone keeps trying an invalid agent token (at most once every 10 minutes)."
+      "remote_agent": "When a connected agent such as Muse changes something on the car, and when someone keeps trying an invalid agent token (at most once every 10 minutes).",
+      "vehicle_maintenance_due": "Fires once when a maintenance item you added reaches its km or date interval"
     },
     "category_descriptions": {
       "surveillance_motion": "Fires when Sentry detects motion near the parked car. Severity scales with detection confidence.",

@@ -48,10 +48,11 @@ public final class MaintenanceApiHandler {
         if (pathOnly.equals("/api/maintenance/done") && "POST".equals(method)) {
             JSONObject incoming = parse(body);
             String id = incoming != null ? incoming.optString("id", "") : "";
-            boolean ok = MaintenanceReminders.markDone(
+            String error = MaintenanceReminders.markDone(
                     id, odometerKm(), System.currentTimeMillis());
-            if (!ok) {
-                HttpResponse.sendJsonError(out, Messages.get("errors.maintenance_not_found"));
+            if (error != null) {
+                HttpResponse.sendJsonError(out,
+                        Messages.get("errors.maintenance_" + error));
                 return true;
             }
             sendState(out);

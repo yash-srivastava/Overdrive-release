@@ -12,19 +12,21 @@
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
-        .mt-row { display: flex; align-items: center; padding: 12px 0; border-top: 1px solid var(--border-subtle); }
+        .mt-row { display: flex; flex-wrap: wrap; align-items: center; padding: 12px 0; border-top: 1px solid var(--border-subtle); }
         .mt-row:first-child { border-top: none; }
-        .mt-main { flex: 1; min-width: 0; }
+        .mt-main { flex: 1 1 180px; min-width: 0; overflow-wrap: break-word; }
         .mt-name { font-weight: 600; color: var(--text-primary); }
         .mt-sub { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
-        .mt-badge { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 3px 8px; border-radius: 999px; margin-inline-end: 10px; }
+        .mt-badge { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 3px 8px; border-radius: 999px; margin: 4px 8px; }
         .mt-badge.due { background: var(--danger-container, #5a1d1d); color: var(--danger, #ff8a80); }
         .mt-badge.soon { background: var(--warning-container, #57451a); color: var(--warning, #ffd54f); }
         .mt-badge.ok { background: var(--bg-elevated); color: var(--text-muted); }
-        .mt-actions > * + * { margin-inline-start: 8px; }
+        .mt-actions .btn { margin: 4px; }
         .mt-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); grid-gap: 10px; gap: 10px; }
+        .mt-title { margin: 0 0 12px; font-size: 18px; }
         .mt-form label { font-size: 12px; color: var(--text-secondary); display: block; }
-        .mt-form input { width: 100%; margin-top: 4px; }
+        .mt-form .text-input { min-width: 0; margin-top: 4px; }
+        .mt-hint { margin: 10px 0 14px; }
         .mt-empty { color: var(--text-secondary); font-size: 14px; line-height: 1.5; }
     </style>
 </head>
@@ -57,20 +59,20 @@
                 </div>
                 <div class="card">
                     <div class="card-body">
-                        <h2 data-i18n="maintenance.add_title">Add item</h2>
+                        <h2 class="mt-title" data-i18n="maintenance.add_title">Add item</h2>
                         <div class="mt-form">
                             <label><span data-i18n="maintenance.name">Name</span>
-                                <input id="mtName" type="text" maxlength="80"></label>
+                                <input class="text-input" id="mtName" type="text" maxlength="80"></label>
                             <label><span id="mtIntervalDistLabel">Interval (km)</span>
-                                <input id="mtIntervalKm" type="number" min="0" step="1"></label>
+                                <input class="text-input" id="mtIntervalKm" type="number" min="0" step="1"></label>
                             <label><span data-i18n="maintenance.interval_months">Interval (months)</span>
-                                <input id="mtIntervalMonths" type="number" min="0" step="1"></label>
+                                <input class="text-input" id="mtIntervalMonths" type="number" min="0" step="1"></label>
                             <label><span id="mtLastDistLabel">Last done at (km)</span>
-                                <input id="mtLastKm" type="number" min="0" step="1"></label>
+                                <input class="text-input" id="mtLastKm" type="number" min="0" step="1"></label>
                             <label><span data-i18n="maintenance.last_done_date">Last done on</span>
-                                <input id="mtLastDate" type="date"></label>
+                                <input class="text-input" id="mtLastDate" type="date"></label>
                         </div>
-                        <p class="mt-sub" data-i18n="maintenance.hint">
+                        <p class="mt-sub mt-hint" data-i18n="maintenance.hint">
                             Give a distance interval, a month interval, or both — whichever
                             comes first makes the item due. Leave a field empty to skip it.
                         </p>
@@ -82,8 +84,10 @@
             </div>
         </main>
     </div>
+    <div id="toastContainer" class="toast-container"></div>
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=34"></script>
+    <script src="../shared/update-flow.js?v=8"></script>
     <script>
     (function () {
         var state = { items: [], odometerKm: -1, distanceUnit: 'km' };
@@ -157,16 +161,21 @@
             });
         }
         function apply(data) {
-            if (!data || data.success === false) { fail(data); return; }
+            if (!data || data.success === false) { fail(data); return false; }
             state = data;
             render();
+            return true;
         }
         function fail(data) {
             var msg = (data && (data.message || data.error)) || t('common.error');
             try { BYD.core.toast(msg, 'error'); } catch (e) { alert(msg); }
         }
         function save(items) {
-            api('POST', '/api/maintenance', { items: items }).then(apply).catch(fail);
+            return api('POST', '/api/maintenance', { items: items }).then(apply).catch(fail);
+        }
+        function today() {
+            var d = new Date();
+            return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
         }
         $('mtAdd').onclick = function () {
             var name = $('mtName').value.trim();
@@ -181,16 +190,21 @@
                 lastDoneKm: isNaN(lastDist) ? -1 : toKm(lastDist),
                 lastDoneMs: lastDate ? new Date(lastDate + 'T12:00:00').getTime() : 0
             };
-            save(state.items.concat([item]));
-            $('mtName').value = '';
+            save(state.items.concat([item])).then(function (saved) {
+                if (saved) $('mtName').value = '';
+            });
         };
-        api('GET', '/api/maintenance').then(function (data) {
+        BYD.i18n.init().then(function () {
+            BYD.core.init();
+            BYD.i18n.onChange(render);
+            return api('GET', '/api/maintenance');
+        }).then(function (data) {
             apply(data);
             if (state.odometerKm >= 0 && !$('mtLastKm').value) {
                 $('mtLastKm').value = miles()
                     ? Math.round(state.odometerKm / 1.609344) : state.odometerKm;
             }
-            $('mtLastDate').value = new Date().toISOString().slice(0, 10);
+            $('mtLastDate').value = today();
         }).catch(fail);
     })();
     </script>

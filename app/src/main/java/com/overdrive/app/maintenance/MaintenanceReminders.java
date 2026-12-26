@@ -11,7 +11,10 @@ import com.overdrive.app.server.Messages;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -63,8 +66,10 @@ public final class MaintenanceReminders {
      * message key suffix, or null on success. The notified flag survives a
      * save only when the item's due target is unchanged, so editing an
      * interval re-arms its notification.
+     *
+     * <p>Every read-change-write of the list holds the class monitor.
      */
-    public static String saveItems(JSONArray incoming) {
+    public static synchronized String saveItems(JSONArray incoming) {
         if (incoming == null) return "invalid";
         if (incoming.length() > 50) return "too_many";
         JSONArray previous = items();
@@ -103,34 +108,44 @@ public final class MaintenanceReminders {
         } catch (Exception e) {
             return "invalid";
         }
-        JSONObject section = new JSONObject();
-        try {
-            section.put("items", cleaned);
-        } catch (Exception e) {
-            return "invalid";
+        if (!store(cleaned)) return "save_failed";
+        if (cleaned.length() > 0) {
+            startChecker();
+            checkNow();
         }
-        if (!UnifiedConfigManager.replaceSection(SECTION, section)) return "save_failed";
-        if (cleaned.length() > 0) startChecker();
         return null;
     }
 
-    /** Mark one item done at the current odometer/date and re-arm it. */
-    public static boolean markDone(String id, int odometerKm, long nowMs) {
-        JSONArray items = items();
-        JSONObject item = findById(items, id);
-        if (item == null) return false;
+    private static boolean store(JSONArray items) {
         try {
-            if (item.optInt("intervalKm", 0) > 0 && odometerKm >= 0) {
+            return UnifiedConfigManager.replaceSection(SECTION, new JSONObject().put("items", items));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * Mark one item done at the current odometer/date and re-arm it. Returns an error
+     * message key suffix, or null on success.
+     */
+    public static synchronized String markDone(String id, int odometerKm, long nowMs) {
+        try {
+            // loadConfig() hands out the shared cached object: change a copy.
+            JSONArray items = new JSONArray(items().toString());
+            JSONObject item = findById(items, id);
+            if (item == null) return "not_found";
+            if (item.optInt("intervalKm", 0) > 0) {
+                if (odometerKm < 0) return "no_odometer";
                 item.put("lastDoneKm", odometerKm);
             }
             if (item.optInt("intervalMonths", 0) > 0) {
                 item.put("lastDoneMs", nowMs);
             }
             item.put("notified", false);
+            return store(items) ? null : "save_failed";
         } catch (Exception e) {
-            return false;
+            return "invalid";
         }
-        return saveItems(items) == null;
     }
 
     private static JSONObject findById(JSONArray items, String id) {
@@ -213,20 +228,29 @@ public final class MaintenanceReminders {
             });
             // A cheap in-memory snapshot read; check() itself only does
             // work when the odometer moved or the day changed.
-            checker.scheduleWithFixedDelay(() -> {
-                try {
-                    check();
-                } catch (Throwable t) {
-                    logger.warn("check failed: " + t.getMessage());
-                }
-            }, 30, 300, TimeUnit.SECONDS);
+            checker.scheduleWithFixedDelay(MaintenanceReminders::runCheck, 30, 300, TimeUnit.SECONDS);
             logger.info("maintenance checker started");
         }
     }
 
+    /** Check a changed list right away: an item can be due already when it is added. */
+    private static void checkNow() {
+        synchronized (LOCK) {
+            lastCheckedDay = -1;
+            if (checker != null) checker.execute(MaintenanceReminders::runCheck);
+        }
+    }
+
+    private static void runCheck() {
+        try {
+            check();
+        } catch (Throwable t) {
+            logger.warn("check failed: " + t.getMessage());
+        }
+    }
+
     private static void check() {
-        JSONArray items = items();
-        if (items.length() == 0) return;
+        if (items().length() == 0) return;
         BydVehicleData snap = BydDataCollector.getInstance().getData();
         int odometerKm = snap != null ? snap.totalMileageKm : BydVehicleData.UNAVAILABLE;
         long nowMs = System.currentTimeMillis();
@@ -237,23 +261,30 @@ public final class MaintenanceReminders {
             lastCheckedOdometerKm = odometerKm;
             lastCheckedDay = day;
         }
-        boolean changed = false;
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject item = items.optJSONObject(i);
-            if (item == null || item.optBoolean("notified", false)) continue;
-            if (!"due".equals(state(item, odometerKm, nowMs))) continue;
-            publishDue(item, odometerKm);
-            try {
+        for (JSONObject item : takeDue(odometerKm, nowMs)) publishDue(item, odometerKm);
+    }
+
+    /** The newly due items, returned only once their sent flags are stored, so none is sent twice. */
+    private static synchronized List<JSONObject> takeDue(int odometerKm, long nowMs) {
+        List<JSONObject> due = new ArrayList<>();
+        try {
+            JSONArray items = new JSONArray(items().toString());
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null || item.optBoolean("notified", false)) continue;
+                if (!"due".equals(state(item, odometerKm, nowMs))) continue;
                 item.put("notified", true);
-                changed = true;
-            } catch (Exception ignored) {}
+                due.add(item);
+            }
+            if (due.isEmpty() || store(items)) return due;
+            logger.warn("sent flags not saved, trying again on the next pass");
+        } catch (Exception e) {
+            logger.warn("reading due items failed: " + e.getMessage());
         }
-        if (changed) {
-            // Persist the sent flags so a restart does not repeat them.
-            // saveItems preserves notified for unchanged due targets.
-            String error = saveItems(items);
-            if (error != null) logger.warn("persisting notified flags failed: " + error);
+        synchronized (LOCK) {
+            lastCheckedDay = -1;
         }
+        return Collections.emptyList();
     }
 
     private static void publishDue(JSONObject item, int odometerKm) {
