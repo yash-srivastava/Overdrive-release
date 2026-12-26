@@ -9,6 +9,7 @@ import android.telephony.TelephonyManager;
 import android.util.Log;
 
 import com.overdrive.app.audio.AppAudioCaptureController;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.genai.GenAiConfig;
@@ -124,9 +125,9 @@ public final class VoiceAssistantRuntime {
             return;
         }
         boolean enabled = VoiceAssistantConfig.isEnabled(root);
-        // A hidden Service Mode visit: no wake word, no sound and no intents. The assistant is off for the visit and
-        // starts again on the first poll after it.
-        if (enabled && ServiceVisit.isHiddenInConfig()) enabled = false;
+        // A Service Mode pause: no wake word, sound or intents. The assistant starts again on the first poll after it.
+        if (enabled && (ServiceVisit.isHiddenInConfig()
+                || ServiceModeFeatureGate.isPausedInConfig("voice_assistant"))) enabled = false;
         enabledSeen = enabled;
         accOnSeen = daemonReachable && accOn;
         // The engine's own stop is debounced; a briefing turn ends on the first poll without ACC.
@@ -211,10 +212,14 @@ public final class VoiceAssistantRuntime {
      * for the models). True when the press reached an engine. May wait on the engine's lock: never the main thread.
      */
     public static boolean pushToTalk() {
+        if (ServiceVisit.isHiddenInConfig()
+                || ServiceModeFeatureGate.isPausedInConfig("voice_assistant")) return false;
         VoiceEngine e;
         synchronized (LOCK) {
             e = engine;
-            if (e == null && heldBack != null && enabledSeen && accOnSeen && appContext != null) {
+            if (e == null && heldBack != null && enabledSeen && accOnSeen && appContext != null
+                    && !ServiceVisit.isHiddenInConfig()
+                    && !ServiceModeFeatureGate.isPausedInConfig("voice_assistant")) {
                 startLocked(heldBack, PriorityClient.held());
                 e = engine;
             }
@@ -233,6 +238,8 @@ public final class VoiceAssistantRuntime {
         BriefCall call = new BriefCall(cb);
         VoiceEngine e = engine;
         boolean ready = ask != null && cb != null && enabledSeen && accOnSeen && e != null && e.alive()
+                && !ServiceVisit.isHiddenInConfig()
+                && !ServiceModeFeatureGate.isPausedInConfig("voice_assistant")
                 && !callActive(appContext) && PENDING_BRIEF.compareAndSet(null, call);
         if (!ready) {
             call.finish(TripBriefingAsk.ANSWER_NONE, null, TripBriefingAsk.VIA_BUSY);

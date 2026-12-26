@@ -4,6 +4,7 @@ import android.os.Build;
 import android.os.SystemClock;
 
 import com.overdrive.app.camera.dilink5.ClusterTransport;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.monitor.AccMonitor;
@@ -100,13 +101,13 @@ public final class ClusterGuidanceDaemon {
     }
 
     public static boolean submit(ClusterGuidanceFrame frame, long sequence) {
-        // A hidden Service Mode visit: nothing reaches the cluster strip or the HUD (the visit's pause clears them).
-        if (ServiceVisit.isHidden()) return false;
+        // A Service Mode navigation pause: nothing new reaches the cluster strip or HUD.
+        if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("navigation")) return false;
         if (!enabledForPlatform()) return false;
         synchronized (LOCK) {
             queueDi5RestoreLocked();
-            // Again under the lock that clear takes, so a frame racing the start of a visit is never written.
-            if (ServiceVisit.isHidden()) return false;
+            // Again under the lock, so a frame racing a pause is never written.
+            if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("navigation")) return false;
             if (accOff || !AccMonitor.isAccStateAuthoritative() || !AccMonitor.isAccOn()) return false;
             if (!SESSION.submit(frame.source, sequence, SystemClock.elapsedRealtime())) return false;
             pending = frame;

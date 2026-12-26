@@ -8,7 +8,15 @@
         proximity: 'smPauseProximity',
         roadsense: 'smPauseRoadSense',
         widgets: 'smPauseWidgets',
-        seat_positions: 'smPauseSeatPositions'
+        seat_positions: 'smPauseSeatPositions',
+        dashcam: 'smPauseDashcam',
+        vehicle_assistance: 'smPauseVehicleAssistance',
+        deterrence: 'smPauseDeterrence',
+        remote_communication: 'smPauseRemoteCommunication',
+        voice_assistant: 'smPauseVoiceAssistant',
+        navigation: 'smPauseNavigation',
+        updates: 'smPauseUpdates',
+        hotspot_autostart: 'smPauseHotspotAutostart'
     };
     // The keys Key Mapping knows (its own labels): code -> [i18n key, English].
     const KEYS = {
@@ -531,7 +539,15 @@
                 proximity: this.t('feature_proximity', 'Proximity'),
                 roadsense: this.t('feature_roadsense', 'RoadSense'),
                 widgets: this.t('feature_widgets', 'Widgets'),
-                seat_positions: this.t('feature_seat_positions', 'Seat Positions')
+                seat_positions: this.t('feature_seat_positions', 'Seat Positions'),
+                dashcam: this.t('feature_dashcam', 'Dashcam while driving'),
+                vehicle_assistance: this.t('feature_vehicle_assistance', 'Startup assistance'),
+                deterrence: this.t('feature_deterrence', 'Deterrence'),
+                remote_communication: this.t('feature_remote_communication', 'Remote voice & cabin audio'),
+                voice_assistant: this.t('feature_voice_assistant', 'Voice Assistant'),
+                navigation: this.t('feature_navigation', 'Navigation & trip guidance'),
+                updates: this.t('feature_updates', 'App updates'),
+                hotspot_autostart: this.t('feature_hotspot_autostart', 'Hotspot auto-start')
             };
             this.byId('smStats').hidden = !active;
             this.byId('smStatApps').textContent = String(packages.length);

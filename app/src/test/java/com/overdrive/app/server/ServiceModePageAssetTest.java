@@ -11,7 +11,7 @@ import org.junit.Test;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Static contracts of the Service Mode page's Hide OverDrive card. */
+/** Static contracts of Service Mode's selectable pauses and Hide OverDrive card. */
 public class ServiceModePageAssetTest {
     private static final String HTML = "app/src/main/assets/web/local/service-mode.html";
     private static final String JS = "app/src/main/assets/web/shared/service-mode.js";
@@ -19,8 +19,8 @@ public class ServiceModePageAssetTest {
     @Test
     public void scriptVersionIsBumped() throws Exception {
         String html = read(HTML);
-        assertTrue(html.contains("../shared/service-mode.js?v=9\""));
-        for (int old = 5; old <= 8; old++) assertFalse(html.contains("service-mode.js?v=" + old + "\""));
+        assertTrue(html.contains("../shared/service-mode.js?v=10\""));
+        for (int old = 5; old <= 9; old++) assertFalse(html.contains("service-mode.js?v=" + old + "\""));
     }
 
     @Test

@@ -61,7 +61,9 @@ public final class ServiceModeManager {
     private static final int SDK_APP_INFO_ICONS = 29;
     /** Every feature a visit can pause, in the page's order. A hidden visit pauses them all. */
     private static final String[] FEATURES = {
-            "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions"};
+            "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions",
+            "dashcam", "vehicle_assistance", "deterrence", "remote_communication",
+            "voice_assistant", "navigation", "updates", "hotspot_autostart"};
     private static final int ENTRY_OFF = PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
     /** Saved while the app reports a task it could not remove from Recents: each tick asks it again. */
     private static final String ENTRY_TASKS_LEFT = "entryTasksLeft";
@@ -824,6 +826,7 @@ public final class ServiceModeManager {
         boolean wasProximityPaused = ServiceModeFeatureGate.isPaused("proximity");
         boolean wasRoadSensePaused = ServiceModeFeatureGate.isPaused("roadsense");
         boolean wasWidgetsPaused = ServiceModeFeatureGate.isPaused("widgets");
+        boolean wasDashcamPaused = ServiceModeFeatureGate.isPaused("dashcam");
         ServiceModeFeatureGate.apply(active ? state.optJSONArray("disabledFeatures") : null);
         // Reconcile live services on a gate transition, off the state lock.
         if (wasProximityPaused != ServiceModeFeatureGate.isPaused("proximity")) {
@@ -834,6 +837,9 @@ public final class ServiceModeManager {
         }
         if (wasWidgetsPaused != ServiceModeFeatureGate.isPaused("widgets")) {
             platform.featurePauseChanged("widgets");
+        }
+        if (wasDashcamPaused != ServiceModeFeatureGate.isPaused("dashcam")) {
+            platform.featurePauseChanged("dashcam");
         }
         boolean pauseAutomations = active
                 && contains(state.optJSONArray("disabledFeatures"), "automations");
