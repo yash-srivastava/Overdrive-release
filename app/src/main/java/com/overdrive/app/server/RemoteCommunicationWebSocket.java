@@ -169,7 +169,7 @@ public final class RemoteCommunicationWebSocket {
                     break;
                 }
                 if (ServiceModeFeatureGate.isPaused("remote_communication")) {
-                    stopReason = RemoteCommunicationAvailability.PAUSED_FEATURE_REASON;
+                    stopReason = Messages.get("service_mode.paused_feature");
                     break;
                 }
                 if (RemoteCommunicationPolicy.shouldStopForLimit(now - startedAt)) {

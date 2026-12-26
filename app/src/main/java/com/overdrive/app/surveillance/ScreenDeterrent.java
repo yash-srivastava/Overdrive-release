@@ -1042,8 +1042,7 @@ public final class ScreenDeterrent {
 
     private boolean shouldStopPreview() {
         long now = SystemClock.elapsedRealtime();
-        if (cancelled.get() || (!ServiceVisit.isHidden() && ServiceModeFeatureGate.isPaused("deterrence"))
-                || now >= previewDeadlineElapsedMs) return true;
+        if (cancelled.get() || now >= previewDeadlineElapsedMs) return true;
         if (previewBlocked()) return terminateCurrentSession();
         if ((now - lastGateWriteElapsedMs) >= GATE_REFRESH_INTERVAL_MS
                 && !publishGate(previewDeadlineElapsedMs, true, false)) {
@@ -1065,7 +1064,6 @@ public final class ScreenDeterrent {
     }
 
     private static boolean previewBlocked() {
-        if (!ServiceVisit.isHidden() && ServiceModeFeatureGate.isPaused("deterrence")) return true;
         if (isAccUnsafe()) return true;
         try {
             // The deterrent's z=MAX layer must never be user-bypassable while

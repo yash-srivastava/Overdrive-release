@@ -217,9 +217,7 @@ public final class VoiceAssistantRuntime {
         VoiceEngine e;
         synchronized (LOCK) {
             e = engine;
-            if (e == null && heldBack != null && enabledSeen && accOnSeen && appContext != null
-                    && !ServiceVisit.isHiddenInConfig()
-                    && !ServiceModeFeatureGate.isPausedInConfig("voice_assistant")) {
+            if (e == null && heldBack != null && enabledSeen && accOnSeen && appContext != null) {
                 startLocked(heldBack, PriorityClient.held());
                 e = engine;
             }
@@ -238,8 +236,6 @@ public final class VoiceAssistantRuntime {
         BriefCall call = new BriefCall(cb);
         VoiceEngine e = engine;
         boolean ready = ask != null && cb != null && enabledSeen && accOnSeen && e != null && e.alive()
-                && !ServiceVisit.isHiddenInConfig()
-                && !ServiceModeFeatureGate.isPausedInConfig("voice_assistant")
                 && !callActive(appContext) && PENDING_BRIEF.compareAndSet(null, call);
         if (!ready) {
             call.finish(TripBriefingAsk.ANSWER_NONE, null, TripBriefingAsk.VIA_BUSY);

@@ -142,12 +142,8 @@ public class ServiceVisitDaemonGatesTest {
                 "private void firePreview(Context ctx, String inputToken) {",
                 "private static boolean previewBlocked() {"}) {
             String method = body(screen, preview);
-            if ("private static boolean previewBlocked() {".equals(preview)) {
-                assertTrue("a selected deterrence pause blocks previews only outside Hide OverDrive",
-                        method.contains("!ServiceVisit.isHidden() && ServiceModeFeatureGate.isPaused(\"deterrence\")"));
-            } else {
-                assertFalse(preview + " stays open to the owner during a visit", method.contains("ServiceVisit"));
-            }
+            assertFalse(preview + " stays open to the owner during a visit",
+                    method.contains("ServiceVisit") || method.contains("ServiceModeFeatureGate"));
             assertFalse(preview + " doesn't go through the motion gate", method.contains("requestSession()"));
         }
     }
@@ -354,7 +350,9 @@ public class ServiceVisitDaemonGatesTest {
         RemoteCommunicationAvailability.Result selectedPause =
                 RemoteCommunicationAvailability.voice(false, on, false, true);
         assertEquals(RemoteCommunicationAvailability.PAUSED_FEATURE, selectedPause.code);
-        assertEquals(selectedPause.reason, RemoteCommunicationApiHandler.availabilityReason(selectedPause));
+        assertEquals("the phone shows the reason in its language",
+                Messages.withLocale("en", () -> Messages.get("service_mode.paused_feature")),
+                Messages.withLocale("en", () -> RemoteCommunicationApiHandler.availabilityReason(selectedPause)));
         ServiceModeFeatureGate.apply(null);
         assertTrue("no visit or selected pause: talk is ready as before",
                 RemoteCommunicationAvailability.voice(false, on, false, true).ready);

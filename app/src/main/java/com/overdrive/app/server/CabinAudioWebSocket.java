@@ -210,7 +210,7 @@ public final class CabinAudioWebSocket {
                     break;
                 }
                 if (!ServiceVisit.isHidden() && ServiceModeFeatureGate.isPaused("remote_communication")) {
-                    stopReason = RemoteCommunicationAvailability.PAUSED_FEATURE_REASON;
+                    stopReason = Messages.get("service_mode.paused_feature");
                     break;
                 }
                 if (!talkPaused

@@ -3112,7 +3112,8 @@
     "entry_restore_failed": "OverDrive's icon is not back yet: {0}",
     "icon_setting_failed": "The app-info icon setting is not changed yet: {0}",
     "icon_setting_restore_failed": "The app-info icon setting is not restored yet: {0}",
-    "paused_hidden": "Paused while OverDrive is hidden by Service Mode."
+    "paused_hidden": "Paused while OverDrive is hidden by Service Mode.",
+    "paused_feature": "Paused by Service Mode."
   },
   "screen_deterrent": {
     "default_headline": "YOU ARE ON CAMERA",

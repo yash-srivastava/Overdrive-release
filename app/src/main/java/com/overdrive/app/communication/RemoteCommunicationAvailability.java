@@ -17,8 +17,8 @@ public final class RemoteCommunicationAvailability {
      * overrides the listener pause only.
      */
     public static final String PAUSED_HIDDEN = "paused_hidden";
+    /** Shown with the catalog's service_mode.paused_hidden and service_mode.paused_feature. */
     public static final String PAUSED_FEATURE = "paused_feature";
-    public static final String PAUSED_FEATURE_REASON = "Paused by Service Mode.";
 
     public static final class Result {
         public final boolean ready;
@@ -153,7 +153,7 @@ public final class RemoteCommunicationAvailability {
     private static Result pausedFeature() {
         return unavailable(
                 PAUSED_FEATURE,
-                PAUSED_FEATURE_REASON,
+                "Paused by Service Mode.",
                 "");
     }
 

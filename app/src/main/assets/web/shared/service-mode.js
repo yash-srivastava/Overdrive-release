@@ -237,7 +237,8 @@
             };
         },
 
-        // While Hide OverDrive is on, every feature shows as paused and can't be changed; off, the owner's picks.
+        // While Hide OverDrive is on, every feature but a kept dashcam shows as paused and can't be changed;
+        // off, the owner's picks.
         applyHideState() {
             const on = this.hidden();
             this.byId('smHideOptions').hidden = !on;
@@ -246,7 +247,7 @@
             Object.keys(FEATURES).forEach(feature => {
                 const box = this.byId(FEATURES[feature]);
                 if (on) {
-                    box.checked = true;
+                    box.checked = feature !== 'dashcam' || !this.byId('smKeepDashcam').checked;
                     box.disabled = true;
                 } else {
                     box.checked = this.ownFeatures.has(feature);
@@ -703,7 +704,10 @@
                 this.savePresetSoon();
             });
             ['smKeepDashcam', 'smKeepCabinAudio', 'smKeepAlerts'].forEach(id => {
-                this.byId(id).addEventListener('change', () => this.savePresetSoon());
+                this.byId(id).addEventListener('change', () => {
+                    this.applyHideState();
+                    this.savePresetSoon();
+                });
             });
             this.byId('smComboEdit').addEventListener('click', () => this.editCombo(true));
             this.byId('smComboCancel').addEventListener('click', () => this.editCombo(false));

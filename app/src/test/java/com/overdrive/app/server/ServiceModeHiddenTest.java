@@ -46,9 +46,9 @@ import java.util.concurrent.TimeUnit;
 public class ServiceModeHiddenTest {
     private static final String GLOBAL = "show_hidden_icon_apps_enabled";
     private static final String APP = "com.example.app";
-    private static final List<String> ALL_FEATURES = Arrays.asList(
+    private static final List<String> ALL_BUT_DASHCAM = Arrays.asList(
             "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions",
-            "dashcam", "vehicle_assistance", "deterrence", "remote_communication",
+            "vehicle_assistance", "deterrence", "remote_communication",
             "voice_assistant", "navigation", "updates", "hotspot_autostart");
 
     private FakePlatform fake;
@@ -110,12 +110,22 @@ public class ServiceModeHiddenTest {
         assertTrue(result.toString(), result.optBoolean("success"));
 
         JSONObject status = ServiceModeManager.getStatus();
-        assertEquals(ALL_FEATURES, strings(status.getJSONArray("disabledFeatures")));
+        assertEquals(ALL_BUT_DASHCAM, strings(status.getJSONArray("disabledFeatures")));
         assertTrue(ServiceModeFeatureGate.isPaused("keymap"));
-        for (String feature : ALL_FEATURES) assertTrue(feature, ServiceModeFeatureGate.isPaused(feature));
+        for (String feature : ALL_BUT_DASHCAM) assertTrue(feature, ServiceModeFeatureGate.isPaused(feature));
         assertTrue(ServiceModeAutomationGate.isPaused());
         assertEquals(Boolean.TRUE, fake.automationsPaused);
         assertTrue(ServiceVisit.isHidden());
+    }
+
+    @Test
+    public void hiddenListsTheDashcamOnlyWhenItIsNotKept() throws Exception {
+        startHidden(new JSONArray(), null);
+        assertFalse("kept by default", ServiceModeFeatureGate.isPaused("dashcam"));
+        ServiceModeManager.endServiceMode("phone");
+        startHidden(new JSONArray(), new JSONObject().put("dashcam", false));
+        assertTrue(ServiceModeFeatureGate.isPaused("dashcam"));
+        assertTrue(strings(ServiceModeManager.getStatus().getJSONArray("disabledFeatures")).contains("dashcam"));
     }
 
     @Test
@@ -125,10 +135,10 @@ public class ServiceModeHiddenTest {
                 new JSONObject().put("hidden", true));
         for (int i = 0; i < fake.calls.size(); i++) {
             if (fake.calls.get(i).equals("write:serviceMode")) {
-                assertEquals(ALL_FEATURES, strings(fake.writes.get(i).getJSONArray("disabledFeatures")));
+                assertEquals(ALL_BUT_DASHCAM, strings(fake.writes.get(i).getJSONArray("disabledFeatures")));
             }
         }
-        assertEquals(ALL_FEATURES, strings(saved().getJSONArray("disabledFeatures")));
+        assertEquals(ALL_BUT_DASHCAM, strings(saved().getJSONArray("disabledFeatures")));
         // The owner's own pick stays in the preset for a visit without Hide OverDrive.
         assertEquals(Collections.singletonList("keymap"),
                 strings(ServiceModeManager.getPreset().getJSONArray("disabledFeatures")));
@@ -146,7 +156,7 @@ public class ServiceModeHiddenTest {
         assertTrue(atHide.getBoolean("hidden"));
         assertFalse(atHide.getBoolean("ending"));
         assertTrue(atHide.getJSONObject("keep").getBoolean("cabin_audio"));
-        assertEquals(ALL_FEATURES, strings(atHide.getJSONArray("disabledFeatures")));
+        assertEquals(ALL_BUT_DASHCAM, strings(atHide.getJSONArray("disabledFeatures")));
         assertTrue(atHide.getLong("endsAtEpochMs") > fake.now);
 
         ServiceModeManager.endServiceMode("phone");
@@ -175,7 +185,7 @@ public class ServiceModeHiddenTest {
                 .put("endsAtEpochMs", fake.now - 1_000L)
                 .put("bootCount", -1L)
                 .put("hiddenPackages", new JSONArray())
-                .put("disabledFeatures", new JSONArray(ALL_FEATURES))
+                .put("disabledFeatures", new JSONArray(ALL_BUT_DASHCAM))
                 .put("originalStates", new JSONArray())
                 .put("snapshot", new JSONObject().put("entryState", 0).put("showHiddenIconApps", JSONObject.NULL))
                 .put("entryHidden", true)
@@ -1200,7 +1210,7 @@ public class ServiceModeHiddenTest {
                 .put("endsAtElapsedMs", fake.elapsed + (endsAt - fake.now))
                 .put("bootCount", fake.bootCount)
                 .put("hiddenPackages", new JSONArray())
-                .put("disabledFeatures", new JSONArray(ALL_FEATURES))
+                .put("disabledFeatures", new JSONArray(ALL_BUT_DASHCAM))
                 .put("originalStates", new JSONArray())
                 .put("snapshot", new JSONObject().put("entryState", 0).put("showHiddenIconApps", JSONObject.NULL))
                 .put("entryHidden", true)
