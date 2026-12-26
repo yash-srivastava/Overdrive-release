@@ -600,24 +600,24 @@ object ClusterAppDensity {
     @JvmOverloads
     @Synchronized
     fun restoreForDisplay(displayId: Int, live: BooleanSupplier = BooleanSupplier { true }): Boolean =
-        restoreOn(displayId, live, keepLayouts = false)
+        restoreOn(displayId, live, forLayout = false)
 
     /**
-     * [restoreForDisplay] for a layout starting there (again), which leaves its own map app's density alone: the layout
-     * draws in pixels, and that app may still be running.
+     * [restoreForDisplay] for a layout starting there (again): the App DPI of the map app it has on the cluster stays, and
+     * one an earlier session left goes, if that app is gone.
      */
     @JvmStatic
     @Synchronized
-    fun restoreForLayout(displayId: Int, live: BooleanSupplier): Boolean = restoreOn(displayId, live, keepLayouts = true)
+    fun restoreForLayout(displayId: Int, live: BooleanSupplier): Boolean = restoreOn(displayId, live, forLayout = true)
 
-    private fun restoreOn(displayId: Int, live: BooleanSupplier, keepLayouts: Boolean): Boolean {
+    private fun restoreOn(displayId: Int, live: BooleanSupplier, forLayout: Boolean): Boolean {
         if (displayId <= 0) return false
         loadLeases()
-        if (!keepLayouts) layoutLeaseOn(displayId)
+        layoutLeaseOn(displayId)
         var success = true
         for (lease in leases.values.toList()) {
             val layouts = isLayoutDensityOwner(lease.owner)
-            if (keepLayouts && layouts) continue
+            if (forLayout && layouts && lease.owner in activeOwners) continue
             // A recycled ID belonging to a different display cannot inherit our lease.
             if (lease.displayId == displayId && matches(lease) && !restore(lease, live) && !layouts) success = false
         }
@@ -625,14 +625,28 @@ object ClusterAppDensity {
         return success
     }
 
-    /** After OverDrive restarted: gives the display its own density back once the layout's map app has left it. */
+    /**
+     * Gives the cluster display its own density back where an earlier layout session's record is still on it (the car was
+     * off, or OverDrive restarted) and its map app has left. Nothing is read or written without such a record.
+     */
     @JvmStatic
+    @Synchronized
     fun recoverLayouts() {
-        val pending = synchronized(this) {
-            loadLeases()
-            leases.keys.any { isLayoutDensityOwner(it) && it !in activeOwners }
-        }
-        if (pending) scheduleDeferredRecovery()
+        loadLeases()
+        if (leases.keys.any { isLayoutDensityOwner(it) && it !in activeOwners }) scheduleDeferredRecovery()
+    }
+
+    /**
+     * What [displayId] shows windows at without the App DPI a layout's map app has on it now; null, and no command, when
+     * there is none. A stage started meanwhile makes OverDrive's own map at this density.
+     */
+    @JvmStatic
+    @Synchronized
+    fun densityUnderLayout(displayId: Int): Int? {
+        if (displayId <= 0) return null
+        loadLeases()
+        val lease = layoutLeaseOn(displayId) ?: return null
+        return lease.previousOverride ?: readDensity(displayId)?.physical
     }
 
     @JvmStatic
@@ -664,7 +678,8 @@ object ClusterAppDensity {
                 repeat(RECOVERY_WAIT_ATTEMPTS) {
                     if (!densityWritesAllowed()) return@execute
                     if (!taskRecoveryBlocksDensity()) {
-                        synchronized(this) {
+                        // The lock of the @JvmStatic @Synchronized functions: they are static, so theirs is the class's.
+                        synchronized(ClusterAppDensity::class.java) {
                             loadLeases()
                             if (densityRecoveryMayWrite(
                                     densityWritesAllowed(),

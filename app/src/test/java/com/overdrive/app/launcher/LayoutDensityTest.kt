@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** The density a Custom Layouts map app gets on the cluster display, and how the display gets its own back. */
 class LayoutDensityTest {
@@ -79,6 +80,17 @@ class LayoutDensityTest {
         assertFalse(sameClusterDisplay("fission_bg_1", "", "boot-a", 3, "fission_bg_1", "", "boot-a", 5))
         assertFalse(sameClusterDisplay("fission_bg_1", "", "boot-a", 3, "fission_bg_1", "", "boot-b", 3))
         assertFalse(sameClusterDisplay("fission_bg_1", "", "", 3, "fission_bg_1", "", "", 3))
+    }
+
+    /** The recovery runs on a thread of its own, just when a layout starts: a hold and a restore must not cross. */
+    @Test fun theRecoveryThreadTakesTheLockEveryOtherCallHas() {
+        val calls = ClusterAppDensity::class.java.declaredMethods.filter { it.name in setOf("holdForLayout", "restoreForSession", "restoreForDisplay", "restoreForLayout", "recoverLayouts") && it.parameterCount > 0 || it.name == "recoverLayouts" }
+        assertTrue(calls.any { java.lang.reflect.Modifier.isSynchronized(it.modifiers) })
+        // @JvmStatic makes them static, so @Synchronized locks the class; a block on the object would let them through.
+        for (m in calls.filter { java.lang.reflect.Modifier.isSynchronized(it.modifiers) }) assertTrue(m.name, java.lang.reflect.Modifier.isStatic(m.modifiers))
+        val source = File("src/main/java/com/overdrive/app/launcher/ClusterAppDensity.kt").readText()
+        assertFalse(source.contains("synchronized(this)"))
+        assertTrue(source.contains("synchronized(ClusterAppDensity::class.java)"))
     }
 
     @Test fun onlyALayoutsOwnRecordsArePassedOver() {
