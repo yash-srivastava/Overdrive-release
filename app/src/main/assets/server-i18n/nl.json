@@ -380,7 +380,7 @@
       "error": "⚠️ Fout: {0}"
     },
     "help": {
-      "text": "📖 *Opdrachten*\n_OverDrive {0}_\n\n*Bewaking*\n`/start` - Bewaking starten\n`/stop` - Bewaking stoppen\n`/status` - Systeemstatus\n\n*Gebeurtenissen*\n`/events [hours] [page]` - Opnames weergeven\n`/download <file>` - Video downloaden\n\n*Daemons*\n`/daemons` - Alle daemons weergeven\n`/daemon <name> start|stop`\n\n*Systeem*\n`/url` - Tunnel-URL\n`/update` - Controleren op app-update\n`/backup` - Back-up van instellingen exporteren\n`/backup trips` - Back-up inclusief ritgeschiedenis\n`/where` - Waar heb ik geparkeerd?\n`/help` - Dit bericht"
+      "text": "📖 *Opdrachten*\n_OverDrive {0}_\n\n*Bewaking*\n`/start` - Bewaking starten\n`/stop` - Bewaking stoppen\n`/status` - Systeemstatus\n\n*Gebeurtenissen*\n`/events [hours] [page]` - Opnames weergeven\n`/download <file>` - Video downloaden\n\n*Daemons*\n`/daemons` - Alle daemons weergeven\n`/daemon <name> start|stop`\n\n*Servicemodus*\n`/service status|on [days]|off` - Garagebezoek\n\n*Systeem*\n`/url` - Tunnel-URL\n`/update` - Controleren op app-update\n`/backup` - Back-up van instellingen exporteren\n`/backup trips` - Back-up inclusief ritgeschiedenis\n`/where` - Waar heb ik geparkeerd?\n`/help` - Dit bericht"
     },
     "surveillance": {
       "started": "✅ Bewaking gestart",
