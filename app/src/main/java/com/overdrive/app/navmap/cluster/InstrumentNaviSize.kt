@@ -10,6 +10,11 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
     internal interface Io {
         /** The setting, or anything outside [OFF]..[FULL] when it could not be read. */
         fun readMode(): Int
+        /**
+         * The word that a map is open goes out by itself, once the size is there: BYD's request reaches the instrument by way of
+         * its setting, later than that word would. Else both go out together, the size past the setting as well.
+         */
+        val opensAfterSize: Boolean get() = false
         /** BYD's request for [mode], and with [opens] word that a map is open in full; true when it went out within [waitMs]. */
         fun send(mode: Int, opens: Boolean, waitMs: Long): Boolean
         /** The size to put back, kept across a restart; null without one. */
@@ -62,9 +67,10 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
      */
     fun raise(active: () -> Boolean): Raised {
         val before = firstReading(active) ?: return Raised.FAILED
-        // Still owed from an earlier projection (a hand-over, an ACC-off, a restart), unless another was picked since.
+        // Still owed from an earlier projection (a hand-over, an ACC-off, a restart), unless another was picked since. Under a
+        // running one ([ours]) the dash reads the car's doing or the wheel button's, no choice.
         val earlier = io.readSaved()
-        val own = earlier?.takeIf { before == FULL || before == it.left }?.own ?: before
+        val own = earlier?.takeIf { ours || before == FULL || before == it.left }?.own ?: before
         opened = before == FULL && (opened || earlier?.opened == true)
         if (!io.writeSaved(Kept(own, left = if (before == FULL) OFF else before, opened))) return Raised.FAILED
         ours = true
@@ -89,7 +95,21 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
      * A running projection's size is not Full: one request for it, at the caller's pace. The size kept for later stays:
      * what the dash reads now is the car's or the wheel button's, not the one from before the projection.
      */
-    fun take(opens: Boolean = false): Boolean = !io.accOff() && send(FULL, opens, TAKE_MS).also { if (it && opens) told() }
+    fun take(opens: Boolean = false): Boolean {
+        if (io.accOff()) return false
+        if (!opens || !io.opensAfterSize) return send(FULL, opens, TAKE_MS).also { if (it && opens) told() }
+        if (!send(FULL, waitMs = TAKE_MS)) return false
+        openOwed = true
+        if (followed() && send(FULL, opens = true, waitMs = TAKE_MS)) told()
+        return true
+    }
+
+    /** Full is there, and has had the moment it takes from the setting to the instrument. */
+    private fun followed(): Boolean {
+        val until = io.now() + FOLLOW_MS
+        while (io.readMode() != FULL) if (io.now() >= until || !io.sleep(FOLLOW_LOOK_MS)) return false
+        return io.sleep(FOLLOW_LOOK_MS)
+    }
 
     /**
      * The projection's window is up. The instrument hears that its map is open, [now] or (a phone's map has the cluster, or
@@ -213,6 +233,8 @@ internal class InstrumentNaviSize(private val io: Io, private val log: (String) 
         /** How long a request waits for the app to pass it on; a running projection's holds up a stop meanwhile. */
         private const val SEND_MS = 4_000L
         private const val TAKE_MS = 1_500L
+        private const val FOLLOW_MS = 600L
+        private const val FOLLOW_LOOK_MS = 100L
         private const val LOOK_MS = 300L
         private const val SLOW_LOOK_MS = 500L
         private const val QUICK_LOOKS_MS = 1_500L

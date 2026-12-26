@@ -30,7 +30,7 @@ object Sealion7HdmiProjection {
     /**
      * The first build whose instrument is known to come back from messages that BYD's cluster service passes straight to it.
      * After such messages the April build kept the car's own map in the middle band, through Android's restarts and until the
-     * car had been off for long (#1426).
+     * car had been off for long (#1426). An older build hears only what BYD's own software says to it.
      */
     private const val STRAIGHT_SINCE = 20260603
     private val BUILD_DAY = Regex("""^eng\.scm\.(20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))\.\d+$""")

@@ -194,6 +194,61 @@ public class GenAiAssetContractTest {
         assertTrue(handler.contains(".put(\"clearApiKey\", true)"));
         assertTrue(handler.contains(".put(\"clearSttApiKey\", true)"));
         assertTrue(handler.contains(".put(\"clearTtsApiKey\", true)"));
+        assertTrue(handler.contains(".put(\"clearSearchApiKey\", true)"));
+    }
+
+    @Test
+    public void webSearchIsWiredToTheVoiceForm() throws Exception {
+        String html = readProjectFile(
+                "src/main/assets/web/local/assistant.html");
+        String javascript = readProjectFile(
+                "src/main/assets/web/shared/genai.js");
+
+        // The provider select offers off, OpenAI and Gemini; the key is a
+        // password field that is sent only when typed and with a provider.
+        assertTrue(html.contains("id=\"genAiSearchProvider\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_off\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_hint\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_key\""));
+        assertTrue(html.contains("id=\"genAiSearchApiKey\" type=\"password\""));
+        assertTrue(html.contains("id=\"genAiSearchKeyField\" hidden"));
+        assertTrue(html.contains("id=\"genAiSearchKeyHint\""));
+        assertTrue(javascript.contains(
+                "this.setValue('genAiSearchProvider', s.searchProvider || '')"));
+        assertTrue(javascript.contains(
+                "this.applyVoiceKey('genAiSearchApiKey', 'genAiSearchKeyHint',"));
+        assertTrue(javascript.contains(
+                "payload.searchProvider = this.value('genAiSearchProvider')"));
+        assertTrue(javascript.contains("payload.searchApiKey = searchKey"));
+    }
+
+    @Test
+    public void searxngIsAThirdSearchProviderWithAnAddress() throws Exception {
+        String html = readProjectFile(
+                "src/main/assets/web/local/assistant.html");
+        String javascript = readProjectFile(
+                "src/main/assets/web/shared/genai.js");
+        String english = readProjectFile("src/main/assets/web/i18n/en.json");
+
+        // The select offers SearXNG, and the address field stands where its key would be.
+        assertTrue(html.contains("<option value=\"searxng\">SearXNG</option>"));
+        assertTrue(html.contains("id=\"genAiSearchUrlField\" hidden"));
+        assertTrue(html.contains("id=\"genAiSearchBaseUrl\" type=\"url\" maxlength=\"2048\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_url\""));
+        assertTrue(html.contains("data-i18n=\"genai.voice_search_url_hint\""));
+        assertTrue(html.contains("genai.js?v=29"));
+        assertTrue(english.contains("\"voice_search_url\": \"SearXNG address\""));
+        assertTrue(english.contains("\"voice_search_url_hint\":"));
+        assertTrue(english.contains(
+                "Without a key, or an address for SearXNG, web search stays off."));
+
+        assertTrue(javascript.contains(
+                "this.setValue('genAiSearchBaseUrl', s.searchBaseUrl || '')"));
+        assertTrue(javascript.contains(
+                "payload.searchBaseUrl = this.value('genAiSearchBaseUrl')"));
+        assertTrue(javascript.contains("provider === 'openai' || provider === 'gemini'"));
+        assertTrue(javascript.contains("urlField.hidden = provider !== 'searxng'"));
     }
 
     @Test

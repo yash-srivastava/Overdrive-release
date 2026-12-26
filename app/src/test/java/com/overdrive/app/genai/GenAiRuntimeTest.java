@@ -250,6 +250,19 @@ public class GenAiRuntimeTest {
     }
 
     @Test
+    public void geminiSearchWalksTheModelListOnRefusal() {
+        assertEquals(2, GenAiRuntime.GEMINI_SEARCH_MODELS.length);
+        assertEquals("gemini-2.5-flash-lite",
+                GenAiRuntime.GEMINI_SEARCH_MODELS[0]);
+        assertEquals("gemini-3.5-flash-lite",
+                GenAiRuntime.GEMINI_SEARCH_MODELS[1]);
+
+        GenAiRuntime.GenAiException retired = new GenAiRuntime.GenAiException(503,
+                "provider_error", "This model is no longer available to new users.");
+        assertTrue(GenAiRuntime.geminiSearchTriesNextModel(retired));
+    }
+
+    @Test
     public void describesEveryRouteShape() {
         assertEquals("direct", GenAiRuntime.describe(null));
         assertEquals("direct", GenAiRuntime.describe(Proxy.NO_PROXY));

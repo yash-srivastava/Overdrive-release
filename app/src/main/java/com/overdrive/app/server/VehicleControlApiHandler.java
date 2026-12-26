@@ -1166,6 +1166,11 @@ public class VehicleControlApiHandler {
                         com.overdrive.app.launcher.DiLink5ClusterCast.onInstrumentAccOn();
                     }
                 }
+                if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
+                    response.put("d50fClusterDisplayAvailable", true);
+                    response.put(com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay.CONFIG_KEY,
+                            com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay.isOn(projectionConfig));
+                }
                 response.put("di5HostedWidthPercent", di5Config.getWidthPercent());
                 response.put("di5HostedHeightPercent", di5Config.getHeightPercent());
                 response.put("di5HostedXOffsetPercent", di5Config.getXOffsetPercent());

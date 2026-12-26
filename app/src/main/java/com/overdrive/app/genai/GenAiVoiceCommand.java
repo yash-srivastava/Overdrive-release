@@ -5,6 +5,7 @@ import com.overdrive.app.byd.BydDataCollector;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -71,6 +72,17 @@ public final class GenAiVoiceCommand {
     private GenAiVoiceCommand() {
     }
 
+    /** One of the catalog's intents, or one a feature added ({@link FeatureVoice}). */
+    private static boolean isIntent(String intent) {
+        return INTENTS.contains(intent) || FeatureVoice.handler(intent) != null;
+    }
+
+    private static List<String> allIntents() {
+        List<String> all = new ArrayList<>(INTENTS);
+        all.addAll(FeatureVoice.intents());
+        return all;
+    }
+
     public static JSONObject openAiTool() {
         try {
             return new JSONObject()
@@ -107,7 +119,7 @@ public final class GenAiVoiceCommand {
      */
     public static JSONObject toIntentRequest(JSONObject args, String utteranceId, String locale) {
         String intent = args == null ? "" : args.optString("intent", "").trim();
-        if (!INTENTS.contains(intent)) {
+        if (!isIntent(intent)) {
             throw new IllegalArgumentException("That command is not available by voice.");
         }
         JSONObject slots = new JSONObject();
@@ -163,10 +175,10 @@ public final class GenAiVoiceCommand {
         }
     }
 
-    /** The call's intent when it is one of the catalog intents, else null (for the tool-call log). */
+    /** The call's intent when it is a known one, else null (for the tool-call log). */
     public static String knownIntent(JSONObject args) {
         String intent = args == null ? "" : args.optString("intent", "").trim();
-        return INTENTS.contains(intent) ? intent : null;
+        return isIntent(intent) ? intent : null;
     }
 
     /** Maps a VoiceIntentExecutor (or execute-route) code onto the status enum. */
@@ -243,7 +255,7 @@ public final class GenAiVoiceCommand {
         JSONObject properties = new JSONObject()
                 .put("intent", new JSONObject()
                         .put("type", "string")
-                        .put("enum", new JSONArray(INTENTS)))
+                        .put("enum", new JSONArray(allIntents())))
                 .put("on", new JSONObject()
                         .put("type", "string")
                         .put("enum", enumOf("on", "off")))
@@ -397,6 +409,6 @@ public final class GenAiVoiceCommand {
                 + "A needs_confirmation status means: ask the driver its "
                 + "detail as a yes or no question, and only after a clear yes call it again with "
                 + "the same fields and its confirm_token. If the driver names another map app "
-                + "in the yes, set media_app and map_words to that app.";
+                + "in the yes, set media_app and map_words to that app." + FeatureVoice.guide();
     }
 }

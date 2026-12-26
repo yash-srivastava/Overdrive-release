@@ -1331,6 +1331,39 @@ const TRIPS = {
         this.loadSummaryRange(this.rangeFromMs, this.rangeToMs);
     },
 
+    // Download finished trips for the selected period as CSV, mirroring the
+    // charging Sessions export. The app WebView drops downloads, so the
+    // native bridge saves into Download/OverDrive/ when present (same as
+    // the per-trip export).
+    exportCsv() {
+        let path = '/api/safekeep/export/trips.csv?';
+        if (this.rangeFromMs != null) {
+            path += 'from=' + this.rangeFromMs;
+            if (this.rangeToMs != null) path += '&to=' + this.rangeToMs;
+        } else {
+            path += 'days=' + (this.currentDays || 7);
+        }
+        const tr = (k, fb, vars) => {
+            if (window.BYD && BYD.i18n && BYD.i18n.t) {
+                const v = BYD.i18n.t(k, vars);
+                if (v && v !== k) return v;
+            }
+            return fb;
+        };
+        if (window.AndroidBridge && typeof AndroidBridge.downloadToFile === 'function') {
+            setTimeout(function () {
+                let saved = '';
+                try { saved = AndroidBridge.downloadToFile('http://127.0.0.1:8080' + path, 'trips.csv'); } catch (e) { saved = ''; }
+                if (window.BYD && BYD.utils && BYD.utils.toast) {
+                    if (saved) BYD.utils.toast(tr('trip.detail.export_saved', 'Saved to ' + saved, { path: saved }), 'success');
+                    else BYD.utils.toast(tr('trip.detail.export_failed', 'Could not save the file'), 'error');
+                }
+            }, 0);
+            return;
+        }
+        window.location.href = path;
+    },
+
     // Fetch one page of the active custom range. New servers use the stable
     // cursor; offset remains in the request so an older daemon can still page.
     async loadTripsBetween(fromMs, toMs, offset, cursor) {

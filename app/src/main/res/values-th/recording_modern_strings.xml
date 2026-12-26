@@ -25,9 +25,9 @@
     <string name="cd_player_mute_audio">ปิดเสียง</string>
     <string name="video_player_buffering">กำลังโหลดวิดีโอ</string>
     <string name="video_player_error_title">ไม่สามารถเล่นวิดีโอนี้ได้</string>
-    <string name="video_player_error_decoder_hint">ขณะที่ OverDrive กำลังบันทึก หน้าจอรถอาจมีกำลังประมวลผลไม่เพียงพอสำหรับเล่นวิดีโอ แต่ยังคงสามารถเล่นคลิปนี้ในมุมมองลำดับเวลาได้ โดยจะเล่นช้าลง</string>
+    <string name="video_player_error_decoder_hint">ขณะที่ OverDrive กำลังบันทึก หน้าจอกลางอาจมีกำลังประมวลผลไม่เพียงพอสำหรับเล่นวิดีโอ แต่ยังสามารถเล่นคลิปนี้ในมุมมองลำดับเวลาได้ โดยจะเล่นช้าลง</string>
     <string name="video_player_error_body">ไฟล์อาจไม่พร้อมใช้งาน หรืออุปกรณ์จัดเก็บอาจถูกตัดการเชื่อมต่อ</string>
-    <string name="video_player_retry">ลองใหม่อีกครั้ง</string>
+    <string name="video_player_retry">ลองใหม่</string>
     <string name="video_player_next">วิดีโอถัดไป</string>
     <string name="video_timeline_empty">ลำดับเวลาเหตุการณ์ ไม่พบเหตุการณ์</string>
     <string name="video_timeline_events">ลำดับเวลาเหตุการณ์ พบ %1$d เหตุการณ์ แตะเพื่อไปยังเหตุการณ์ที่ใกล้ที่สุด</string>

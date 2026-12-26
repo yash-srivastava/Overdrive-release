@@ -41,6 +41,11 @@ public class EventCommandHandler implements TelegramCommandHandler {
     static boolean canDownload(long fileSize, boolean splitLargeVideos) {
         return fileSize <= MAX_VIDEO_SIZE_BYTES || splitLargeVideos;
     }
+
+    /** With splitting on no clip is too large to send, so the legend leaves that sign out, in every language. */
+    static String legend(String all, boolean splitLargeVideos) {
+        return splitLargeVideos ? all.replaceFirst("⚠️[^📥]*", "") : all;
+    }
     
     // Fallback path if StorageManager is not available
     private static final String FALLBACK_SURVEILLANCE_DIR = "/storage/emulated/0/Overdrive/surveillance";
@@ -159,6 +164,7 @@ public class EventCommandHandler implements TelegramCommandHandler {
         sb.append("\n\n");
         
         // Build buttons - one row per event with download button
+        boolean splitLargeVideos = UnifiedTelegramConfig.isSplitLargeVideos();
         List<String[][]> buttonRows = new ArrayList<>();
         Locale locale = displayLocale();
         SimpleDateFormat sdf = new SimpleDateFormat(eventListDatePattern(locale), locale);
@@ -172,8 +178,7 @@ public class EventCommandHandler implements TelegramCommandHandler {
             String status;
             if (isFileStillWriting(f)) {
                 status = "⏺️";
-            } else if (!canDownload(RemovableStorageFs.length(f),
-                    UnifiedTelegramConfig.isSplitLargeVideos())) {
+            } else if (!canDownload(RemovableStorageFs.length(f), splitLargeVideos)) {
                 status = "⚠️";
             } else {
                 status = "📥";
@@ -200,7 +205,7 @@ public class EventCommandHandler implements TelegramCommandHandler {
             }
         }
         
-        sb.append(ctx.tr("events.legend"));
+        sb.append(legend(ctx.tr("events.legend"), splitLargeVideos));
         
         // Convert to array
         String[][][] buttons = buttonRows.toArray(new String[0][][]);

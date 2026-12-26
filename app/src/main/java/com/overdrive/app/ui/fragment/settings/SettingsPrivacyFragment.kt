@@ -58,6 +58,8 @@ class SettingsPrivacyFragment : Fragment() {
      */
     private var scanExecutor: ExecutorService? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var logLevelRefresh: (() -> Unit)? = null
+    private var screenshotRefresh: (() -> Unit)? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -82,18 +84,21 @@ class SettingsPrivacyFragment : Fragment() {
         // recordings page and come back here expecting the totals to
         // reflect that.
         view?.let { populateStorage(it) }
+        logLevelRefresh?.invoke()
+        screenshotRefresh?.invoke()
     }
 
     override fun onDestroyView() {
         super.onDestroyView()
+        logLevelRefresh = null
+        screenshotRefresh = null
         scanExecutor?.shutdownNow()
         scanExecutor = null
     }
 
     /**
-     * Wire the log-verbosity picker. Writes through [ConfigManager.updateLoggingConfig],
-     * whose listener pushes the new config into the running LogManager, so the change
-     * takes effect without an app restart.
+     * Wire the log-verbosity picker to the shared config and the app-side mirror.
+     * ConfigManager's listener applies the saved level to the running LogManager.
      *
      * NOTE: release builds strip all LogManager calls via proguard-rules-strip-logs.pro,
      * so this control only has an observable effect on the braveheart channel.
@@ -128,29 +133,65 @@ class SettingsPrivacyFragment : Fragment() {
             }
         }
 
-        val current = ConfigManager.getInstance(ctx).getLoggingConfig().minLevel
+        val cfg = ConfigManager.getInstance(ctx)
+        var binding = false
+        var busy = false
 
-        // Seed BEFORE registering the listener: addOnButtonCheckedListener fires on a
-        // programmatic check() too, which would re-persist the value and re-schedule the
-        // LogCleaner worker on every visit to the page.
-        group.check(buttonIdFor(current))
-        applyCopy(current)
+        fun render() {
+            val current = cfg.getLoggingConfig().minLevel
+            binding = true
+            if (group.checkedButtonId != buttonIdFor(current)) group.check(buttonIdFor(current))
+            applyCopy(current)
+            binding = false
+        }
+
+        fun enableControls(enabled: Boolean) {
+            for (index in 0 until group.childCount) {
+                group.getChildAt(index).isEnabled = enabled
+            }
+        }
+
+        render()
+        logLevelRefresh = {
+            if (!busy) {
+                busy = true
+                enableControls(false)
+                LOG_LEVEL_WORKER.execute {
+                    try {
+                        cfg.refreshSharedLogLevel()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Shared log level unavailable: ${e.message}")
+                    }
+                    mainHandler.post {
+                        if (view !== root) return@post
+                        busy = false
+                        render()
+                        enableControls(true)
+                    }
+                }
+            }
+        }
 
         group.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            // Deselection of the outgoing button also fires; only act on the new selection.
-            if (!isChecked) return@addOnButtonCheckedListener
+            if (!isChecked || binding || busy) return@addOnButtonCheckedListener
             val chosen = levelForButtonId(checkedId) ?: return@addOnButtonCheckedListener
-            val cfg = ConfigManager.getInstance(ctx)
-            val existing = cfg.getLoggingConfig()
-            applyCopy(chosen)
-            if (existing.minLevel == chosen) return@addOnButtonCheckedListener
-            // Logged before the write, at WARN, so the transition is recorded under the OLD
-            // gate — afterwards the new stricter gate would drop its own audit line.
-            LogManager.getInstance().warn(TAG, "Log level changed: ${existing.minLevel} → $chosen")
-            cfg.updateLoggingConfig(existing.copy(minLevel = chosen))
-            // Daemons take the level from the unified config. That write is a blocking IPC call,
-            // so it runs off the UI thread; a single writer keeps rapid taps in order.
-            LOG_LEVEL_WRITER.execute { UnifiedConfigManager.setLogLevel(chosen.name) }
+            // Even if the local mirror already has this value, persist through the
+            // same shared config used by the daemon's HTTP API.
+            busy = true
+            enableControls(false)
+            LOG_LEVEL_WORKER.execute {
+                val ok = runCatching { cfg.setSharedLogLevel(chosen) }.getOrDefault(false)
+                mainHandler.post {
+                    if (view !== root) return@post
+                    busy = false
+                    render()
+                    enableControls(true)
+                    if (!ok) {
+                        android.widget.Toast.makeText(ctx, R.string.toast_failed_to_save_short,
+                            android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         }
     }
 
@@ -171,26 +212,61 @@ class SettingsPrivacyFragment : Fragment() {
 
     private fun setupScreenshotPrivacyMode(root: View) {
         val toggle = root.findViewById<MaterialSwitch>(R.id.switchScreenshotPrivacy) ?: return
-        toggle.isChecked = UnifiedConfigManager.isScreenshotPrivacyModeEnabled()
+        toggle.isEnabled = false
+        var binding = false
+        var busy = false
 
-        var reverting = false
+        fun render(enabled: Boolean) {
+            binding = true
+            toggle.isChecked = enabled
+            binding = false
+        }
+
+        screenshotRefresh = {
+            if (!busy) {
+                busy = true
+                toggle.isEnabled = false
+                LOG_LEVEL_WORKER.execute {
+                    val enabled = runCatching {
+                        UnifiedConfigManager.isScreenshotPrivacyModeEnabled()
+                    }.getOrNull()
+                    mainHandler.post {
+                        if (view !== root) return@post
+                        busy = false
+                        if (enabled != null) render(enabled)
+                        toggle.isEnabled = enabled != null
+                    }
+                }
+            }
+        }
         toggle.setOnCheckedChangeListener { _, enabled ->
-            if (reverting) return@setOnCheckedChangeListener
-            if (UnifiedConfigManager.setScreenshotPrivacyModeEnabled(enabled)) {
-                (activity as? MainActivity)?.applyScreenshotPrivacyMode(enabled)
-                LogManager.getInstance().info(
-                    TAG,
-                    "Screenshot privacy mode ${if (enabled) "enabled" else "disabled"}"
-                )
-            } else {
-                reverting = true
-                toggle.isChecked = !enabled
-                reverting = false
-                android.widget.Toast.makeText(
-                    requireContext(),
-                    R.string.settings_screenshot_privacy_save_failed,
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
+            if (binding || busy) return@setOnCheckedChangeListener
+            busy = true
+            toggle.isEnabled = false
+            LOG_LEVEL_WORKER.execute {
+                val saved = runCatching {
+                    UnifiedConfigManager.setScreenshotPrivacyModeEnabled(enabled)
+                }.getOrDefault(false)
+                mainHandler.post {
+                    if (view !== root) return@post
+                    busy = false
+                    if (saved) {
+                        (activity as? MainActivity)?.applyScreenshotPrivacyMode(enabled)
+                        LogManager.getInstance().info(
+                            TAG, "Screenshot privacy mode ${if (enabled) "enabled" else "disabled"}"
+                        )
+                        render(enabled)
+                        toggle.isEnabled = true
+                    } else {
+                        render(!enabled)
+                        android.widget.Toast.makeText(
+                            requireContext(),
+                            R.string.settings_screenshot_privacy_save_failed,
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                        screenshotRefresh?.invoke()
+                    }
+                }
             }
         }
     }
@@ -267,8 +343,8 @@ class SettingsPrivacyFragment : Fragment() {
 
     private companion object {
         const val TAG = "SettingsPrivacy"
-        val LOG_LEVEL_WRITER: ExecutorService = Executors.newSingleThreadExecutor { r ->
-            Thread(r, "LogLevelPersist").apply { isDaemon = true }
+        val LOG_LEVEL_WORKER: ExecutorService = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "LogLevelSettings").apply { isDaemon = true }
         }
     }
 }

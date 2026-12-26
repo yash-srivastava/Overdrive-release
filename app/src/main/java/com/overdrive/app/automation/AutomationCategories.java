@@ -110,9 +110,9 @@ public final class AutomationCategories {
                 "hudPower", "screenPower", "appWindow", "openAppWindow", "clusterProjection");
         // ── System / apps / notification ──
         put(SYSTEM, "notification", "showToast", "showDialog", "openApp", "appRunning", "appCommand", "openAppSplit",
-                "openAppsSplit", "shell", "radio",
+                "openAppsSplit", "shell", "radio", "feature",
                 "mqttPublish", "mqttTrigger",
-                "wifiState", "wifiSsid", "btState", "btDeviceName", "locationZone",
+                "wifiState", "wifiSsid", "btState", "btDeviceName", "locationZone", "routeGuidance",
                 "boot", "power", "time", "day", "dayOfMonth", "month", "sunPhase",
                 "uiNav", "screenshot", "iviReboot", "moveAppToDisplay", "stopClusterCast");
         // ── Surveillance / recording / camera ──

@@ -333,6 +333,24 @@ NOT_ARGS = {'a', 'b', 'i', 'u', 's', 'br', 'hr', 'wbr', 'em', 'strong', 'code', 
             'link', 'meta', 'unk'}
 
 
+# Machine translation spells signs out (":warning:" for a warning sign), translates the commands a driver sends to
+# the bot, and leaves a * or _ open, which makes Telegram refuse the whole message.
+SPELLED = re.compile(r":[^\W\d_][\w'’-]*\s?:(?!//)")
+COMMAND = re.compile(r'`(/[^`<\[{]+)`|(?<![\w/.:`<])(/[a-z]{2,})\b')
+
+
+def is_open(text):
+    """Whether a *, _ or ` never closes. What stands between a pair is plain text."""
+    at = 0
+    while True:
+        m = re.search(r'[*_`]', text[at:])
+        if not m:
+            return False
+        at = text.find(m.group(), at + m.end()) + 1
+        if not at:
+            return True
+
+
 def args_out(text):
     """The text with its names in <...> blanked out, and how many there were."""
     tags = NOT_ARGS | {t.lower() for t in re.findall(r'</\s*([A-Za-z][\w:-]*)', text)}
@@ -359,6 +377,14 @@ def check(en, tr, android):
         [b for b in TUNNELS if b in tr and b.lower() not in en.lower()]
     if lost:
         return 'brand name changed or missing: ' + ', '.join(lost)
+    spelled = [w for w in SPELLED.findall(tr) if w not in en]
+    if spelled:
+        return 'a sign turned into a word: ' + spelled[0]
+    commands = [a or b for a, b in COMMAND.findall(en) if (a or b)[1:] not in tr]  # right-to-left text may move the "/"
+    if commands:
+        return 'a command must stay as it is: ' + commands[0]
+    if not is_open(en) and is_open(tr) and re.search(r'[*_`]', en):
+        return 'a *, _ or ` is not closed'
     if android and re.search(FMT, en) and '%' in re.sub(FMT, '', tr):
         return 'stray % sign (write %% for a percent sign)'
     if android:

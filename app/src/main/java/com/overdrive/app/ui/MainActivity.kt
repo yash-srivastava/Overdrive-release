@@ -1036,6 +1036,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
 
     override fun onResume() {
         super.onResume()
+        screenshotPrivacyController?.refresh()
         com.overdrive.app.diagnostics.DebugTrace.active?.event("ui", "resume", site = "ui.MainActivity#onResume")
         // PIN gate: if Settings → Security has the app lock enabled and the
         // session isn't currently unlocked (or the auto-lock timeout has
