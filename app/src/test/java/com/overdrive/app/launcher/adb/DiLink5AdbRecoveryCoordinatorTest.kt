@@ -2120,6 +2120,28 @@ class DiLink5AdbRecoveryCoordinatorTest {
         assertEquals(1, gateway.setting)
     }
 
+    @Test(timeout = 10_000) fun firmwareThatOpensPort5555ForTheSettingCountsAsRestored() {
+        fun run(reached: AdbTlsTransport.Result?, opens: Boolean): Triple<FakeGateway, FakeStore, DiLink5AdbRecoveryCoordinator.Outcome?> {
+            val gateway = FakeGateway().apply {
+                setting = 0; settingOpensClassic = opens; noListener = reached == null; reached?.let { tls = it }
+            }
+            val store = FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
+            val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock())
+            coordinator.runAutomatic()
+            return Triple(gateway, store, coordinator.lastAutomaticResult()?.outcome)
+        }
+        for (reached in listOf(null, AdbTlsTransport.Result.TlsFailure(), AdbTlsTransport.Result.TransportFailure("ConnectException"))) {
+            val (gateway, store, outcome) = run(reached, opens = true)
+            assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.RESTORED, outcome)
+            assertEquals("switching it back could close the port", 1, gateway.setting)
+            assertEquals(1, gateway.helperStarts)
+            assertFalse(store.snapshot.hasSettingOwnershipJournal)
+        }
+        val (gateway, _, outcome) = run(null, opens = false)
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.NO_LISTENER, outcome)
+        assertEquals("nothing opened, so the setting goes back", 0, gateway.setting)
+    }
+
     /** On by default, Android may be made to ask once per start. Where it doesn't ask, a woken head unit gets ADB back. */
     @Test(timeout = 10_000) fun aKnownNetworkIsRestoredAgainAfterTheHeadUnitSlept() {
         fun writes(known: String?, parked: Boolean): Int {
@@ -2371,6 +2393,9 @@ class DiLink5AdbRecoveryCoordinatorTest {
         /** How often the dialog helper is asked for before it runs. */
         var helperAbsentFor = 0
         override fun dialogHelperReady() = helperAbsentFor-- <= 0
+        /** BYD's older firmware opens port 5555 for the setting, and starts no wireless debugging. */
+        var settingOpensClassic = false
+        var noListener = false
         var parked = false
         override fun parkedForWirelessPrompt() = parked
         var openDialogChecks = 0
@@ -2398,7 +2423,7 @@ class DiLink5AdbRecoveryCoordinatorTest {
         }
         override fun classicUsable(): Boolean {
             classicChecked.countDown()
-            return classic
+            return classic || (settingOpensClassic && setting == 1)
         }
         override fun identityPreviouslyAuthenticated() = identityTrusted
         override fun hasWriteSecureSettings(): Boolean { onPermissionRead?.invoke(); return permission }
@@ -2428,7 +2453,7 @@ class DiLink5AdbRecoveryCoordinatorTest {
             discoveryEntered.countDown()
             if (blockDiscovery) releaseDiscovery.await(2, java.util.concurrent.TimeUnit.SECONDS)
             if (cancelled.get()) return DiLink5AdbRecoveryDiscovery.Result.Cancelled
-            if (includeProperty && !propertyEndpointAvailable) {
+            if (noListener || (includeProperty && !propertyEndpointAvailable)) {
                 return DiLink5AdbRecoveryDiscovery.Result.NoListener
             }
             return DiLink5AdbRecoveryDiscovery.Result.Found(

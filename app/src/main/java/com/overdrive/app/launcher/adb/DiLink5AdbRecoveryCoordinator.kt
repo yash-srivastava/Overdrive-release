@@ -1016,6 +1016,17 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     }
 
     private fun attemptTransport(session: Session): Result {
+        val wireless = attemptWireless(session)
+        // BYD's firmware from before mid-2026 answers this setting by opening port 5555 itself, without any
+        // wireless debugging: switching it back then could close the port again.
+        return if (wireless.outcome in NOT_REACHED && sessionFresh(session) && gateway.classicUsable()) {
+            restoredClassic(session)
+        } else {
+            wireless
+        }
+    }
+
+    private fun attemptWireless(session: Session): Result {
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
         // Commands already run over wireless debugging, which stays on: another tcpip:5555 would
         // only restart adbd and stop the helpers started over it. An owner's request still tries when
@@ -1066,6 +1077,10 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             return if (sessionFresh(session) && gateway.useTlsShellAfterRefusal()) restoredOverTls
             else Result(Outcome.TRANSPORT_FAILURE, detail = "neither port 5555 nor wireless debugging answers")
         }
+        return restoredClassic(session)
+    }
+
+    private fun restoredClassic(session: Session): Result {
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
         val helper = bootstrapHelpersForCurrentNetwork(session)
         if (!sessionFresh(session)) return Result(Outcome.CANCELLED)
@@ -1581,6 +1596,8 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         private const val RETRY_BUDGET_MS = 5L * 60 * 1000
         private const val TRANSPORT_QUIESCE_TIMEOUT_MS = 35_000L
         private val RETRY_INITIAL_DELAYS_MS = longArrayOf(2_000, 5_000, 10_000, 15_000)
+        /** adbd's wireless port wasn't reached, or didn't work out. */
+        private val NOT_REACHED = setOf(Outcome.NO_LISTENER, Outcome.TLS_FAILURE, Outcome.TRANSPORT_FAILURE)
         // Not NO_VALIDATED_WIFI (the fallback checks Wi-Fi live), NEEDS_DIALOG, CANCELLED or BUSY.
         private val AUTOMATIC_TLS_FAILURES = setOf(
             Outcome.UNSUPPORTED_API, Outcome.MISSING_PERMISSION, Outcome.TRUST_LOST,
