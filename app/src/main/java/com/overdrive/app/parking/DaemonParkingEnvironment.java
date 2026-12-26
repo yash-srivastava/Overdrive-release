@@ -130,7 +130,7 @@ public final class DaemonParkingEnvironment implements ParkingEnvironment {
     public String currentSafeZoneName() {
         try {
             SafeLocationManager m = SafeLocationManager.getInstance();
-            return m.isInSafeZone() ? m.getCurrentZoneName() : null;
+            return m.isInSafeZone() ? m.getCurrentPlaceName() : null;
         } catch (Throwable t) {
             return null;
         }

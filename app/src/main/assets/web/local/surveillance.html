@@ -776,11 +776,11 @@
                                     <span class="safe-zone-radius-title" data-i18n="surveillance.zone_radius">Zone Radius</span>
                                     <span class="safe-zone-radius-value" id="safeLocRadiusValue">150m</span>
                                 </div>
-                                <input type="range" class="slider safe-zone-radius-slider" id="safeLocRadiusSlider" min="15" max="500" step="5" value="150"
-                                    oninput="SafeLocations.updateEditCircleRadius(this.value)">
+                                <input type="range" class="slider safe-zone-radius-slider" id="safeLocRadiusSlider" min="0" max="142" step="1" value="27"
+                                    oninput="SafeLocations.onRadiusSlider(this.value)">
                                 <div class="safe-zone-range-labels">
                                     <span>15m</span>
-                                    <span>500m</span>
+                                    <span>5000m</span>
                                 </div>
                             </div>
 
@@ -2153,7 +2153,7 @@
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
     <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2"></script>
-    <script src="../shared/safe-locations.js?v=8"></script>
+    <script src="../shared/safe-locations.js?v=10"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>
     <script>
