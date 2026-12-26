@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title data-i18n="app.maintenance_title">Maintenance - OverDrive</title>
+    <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#00876C">
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
+    <link rel="stylesheet" href="../shared/styles.css?v=39">
+    <link rel="stylesheet" href="../shared/revamp.css?v=4">
+    <style>
+        .mt-row { display: flex; align-items: center; padding: 12px 0; border-top: 1px solid var(--border-subtle); }
+        .mt-row:first-child { border-top: none; }
+        .mt-main { flex: 1; min-width: 0; }
+        .mt-name { font-weight: 600; color: var(--text-primary); }
+        .mt-sub { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
+        .mt-badge { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 3px 8px; border-radius: 999px; margin-inline-end: 10px; }
+        .mt-badge.due { background: var(--danger-container, #5a1d1d); color: var(--danger, #ff8a80); }
+        .mt-badge.soon { background: var(--warning-container, #57451a); color: var(--warning, #ffd54f); }
+        .mt-badge.ok { background: var(--bg-elevated); color: var(--text-muted); }
+        .mt-actions > * + * { margin-inline-start: 8px; }
+        .mt-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); grid-gap: 10px; gap: 10px; }
+        .mt-form label { font-size: 12px; color: var(--text-secondary); display: block; }
+        .mt-form input { width: 100%; margin-top: 4px; }
+        .mt-empty { color: var(--text-secondary); font-size: 14px; line-height: 1.5; }
+    </style>
+</head>
+<body class="r-settings">
+    <div class="app-layout">
+        <div id="app-shell-mount"></div>
+        <main class="main-content">
+            <div class="mobile-header">
+                <button class="menu-toggle" onclick="toggleSidebar()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>
+                    </svg>
+                </button>
+                <span style="font-weight:600;" data-i18n="nav.maintenance">Maintenance</span>
+                <div style="width:40px;"></div>
+            </div>
+            <header class="page-header">
+                <h1 class="page-title" data-i18n="maintenance.page_title">Maintenance</h1>
+            </header>
+            <div class="page-body">
+                <div class="card">
+                    <div class="card-body">
+                        <div id="mtList"></div>
+                        <p class="mt-empty" id="mtEmpty" data-i18n="maintenance.empty" hidden>
+                            No maintenance items yet. Add one below — for example engine oil every
+                            10,000 km or 12 months — and OverDrive will notify you once when it
+                            becomes due. With an empty list nothing runs.
+                        </p>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-body">
+                        <h2 data-i18n="maintenance.add_title">Add item</h2>
+                        <div class="mt-form">
+                            <label><span data-i18n="maintenance.name">Name</span>
+                                <input id="mtName" type="text" maxlength="80"></label>
+                            <label><span id="mtIntervalDistLabel">Interval (km)</span>
+                                <input id="mtIntervalKm" type="number" min="0" step="1"></label>
+                            <label><span data-i18n="maintenance.interval_months">Interval (months)</span>
+                                <input id="mtIntervalMonths" type="number" min="0" step="1"></label>
+                            <label><span id="mtLastDistLabel">Last done at (km)</span>
+                                <input id="mtLastKm" type="number" min="0" step="1"></label>
+                            <label><span data-i18n="maintenance.last_done_date">Last done on</span>
+                                <input id="mtLastDate" type="date"></label>
+                        </div>
+                        <p class="mt-sub" data-i18n="maintenance.hint">
+                            Give a distance interval, a month interval, or both — whichever
+                            comes first makes the item due. Leave a field empty to skip it.
+                        </p>
+                        <button class="btn btn-primary" id="mtAdd">
+                            <span data-i18n="maintenance.add">Add</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+    <script src="../shared/auth.js?v=20"></script>
+    <script src="../shared/core.js?v=34"></script>
+    <script>
+    (function () {
+        var state = { items: [], odometerKm: -1, distanceUnit: 'km' };
+        function $(id) { return document.getElementById(id); }
+        function t(key, vars) {
+            try { return BYD.i18n.t(key, vars) || key; } catch (e) { return key; }
+        }
+        function miles() { return state.distanceUnit === 'mi'; }
+        function dist(km) {
+            if (km == null || km < 0) return '—';
+            var v = miles() ? Math.round(km / 1.609344) : km;
+            return v.toLocaleString() + (miles() ? ' mi' : ' km');
+        }
+        function toKm(value) {
+            return miles() ? Math.round(value * 1.609344) : Math.round(value);
+        }
+        function api(method, url, body) {
+            var opts = { method: method, headers: {} };
+            if (body !== undefined) {
+                opts.headers['Content-Type'] = 'application/json';
+                opts.body = JSON.stringify(body);
+            }
+            return fetch(url, opts).then(function (r) { return r.json(); });
+        }
+        function esc(s) {
+            return String(s).replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+            });
+        }
+        function render() {
+            $('mtIntervalDistLabel').textContent =
+                t(miles() ? 'maintenance.interval_mi' : 'maintenance.interval_km');
+            $('mtLastDistLabel').textContent =
+                t(miles() ? 'maintenance.last_done_mi' : 'maintenance.last_done_km');
+            $('mtEmpty').hidden = state.items.length > 0;
+            var html = '';
+            state.items.forEach(function (item) {
+                var parts = [];
+                if (item.nextDueKm >= 0) {
+                    parts.push(t('maintenance.due_at', { distance: dist(item.nextDueKm) }));
+                }
+                if (item.nextDueMs > 0) {
+                    parts.push(t('maintenance.due_on', {
+                        date: new Date(item.nextDueMs).toLocaleDateString()
+                    }));
+                }
+                html += '<div class="mt-row"><div class="mt-main">'
+                    + '<div class="mt-name">' + esc(item.name) + '</div>'
+                    + '<div class="mt-sub">' + esc(parts.join(' · ')) + '</div></div>'
+                    + '<span class="mt-badge ' + item.state + '">'
+                    + esc(t('maintenance.state_' + item.state)) + '</span>'
+                    + '<div class="mt-actions">'
+                    + '<button class="btn" data-done="' + esc(item.id) + '">'
+                    + esc(t('maintenance.mark_done')) + '</button>'
+                    + '<button class="btn" data-remove="' + esc(item.id) + '">'
+                    + esc(t('maintenance.remove')) + '</button>'
+                    + '</div></div>';
+            });
+            $('mtList').innerHTML = html;
+            Array.prototype.forEach.call(document.querySelectorAll('[data-done]'), function (b) {
+                b.onclick = function () {
+                    api('POST', '/api/maintenance/done', { id: b.getAttribute('data-done') })
+                        .then(apply).catch(fail);
+                };
+            });
+            Array.prototype.forEach.call(document.querySelectorAll('[data-remove]'), function (b) {
+                b.onclick = function () {
+                    var id = b.getAttribute('data-remove');
+                    save(state.items.filter(function (i) { return i.id !== id; }));
+                };
+            });
+        }
+        function apply(data) {
+            if (!data || data.success === false) { fail(data); return; }
+            state = data;
+            render();
+        }
+        function fail(data) {
+            var msg = (data && (data.message || data.error)) || t('common.error');
+            try { BYD.core.toast(msg, 'error'); } catch (e) { alert(msg); }
+        }
+        function save(items) {
+            api('POST', '/api/maintenance', { items: items }).then(apply).catch(fail);
+        }
+        $('mtAdd').onclick = function () {
+            var name = $('mtName').value.trim();
+            var intervalDist = parseFloat($('mtIntervalKm').value);
+            var intervalMonths = parseInt($('mtIntervalMonths').value, 10);
+            var lastDist = parseFloat($('mtLastKm').value);
+            var lastDate = $('mtLastDate').value;
+            var item = {
+                name: name,
+                intervalKm: isNaN(intervalDist) ? 0 : toKm(intervalDist),
+                intervalMonths: isNaN(intervalMonths) ? 0 : intervalMonths,
+                lastDoneKm: isNaN(lastDist) ? -1 : toKm(lastDist),
+                lastDoneMs: lastDate ? new Date(lastDate + 'T12:00:00').getTime() : 0
+            };
+            save(state.items.concat([item]));
+            $('mtName').value = '';
+        };
+        api('GET', '/api/maintenance').then(function (data) {
+            apply(data);
+            if (state.odometerKm >= 0 && !$('mtLastKm').value) {
+                $('mtLastKm').value = miles()
+                    ? Math.round(state.odometerKm / 1.609344) : state.odometerKm;
+            }
+            $('mtLastDate').value = new Date().toISOString().slice(0, 10);
+        }).catch(fail);
+    })();
+    </script>
+</body>
+</html>
