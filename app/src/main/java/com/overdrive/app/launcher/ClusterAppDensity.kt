@@ -7,6 +7,7 @@ import com.overdrive.app.daemon.CameraDaemon
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5HostedProjectionBridge
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionConfig
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionOwnership
+import com.overdrive.app.launcher.layout.ClusterLayoutDisplayEvidence
 import com.overdrive.app.monitor.AccMonitor
 import com.overdrive.app.server.Messages
 import com.overdrive.app.surveillance.ClusterProjectionController
@@ -96,6 +97,95 @@ object ClusterAppDensity {
             if (dpi == 0) values.remove(pkg) else values.put(pkg, dpi)
             UnifiedConfigManager.updateValues("projection", mapOf(PREF_KEY to values))
         }
+    }
+
+    /** The densities [holdForLayout] takes; below 96 only where a small pane needs it. */
+    private val LAYOUT_DPI = 72..480
+
+    /** The owner name of a Custom Layouts session's record. */
+    @JvmStatic
+    fun layoutOwner(session: Long): String = "layout:$session"
+
+    /**
+     * Custom Layouts' map app in its own window on the cluster display: [dpi] there while it runs, changed in place when
+     * the driver picks another, or 0 for the density the display had before. With 0 and nothing held no command runs.
+     * The record outlives a restart of OverDrive and the car being off, and the next session takes it over. True when the
+     * display reads what was asked for. Blocks: call it from a worker.
+     */
+    @JvmStatic
+    @Synchronized
+    fun holdForLayout(pkg: String, displayId: Int, owner: String, dpi: Int, live: BooleanSupplier): Boolean {
+        if (displayId <= 0 || !isLayoutDensityOwner(owner) || !AppLauncher.isValidPackageName(pkg) ||
+            (dpi != 0 && dpi !in LAYOUT_DPI)) return false
+        loadLeases()
+        val held = layoutLeaseOn(displayId)
+        if (dpi == 0 && held == null) return true
+        if (!live.asBoolean || !densityWritesAllowed()) return false
+        val display = identity(displayId) ?: return fail("Cluster display unavailable for the layout's map app")
+        val reading = readDensity(displayId) ?: return fail("Could not read the cluster density for the layout's map app")
+        fun lease(d: HeldDensity) = Lease(owner, pkg, displayId, display.name, display.uniqueId, bootId(),
+            d.before, d.applied, d.changingTo)
+        val step = layoutDensityStep(dpi, reading, held?.let { HeldDensity(it.previousOverride, it.applied, it.transitionApplied) })
+        if (step !is LayoutDensityStep.Write) return replaceLayoutLease(held, (step as LayoutDensityStep.Keep).record?.let(::lease))
+
+        val during = lease(step.during)
+        val heldActive = held != null && held.owner in activeOwners
+        if (!replaceLayoutLease(held, during)) return fail("Could not save the density record of the layout's map app")
+        // The display keeps its value: on record is ours from before again, unless someone else had changed it since.
+        fun undo() {
+            val kept = held?.takeIf { it.ownsEffectiveDensity(reading.effective) }
+            replaceLayoutLease(during, kept)
+            if (kept != null && !heldActive) activeOwners.remove(kept.owner)
+        }
+        if (!live.asBoolean || !densityWritesAllowed() || !matches(during)) {
+            undo()
+            return false
+        }
+        val result = runDensity(displayId, step.value)
+        if (!live.asBoolean || !densityWritesAllowed()) {
+            // The car went off meanwhile: the record stays for the recovery, as a cast's does.
+            activeOwners.remove(owner)
+            return false
+        }
+        val now = readDensity(displayId)
+        if (result?.success != true || now?.effective != step.expected) {
+            if (now?.effective == reading.effective) undo()
+            return fail("Firmware did not confirm ${step.expected} DPI for the layout's map app")
+        }
+        replaceLayoutLease(during, step.record?.let(::lease))
+        CameraDaemon.log("Cluster density: ${step.expected} DPI for the layout's $pkg on display $displayId" +
+            if (step.record == null) " (its own again)" else "")
+        // wm density may relaunch activities; the caller starts the app after that.
+        try { Thread.sleep(150) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        return true
+    }
+
+    /** This display's layout record, under the id the display has now; null, and no lookup, when there is none. */
+    private fun layoutLeaseOn(displayId: Int): Lease? {
+        val records = leases.values.filter { isLayoutDensityOwner(it.owner) }
+        if (displayId <= 0 || records.isEmpty()) return null
+        val here = identity(displayId) ?: return null
+        val boot = bootId()
+        val lease = records.firstOrNull {
+            sameClusterDisplay(it.name, it.uniqueId, it.bootId, it.displayId, here.name, here.uniqueId, boot, displayId)
+        } ?: return null
+        if (lease.displayId == displayId) return lease
+        return lease.copy(displayId = displayId).also { leases[it.owner] = it; persist() }
+    }
+
+    /** Puts [next] in place of [held] (null: none), durably and as the active record; a failed save changes nothing. */
+    private fun replaceLayoutLease(held: Lease?, next: Lease?): Boolean {
+        if (held == next) {
+            next?.let { activeOwners.add(it.owner) }
+            return true
+        }
+        val wasActive = held != null && held.owner in activeOwners
+        held?.let { leases.remove(it.owner); activeOwners.remove(it.owner) }
+        next?.let { leases[it.owner] = it; activeOwners.add(it.owner) }
+        if (persist()) return true
+        next?.let { leases.remove(it.owner); activeOwners.remove(it.owner) }
+        held?.let { leases[it.owner] = it; if (wasActive) activeOwners.add(it.owner) }
+        return false
     }
 
     /** Called on the cast worker, with its generation's liveness check. */
@@ -509,15 +599,40 @@ object ClusterAppDensity {
     @JvmStatic
     @JvmOverloads
     @Synchronized
-    fun restoreForDisplay(displayId: Int, live: BooleanSupplier = BooleanSupplier { true }): Boolean {
+    fun restoreForDisplay(displayId: Int, live: BooleanSupplier = BooleanSupplier { true }): Boolean =
+        restoreOn(displayId, live, keepLayouts = false)
+
+    /**
+     * [restoreForDisplay] for a layout starting there (again), which leaves its own map app's density alone: the layout
+     * draws in pixels, and that app may still be running.
+     */
+    @JvmStatic
+    @Synchronized
+    fun restoreForLayout(displayId: Int, live: BooleanSupplier): Boolean = restoreOn(displayId, live, keepLayouts = true)
+
+    private fun restoreOn(displayId: Int, live: BooleanSupplier, keepLayouts: Boolean): Boolean {
         if (displayId <= 0) return false
         loadLeases()
+        if (!keepLayouts) layoutLeaseOn(displayId)
         var success = true
         for (lease in leases.values.toList()) {
+            val layouts = isLayoutDensityOwner(lease.owner)
+            if (keepLayouts && layouts) continue
             // A recycled ID belonging to a different display cannot inherit our lease.
-            if (lease.displayId == displayId && matches(lease) && !restore(lease, live)) success = false
+            if (lease.displayId == displayId && matches(lease) && !restore(lease, live) && !layouts) success = false
         }
+        // A layout's record that cannot go yet (its app is still on the cluster) never blocks the next owner.
         return success
+    }
+
+    /** After OverDrive restarted: gives the display its own density back once the layout's map app has left it. */
+    @JvmStatic
+    fun recoverLayouts() {
+        val pending = synchronized(this) {
+            loadLeases()
+            leases.keys.any { isLayoutDensityOwner(it) && it !in activeOwners }
+        }
+        if (pending) scheduleDeferredRecovery()
     }
 
     @JvmStatic
@@ -573,6 +688,10 @@ object ClusterAppDensity {
     }
 
     private fun restorePendingLeases() {
+        if (leases.keys.any { isLayoutDensityOwner(it) && it !in activeOwners }) {
+            // The cluster display can have come back under another id since a layout's record was made.
+            layoutLeaseOn(ClusterLayoutDisplayEvidence.fissionDisplay(ClusterDisplayReader.readDisplayDump()))
+        }
         for (lease in leases.values.toList()) {
             if (lease.owner !in activeOwners) restore(lease)
         }
