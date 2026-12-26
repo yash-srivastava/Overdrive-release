@@ -4170,6 +4170,64 @@ public class AccSentryDaemon {
         panelReconciler.request(state.generation, !state.sentryMode);
     }
 
+    /**
+     * The camera daemon has shut OverDrive down for the rest of this park although it began with holds: an automation
+     * switched to "Vehicle ON only" after switch-off.
+     */
+    private static boolean isParkEndedAfterSwitchOff() {
+        return new java.io.File(com.overdrive.app.ui.model.ParkedShutdown.MARKER_PATH).isFile()
+                && com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed();
+    }
+
+    /**
+     * Lets go of the holds taken at switch-off, so the rest of the park is like one that began without them.
+     * Keep-alive thread only. False when the car was switched on meanwhile.
+     */
+    private static boolean releaseHoldsOfEndedPark(long generation) {
+        final SentryTransitionState ended;
+        synchronized (sentryTransitionLock) {
+            SentryTransitionState latest = latestSentryTransition;
+            if (latest.generation != generation || !latest.keepAwakeEnabled()) return false;
+            long next = sentryTransitionGeneration.incrementAndGet();
+            resetLowBatteryWakeEpisode();
+            lowBatteryStopReconciler.request(next, false);
+            lowBatteryWakeReconciler.request(next, false);
+            ended = new SentryTransitionState(next, true, true);
+            latestSentryTransition = ended;
+        }
+        log("Park ended after switch-off (" + parkedHoldReason() + "): releasing its holds, letting head unit sleep");
+        // Before the reconcilers, whose release is the ACC-ON one and leaves the parked link up.
+        try {
+            com.overdrive.app.power.Di5ParkedPowerHold hold =
+                    com.overdrive.app.power.Di5ParkedPowerHold.installedInstance();
+            if (hold != null) hold.release("park ended");
+        } catch (Throwable t) {
+            log("Di5 keep-alive release failed: " + t.getMessage());
+        }
+        standDownAppProcess();
+        requestTransitionReconciliation(ended);
+        releaseWakeLock();
+        // Switched on in between: that edge may have taken the lock just before it was released here.
+        SentryTransitionState now = latestSentryTransition;
+        if (!now.sentryMode || now.keepAwakeEnabled()) acquireWakeLock();
+        return true;
+    }
+
+    /** A running app's keep-alive service finds the marker when it is started and lets go of what the app holds. */
+    private static void standDownAppProcess() {
+        try {
+            String app = com.overdrive.app.BuildConfig.APPLICATION_ID;
+            ShellResult result = execShellResult(
+                    "pidof " + app + " >/dev/null || exit 0; am start-foreground-service "
+                            + com.overdrive.app.util.ShellUser.flag() + " -n " + app
+                            + "/.services.DaemonKeepaliveService",
+                    DEFAULT_SHELL_TIMEOUT_MS, null);
+            if (!result.success) log("App stand-down failed: " + result.describeFailure());
+        } catch (Throwable t) {
+            log("App stand-down failed: " + t.getMessage());
+        }
+    }
+
     private static void requestPanelForLatestTransition() {
         SentryTransitionState latest = latestSentryTransition;
         panelReconciler.requestReapply(latest.generation, !latest.sentryMode);
@@ -5300,6 +5358,7 @@ public class AccSentryDaemon {
                     + (wifiAtStart == WifiKeepAliveGate.STATE_UNREADABLE
                     ? ", fail-open" : ", blind every 90 ticks"));
             long tick = 0;
+            int endedParkTicks = 0;
 
             while (running && isKeepAliveCommitCurrent(transitionGeneration)) {
                 boolean panelReapplyRequestedThisTick = false;
@@ -5317,6 +5376,9 @@ public class AccSentryDaemon {
                     // off the user's master toggle, never off the camera-mode
                     // selection. Inert (one config read) while the toggle is off.
                     di5KeepAliveTick(transitionGeneration);
+                    // Two ticks in a row, so the camera daemon has closed its files first.
+                    endedParkTicks = isParkEndedAfterSwitchOff() ? endedParkTicks + 1 : 0;
+                    if (endedParkTicks >= 2 && releaseHoldsOfEndedPark(transitionGeneration)) break;
                     // 1. Maintain Network Interface Stability
                     if (!isKeepAliveCommitCurrent(transitionGeneration)) break;
                     ensureWifiEnabled(transitionGeneration, tick);
