@@ -93,6 +93,13 @@ object NavSession {
     @Volatile
     internal var clearTurn: () -> Unit = { com.overdrive.app.navmap.cluster.ClusterGuidanceClient.clear("roadsense") }
 
+    /** Automations hear that a route runs or has ended: [RouteSignal], replaced in tests. */
+    @Volatile
+    internal var routeRuns: (Boolean) -> Unit = { runs ->
+        if (runs) RouteSignal.running(RouteSignal.OVERDRIVE_MAP)
+        else RouteSignal.ended(RouteSignal.OVERDRIVE_MAP, RouteSignal.SETTLE_MS)
+    }
+
     /**
      * [by] guides a trip to [dest] on [route]. Published (navigating=true) when [by] leads it: nobody else does, or
      * [takes] (the driver started or changed the trip on that map; a new destination replaces the old trip on every
@@ -138,6 +145,7 @@ object NavSession {
         if (next.route == null) clearTurn()
         if (next.route == null || traffic?.route !== next.route) traffic = null
         state = next
+        routeRuns(next.route != null)
         for (l in listeners) {
             try { l.onNavStateChanged(next) } catch (_: Throwable) {}
         }

@@ -120,6 +120,7 @@ class ClusterTripMapTest {
         { on, heard -> told += t to on; heard(hears) })
     private val map = Map()
     private val clearTurn = NavSession.clearTurn
+    private val routeRuns = NavSession.routeRuns
 
     private fun go(by: NavSession.Guide = map) {
         val home = GeoPoint(52.5300, 13.4200)
@@ -139,6 +140,7 @@ class ClusterTripMapTest {
 
     @Before fun setUp() {
         NavSession.clearTurn = {}
+        NavSession.routeRuns = {}
         assertNull("no trip left from another test", NavSession.state.route)
     }
 
@@ -146,6 +148,7 @@ class ClusterTripMapTest {
         NavSession.endTrip(map)
         NavSession.removeListener(watch)
         NavSession.clearTurn = clearTurn
+        NavSession.routeRuns = routeRuns
     }
 
     @Test fun theDaemonHearsEachMinuteThatTheTripGoesOn() {

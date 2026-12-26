@@ -163,6 +163,8 @@ public class Automations {
                 () -> com.overdrive.app.automation.condition.DoorEvent.refresh());
         runIsolatedStartupStep("lock poller",
                 () -> com.overdrive.app.automation.condition.LockEvent.refresh());
+        runIsolatedStartupStep("route signal",
+                () -> com.overdrive.app.automation.condition.RouteEvent.start());
     }
 
     /**
@@ -2521,6 +2523,8 @@ public class Automations {
                 update(com.overdrive.app.automation.condition.BydEvent.BT_DEVICE_NAME, value, true);
                 com.overdrive.app.automation.condition.BluetoothEvent.noteAppRelay(event, value);
                 return true;
+            case "routeGuidance":
+                return com.overdrive.app.automation.condition.RouteEvent.relayed(value);
             default:
                 return false;
         }
