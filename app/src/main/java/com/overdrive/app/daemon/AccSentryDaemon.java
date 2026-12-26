@@ -4413,6 +4413,7 @@ public class AccSentryDaemon {
     }
 
     private static void exitSentryMode() {
+        final boolean heldAwake = latestSentryTransition.keepAwakeEnabled();
         final long transitionGeneration = beginSentryTransition(false, false);
 
         // Stamp the ACC-ON edge FIRST (cheap volatile write, no I/O). From here
@@ -4435,6 +4436,12 @@ public class AccSentryDaemon {
         // remains after state publication so a slow Binder call cannot delay the
         // generation-owned teardown and ACC notification.
         acquireWakeLock();
+
+        // DiLink 4 and 5 modes have their own wake escalation in applyPanelState.
+        if (!isDilink4CameraMode() && !isDilink5CameraMode()) {
+            ParkedBootRelight.onSwitchOn(appContext, transitionGeneration >= 0L && heldAwake,
+                    () -> isSentryTransitionCurrent(transitionGeneration, false), AccSentryDaemon::log);
+        }
 
         if (transitionGeneration < 0L) {
             log("Not in sentry mode");
