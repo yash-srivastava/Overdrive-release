@@ -36,11 +36,19 @@ class AdbTlsPortScanTest {
         server(null) { assertFalse("a server that stays silent", AdbTlsPortScan.answersWithTls(it)) }
     }
 
+    @Test fun theHeadUnitsOwnPortRangeIsSearched() {
+        assertEquals(32_768..60_999, AdbTlsPortScan.portRange("32768\t60999\n"))
+        assertEquals("another maker's choice", 10_000..65_535, AdbTlsPortScan.portRange("10000 65535"))
+        for (unusable in listOf(null, "", "x", "40000", "60999 32768", "1 70000", "1 2 3")) {
+            assertEquals("$unusable", 32_768..60_999, AdbTlsPortScan.portRange(unusable))
+        }
+    }
+
     @Test fun itIsFoundAmongOtherServersAndOnlyTakenPortsAreAsked() {
         val asked = mutableListOf<Int>()
         val taken = setOf(40_000, 41_000, 42_183)
         val found = AdbTlsPortScan.find(
-            AtomicBoolean(false), taken = { it in taken }, speaksAdbTls = { asked.add(it); it == 42_183 },
+            AtomicBoolean(false), 32_768..60_999, taken = { it in taken }, speaksAdbTls = { asked.add(it); it == 42_183 },
         )
         assertEquals(42_183, found)
         assertEquals(listOf(40_000, 41_000, 42_183), asked)
