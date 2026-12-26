@@ -12,18 +12,27 @@ import org.junit.Test;
 public class RecordingModeManagerDiskStallTest {
 
     @Test
-    public void eventOnlyRecordingProbesItsStorageWithoutRestartingProximityMode() throws Exception {
-        String source = read("app/src/main/java/com/overdrive/app/recording/RecordingModeManager.java");
-        int diskStalled = source.indexOf("boolean diskStalled = modeActive");
-        int probe = source.indexOf("reportDiskWriteFaultAsync();", diskStalled);
-        int wedge = source.indexOf("boolean wedgeSymptoms = modeActive", diskStalled);
+    public void anOpenClipWithoutSamplesIsStalled() {
+        assertTrue(RecordingModeManager.isOutputStalled(true, false, false, 8_001L));
+        assertFalse(RecordingModeManager.isOutputStalled(true, false, false, 8_000L));
+        assertFalse("no clip open", RecordingModeManager.isOutputStalled(false, false, false, 60_000L));
+        assertFalse("camera paused", RecordingModeManager.isOutputStalled(true, true, false, 60_000L));
+        assertFalse("segment just rotated", RecordingModeManager.isOutputStalled(true, false, true, 60_000L));
+        assertFalse("nothing written yet", RecordingModeManager.isOutputStalled(true, false, false, -1L));
+    }
 
-        assertTrue(diskStalled >= 0);
-        assertTrue(probe > diskStalled && probe < wedge);
-        assertFalse(source.substring(diskStalled, source.indexOf(';', diskStalled))
-                .contains("currentMode != Mode.PROXIMITY_GUARD"));
-        assertTrue(source.substring(wedge, source.indexOf(';', wedge))
-                .contains("currentMode != Mode.PROXIMITY_GUARD"));
+    @Test
+    public void theStorageCheckNeedsNoActiveModeButTheRestartDoes() throws Exception {
+        String source = read("app/src/main/java/com/overdrive/app/recording/RecordingModeManager.java");
+        int stalled = source.indexOf("boolean outputStalled = isOutputStalled(");
+        int disk = source.indexOf("boolean diskStalled = modeActive", stalled);
+        int check = source.indexOf("if (outputStalled) {", disk);
+        int probe = source.indexOf("reportDiskWriteFaultAsync();", check);
+        int wedge = source.indexOf("boolean wedgeSymptoms = modeActive", probe);
+
+        assertTrue(stalled >= 0 && disk > stalled && check > disk && probe > check && wedge > probe);
+        assertFalse(source.substring(stalled, disk).contains("modeActive"));
+        assertTrue(source.substring(disk, check).contains("currentMode != Mode.PROXIMITY_GUARD"));
     }
 
     @Test

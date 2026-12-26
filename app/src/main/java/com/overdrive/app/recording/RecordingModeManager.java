@@ -465,6 +465,13 @@ public class RecordingModeManager {
 
     private static final long PERIODIC_RESYNC_INTERVAL_MS = 30_000L;
 
+    /** Whether an open clip has taken no video sample for too long, whoever records it. */
+    static boolean isOutputStalled(boolean recording, boolean sourcePaused, boolean inRotationGrace,
+                                   long lastDiskWrittenAgeMs) {
+        return recording && !sourcePaused && !inRotationGrace
+                && lastDiskWrittenAgeMs > DISK_WRITE_STALL_THRESHOLD_MS;
+    }
+
     /** Latch an external volume that stopped accepting samples without blocking the camera tick. */
     private void reportDiskWriteFaultAsync() {
         if (!diskWriteFaultProbeInFlight.compareAndSet(false, true)) return;
@@ -757,8 +764,7 @@ public class RecordingModeManager {
             // open) and lastDiskWrittenMs>0 (a muxer actually opened) so the
             // deferred/pending window — where isRecording() is false and the
             // pendingPrefixStuck arm already covers it — is not double-counted.
-            // Event-only PROXIMITY_GUARD still owns a live muxer while a trigger
-            // is being recorded, so its disk stall must reach StorageManager too.
+            // PROXIMITY_GUARD excluded (same no-continuous-recording rationale).
             long lastDiskWrittenAgeMs = -1L;
             try {
                 long lastDiskMs = pipeline.getLastDiskWrittenMs();
@@ -768,12 +774,14 @@ public class RecordingModeManager {
             } catch (Throwable ignored) {
                 // Older pipeline build without the accessor — fall through.
             }
+            // The storage check follows the open clip, not the mode: a parked Sentry clip runs
+            // with no active mode, and Proximity Guard clips have no wedge recovery either.
+            boolean outputStalled = isOutputStalled(pipeline.isRecording(),
+                    sourcePausedForSystemAvm, inRotationGrace, lastDiskWrittenAgeMs);
             boolean diskStalled = modeActive
-                    && !sourcePausedForSystemAvm
-                    && !inRotationGrace
-                    && pipeline.isRecording()
-                    && lastDiskWrittenAgeMs > DISK_WRITE_STALL_THRESHOLD_MS;
-            if (diskStalled) {
+                    && currentMode != Mode.PROXIMITY_GUARD
+                    && outputStalled;
+            if (outputStalled) {
                 logger.warn("Recording disk-write stalled (" + reason + ") — "
                     + lastDiskWrittenAgeMs + "ms since last sample written to disk "
                     + "(threshold " + DISK_WRITE_STALL_THRESHOLD_MS + "ms) while "
