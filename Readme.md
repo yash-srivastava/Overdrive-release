@@ -580,6 +580,38 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
 
+### v74.1: Cluster Layouts That Switch by Themselves, Range at Your Driving & Calls That Stay on Your Phone
+
+#### 🎛️ Custom Layouts
+
+- **Layouts that switch by themselves** — Automations, steering-wheel keys and launcher shortcuts can now show any cluster layout or one of your own dashboards, and turn Custom Layouts on or off. For example: Navigator when a route starts, Horizon when it ends.
+- **App DPI for map apps** — Choose how large a map app draws on the cluster. A lower number shows more of the map, a higher one makes text and buttons bigger.
+- **DiLink 3** — The live copy of the cluster's map app works on the centre screen again, so you can use the map from there.
+
+#### 🚗 OverDrive Core
+
+- **Calls stay on your phone** — With "Keep calls and music on the phone while parked" on, walking up to the parked car no longer takes the call from your earbuds. Calls come back to the car when it powers on. Experimental, off by default.
+- **Route guidance in automations** — Automations can react when a route starts and when it ends, on the OverDrive map or in Google Maps or Waze on the head unit.
+- **Operating Mode in automations** — When an automation switches to "On Only" after you switch the car off, the head unit can now go to sleep. Until now it stayed awake until the next drive.
+- **Casting on Android 12 and 13** — Stopping a cast no longer keeps other apps from opening or closing.
+- **Seal D50F** — A new switch in the Projection settings tries casting to this cluster. Experimental, off by default: with some car software the picture shows through, with other versions nothing appears.
+- **Tyre temperatures** — They keep updating after the car was parked. On some DiLink 3 cars the old values stayed until the app restarted.
+- **Passenger seatbelt** — If the belt signal flickers over an empty seat, automations no longer fire again and again.
+- **Assistant** — Hands-free web search also works with your own SearXNG server, no key needed. Off by default.
+- **MQTT over Tailscale** — A broker in your Tailscale network no longer waits for WireGuard, and the MQTT page tells you when the Tailscale proxy has to be switched on.
+- **Steering-wheel keys** — Automations show names such as Next track or Volume up instead of internal ids.
+- **SafeKeep** — When an SFTP server refuses the login, uploads try again by themselves after an hour. If it still refuses, you get a notification.
+- **About page in the browser** — Turn on Screenshot privacy mode there too, and choose how much is logged. Shared logs no longer contain your phone's name.
+- **Thai and Korean** — About 6,000 more texts are translated, and the wording is clearer.
+
+#### 🏠 OverDrive Launcher
+
+- **Range at your driving** — The top strip can show the range OverDrive learned from your trips instead of the car's own figure. Turn it on in Customise → Top strip. Off by default.
+
+#### 🙏 Thanks
+
+Thanks to [Obegg](https://github.com/Obegg) for the seatbelt, tyre temperature, SafeKeep and log fixes and the screenshot switch, [K02ncha1K0](https://github.com/K02ncha1K0) for web search with SearXNG and the Thai translation, [kimrui9095-sketch](https://github.com/kimrui9095-sketch) for the Korean translation, [paalkr](https://github.com/paalkr) for the steering-wheel key names and a car test, and [centavodev](https://github.com/centavodev) for three rounds of call tests in the car.
+
 ### v74.0: Sound, the New Equalizer for Your Car, Web Search by Voice & 15+ Improvements
 
 #### 🎚️ Sound: The Equalizer for Your Car
