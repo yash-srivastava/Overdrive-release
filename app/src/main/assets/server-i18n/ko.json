@@ -1666,6 +1666,8 @@
     "set_turn_signal_right_description": "우측 방향지시등을 켜거나 끕니다. 이 펌웨어에서는 확인되지 않았으며, 차량이 이를 거부할 경우 오류가 발생합니다.",
     "set_seat_position": "차량 시트 메모리 설정",
     "set_seat_position_description": "차량 자체의 하드웨어 시트 메모리 뱅크 중 하나를 불러옵니다. 이는 OverDrive의 저장된 위치 시스템과는 별개이며, 사이드미러를 움직이지는 않습니다. 일부 모델에서는 차량 화면에서 이 메모리 뱅크에 접근할 수 없으므로 공장 초기 설정이 유지될 수 있습니다. 차량 전원이 꺼진 상태에서는 작동하지 않습니다.",
+    "set_di5_keep_alive": "DiLink 5 주차 중 절전 방지",
+    "set_di5_keep_alive_description": "DiLink 5 전용입니다. 주차 중 절전 방지를 켜거나 끕니다. 끄면 바로 적용됩니다. 주차 중이면 차량이 절전 상태로 들어갈 수 있도록 OverDrive가 종료되고, 차량을 켜면 다시 시작됩니다. 켜면 다음에 차량을 끌 때부터 적용됩니다.",
     "set_operating_mode_description": "OverDrive 실행 시점을 선택하세요. '켜기'를 선택하면 ACC가 꺼진 후 모든 OverDrive 데몬이 정상적으로 종료됩니다. '켜기 + 끄기'를 선택하면 보류 중인 감시 및 백그라운드 모니터링이 계속 실행됩니다.",
     "operating_mode_on_only": "온리",
     "operating_mode_on_and_off": "켜짐 + 꺼짐",

@@ -116,7 +116,7 @@ public final class AutomationCategories {
                 "boot", "power", "time", "day", "dayOfMonth", "month", "sunPhase",
                 "uiNav", "screenshot", "iviReboot", "moveAppToDisplay", "stopClusterCast");
         // ── Surveillance / recording / camera ──
-        put(SURVEILLANCE, "surveillance", "operatingMode", "recording", "manualClip",
+        put(SURVEILLANCE, "surveillance", "operatingMode", "di5ParkedKeepAlive", "recording", "manualClip",
                 "showCameraFeed", "setCameraViewSize", "setBlindSpotOverlaySize", "hideCameraView",
                 "surveillanceArmed", "surveillanceThreat", "surveillanceObject",
                 // Blind-spot CARD actions (OverDrive's own rear+side view). The OEM ADAS

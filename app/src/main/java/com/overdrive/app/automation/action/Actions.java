@@ -1101,6 +1101,16 @@ public class Actions {
                         new Label("onOnly", "automation.operating_mode_on_only"),
                         new Label("onAndOff", "automation.operating_mode_on_and_off"))));
         addAction(new ApiAction(
+                new Label("di5ParkedKeepAlive", "automation.set_di5_keep_alive"),
+                "automation.set_di5_keep_alive_description",
+                "POST",
+                "/api/surveillance/config",
+                "{\"di5ParkedKeepAlive\":${state},\"applyCurrentAccState\":true}",
+                new EnumType(
+                        new Label("state", "automation.state"),
+                        new Label("false", "automation.off"),
+                        new Label("true", "automation.on"))));
+        addAction(new ApiAction(
                 new Label("recording", "automation.set_recording"),
                 "automation.set_recording_description",
                 "POST",

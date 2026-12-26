@@ -1707,6 +1707,8 @@
     "set_seat_position": "Definir la memoria de asientos del vehículo",
     "set_seat_position_description": "Recupera uno de los bancos de memoria de asientos del propio vehículo. Es un sistema distinto de las posiciones guardadas de OverDrive y no mueve los espejos. En algunos modelos estos bancos no son accesibles desde la pantalla del vehículo, por lo que pueden conservar los valores de fábrica. No funciona con el vehículo apagado.",
     "set_operating_mode": "Modo de funcionamiento de OverDrive",
+    "set_di5_keep_alive": "Mantener DiLink 5 activo al aparcar",
+    "set_di5_keep_alive_description": "Solo DiLink 5. Activa o desactiva el mantenimiento activo al aparcar. Al desactivarlo se aplica al momento: si el coche está aparcado, OverDrive se cierra para que el coche pueda dormir y vuelve a iniciarse al encenderlo. Al activarlo se aplica la próxima vez que apagues el coche.",
     "set_operating_mode_description": "Elige si OverDrive sigue funcionando al apagar el vehículo. «Solo encendido» cierra OverDrive por completo al apagar el vehículo. «Encendido y apagado» mantiene activos Centinela y la supervisión en segundo plano.",
     "operating_mode_on_only": "Solo encendido",
     "operating_mode_on_and_off": "Encendido y apagado",

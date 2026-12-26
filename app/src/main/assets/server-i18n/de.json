@@ -1682,6 +1682,8 @@
     "set_seat_position": "Fahrzeug-Sitzmemory abrufen",
     "set_seat_position_description": "Ruft einen der fahrzeugeigenen Hardware-Sitzspeicherplätze ab. Dies ist ein anderes System als die gespeicherten Positionen von OverDrive und bewegt nicht die Spiegel. Bei einigen Modellen sind diese Speicherplätze über den Fahrzeugbildschirm nicht erreichbar und können daher noch Werkseinstellungen enthalten. Funktioniert nicht bei ausgeschaltetem Fahrzeug.",
     "set_operating_mode": "OverDrive-Aktionsmodus",
+    "set_di5_keep_alive": "DiLink 5 beim Parken wach halten",
+    "set_di5_keep_alive_description": "Nur DiLink 5. Schaltet das Wachhalten beim Parken ein oder aus. Aus gilt sofort: Ist das Auto geparkt, beendet sich OverDrive, damit das Auto schlafen kann, und startet beim Einschalten des Autos wieder. Ein gilt ab dem nächsten Ausschalten des Autos.",
     "set_operating_mode_description": "Legt fest, wann OverDrive läuft. „Nur Ein“ fährt alle OverDrive-Daemons nach dem Ausschalten von ACC sauber herunter. „Ein + Aus“ hält Parküberwachung und Hintergrundüberwachung aktiv.",
     "operating_mode_on_only": "Nur Ein",
     "operating_mode_on_and_off": "Ein + Aus",

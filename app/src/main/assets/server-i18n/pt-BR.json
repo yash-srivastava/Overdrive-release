@@ -1387,6 +1387,8 @@
     "set_seat_position": "Definir memória do banco do carro",
     "set_seat_position_description": "Recupera uma das memórias de hardware do banco do próprio carro. É um sistema diferente das posições salvas do OverDrive e não move os retrovisores. Em alguns modelos essas memórias não são acessíveis pela tela do carro, então ainda podem guardar os padrões de fábrica. Não funciona com o veículo desligado.",
     "set_operating_mode": "Modo de ação do OverDrive",
+    "set_di5_keep_alive": "Manter DiLink 5 ativo ao estacionar",
+    "set_di5_keep_alive_description": "Somente DiLink 5. Ativa ou desativa a opção de manter ativo ao estacionar. Desativar vale na hora: se o carro estiver estacionado, o OverDrive é encerrado para o carro poder dormir e volta quando você ligar o carro. Ativar vale na próxima vez que você desligar o carro.",
     "set_operating_mode_description": "Escolha quando o OverDrive é executado. Só ligado encerra de forma ordenada todos os daemons do OverDrive depois que o ACC desliga. Ligado + desligado mantém a vigilância com o carro estacionado e o monitoramento em segundo plano em execução.",
     "operating_mode_on_only": "Só ligado",
     "operating_mode_on_and_off": "Ligado + desligado",

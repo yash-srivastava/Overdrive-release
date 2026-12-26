@@ -1628,6 +1628,8 @@
     "set_seat_position": "呼叫車輛座椅記憶",
     "set_seat_position_description": "呼叫車輛自身的某個硬體座椅記憶位。這與 OverDrive 儲存的位置是不同的系統，且不會移動後視鏡。部分車型無法從車機螢幕存取這些記憶位，因此可能仍保留原廠預設值。車輛斷電時無效。",
     "set_operating_mode": "OverDrive 執行模式",
+    "set_di5_keep_alive": "DiLink 5 駐車保持喚醒",
+    "set_di5_keep_alive_description": "僅限 DiLink 5。開啟或關閉駐車保持喚醒。關閉立即生效：如果車輛已駐車，OverDrive 會結束以便車輛休眠，並在您啟動車輛時重新執行。開啟則從下次熄火時生效。",
     "set_operating_mode_description": "選擇 OverDrive 何時執行。「僅開啟時」會在 ACC 關閉後平穩關閉所有 OverDrive 守護處理程序。「開啟 + 關閉」會保持停車監控和背景監測執行。",
     "operating_mode_on_only": "僅開啟時",
     "operating_mode_on_and_off": "開啟 + 關閉",
