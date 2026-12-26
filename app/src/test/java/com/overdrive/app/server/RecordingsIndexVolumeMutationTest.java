@@ -261,6 +261,28 @@ public class RecordingsIndexVolumeMutationTest {
     }
 
     @Test
+    public void restoreRepairsWatchedRowsMissingBehindTheirSharedWatermark() throws Exception {
+        RecordingsIndex index = newIndex("history_missing_rows");
+        File file = write(temporaryFolder.newFolder("history-missing").toPath().resolve(
+                "event_20260810_120000.mp4"));
+        assertTrue(index.upsert(file));
+        RecordingsIndex.Filter filter = new RecordingsIndex.Filter();
+        JSONObject row = index.queryRecordings(filter, 10, 0).get(0);
+        assertTrue(index.markWatched(row.getString("id"), row.getLong("size"),
+                row.getLong("mp4Mtime")));
+        historyOf(index).restore(connection);
+
+        // Simulate a store that retained its sync watermark but lost its watched rows.
+        try (Statement delete = connection.createStatement()) {
+            delete.executeUpdate("DELETE FROM recordings_watched");
+        }
+        assertFalse(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+
+        historyOf(index).restore(connection);
+        assertTrue(index.queryRecordings(filter, 10, 0).get(0).getBoolean("watched"));
+    }
+
+    @Test
     public void staleIndexCannotOverwriteTheDurableFileRevision() throws Exception {
         RecordingsIndex index = newIndex("stale_mirror");
         File file = write(Files.createTempDirectory("recordings-stale").resolve(
