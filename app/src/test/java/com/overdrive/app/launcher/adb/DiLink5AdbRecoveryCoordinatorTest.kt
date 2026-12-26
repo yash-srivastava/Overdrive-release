@@ -2202,24 +2202,34 @@ class DiLink5AdbRecoveryCoordinatorTest {
         assertEquals("nothing opened, so the setting goes back", 0, gateway.setting)
     }
 
-    /** On by default, Android may be made to ask once per start. Where it doesn't ask, a woken head unit gets ADB back. */
-    @Test(timeout = 10_000) fun aKnownNetworkIsRestoredAgainAfterTheHeadUnitSlept() {
-        fun writes(known: String?, parked: Boolean): Int {
+    /**
+     * On by default, Android may be made to ask once per start, and only in Park, which the app can't read while its services
+     * are down. Where nobody sees a question, that must not hold the restore back: it never ran on any DiLink 5 car (#2470).
+     */
+    @Test(timeout = 10_000) fun onByDefaultItWaitsForParkOnlyWhereTheOwnerWouldSeeAQuestion() {
+        fun writes(known: String?, parked: Boolean, approved: String? = null, writtenThisStart: Boolean = true): Int {
             val gateway = FakeGateway().apply { setting = 0; this.parked = parked }
             val store = FakeStore().apply {
                 snapshot = snapshot.copy(
                     automaticRestore = true, automaticRestoreByDefault = true, restoredNetwork = known,
-                    networkWriteTimes = mapOf("wifi" to 9_000_000L),
+                    dialogAutoConfirm = approved != null, dialogAutoConfirmNetwork = approved,
+                    networkWriteTimes = if (writtenThisStart) mapOf("wifi" to 9_000_000L) else emptyMap(),
                 )
             }
             // Started long before that write, which was 17 minutes ago.
             DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock(10_000_000L)).runAutomatic()
             return gateway.writeCount
         }
-        assertEquals(1, writes(known = "wifi", parked = true))
-        assertEquals("never while driving", 0, writes(known = "wifi", parked = false))
+        assertEquals("a woken head unit gets ADB back", 1, writes(known = "wifi", parked = true))
+        assertEquals("Android doesn't ask here", 1, writes(known = "wifi", parked = false))
         assertEquals("Android would ask again", 0, writes(known = null, parked = true))
         assertEquals(0, writes(known = "another", parked = true))
+
+        assertEquals("the first time, in Park", 1, writes(known = null, parked = true, writtenThisStart = false))
+        assertEquals("never a question while driving", 0, writes(known = null, parked = false, writtenThisStart = false))
+        assertEquals("OverDrive answers it", 1, writes(known = null, parked = false, approved = "wifi", writtenThisStart = false))
+        assertEquals("but once per start", 0, writes(known = null, parked = false, approved = "wifi"))
+        assertEquals("approved elsewhere", 0, writes(known = null, parked = false, approved = "another", writtenThisStart = false))
     }
 
     @Test(timeout = 10_000) fun aNetworkIsKnownFromARestoreUntilAndroidAsksAgain() {

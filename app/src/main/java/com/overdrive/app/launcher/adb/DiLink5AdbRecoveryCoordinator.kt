@@ -979,10 +979,13 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             val cooldownSuppressed = session.owner == Owner.AUTOMATIC && lastWrite != null &&
                 writtenThisBoot(lastWrite) && clock.wallTimeMs() - lastWrite in 0 until cooldownMs
             // On only by default: this write can raise Android's dialog, so once per network per
-            // boot (while Android still asks there), parked, and no retry wave. An owner who turned
-            // the switch on keeps the cooldown.
+            // boot (while Android still asks there), parked, and no retry wave. The owner sees no
+            // dialog where Android doesn't ask, or where OverDrive may answer it: there it need not
+            // be parked, which this process can't find out while OverDrive's services are down. An
+            // owner who turned the switch on keeps the cooldown.
             val onByDefault = session.owner == Owner.AUTOMATIC && state.automaticRestoreByDefault
-            if (cooldownSuppressed || (onByDefault && !defaultOnWriteAllowed(network, lastWrite, asks))) {
+            val answersItself = state.dialogAutoConfirm && state.dialogAutoConfirmNetwork == network
+            if (cooldownSuppressed || (onByDefault && !defaultOnWriteAllowed(network, lastWrite, asks, answersItself))) {
                 session.writeSuppressed = true
                 if (onByDefault) automaticTlsHeldBackOn = network
                 return Result(Outcome.NEEDS_DIALOG, retryVerdict = state.retryVerdict)
@@ -990,7 +993,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             // The helper sees a question open only while it runs. Android starts it a few seconds after
             // the head unit, and drops it when the app is force-stopped, which DiLink 5 does at every
             // switch-off: list it again, and let it come up first.
-            if (state.dialogAutoConfirm && state.dialogAutoConfirmNetwork == network) {
+            if (answersItself) {
                 gateway.enableAccessibilityHelper {
                     fresh(session, admittedGeneration, network) && isDialogAutoConfirmEnabledForCurrentNetwork()
                 }
@@ -1058,9 +1061,11 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
     private fun writtenThisBoot(writeWallMs: Long): Boolean =
         writeWallMs >= clock.wallTimeMs() - clock.elapsedTimeMs()
 
-    /** Default-on limits: Park + stationary now, and no earlier write this boot where Android [asks]. */
-    private fun defaultOnWriteAllowed(network: String, lastWrite: Long?, asks: Boolean): Boolean {
-        if (asks && (network in defaultOnWrittenNetworks || (lastWrite != null && writtenThisBoot(lastWrite)))) return false
+    /** Default-on limits where Android [asks]: no earlier write this boot, and parked if the owner would see the question. */
+    private fun defaultOnWriteAllowed(network: String, lastWrite: Long?, asks: Boolean, answersItself: Boolean): Boolean {
+        if (!asks) return true
+        if (network in defaultOnWrittenNetworks || (lastWrite != null && writtenThisBoot(lastWrite))) return false
+        if (answersItself) return true
         // A "not parked" answer holds briefly, so a drive doesn't probe the car on every trigger.
         val now = clock.elapsedTimeMs()
         if (now < notParkedUntilMs) return false
