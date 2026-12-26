@@ -1541,6 +1541,10 @@ public class HttpServer {
                 if (!serveStaticFile(out, "local/seat-positions.html")) {
                     HttpResponse.sendError(out, 404, "seat-positions.html not found");
                 }
+            } else if (pathOnly.equals("/maintenance.html") || pathOnly.equals("/maintenance")) {
+                if (!serveStaticFile(out, "local/maintenance.html")) {
+                    HttpResponse.sendError(out, 404, "maintenance.html not found");
+                }
             } else if (path.equals("/key-mapping.html") || path.equals("/key-mapping")) {
                 if (!serveStaticFile(out, "local/key-mapping.html")) {
                     HttpResponse.sendError(out, 404, "key-mapping.html not found");
@@ -2483,6 +2487,11 @@ public class HttpServer {
         // notification path as well as the Vehicle Control UI.
         if (path.startsWith("/api/tyres/")) {
             return TyreLimitsApiHandler.handle(method, path, body, out);
+        }
+
+        // Maintenance reminders (km/date) — pure configuration + due state.
+        if (path.startsWith("/api/maintenance")) {
+            return MaintenanceApiHandler.handle(method, path, body, out);
         }
 
         // Key-mapping actuation — physical-key bindings fired by the app-process
