@@ -19,6 +19,8 @@ interface AdbRecoveryStateStore {
     fun clearExhaustion(): Boolean
     fun transferOwnership(fromGeneration: Long, toGeneration: Long): Boolean
     fun clearOwnership(generation: Long): Boolean
+    /** The network ADB was last restored on, or null once Android asks about it again. */
+    fun noteRestoredOn(networkId: String?): Boolean = true
 }
 
 class DiLink5AdbRecoveryStateStore internal constructor(
@@ -28,21 +30,24 @@ class DiLink5AdbRecoveryStateStore internal constructor(
     private val writeSection: (JSONObject) -> Boolean = {
         UnifiedConfigManager.updateSection(SECTION, it)
     },
-    /** The DiLink 5 check the port watch uses; only there is automatic restore on by default. */
+    /** Only in DiLink 5 mode is automatic restore on by default. */
     private val diLink5: () -> Boolean = { DiLink5Platform.isSelected() },
+    /** Where an owner's choice is marked as one: the D50F too, for the day it changes to DiLink 5 mode. */
+    private val marksChoice: () -> Boolean = { WirelessAdbHeadUnit.isCurrent() },
 ) : AdbRecoveryStateStore {
     /**
-     * The app's store. DiLink 5 keeps the section in the app's own storage: while ADB is down the
-     * shell daemon is dead, and app-side unified-config writes then fail. Elsewhere (BYD100F
-     * included) it stays in the unified config exactly as before.
+     * The app's store. Head units with the wireless restore ([WirelessAdbHeadUnit]) keep the section
+     * in the app's own storage: while ADB is down the shell daemon is dead, and app-side
+     * unified-config writes then fail. Elsewhere (BYD100F included) it stays in the unified config
+     * exactly as before.
      */
     constructor(context: Context) : this(
         readSection = {
-            if (DiLink5Platform.isSelected()) AppStorage.of(context).readSection()
+            if (WirelessAdbHeadUnit.isCurrent()) AppStorage.of(context).readSection()
             else sectionFromDurableRoot(UnifiedConfigManager.readDurableConfigStrict())
         },
         writeSection = { patch ->
-            if (DiLink5Platform.isSelected()) AppStorage.of(context).writeSection(patch)
+            if (WirelessAdbHeadUnit.isCurrent()) AppStorage.of(context).writeSection(patch)
             else UnifiedConfigManager.updateSection(SECTION, patch)
         },
     )
@@ -60,6 +65,8 @@ class DiLink5AdbRecoveryStateStore internal constructor(
         val ownershipJournalInvalid: Boolean = false,
         /** On only because the owner never chose (DiLink 5, nothing stored on); automatic TLS writes are limited. */
         val automaticRestoreByDefault: Boolean = false,
+        /** Android lets wireless debugging in here without asking: ADB was restored on it before. */
+        val restoredNetwork: String? = null,
     ) {
         val hasSettingOwnershipJournal: Boolean
             get() = ownershipJournalInvalid || settingOwnerGeneration != null ||
@@ -105,12 +112,13 @@ class DiLink5AdbRecoveryStateStore internal constructor(
             priorSettingValue = prior,
             ownershipJournalInvalid = !cleared && !complete,
             automaticRestoreByDefault = byDefault,
+            restoredNetwork = section.optString(RESTORED_NETWORK, "").ifBlank { null },
         )
     }
 
     override fun setAutomaticRestore(enabled: Boolean): Boolean = update(JSONObject()
         .put("automaticRestore", enabled)
-        .also { if (diLink5()) it.put(AUTOMATIC_RESTORE_CHOSEN, true) })
+        .also { if (diLink5() || marksChoice()) it.put(AUTOMATIC_RESTORE_CHOSEN, true) })
 
     /** Boot id of the last automatic classic-mode fallback ([DiLink5ClassicAdbFallback]), or null. */
     fun classicFallbackBoot(): String? = synchronized(lock) {
@@ -161,6 +169,9 @@ class DiLink5AdbRecoveryStateStore internal constructor(
             ))
     }
 
+    override fun noteRestoredOn(networkId: String?): Boolean =
+        update(JSONObject().put(RESTORED_NETWORK, networkId.orEmpty()))
+
     override fun clearExhaustion(): Boolean = update(JSONObject()
         .put("retryVerdict", "")
         .put("exhaustedNetwork", ""))
@@ -192,9 +203,10 @@ class DiLink5AdbRecoveryStateStore internal constructor(
 
     companion object {
         const val SECTION = "adbRecovery"
-        /** Written with every DiLink 5 owner choice. Config defaults store automaticRestore=false, so only this marks "chose off". */
+        /** Written with an owner's choice. Config defaults store automaticRestore=false, so only this marks "chose off". */
         private const val AUTOMATIC_RESTORE_CHOSEN = "automaticRestoreChosen"
         private const val CLASSIC_FALLBACK_BOOT = "classicFallbackBoot"
+        private const val RESTORED_NETWORK = "restoredNetwork"
         /** Unified-config token a DiLink 5 restore writes when the backup turns automatic restore off. */
         internal const val RESTORE_TURN_OFF = "restoreTurnOff"
         internal const val RESTORE_TURN_OFF_HANDLED = "restoreTurnOffHandled"
@@ -210,9 +222,9 @@ class DiLink5AdbRecoveryStateStore internal constructor(
             else section.has("retryVerdict") || section.has("exhaustedNetwork")
         }
 
-        /** A UI-thread hint: DiLink 5's last committed value without the store lock, else [configSection]'s. */
+        /** A UI-thread hint: the app store's last committed value without the store lock, else [configSection]'s. */
         internal fun peekDialogAutoConfirm(context: Context, configSection: JSONObject?): Boolean {
-            val committed = if (DiLink5Platform.isSelected()) {
+            val committed = if (WirelessAdbHeadUnit.isCurrent()) {
                 try { AppStorage.peek(context) } catch (_: Throwable) { null }
             } else null
             return (committed ?: configSection)?.optBoolean("dialogAutoConfirm", false) == true
@@ -249,9 +261,9 @@ class DiLink5AdbRecoveryStateStore internal constructor(
     }
 
     /**
-     * DiLink 5's section as one JSON string in device-protected preferences, committed on each
-     * change. Callers hold the store lock. The daemon never reads it: web and API readers see the
-     * unified config, which [ConfigMirror] keeps up to date whenever the daemon can write it.
+     * The section as one JSON string in device-protected preferences, committed on each change.
+     * Callers hold the store lock. The daemon never reads it: web and API readers see the unified
+     * config, which [ConfigMirror] keeps up to date whenever the daemon can write it.
      */
     private class AppStorage(private val context: Context, private val prefs: SharedPreferences) {
         fun readSection(): JSONObject {
@@ -380,7 +392,7 @@ class DiLink5AdbRecoveryStateStore internal constructor(
         }
     }
 
-    /** Best-effort copy of DiLink 5's section into the unified config. A failure never fails the store. */
+    /** Best-effort copy of the app's section into the unified config. A failure never fails the store. */
     private object ConfigMirror {
         private const val RETRY_MS = 60_000L
         private val executor = Executors.newSingleThreadExecutor { runnable ->

@@ -24,6 +24,8 @@
     <string name="settings_adb_tools_unavailable">目前模式或已安裝的 BYD 工具不支援手動啟用。</string>
     <string name="settings_adb_recovery_availability">本機恢復需要在 ADB 設定期間授予的設定權限，無需 Wi-Fi 或 DiLink 5 模式。</string>
     <string name="settings_adb_details_title">上次嘗試的詳細資訊</string>
+    <string name="settings_adb_status_wireless">ADB 正透過無線偵錯運作</string>
+    <string name="settings_adb_wireless_note">此車機主機會一直關閉連接埠 5555，因此 OverDrive 使用無線偵錯。每次車機主機啟動時都需要 Wi-Fi。</string>
     <string name="settings_adb_recovery_confirm_body">本機恢復使用已授予的設定權限，無需 Wi-Fi。DiLink 5 還可使用已驗證的 Wi-Fi 和先前授權的金鑰。 這可能開啟或還原連接埠 5555 的網路 ADB，車輛網路中的其他裝置可能可以存取。僅在可信任的網路上繼續。ADB 金鑰驗證仍保持啟用。</string>
     <string name="settings_adb_recovery_permission_missing">缺少設定權限。如果 ADB 也無法使用，請先使用「啟用 ADB」或開發人員選項，再重新完成 ADB 設定。</string>
     <string name="settings_adb_recovery_setting_enabled">ADB 設定已啟用，但尚未確認通過身分驗證的 ADB 連線。</string>

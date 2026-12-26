@@ -6,16 +6,19 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.Principal
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import javax.crypto.Cipher
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
+import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -50,9 +53,13 @@ class AdbTlsTransport(
     private val cancelled = AtomicBoolean(false)
     @Volatile private var activeSocket: Socket? = null
 
-    /** One service request: its destination, stream bounds and early end (see AdbWireProtocol.openService). */
+    /**
+     * One service request: its destination, stream bounds and early end (see AdbWireProtocol.openService). With
+     * [provenPeer] it goes only to a peer that listed this app's key, which adbd knows and another app's server doesn't.
+     */
     private class Service(
         val destination: String,
+        val provenPeer: Boolean = false,
         val maxPackets: Int = AdbWireProtocol.MAX_SERVICE_PACKETS,
         val maxStreamBytes: Int = AdbWireProtocol.MAX_STREAM_BYTES,
         val endsStream: (ByteArray) -> Boolean = { false },
@@ -66,9 +73,10 @@ class AdbTlsTransport(
         address: InetAddress,
         port: Int,
         command: String,
+        provenPeer: Boolean = false,
         endsStream: (ByteArray) -> Boolean,
     ): Result = exchange(
-        address, port, Service("shell:$command", Int.MAX_VALUE, SHELL_OUTPUT_BYTES, endsStream),
+        address, port, Service("shell:$command", provenPeer, Int.MAX_VALUE, SHELL_OUTPUT_BYTES, endsStream),
     )
 
     private fun exchange(address: InetAddress, port: Int, service: Service): Result {
@@ -101,20 +109,13 @@ class AdbTlsTransport(
                 minOf(connectTimeoutMs, remainingMillis(deadlineNanos)),
             )
             beforeIo(plain, deadlineNanos)
-            AdbWireProtocol.writePacket(
-                plain.getOutputStream(),
-                AdbWireProtocol.Packet(
-                    AdbWireProtocol.CNXN,
-                    AdbWireProtocol.VERSION,
-                    AdbWireProtocol.MAX_PAYLOAD,
-                    "host::features=\u0000".toByteArray(),
-                ),
-            )
+            AdbWireProtocol.writePacket(plain.getOutputStream(), connectRequest())
             beforeIo(plain, deadlineNanos)
             val response = AdbWireProtocol.readPacket(plain.getInputStream())
             if (response.command == AdbWireProtocol.CNXN ||
                 response.command == AdbWireProtocol.AUTH
             ) {
+                if (service.provenPeer) return Result.TransportFailure(PEER_NOT_PROVEN)
                 return authenticate(plain, deadlineNanos, response, service) {
                     openDispatched = true
                 }
@@ -145,6 +146,7 @@ class AdbTlsTransport(
             tls.enabledProtocols = arrayOf("TLSv1.3")
             applyRemainingTimeout(tls, deadlineNanos)
             tls.startHandshake()
+            if (service.provenPeer && !keyListed) return Result.TransportFailure(PEER_NOT_PROVEN)
             beforeIo(tls, deadlineNanos)
             authenticate(tls, deadlineNanos, null, service) { openDispatched = true }
         } catch (_: CancelledException) {
@@ -155,13 +157,13 @@ class AdbTlsTransport(
             Result.Timeout(openDispatched)
         } catch (_: javax.net.ssl.SSLException) {
             if (deadlineExpired(deadlineNanos)) Result.Timeout(openDispatched)
-            else Result.TlsFailure(openDispatched)
+            else keyRefusal(openDispatched) ?: Result.TlsFailure(openDispatched)
         } catch (_: EOFException) {
             if (openDispatched) Result.RestartAmbiguous
-            else Result.TransportFailure("eof_before_open")
+            else keyRefusal(false) ?: Result.TransportFailure("eof_before_open")
         } catch (error: Exception) {
             if (deadlineExpired(deadlineNanos)) Result.Timeout(openDispatched)
-            else Result.TransportFailure(error.javaClass.simpleName, openDispatched)
+            else keyRefusal(openDispatched) ?: Result.TransportFailure(error.javaClass.simpleName, openDispatched)
         } finally {
             deadlineWatcher.interrupt()
             try { tls?.close() } catch (_: Exception) {}
@@ -268,22 +270,47 @@ class AdbTlsTransport(
 
     private fun deadlineExpired(deadlineNanos: Long): Boolean = monotonicNanos() >= deadlineNanos
 
+    /**
+     * Always this app's certificate. Where a server would name the issuers it accepts, adbd names the ADB keys it knows, so
+     * the platform's own choice finds no match, sends nothing, and adbd ends the handshake.
+     */
+    private inner class AdbKeyManager : X509ExtendedKeyManager() {
+        override fun chooseClientAlias(keyTypes: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?): String {
+            keyListed = issuers.orEmpty().any { it.name.contains(keyFingerprint, ignoreCase = true) }
+            keyNotListed = !issuers.isNullOrEmpty() && !keyListed
+            return ALIAS
+        }
+        override fun chooseEngineClientAlias(keyTypes: Array<out String>?, issuers: Array<out Principal>?, engine: SSLEngine?) = ALIAS
+        override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?) = arrayOf(ALIAS)
+        override fun getCertificateChain(alias: String?) = arrayOf(certificate)
+        override fun getPrivateKey(alias: String?): PrivateKey = identity.javaKeyPair.private
+        override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?): Array<String>? = null
+        override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?): String? = null
+    }
+
+    /** adbd named the keys it knows, and this app's is one of them. */
+    @Volatile private var keyListed = false
+    /** It named them and this app's is not one of them any more (Android forgets a key unused for a week). */
+    @Volatile private var keyNotListed = false
+    private val keyFingerprint: String by lazy {
+        MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded).joinToString("") { "%02X".format(it) }
+    }
+
+    /** Why adbd ended the connection before the command, when the key is why. */
+    private fun keyRefusal(openDispatched: Boolean): Result? =
+        Result.AuthorizationRejected.takeIf { keyNotListed && !openDispatched }
+
     private fun createContext(): SSLContext {
-        val store = KeyStore.getInstance(KeyStore.getDefaultType())
-        store.load(null)
-        store.setKeyEntry("adb", identity.javaKeyPair.private, CHAR_PASSWORD, arrayOf(certificate))
-        val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
-        keyManagers.init(store, CHAR_PASSWORD)
         val trust = object : X509TrustManager {
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
             override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) = Unit
             override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {
+                // adbd signs its own at every start, dated by a clock that may be set back later: its dates say nothing.
                 require(!chain.isNullOrEmpty()) { "TLS peer supplied no certificate" }
-                chain.first().checkValidity()
             }
         }
         return SSLContext.getInstance("TLSv1.3").apply {
-            init(keyManagers.keyManagers, arrayOf<TrustManager>(trust), null)
+            init(arrayOf<KeyManager>(AdbKeyManager()), arrayOf<TrustManager>(trust), null)
         }
     }
 
@@ -297,9 +324,14 @@ class AdbTlsTransport(
     }
 
     companion object {
-        private val CHAR_PASSWORD = "adb-local".toCharArray()
+        private const val ALIAS = "adb"
+        internal const val PEER_NOT_PROVEN = "peer not proven to be adbd"
         /** Bounds one shell command's output; far above any command OverDrive runs. */
         private const val SHELL_OUTPUT_BYTES = 16 * 1_048_576
+
+        internal fun connectRequest() = AdbWireProtocol.Packet(
+            AdbWireProtocol.CNXN, AdbWireProtocol.VERSION, AdbWireProtocol.MAX_PAYLOAD, "host::features=\u0000".toByteArray(),
+        )
 
         fun isLocalAddress(address: InetAddress): Boolean =
             address.isLoopbackAddress || try {

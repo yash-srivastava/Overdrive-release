@@ -29,4 +29,6 @@
     <string name="settings_adb_recovery_setting_failed">The ADB setting could not be enabled and verified. This firmware may reject the change.</string>
     <string name="settings_adb_recovery_save_failed">The automatic recovery preference could not be saved. Check ADB and try again.</string>
     <string name="settings_adb_details_title">Last attempt details</string>
+    <string name="settings_adb_status_wireless">ADB works over wireless debugging</string>
+    <string name="settings_adb_wireless_note">This head unit keeps port 5555 closed, so OverDrive uses wireless debugging. It needs Wi-Fi each time the head unit starts.</string>
 </resources>

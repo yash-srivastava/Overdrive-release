@@ -8,9 +8,10 @@ import com.overdrive.app.launcher.adb.DiLink5AdbAutomaticRecoveryGate
 import com.overdrive.app.launcher.adb.AdbRecoveryManager
 import com.overdrive.app.launcher.adb.DiLink5AdbRecoveryStateStore
 import com.overdrive.app.launcher.adb.DiLink5ClassicAdbFallback
-import com.overdrive.app.launcher.adb.DiLink5ClassicAdbRestart
+import com.overdrive.app.launcher.adb.WirelessAdbHeadUnit
 import dadb.AdbKeyPair
 import dadb.Dadb
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -113,6 +114,9 @@ class AdbShellExecutor @JvmOverloads constructor(
          */
         private const val PROBE_SOCKET_TIMEOUT_MS = 5_000
 
+        /** For [isAdbPortClosedNow]. */
+        private const val PORT_CHECK_TIMEOUT_MS = 500
+
         /**
          * Single-flight gate for connection probes. While auth is pending,
          * BOTH the polling loop (every 3-30s) and every incoming command
@@ -141,9 +145,13 @@ class AdbShellExecutor @JvmOverloads constructor(
         /** DiLink 5 only: the ADB port was seen closed in this process. */
         fun wasDiLink5PortClosed(): Boolean = di5PortClosedSeen
 
-        /** Quick TCP check; blocks briefly, so never call it on the main thread. */
+        /**
+         * Quick TCP check; blocks briefly, so never call it on the main thread. A port on this device accepts at once, so
+         * one that says nothing is closed: firmware that drops connections would hold a plain connect for two minutes.
+         */
         fun isAdbPortClosedNow(): Boolean = try {
-            Socket("127.0.0.1", ADB_PORT).use { false }
+            Socket().use { it.connect(InetSocketAddress("127.0.0.1", ADB_PORT), PORT_CHECK_TIMEOUT_MS) }
+            false
         } catch (e: Exception) {
             true
         }
@@ -935,18 +943,18 @@ class AdbShellExecutor @JvmOverloads constructor(
     }
 
     /**
-     * DiLink 5 firmware that kept 5555 refused after the TLS restore this boot: commands go over
-     * wireless debugging. Recovery probes (automatic requests off) always test the classic port.
+     * Firmware that kept 5555 closed after the TLS restore this boot: commands go over wireless
+     * debugging. Recovery probes (automatic requests off) always test the classic port.
      */
     private fun useTlsShell(): Boolean =
         sharedConn == null && automaticRecoveryRequestsAllowed &&
-            AdbTlsShell.classicRefusedThisBoot(context) && DiLink5ClassicAdbRestart.adbPortRefusedNow()
+            AdbTlsShell.classicRefusedThisBoot(context) && isAdbPortClosedNow()
 
     /** [command] over wireless debugging, in dadb's shape so callers stay unchanged. */
     private fun shellOverTls(command: String, deadlineMs: Long, seq: Int, sensitive: Boolean): dadb.AdbShellResponse {
-        logger.debug(TAG, "adb#$seq over wireless debugging: port $ADB_PORT refused after the TLS restore")
+        logger.debug(TAG, "adb#$seq over wireless debugging: port $ADB_PORT closed after the TLS restore")
         val response = AdbTlsShell.get(context).run(
-            com.overdrive.app.util.ScratchRoot.prepare(command), deadlineMs, advertisedAllowed = !sensitive,
+            com.overdrive.app.util.ScratchRoot.prepare(command), deadlineMs, sensitive,
         )
         return dadb.AdbShellResponse(response.output, "", response.exitCode)
     }
@@ -956,9 +964,10 @@ class AdbShellExecutor @JvmOverloads constructor(
         if (useTlsShell()) shellOverTls(command, deadlineMs, seq(), sensitive = false)
         else acquireConnection().let { shellGuarded(it, command, deadlineMs, seq()) }
 
+    /** DiLink 5 mode, or the D50F in any mode (see [WirelessAdbHeadUnit]). */
     private fun isDiLink5AutomaticRestoreEnabled(): Boolean {
         val isDiLink5 = try {
-            com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected()
+            WirelessAdbHeadUnit.isCurrent()
         } catch (_: Exception) {
             false
         }
@@ -1026,11 +1035,14 @@ class AdbShellExecutor @JvmOverloads constructor(
             while (true) {
                 Thread.sleep(nextSleepMs)
                 if (!isDiLink5AutomaticRestoreEnabled()) return
-                val fast = android.os.SystemClock.elapsedRealtime() < fastUntil
+                // Commands already run over wireless debugging: nothing waits for the port.
+                val overTls = AdbTlsShell.classicRefusedThisBoot(appContext)
+                val fast = !overTls && android.os.SystemClock.elapsedRealtime() < fastUntil
                 nextSleepMs = if (fast) DI5_PORT_WATCH_POLL_MS else DI5_PORT_WATCH_SLOW_POLL_MS
                 if (!fast && !slowLogged) {
                     slowLogged = true
-                    logger.warn(TAG, "DI5: no ADB connection after ${DI5_PORT_WATCH_FAST_MS / 60_000} min " +
+                    logger.warn(TAG, (if (overTls) "DI5: ADB port $ADB_PORT stays closed, wireless debugging is used "
+                        else "DI5: no ADB connection after ${DI5_PORT_WATCH_FAST_MS / 60_000} min ") +
                         "— checking every ${DI5_PORT_WATCH_SLOW_POLL_MS / 1000}s")
                 }
                 sharedConn?.let { DiLink5AdbRecoveryEscalator.onConnectionObserved(it.generation); return }
@@ -1079,13 +1091,7 @@ class AdbShellExecutor @JvmOverloads constructor(
     /**
      * Check if ADB port is open (quick TCP check).
      */
-    private fun isAdbPortOpen(): Boolean {
-        return try {
-            Socket("127.0.0.1", ADB_PORT).use { true }
-        } catch (e: Exception) {
-            false
-        }
-    }
+    private fun isAdbPortOpen(): Boolean = !isAdbPortClosedNow()
 
     /**
      * Try to connect with a timeout. Returns null when the attempt is still

@@ -29,4 +29,6 @@
     <string name="settings_adb_recovery_setting_failed">ADB podešavanje nije moglo da se uključi i proveri. Ovaj firmver možda odbija promenu.</string>
     <string name="settings_adb_recovery_save_failed">Podešavanje automatskog oporavka nije moglo da se sačuva. Proverite ADB i pokušajte ponovo.</string>
     <string name="settings_adb_details_title">Detalji poslednjeg pokušaja</string>
+    <string name="settings_adb_status_wireless">ADB radi preko bežičnog otklanjanja grešaka</string>
+    <string name="settings_adb_wireless_note">Ova multimedijalna jedinica drži port 5555 zatvorenim, pa OverDrive koristi bežično otklanjanje grešaka. Za to je potreban Wi-Fi pri svakom pokretanju multimedijalne jedinice.</string>
 </resources>

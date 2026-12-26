@@ -22,8 +22,10 @@ import com.overdrive.app.launcher.AdbShellExecutor
 import com.overdrive.app.launcher.DiLink5OemAdbEnableClient
 import com.overdrive.app.launcher.adb.AdbRecoveryAuthority
 import com.overdrive.app.launcher.adb.AdbRecoveryManager
+import com.overdrive.app.launcher.adb.AdbTlsShell
 import com.overdrive.app.launcher.adb.DiLink5ClassicAdbRestart
 import com.overdrive.app.launcher.adb.DiLink5AdbRecoveryCoordinator
+import com.overdrive.app.launcher.adb.WirelessAdbHeadUnit
 import com.overdrive.app.launcher.dilink5.enable.BydManualAdbCapabilities
 import com.overdrive.app.launcher.dilink5.enable.BydManualAdbModeAuthority
 import com.overdrive.app.launcher.dilink5.enable.DiLink5AdbEnableCoordinator
@@ -103,7 +105,7 @@ class SettingsAdbFragment : Fragment() {
             if (!updatingRecoverySwitches && tlsRecoveryAvailable) {
                 val client = recoveryCoordinator()
                 executor().execute {
-                    val saved = committedDiLink5RecoveryAvailable() &&
+                    val saved = WirelessAdbHeadUnit.recoveryAvailable() &&
                         client.setDialogAutoConfirm(enabled)
                     val enabledHere = saved &&
                         client.isDialogAutoConfirmEnabledForCurrentNetwork()
@@ -252,7 +254,7 @@ class SettingsAdbFragment : Fragment() {
             val availability = AdbSettingsAvailability.of(
                 manualAuthority = BydManualAdbModeAuthority.currentScope()?.authority(),
                 byd100f = DiLink100Platform.isByd100f(),
-                tls = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && committedDiLink5,
+                tls = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && WirelessAdbHeadUnit.recoveryAvailable(),
                 classic = committedDiLink5 && DiLink5OemAdbEnableClient.isClassicAdbServiceAvailable(app),
                 manualTools = capabilities.available,
                 recoveryOwned = AdbRecoveryManager.get(app).hasManualRecoveryOwner(),
@@ -291,6 +293,7 @@ class SettingsAdbFragment : Fragment() {
                 tvDiLink5AdbStatus.setText(
                     when {
                         AdbShellExecutor.isConnected() -> R.string.settings_dilink5_adb_status_authorized
+                        AdbTlsShell.isAnswering() -> R.string.settings_adb_status_wireless
                         AdbShellExecutor.isAuthPending() -> R.string.settings_dilink5_adb_status_pending
                         AdbShellExecutor.wasDiLink5PortClosed() -> R.string.settings_dilink5_adb_status_port_closed
                         else -> R.string.settings_dilink5_adb_status_disconnected
@@ -304,10 +307,14 @@ class SettingsAdbFragment : Fragment() {
                 val exportResult = LAST_ADB_EXPORT_RESULT
                 val recovered = LAST_ADB_RECOVERY_RESULT
                 val classic = LAST_ADB_CLASSIC_RESULT
+                val automatic = DiLink5AdbRecoveryCoordinator.get(app).lastAutomaticResult()
+                    ?.takeUnless { AdbShellExecutor.isConnected() }
                 if (classic != null) {
                     showAdbMessage(classicResultText(classic))
                 } else if (recovered != null) {
                     showAdbMessage(localRecoveryResultText(recovered))
+                } else if (automatic != null && LAST_ADB_ENABLE_RESULT == null && exportResult == null) {
+                    showAdbMessage(recoveryResultText(automatic))
                 } else if (exportResult == null) {
                     renderAdbResult(LAST_ADB_ENABLE_RESULT, coordinator().lateDetails())
                 } else {
@@ -317,9 +324,6 @@ class SettingsAdbFragment : Fragment() {
             }
         }
     }
-
-    private fun committedDiLink5RecoveryAvailable(): Boolean =
-        BydManualAdbModeAuthority.committedDiLink5RecoveryAvailable()
 
     private fun recoveryCoordinator(): DiLink5AdbRecoveryCoordinator =
         DiLink5AdbRecoveryCoordinator.get(requireContext().applicationContext)
@@ -418,9 +422,11 @@ class SettingsAdbFragment : Fragment() {
             DiLink5AdbRecoveryCoordinator.Outcome.CLASSIC_USABLE ->
                 if (result.helperHealthy) R.string.settings_dilink5_adb_recovery_not_needed
                 else R.string.settings_dilink5_adb_recovery_helper_unhealthy
-            DiLink5AdbRecoveryCoordinator.Outcome.RESTORED ->
-                if (result.helperHealthy) R.string.settings_dilink5_adb_recovery_restored
-                else R.string.settings_dilink5_adb_recovery_helper_unhealthy
+            DiLink5AdbRecoveryCoordinator.Outcome.RESTORED -> when {
+                AdbTlsShell.isAnswering() -> R.string.settings_adb_wireless_note
+                result.helperHealthy -> R.string.settings_dilink5_adb_recovery_restored
+                else -> R.string.settings_dilink5_adb_recovery_helper_unhealthy
+            }
             DiLink5AdbRecoveryCoordinator.Outcome.NEEDS_DIALOG ->
                 R.string.settings_dilink5_adb_recovery_needs_dialog
             DiLink5AdbRecoveryCoordinator.Outcome.MISSING_PERMISSION ->

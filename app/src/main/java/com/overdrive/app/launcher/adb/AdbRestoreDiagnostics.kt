@@ -1,9 +1,9 @@
 package com.overdrive.app.launcher.adb
 
 /**
- * BYD100F restore outcomes for the uploadable daemon log; the app process's own log is not
- * uploaded. The daemon is down while ADB is off, so lines wait here and are retried for a few
- * minutes after each new line or [kick].
+ * ADB restore outcomes for the uploadable daemon log; the app process's own log is not uploaded.
+ * The daemon is down while ADB is off, so lines wait here and are retried for a few minutes after
+ * each new line or [kick].
  */
 internal class AdbRestoreDiagnostics(
     private val send: (String) -> Boolean,

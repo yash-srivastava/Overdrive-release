@@ -1030,7 +1030,7 @@ class DaemonStartupManager(
     private fun finishSingboxWait(wait: SingboxStartupWait, reason: String) {
         if (!wait.finished.compareAndSet(false, true)) return
         if (supervisionStopped) return // handoff must re-run this optional stage
-        if (!AdbShellExecutor.isConnected()) {
+        if (!shellReachable()) {
             // No tunnel was sent while ADB was down. Replay the whole optional
             // stage at first auth, using the original +90s Singbox deadline.
             deferUntilAdbConnects(DaemonType.SINGBOX_PROXY) {
@@ -1712,9 +1712,12 @@ class DaemonStartupManager(
         }
     }
 
+    /** Commands get through: over port 5555, or over wireless debugging where that port stays refused. */
+    private fun shellReachable(): Boolean = AdbShellExecutor.isConnected() || AdbTlsShell.isAnswering()
+
     /** Hold failed, never-sent starts until the first usable ADB connection. */
     private fun deferUntilAdbConnects(type: DaemonType, onAllowed: () -> Unit): Boolean {
-        if (supervisionStopped || AdbShellExecutor.isConnected()) return false
+        if (supervisionStopped || shellReachable()) return false
         synchronized(deferredStarts) {
             deferredStarts.removeAll { it.first == type }
             deferredStarts.add(type to onAllowed)
@@ -1726,7 +1729,7 @@ class DaemonStartupManager(
         if (supervisionStopped) {
             AdbShellExecutor.removeConnectionReestablishedListener(adbReconnectListener)
             AdbShellExecutor.removeConnectionStateListener(adbConnectionStateListener)
-        } else if (AdbShellExecutor.isConnected()) {
+        } else if (shellReachable()) {
             // The connection came up before the listener was registered.
             replayDeferredStarts(-1L)
         }
@@ -1789,7 +1792,7 @@ class DaemonStartupManager(
         WireGuardLauncher(context, adbLauncher.adbShellExecutor, log).hasConfig { configured ->
             if (configured) {
                 action()
-            } else if (!AdbShellExecutor.isConnected()) {
+            } else if (!shellReachable()) {
                 deferUntilAdbConnects(DaemonType.WIREGUARD_TUNNEL) { ifWireGuardConfiguredForStart(action) }
             } else {
                 log.debug(TAG, "WireGuard has no config, not starting")

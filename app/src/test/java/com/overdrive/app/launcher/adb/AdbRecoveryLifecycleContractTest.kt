@@ -93,7 +93,7 @@ class AdbRecoveryLifecycleContractTest {
         assertTrue(manager.contains("Settings.Global.getUriFor(Settings.Global.ADB_ENABLED), false"))
         assertTrue(manager.contains("unregisterContentObserver(observed)"))
         assertTrue(manager.contains("automaticRecoveryRequestsAllowed = false"))
-        assertTrue(manager.contains("committedDiLink5RecoveryAvailable()"))
+        assertTrue(manager.contains("WirelessAdbHeadUnit.recoveryAvailable()"))
         assertTrue(manager.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.R"))
         assertFalse(manager.contains("adb_allowed_connection_time"))
         assertFalse(manager.contains("recordWrite("))

@@ -24,6 +24,8 @@
     <string name="settings_adb_tools_unavailable">現在のモードまたはインストール済みの BYD ツールでは、手動での有効化を利用できません。</string>
     <string name="settings_adb_recovery_availability">ローカル復元にはADB設定時に付与された設定変更の権限が必要です。Wi-FiやDiLink 5モードは不要です。</string>
     <string name="settings_adb_details_title">前回の操作の詳細</string>
+    <string name="settings_adb_status_wireless">ADBはワイヤレス デバッグ経由で動作しています</string>
+    <string name="settings_adb_wireless_note">このヘッドユニットではポート5555が閉じられたままのため、OverDriveはワイヤレス デバッグを使用します。ヘッドユニットが起動するたびにWi-Fiが必要です。</string>
     <string name="settings_adb_recovery_confirm_body">ローカル復元は事前に付与された設定変更の権限を使用し、Wi-Fiは不要です。DiLink 5では検証済みWi-Fiと認証済みの鍵も使用できます。 ポート 5555 のネットワーク ADB が開くか復元され、車両ネットワーク上の他の端末から到達可能になる場合があります。信頼できるネットワークでのみ続行してください。ADB キー認証は有効なままです。</string>
     <string name="settings_adb_recovery_permission_missing">設定変更の権限がありません。ADBも利用できない場合は、先に「ADBを有効にする」または開発者向けオプションを使用し、ADBの設定をやり直してください。</string>
     <string name="settings_adb_recovery_setting_enabled">ADBの設定は有効です。認証済みADB接続は確認できていません。</string>

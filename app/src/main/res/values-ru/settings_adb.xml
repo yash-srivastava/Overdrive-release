@@ -24,6 +24,8 @@
     <string name="settings_adb_tools_unavailable">Ручное включение недоступно для текущего режима или установленных инструментов BYD.</string>
     <string name="settings_adb_recovery_availability">Для локального восстановления нужно разрешение на изменение настроек, выданное при настройке ADB. Wi-Fi и режим DiLink 5 не требуются.</string>
     <string name="settings_adb_details_title">Подробности последней попытки</string>
+    <string name="settings_adb_status_wireless">ADB работает через беспроводную отладку</string>
+    <string name="settings_adb_wireless_note">Эта мультимедийная система держит порт 5555 закрытым, поэтому OverDrive использует беспроводную отладку. Для неё при каждом запуске мультимедийной системы нужен Wi-Fi.</string>
     <string name="settings_adb_recovery_confirm_body">OverDrive восстановит настройку ADB без Wi-Fi, используя ранее выданное разрешение на изменение настроек. В DiLink 5 также доступно беспроводное восстановление через проверенную сеть Wi-Fi с ранее авторизованным ключом. Другие устройства в сети автомобиля могут получить доступ к ADB через порт 5555. Используйте сеть, которой доверяете. Аутентификация по ключу ADB останется включённой.</string>
     <string name="settings_adb_recovery_permission_missing">Нет разрешения на изменение настроек. Если ADB тоже недоступен, сначала нажмите «Включить ADB» или включите ADB в параметрах разработчика, а затем заново настройте ADB.</string>
     <string name="settings_adb_recovery_setting_enabled">ADB включён. Подключение к ADB с аутентификацией пока не подтверждено.</string>

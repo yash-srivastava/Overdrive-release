@@ -236,6 +236,20 @@ class DiLink5AdbRecoveryCoordinatorTest {
         restarted.setAutomaticRestore(false)
     }
 
+    @Test(timeout = 5_000) fun anInterruptedAttemptOnItsNetworkIsPutBackAndTheAutomaticRestoreGoesOn() {
+        val store = orphanedStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
+        val gateway = FakeGateway().apply { setting = 1; classic = true }
+        val restarted = DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock())
+
+        restarted.runAutomatic()
+
+        assertEquals(0, gateway.setting)
+        assertEquals(1, gateway.writeCount)
+        assertFalse(store.snapshot.hasSettingOwnershipJournal)
+        assertEquals(0L, gateway.classicChecked.count)
+        assertFalse(restarted.hasManualRecoveryOwner())
+    }
+
     @Test fun restartCleanupAtTheRecordedPriorValueOnlyClearsTheJournal() {
         val store = orphanedStore()
         val gateway = FakeGateway().apply { setting = 0; classic = true }
@@ -1965,6 +1979,212 @@ class DiLink5AdbRecoveryCoordinatorTest {
         assertEquals(0, gateway.helperStarts)
     }
 
+    private fun DiLink5AdbRecoveryCoordinator.runAutomatic() {
+        triggerAutomatic()
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (!automaticDrainIdle() && System.currentTimeMillis() < deadline) Thread.sleep(5L)
+        assertTrue(automaticDrainIdle())
+    }
+
+    @Test(timeout = 10_000) fun aRefusedPortMovesCommandsToWirelessDebuggingAndLaterRunsKeepIt() {
+        val gateway = FakeGateway().apply { setting = 0; freshClassic = false; portStaysRefused = true }
+        val store = FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
+        val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock())
+
+        coordinator.runAutomatic()
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.RESTORED, coordinator.lastAutomaticResult()?.outcome)
+        assertEquals("wireless debugging stays on", 1, gateway.setting)
+        assertEquals(1, gateway.tlsOpenCount)
+
+        // Another tcpip:5555 would restart adbd and stop the services started over it.
+        coordinator.runAutomatic()
+        assertEquals(1, gateway.tlsOpenCount)
+        assertEquals(1, gateway.setting)
+        assertEquals(
+            listOf("wireless restore automatic: RESTORED (port 5555 stays closed; commands use wireless debugging)"),
+            gateway.logged,
+        )
+    }
+
+    @Test(timeout = 10_000) fun androidsQuestionWaitsForTheHelperThatAnswersIt() {
+        fun writtenAfterMs(approved: Boolean, absentFor: Int): Long {
+            val gateway = FakeGateway().apply { setting = 0; helperAbsentFor = absentFor }
+            val store = FakeStore().apply {
+                snapshot = snapshot.copy(
+                    automaticRestore = true, dialogAutoConfirm = approved, dialogAutoConfirmNetwork = "wifi",
+                )
+            }
+            val clock = FakeClock(1_000_000L)
+            DiLink5AdbRecoveryCoordinator(gateway, store, clock).runAutomatic()
+            assertEquals(1, gateway.writeCount)
+            // Everything slept before the setting had its 1.5 s to settle.
+            return clock.sleeps.takeWhile { it != 1_500L }.sum()
+        }
+        assertEquals(0L, writtenAfterMs(approved = true, absentFor = 0))
+        assertEquals(1_500L, writtenAfterMs(approved = true, absentFor = 3))
+        assertEquals("it never came", 20_000L, writtenAfterMs(approved = true, absentFor = 1_000))
+        assertEquals("the owner answers", 0L, writtenAfterMs(approved = false, absentFor = 1_000))
+    }
+
+    @Test(timeout = 10_000) fun aQuestionLeftOpenIsLookedForAgain() {
+        val gateway = FakeGateway().apply { setting = 0; settledWriteReversionsRemaining = -1 }
+        val store = FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
+        DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock(1_000_000L)).runAutomatic()
+        assertTrue("${gateway.openDialogChecks}", gateway.openDialogChecks > 3)
+    }
+
+    @Test(timeout = 10_000) fun anOwnersRequestLeavesAWorkingWirelessConnectionAlone() {
+        val gateway = FakeGateway().apply { freshClassic = false; portStaysRefused = true; overTls = true; wirelessAnswers = true }
+        val coordinator = DiLink5AdbRecoveryCoordinator(gateway, FakeStore(), FakeClock())
+        val working = coordinator.recoverManual()
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.RESTORED, working.outcome)
+        assertTrue(working.authenticated)
+        assertEquals("restarting adbd would stop the services", 0, gateway.tlsOpenCount)
+
+        gateway.wirelessAnswers = false
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.RESTORED, coordinator.recoverManual().outcome)
+        assertEquals(1, gateway.tlsOpenCount)
+    }
+
+    @Test(timeout = 10_000) fun aWriteBeforeTheHeadUnitRestartedDoesNotHoldTheNextOneBack() {
+        val gateway = FakeGateway().apply { setting = 0 }
+        val store = FakeStore().apply {
+            snapshot = snapshot.copy(automaticRestore = true, networkWriteTimes = mapOf("wifi" to 900_000L))
+        }
+        // Started 20 s ago; the write was 100 s ago.
+        val clock = FakeClock(1_000_000L).apply { elapsed = 20_000L }
+        val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, clock)
+        coordinator.runAutomatic()
+        assertEquals(1, gateway.writeCount)
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.RESTORED, coordinator.lastAutomaticResult()?.outcome)
+    }
+
+    /** The driver left Android's question open and switched the car off. */
+    @Test(timeout = 10_000) fun anAttemptCutShortByARestartDoesNotKeepLaterOnesOut() {
+        fun restarted() = Triple(
+            FakeGateway().apply { setting = 0 },
+            orphanedStore().apply {
+                snapshot = snapshot.copy(automaticRestore = true, networkWriteTimes = mapOf("wifi" to 900_000L))
+            },
+            FakeClock(1_000_000L).apply { elapsed = 20_000L },
+        )
+        restarted().let { (gateway, store, clock) ->
+            val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, clock)
+            coordinator.runAutomatic()
+            assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.RESTORED, coordinator.lastAutomaticResult()?.outcome)
+            assertFalse(store.snapshot.hasSettingOwnershipJournal)
+        }
+        restarted().let { (gateway, store, clock) ->
+            assertEquals(
+                DiLink5AdbRecoveryCoordinator.Outcome.RESTORED,
+                DiLink5AdbRecoveryCoordinator(gateway, store, clock).recoverManual().outcome,
+            )
+        }
+        // The app alone restarted two minutes later: its attempt is put back, and the next one needn't wait ten.
+        restarted().let { (gateway, store, clock) ->
+            clock.elapsed = 500_000L
+            val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, clock)
+            coordinator.runAutomatic()
+            assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.RESTORED, coordinator.lastAutomaticResult()?.outcome)
+        }
+        // An owner's request alone doesn't touch it: they cancel it first.
+        restarted().let { (gateway, store, clock) ->
+            clock.elapsed = 500_000L
+            val result = DiLink5AdbRecoveryCoordinator(gateway, store, clock).recoverManual()
+            assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.BUSY, result.outcome)
+            assertTrue(result.settingOwned)
+            assertEquals(0, gateway.writeCount)
+        }
+    }
+
+    @Test(timeout = 10_000) fun firmwareThatSwitchesItOffAgainWaitsAMinuteNotTen() {
+        val gateway = FakeGateway().apply { setting = 0 }
+        val store = FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
+        val clock = FakeClock(1_000_000L)
+        val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, clock)
+        coordinator.runAutomatic()
+        assertEquals(1, gateway.writeCount)
+
+        gateway.setting = 0
+        clock.wall += 59_000L; clock.elapsed += 59_000L
+        coordinator.runAutomatic()
+        assertEquals(1, gateway.writeCount)
+        assertEquals(
+            "a skipped write is no result", DiLink5AdbRecoveryCoordinator.Outcome.RESTORED,
+            coordinator.lastAutomaticResult()?.outcome,
+        )
+
+        clock.wall += 2_000L; clock.elapsed += 2_000L
+        coordinator.runAutomatic()
+        assertEquals(2, gateway.writeCount)
+        assertEquals(1, gateway.setting)
+    }
+
+    /** On by default, Android may be made to ask once per start. Where it doesn't ask, a woken head unit gets ADB back. */
+    @Test(timeout = 10_000) fun aKnownNetworkIsRestoredAgainAfterTheHeadUnitSlept() {
+        fun writes(known: String?, parked: Boolean): Int {
+            val gateway = FakeGateway().apply { setting = 0; this.parked = parked }
+            val store = FakeStore().apply {
+                snapshot = snapshot.copy(
+                    automaticRestore = true, automaticRestoreByDefault = true, restoredNetwork = known,
+                    networkWriteTimes = mapOf("wifi" to 9_000_000L),
+                )
+            }
+            // Started long before that write, which was 17 minutes ago.
+            DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock(10_000_000L)).runAutomatic()
+            return gateway.writeCount
+        }
+        assertEquals(1, writes(known = "wifi", parked = true))
+        assertEquals("never while driving", 0, writes(known = "wifi", parked = false))
+        assertEquals("Android would ask again", 0, writes(known = null, parked = true))
+        assertEquals(0, writes(known = "another", parked = true))
+    }
+
+    @Test(timeout = 10_000) fun aNetworkIsKnownFromARestoreUntilAndroidAsksAgain() {
+        val store = FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
+        DiLink5AdbRecoveryCoordinator(FakeGateway().apply { setting = 0 }, store, FakeClock(1_000_000L)).runAutomatic()
+        assertEquals("wifi", store.snapshot.restoredNetwork)
+
+        val asking = FakeGateway().apply { setting = 0; settledWriteReversionsRemaining = -1 }
+        DiLink5AdbRecoveryCoordinator(asking, store, FakeClock(9_000_000L)).runAutomatic()
+        assertTrue(asking.writeCount > 0)
+        assertEquals(null, store.snapshot.restoredNetwork)
+    }
+
+    @Test(timeout = 10_000) fun aPortThatOnlyTimesOutIsNoRestore() {
+        val gateway = FakeGateway().apply { setting = 0; freshClassic = false; portStaysRefused = false }
+        val store = FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
+        val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock())
+
+        coordinator.runAutomatic()
+        assertEquals(
+            DiLink5AdbRecoveryCoordinator.Outcome.TRANSPORT_FAILURE, coordinator.lastAutomaticResult()?.outcome,
+        )
+        assertEquals("the setting it wrote goes back", 0, gateway.setting)
+    }
+
+    @Test(timeout = 10_000) fun automaticResultsAreKeptForTheOwnerAndLoggedOncePerChange() {
+        val gateway = FakeGateway().apply { tls = AdbTlsTransport.Result.TlsFailure(false) }
+        val store = FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
+        val coordinator = DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock())
+        assertEquals(null, coordinator.lastAutomaticResult())
+
+        repeat(3) { coordinator.runAutomatic() }
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.TLS_FAILURE, coordinator.lastAutomaticResult()?.outcome)
+        assertEquals(listOf("wireless restore automatic: TLS_FAILURE"), gateway.logged)
+
+        gateway.tls = AdbTlsTransport.Result.RestartObserved
+        coordinator.runAutomatic()
+        assertEquals(DiLink5AdbRecoveryCoordinator.Outcome.RESTORED, coordinator.lastAutomaticResult()?.outcome)
+        assertEquals("wireless restore automatic: RESTORED", gateway.logged.last())
+        assertEquals(2, gateway.logged.size)
+
+        val healthy = FakeGateway().apply { classic = true }
+        DiLink5AdbRecoveryCoordinator(healthy, FakeStore().apply { snapshot = snapshot.copy(automaticRestore = true) }, FakeClock())
+            .runAutomatic()
+        assertEquals("ADB that works is no news", emptyList<String>(), healthy.logged)
+    }
+
     @Test fun accessibilityConsentReadCannotKeepARevokedOwnerCurrent() {
         val gateway = FakeGateway().apply { classic = true }
         val store = FakeStore().apply {
@@ -2141,6 +2361,22 @@ class DiLink5AdbRecoveryCoordinatorTest {
         var onStartHelpers: (() -> Unit)? = null
         var beforeClassicPublish: (() -> Unit)? = null
         var helperObservedHealthy = true
+        /** Firmware that keeps port 5555 refused. */
+        var portStaysRefused = false
+        var overTls = false
+        val logged = java.util.concurrent.CopyOnWriteArrayList<String>()
+        override fun useTlsShellAfterRefusal(): Boolean { overTls = portStaysRefused; return overTls }
+        override fun tlsShellInUse() = overTls
+        var wirelessAnswers = false
+        /** How often the dialog helper is asked for before it runs. */
+        var helperAbsentFor = 0
+        override fun dialogHelperReady() = helperAbsentFor-- <= 0
+        var parked = false
+        override fun parkedForWirelessPrompt() = parked
+        var openDialogChecks = 0
+        override fun checkForOpenDialog() { openDialogChecks++ }
+        override fun tlsShellAnswers() = overTls && wirelessAnswers
+        override fun log(line: String) { logged.add(line) }
         var onHelpersHealthy: (() -> Unit)? = null
         var beforeAccessibilityCheck: (() -> Unit)? = null
         var accessibilityEnables = 0
@@ -2298,6 +2534,9 @@ class DiLink5AdbRecoveryCoordinatorTest {
         }
         override fun setAutomaticRestore(enabled: Boolean): Boolean {
             snapshot = snapshot.copy(automaticRestore = enabled); return true
+        }
+        override fun noteRestoredOn(networkId: String?): Boolean {
+            snapshot = snapshot.copy(restoredNetwork = networkId); return true
         }
         override fun setDialogAutoConfirm(enabled: Boolean, networkId: String?): Boolean {
             if (enabled && networkId == null) return false

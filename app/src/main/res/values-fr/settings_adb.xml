@@ -24,6 +24,8 @@
     <string name="settings_adb_tools_unavailable">L’activation manuelle est indisponible pour le mode actuel ou les outils BYD installés.</string>
     <string name="settings_adb_recovery_availability">La récupération locale nécessite l’autorisation accordée lors de la configuration ADB. Elle ne nécessite ni Wi-Fi ni le mode DiLink 5.</string>
     <string name="settings_adb_details_title">Détails de la dernière tentative</string>
+    <string name="settings_adb_status_wireless">ADB fonctionne via le débogage sans fil</string>
+    <string name="settings_adb_wireless_note">Cet écran multimédia garde le port 5555 fermé, OverDrive utilise donc le débogage sans fil. Le Wi-Fi est nécessaire à chaque démarrage de l’écran multimédia.</string>
     <string name="settings_adb_recovery_confirm_body">La récupération locale utilise l’autorisation de modifier les paramètres déjà accordée, sans Wi-Fi. DiLink 5 peut aussi utiliser un Wi-Fi validé et une clé déjà autorisée. Cela peut ouvrir ou restaurer l’accès ADB réseau sur le port 5555, potentiellement accessible par d’autres appareils du réseau du véhicule. Continuez uniquement sur un réseau fiable. L’authentification par clé ADB reste active.</string>
     <string name="settings_adb_recovery_permission_missing">L’autorisation de modifier les paramètres manque. Si ADB est aussi indisponible, utilisez d’abord Activer ADB ou les Options pour les développeurs, puis terminez à nouveau la configuration ADB.</string>
     <string name="settings_adb_recovery_setting_enabled">Le réglage ADB est activé. Aucune connexion ADB authentifiée n’a été confirmée.</string>

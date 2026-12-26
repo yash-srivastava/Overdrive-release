@@ -24,6 +24,8 @@
     <string name="settings_adb_tools_unavailable">הפעלה ידנית אינה זמינה במצב הנוכחי או עם כלי BYD המותקנים.</string>
     <string name="settings_adb_recovery_availability">שחזור מקומי דורש את הרשאת ההגדרות שהוענקה בזמן הגדרת ADB. אין צורך ב-Wi-Fi או במצב DiLink 5.</string>
     <string name="settings_adb_details_title">פרטי הניסיון האחרון</string>
+    <string name="settings_adb_status_wireless">ADB פועל דרך ניפוי באגים אלחוטי</string>
+    <string name="settings_adb_wireless_note">מסך המולטימדיה הזה משאיר את פורט 5555 סגור, ולכן OverDrive משתמש בניפוי באגים אלחוטי. לשם כך נדרש Wi-Fi בכל הפעלה של מסך המולטימדיה.</string>
     <string name="settings_adb_recovery_confirm_body">שחזור מקומי משתמש בהרשאת ההגדרות שכבר הוענקה, ללא Wi-Fi. DiLink 5 יכול להשתמש גם ברשת Wi-Fi מאומתת ובמפתח שאושר בעבר. פעולה זו עשויה לפתוח או לשחזר גישת ADB ברשת ביציאה 5555, וייתכן שמכשירים אחרים ברשת הרכב יוכלו להגיע אליה. המשך רק ברשת מהימנה. אימות באמצעות מפתח ADB נשאר פעיל.</string>
     <string name="settings_adb_recovery_permission_missing">הרשאת ההגדרות חסרה. אם גם ADB אינו זמין, יש להשתמש תחילה בהפעלת ADB או באפשרויות למפתחים ולהשלים שוב את הגדרת ADB.</string>
     <string name="settings_adb_recovery_setting_enabled">הגדרת ADB מופעלת. עדיין לא אושר חיבור ADB מאומת.</string>

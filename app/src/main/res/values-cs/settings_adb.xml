@@ -24,6 +24,8 @@
     <string name="settings_adb_tools_unavailable">Ruční povolení není dostupné pro aktuální režim nebo nainstalované nástroje BYD.</string>
     <string name="settings_adb_recovery_availability">Místní obnova potřebuje oprávnění k nastavení udělené při konfiguraci ADB. Nepotřebuje Wi-Fi ani režim DiLink 5.</string>
     <string name="settings_adb_details_title">Podrobnosti posledního pokusu</string>
+    <string name="settings_adb_status_wireless">ADB funguje přes bezdrátové ladění</string>
+    <string name="settings_adb_wireless_note">Tato hlavní jednotka nechává port 5555 zavřený, proto OverDrive používá bezdrátové ladění. Při každém spuštění hlavní jednotky k tomu potřebuje Wi-Fi.</string>
     <string name="settings_adb_recovery_confirm_body">Místní obnova používá již udělené oprávnění k nastavení bez Wi-Fi. DiLink 5 může také použít ověřenou Wi-Fi a dříve autorizovaný klíč. Tím lze otevřít nebo obnovit síťový přístup ADB na portu 5555, který může být dostupný dalším zařízením v síti vozidla. Pokračujte jen v důvěryhodné síti. Ověření klíčem ADB zůstává zapnuté.</string>
     <string name="settings_adb_recovery_permission_missing">Chybí oprávnění k nastavení. Pokud není dostupné ani ADB, nejprve použijte Povolit ADB nebo Možnosti pro vývojáře a znovu dokončete konfiguraci ADB.</string>
     <string name="settings_adb_recovery_setting_enabled">Nastavení ADB je zapnuté. Autentizované připojení ADB nebylo potvrzeno.</string>

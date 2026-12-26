@@ -1,7 +1,7 @@
 package com.overdrive.app.launcher.adb
 
 import android.content.Context
-import com.overdrive.app.camera.dilink5.DiLink5Platform
+import android.os.SystemClock
 import com.overdrive.app.logging.LogManager
 import com.overdrive.app.power.AdbRecoveryLease
 import java.security.SecureRandom
@@ -10,28 +10,38 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * DiLink 5 shell over wireless debugging, for firmware that keeps port 5555 refused after the
- * TLS restore. Each command gets its own local TLS connection, so a slow one never holds up others.
+ * Shell over wireless debugging where it restores ADB ([WirelessAdbHeadUnit]), for firmware that keeps port 5555 refused
+ * after the TLS restore. Each command gets its own local TLS connection, so a slow one never holds up others.
  */
 class AdbTlsShell private constructor(private val context: Context) {
     data class Response(val output: String, val exitCode: Int)
 
     private val discovery = DiLink5AdbRecoveryDiscovery(context)
-    private val advertisedLock = Any()
-    @Volatile private var lastAdvertised: DiLink5AdbRecoveryDiscovery.Endpoint? = null
-    @Volatile private var lastSource: String? = null
+    private val searchLock = Any()
+    @Volatile private var lastFound: DiLink5AdbRecoveryDiscovery.Endpoint? = null
+    @Volatile private var searchAgainAtMs = 0L
+    @Volatile private var lastLoggedPort = 0
     @Volatile private var credentials: Pair<AdbIdentityProvider.Identity, X509Certificate>? = null
 
     /**
      * Runs [command] within [deadlineMs]. A failure before the command was sent looks the endpoint
      * up again and retries once; after it was sent the result is unknown, so it throws instead.
+     * A [sensitive] command carries secrets: any app could pass for adbd on a port that was only
+     * found on this device, so there it goes only to a peer that proved to be adbd.
      */
-    fun run(command: String, deadlineMs: Long, advertisedAllowed: Boolean): Response {
+    fun run(command: String, deadlineMs: Long, sensitive: Boolean): Response = try {
+        runOnce(command, deadlineMs, sensitive).also { answering = true }
+    } catch (failure: Exception) {
+        answering = false
+        throw failure
+    }
+
+    private fun runOnce(command: String, deadlineMs: Long, sensitive: Boolean): Response {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(deadlineMs.coerceAtLeast(1L))
         val (identity, certificate) = credentials()
         var failed: DiLink5AdbRecoveryDiscovery.Endpoint? = null
         while (true) {
-            val endpoint = endpoint(failed, advertisedAllowed, deadline)
+            val endpoint = endpoint(failed, deadline)
             val remaining = remainingMs(deadline) ?: throw deadlineExceeded(deadlineMs)
             val result = AdbTlsTransport(
                 identity,
@@ -39,7 +49,13 @@ class AdbTlsShell private constructor(private val context: Context) {
                 socketTimeoutMs = HANDSHAKE_TIMEOUT_MS.coerceAtMost(remaining),
                 attemptTimeoutMs = remaining,
                 streamTimeoutMs = remaining,
-            ).use { it.runShell(endpoint.address, endpoint.port, wrap(command), ::endsWithExitLine) }
+            ).use {
+                it.runShell(
+                    endpoint.address, endpoint.port, wrap(command),
+                    provenPeer = sensitive && !endpoint.published,
+                    endsStream = ::endsWithExitLine,
+                )
+            }
             if (result is AdbTlsTransport.Result.Complete) return parse(result.reply)
             if (result is AdbTlsTransport.Result.Timeout && (result.openDispatched || remainingMs(deadline) == null)) {
                 throw deadlineExceeded(deadlineMs)
@@ -56,35 +72,39 @@ class AdbTlsShell private constructor(private val context: Context) {
         }
     }
 
-    /** The port adbd publishes in its property; else, for non-sensitive commands, the mDNS one. */
+    /** The port adbd publishes in its property, else the one found on this device. */
     private fun endpoint(
         failed: DiLink5AdbRecoveryDiscovery.Endpoint?,
-        advertisedAllowed: Boolean,
         deadline: Long,
     ): DiLink5AdbRecoveryDiscovery.Endpoint {
         val published = discovery.discover(0L, AtomicBoolean(false), includeProperty = true)
         if (published is DiLink5AdbRecoveryDiscovery.Result.Found) {
-            return published.endpoint.also { noteSource("adbd property") }
+            return published.endpoint.also { noteFound(it) }
         }
         if (published is DiLink5AdbRecoveryDiscovery.Result.NoValidatedWifi) {
             throw Exception("wireless debugging: no validated Wi-Fi")
         }
-        // Any app can advertise this service, so commands that carry secrets never use it.
-        if (!advertisedAllowed) throw Exception("wireless debugging: port not published by adbd")
-        val advertised = synchronized(advertisedLock) {
-            val timeoutMs = ((remainingMs(deadline) ?: 0) / 2L).coerceIn(1L, NSD_TIMEOUT_MS)
-            lastAdvertised?.takeIf { it != failed }
-                ?: (discovery.discover(timeoutMs, AtomicBoolean(false), includeProperty = false)
-                    as? DiLink5AdbRecoveryDiscovery.Result.Found)?.endpoint.also { lastAdvertised = it }
-        } ?: throw Exception("wireless debugging: endpoint not found")
-        noteSource("mDNS")
-        return advertised
+        return synchronized(searchLock) {
+            lastFound?.takeIf { it != failed } ?: run {
+                // Every command asks here, and a search that finds nothing keeps a core busy for a while.
+                val now = SystemClock.elapsedRealtime()
+                if (now < searchAgainAtMs) throw Exception("wireless debugging: port not found")
+                val timeoutMs = ((remainingMs(deadline) ?: 0) / 2L).coerceIn(1L, SEARCH_MS)
+                val found = discovery.discover(timeoutMs, AtomicBoolean(false), includeProperty = false)
+                lastFound = (found as? DiLink5AdbRecoveryDiscovery.Result.Found)?.endpoint
+                lastFound ?: run {
+                    searchAgainAtMs = SystemClock.elapsedRealtime() + SEARCH_PAUSE_MS
+                    throw Exception("wireless debugging: port not found")
+                }
+            }
+        }.also { noteFound(it) }
     }
 
-    private fun noteSource(source: String) {
-        if (lastSource == source) return
-        lastSource = source
-        logger.info(TAG, "DI5: wireless debugging endpoint from the $source")
+    /** Each new port once. */
+    private fun noteFound(endpoint: DiLink5AdbRecoveryDiscovery.Endpoint) {
+        if (lastLoggedPort == endpoint.port) return
+        lastLoggedPort = endpoint.port
+        logger.info(TAG, "DI5: wireless debugging on port ${endpoint.port}" + if (endpoint.published) " (adbd's property)" else "")
     }
 
     private fun credentials(): Pair<AdbIdentityProvider.Identity, X509Certificate> {
@@ -98,7 +118,8 @@ class AdbTlsShell private constructor(private val context: Context) {
     companion object {
         private const val TAG = "AdbTlsShell"
         private const val HANDSHAKE_TIMEOUT_MS = 5_000
-        private const val NSD_TIMEOUT_MS = 5_000L
+        private const val SEARCH_MS = 5_000L
+        private const val SEARCH_PAUSE_MS = 15_000L
         private const val RETRY_PAUSE_MS = 1_000L
         private const val NO_EXIT_STATUS = -1
         private const val PREFS = "adb_tls_shell"
@@ -110,16 +131,20 @@ class AdbTlsShell private constructor(private val context: Context) {
         private val logger = LogManager.getInstance()
         @Volatile private var instance: AdbTlsShell? = null
         @Volatile private var refusedThisBoot: Boolean? = null
+        @Volatile private var answering = false
+
+        /** Commands use wireless debugging, and the last one got through. */
+        fun isAnswering(): Boolean = refusedThisBoot == true && answering
 
         @JvmStatic
         fun get(context: Context): AdbTlsShell = instance ?: synchronized(this) {
             instance ?: AdbTlsShell(context.applicationContext ?: context).also { instance = it }
         }
 
-        /** DiLink 5: port 5555 refused a TLS restore earlier this boot, so commands use wireless debugging. */
+        /** Port 5555 refused a TLS restore earlier this boot, so commands use wireless debugging. */
         @JvmStatic
         fun classicRefusedThisBoot(context: Context): Boolean {
-            if (!DiLink5Platform.isSelected()) return false
+            if (!WirelessAdbHeadUnit.isCurrent()) return false
             refusedThisBoot?.let { return it }
             val boot = AdbRecoveryLease.currentBootId()
             val stored = try { prefs(context).getString(KEY_REFUSED_BOOT, null) } catch (_: Exception) { null }
@@ -129,14 +154,14 @@ class AdbTlsShell private constructor(private val context: Context) {
         /** Port 5555 still refuses after a dispatched restore. True when commands now use wireless debugging. */
         @JvmStatic
         fun noteClassicRefused(context: Context): Boolean {
-            if (!DiLink5Platform.isSelected()) return false
+            if (!WirelessAdbHeadUnit.isCurrent()) return false
             if (refusedThisBoot == true) return true
             refusedThisBoot = true
             val boot = AdbRecoveryLease.currentBootId()
             if (boot != UNKNOWN_BOOT) {
                 try { prefs(context).edit().putString(KEY_REFUSED_BOOT, boot).apply() } catch (_: Exception) {}
             }
-            logger.info(TAG, "DI5: port 5555 still refused after the TLS restore; " +
+            logger.info(TAG, "DI5: port 5555 still closed after the TLS restore; " +
                 "shell commands use wireless debugging for the rest of this boot")
             return true
         }

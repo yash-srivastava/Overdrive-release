@@ -24,6 +24,8 @@
     <string name="settings_adb_tools_unavailable">Handmatige activering is niet beschikbaar voor de huidige modus of geïnstalleerde BYD-hulpmiddelen.</string>
     <string name="settings_adb_recovery_availability">Lokaal herstel vereist de toestemming voor instellingen die tijdens de ADB-configuratie is verleend. Wifi of de DiLink 5-modus is niet nodig.</string>
     <string name="settings_adb_details_title">Details van de laatste poging</string>
+    <string name="settings_adb_status_wireless">ADB werkt via draadloze foutopsporing</string>
+    <string name="settings_adb_wireless_note">Deze head-unit houdt poort 5555 gesloten, dus gebruikt OverDrive draadloze foutopsporing. Daarvoor is wifi nodig telkens als de head-unit start.</string>
     <string name="settings_adb_recovery_confirm_body">Lokaal herstel gebruikt de al verleende toestemming voor instellingen, zonder wifi. DiLink 5 kan ook gevalideerde wifi en een eerder geautoriseerde sleutel gebruiken. Dit kan netwerk-ADB op poort 5555 openen of herstellen, mogelijk bereikbaar voor andere apparaten in het voertuignetwerk. Ga alleen door op een vertrouwd netwerk. ADB-sleutelverificatie blijft actief.</string>
     <string name="settings_adb_recovery_permission_missing">De toestemming voor instellingen ontbreekt. Als ADB ook niet beschikbaar is, gebruik dan eerst ADB inschakelen of Ontwikkelaarsopties en voltooi de ADB-configuratie opnieuw.</string>
     <string name="settings_adb_recovery_setting_enabled">De ADB-instelling is ingeschakeld. Een geauthenticeerde ADB-verbinding is niet bevestigd.</string>

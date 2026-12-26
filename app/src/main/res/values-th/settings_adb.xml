@@ -24,6 +24,8 @@
     <string name="settings_adb_tools_unavailable">การเปิดใช้ด้วยตนเองไม่พร้อมใช้งานสำหรับโหมดปัจจุบันหรือเครื่องมือ BYD ที่ติดตั้งไว้</string>
     <string name="settings_adb_recovery_availability">การกู้คืนภายในเครื่องต้องใช้สิทธิ์เปลี่ยนการตั้งค่าที่ได้รับระหว่างตั้งค่า ADB ไม่ต้องใช้ Wi-Fi หรือโหมด DiLink 5</string>
     <string name="settings_adb_details_title">รายละเอียดการลองครั้งล่าสุด</string>
+    <string name="settings_adb_status_wireless">ADB ทำงานผ่านการแก้ไขข้อบกพร่องแบบไร้สาย</string>
+    <string name="settings_adb_wireless_note">หน้าจอกลางนี้ปิดพอร์ต 5555 ไว้ OverDrive จึงใช้การแก้ไขข้อบกพร่องแบบไร้สาย ซึ่งต้องมี Wi-Fi ทุกครั้งที่หน้าจอกลางเริ่มทำงาน</string>
     <string name="settings_adb_recovery_confirm_body">การกู้คืนภายในเครื่องใช้สิทธิ์เปลี่ยนการตั้งค่าที่ได้รับไว้แล้ว โดยไม่ต้องใช้ Wi-Fi ส่วน DiLink 5 สามารถใช้ Wi-Fi ที่ตรวจสอบแล้วและคีย์ที่เคยอนุญาตได้ด้วย อาจเปิดหรือคืนค่า ADB เครือข่ายที่พอร์ต 5555 ซึ่งอุปกรณ์อื่นในเครือข่ายรถอาจเข้าถึงได้ ทำต่อเฉพาะเครือข่ายที่ไว้ใจ การยืนยันด้วยคีย์ ADB ยังเปิดอยู่</string>
     <string name="settings_adb_recovery_permission_missing">ไม่มีสิทธิ์เปลี่ยนการตั้งค่า หาก ADB ใช้ไม่ได้ด้วย ให้ใช้ เปิดใช้ ADB หรือตัวเลือกสำหรับนักพัฒนาก่อน แล้วตั้งค่า ADB ให้เสร็จอีกครั้ง</string>
     <string name="settings_adb_recovery_setting_enabled">เปิดการตั้งค่า ADB แล้ว แต่ยังไม่ได้ยืนยันการเชื่อมต่อ ADB ที่ผ่านการตรวจสอบสิทธิ์</string>

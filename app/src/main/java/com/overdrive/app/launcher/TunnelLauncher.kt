@@ -316,7 +316,7 @@ class TunnelLauncher(
         // (in LOG_CAPTURE builds) uploaded.
         logManager.debug(TAG, "Executing: ${cmd.replace(Regex("--token\\s+\\S+"), "--token ***")}")
         
-        // Sensitive: the paid token never reaches the debug log or an advertised ADB endpoint.
+        // Sensitive: the paid token never reaches the debug log, or an ADB port that only claims to be adbd's.
         adbShellExecutor.executeSensitive(
             command = cmd,
             description = "cloudflared start",
