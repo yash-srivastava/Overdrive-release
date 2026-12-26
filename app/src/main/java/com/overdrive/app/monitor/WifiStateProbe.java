@@ -30,6 +30,20 @@ public final class WifiStateProbe {
         }
     }
 
+    /** Whether wlan0 is up with an IPv4 address. No shell read, so a door command can wait for it. Never throws. */
+    public static boolean connected() {
+        try {
+            java.net.NetworkInterface wlan = java.net.NetworkInterface.getByName("wlan0");
+            if (wlan == null || !wlan.isUp()) return false;
+            for (java.net.InetAddress address : java.util.Collections.list(wlan.getInetAddresses())) {
+                if (address instanceof java.net.Inet4Address) return true;
+            }
+        } catch (Throwable ignored) {
+            // Not on Wi-Fi as far as this process can tell.
+        }
+        return false;
+    }
+
     /** {@link #describe()} on a background thread, so a log line never holds up its caller. */
     public static void describeAsync(java.util.function.Consumer<String> sink) {
         describeAsync(WifiStateProbe::describe, sink);

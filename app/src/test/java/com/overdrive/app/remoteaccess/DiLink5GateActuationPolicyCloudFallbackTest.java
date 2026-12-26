@@ -364,6 +364,13 @@ public class DiLink5GateActuationPolicyCloudFallbackTest {
         return DiLink5GateActuationPolicy.manualDoorLockVerdict(sdk, first, on, cloud, second, timedOut, online);
     }
 
+    @Test
+    public void aCloudUnlockThatWentFirstIsReportedAsCloudOnlyWhenTheDoorConfirmsIt() {
+        assertRow(verdict(null, null, true, "SUCCESS", CONFIRMED, false, "unknown"),
+                "success", "cloud", "cloud_sent", " · confirmed by the car", true);
+        assertFalse(verdict(null, null, true, "UNKNOWN", null, false, "unknown").success);
+    }
+
     private static void assertRow(DiLink5GateActuationPolicy.DoorLockVerdict v, String outcome, String path,
                                   String baseKey, String suffix, boolean success) {
         assertEquals(outcome, v.outcome);
