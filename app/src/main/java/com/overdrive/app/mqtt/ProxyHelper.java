@@ -48,6 +48,8 @@ public class ProxyHelper {
     private static final int PROXY_PORT = 8119;
     private static final int TAILSCALE_PROXY_PORT = 8539;
     private static final int WIREGUARD_PROXY_PORT = 8541;
+    /** Where OverDrive's tailscaled takes commands, so open while it runs. */
+    private static final int TAILSCALE_COMMAND_PORT = 8532;
     private static final String PROXY_ENABLED_FILE = com.overdrive.app.util.ScratchRoot.path(".tailscale/proxy_enabled");
     private static final String WIREGUARD_PROXY_ENABLED_FILE = com.overdrive.app.wireguard.WireGuardPaths.PROXY_FLAG;
     // Loopback TCP connect budget. 200ms was too tight: a cold/loaded sing-box (or a
@@ -238,6 +240,19 @@ public class ProxyHelper {
     /** MQTT brokers may sit behind either SOCKS listener; {@link #routeFor} stays Tailscale-only. */
     public static boolean isMqttProxyExpected() {
         return isProxyExpected() || isWireGuardProxyExpected();
+    }
+
+    /**
+     * Whether {@code host} is in the Tailscale network while OverDrive's Tailscale runs without its proxy (#2722).
+     * That proxy is the only way from the car into the network; no other one is worth waiting for.
+     */
+    public static boolean needsTailscaleProxy(String host) {
+        return needsTailscaleProxy(host, isProxyExpected(), ProxyHelper::probePort);
+    }
+
+    static boolean needsTailscaleProxy(String host, boolean proxyOn, java.util.function.IntPredicate listening) {
+        return !proxyOn && isTailnetHost(host)
+                && !listening.test(TAILSCALE_PROXY_PORT) && listening.test(TAILSCALE_COMMAND_PORT);
     }
 
     /** Parse a persisted {@code proxy_enabled} value: true iff "true" (any case) or "1", trimmed. */

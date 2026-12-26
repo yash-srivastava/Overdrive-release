@@ -3051,6 +3051,7 @@
   "network": {
     "mqtt_no_broker_url": "No broker URL configured",
     "mqtt_proxy_not_ready": "Proxy enabled but not reachable yet (127.0.0.1:{0}) — deferring connect until proxy is up",
+    "mqtt_tailscale_proxy_off": "This broker is in your Tailscale network, but Tailscale is running without its proxy, so the car can't reach it. Turn on \"Enable Tailscale Proxy\" in the Tailscale Tunnel settings (Background services).",
     "mqtt_connect_failed": "Connect failed (reason={0}) Cause: {1}",
     "mqtt_connect_error": "Connect error: {0}: {1}",
     "mqtt_connect_error_caused_by": "Connect error: {0}: {1} (caused by: {2})",
