@@ -172,6 +172,9 @@ public class MqttConnectionConfig {
             return url + ":" + port;
         }
 
+        // A host with its port ("192.168.1.10:1883", "[::1]:1883"): a second port would leave an address nobody can read.
+        if (url.matches("^([^:/]+|\\[[^\\]]+\\]):\\d+(/.*)?$")) return "tcp://" + url;
+
         // Bare hostname — prepend tcp:// and append port
         return "tcp://" + url + ":" + port;
     }
