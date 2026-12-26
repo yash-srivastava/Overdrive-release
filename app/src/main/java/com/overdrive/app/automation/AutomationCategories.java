@@ -112,7 +112,7 @@ public final class AutomationCategories {
         put(SYSTEM, "notification", "showToast", "showDialog", "openApp", "appRunning", "appCommand", "openAppSplit",
                 "openAppsSplit", "shell", "radio", "feature",
                 "mqttPublish", "mqttTrigger",
-                "wifiState", "wifiSsid", "btState", "btDeviceName", "locationZone",
+                "wifiState", "wifiSsid", "btState", "btDeviceName", "locationZone", "routeGuidance",
                 "boot", "power", "time", "day", "dayOfMonth", "month", "sunPhase",
                 "uiNav", "screenshot", "iviReboot", "moveAppToDisplay", "stopClusterCast");
         // ── Surveillance / recording / camera ──

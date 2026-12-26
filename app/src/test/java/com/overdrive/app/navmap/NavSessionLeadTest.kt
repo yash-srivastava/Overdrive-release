@@ -30,6 +30,8 @@ class NavSessionLeadTest {
     private val shown = ArrayList<NavRoute?>()
     private val listener = NavSession.Listener { shown.add(it.route) }
     private val clearTurn = NavSession.clearTurn
+    private val routeRuns = NavSession.routeRuns
+    private val routes = ArrayList<Boolean>()
     private var turnsCleared = 0
 
     private fun route(to: GeoPoint) = NavRoute(listOf(GeoPoint(52.5200, 13.4050), to), emptyList(), 2_000.0, 150.0)
@@ -37,6 +39,7 @@ class NavSessionLeadTest {
     @Before
     fun setUp() {
         NavSession.clearTurn = { turnsCleared++ }
+        NavSession.routeRuns = { routes.add(it) }
         NavSession.addListener(listener)
         assertNull("no trip left from another test", NavSession.state.route)
         shown.clear()
@@ -49,6 +52,18 @@ class NavSessionLeadTest {
         NavSession.endTrip(full)
         NavSession.removeListener(listener)
         NavSession.clearTurn = clearTurn
+        NavSession.routeRuns = routeRuns
+    }
+
+    @Test
+    fun automationsHearOfTheTripOnceItStartsAndOnceItEnds() {
+        NavSession.publishRoute(paneRoute, "Home", pane, home, takes = true)
+        // a map that follows the trip says nothing, and its closing ends nothing
+        NavSession.publishRoute(fullRoute, "Home", full, home, takes = false)
+        NavSession.release(full)
+        assertEquals(listOf(true), routes)
+        NavSession.endTrip(pane)
+        assertEquals(listOf(true, false), routes)
     }
 
     @Test

@@ -99,6 +99,8 @@ public class BydEvent {
     // has no telephony access). Enables "mute media when a call comes in" etc. Published
     // via Automations.publishExternalEvent from CallStateMonitor.
     public static final EventData CALL_STATE = new EventData("callState");
+    // Whether a route is being navigated (OverDrive map, Google Maps, Waze), relayed from the app process: RouteEvent.
+    public static final EventData ROUTE_GUIDANCE = new EventData("routeGuidance");
     // The same "speed" event is stored twice under different units so a condition can
     // pick either without any runtime unit conversion — the km/h value is the canonical
     // BydVehicleData.speedKmh, the mph value is derived once here.
