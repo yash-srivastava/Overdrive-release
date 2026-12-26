@@ -535,7 +535,8 @@ public final class ClusterLayoutSurfaceHost {
         try {
             Context context = base.createPackageContext(SHELL_PACKAGE, forNavigator ? 0 : Context.CONTEXT_IGNORE_SECURITY);
             if (forNavigator) verifyShellPackage(context);
-            if (forNavigator && !shellOwnsAttribution(context)) {
+            // Android 10 may hand back the creator's op package on either path; repair both.
+            if (!shellOwnsAttribution(context)) {
                 Context app = context.getApplicationContext();
                 if (app != null && SHELL_PACKAGE.equals(app.getPackageName()) && shellOwnsAttribution(app)) {
                     context = app;
