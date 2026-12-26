@@ -228,6 +228,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
                 NavigationRailCatalog.PROJECTION,
                 NavigationRailCatalog.CUSTOM_LAYOUTS,
                 NavigationRailCatalog.CHARGING,
+                NavigationRailCatalog.MAINTENANCE,
             )
         ),
         RailSection(
