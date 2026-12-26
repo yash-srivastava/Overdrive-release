@@ -2022,7 +2022,7 @@
     "launcher_accent_silver": "실버",
     "launcher_accent_paint": "차량 도장 색상에 맞추기",
     "launcher_accent_car_colours": "차량의 앰비언트 색상",
-    "feature_action": "OverDrive 기능",
+    "feature_action": "OverDrive 기능 (레이아웃 및 사운드)",
     "feature_action_description": "OverDrive 자체 기능 중 하나를 실행합니다. 자동화가 실행될 때 해당 기능이 꺼져 있으면 이 단계는 아무것도 하지 않고 다음 단계가 계속 실행됩니다.",
     "hard_brake": "급제동",
     "hard_brake_description": "차량이 급제동할 때마다 한 번씩 실행됩니다(속도 기준 0.3초 이상 동안 최소 0.45 g 감속). 값은 가장 강하게 제동한 수치의 100분의 1 g 단위(57 = 0.57 g)이며 1분 후 다시 0이 됩니다. 더 강한 제동에만 실행하려면 \"최소 60\" 같은 조건을 추가하세요.",
