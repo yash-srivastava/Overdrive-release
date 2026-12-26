@@ -5,6 +5,7 @@ import android.content.Context;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.overdrive.app.camera.AvcHalWarmup;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.daemon.CameraDaemon;
@@ -61,15 +62,15 @@ public class RecordingModeManager {
     
     // User selection loaded from persisted config. DiLink 5 ACC/gear lifecycle
     // transitions change modeActive only; they must not overwrite this value.
-    // A hidden Service Mode visit that doesn't keep the dashcam is the exception:
-    // it runs NONE here and keeps the user's selection in serviceVisitHeld.
+    // A Service Mode dashcam pause is the exception: it runs NONE here and
+    // keeps the user's selection in serviceVisitHeld.
     private volatile Mode currentMode = Mode.NONE;  // Default: no recording
-    // The user's configured mode while a hidden Service Mode visit holds car-on
-    // recording off (the manager runs NONE meanwhile), else null. Nothing is
+    // The user's configured mode while Service Mode holds car-on recording off
+    // (the manager runs NONE meanwhile), else null. Nothing is
     // saved: getCurrentMode() and the persisted mode stay the user's. Written
     // under the manager monitor.
     private volatile Mode serviceVisitHeld = null;
-    // Visit changes, followed off the visit's notifier thread: a hold or a
+    // Hide OverDrive visit changes, followed off the notifier thread: a hold or
     // release can take a few seconds (recording stop, warmup, camera start).
     private final ServiceVisit.Listener serviceVisitListener = hidden -> {
         Thread worker = new Thread(() -> followServiceVisit(hidden ? "visit started" : "visit ended"),
@@ -1764,14 +1765,23 @@ public class RecordingModeManager {
     // see modeActive=false, and queue a redundant retry.
     private static final long COLD_START_RESYNC_DELAY_MS = 8_000L;
     
-    // ── Service Mode: a hidden visit that doesn't keep the dashcam ──────────
+    // ── Service Mode: car-on recording pause ────────────────────────────────
 
-    /** A hidden Service Mode visit that doesn't keep the dashcam: car-on recording is treated as off. */
+    /** A selected dashcam pause or a hidden visit without Keep Dashcam holds car-on recording off. */
     public static boolean dashcamHeldOff() {
-        return ServiceVisit.suppresses(ServiceVisit.KEEP_DASHCAM);
+        return ServiceVisit.suppresses(ServiceVisit.KEEP_DASHCAM)
+                || (!ServiceVisit.isHidden() && ServiceModeFeatureGate.isPaused("dashcam"));
     }
 
-    /** Follows a visit change; the OEM dashcam mirror then resolves again, since its car-on axis follows too. */
+    /** Reconcile a selectable dashcam pause without changing the saved recording mode. */
+    public void onServiceModeFeatureChanged() {
+        Thread worker = new Thread(() -> followServiceVisit("feature pause changed"),
+                "RecordingServiceModeFeature");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    /** Follows a Service Mode pause change; the OEM dashcam mirror resolves its car-on axis again. */
     private void followServiceVisit(String reason) {
         if (reconcileServiceVisit(reason)) {
             com.overdrive.app.server.OemDashcamApiHandler.scheduleLifecycleRecalc();
@@ -1779,8 +1789,8 @@ public class RecordingModeManager {
     }
 
     /**
-     * Puts the manager in step with the visit: NONE while it holds the dashcam
-     * off, the configured mode again after it. With ACC on this is the normal
+     * Puts the manager in step with the Service Mode pause: NONE while it holds
+     * the dashcam off, the configured mode again after it. With ACC on this is the normal
      * mode switch (recording stops, or starts again through the warmup and its
      * usual gates). With ACC off only the mode changes, so a parked Sentry
      * recording is never touched and the next ACC ON starts what is configured.

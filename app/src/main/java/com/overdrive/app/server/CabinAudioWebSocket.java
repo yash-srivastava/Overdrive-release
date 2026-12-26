@@ -5,6 +5,7 @@ import com.overdrive.app.communication.CabinAudioController;
 import com.overdrive.app.communication.RemoteCommunicationAvailability;
 import com.overdrive.app.communication.RemoteCommunicationSettings;
 import com.overdrive.app.communication.VehicleCommunicationSafety;
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.server.WebSocketFrames.Frame;
@@ -206,6 +207,10 @@ public final class CabinAudioWebSocket {
                 // A hidden Service Mode visit that doesn't keep cabin audio ends a session already live.
                 if (ServiceVisit.suppresses(ServiceVisit.KEEP_CABIN_AUDIO)) {
                     stopReason = Messages.get("service_mode.paused_hidden");
+                    break;
+                }
+                if (!ServiceVisit.isHidden() && ServiceModeFeatureGate.isPaused("remote_communication")) {
+                    stopReason = Messages.get("service_mode.paused_feature");
                     break;
                 }
                 if (!talkPaused

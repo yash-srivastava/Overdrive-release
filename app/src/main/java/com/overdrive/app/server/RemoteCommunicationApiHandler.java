@@ -338,6 +338,9 @@ public final class RemoteCommunicationApiHandler {
         if (RemoteCommunicationAvailability.PAUSED_HIDDEN.equals(availability.code)) {
             return Messages.get("service_mode.paused_hidden");
         }
+        if (RemoteCommunicationAvailability.PAUSED_FEATURE.equals(availability.code)) {
+            return Messages.get("service_mode.paused_feature");
+        }
         String key = "communicate.availability." + availability.code + "_reason";
         String text = Messages.get(key);
         return key.equals(text) ? availability.reason : text;

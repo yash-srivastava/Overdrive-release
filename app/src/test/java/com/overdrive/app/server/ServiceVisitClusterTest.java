@@ -7,12 +7,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.overdrive.app.config.ServiceModeFeatureGate;
 import com.overdrive.app.config.ServiceVisit;
 import com.overdrive.app.monitor.AccMonitorForTest;
 import com.overdrive.app.navmap.cluster.ClusterGuidanceDaemon;
 import com.overdrive.app.navmap.cluster.ClusterGuidanceFrame;
 import com.overdrive.app.surveillance.ClusterProjectionController;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
@@ -264,14 +266,14 @@ public class ServiceVisitClusterTest {
     public void guidanceGated() throws Exception {
         String guidance = read(GUIDANCE);
         String submit = body(guidance, "public static boolean submit(ClusterGuidanceFrame frame, long sequence) {");
-        int gate = submit.indexOf("if (ServiceVisit.isHidden()) return false;");
+        int gate = submit.indexOf("if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused(\"navigation\")) return false;");
         assertTrue("a guidance frame asks about a hidden visit first", gate >= 0);
         for (String effect : new String[] {"enabledForPlatform()", "queueDi5RestoreLocked();", "SESSION.submit(",
                 "pending = frame;", "scheduleLocked();"}) {
             assertTrue(effect + " comes after the visit gate", submit.indexOf(effect) > gate);
         }
         int locked = submit.indexOf("synchronized (LOCK) {");
-        int again = submit.indexOf("if (ServiceVisit.isHidden()) return false;", locked);
+        int again = submit.indexOf("if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused(\"navigation\")) return false;", locked);
         assertTrue("and again under the lock the pause's clear takes, so a frame racing the visit's start is dropped",
                 locked > gate && again > locked && again < submit.indexOf("SESSION.submit("));
 
@@ -283,6 +285,13 @@ public class ServiceVisitClusterTest {
 
         ServiceVisit.apply(true, new JSONObject());
         assertFalse("nothing reaches the cluster strip or the HUD", ClusterGuidanceDaemon.submit(frame(), 1L));
+        ServiceVisit.apply(false, null);
+        ServiceModeFeatureGate.apply(new JSONArray().put("navigation"));
+        try {
+            assertFalse("nor with navigation paused", ClusterGuidanceDaemon.submit(frame(), 2L));
+        } finally {
+            ServiceModeFeatureGate.apply(null);
+        }
     }
 
     @Test

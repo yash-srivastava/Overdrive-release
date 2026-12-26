@@ -5,6 +5,7 @@ import android.util.Log
 import com.overdrive.app.briefing.daemon.TripBriefingSettings
 import com.overdrive.app.byd.BydDataCollector
 import com.overdrive.app.byd.BydVehicleData
+import com.overdrive.app.config.ServiceModeFeatureGate
 import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.config.UnifiedConfigManager
 import com.overdrive.app.daemon.CameraDaemon
@@ -170,7 +171,8 @@ object DeferredNavManager {
             if (!store(entry)) return null
             Log.i(TAG, "queued a Muse destination") // never the place
             val apps = plan()
-            val decision = DeferredNavEntry.decide(carOff(), ServiceVisit.isHidden(), parkState())
+            val decision = DeferredNavEntry.decide(
+                carOff(), ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("navigation"), parkState())
             val shown = decision == DeferredNavEntry.SHOW_NOW && offerLatest(entry.id, apps) == SHOWN
             if (!shown && decision != DeferredNavEntry.QUEUE_FOR_START) watchForPark()
             DeferredNavEntry.Offer(shown, NavApps.labelOf(apps[0]))
@@ -236,8 +238,8 @@ object DeferredNavManager {
     }
 
     private fun onAccOn() {
-        // A hidden Service Mode visit offers nothing: the target stays pending for an ACC-on after it.
-        if (ServiceVisit.isHidden()) return
+        // A Service Mode navigation pause offers nothing: the target stays pending for a later ACC-on.
+        if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("navigation")) return
         if (!promptInFlight.compareAndSet(false, true)) return
         // Off the ACC transition thread; this waits and does IPC.
         Thread({
@@ -267,9 +269,9 @@ object DeferredNavManager {
                     return@Thread
                 }
 
-                // A hidden visit can start during the waits above; the target stays pending then too.
-                if (ServiceVisit.isHidden()) {
-                    Log.i(TAG, "ACC-on: OverDrive is hidden by Service Mode; keeping pending")
+                // A navigation pause can start during the waits above; the target stays pending then too.
+                if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("navigation")) {
+                    Log.i(TAG, "ACC-on: navigation is paused by Service Mode; keeping pending")
                     return@Thread
                 }
                 // The latest target: one sent during the waits replaced the first.
@@ -393,7 +395,7 @@ object DeferredNavManager {
                         clearIfCurrent(e.id)
                         return@Thread
                     }
-                    if (ServiceVisit.isHidden()) {
+                    if (ServiceVisit.isHidden() || ServiceModeFeatureGate.isPaused("navigation")) {
                         hold.reset()
                         continue
                     }

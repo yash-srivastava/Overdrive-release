@@ -74,7 +74,9 @@ const PAGE_IDS = ['smHero', 'smStatusBadge', 'smStatusTitle', 'smStatusMeta', 's
     'smKeepCabinAudio', 'smKeepAlerts', 'smExitCombo', 'smComboEdit', 'smComboEditor', 'smComboDraft', 'smComboKey',
     'smComboAdd', 'smComboUndo', 'smComboDefault', 'smComboSave', 'smComboCancel', 'smComboPinNote', 'smStillVisible',
     'smFeaturesHiddenNote', 'smPauseAutomations', 'smPauseKeymap', 'smPauseProximity', 'smPauseRoadSense',
-    'smPauseWidgets', 'smPauseSeatPositions'];
+    'smPauseWidgets', 'smPauseSeatPositions', 'smPauseDashcam', 'smPauseVehicleAssistance',
+    'smPauseDeterrence', 'smPauseRemoteCommunication', 'smPauseVoiceAssistant', 'smPauseNavigation',
+    'smPauseUpdates', 'smPauseHotspotAutostart'];
 
 async function loadPage(appsAnswer, preset, options) {
     const given = options || {};

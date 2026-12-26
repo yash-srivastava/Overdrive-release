@@ -8,7 +8,15 @@
         proximity: 'smPauseProximity',
         roadsense: 'smPauseRoadSense',
         widgets: 'smPauseWidgets',
-        seat_positions: 'smPauseSeatPositions'
+        seat_positions: 'smPauseSeatPositions',
+        dashcam: 'smPauseDashcam',
+        vehicle_assistance: 'smPauseVehicleAssistance',
+        deterrence: 'smPauseDeterrence',
+        remote_communication: 'smPauseRemoteCommunication',
+        voice_assistant: 'smPauseVoiceAssistant',
+        navigation: 'smPauseNavigation',
+        updates: 'smPauseUpdates',
+        hotspot_autostart: 'smPauseHotspotAutostart'
     };
     // The keys Key Mapping knows (its own labels): code -> [i18n key, English].
     const KEYS = {
@@ -229,7 +237,8 @@
             };
         },
 
-        // While Hide OverDrive is on, every feature shows as paused and can't be changed; off, the owner's picks.
+        // While Hide OverDrive is on, every feature but a kept dashcam shows as paused and can't be changed;
+        // off, the owner's picks.
         applyHideState() {
             const on = this.hidden();
             this.byId('smHideOptions').hidden = !on;
@@ -238,7 +247,7 @@
             Object.keys(FEATURES).forEach(feature => {
                 const box = this.byId(FEATURES[feature]);
                 if (on) {
-                    box.checked = true;
+                    box.checked = feature !== 'dashcam' || !this.byId('smKeepDashcam').checked;
                     box.disabled = true;
                 } else {
                     box.checked = this.ownFeatures.has(feature);
@@ -531,7 +540,15 @@
                 proximity: this.t('feature_proximity', 'Proximity'),
                 roadsense: this.t('feature_roadsense', 'RoadSense'),
                 widgets: this.t('feature_widgets', 'Widgets'),
-                seat_positions: this.t('feature_seat_positions', 'Seat Positions')
+                seat_positions: this.t('feature_seat_positions', 'Seat Positions'),
+                dashcam: this.t('feature_dashcam', 'Dashcam while driving'),
+                vehicle_assistance: this.t('feature_vehicle_assistance', 'Startup assistance'),
+                deterrence: this.t('feature_deterrence', 'Deterrence'),
+                remote_communication: this.t('feature_remote_communication', 'Remote voice & cabin audio'),
+                voice_assistant: this.t('feature_voice_assistant', 'Voice Assistant'),
+                navigation: this.t('feature_navigation', 'Navigation & trip guidance'),
+                updates: this.t('feature_updates', 'App updates'),
+                hotspot_autostart: this.t('feature_hotspot_autostart', 'Hotspot auto-start')
             };
             this.byId('smStats').hidden = !active;
             this.byId('smStatApps').textContent = String(packages.length);
@@ -687,7 +704,10 @@
                 this.savePresetSoon();
             });
             ['smKeepDashcam', 'smKeepCabinAudio', 'smKeepAlerts'].forEach(id => {
-                this.byId(id).addEventListener('change', () => this.savePresetSoon());
+                this.byId(id).addEventListener('change', () => {
+                    this.applyHideState();
+                    this.savePresetSoon();
+                });
             });
             this.byId('smComboEdit').addEventListener('click', () => this.editCombo(true));
             this.byId('smComboCancel').addEventListener('click', () => this.editCombo(false));
