@@ -6,7 +6,7 @@
     <title data-i18n="app.assistant_title">Assistant - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=15"></script>
-    <script src="../shared/app-shell.js?v=42"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <script>
         window.OT_TABS = [
             { id: 'assistant', label: 'Assistant', i18n: 'genai.tab_assistant', svg: '<path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/>' },
@@ -1141,6 +1141,34 @@
                                             <span class="md-supporting" id="genAiTtsKeyHint" data-i18n="genai.key_keep">Leave blank to keep the saved key.</span>
                                         </div>
                                     </details>
+                                    <div class="ai-form-grid" style="margin-top:16px;">
+                                        <div class="md-field">
+                                            <div class="md-field-box">
+                                                <select class="md-input" id="genAiSearchProvider">
+                                                    <option value="" data-i18n="genai.voice_search_off">Off</option>
+                                                    <option value="openai">OpenAI</option>
+                                                    <option value="gemini">Google Gemini</option>
+                                                    <option value="searxng">SearXNG</option>
+                                                </select>
+                                                <label class="md-label" for="genAiSearchProvider" data-i18n="genai.voice_search">Web search (optional)</label>
+                                            </div>
+                                            <span class="md-supporting" data-i18n="genai.voice_search_hint">Lets the hands-free assistant look things up online, such as news, prices and opening hours. The search words go to this provider, and searches can use your key's allowance or paid quota. Without a key, or an address for SearXNG, web search stays off.</span>
+                                        </div>
+                                        <div class="md-field" id="genAiSearchKeyField" hidden>
+                                            <div class="md-field-box">
+                                                <input class="md-input" id="genAiSearchApiKey" type="password" maxlength="8192" autocomplete="off" placeholder=" ">
+                                                <label class="md-label" for="genAiSearchApiKey" data-i18n="genai.voice_search_key">Web search API key</label>
+                                            </div>
+                                            <span class="md-supporting" id="genAiSearchKeyHint" data-i18n="genai.key_keep">Leave blank to keep the saved key.</span>
+                                        </div>
+                                        <div class="md-field wide" id="genAiSearchUrlField" hidden>
+                                            <div class="md-field-box">
+                                                <input class="md-input" id="genAiSearchBaseUrl" type="url" maxlength="2048" placeholder=" ">
+                                                <label class="md-label" for="genAiSearchBaseUrl" data-i18n="genai.voice_search_url">SearXNG address</label>
+                                            </div>
+                                            <span class="md-supporting" data-i18n="genai.voice_search_url_hint">The address of your own SearXNG server, with its JSON format turned on. No key is needed. Use HTTPS, or HTTP on your home network.</span>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
 
@@ -1478,7 +1506,7 @@
     <script src="../shared/auth.js?v=20"></script>
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/genai.js?v=27"></script>
+    <script src="../shared/genai.js?v=29"></script>
     <script src="../shared/voice-assistant.js?v=18"></script>
     <script src="../shared/trip-briefing.js?v=3"></script>
     <script>
