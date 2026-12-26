@@ -83,6 +83,40 @@
         }
         [dir="rtl"] .surv-sub-hint { margin-left: 0; margin-right: 16px; }
 
+        /* DiLink 5 parked keep-alive safe-zone skip selector (reuses saved Safe Locations). */
+        .surv-safe-zone-list {
+            margin: 8px 0 0;
+            padding: 10px 14px;
+            width: 100%;
+            box-sizing: border-box;
+            border: 1px solid var(--outline-variant);
+            border-radius: var(--radius-md);
+        }
+        .surv-safe-zone-list legend { color: var(--on-surface-variant); font-size: var(--fs-caption); padding: 0 5px; }
+        .surv-safe-zone-choice { display: flex; align-items: center; padding: 7px 0; cursor: pointer; }
+        .surv-safe-zone-choice > input { accent-color: var(--primary); width: 16px; height: 16px; flex-shrink: 0; margin: 0 10px 0 0; }
+        .surv-safe-zone-choice > span { display: flex; flex-direction: column; min-width: 0; }
+        .surv-safe-zone-choice > span > * + * { margin-top: 3px; }
+        .surv-safe-zone-choice strong { color: var(--on-surface); font-size: var(--fs-label); font-weight: 500; word-wrap: break-word; overflow-wrap: anywhere; }
+        .surv-safe-zone-choice small { color: var(--outline); font-size: var(--fs-caption); line-height: 1.5; }
+        .surv-safe-zone-choice.is-missing strong, .surv-safe-zone-choice.is-missing small { color: var(--error); }
+        [dir="rtl"] .surv-safe-zone-choice > input { margin: 0 0 0 10px; }
+        .surv-safe-zone-hint { margin: 8px 0 0; color: var(--on-surface-variant); font-size: var(--fs-caption); line-height: 1.5; }
+        .surv-safe-zone-status {
+            display: flex;
+            flex-direction: column;
+            margin-top: 10px;
+            padding: 10px 14px;
+            background-color: var(--well);
+            border: 1px solid var(--outline-variant);
+            border-radius: var(--radius-md);
+        }
+        .surv-safe-zone-status > * + * { margin-top: 4px; }
+        .surv-safe-zone-status strong { color: var(--on-surface); font-size: var(--fs-label); font-weight: 500; }
+        .surv-safe-zone-status span { color: var(--on-surface-variant); font-size: var(--fs-caption); line-height: 1.5; }
+        .surv-safe-zone-status[data-state="skipped"] strong { color: var(--primary); }
+        .surv-safe-zone-status[data-state="unknown"] strong { color: var(--error); }
+
         /* Segmented options fill the row once it stacks or wraps. */
         .setting-control > .btn-group > .btn-toggle,
         .surv-roi-bar .btn-toggle { flex: 1 1 auto; min-width: 0; overflow-wrap: break-word; }
@@ -549,6 +583,36 @@
                                     <input type="checkbox" id="survDi5ParkedKeepAlive" disabled onchange="SurvSettings.toggleDi5ParkedKeepAlive()">
                                     <span class="toggle-slider"></span>
                                 </label>
+                            </div>
+                        </div>
+                        <!-- Optional skip of the parked holds inside selected existing
+                             safe zones (#1716). Off by default; the selection reuses
+                             the saved Safe Locations (no second zone list). -->
+                        <div class="setting-row surv-sub-row" data-advanced="1" id="survDi5ParkedKeepAliveSkipSafeZonesRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.di5_parked_keepalive_skip_safe_zones">Skip parked keep-alive in safe zones</div>
+                                <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_skip_safe_zones_desc">When the car is parked inside a selected safe zone, OverDrive does not hold the head unit awake. Uses your saved safe locations. If the location is unknown or stale, parked keep-alive keeps working as usual. On DiLink 5, Sentry also lets the head unit sleep while keep-alive is skipped, as it does when keep-alive is off.</div>
+                            </div>
+                            <div class="setting-control">
+                                <label class="toggle-switch">
+                                    <input type="checkbox" id="survDi5ParkedKeepAliveSkipSafeZones" disabled onchange="SurvSettings.toggleDi5KeepAliveSkipSafeZones()">
+                                    <span class="toggle-slider"></span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="setting-row surv-sub-group" data-advanced="1" id="survDi5ParkedKeepAliveSafeZonesRow">
+                            <div class="setting-info">
+                                <div class="setting-name" data-i18n="surveillance.di5_parked_keepalive_safe_zones">Safe zones where parked keep-alive is skipped</div>
+                                <div class="setting-desc" data-i18n="surveillance.di5_parked_keepalive_safe_zones_desc">Uses your saved safe locations. Select up to 10. Changes save immediately. <a href="surveillance.html#detection" data-i18n="surveillance.di5_parked_keepalive_safe_zones_manage">Manage locations ↗</a></div>
+                            </div>
+                            <fieldset class="surv-safe-zone-list" id="survDi5KeepAliveSafeZoneList" aria-describedby="survDi5KeepAliveSafeZoneHint" disabled>
+                                <legend data-i18n="surveillance.di5_parked_keepalive_safe_zones_selected">Selected safe zones</legend>
+                                <div id="survDi5KeepAliveSafeZoneChoices"><p class="surv-safe-zone-hint" data-i18n="surveillance.di5_parked_keepalive_safe_zones_loading">Loading saved safe locations…</p></div>
+                            </fieldset>
+                            <p class="surv-safe-zone-hint" id="survDi5KeepAliveSafeZoneHint" data-i18n="surveillance.di5_parked_keepalive_safe_zones_hint">Choose at least one safe zone before parked keep-alive can be skipped.</p>
+                            <div class="surv-safe-zone-status" id="survDi5KeepAliveSafeZoneStatus" data-state="off" role="status" aria-live="polite">
+                                <strong id="survDi5KeepAliveSafeZoneState" data-i18n="surveillance.di5_parked_keepalive_safe_zones_off">Skip in safe zones off</strong>
+                                <span id="survDi5KeepAliveSafeZoneDetail" data-i18n="surveillance.di5_parked_keepalive_safe_zones_off_detail">Parked keep-alive holds the head unit awake everywhere.</span>
                             </div>
                         </div>
 
@@ -2152,7 +2216,7 @@
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/settings-hydration.js?v=1"></script>
     <script src="../shared/oem-dashcam-settings.js?v=3"></script>
-    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2"></script>
+    <script src="../shared/surveillance.js?v=impactdeterrent1-cdrstorage1-typeonly1-oemshared1-bydcloudi18n1-survi18n1-slw1-fpsunit1-cloudlock1-assistdrive1-byd100fsentry1-custom3-flat1-recapply1-sentryname1-sentrycap1-criticaldwell1-carpower1-sentryacc1-screenfilter2-parkedslw2-parkedassist2-plainassist1-simplepage1-di5assist2-di5safezones1"></script>
     <script src="../shared/safe-locations.js?v=8"></script>
     <script src="../shared/roi-schedule.js?v=7"></script>
     <script src="../shared/parking-settings.js?v=8"></script>
