@@ -2268,6 +2268,9 @@ public class SurveillanceIpcServer implements Runnable {
             com.overdrive.app.monitor.GpsMonitor.getInstance()
                 .updateFromIpc(lat, lng, speed, heading, accuracy, time, altitude, fixElapsedMs,
                         verticalAccuracy, altitudeIsMsl, fixTimeUtc);
+            // CameraDaemon owns the live fix and saved zone geometry: publish
+            // the current safe-zone skip candidate for acc_sentry_daemon.
+            com.overdrive.app.power.Di5SafeZoneSkipState.observeCameraLocation();
             
         } catch (Exception e) {
             logger.error("Failed to update GPS", e);

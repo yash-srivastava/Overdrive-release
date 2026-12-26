@@ -4351,6 +4351,16 @@ public class AccSentryDaemon {
      * 5. Enable surveillance AFTER power is stable
      */
     private static void enterSentryMode() {
+        if (!inSentryMode) {
+            // One safe-zone decision per park: latch CameraDaemon's live
+            // fix/zone result before the sentry gate reads it. The latch is
+            // shared with CameraDaemon and the revive/keep-alive processes.
+            try {
+                com.overdrive.app.power.Di5SafeZoneSkipState.latchForCurrentPark();
+            } catch (Throwable t) {
+                log("Di5 safe-zone skip latch failed: " + t.getMessage());
+            }
+        }
         final boolean vehicleOnOnly =
                 com.overdrive.app.config.UnifiedConfigManager.isParkedSentryHoldSuppressed();
         final long transitionGeneration =
@@ -4368,9 +4378,16 @@ public class AccSentryDaemon {
         }
         if (vehicleOnOnly && !com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()
                 && com.overdrive.app.config.UnifiedConfigManager.isDi5SentryWithoutKeepAlive()) {
-            log("DiLink 5 without parked keep-alive — sentry does not hold the head unit this park"
-                    + " (the car would power-cut it out of STR); turn on DiLink 5 parked keep-alive"
-                    + " for parked sentry");
+            String skipReason = com.overdrive.app.config.UnifiedConfigManager
+                    .di5KeepAliveSafeZoneSkipReason();
+            if (!skipReason.isEmpty()) {
+                log("DiLink 5 parked keep-alive " + skipReason
+                        + " — not taking the parked holds; sentry lets the head unit sleep this park");
+            } else {
+                log("DiLink 5 without parked keep-alive — sentry does not hold the head unit this park"
+                        + " (the car would power-cut it out of STR); turn on DiLink 5 parked keep-alive"
+                        + " for parked sentry");
+            }
         }
         SentryTransitionState transition = latestSentryTransition;
         requestTransitionReconciliation(transition);
@@ -4409,10 +4426,14 @@ public class AccSentryDaemon {
     private static String parkedHoldReason() {
         if (com.overdrive.app.ui.model.ParkedShutdown.isSocCutoffLatched()) return "low-battery cutoff";
         if (com.overdrive.app.config.UnifiedConfigManager.isVehicleOnOnlyMode()) return "Vehicle ON only";
+        String skipReason = com.overdrive.app.config.UnifiedConfigManager
+                .di5KeepAliveSafeZoneSkipReason();
+        if (!skipReason.isEmpty()) return "DiLink 5 parked keep-alive " + skipReason;
         return "DiLink 5 without parked keep-alive";
     }
 
     private static void exitSentryMode() {
+        try { com.overdrive.app.power.Di5SafeZoneSkipState.clearLatch(); } catch (Throwable ignored) {}
         final long transitionGeneration = beginSentryTransition(false, false);
 
         // Stamp the ACC-ON edge FIRST (cheap volatile write, no I/O). From here
@@ -6382,6 +6403,11 @@ public class AccSentryDaemon {
                 out = (out == null || out.isEmpty()) ? r.error : out + "\n" + r.error;
             }
             return new com.overdrive.app.power.Di5ParkedPowerHold.ShellOutcome(exit, out);
+        }
+
+        @Override
+        public com.overdrive.app.power.Di5SafeZoneSkipPolicy.Result latchedSafeZoneSkip() {
+            return com.overdrive.app.power.Di5SafeZoneSkipState.latchedDecision();
         }
 
         @Override

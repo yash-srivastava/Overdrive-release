@@ -8619,6 +8619,12 @@ public class CameraDaemon {
             // protected by a monitor held across external IPC; a newer generation
             // can run immediately, and the post-call currency check re-drives it.
             com.overdrive.app.monitor.AccMonitor.setAccState(!accIsOff);
+            if (!accIsOff) {
+                // ACC ON ends the parked decision; CameraDaemon also clears it
+                // when the sentry daemon cannot, so the next park latches fresh.
+                try { com.overdrive.app.power.Di5SafeZoneSkipState.clearLatch(); }
+                catch (Throwable ignored) {}
+            }
             com.overdrive.app.server.SurveillanceIpcServer
                     .notifyDiLink5ProducerAccState(!accIsOff);
             if (!accIsOff) {

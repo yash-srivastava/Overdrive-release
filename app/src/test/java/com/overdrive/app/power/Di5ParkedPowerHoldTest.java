@@ -30,7 +30,7 @@ public class Di5ParkedPowerHoldTest {
     public TemporaryFolder tmp = new TemporaryFolder();
 
     /** Records every hardware interaction. */
-    static final class FakeHardware implements Di5ParkedPowerHold.Hardware {
+    static class FakeHardware implements Di5ParkedPowerHold.Hardware {
         int mcuStatus = 1;
         /** Status the MCU reports after wakeUpMcu() has been called this many polls later. */
         int wakeAfterPolls = -1;
@@ -44,6 +44,8 @@ public class Di5ParkedPowerHoldTest {
         int linkDetachResult = Di5ParkedPowerHold.PARKED_LINK_RESULT_CONFIRMED;
         int panoramaRc = 0;
         int shellExit = 0;
+        Di5SafeZoneSkipPolicy.Result safeZoneResult =
+                Di5SafeZoneSkipPolicy.Result.disabled();
         String shellOutput = "BEFORE=\nAFTER=ovdrv";
         volatile long now = 1_000_000L;
         /** Real wall-clock cap per fake sleep; the virtual clock still advances by the full request. */
@@ -124,6 +126,12 @@ public class Di5ParkedPowerHoldTest {
         }
 
         @Override
+        public Di5SafeZoneSkipPolicy.Result latchedSafeZoneSkip() {
+            calls.add("safeZone");
+            return safeZoneResult;
+        }
+
+        @Override
         public boolean isChargingConfirmed() {
             return charging;
         }
@@ -193,6 +201,17 @@ public class Di5ParkedPowerHoldTest {
         JSONObject s = new JSONObject().put(Di5ParkedKeepAliveSettings.KEY_ENABLED, true);
         for (String k : extraKeys) s.put(k, true);
         surveillance.set(s);
+    }
+
+    private void enableSafeZoneSkip(String... ids) throws Exception {
+        enable(Di5ParkedKeepAliveSettings.SETTING_SKIP_SAFE_ZONES);
+        org.json.JSONArray arr = new org.json.JSONArray();
+        for (String id : ids) arr.put(id);
+        surveillance.get().put(Di5ParkedKeepAliveSettings.SETTING_SAFE_ZONE_IDS, arr);
+    }
+
+    private static Di5SafeZoneSkipPolicy.Result inside(String name) {
+        return Di5SafeZoneSkipPolicy.Result.inside("home", name);
     }
 
     // ── Disabled path ──────────────────────────────────────────────
@@ -877,6 +896,176 @@ public class Di5ParkedPowerHoldTest {
         assertFalse(h.isActive());
         boolean logged = false;
         for (String l : hw.logs) if (l.contains("fail closed")) logged = true;
+        assertTrue(logged);
+    }
+    // ── Safe-zone skip (#1716) ─────────────────────────────────────
+
+    @Test
+    public void latchedSkipAtSuppressedAccOffTakesNoHoldsAndReportsReason()
+            throws Exception {
+        enableSafeZoneSkip("home");
+        hw.safeZoneResult = inside("Home");
+        // The sentry gate requested the lease with desired=false because the
+        // latched safe-zone decision suppressed this park.
+        hold.requestForTransition(5L, false);
+
+        assertEquals(0, hw.count("linkStart"));
+        assertEquals(0, hw.count("sentryAssert"));
+        assertEquals(0, hw.count("powerHold"));
+        assertEquals(0, hw.count("volts"));
+        assertFalse(hold.isActive());
+        assertFalse(marker.exists());
+        assertEquals(1, hw.count("safeZone"));
+
+        JSONObject skip = hold.status().getJSONObject("safeZoneSkip");
+        assertTrue(skip.getBoolean("configured"));
+        assertTrue(skip.getBoolean("active"));
+        assertEquals("INSIDE", skip.getString("state"));
+        assertEquals("skipped: in safe zone Home", skip.getString("reason"));
+        assertEquals("inside_safe_zone", skip.getString("checkReason"));
+        assertEquals("home", skip.getString("zoneId"));
+        assertEquals("Home", skip.getString("zoneName"));
+        assertTrue(skip.getBoolean("headUnitSleep"));
+        assertTrue(skip.getBoolean("sentryHoldsSuppressed"));
+        assertEquals("n/a", hold.status().getJSONObject("voltage").getString("decision"));
+        boolean loggedSkip = false, loggedSleep = false;
+        for (String line : hw.logs) {
+            if (line.contains("skipped: in safe zone Home")) loggedSkip = true;
+            if (line.contains("head unit sleep")) loggedSleep = true;
+        }
+        assertTrue(loggedSkip);
+        assertTrue(loggedSleep);
+
+        // Repeating the same suppressed transition stays inert.
+        int writes = hw.count("sentryAssert") + hw.count("linkStart");
+        hold.requestForTransition(5L, false);
+        assertEquals(writes, hw.count("sentryAssert") + hw.count("linkStart"));
+        assertTrue(hold.status().getJSONObject("safeZoneSkip").getBoolean("active"));
+    }
+
+    @Test
+    public void noLatchedSkipHoldsNormallyAndReportsInactive() throws Exception {
+        enableSafeZoneSkip("home");
+        hw.safeZoneResult = Di5SafeZoneSkipPolicy.Result.disabled();
+        hold.requestForTransition(5L, true);
+
+        assertTrue(hold.isActive());
+        assertEquals(1, hw.count("linkStart:5"));
+        assertEquals(1, hw.count("sentryAssert:5"));
+        assertEquals(1, hw.count("powerHold:5"));
+        assertEquals(0, hw.count("safeZone"));
+        JSONObject skip = hold.status().getJSONObject("safeZoneSkip");
+        assertTrue(skip.getBoolean("configured"));
+        assertFalse(skip.getBoolean("active"));
+        assertEquals("OUTSIDE", skip.getString("state"));
+        assertEquals("", skip.getString("reason"));
+        assertEquals("not_inside_at_park_start", skip.getString("checkReason"));
+        assertFalse(skip.getBoolean("headUnitSleep"));
+    }
+
+    @Test
+    public void normalParkNeverReevaluatesTheSkipDuringTicks() throws Exception {
+        enableSafeZoneSkip("home");
+        hw.safeZoneResult = inside("Home");
+        hold.requestForTransition(5L, true);
+        assertTrue(hold.isActive());
+        assertEquals(0, hw.count("safeZone"));
+
+        // Changing the latch or config mid-park must not flip an active park.
+        hw.now += 10_000L;
+        hold.tick(5L);
+        assertTrue(hold.isActive());
+        assertEquals(0, hw.count("safeZone"));
+        assertEquals(1, hw.count("sentryAssert"));
+    }
+
+    @Test
+    public void safeZoneSkipOptionOffNeverChecksLatch() throws Exception {
+        enable();
+        hw.safeZoneResult = inside("Home");
+        hold.requestForTransition(5L, true);
+        assertEquals(0, hw.count("safeZone"));
+        assertTrue(hold.isActive());
+        JSONObject skip = hold.status().getJSONObject("safeZoneSkip");
+        assertFalse(skip.getBoolean("configured"));
+        assertFalse(skip.getBoolean("active"));
+        assertEquals("DISABLED", skip.getString("state"));
+        assertEquals("disabled", skip.getString("checkReason"));
+    }
+
+    @Test
+    public void safeZoneSkipWithoutSelectedZonesReportsDisabled() throws Exception {
+        enable(Di5ParkedKeepAliveSettings.SETTING_SKIP_SAFE_ZONES);
+        hw.safeZoneResult = inside("Home");
+        hold.requestForTransition(5L, true);
+        assertEquals(0, hw.count("safeZone"));
+        assertTrue(hold.isActive());
+        assertEquals("DISABLED",
+                hold.status().getJSONObject("safeZoneSkip").getString("state"));
+    }
+
+    @Test
+    public void accOnDoesNotConsultTheLatchOrConfigBeforeRelease() throws Exception {
+        enableSafeZoneSkip("home");
+        hw.safeZoneResult = inside("Home");
+        AtomicBoolean configRead = new AtomicBoolean(false);
+        Di5ParkedPowerHold h = new Di5ParkedPowerHold(
+                hw,
+                gen -> false, // not a current parked generation: ACC ON path
+                () -> {
+                    configRead.set(true);
+                    return Di5ParkedKeepAliveSettings.fromSurveillance(
+                            surveillance.get(), false);
+                },
+                new Di5KeepAliveOwnershipMarker(new File(tmp.getRoot(), "owner-acc-on.json")),
+                new File(tmp.getRoot(), "status-acc-on.json"));
+        configRead.set(false);
+        h.requestForTransition(6L, false);
+        assertFalse("ACC-ON release must not read config inside the lock", configRead.get());
+        assertEquals(0, hw.count("safeZone"));
+        assertFalse(h.status().getJSONObject("safeZoneSkip").getBoolean("active"));
+    }
+
+    @Test
+    public void accOnClearsLatchedSkipStatus() throws Exception {
+        enableSafeZoneSkip("home");
+        hw.safeZoneResult = inside("Home");
+        hold.requestForTransition(5L, false);
+        assertTrue(hold.status().getJSONObject("safeZoneSkip").getBoolean("active"));
+
+        hold.releaseForAccOn("ACC ON");
+        JSONObject cleared = hold.status().getJSONObject("safeZoneSkip");
+        assertFalse(cleared.getBoolean("active"));
+        assertEquals("", cleared.getString("reason"));
+        assertEquals("UNKNOWN", cleared.getString("state"));
+        assertEquals("not_checked", cleared.getString("checkReason"));
+    }
+
+    @Test
+    public void latchFailureFallsBackToNormalRelease() throws Exception {
+        enableSafeZoneSkip("home");
+        FakeHardware failing = new FakeHardware() {
+            @Override
+            public Di5SafeZoneSkipPolicy.Result latchedSafeZoneSkip() {
+                calls.add("safeZone");
+                throw new IllegalStateException("boom");
+            }
+        };
+        Di5ParkedPowerHold h = new Di5ParkedPowerHold(
+                failing,
+                gen -> true,
+                () -> Di5ParkedKeepAliveSettings.fromSurveillance(
+                        surveillance.get(), false),
+                new Di5KeepAliveOwnershipMarker(new File(tmp.getRoot(), "owner-fail.json")),
+                new File(tmp.getRoot(), "status-fail.json"));
+        h.requestForTransition(5L, false);
+        assertFalse(h.isActive());
+        assertEquals(1, failing.count("safeZone"));
+        JSONObject skip = h.status().getJSONObject("safeZoneSkip");
+        assertFalse(skip.getBoolean("active"));
+        assertFalse(skip.getBoolean("headUnitSleep"));
+        boolean logged = false;
+        for (String l : failing.logs) if (l.contains("latch read failed")) logged = true;
         assertTrue(logged);
     }
 }

@@ -134,8 +134,14 @@ public class StorageStepUpTest {
         assertFalse(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject().put("sensitivityLevel", 3)));
         assertTrue(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject().put("di5ParkedKeepAlive", false)));
         assertTrue(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject().put("byd100fParkedSentry", false)));
+        assertTrue(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject()
+                .put("di5ParkedKeepAliveSkipSafeZones", true)));
+        assertTrue(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject()
+                .put("di5ParkedKeepAliveSafeZoneIds", new org.json.JSONArray().put("home"))));
         assertFalse(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject().put("di5ParkedKeepAlive", true)));
         assertFalse(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject().put("byd100fParkedSentry", true)));
+        assertFalse(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject()
+                .put("di5ParkedKeepAliveSkipSafeZones", false)));
         assertFalse(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject().put("scheduleEnabled", false)));
         assertFalse(SurveillanceApiHandler.mayTurnSentryOff(new JSONObject().put("scheduleEnabled", false)
                 .put("scheduleRules", new org.json.JSONArray())));
