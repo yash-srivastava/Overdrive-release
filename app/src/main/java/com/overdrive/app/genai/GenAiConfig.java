@@ -244,6 +244,7 @@ public final class GenAiConfig {
         // Cloud speech keys follow the same stable-key upgrade.
         CredentialUpgrade.reEncryptKeyIfLegacy(SECTION, "sttApiKey");
         CredentialUpgrade.reEncryptKeyIfLegacy(SECTION, "ttsApiKey");
+        CredentialUpgrade.reEncryptKeyIfLegacy(SECTION, "searchApiKey");
 
         String provider = normalizeProvider(
                 section.optString("provider", PROVIDER_OPENAI));
@@ -418,7 +419,8 @@ public final class GenAiConfig {
                     input, existing, CredentialCipher::encrypt,
                     CredentialCipher::decrypt);
             if (cloudVoice.sttStoredKey == null
-                    || cloudVoice.ttsStoredKey == null) {
+                    || cloudVoice.ttsStoredKey == null
+                    || cloudVoice.searchStoredKey == null) {
                 logger.warn("Credential encryption failed; GenAI config was not saved");
                 return SaveResult.error(GenAiText.get("genai.config_api_key_unprotected",
                         "Could not protect the API key on this device."));
@@ -459,10 +461,12 @@ public final class GenAiConfig {
                 section.put("customHeaders", storedHeaders);
             }
             section.put("apiKey", storedKey);
-            // All seven are always written: updateSection merges per key, so
+            // These are always written: updateSection merges per key, so
             // omitting one would keep a value the save just erased.
             candidate.cloudVoice.putInto(section, cloudVoice.sttStoredKey,
                     cloudVoice.ttsStoredKey);
+            candidate.cloudVoice.search.putInto(section,
+                    cloudVoice.searchStoredKey);
             section.put("maxOutputTokens", candidate.maxOutputTokens);
             section.put("insightSchedule", candidate.insightSchedule);
             section.put("insightHour", candidate.insightHour);
@@ -550,6 +554,32 @@ public final class GenAiConfig {
                 insightMinute, insightDay, insightMode, insightDashboard,
                 insightNotifications, routineLearningEnabled, realtimeFallbackModel,
                 new JSONObject(), realtimeVoice, CloudVoiceSettings.EMPTY);
+    }
+
+    /**
+     * The config a web search request goes to, or null when web search is off
+     * or runs on the owner's own SearXNG server: that server is not an AI
+     * provider, so it has no config here (see {@link GenAiRuntime#cloudWebSearch}).
+     * The main key, headers and address never go there, and the search key goes
+     * only to its own vendor: the vendor is the search provider and the address
+     * is that vendor's default, so a stored compatible URL is never reused.
+     */
+    GenAiConfig searchTarget() {
+        CloudSearchSettings search = cloudVoice.search;
+        if (!search.isConfigured()
+                || CloudSearchSettings.PROVIDER_SEARXNG.equals(search.provider)) {
+            return null;
+        }
+        String model = PROVIDER_GEMINI.equals(search.provider)
+                ? GenAiRuntime.GEMINI_SEARCH_MODELS[0]
+                : GenAiRuntime.WEB_SEARCH_FALLBACK_MODEL;
+        return new GenAiConfig(enabled, search.provider,
+                defaultBaseUrl(search.provider), model,
+                realtimeModel, search.apiKey, maxOutputTokens, insightSchedule,
+                insightHour, insightMinute, insightDay, insightMode,
+                insightDashboard, insightNotifications, routineLearningEnabled,
+                realtimeFallbackModel, new JSONObject(), realtimeVoice,
+                CloudVoiceSettings.EMPTY, geminiTextGroundingEnabled);
     }
 
     /** Public shape; the decrypted key and encrypted blob never leave the daemon. */

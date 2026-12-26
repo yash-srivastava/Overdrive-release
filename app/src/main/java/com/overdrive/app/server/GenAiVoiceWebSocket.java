@@ -15,6 +15,7 @@ import com.overdrive.app.genai.RealtimeConnectStats;
 import com.overdrive.app.genai.VoiceActionTokens;
 import com.overdrive.app.logging.DaemonLogger;
 import com.overdrive.app.voice.VoiceAssistantConfig;
+import com.overdrive.app.voice.daemon.VoiceConfirmations;
 import com.overdrive.app.voice.daemon.VoiceIntentExecutor;
 import com.overdrive.app.server.WebSocketFrames.Frame;
 import com.overdrive.app.server.WebSocketFrames.IdleReadTimeout;
@@ -2115,6 +2116,7 @@ public final class GenAiVoiceWebSocket {
                     return;
                 }
                 if ("input_audio_buffer.speech_started".equals(type)) {
+                    VoiceConfirmations.driverTurn(sessionId);
                     speechStarts++;
                     endOfSpeechAt = 0;
                     boolean bargeIn = openAiResponseActive;
@@ -2379,6 +2381,11 @@ public final class GenAiVoiceWebSocket {
                 JSONObject content = event.optJSONObject(
                         "serverContent");
                 if (content == null) return;
+                // Gemini's own turn ended, or the driver cut it short: either way the driver has the floor.
+                // Its transcripts can come too late to tell.
+                if (content.optBoolean("interrupted", false) || content.optBoolean("turnComplete", false)) {
+                    VoiceConfirmations.driverTurn(sessionId);
+                }
                 if (content.optBoolean("interrupted", false)) {
                     interruptions++;
                     noteUserSpeech();

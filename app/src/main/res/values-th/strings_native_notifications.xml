@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="notif_channel_roadsense_overlay">ป้ายลอย RoadSense</string>
+    <string name="notif_roadsense_overlay_text">กำลังแสดงคำเตือนอันตรายบนหน้าจอ</string>
+    <string name="notif_channel_roadsense_imu">เซ็นเซอร์ตรวจจับการเคลื่อนไหวของ RoadSense</string>
+    <string name="notif_roadsense_imu_text">กำลังตรวจจับสภาพถนน</string>
+    <string name="notif_channel_onscreen_messages">ข้อความบนหน้าจอ</string>
+    <string name="notif_onscreen_message_title">ข้อความบนหน้าจอ</string>
+    <string name="notif_channel_parked_impact">การเฝ้าระวังแรงกระแทกขณะจอด</string>
+    <string name="notif_parked_impact_title">ระบบเฝ้าระวัง</string>
+    <string name="notif_parked_impact_text">กำลังเฝ้าระวังแรงกระแทกขณะจอดรถ</string>
+    <string name="notif_channel_proximity_collector">การล็อกตามระยะใกล้</string>
+    <string name="notif_proximity_collector_title">ระยะใกล้</string>
+    <string name="notif_proximity_collector_text">กำลังตรวจหาโทรศัพท์ของคุณขณะจอดรถ</string>
+    <string name="notif_network_hotspot">เครือข่ายและ Hotspot</string>
+    <string name="notif_channel_media_playback">การเล่นสื่อ</string>
+    <string name="notif_roadsense_chime_title">คำเตือนจาก RoadSense</string>
+    <string name="notif_roadsense_chime_text">กำลังเล่นเสียงเตือนเพื่อความปลอดภัย</string>
+    <string name="notif_channel_location">บริการระบุตำแหน่ง</string>
+    <string name="notif_channel_location_desc">การติดตาม GPS สำหรับระบบเฝ้าระวัง</string>
+    <string name="notif_location_title">กำลังระบุตำแหน่ง</string>
+    <string name="notif_location_text">กำลังติดตามตำแหน่ง GPS</string>
+    <string name="notif_vehicle_control">ควบคุมรถ</string>
+    <string name="notif_media_title">กำลังเล่นเสียง</string>
+    <string name="notif_media_text">ระบบอัตโนมัติของ OverDrive</string>
+    <string name="notif_channel_keepalive">บริการเบื้องหลัง</string>
+    <string name="notif_channel_keepalive_desc">ช่วยให้บริการเบื้องหลังของ OverDrive ทำงานต่อเนื่อง</string>
+    <string name="notif_channel_summary">สถานะระบบ OverDrive</string>
+    <string name="notif_channel_summary_desc">แถวสถานะรวมของบริการเบื้องหลังของ OverDrive</string>
+    <string name="notif_channel_remote_voice">เสียงจากระยะไกล</string>
+    <string name="notif_channel_status_overlay">แถบสถานะ</string>
+    <string name="notif_channel_status_overlay_desc">แถบสถานะการบันทึกและการเดินทาง</string>
+</resources>

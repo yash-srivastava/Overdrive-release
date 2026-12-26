@@ -10,7 +10,7 @@
     <title data-i18n="about.page_title">About — OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
     <script src="../shared/theme.js?v=15"></script>
-    <script src="../shared/app-shell.js?v=42"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <link rel="manifest" href="/manifest.json">
@@ -470,6 +470,29 @@
                          Rendered by backup-flow.js into #backupMount. -->
                     <div id="backupMount"></div>
 
+                    <section class="about-section" id="screenshotPrivacySection" hidden>
+                        <h3 class="about-subhead"><label id="screenshotPrivacyTitle" for="screenshotPrivacyToggle" data-i18n="about.screenshot_privacy_title">Screenshot privacy mode</label></h3>
+                        <p class="about-section-sub" id="screenshotPrivacyHint" data-i18n="about.screenshot_privacy_hint">Adds a fuzzy cover over sensitive information in the native and web interfaces. This is a visual aid; always review screenshots before sharing.</p>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="screenshotPrivacyToggle" disabled aria-labelledby="screenshotPrivacyTitle" aria-describedby="screenshotPrivacyHint screenshotPrivacyStatus">
+                            <span class="toggle-slider"></span>
+                        </label>
+                        <p class="about-section-sub" id="screenshotPrivacyStatus" role="status"></p>
+                    </section>
+
+                    <section class="about-section" id="logLevelSection" hidden>
+                        <h3 class="about-subhead"><label for="logLevelSelect" data-i18n="logs.level_title">Log detail</label></h3>
+                        <p class="about-section-sub" data-i18n="logs.level_hint">How much OverDrive writes to its logs. Some background services use a new setting only after a restart.</p>
+                        <select id="logLevelSelect" class="select-control" disabled aria-describedby="logLevelNote logLevelStatus">
+                            <option value="DEBUG" data-i18n="logs.level_debug">Debug</option>
+                            <option value="INFO" data-i18n="logs.level_info">Info</option>
+                            <option value="WARN" data-i18n="logs.level_warn">Warnings</option>
+                            <option value="ERROR" data-i18n="logs.level_error">Errors</option>
+                        </select>
+                        <p class="about-section-sub" id="logLevelNote"></p>
+                        <p class="about-section-sub" id="logLevelStatus" role="status"></p>
+                    </section>
+
                     <!-- Diagnostics: per-daemon log send. Hidden unless the
                          backend reports log upload is available (braveheart
                          build). Populated by send-logs.js. -->
@@ -558,7 +581,8 @@
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <script src="../shared/backup-flow.js?v=8"></script>
-    <script src="../shared/send-logs.js?v=9"></script>
+    <script src="../shared/send-logs.js?v=11"></script>
+    <script src="../shared/screenshot-privacy-settings.js?v=2"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

@@ -32,6 +32,7 @@ import java.util.function.BooleanSupplier;
 import okhttp3.Call;
 import okhttp3.ConnectionPool;
 import okhttp3.Dispatcher;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -107,12 +108,18 @@ public final class GenAiRuntime implements Closeable {
             + "answer it, say so in one sentence.";
     // The search guide lists it as supporting web_search; used only when the configured
     // text model has rejected the tool.
-    private static final String WEB_SEARCH_FALLBACK_MODEL = "gpt-4.1-mini";
+    static final String WEB_SEARCH_FALLBACK_MODEL = "gpt-4.1-mini";
     private static final long WEB_SEARCH_TIMEOUT_MS = 20_000;
+    // The owner's own search server: a short call, within the voice turn's silence limit.
+    private static final long SEARXNG_TIMEOUT_MS = 10_000;
+    static final int MAX_SEARXNG_RESULTS = 6;
+    private static final int MAX_SEARXNG_ANSWERS = 2;
+    private static final int MAX_SEARXNG_TITLE_CHARS = 120;
+    private static final int MAX_SEARXNG_TEXT_CHARS = 300;
     private static final int MAX_WEB_SEARCH_ANSWER_CHARS = 1200;
-    // Free-tier keys get Google Search only on the 2.5 Flash family (one shared daily allowance);
-    // Gemini 3 and later have none there. Tried in order.
-    static final String[] GEMINI_SEARCH_MODELS = {"gemini-2.5-flash-lite", "gemini-2.5-flash"};
+    // 2.5 Flash-Lite still has free Google Search, but only for keys that used 2.5 before. Newer
+    // keys go on to 3.5 Flash-Lite, where search needs billing. Tried in order.
+    static final String[] GEMINI_SEARCH_MODELS = {"gemini-2.5-flash-lite", "gemini-3.5-flash-lite"};
     // Within the hands-free client's 12 s silence limit (VoiceEngine.CLOUD_STALL_MS).
     static final long GEMINI_SEARCH_BUDGET_MS = 10_000;
     static final long GEMINI_SEARCH_MIN_ATTEMPT_MS = 2_000;
@@ -573,14 +580,22 @@ public final class GenAiRuntime implements Closeable {
     }
 
     /**
-     * One web search for a realtime session through OpenAI's own search tool — the Realtime
-     * API accepts only function and MCP tools. Uses the configured text model, retried once
-     * on {@link #WEB_SEARCH_FALLBACK_MODEL} when that model rejects the tool. Gemini keys
-     * search with Google Search grounding instead ({@link #geminiWebSearch}).
+     * One web search for a realtime session, on the configured text provider. The search itself
+     * is in {@link #webSearch(GenAiConfig, String, Cancellation)}.
      */
     public JSONObject webSearch(String query, Cancellation cancellation)
             throws GenAiException {
-        GenAiConfig config = GenAiConfig.fromUnifiedConfig();
+        return webSearch(GenAiConfig.fromUnifiedConfig(), query, cancellation);
+    }
+
+    /**
+     * One web search through OpenAI's own search tool — the Realtime API accepts only function
+     * and MCP tools — with {@code config}'s text model, retried once on
+     * {@link #WEB_SEARCH_FALLBACK_MODEL} when that model rejects the tool. Gemini keys search
+     * with Google Search grounding instead ({@link #geminiWebSearch}).
+     */
+    private JSONObject webSearch(GenAiConfig config, String query, Cancellation cancellation)
+            throws GenAiException {
         if (config.enabled && config.isConfigured()
                 && GenAiConfig.PROVIDER_GEMINI.equals(config.provider)) {
             return geminiWebSearch(config, query, cancellation);
@@ -671,7 +686,8 @@ public final class GenAiRuntime implements Closeable {
         if (last.status == 429) {
             try {
                 return new JSONObject().put("status", "failed")
-                        .put("detail", "The free web search allowance of this API key is used up for now.");
+                        .put("detail", "This API key has no web search allowance left for now, "
+                                + "or needs billing for web search.");
             } catch (Exception e) {
                 throw last;
             }
@@ -950,14 +966,25 @@ public final class GenAiRuntime implements Closeable {
                 .post(RequestBody.create(providerRequest.body.toString(), JSON));
         addAuthentication(config, request);
         addCustomHeaders(config, request);
+        return executeRequest(request.build(), requestGeneration, cancellation,
+                callTimeoutMs, (httpStatus, parsed) -> providerRefusal(
+                        mapProviderStatus(httpStatus), parsed, httpStatus, config.apiKey));
+    }
 
+    /**
+     * The shared one-call path of {@link #execute} and {@link #searxngSearch}: the request is
+     * already built, so only its headers differ. {@code statuses} reads a non-2xx answer.
+     */
+    private JSONObject executeRequest(Request request,
+            long requestGeneration, Cancellation cancellation, long callTimeoutMs,
+            StatusMapper statuses) throws GenAiException {
         Call call;
         synchronized (clientLock) {
             ensureGenerationMatches(requestGeneration);
             if (cancellation != null && cancellation.isCancelled()) {
                 throw cancelledException();
             }
-            call = getOrCreateClientLocked().newCall(request.build());
+            call = getOrCreateClientLocked().newCall(request);
             if (callTimeoutMs > 0) {
                 call.timeout().timeout(callTimeoutMs, TimeUnit.MILLISECONDS);
             }
@@ -972,8 +999,7 @@ public final class GenAiRuntime implements Closeable {
             String raw = readBoundedBody(response.body());
             JSONObject parsed = parseObject(raw);
             if (!response.isSuccessful()) {
-                throw providerRefusal(mapProviderStatus(response.code()),
-                        parsed, response.code(), config.apiKey);
+                throw statuses.refusal(response.code(), parsed);
             }
             if (parsed == null) {
                 throw failure(503, "invalid_provider_response", "err_invalid_json",
@@ -1063,6 +1089,165 @@ public final class GenAiRuntime implements Closeable {
         return execute(base, new ProviderRequest(
                         endpoint(base.baseUrl, "/v1/chat/completions"), payload),
                 generation.get(), cancellation, 45_000L);
+    }
+
+    /** One web search for cloud voice, sent only to the owner's search provider with its own key. */
+    public JSONObject cloudWebSearch(String query, Cancellation cancellation)
+            throws GenAiException {
+        GenAiConfig config = requireCloudVoiceConfig();
+        CloudSearchSettings search = config.cloudVoice.search;
+        if (CloudSearchSettings.PROVIDER_SEARXNG.equals(search.provider)) {
+            if (!search.isConfigured()) {
+                throw new GenAiException(409, "web_search_unavailable",
+                        "Web search is not set up.");
+            }
+            return searxngSearch(search.baseUrl, query, cancellation);
+        }
+        GenAiConfig target = config.searchTarget();
+        if (target == null) {
+            throw new GenAiException(409, "web_search_unavailable",
+                    "Web search is not set up.");
+        }
+        return webSearch(target, query, cancellation);
+    }
+
+    /**
+     * One search on the owner's own SearXNG server: a plain GET with no key and no custom
+     * header, so nothing of the AI provider crosses to it. A search server answers as
+     * {@link #searxngResult}.
+     */
+    JSONObject searxngSearch(String baseUrl, String query, Cancellation cancellation)
+            throws GenAiException {
+        Request request;
+        try {
+            String root = baseUrl == null ? "" : baseUrl.trim();
+            while (root.endsWith("/")) root = root.substring(0, root.length() - 1);
+            HttpUrl base = HttpUrl.parse(root);
+            if (base == null) {
+                throw new GenAiException(400, "invalid_request",
+                        "The search server address is invalid.");
+            }
+            HttpUrl url = base.newBuilder()
+                    .addPathSegment("search")
+                    .addQueryParameter("q", query == null ? "" : query)
+                    .addQueryParameter("format", "json")
+                    .build();
+            request = new Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/json")
+                    .header("User-Agent", "OverDrive/GenAI")
+                    .get()
+                    .build();
+        } catch (GenAiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new GenAiException(400, "invalid_request",
+                    "The search server address is invalid.");
+        }
+        return searxngResult(executeRequest(request, generation.get(), cancellation,
+                SEARXNG_TIMEOUT_MS, (httpStatus, parsed) -> searxngRefusal(httpStatus)));
+    }
+
+    /** How a call's non-2xx answer is read: the AI providers and SearXNG differ. */
+    private interface StatusMapper {
+        GenAiException refusal(int httpStatus, JSONObject parsed);
+    }
+
+    /** The search server's own refusals; it has no key, so a 403 is JSON turned off. */
+    private static GenAiException searxngRefusal(int httpStatus) {
+        if (httpStatus == 403) {
+            return new GenAiException(503, "search_server_json_off",
+                    "The search server does not allow JSON results.");
+        }
+        if (httpStatus == 429) {
+            return new GenAiException(429, "search_server_busy",
+                    "The search server is limiting requests.");
+        }
+        return new GenAiException(503, "provider_error",
+                "The search server returned an error.");
+    }
+
+    /**
+     * The spoken shape of a SearXNG reply: at most six results with their title, site, text
+     * and date, plus at most two direct answers. A result with neither title nor text is
+     * dropped; nothing usable is a "no_result". The shapes come from the search server, so
+     * every text is trimmed and bounded before it is spoken.
+     */
+    static JSONObject searxngResult(JSONObject response) throws GenAiException {
+        JSONArray results = new JSONArray();
+        JSONArray answers = new JSONArray();
+        try {
+            JSONArray rawResults = response == null ? null : response.optJSONArray("results");
+            for (int i = 0; rawResults != null && i < rawResults.length()
+                    && results.length() < MAX_SEARXNG_RESULTS; i++) {
+                JSONObject raw = rawResults.optJSONObject(i);
+                if (raw == null) continue;
+                String title = searxngText(str(raw, "title"));
+                String text = searxngText(str(raw, "content"));
+                if (title.isEmpty() && text.isEmpty()) continue;
+                JSONObject result = new JSONObject();
+                result.put("title", bound(title, MAX_SEARXNG_TITLE_CHARS));
+                String site = searxngSite(str(raw, "url"));
+                if (!site.isEmpty()) result.put("site", site);
+                result.put("text", bound(text, MAX_SEARXNG_TEXT_CHARS));
+                String date = str(raw, "publishedDate").trim();
+                if (!date.isEmpty()) {
+                    result.put("date", date.length() <= 10 ? date : date.substring(0, 10));
+                }
+                results.put(result);
+            }
+            JSONArray rawAnswers = response == null ? null : response.optJSONArray("answers");
+            for (int i = 0; rawAnswers != null && i < rawAnswers.length()
+                    && answers.length() < MAX_SEARXNG_ANSWERS; i++) {
+                Object raw = rawAnswers.opt(i);
+                String answer = "";
+                if (raw instanceof JSONObject) {
+                    answer = searxngText(str((JSONObject) raw, "answer"));
+                } else if (raw != null && !JSONObject.NULL.equals(raw)) {
+                    answer = searxngText(String.valueOf(raw));
+                }
+                if (!answer.isEmpty()) {
+                    answers.put(bound(answer, MAX_SEARXNG_TEXT_CHARS));
+                }
+            }
+        } catch (Exception e) {
+            throw new GenAiException(500, "response_build_failed",
+                    "Could not build the search result.");
+        }
+        try {
+            // An answer on its own is still useful, so only nothing at all is a no_result.
+            if (results.length() == 0 && answers.length() == 0) {
+                return new JSONObject().put("status", "no_result")
+                        .put("detail", "The search found nothing useful.");
+            }
+            JSONObject out = new JSONObject().put("status", "ok").put("results", results);
+            if (answers.length() > 0) out.put("answers", answers);
+            return out;
+        } catch (Exception e) {
+            throw new GenAiException(500, "response_build_failed",
+                    "Could not build the search result.");
+        }
+    }
+
+    /** Whitespace collapsed and trimmed; JSON null is "". */
+    private static String searxngText(String raw) {
+        return raw == null ? "" : raw.replaceAll("\\s+", " ").trim();
+    }
+
+    /** The host of a result URL, without "www."; "" when it cannot be read. */
+    private static String searxngSite(String raw) {
+        String host = hostOf(raw == null ? null : raw.trim());
+        if (host == null || host.isEmpty()) return "";
+        host = host.toLowerCase(java.util.Locale.ROOT);
+        return host.startsWith("www.") ? host.substring(4) : host;
+    }
+
+    /** At most {@code max} chars, never splitting a surrogate pair. */
+    private static String bound(String text, int max) {
+        if (text == null || text.length() <= max) return text == null ? "" : text;
+        int end = max;
+        if (Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        return text.substring(0, end);
     }
 
     /** Cloud voice must be ready before a speech call; the same not-configured failure as text. */
@@ -1394,14 +1579,6 @@ public final class GenAiRuntime implements Closeable {
                 request.header(name, value);
             }
         }
-    }
-
-    private ProviderRequest buildProviderRequest(
-            GenAiConfig config, JSONArray messages, String instructions,
-            boolean stream, String schemaName, JSONObject schema)
-            throws GenAiException {
-        return buildProviderRequest(config, messages, instructions, stream,
-                schemaName, schema, false, false, null);
     }
 
     /**

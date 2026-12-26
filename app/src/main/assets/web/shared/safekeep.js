@@ -65,6 +65,8 @@ window.SK = (function () {
     var t = window.SafeKeepCommon.t;
     var fmtBytes = window.SafeKeepCommon.fmtBytes;
     var reasonText = window.SafeKeepCommon.reasonText;
+    var statusReason = window.SafeKeepCommon.statusReason;
+    var retryText = window.SafeKeepCommon.retryText;
 
     // ── utilities ───────────────────────────────────────────────────────────
 
@@ -484,7 +486,7 @@ window.SK = (function () {
         if (master && !state.busy) master.checked = on;
         var badge = $('skBadge');
         var anyBad = false;
-        (s.destinations || []).forEach(function (d) { if (d.state === 'needs_auth' || d.state === 'quota_full') anyBad = true; });
+        (s.destinations || []).forEach(function (d) { if (d.state === 'needs_auth' || d.state === 'quota_full' || d.state === 'auth_retry') anyBad = true; });
         if (badge) {
             badge.className = 'status-badge ' + (!on ? 'inactive' : (anyBad ? 'errored' : 'active'));
             badge.textContent = !on ? t('safekeep.badge_off', 'OFF') : (anyBad ? t('safekeep.badge_attention', 'CHECK') : t('safekeep.badge_on', 'ON'));
@@ -511,7 +513,7 @@ window.SK = (function () {
         else { label = t('safekeep.st_idle', 'Up to date'); dotCls = 'connected'; }
         dot.className = 'status-dot ' + dotCls;
         text.textContent = label;
-        var r = s.reason ? reasonText(s.reason) : '';
+        var r = s.reason ? statusReason(s, s.reason) : '';
         if (!r && s.lastOkAt) r = t('safekeep.last_upload', 'Last upload {ago}', { ago: fmtAgo(s.lastOkAt) });
         reason.textContent = r;
 
@@ -843,6 +845,10 @@ window.SK = (function () {
                     relink ? t('safekeep.simple_signin_btn', 'Sign in again') : t('safekeep.simple_fix_conn', 'Fix connection'),
                     (function (id) { return function () { if (relink) reconnect(id); else editDest(id); }; })(d.id)];
             }
+            if (st.state === 'auth_retry') {
+                return [statusReason(s, 'auth_retry', st), t('safekeep.simple_fix_conn', 'Fix connection'),
+                    (function (id) { return function () { editDest(id); }; })(d.id)];
+            }
             if (st.state === 'quota_full') return [t('safekeep.simple_full', '{name} is full. Free up space there to keep copying.', { name: d.name }), '', null];
         }
         if (s.paused) return [t('safekeep.simple_paused_note', 'Nothing is copied while paused.'), t('safekeep.simple_resume', 'Resume'), resume];
@@ -877,7 +883,7 @@ window.SK = (function () {
             return plural('simple_copying', n, ['Copying {count} file.', 'Copying {count} files.']);
         }
         if (s.state === 'waiting' || pending) {
-            var r = s.reason ? reasonText(s.reason) : '';
+            var r = s.reason ? statusReason(s, s.reason) : '';
             if (!r || r === String(s.reason).replace(/_/g, ' ')) return t('safekeep.simple_waiting', 'Waiting. It will continue by itself.');
             if (WIFI_REASONS[s.reason] && mobileMode() === 'off' && mobileAllowed() && simplePending) return t('safekeep.simple_wifi_hint', '{reason}. Turn on mobile data below to copy sooner.', { reason: r });
             return r;
@@ -965,8 +971,11 @@ window.SK = (function () {
             if (d.encryption && d.encryption.mode === 'age') meta.push(t('safekeep.encrypted', 'Encrypted'));
             if (d.enabled === false) meta.push(t('safekeep.disabled', 'Disabled'));
             else if (st.state === 'needs_auth') meta.push(t('safekeep.needs_auth', 'Sign-in expired'));
+            else if (st.state === 'auth_retry') meta.push(reasonText('auth_retry'));
             else if (st.state === 'quota_full') meta.push(t('safekeep.full', 'Storage full'));
             else if (st.lastOkAt) meta.push(t('safekeep.last_upload', 'Last upload {ago}', { ago: fmtAgo(st.lastOkAt) }));
+            var retry = retryText(st);
+            if (retry) meta.push(retry);
             h += '<div class="safe-zone-row' + (ok ? '' : ' is-disabled') + '">'
                 + '<span class="safe-zone-indicator ' + (ok ? 'is-enabled' : 'is-disabled') + '" aria-hidden="true"></span>'
                 + '<div class="safe-zone-info"><div class="safe-zone-name">' + esc(d.name) + '</div>'
@@ -1279,6 +1288,7 @@ window.SK = (function () {
             network: t('safekeep.test_failed_network', 'Could not reach the storage.'),
             timeout: t('safekeep.test_failed_timeout', 'The storage did not answer in time.'),
             auth_expired: t('safekeep.r_needs_auth', 'Sign-in expired — reconnect the storage'),
+            auth_retry: t('safekeep.r_auth_retry', 'SFTP login rejected — will retry automatically'),
             quota_full: t('safekeep.r_quota_full', 'Storage is full'),
             rate_limited: t('safekeep.test_failed_rate_limited', 'The storage asked to slow down. Try again in a few minutes.'),
             permanent: t('safekeep.test_failed_refused', 'The storage refused the test file.'),

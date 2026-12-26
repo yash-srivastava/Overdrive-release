@@ -2120,10 +2120,12 @@ BYD.roadSense = {
         };
         // Another app's cluster layout is selected: sessions leave it, turning the switch off and on replaces it.
         const foreign = barsOn && c.state === 'notInstalled' && c.reason === 'foreign_carrier';
+        const noLink = c.state === 'error' && c.reason === 'no_cluster_link';
         let line = c.busy ? ['road_sense.map_cluster_bars_working', 'Setting up the cluster\u2026']
             : (!barsOn && !c.restartRecommended) ? ['road_sense.map_cluster_bars_off', 'Off \u00b7 the BYD top and bottom bars stay']
             : foreign ? ['road_sense.map_cluster_bars_foreign', 'Another app\u2019s cluster layout is selected \u00b7 turn Full cluster off and on again to use OverDrive\u2019s']
             : (c.restartRecommended && c.state !== 'pendingRestart') ? ['road_sense.map_cluster_bars_restored', 'BYD cluster restored \u00b7 restart the cluster to finish']
+            : noLink ? ['road_sense.map_cluster_bars_no_link', 'Not available \u00b7 the head unit has no connection to this car\u2019s cluster']
             : (lines[c.state] || lines.unknown);
         const status = document.getElementById('rsClusterBarsStatus');
         if (status) {

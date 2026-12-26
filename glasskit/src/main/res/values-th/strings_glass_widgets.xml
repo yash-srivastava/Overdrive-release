@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="glass_channel_name">Widget ซ้อนบนหน้าจอ</string>
-    <string name="glass_notif_title">Widget</string>
-    <string name="glass_notif_text">กำลังแสดง Widget ซ้อนบนหน้าจอ</string>
+    <string name="glass_channel_name">วิดเจ็ตซ้อนบนหน้าจอ</string>
+    <string name="glass_notif_title">วิดเจ็ต</string>
+    <string name="glass_notif_text">กำลังแสดงวิดเจ็ตซ้อนบนหน้าจอ</string>
     <string name="glass_shortcut_n">ทางลัด %1$d</string>
-    <string name="glass_w_widget">Widget</string>
+    <string name="glass_w_widget">วิดเจ็ต</string>
     <string name="glass_w_battery">แบตเตอรี่และระยะทางวิ่ง</string>
     <string name="glass_w_charging">การชาร์จ</string>
     <string name="glass_w_trip">การเดินทางขณะนี้</string>
@@ -21,21 +21,21 @@
     <string name="glass_tpl_speed_power">ความเร็วและกำลังไฟ</string>
     <string name="glass_tpl_efficiency">ประสิทธิภาพการเดินทาง</string>
     <string name="glass_tpl_battery_rebuilt">เซลล์แบตเตอรี่</string>
-    <string name="glass_arrange_title">แก้ไข Widget</string>
+    <string name="glass_arrange_title">แก้ไขวิดเจ็ต</string>
     <string name="glass_arrange_hint">ลากเพื่อย้าย · ดึงมุมหรือใช้สองนิ้วเพื่อปรับขนาด</string>
-    <string name="glass_arrange_add">เพิ่ม Widget</string>
+    <string name="glass_arrange_add">เพิ่มวิดเจ็ต</string>
     <string name="glass_arrange_reset">รีเซ็ต</string>
     <string name="glass_arrange_done">เสร็จสิ้น</string>
-    <string name="glass_tray_title">เพิ่ม Widget</string>
+    <string name="glass_tray_title">เพิ่มวิดเจ็ต</string>
     <string name="glass_tray_drop">ปล่อยเพื่อนำออกจากหน้าจอ</string>
     <string name="glass_tray_hint">แตะเพื่อเพิ่ม หรือลากไปยังตำแหน่งที่ต้องการ</string>
-    <string name="glass_tray_all_shown">แสดง Widget ครบทุกรายการแล้ว</string>
+    <string name="glass_tray_all_shown">แสดงวิดเจ็ตครบทุกรายการแล้ว</string>
     <string name="glass_range_calibrated">ระยะทางวิ่งที่ปรับตามการขับขี่</string>
     <string name="glass_range_total">ระยะทางวิ่งรวม</string>
     <string name="glass_range">ระยะทางวิ่ง</string>
-    <string name="glass_refuel_soon">ควรเติมน้ำมันเร็วๆ นี้</string>
+    <string name="glass_refuel_soon">ควรเติมน้ำมันเร็ว ๆ นี้</string>
     <string name="glass_soc_very_low">%1$s · ต่ำมาก</string>
-    <string name="glass_soc_charge_soon">%1$s · ควรชาร์จเร็วๆ นี้</string>
+    <string name="glass_soc_charge_soon">%1$s · ควรชาร์จเร็ว ๆ นี้</string>
     <string name="glass_soc_car_range">%1$s · รถแสดง %2$d %3$s</string>
     <string name="glass_battery_pct">แบตเตอรี่ %1$s</string>
     <string name="glass_not_charging">ไม่ได้ชาร์จ</string>
@@ -74,7 +74,7 @@
     <string name="glass_power">กำลังไฟ</string>
     <string name="glass_regen">คืนพลังงาน</string>
     <string name="glass_speed">ความเร็ว</string>
-    <string name="glass_now">ตอนนี้</string>
+    <string name="glass_now">ขณะนี้</string>
     <string name="glass_dyn_regen">คืนพลังงาน</string>
     <string name="glass_dyn_drive">ขับเคลื่อน</string>
     <string name="glass_dyn_accelerator">คันเร่ง</string>
@@ -101,7 +101,7 @@
     <string name="glass_state_hybrid">เครื่องยนต์ + แบตเตอรี่</string>
     <string name="glass_state_charging">กำลังชาร์จ</string>
     <string name="glass_state_parked">จอดอยู่</string>
-    <string name="glass_state_coasting">ปล่อยไหล</string>
+    <string name="glass_state_coasting">วิ่งปล่อยไหล</string>
     <string name="glass_tyre_sensor_offline">เซ็นเซอร์ยางออฟไลน์</string>
     <string name="glass_tyres_low_n">ลมยางต่ำ %1$d เส้น</string>
     <string name="glass_tyres_high_n">ลมยางสูง %1$d เส้น</string>

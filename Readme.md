@@ -135,7 +135,12 @@ the full backup page. The card is hidden and stops polling when SafeKeep is off.
 Queued backups waiting for connectivity are re-planned when the active network route changes;
 local-network destinations still need a reachable local route or VPN. When a destination can't be
 reached, SafeKeep waits longer between tries, up to 10 minutes. It tries again at once when the
-network changes or when you start an upload yourself.
+network changes or when you start an upload yourself. The Dashboard and SafeKeep page
+distinguish a connection problem from a generic retry wait. If the storage refuses a
+connection, check its address, listening port and firewall from the head unit.
+If an SFTP server refuses the login, queued backups stay and SafeKeep tries again after an hour.
+A successful connection test starts them sooner. If the login is still refused then, you get a
+notification. The Dashboard and SafeKeep page show when the next try is due.
 
 ### SafeKeep SMB backups
 
@@ -536,25 +541,25 @@ Every line is checked before it ships (placeholders like `{name}` and `%s`, bran
 
 | Language | Translated | Sheet |
 |---|---|---|
-| العربية (Arabic) | 57% | [OverDrive-ar.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ar.xlsx) |
-| 简体中文 (Chinese, Simplified) | 88% | [OverDrive-zh-CN.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-CN.xlsx) |
-| 繁體中文 (Chinese, Traditional) | 86% | [OverDrive-zh-TW.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-TW.xlsx) |
+| العربية (Arabic) | 56% | [OverDrive-ar.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ar.xlsx) |
+| 简体中文 (Chinese, Simplified) | 87% | [OverDrive-zh-CN.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-CN.xlsx) |
+| 繁體中文 (Chinese, Traditional) | 85% | [OverDrive-zh-TW.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-zh-TW.xlsx) |
 | Čeština (Czech) | 25% | [OverDrive-cs.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-cs.xlsx) |
-| Nederlands (Dutch) | 62% | [OverDrive-nl.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-nl.xlsx) |
-| Français (French) | 83% | [OverDrive-fr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-fr.xlsx) |
-| Deutsch (German) | 85% | [OverDrive-de.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-de.xlsx) |
-| עברית (Hebrew) | 88% | [OverDrive-he.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-he.xlsx) |
+| Nederlands (Dutch) | 61% | [OverDrive-nl.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-nl.xlsx) |
+| Français (French) | 82% | [OverDrive-fr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-fr.xlsx) |
+| Deutsch (German) | 84% | [OverDrive-de.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-de.xlsx) |
+| עברית (Hebrew) | 86% | [OverDrive-he.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-he.xlsx) |
 | हिन्दी (Hindi) | 32% | [OverDrive-hi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-hi.xlsx) |
-| Italiano (Italian) | 93% | [OverDrive-it.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-it.xlsx) |
-| 日本語 (Japanese) | 33% | [OverDrive-ja.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ja.xlsx) |
-| 한국어 (Korean) | 83% | [OverDrive-ko.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ko.xlsx) |
+| Italiano (Italian) | 92% | [OverDrive-it.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-it.xlsx) |
+| 日本語 (Japanese) | 32% | [OverDrive-ja.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ja.xlsx) |
+| 한국어 (Korean) | 99% | [OverDrive-ko.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ko.xlsx) |
 | Norsk bokmål (Norwegian) | 32% | [OverDrive-nb.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-nb.xlsx) |
-| Português (Portuguese, Brazil) | 80% | [OverDrive-pt-BR.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-pt-BR.xlsx) |
-| Русский (Russian) | 98% | [OverDrive-ru.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ru.xlsx) |
-| Español (Spanish) | 91% | [OverDrive-es.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-es.xlsx) |
-| ไทย (Thai) | 72% | [OverDrive-th.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-th.xlsx) |
+| Português (Portuguese, Brazil) | 79% | [OverDrive-pt-BR.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-pt-BR.xlsx) |
+| Русский (Russian) | 96% | [OverDrive-ru.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-ru.xlsx) |
+| Español (Spanish) | 89% | [OverDrive-es.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-es.xlsx) |
+| ไทย (Thai) | 88% | [OverDrive-th.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-th.xlsx) |
 | Türkçe (Turkish) | 42% | [OverDrive-tr.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-tr.xlsx) |
-| Tiếng Việt (Vietnamese) | 63% | [OverDrive-vi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-vi.xlsx) |
+| Tiếng Việt (Vietnamese) | 62% | [OverDrive-vi.xlsx](https://github.com/yash-srivastava/Overdrive-release/releases/download/translations/OverDrive-vi.xlsx) |
 
 Developers can still send pull requests on the language files: `app/src/main/assets/web/i18n/<lang>.json`, `app/src/main/assets/server-i18n/<lang>.json` and `app/src/main/res/values-<lang>/`.
 
@@ -574,6 +579,82 @@ Developers can still send pull requests on the language files: `app/src/main/ass
 
 The latest releases in full, then earlier highlights. APKs and per-release notes are on
 [GitHub Releases](https://github.com/yash-srivastava/Overdrive-release/releases).
+
+### v74.1: Cluster Layouts That Switch by Themselves, Range at Your Driving & Calls That Stay on Your Phone
+
+#### 🎛️ Custom Layouts
+
+- **Layouts that switch by themselves** — Automations, steering-wheel keys and launcher shortcuts can now show any cluster layout or one of your own dashboards, and turn Custom Layouts on or off. For example: Navigator when a route starts, Horizon when it ends.
+- **App DPI for map apps** — Choose how large a map app draws on the cluster. A lower number shows more of the map, a higher one makes text and buttons bigger.
+- **DiLink 3** — The live copy of the cluster's map app works on the centre screen again, so you can use the map from there.
+
+#### 🚗 OverDrive Core
+
+- **Calls stay on your phone** — With "Keep calls and music on the phone while parked" on, walking up to the parked car no longer takes the call from your earbuds. Calls come back to the car when it powers on. Experimental, off by default.
+- **Route guidance in automations** — Automations can react when a route starts and when it ends, on the OverDrive map or in Google Maps or Waze on the head unit.
+- **Operating Mode in automations** — When an automation switches to "On Only" after you switch the car off, the head unit can now go to sleep. Until now it stayed awake until the next drive.
+- **Casting on Android 12 and 13** — Stopping a cast no longer keeps other apps from opening or closing.
+- **Seal D50F** — A new switch in the Projection settings tries casting to this cluster. Experimental, off by default: with some car software the picture shows through, with other versions nothing appears.
+- **Tyre temperatures** — They keep updating after the car was parked. On some DiLink 3 cars the old values stayed until the app restarted.
+- **Passenger seatbelt** — If the belt signal flickers over an empty seat, automations no longer fire again and again.
+- **Assistant** — Hands-free web search also works with your own SearXNG server, no key needed. Off by default.
+- **MQTT over Tailscale** — A broker in your Tailscale network no longer waits for WireGuard, and the MQTT page tells you when the Tailscale proxy has to be switched on.
+- **Steering-wheel keys** — Automations show names such as Next track or Volume up instead of internal ids.
+- **SafeKeep** — When an SFTP server refuses the login, uploads try again by themselves after an hour. If it still refuses, you get a notification.
+- **About page in the browser** — Turn on Screenshot privacy mode there too, and choose how much is logged. Shared logs no longer contain your phone's name.
+- **Thai and Korean** — About 6,000 more texts are translated, and the wording is clearer.
+
+#### 🏠 OverDrive Launcher
+
+- **Range at your driving** — The top strip can show the range OverDrive learned from your trips instead of the car's own figure. Turn it on in Customise → Top strip. Off by default.
+
+#### 🙏 Thanks
+
+Thanks to [Obegg](https://github.com/Obegg) for the seatbelt, tyre temperature, SafeKeep and log fixes and the screenshot switch, [K02ncha1K0](https://github.com/K02ncha1K0) for web search with SearXNG and the Thai translation, [kimrui9095-sketch](https://github.com/kimrui9095-sketch) for the Korean translation, [paalkr](https://github.com/paalkr) for the steering-wheel key names and a car test, and [centavodev](https://github.com/centavodev) for three rounds of call tests in the car.
+
+### v74.0: Sound, the New Equalizer for Your Car, Web Search by Voice & 15+ Improvements
+
+#### 🎚️ Sound: The Equalizer for Your Car
+
+Your music, the way you like it. Set it once and it stays, drive after drive. You'll find it in the OverDrive Launcher, and it's off until you turn it on.
+
+- **Draw your sound** — Drag the curve and hear the change while you move. Or keep it simple with Bass, Middle and Treble.
+- **One tap, done** — Pick Bass, Deep bass, Warm, Lively, Voices, Bright or Soft, and save your own next to them.
+- **The best seat is yours** — Tap your seat and the music is aimed at it. Or choose the front, the back or the whole car.
+- **It adjusts itself** — It can even out each song, stay full at low volume, add bass as the road gets louder, make voices clearer and calm loud parts at night. You switch on what you like.
+- **A sound for each app** — One sound for everything, or a different one for your music app, your videos and the radio.
+- **Tuned to your car** — Press Tune. Your car plays a soft hiss for up to half a minute, checks what really comes out of its speakers and corrects it.
+- **Always one tap away** — Open it from the Music card, the dock or a home tile. Modes, automations, steering-wheel keys and the hands-free assistant can change the sound too.
+- **Coming from another equalizer?** — Copy its curve in a few seconds and keep the sound you like.
+- **Good to know** — Changing the sound needs Launcher Pro or the free trial. Aiming and copying work where the car allows it, and Tune works on DiLink 3 so far. Turn Sound off, and your car's own settings are back.
+
+#### 🚗 OverDrive Core
+
+- **Voice with any AI provider** — Ask about the weather where the car is. With your own OpenAI or Gemini key, it can also look things up on the web, such as opening hours, prices or news. Web search is off by default.
+- **Your yes counts** — When the hands-free assistant asks before it does something, such as unlocking the car, it always waits for your own answer.
+- **Safer automatic unlock** — Only an encrypted Bluetooth link counts as your phone now, so another device can't pass for it. Please update if you use automatic unlock.
+- **Recordings** — Show up to 200 clips on a page, select everything that matches your filters with one tap, and stop a long delete halfway.
+- **Trips and charging as a spreadsheet** — Both pages have an Export CSV button for the period you choose.
+- **Sealion 7** — With the April firmware, Custom Layouts and app casts now open on the instrument cluster.
+- **DiLink 5** — The turn signal opens the blind-spot view after every app start.
+- **DiLink 3** — OverDrive now really keeps running after you switch the car off, so Proximity and key fob detection work while it's parked.
+- **SafeKeep** — Uploads go on within seconds after a recording ends, and when SafeKeep has to wait, it says why.
+- **Gemini web search** — It uses a newer model, because Google retired the old one. New keys need billing turned on.
+- **Parking** — A battery level that climbs a little while the car stands unplugged is no longer called charged.
+- **Small fixes** — A slider no longer changes when you scroll past it with your finger, and a long Wi-Fi name stays inside its tile.
+
+#### 🎛️ Custom Layouts
+
+- **Cars without a cluster connection** — When the head unit has no connection to the cluster, Custom Layouts now says so instead of asking you to try again.
+
+#### 🏠 OverDrive Launcher
+
+- **Edit button** — Don't need it? Take it off the top strip under Customise → Top strip. Hold an empty spot on Home to edit instead.
+- **Glass and Clear** — Switching between them shows the clock, gear and range at once.
+
+#### 🙏 Thanks
+
+Thanks to [K02ncha1K0](https://github.com/K02ncha1K0) for weather and web search by voice, [urfankhaliq](https://github.com/urfankhaliq) for the Recordings page, [centavodev](https://github.com/centavodev) for the trips and charging exports and the Wi-Fi tile, [Kiroha](https://github.com/Kiroha) for the sliders, and [Obegg](https://github.com/Obegg) for SafeKeep, the DiLink 3 fix and tidying the build.
 
 ### v73.5: Battery Preheating Without BYD Cloud, One-Page Proximity & Rear View in Reverse
 

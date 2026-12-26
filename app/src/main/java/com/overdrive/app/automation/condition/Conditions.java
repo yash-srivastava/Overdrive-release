@@ -271,6 +271,14 @@ public class Conditions {
                         new Label("idle", "automation.call_idle"),
                         new Label("ringing", "automation.call_ringing"),
                         new Label("offhook", "automation.call_active"))));
+        // A route being navigated, relayed from the app process (RouteEvent): "on" as it starts, "off" as it ends.
+        addCondition(new EventCondition(
+                new Label("routeGuidance", "automation.route_guidance"),
+                "automation.route_guidance_description",
+                new EnumType(
+                        new Label("state", "automation.state"),
+                        new Label("on", "automation.route_running"),
+                        new Label("off", "automation.route_not_running"))));
         addCondition(new EventCondition(
                 new Label("speed", "automation.speed"),
                 "automation.speed_description",

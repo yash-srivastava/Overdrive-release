@@ -346,6 +346,8 @@ data class CardMedia(
     val detail: String? = null,
     /** audiosrc: the host has an audio source picker: the source chip opens it ([CardAction.MEDIA_SOURCE]). */
     val sources: Boolean = false,
+    /** The label of a second chip beside the source's ([CardAction.MEDIA_SOUND]); null: none. */
+    val sound: String? = null,
 )
 
 /** Sentry and its latest event. */

@@ -293,7 +293,7 @@ final class Maintenance {
                 }
                 checkQuota(drv, d, budget);
             } catch (DestError err) {
-                if (err.kind == DestError.Kind.AUTH_EXPIRED) e.setDestState(d.id, "needs_auth", err.getMessage(), 0);
+                if (err.kind == DestError.Kind.AUTH_EXPIRED) e.recordAuthFailure(d.id, err.getMessage(), System.currentTimeMillis());
                 logger.warn("Retention on " + d.id + " stopped: " + err.getMessage());
             } catch (Throwable t) {
                 logger.warn("Retention on " + d.id + " failed: " + t.getMessage());

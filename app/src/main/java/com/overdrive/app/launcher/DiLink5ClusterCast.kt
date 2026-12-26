@@ -16,6 +16,7 @@ import com.overdrive.app.daemon.CameraDaemon
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.launcher.dilink5.cluster.AaosNavigationPresentation
 import com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter
+import com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay
 import com.overdrive.app.launcher.dilink5.cluster.Di5HdmiExperimentDiagnostics
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5HostedProjectionBridge
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionConfig
@@ -28,6 +29,7 @@ import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
 import com.overdrive.app.monitor.AccMonitor
 import com.overdrive.app.monitor.GearMonitor
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession
+import com.overdrive.app.remoteaccess.KeyFobD50fExperiment
 import com.overdrive.app.server.Messages
 import com.overdrive.app.ui.view.AaosMapAreaCheck
 import com.overdrive.app.surveillance.ClusterMirrorController
@@ -50,7 +52,7 @@ private const val DI5_SHARED_DISPLAY_STANDARD =
 private const val DI5_MAP_PACKAGE = "com.overdrive.app"
 private const val DI5_MAP_COMPONENT =
     "com.overdrive.app/.navmap.RoadSenseClusterMapActivity"
-private const val DI5_DEBUG_DISPLAY = "fission_bg_XDJAScreenProjection"
+internal const val DI5_DEBUG_DISPLAY = "fission_bg_XDJAScreenProjection"
 // Custom Layouts finishes itself on its next heartbeat reply (1 s cadence).
 private const val CUSTOM_FINISH_GRACE_MS = 1_500L
 
@@ -269,7 +271,9 @@ object DiLink5ClusterCast {
         } else null
         @Volatile var miniMapBounds: DiLink5ProjectionBounds? = null
         /** Sealion 7: Full asked back while the dash reads another size ([holdInstrumentFull]). */
-        val instrumentHold = InstrumentSizeHold(straight = DiLink5InstrumentFullSession.opensMap())
+        val instrumentHold = InstrumentSizeHold(
+            straight = DiLink5InstrumentFullSession.sizeGoesStraight(), again = DiLink5InstrumentFullSession.opensMap(),
+        )
         val sizeLooks = InstrumentSizeTrace.Looks()
 
         fun customLayoutsPanel() = diLink5CustomLayoutsPanel(
@@ -3634,6 +3638,7 @@ object DiLink5ClusterCast {
         val hidden = mode == InstrumentPicture.HIDDEN
         if (!again) fullAt?.let { InstrumentSizeTrace.lost(live.sizeLooks, it, now, askedAt, hidden) { line -> logger.info(line) } }
         if (!due) return
+        if (live.instrumentHold.steps()) DiLink5InstrumentFullSession.stepSize(context) { isLiveSession(live) }
         val opens = CarPlayClusterArbiter.mayOpenMap(live.generation) && DiLink5InstrumentFullSession.opensMap()
         // Under the lock a stop moves the generation on: no request for Full follows the size it puts back.
         val sent = synchronized(taskMutationLock.lock) {
@@ -4794,7 +4799,12 @@ object DiLink5ClusterCast {
             }
             else -> Unit
         }
-        val preferredName = if (requireShared) readSharedDisplayPreference() else null
+        val onlyDisplay = diLink5OnlyDisplay(topology, D50fClusterDisplay.isAllowed())
+        if (onlyDisplay != null) {
+            logger.info("DI5 cluster cast: D50F test switch on; build=" + projectionIdentityValue(Build.DISPLAY) + ", " +
+                projectionIdentityValue(authoritativeLines?.firstOrNull { it.contains(onlyDisplay, ignoreCase = true) }, 700))
+        }
+        val preferredName = onlyDisplay ?: if (requireShared) readSharedDisplayPreference() else null
         val reclaimed = if (requireShared) recentlyReclaimedDisplayNames() else emptySet()
         if (requireShared && (preferredName != null || reclaimed.isNotEmpty())) {
             logger.info(
@@ -4820,7 +4830,7 @@ object DiLink5ClusterCast {
             ) ?: resolveAuthoritativeProjectionDisplay(manager, preferFull, false)
         }
         if (!canDispatchDiLink5ContainerEnable(preEnableCandidate?.displayId ?: -1)) {
-            diLink5UnresolvedTargetFailureKey(topology, Build.MODEL)?.let { throw ProjectionFailure(it) }
+            if (onlyDisplay == null) diLink5UnresolvedTargetFailureKey(topology, Build.MODEL)?.let { throw ProjectionFailure(it) }
             // Kept as plain English: Custom Layouts matches this text to retry the start.
             throw IllegalStateException(
                 "DI5 projection target was not resolved before container enable"
@@ -4832,6 +4842,8 @@ object DiLink5ClusterCast {
             preEnableTarget.displayId,
         )
         if (!appVisible) {
+            if (onlyDisplay != null) throw ProjectionFailure(
+                "internal_state_failed", "the app could not reach the D50F cluster display; no other way in is known")
             logger.info(
                 "DI5 cluster cast: using direct transport for shell-only target; " +
                     "deferring compositor enable until verified placement"
@@ -4871,7 +4883,7 @@ object DiLink5ClusterCast {
         logger.info(
             "DI5 cluster cast: sendInfo(1000,16)=$commandResult; " +
                     "topology=$topology; targetPolicy=" +
-                    (if (requireShared) "OEM-shared-only" else "DI5-numbered")
+                    (if (onlyDisplay != null) "D50F-only-display" else if (requireShared) "OEM-shared-only" else "DI5-numbered")
         )
         Thread.sleep(CONTAINER_SETTLE_MS)
         if (!isCurrent(expectedGeneration, pkg)) {
@@ -4937,7 +4949,9 @@ object DiLink5ClusterCast {
         config: DiLink5ProjectionConfig,
         appDisplayVisible: Boolean = true,
     ): ProjectionTarget {
-        if (config.initialTransport(appDisplayVisible) == DiLink5ProjectionConfig.Transport.DIRECT) {
+        // On the D50F only a window of the app's own has been seen on the cluster (#2716), whatever way is set.
+        val windowOnly = direct.name.equals(DI5_DEBUG_DISPLAY, ignoreCase = true)
+        if (!windowOnly && config.initialTransport(appDisplayVisible) == DiLink5ProjectionConfig.Transport.DIRECT) {
             return direct
         }
         if (!ClusterFreeformWindow.prepareHostedFreeformState()) {
@@ -5922,6 +5936,13 @@ object DiLink5ClusterCast {
         }
     }
 
+    /** D50F (#2716): a cast an earlier daemon left behind ends now; [recoverAtBoot] ran before the app could be asked. */
+    @JvmStatic
+    fun finishD50fCastAtBoot() {
+        if (!KeyFobD50fExperiment.isD50f()) return
+        operations.execute { if (synchronized(stateLock) { activePackage == null }) recoverPersistedHostedOwnership() }
+    }
+
     private fun prepareHostedOwnershipForAdmission(): Boolean {
         synchronized(stateLock) {
             if (activePackage != null) return true
@@ -6274,6 +6295,10 @@ internal fun diLink5UnresolvedTargetFailureKey(topology: DiLink5ProjectionTopolo
         model.orEmpty().startsWith("D50F", ignoreCase = true)
     ) "cluster_cast_unsupported_d50f" else null
 
+/** The background display itself, where nothing else exists and the owner's test switch [allowed] it (#2716); else null. */
+internal fun diLink5OnlyDisplay(topology: DiLink5ProjectionTopology, allowed: Boolean): String? =
+    if (allowed && topology == DiLink5ProjectionTopology.TRINKET_DEBUG_ONLY) DI5_DEBUG_DISPLAY else null
+
 internal fun shouldForceRestartDiLink5Task(
     locationKnown: Boolean,
     taskId: Int,
@@ -6555,13 +6580,13 @@ internal fun shouldFallbackToHostedAfterDirectFailure(
     definiteFailure: Boolean,
 ): Boolean = transport == "direct" && automatic && !succeeded && definiteFailure
 
-private fun projectionIdentityValue(value: String?): String {
+private fun projectionIdentityValue(value: String?, max: Int = 180): String {
     val compact = value
         ?.replace(Regex("""\s+"""), " ")
         ?.trim()
         .orEmpty()
     if (compact.isEmpty()) return "<empty>"
-    return if (compact.length <= 180) compact else compact.take(180) + "..."
+    return if (compact.length <= max) compact else compact.take(max) + "..."
 }
 
 internal fun parseDiLink5DisplayNames(lines: List<String>): List<String> {

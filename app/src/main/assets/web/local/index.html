@@ -11,7 +11,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#00876C">
     <script src="../shared/theme.js?v=15"></script>
-    <script src="../shared/app-shell.js?v=42"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <link rel="stylesheet" href="../shared/leaflet.css">
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
@@ -2070,6 +2070,9 @@
 
         /* Network tile: Wi-Fi switch pinned to the top corner, so the tile keeps its height. */
         .dash-network-metric { position: relative; }
+        /* An SSID can be one long unbroken word; let it wrap inside the tile
+           instead of spilling over the neighbouring Bluetooth tile. */
+        .dash-metric #dashNetwork { overflow-wrap: break-word; }
         .dash-network-metric > span { padding-right: 52px; }
         [dir="rtl"] .dash-network-metric > span { padding-right: 0; padding-left: 52px; }
         .dash-wifi-ctrl {
@@ -3068,8 +3071,8 @@
     <script src="../shared/pwa-init.js?v=index1"></script>
     <script src="../shared/core.js?v=34"></script>
     <script src="../shared/module-faults-dashboard.js?v=1"></script>
-    <script src="../shared/safekeep-common.js?v=3"></script>
-    <script src="../shared/safekeep-dashboard.js?v=3"></script>
+    <script src="../shared/safekeep-common.js?v=5"></script>
+    <script src="../shared/safekeep-dashboard.js?v=4"></script>
     <script src="../shared/update-flow.js?v=8"></script>
     <!-- Load Leaflet after the dashboard markup to avoid blocking its parsing
          on slow connections; keep it ahead of the map module. -->

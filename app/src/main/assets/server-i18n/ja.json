@@ -159,8 +159,8 @@
     },
     "tyre_no_reading": "読まない",
     "tyre_critically_low": "極めて低い",
-    "tyre_overpressure": "<unk>",
-    "tyre_underpressure": "<unk>",
+    "tyre_overpressure": "タイヤの空気圧が高すぎます",
+    "tyre_underpressure": "タイヤの空気圧が低すぎます",
     "tyre_wheel_reading": "{0} — {1}",
     "tyre_fast_leak": "高速リークが検出されました",
     "tyre_slow_leak": "低速リークが検出されました",
@@ -170,15 +170,15 @@
     "deterrent_triggered": "威嚇を作動: {0}",
     "deterrent_screen": "画面",
     "deterrent_cloud": "クラウド",
-    "recording_caption": " 記録 ({0}) - {1}",
-    "recording_caption_no_label": " 記録 - {0}",
-    "proximity_alert": "接近警報時間: {0} トリガー: {1} ({2}) 録画開始...",
+    "recording_caption": "📹 録画 ({0}) - {1}秒",
+    "recording_caption_no_label": "📹 録画 - {0}秒",
+    "proximity_alert": "🚨 *接近警報*\n時刻: {0}\nトリガー: {1} ({2})\n録画を開始しました…",
     "recording_label": {
       "person": "人",
-      "bike": "バイク",
-      "vehicle": "ビークル",
+      "bike": "自転車",
+      "vehicle": "車両",
       "animal": "動物",
-      "motion": "モーション"
+      "motion": "動き"
     },
     "proximity": {
       "trigger": {
@@ -211,7 +211,7 @@
       "generic": "詳細はデバイス ログを参照してください。"
     },
     "router": {
-      "unknown_command": "不明なコマンドです。/help で利用可能なコマンドを使用してください。"
+      "unknown_command": "不明なコマンドです。/help で利用可能なコマンドを確認できます。"
     },
     "daemon_names": {
       "camera": "カメラ",
@@ -247,24 +247,24 @@
     },
     "url": {
       "none_running": "⚠️ トンネルが実行されていません\n\n次のコマンドで開始します:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscale start`",
-      "title": "🌐 *Tunnel URL*\n\n",
+      "title": "🌐 *トンネル URL*\n\n",
       "resolved_line": "• *{0}:* {1}\n",
-      "pending_line": "• *{0}:* _starting, URL はまだ利用できません_\n",
+      "pending_line": "• *{0}:* _起動中、URL はまだ利用できません_\n",
       "last_known": "\n_最後に確認:_ {0}\n",
-      "retry_pending": "\n_保留中のURLで数秒後にもう一度お試しください。_",
+      "retry_pending": "\n_URL がまだ表示されていない場合は、数秒後にもう一度お試しください。_",
       "error": "⚠️ エラー: {0}"
     },
     "help": {
-      "text": "📖 *コマンド*\n_OverDrive {0}_\n\n*監視*\n`/start` - 監視を開始\n`/stop` - 監視を停止\n`/status` - システムステータス\n\n*イベント*\n`/events [hours] [page]` - 録画を一覧表示\n`/download <file>` - 動画をダウンロード\n\n*デーモン*\n`/daemons` - すべてのデーモンを一覧表示\n`/daemon <name> start|stop`\n\n*システム*\n`/url` - トンネル URL\n`/update` - アプリの更新を確認\n`/backup` - 設定のバックアップを書き出す\n`/backup trips` - 走行履歴を含めてバックアップ\n`/help` - このメッセージ"
+      "text": "📖 *コマンド*\n_OverDrive {0}_\n\n*監視*\n`/start` - 監視を開始\n`/stop` - 監視を停止\n`/status` - システムの状態\n\n*イベント*\n`/events [hours] [page]` - 録画の一覧\n`/download <file>` - 動画をダウンロード\n\n*バックグラウンドサービス*\n`/daemons` - サービスの一覧\n`/daemon <name> start|stop`\n\n*サービスモード*\n`/service status|on [days]|off` - 整備工場への入庫\n\n*システム*\n`/url` - トンネル URL\n`/update` - アプリの更新を確認\n`/backup` - 設定のバックアップを書き出す\n`/backup trips` - 走行履歴を含むバックアップ\n`/where` - どこに駐車したか\n`/help` - このメッセージ"
     },
     "surveillance": {
-      "started": "✅ 監視開始",
+      "started": "✅ 監視を開始しました",
       "start_failed": "⚠️ 監視の開始に失敗しました",
       "stopped": "⛔ 監視が停止しました",
       "stop_failed": "⚠️ 監視の停止に失敗しました",
       "status_title": "📊 *ステータス*\n\n",
-      "status_active": "*Surveillance:* ✅ アクティブ\n",
-      "status_inactive": "*サーベイランス:* ⛔ 無効\n",
+      "status_active": "*監視:* ✅ 有効\n",
+      "status_inactive": "*監視:* ⛔ 無効\n",
       "temperature": "*温度:* {0}\n\n",
       "daemons_heading": "*デーモン:*\n",
       "daemon_running": "✅ {0}\n",
@@ -275,11 +275,11 @@
       "usage": "使い方: /daemon <name> start|stop|status\n\n利用可能: {0}",
       "unknown": "❌ 不明なデーモン: {0}\n\n利用可能: {1}",
       "cannot_control_telegram": "⚠️ TelegramデーモンはTelegramで制御できません。",
-      "already_running": "私 {0} は既に実行されています。",
+      "already_running": "ℹ️ {0} はすでに実行中です。",
       "must_start_from_app": "⚠️ {0} はアプリのインターフェイスから起動する必要があります。",
       "started": "✅ {0} を開始しました。",
       "start_failed": "⚠️ {0} の開始に失敗しました。",
-      "not_running": "I {0} は実行されていません。",
+      "not_running": "ℹ️ {0} は実行されていません。",
       "stopped": "⛔ {0} が停止しました。",
       "stop_failed": "⚠️ {0} の停止に失敗しました。",
       "status_running": "{0}: ✅ 実行中",
@@ -291,20 +291,20 @@
     "events": {
       "invalid_hours": "⚠️無効な時間値です。使用法: `/events [hours] [page]`\n例: `/events 12 2`",
       "download_usage": "⚠️ 使い方: `/download <filename>`\n例: `/download event_20260113_143022.mp4`",
-      "directory_missing": "📁 イベントディレクトリが見つかりません",
-      "none_found": "📭 イベント録音が見つかりません",
-      "none_recent": "📭 {0} 時間前のイベントはありません",
+      "directory_missing": "📁 イベントのフォルダーが見つかりません",
+      "none_found": "📭 イベントの録画が見つかりません",
+      "none_recent": "📭 過去 {0} 時間のイベントはありません",
       "header": "📹 *イベント* ({0}時間)",
-      "header_paged": "📹 *イベント* ({0}h) {1}/{2}",
+      "header_paged": "📹 *イベント* ({0}時間) {1}/{2}",
       "download_button": "{0} {1} ({2})",
-      "previous_button": "◀️ 前",
-      "next_button": "次の ▶️",
-      "legend": "⏺️ ⚠️ >50 MB 📥 準備完了",
-      "invalid_filename": "⚠️ 無効なファイル名です。`event_*.mp4` に一致する必要があります。",
+      "previous_button": "◀️ 前へ",
+      "next_button": "次へ ▶️",
+      "legend": "⏺️ 録画中  ⚠️ >50 MB  📥 準備完了",
+      "invalid_filename": "⚠️ ファイル名が無効です。`event_` で始まり、`.mp4` で終わる必要があります。",
       "file_not_found": "❌ ファイルが見つかりません: `{0}`",
-      "recording_in_progress": "⏳ *記録中*\n\nファイル: `{0}`\n現在のサイズ: {1}\n\n10-15秒待ってからもう一度お試しください。",
+      "recording_in_progress": "⏳ *録画中*\n\nファイル: `{0}`\n現在のサイズ: {1}\n\n10～15秒待ってからもう一度お試しください。",
       "file_too_large": "❌*ファイルが大きすぎます*\n\nファイル: `{0}`\nサイズ: {1}\n制限: 50 MB",
-      "uploading": "📤 `{0}` ({1})…",
+      "uploading": "📤 `{0}` ({1}) をアップロード中…",
       "video_caption": "📹 {0}",
       "upload_failed": "❌動画のアップロードに失敗しました。後でもう一度お試しください。",
       "size_bytes": "{0} B",
@@ -315,65 +315,65 @@
       "checking": "🔍 更新を確認中…",
       "service_unreachable": "⚠️ 更新サービスに到達できませんでした。\n\nカメラデーモンが実行されていない可能性があります。`/daemon camera start` をお試しください。",
       "check_failed": "⚠️ アップデートのチェックに失敗しました: {0}",
-      "switch_alpha_all_button": "📚 アルファ版に切り替える (すべてのバージョン)",
-      "up_to_date": "✅ *日付まで*\n_OverDrive {0} · Braveheart_",
-      "available": "⬆️ *アップデート可能* _(Braveheart)_\n\n*現在:* {0}\n*最新:* {1}\n\n_インストールには約2分かかります。 Botは再起動し、終了すると新しいトンネルURLを送信します。",
-      "available_with_notes": "⬆️ *アップデート可能* _(Braveheart)_\n\n*現在:* {0}\n*最新:* {1}\n\n*リリースノート:*\n{2}\n\n_インストールには約2分かかります。 Botは再起動し、終了すると新しいトンネルURLを送信します。",
+      "switch_alpha_all_button": "📚 Alpha に切り替える (すべてのバージョン)",
+      "up_to_date": "✅ *最新の状態です*\n_OverDrive {0} · Braveheart_",
+      "available": "⬆️ *アップデートがあります* _(Braveheart)_\n\n*現在:* {0}\n*最新:* {1}\n\n_インストールには約 2 分かかります。ボットは再起動し、完了すると新しいトンネル URL を送信します。_",
+      "available_with_notes": "⬆️ *アップデートがあります* _(Braveheart)_\n\n*現在:* {0}\n*最新:* {1}\n\n*リリースノート:*\n{2}\n\n_インストールには約 2 分かかります。ボットは再起動し、完了すると新しいトンネル URL を送信します。_",
       "install_now_button": "🔄 今すぐインストール",
-      "switch_alpha_button": "📚 アルファ版に切り替える",
+      "switch_alpha_button": "📚 Alpha に切り替える",
       "list_service_unreachable": "⚠️ アップデートサービスに到達できないため、バージョンを一覧表示できませんでした。",
       "list_failed": "⚠️ バージョンを一覧表示できませんでした: {0}",
-      "no_versions": "私はまだ公開されていません。",
+      "no_versions": "ℹ️ 公開されているバージョンはまだありません。",
       "version_button": "{0}",
       "version_installed_button": "✅ {0} (インストール済み)",
       "version_older_button": "⬇️ {0}",
-      "switch_braveheart_button": "🚀 ブレイブハートに切り替える (最新のみ)",
-      "alpha_list": "📚 *Alpha — バージョン*\n_インストール済み: {0}_\n\n_ダウングレードが許可されます。 _",
+      "switch_braveheart_button": "🚀 Braveheart に切り替える (最新のみ)",
+      "alpha_list": "📚 *Alpha — バージョンを選択*\n_インストール済み: {0}_\n\n_ダウングレードも可能です。_",
       "alpha_list_truncated": "📚 *Alpha — バージョンを選択*\n_インストール済み: {0}_\n\n_全 {2} 件のうち新しい {1} 件を表示しています。古いビルドは GitHub Releases で入手できます。_\n_ダウングレードも可能です。_",
       "channel_usage": "使用法: `/update channel alpha` または `/update channel braveheart`",
       "channel_service_unreachable": "⚠️ アップデートサービスに到達できないため、アップデートチャンネルを切り替えられませんでした。",
       "channel_switch_failed": "⚠️ アップデートチャンネルを切り替えられませんでした: {0}",
-      "channel_set_braveheart": "✅ *Braveheart（最新のみ）*に設定されたチャンネルを更新します。\n続行するには/updateを送信します。",
+      "channel_set_braveheart": "✅ 更新チャンネルを *Braveheart（最新のみ）* に設定しました。\n続けるには /update を送信してください。",
       "channel_set_alpha": "✅ 更新チャンネルを *Alpha（全バージョン）* に設定しました。\n続けるには /update を送信してください。",
-      "installing": "⏳ *更新をインストール中…*\n\nデーモンが停止し、APK がインストールされ、端末が再起動します。このボットは約 2 分間応答しません。復帰すると新しいトンネル URL のメッセージが届きます。",
+      "installing": "⏳ *更新をインストール中…*\n\nOverDrive のバックグラウンドサービスが停止し、更新がインストールされ、OverDrive が再起動します。このボットは約 2 分間応答しません。復帰すると新しいトンネル URL のメッセージが届きます。",
       "install_service_unreachable": "⚠️ カメラデーモンに到達できないため、インストールを開始できませんでした。",
       "install_rejected": "⚠️ インストールが拒否されました: {0}",
-      "install_failed": "⚠️ *オーバードライブの更新に失敗しました*\nデバイスはまだ以前のバージョンにあります。\n理由: {0}",
-      "unknown_reason": "不明（頭部ユニット参照）",
+      "install_failed": "⚠️ *Overdrive の更新に失敗しました*\n端末は以前のバージョンのままです。\n理由: {0}",
+      "unknown_reason": "不明（車載画面をご確認ください）",
       "installed": "🔄 *Overdrive を {0} に更新しました*",
-      "installed_new_tunnel": "🔄 *Overdrive updated to {0}*\nNew トンネル URL:\n{1}\n\n_インストールごとにクラウドフレアされたリンクが回転します。_",
+      "installed_new_tunnel": "🔄 *Overdrive を {0} に更新しました*\n新しいトンネル URL:\n{1}\n\n_Cloudflared のリンクはインストールのたびに変わります。_",
       "installed_tunnel_online": "🔄 *Overdrive を {0} に更新しました*\nトンネルが復帰しました:\n{1}"
     },
     "backup": {
-      "restore_unavailable": "私は*復元はTelegramでは利用できません。\n\nヘッドユニットまたはアプリでOverdriveを開き、*設定 → バックアップと復元*に進み、バックアップファイルを選択します。 バックアップは、同じデバイスでのみ復元でき、確認が必要です。",
+      "restore_unavailable": "ℹ️ *Telegram からは復元できません。*\n\n車載画面またはアプリで Overdrive を開き、*設定 → バックアップと復元* でバックアップファイルを選択してください。バックアップは同じ端末でのみ復元でき、その端末での確認が必要です。",
       "building_with_trips": "💾 設定と走行履歴のバックアップを作成中…",
-      "building_settings": "💾 ビルド設定のバックアップ…",
+      "building_settings": "💾 設定のバックアップを作成中…",
       "service_unreachable": "⚠️ バックアップサービスにアクセスできませんでした。\n\nカメラデーモンが実行されていない可能性があります。`/daemon camera start` を試してください。",
       "failed": "⚠️ バックアップに失敗しました: {0}",
       "no_data": "⚠️ バックアップはデータを返しませんでした。",
       "write_failed": "⚠️ バックアップファイルを書き込めませんでした: {0}",
-      "document_settings": "💾 オーバードライブ設定バックアップ\n\n⚠️ このファイルには資格情報とデバイスキーが含まれています。 プライベートにしておきます。同じヘッドユニットに復元するには、format@@0 → format@@1 をクリックします。",
-      "document_settings_version": "💾 オーバードライブ設定のバックアップ · {0}\n\n⚠️ このファイルには資格情報とデバイスキーが含まれています。 プライベートにしておきます。同じヘッドユニットに復元するには、format@@0 → format@@1 をクリックします。",
-      "document_with_trips": "💾 オーバードライブバックアップ (設定 + トリップ履歴: {0})\n\n⚠️ このファイルには資格情報、デバイス キー、および位置情報が含まれています。 プライベートにしておきます。同じヘッドユニットに復元するには、format@@0 → format@@1 をクリックします。",
-      "document_with_trips_version": "💾 オーバードライブバックアップ(設定 + トリップ履歴: {0}) · {1}\n\n⚠️ このファイルには資格情報が含まれています。 端末キーと位置情報の記録です プライベートにしておきます。同じヘッドユニットに復元するには、format@@0 → format@@1 をクリックします。",
+      "document_settings": "💾 Overdrive の設定のバックアップ\n\n⚠️ このファイルには認証情報とデバイスキーが含まれています。このファイルを他の人に渡さないでください。復元するには、この車載画面で 設定 → バックアップと復元 を開いてください。",
+      "document_settings_version": "💾 Overdrive の設定のバックアップ · {0}\n\n⚠️ このファイルには認証情報とデバイスキーが含まれています。このファイルを他の人に渡さないでください。復元するには、この車載画面で 設定 → バックアップと復元 を開いてください。",
+      "document_with_trips": "💾 Overdrive のバックアップ（設定 + 走行履歴: {0}）\n\n⚠️ このファイルには認証情報、デバイスキー、位置情報の履歴が含まれています。このファイルを他の人に渡さないでください。復元するには、この車載画面で 設定 → バックアップと復元 を開いてください。",
+      "document_with_trips_version": "💾 Overdrive のバックアップ（設定 + 走行履歴: {0}） · {1}\n\n⚠️ このファイルには認証情報、デバイスキー、位置情報の履歴が含まれています。このファイルを他の人に渡さないでください。復元するには、この車載画面で 設定 → バックアップと復元 を開いてください。",
       "upload_failed": "⚠️ バックアップファイルをTelegramにアップロードできませんでした。"
     },
     "sendlog": {
-      "choose": "📄 *デーモンログを送信*\n\nデーモンを選択するか、`/sendlog <name> `を使用します:",
+      "choose": "📄 *サービスのログを送信*\n\nサービスを選択するか、`/sendlog <name>` を使用してください:",
       "daemon_button": "{0}",
-      "unknown_daemon": "❌ 不明なデーモン`{0}`。\n試してみてください: {1}",
+      "unknown_daemon": "❌ 不明なサービス `{0}`。\n使用できる名前: {1}",
       "uploading": "⏳ *{0}* のログをアップロード中…",
       "service_unreachable": "⚠️ ログサービスに到達できませんでした。カメラデーモンが実行されていない可能性があります。`/daemon camera start` を試してください。",
       "upload_failed": "⚠️ ログのアップロードに失敗しました: {0}",
       "upload_success": "✅ *{0}* のログをアップロードしました。\n\nこのコードを、何が起きたかの説明とあわせてお知らせください:\n`{1}`\n\n報告先:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_アップロード前に秘密情報は削除されています。ログは自動的に期限切れになります。_"
     },
     "greeting": {
-      "online": "🤖 *Surveillance Bot Online*\n\nBotデーモンが起動して準備ができました。\n/help で利用可能なコマンドを使用してください。"
+      "online": "🤖 *OverDrive ボットはオンラインです*\n\nボットはオンラインで、準備ができています。\n/help で利用可能なコマンドを確認できます。"
     },
     "callback": {
       "not_authorized": "⚠️ 権限がありません",
       "downloading": "📥 ダウンロード中…",
-      "starting": "⏳…",
+      "starting": "⏳ 開始中…",
       "stopping": "⏳ 停止中…",
       "processing": "⏳ 処理中…",
       "unknown_action": "不明なアクション"
@@ -382,46 +382,46 @@
       "no_owner": "⚠️ ペアリングされた所有者はいません。ペアリングするには /pair <PIN> を使用してください。",
       "already_paired": "❌すでに他の所有者とペアリングされています。",
       "invalid_format": "❌PIN形式が無効です。アプリから6桁のPINを入力してください。",
-      "no_pin": "❌PINは生成されません。最初にアプリからPINを生成してください。",
+      "no_pin": "❌ PIN が生成されていません。先にアプリで PIN を生成してください。",
       "expired": "❌PINの有効期限が切れました。アプリから新しいPINを生成してください。",
       "invalid": "❌PINが無効です。アプリに表示されているPINを確認してください。",
       "storage_error": "⚠️ ペアリングを保存できませんでした（ストレージエラー）。/pair を再試行してください。失敗し続ける場合はアプリを再起動してください。",
-      "success": "✅ 正常にペアリングされました!\n\nようこそ、 {0}!\n/help で利用可能なコマンドを見ることができます。",
-      "success_no_name": "✅ 正常にペアリングされました！\n\n/help で利用可能なコマンドを確認できます。"
+      "success": "✅ ペアリングしました！\n\nようこそ、{0} さん！\n/help で利用可能なコマンドを確認できます。",
+      "success_no_name": "✅ ペアリングしました！\n\n/help で利用可能なコマンドを確認できます。"
     },
     "tunnel": {
       "notification_url": "🌐 *トンネル URL*\n{0}",
-      "notification_url_changed": "🔄 *Tunnel URL 変更*\n{0}"
+      "notification_url_changed": "🔄 *トンネル URL が変わりました*\n{0}"
     },
     "critical": {
-      "message": "⚠️ *クリティカルアラート*\n{0}",
-      "message_with_details": "⚠️ *クリティカルアラート*\n{0}\n{1}",
+      "message": "⚠️ *重大な警告*\n{0}",
+      "message_with_details": "⚠️ *重大な警告*\n{0}\n{1}",
       "type": {
-        "low_battery": "🔋 低バッテリー",
+        "low_battery": "🔋 バッテリー残量低下",
         "storage_full": "💾 ストレージがいっぱいです",
         "daemon_crash": "⚠️ デーモンがクラッシュしました",
         "system_error": "❌ システムエラー",
         "system_reboot": "🔄 システム再起動",
-        "unknown": "❓ 不明なクリティカルイベント"
+        "unknown": "❓ 不明な重大イベント"
       }
     },
     "motion": {
       "tier": {
-        "critical": "重要な",
-        "alert": "アラート"
+        "critical": "重大",
+        "alert": "警告"
       },
       "actor": {
         "person": "人",
-        "bike": "バイク",
-        "vehicle": "改造車両",
+        "bike": "自転車",
+        "vehicle": "車両",
         "animal": "動物",
-        "motion": "モーション"
+        "motion": "動き"
       },
       "camera": {
-        "front": "フロント",
-        "right": "右|右",
-        "rear": "背面へ",
-        "left": "左"
+        "front": "前方",
+        "right": "右側",
+        "rear": "後方",
+        "left": "左側"
       },
       "title": {
         "tier_actor_camera": "{0} *{1} · {2}（{3}）*",
@@ -430,50 +430,54 @@
         "tier": "{0} *{1}*",
         "actor_camera": "{0} *{1}（{2}）*",
         "actor": "{0} *{1}*",
-        "camera": "{0} * {1} での動き *",
-        "detected": "{0} *モーションを検出しました*"
+        "camera": "{0} *動きを検知（{1}）*",
+        "detected": "{0} *動きを検知しました*",
+        "impact": "{0} *駐車中に衝撃*"
       },
       "proximity": {
-        "very_close": "非常に近い",
-        "close": "閉じる",
+        "very_close": "とても近い",
+        "close": "近い",
         "mid": "中距離",
         "far": "遠い"
       },
       "count": {
         "person_one": "{0} 人",
         "person_many": "{0} 人",
-        "vehicle_one": "{0} 車両",
-        "vehicle_many": "{0} 車両",
-        "bike_one": "{0} バイク",
-        "bike_many": "{0} バイク",
-        "animal_one": "{0} 動物",
-        "animal_many": "{0} 動物"
+        "vehicle_one": "車両 {0} 台",
+        "vehicle_many": "車両 {0} 台",
+        "bike_one": "自転車 {0} 台",
+        "bike_many": "自転車 {0} 台",
+        "animal_one": "動物 {0} 匹",
+        "animal_many": "動物 {0} 匹"
       },
-      "recording_in_progress": "_録音中_",
-      "detected_at": "🕒 _検出された {0}_",
-      "cleared_no_event": "✅ モーションを消去しました — イベントは記録されません (アクターの偽警告としてフィルターされていません)。"
+      "recording_in_progress": "_録画中_",
+      "detected_at": "🕒 _検知時刻 {0}_",
+      "cleared_no_event": "✅ 動きがなくなりました — イベントは記録されていません（誤検知として除外: 実際の人、車両、自転車、動物は確認されませんでした）。",
+      "body": {
+        "impact": "衝撃を記録しました — タップして確認"
+      }
     },
     "media": {
-      "video_too_large": "📹 *クリップが大きすぎるため、\n`{0}` ({1} MB)\nデバイスで表示する — 50 MB Telegramの上限を超えています。",
+      "video_too_large": "📹 *クリップが大きすぎて送信できません*\n`{0}` ({1} MB)\n端末で確認してください — Telegram の 50 MB の上限を超えています。",
       "document_too_large": "📄 *ファイルが大きすぎて送信できません*\n`{0}` ({1} MB) — Telegram の 50 MB 制限を超えています。"
     },
     "legacy": {
       "connectivity": {
-        "connected": ":antera_bars: {0} 経由で接続しました",
-        "disconnected": ":no_mobile_phone: {0} から切断されました"
+        "connected": "📶 {0} で接続しました",
+        "disconnected": "📵 {0} から切断されました"
       },
       "critical_with_details": "{0}: {1}",
       "motion": {
         "detected_actor": "🚨 {0} が検出されました ({1}%)",
-        "detected": "👁️ モーションが検出されました"
+        "detected": "👁 動きを検知しました"
       },
       "tunnel": {
         "connected": "🌐 トンネル接続:\n{0}",
-        "changed": "🔄 Tunnel URL が変更されました:\n{0}"
+        "changed": "🔄 トンネル URL が変わりました:\n{0}"
       },
       "video": {
-        "saved_with_detection": "🎬 録音を保存しました ({0} 検出) - {1}秒",
-        "saved": "🎬 録音を保存しました - {0}秒"
+        "saved_with_detection": "🎬 録画を保存しました ({0} を検出) - {1}秒",
+        "saved": "🎬 録画を保存しました - {0}秒"
       }
     }
   },
@@ -804,8 +808,8 @@
     "tyre_leak_warn": "タイヤ漏れ警告",
     "tyre_leak_warn_description": "4輪すべてのうち最も深刻なタイヤの空気漏れ状態（標準、スローリーク、高速リークのいずれか）です。いずれかのタイヤの空気漏れ警告が変化すると作動します。",
     "tyre_normal": "標準",
-    "tyre_under": "<unk>",
-    "tyre_over": "<unk>",
+    "tyre_under": "低すぎる",
+    "tyre_over": "高すぎる",
     "tyre_leak_slow": "遅いリーク",
     "tyre_leak_fast": "高速リーク",
     "charging_state": "充電中",

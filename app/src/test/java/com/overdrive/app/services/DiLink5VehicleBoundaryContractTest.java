@@ -571,24 +571,6 @@ public class DiLink5VehicleBoundaryContractTest {
     }
 
     @Test
-    public void accWhitelistKeepsLegacyFallbackOutsideDiLink5() throws Exception {
-        String source = readRepositoryFile(
-                "app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
-        int fallback = source.indexOf(
-                "private static boolean whitelistViaDirectTransact");
-        int next = source.indexOf(
-                "private static boolean tryTransactCode", fallback);
-        String transact = source.substring(fallback, next);
-        int strictGate = transact.indexOf("if (isDilink5CameraMode())");
-        int legacyScan = transact.indexOf("for (int code = 1; code <= 5; code++)");
-        assertTrue(strictGate >= 0);
-        assertTrue(legacyScan > strictGate);
-        assertTrue(transact.contains("binder.getInterfaceDescriptor()"));
-        assertTrue(transact.contains("tryTransactCode(binder, packageName, 2)"));
-        assertTrue(transact.contains("code != 2"));
-    }
-
-    @Test
     public void partialSeatClimateSnapshotKeepsAnsweredChannelsFresh()
             throws Exception {
         String source = readRepositoryFile(

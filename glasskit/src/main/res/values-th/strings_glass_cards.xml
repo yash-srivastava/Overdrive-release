@@ -42,16 +42,16 @@
     <string name="glass_card_cells">เซลล์ %1$s V</string>
     <string name="glass_card_pack">แบตเตอรี่ %1$d°</string>
     <string name="glass_card_soh">SoH %1$d%%</string>
-    <string name="glass_card_now">ตอนนี้</string>
+    <string name="glass_card_now">ขณะนี้</string>
     <string name="glass_card_min_to">นาที ถึง %1$d%%</string>
-    <string name="glass_card_min_to_full">นาทีจะเต็ม</string>
+    <string name="glass_card_min_to_full">นาทีจนเต็ม</string>
     <string name="glass_card_not_charging">ไม่ได้ชาร์จ</string>
     <string name="glass_card_unplugged">ไม่ได้เสียบสายชาร์จ</string>
     <string name="glass_card_km_so_far">เพิ่มแล้ว %1$s %2$s</string>
     <string name="glass_card_peak_power">กำลังไฟสูงสุด</string>
     <string name="glass_card_added">ชาร์จเพิ่ม</string>
     <string name="glass_card_cost">ค่าชาร์จขณะนี้</string>
-    <string name="glass_card_range_added">ระยะที่เพิ่ม</string>
+    <string name="glass_card_range_added">ระยะทางที่เพิ่มขึ้น</string>
     <string name="glass_card_started">เริ่ม %1$s</string>
     <string name="glass_card_climate_on">เปิดระบบปรับอากาศอยู่</string>
     <string name="glass_card_battery_warm">อุ่นแบตเตอรี่แล้ว</string>
@@ -63,7 +63,7 @@
     <string name="glass_card_tyre_fr">FR</string>
     <string name="glass_card_tyre_rl">RL</string>
     <string name="glass_card_tyre_rr">RR</string>
-    <string name="glass_card_target_unknown">รถไม่ได้รายงานค่านี้</string>
+    <string name="glass_card_target_unknown">รถไม่ได้รายงานข้อมูลนี้</string>
     <string name="glass_card_keep_cabin">จากนั้นรักษาอุณหภูมิในรถที่ %1$d°</string>
     <string name="glass_card_until_back">จนกว่าคุณจะกลับมา</string>
     <string name="glass_card_on_auto">เปิด · อัตโนมัติ</string>
@@ -128,7 +128,7 @@
     <string name="glass_card_vent">แง้ม</string>
     <string name="glass_card_flash">กะพริบไฟ</string>
     <string name="glass_card_find">ค้นหารถ</string>
-    <string name="glass_card_find_hint">กะพริบไฟและบีบแตร</string>
+    <string name="glass_card_find_hint">กะพริบไฟและส่งเสียงแตร</string>
     <string name="glass_card_unknown">ไม่ทราบ</string>
     <string name="glass_card_lights">เฉพาะไฟ</string>
     <string name="glass_card_with_horn">พร้อมเสียงแตร</string>
@@ -142,7 +142,7 @@
     <string name="glass_card_arming">กำลังเริ่มเฝ้าระวัง…</string>
     <string name="glass_card_sending">กำลังส่งคำสั่ง…</string>
     <string name="glass_card_not_confirmed">ไม่ได้รับการยืนยัน</string>
-    <string name="glass_card_not_on_car">รถคันนี้ไม่มีฟังก์ชันนี้</string>
+    <string name="glass_card_not_on_car">รถคันนี้ไม่รองรับฟังก์ชันนี้</string>
     <string name="glass_card_waiting_core">กำลังรอ OverDrive…</string>
     <string name="glass_card_waiting_short">กำลังรอ…</string>
     <string name="glass_card_as_of">ข้อมูลเมื่อ %1$s</string>
@@ -160,7 +160,7 @@
     <string name="glass_card_windows_vented">กระจกแง้มอยู่</string>
     <string name="glass_card_windows_open">กระจกเปิดอยู่</string>
     <string name="glass_card_port_open">ฝาช่องชาร์จเปิดอยู่</string>
-    <string name="glass_card_all_shut">ปิดครบทุกบาน</string>
+    <string name="glass_card_all_shut">ปิดสนิททุกบาน</string>
     <string name="glass_card_road_watch">กำลังตรวจสภาพถนน</string>
     <string name="glass_card_road_in_app">จุดอันตรายจะแสดงใน OverDrive</string>
     <string name="glass_card_road_clear">ไม่พบอันตรายข้างหน้า</string>
@@ -198,13 +198,13 @@
     <string name="glass_card_wx_snow">หิมะ</string>
     <string name="glass_card_wx_heavy_snow">หิมะตกหนัก</string>
     <string name="glass_card_wx_snow_grains">เกล็ดหิมะ</string>
-    <string name="glass_card_wx_light_showers">ฝนตกเป็นช่วงๆ เล็กน้อย</string>
-    <string name="glass_card_wx_showers">ฝนตกเป็นช่วงๆ</string>
-    <string name="glass_card_wx_heavy_showers">ฝนตกหนักเป็นช่วงๆ</string>
-    <string name="glass_card_wx_snow_showers">หิมะตกเป็นช่วงๆ</string>
+    <string name="glass_card_wx_light_showers">ฝนตกเป็นช่วง ๆ เล็กน้อย</string>
+    <string name="glass_card_wx_showers">ฝนตกเป็นช่วง ๆ</string>
+    <string name="glass_card_wx_heavy_showers">ฝนตกหนักเป็นช่วง ๆ</string>
+    <string name="glass_card_wx_snow_showers">หิมะตกเป็นช่วง ๆ</string>
     <string name="glass_card_wx_thunder">พายุฝนฟ้าคะนอง</string>
     <string name="glass_card_wx_thunder_hail">ฝนฟ้าคะนองและลูกเห็บ</string>
-    <string name="glass_card_weather_now">ตอนนี้</string>
+    <string name="glass_card_weather_now">ขณะนี้</string>
     <string name="glass_card_weather_high">สูงสุด %1$s</string>
     <string name="glass_card_weather_low">ต่ำสุด %1$s</string>
     <string name="glass_card_weather_today">วันนี้</string>
@@ -241,6 +241,6 @@
     <string name="glass_card_wind_sw">ตต.เฉียงใต้</string>
     <string name="glass_card_wind_w">ตะวันตก</string>
     <string name="glass_card_wind_nw">ตต.เฉียงเหนือ</string>
-    <string name="glass_card_my_widget">Widget ของฉัน</string>
-    <string name="glass_card_widget_missing">Widget นี้ไม่พร้อมใช้งาน</string>
+    <string name="glass_card_my_widget">วิดเจ็ตของฉัน</string>
+    <string name="glass_card_widget_missing">วิดเจ็ตนี้ไม่พร้อมใช้งาน</string>
 </resources>

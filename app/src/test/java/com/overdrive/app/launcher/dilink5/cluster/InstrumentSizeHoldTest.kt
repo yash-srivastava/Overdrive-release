@@ -132,6 +132,49 @@ class InstrumentSizeHoldTest {
     }
 
     @Test
+    fun anInstrumentThatHearsOnlyBydsWordsIsLeftItsOwnChangeAndToldTwice() {
+        // April: the car's own change comes first, then the size with the word about the map, and that once more.
+        val hold = InstrumentSizeHold(straight = false, again = true)
+        assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 0L))
+        assertTrue(hold.lost(1, GEAR_D, yielded = false, now = 1_000L))
+        hold.took(sent = true, now = 1_000L)
+        assertFalse("the setting is not all that counts", hold.calls(4, 1_200L))
+        assertNull(hold.full(1_300L, 4))
+        assertTrue(hold.repeats(2_000L))
+        hold.took(sent = true, now = 2_000L)
+        assertEquals("Instrument navigation is at Full again after 1.2 s and 1 request(s)", hold.full(2_100L, 4))
+    }
+
+    @Test
+    fun aPictureThatStaysAwayGetsTheSizeOnceMoreWithOurWindowUp() {
+        // What a cast does by itself: its window is there before the size goes to Full. Once a loss, at the third request.
+        val hidden = InstrumentPicture.HIDDEN
+        val hold = InstrumentSizeHold()
+        val steps = mutableListOf<Int>()
+        for (now in listOf(0L, 1_000L, 6_000L, 21_000L, 51_000L)) {
+            assertTrue("$now", hold.lost(hidden, GEAR_D, yielded = false, now = now))
+            if (hold.steps()) steps += hold.status!!.asks + 1
+            hold.took(sent = true, now = now)
+        }
+        assertEquals(listOf(3), steps)
+        // Back before the third: a gear change started the pace over, so the second request is still owed its repeat.
+        val back = InstrumentSizeHold()
+        back.lost(hidden, GEAR_P, yielded = false, now = 0L)
+        back.took(sent = true, now = 0L)
+        assertTrue(back.lost(hidden, GEAR_D, yielded = false, now = 700L))
+        back.took(sent = true, now = 700L)
+        back.calls(4, 900L)
+        assertTrue(back.repeats(1_700L))
+        assertFalse("a picture that is there is not taken away", back.steps())
+        val size = InstrumentSizeHold()
+        for (now in listOf(0L, 1_000L, 6_000L)) {
+            size.lost(1, GEAR_D, yielded = false, now = now)
+            assertFalse("another size is asked for as it is", size.steps())
+            size.took(sent = true, now = now)
+        }
+    }
+
+    @Test
     fun whereTheInstrumentIsNotAskedStraightTheCarsOwnChangeComesFirstAndTheSettingIsBelieved() {
         val back = InstrumentSizeHold(straight = false)
         assertFalse(back.lost(1, GEAR_D, yielded = false, now = 0L))
@@ -144,9 +187,8 @@ class InstrumentSizeHoldTest {
         assertFalse(hold.lost(1, GEAR_D, yielded = false, now = 0L))
         assertFalse(hold.calls(1, 999L))
         assertEquals(listOf(1_000L, 2_000L, 7_000L), hold.lostReads(1_000L, 10_000L, GEAR_D))
-        // A measured build's request is its whole open. Another HDMI car hears of the size only through the setting, where a
-        // request right behind the car's own change could pass for no change.
-        assertTrue(cast.contains("InstrumentSizeHold(straight = DiLink5InstrumentFullSession.opensMap())"))
+        // (a measured build's request is its whole open; another HDMI car hears of the size only through the setting, where a
+        // request right behind the car's own change could pass for no change)
     }
 
     @Test
@@ -348,10 +390,24 @@ class InstrumentSizeHoldTest {
         // keeps its own picture (#1381). A measured build's open says so itself.
         val session = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/DiLink5InstrumentFullSession.kt").readText()
         assertTrue(session.contains("NaviSize.applies() -> current() && NaviSize.take(context, opens)"))
-        assertTrue(session.contains("messages(straight(), opens).map { bundle(it, mode) }"))
-        // Never to a build it left with a stuck cluster (#1426), whatever else is asked for.
-        val straight = session.substringAfter("private fun hearsStraight(): Boolean =").substringBefore("\n\n")
-        assertTrue(straight, straight.contains("Sealion7HdmiProjection.takesStraightMessages() && Sealion7HdmiProjection.isUnmeasuredSealion7()"))
+        assertTrue(session.contains("messages(words(), opens).map { bundle(it, mode) }"))
+        // Past BYD's own words never to a build that left with a stuck cluster (#1426), whatever else is asked for.
+        val words = session.substringAfter("private fun wordsFor(): Words = when {").substringBefore("\n        }")
+        assertEquals(listOf("!Sealion7HdmiProjection.isUnmeasuredSealion7() -> Words.NONE",
+            "Sealion7HdmiProjection.takesStraightMessages() -> Words.STRAIGHT", "else -> Words.OWN"),
+            words.lines().map { it.trim() }.filter { it.isNotEmpty() })
+        assertTrue(session.contains("override val opensAfterSize: Boolean get() = words() == Words.OWN"))
+        assertTrue(cast.contains("InstrumentSizeHold(\n            straight = DiLink5InstrumentFullSession.sizeGoesStraight(), " +
+            "again = DiLink5InstrumentFullSession.opensMap(),\n        )"))
+        // A picture that stays away: the size once more, never against a stop.
+        val steps = method("holdInstrumentFull")
+        // (it takes seconds: a phone's map can have come meanwhile, so whether the map may open is asked after it)
+        val order = listOf("if (live.instrumentHold.steps()) DiLink5InstrumentFullSession.stepSize(context) { isLiveSession(live) }",
+            "val opens = CarPlayClusterArbiter.mayOpenMap(live.generation)", "synchronized(taskMutationLock.lock)")
+        assertEquals(order, order.sortedBy { steps.indexOf(it).also { at -> assertTrue(it, at >= 0) } })
+        val step = session.substringAfter("fun step(context: Context, current: () -> Boolean) {").substringBefore("\n        }")
+        assertTrue(step, step.contains("if (!wanted) return"))
+        assertFalse("a stop's put-back would not run", step.contains("wanted = true"))
         val take = method("holdInstrumentFull")
         assertTrue(take.indexOf("val opens = CarPlayClusterArbiter.mayOpenMap(live.generation)") in 0 until
             take.indexOf("DiLink5InstrumentFullSession.take(context, live.generation, readCurrentBootId(), opens)"))
@@ -380,8 +436,8 @@ class InstrumentSizeHoldTest {
     fun whatTheInstrumentShowsIsHeardOverTheLinkTheRequestsGo() {
         val session = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/DiLink5InstrumentFullSession.kt").readText()
         val send = session.substringAfter("override fun send(mode: Int, opens: Boolean, waitMs: Long): Boolean =").substringBefore("\n\n")
-        // Only where messages may go straight: elsewhere nobody asks the instrument anything new.
-        assertTrue(send, send.contains("if (straight()) events else null"))
+        // Only a Sealion 7 is listened to; asking BYD's service for its reports sends the instrument nothing.
+        assertTrue(send, send.contains("if (words() == Words.NONE) null else events"))
         assertTrue("its answer is awaited from here", send.contains("if (it && opens) picture.asked(now())"))
         val receiver = File(root, "app/src/main/java/com/overdrive/app/navmap/cluster/ClusterCommReceiver.java").readText()
         val run = receiver.substringAfter("void run(Context context,")
