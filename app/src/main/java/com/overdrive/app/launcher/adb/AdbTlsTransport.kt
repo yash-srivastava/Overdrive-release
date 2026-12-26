@@ -1,10 +1,12 @@
 package com.overdrive.app.launcher.adb
 
 import java.io.EOFException
+import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.Principal
@@ -44,9 +46,11 @@ class AdbTlsTransport(
         ) : Result(openDispatched)
         data class Timeout(override val openDispatched: Boolean) : Result(openDispatched)
         data class Cancelled(override val openDispatched: Boolean) : Result(openDispatched)
+        /** [dropped]: adbd hung up before it had said anything. */
         data class TransportFailure(
             val reason: String,
             override val openDispatched: Boolean = false,
+            val dropped: Boolean = false,
         ) : Result(openDispatched)
     }
 
@@ -79,13 +83,32 @@ class AdbTlsTransport(
         address, port, Service("shell:$command", provenPeer, Int.MAX_VALUE, SHELL_OUTPUT_BYTES, endsStream),
     )
 
+    /**
+     * adbd names a connection after its descriptor, and drops a new one while it still clears away the last one of that name:
+     * on a busy head unit one in five that follow each other directly. A moment later it takes it.
+     */
     private fun exchange(address: InetAddress, port: Int, service: Service): Result {
+        val deadlineNanos = monotonicNanos() + TimeUnit.MILLISECONDS.toNanos(attemptTimeoutMs.toLong())
+        for (pauseMs in DROPPED_PAUSES_MS) {
+            val result = exchangeOnce(address, port, service, deadlineNanos)
+            if (result !is Result.TransportFailure || !result.dropped) return result
+            try {
+                Thread.sleep(pauseMs)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return result
+            }
+        }
+        return exchangeOnce(address, port, service, deadlineNanos)
+    }
+
+    private fun exchangeOnce(address: InetAddress, port: Int, service: Service, deadlineNanos: Long): Result {
         if (port !in 1..65535 || !isLocalAddress(address)) {
             return Result.TransportFailure("non_local_endpoint")
         }
         if (cancelled.get()) return Result.Cancelled(false)
-        val deadlineNanos = monotonicNanos() + TimeUnit.MILLISECONDS.toNanos(attemptTimeoutMs.toLong())
         var openDispatched = false
+        var answered = false
         var plain: Socket? = null
         var tls: SSLSocket? = null
         val deadlineWatcher = Thread({
@@ -112,6 +135,7 @@ class AdbTlsTransport(
             AdbWireProtocol.writePacket(plain.getOutputStream(), connectRequest())
             beforeIo(plain, deadlineNanos)
             val response = AdbWireProtocol.readPacket(plain.getInputStream())
+            answered = true
             if (response.command == AdbWireProtocol.CNXN ||
                 response.command == AdbWireProtocol.AUTH
             ) {
@@ -160,10 +184,13 @@ class AdbTlsTransport(
             else keyRefusal(openDispatched) ?: Result.TlsFailure(openDispatched)
         } catch (_: EOFException) {
             if (openDispatched) Result.RestartAmbiguous
-            else keyRefusal(false) ?: Result.TransportFailure("eof_before_open")
+            else keyRefusal(false) ?: Result.TransportFailure("eof_before_open", dropped = !answered)
         } catch (error: Exception) {
             if (deadlineExpired(deadlineNanos)) Result.Timeout(openDispatched)
-            else keyRefusal(openDispatched) ?: Result.TransportFailure(error.javaClass.simpleName, openDispatched)
+            else keyRefusal(openDispatched) ?: Result.TransportFailure(
+                error.javaClass.simpleName, openDispatched,
+                dropped = !answered && error is SocketException && error !is ConnectException,
+            )
         } finally {
             deadlineWatcher.interrupt()
             try { tls?.close() } catch (_: Exception) {}
@@ -328,6 +355,7 @@ class AdbTlsTransport(
         internal const val PEER_NOT_PROVEN = "peer not proven to be adbd"
         /** Bounds one shell command's output; far above any command OverDrive runs. */
         private const val SHELL_OUTPUT_BYTES = 16 * 1_048_576
+        private val DROPPED_PAUSES_MS = longArrayOf(50, 150, 400)
 
         internal fun connectRequest() = AdbWireProtocol.Packet(
             AdbWireProtocol.CNXN, AdbWireProtocol.VERSION, AdbWireProtocol.MAX_PAYLOAD, "host::features=\u0000".toByteArray(),

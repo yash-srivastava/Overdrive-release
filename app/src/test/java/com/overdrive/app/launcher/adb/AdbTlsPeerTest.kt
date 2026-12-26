@@ -156,6 +156,64 @@ class AdbTlsPeerTest {
         assertNull(failure.get())
     }
 
+    /** adbd drops a connection that arrives while it still clears away the one before, before it has said anything. */
+    @Test fun aDroppedConnectionIsTriedAgainUntilAdbdTakesIt() {
+        val directory = temporary.newFolder()
+        AdbIdentityProvider.clearCacheForTests()
+        val identity = AdbIdentityProvider(directory).load().identity
+        val certificate = AdbCertificateStore(directory).loadOrCreate(identity).certificate
+        fun run(drops: Int): Pair<AdbTlsTransport.Result, Int> {
+            val listener = ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"))
+            var accepted = 0
+            val peer = Thread {
+                try {
+                    while (true) listener.accept().use {
+                        if (accepted++ < drops) {
+                            if (accepted % 2 == 0) it.setSoLinger(true, 0) // a reset instead of a plain end
+                            return@use
+                        }
+                        AdbWireProtocol.readPacket(it.getInputStream())
+                        fun send(command: Int, arg0: Int, arg1: Int, text: String) =
+                            AdbWireProtocol.writePacket(it.getOutputStream(), AdbWireProtocol.Packet(command, arg0, arg1, text.toByteArray()))
+                        send(AdbWireProtocol.CNXN, AdbWireProtocol.VERSION, AdbWireProtocol.MAX_PAYLOAD, "device::\u0000")
+                        val open = AdbWireProtocol.readPacket(it.getInputStream(), AdbWireProtocol.VERSION)
+                        send(AdbWireProtocol.OKAY, 7, open.arg0, "")
+                        send(AdbWireProtocol.CLSE, 7, open.arg0, "")
+                        AdbWireProtocol.readPacket(it.getInputStream(), AdbWireProtocol.VERSION)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            peer.start()
+            val result = AdbTlsTransport(identity, certificate).use {
+                it.runShell(InetAddress.getByName("127.0.0.1"), listener.localPort, "true") { false }
+            }
+            listener.close()
+            peer.join(2_000)
+            return result to accepted
+        }
+        for (drops in 0..3) {
+            val (result, accepted) = run(drops)
+            assertTrue("$drops dropped: $result", result is AdbTlsTransport.Result.Complete)
+            assertEquals(drops + 1, accepted)
+        }
+        val (result, accepted) = run(99)
+        assertTrue("$result", result is AdbTlsTransport.Result.TransportFailure && !result.openDispatched)
+        assertEquals("it gives up in the end", 4, accepted)
+    }
+
+    @Test fun aPortNothingListensOnIsNotTriedAgain() {
+        val directory = temporary.newFolder()
+        AdbIdentityProvider.clearCacheForTests()
+        val identity = AdbIdentityProvider(directory).load().identity
+        val certificate = AdbCertificateStore(directory).loadOrCreate(identity).certificate
+        val closed = ServerSocket(0).use { it.localPort }
+        val result = AdbTlsTransport(identity, certificate).use {
+            it.runShell(InetAddress.getByName("127.0.0.1"), closed, "true") { false }
+        }
+        assertEquals(AdbTlsTransport.Result.TransportFailure("ConnectException"), result)
+    }
+
     @Test fun plaintextAuthChallengeIsAnsweredBeforeClassicServiceOpen() {
         val directory = temporary.newFolder()
         AdbIdentityProvider.clearCacheForTests()

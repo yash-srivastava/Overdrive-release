@@ -3,7 +3,6 @@ package com.overdrive.app.launcher.adb
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
-import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
@@ -13,21 +12,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * each one is tried for being taken (under a second for all here), and the few that are get asked for ADB's TLS answer.
  */
 internal object AdbTlsPortScan {
-    private const val RANGE_SETTING = "/proc/sys/net/ipv4/ip_local_port_range"
-    private val USUAL_PORTS = 32_768..60_999
+    private val PORTS = 32_768..60_999
     private const val ASK_TIMEOUT_MS = 500
-
-    /** The range as Linux states it, "32768 60999" unless the head unit's maker chose another. */
-    internal fun portRange(setting: String?): IntRange {
-        val ends = setting.orEmpty().trim().split(Regex("\\s+")).mapNotNull { it.toIntOrNull() }
-        return if (ends.size == 2 && ends[0] >= 1_024 && ends[0] < ends[1] && ends[1] <= 65_535) ends[0]..ends[1] else USUAL_PORTS
-    }
-
-    private fun portsHere(): IntRange = portRange(try { File(RANGE_SETTING).readText() } catch (_: Exception) { null })
 
     fun find(
         cancelled: AtomicBoolean,
-        ports: IntRange = portsHere(),
+        ports: IntRange = PORTS,
         taken: (Int) -> Boolean = ::isTaken,
         speaksAdbTls: (Int) -> Boolean = ::answersWithTls,
     ): Int? = ports.firstOrNull { !cancelled.get() && taken(it) && speaksAdbTls(it) }
