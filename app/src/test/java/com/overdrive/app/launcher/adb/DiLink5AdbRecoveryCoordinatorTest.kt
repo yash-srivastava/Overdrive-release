@@ -236,6 +236,24 @@ class DiLink5AdbRecoveryCoordinatorTest {
         restarted.setAutomaticRestore(false)
     }
 
+    @Test(timeout = 5_000) fun anInterruptedAttemptOnItsNetworkIsPutBackAndTheAutomaticRestoreGoesOn() {
+        val store = orphanedStore().apply { snapshot = snapshot.copy(automaticRestore = true) }
+        val gateway = FakeGateway().apply { setting = 1; classic = true }
+        val restarted = DiLink5AdbRecoveryCoordinator(gateway, store, FakeClock())
+
+        restarted.triggerAutomatic()
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (!restarted.automaticDrainIdle() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10L)
+        }
+
+        assertEquals(0, gateway.setting)
+        assertEquals(1, gateway.writeCount)
+        assertFalse(store.snapshot.hasSettingOwnershipJournal)
+        assertEquals(0L, gateway.classicChecked.count)
+        assertFalse(restarted.hasManualRecoveryOwner())
+    }
+
     @Test fun restartCleanupAtTheRecordedPriorValueOnlyClearsTheJournal() {
         val store = orphanedStore()
         val gateway = FakeGateway().apply { setting = 0; classic = true }

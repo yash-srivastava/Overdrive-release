@@ -25,12 +25,17 @@ class WifiDebuggingDialogController internal constructor(
 
     interface DialogWindow : AutoCloseable {
         fun findNode(viewId: String): Node?
+        fun text(viewId: String): String?
     }
 
     interface Environment {
         fun eligibleSession(): SessionKey?
         fun isEligible(session: SessionKey): Boolean
         fun findWindow(windowId: Int): DialogWindow?
+        /** The open dialog's window, or null. */
+        fun openDialogWindow(): Int?
+        /** Whether [message] names the Wi-Fi network the head unit is on. */
+        fun namesCurrentNetwork(message: String): Boolean
         fun onDialogActionAttempted(generation: Long)
         fun setOwnerInvalidationListener(listener: OwnerInvalidationListener?)
     }
@@ -54,6 +59,10 @@ class WifiDebuggingDialogController internal constructor(
 
         fun onAccessibilityEvent(event: AccessibilityEvent?) {
             controller?.onAccessibilityEvent(event)
+        }
+
+        fun checkOpenDialog() {
+            controller?.checkOpenDialog()
         }
 
         fun unbind() {
@@ -99,7 +108,16 @@ class WifiDebuggingDialogController internal constructor(
     }
 
     fun onDialogWindow(packageName: String, className: String, windowId: Int) {
-        if (!matches(packageName, className, windowId)) return
+        if (matches(packageName, className, windowId)) schedule(windowId)
+    }
+
+    /** For a dialog that is already open: one that opened before this service was ready sent it no event. */
+    fun checkOpenDialog() {
+        if (environment.eligibleSession() == null) return
+        environment.openDialogWindow()?.let { schedule(it) }
+    }
+
+    private fun schedule(windowId: Int) {
         val session = environment.eligibleSession() ?: return
         synchronized(lock) {
             if (closed) return
@@ -120,25 +138,34 @@ class WifiDebuggingDialogController internal constructor(
             pending = null
             handled = lookup
         }
-        if (!isCurrentAndEligible(lookup)) return
-        val window = environment.findWindow(lookup.windowId) ?: return
+        // Nothing pressed: a later event or check may try this window again.
+        if (!press(lookup)) synchronized(lock) { if (handled === lookup) handled = null }
+    }
+
+    /** True once Allow was pressed. */
+    private fun press(lookup: Lookup): Boolean {
+        if (!isCurrentAndEligible(lookup)) return false
+        val window = environment.findWindow(lookup.windowId) ?: return false
         window.use {
-            if (!isCurrentAndEligible(lookup)) return
-            val checkbox = it.findNode(CHECKBOX_ID) ?: return
+            if (!isCurrentAndEligible(lookup)) return false
+            // SystemUI's "allow this computer" dialog has the same checkbox and button.
+            val message = it.text(MESSAGE_ID) ?: return false
+            if (!environment.namesCurrentNetwork(message)) return false
+            val checkbox = it.findNode(CHECKBOX_ID) ?: return false
             val button = it.findNode(BUTTON_ID) ?: run {
                 checkbox.close()
-                return
+                return false
             }
             checkbox.use { checkboxNode ->
                 button.use { buttonNode ->
-                    if (!isCurrentAndEligible(lookup)) return
+                    if (!isCurrentAndEligible(lookup)) return false
                     val checkboxChecked = checkboxNode.isChecked()
                     if (!checkboxChecked) {
-                        if (!isCurrentAndEligible(lookup) || !checkboxNode.click()) return
+                        if (!isCurrentAndEligible(lookup) || !checkboxNode.click()) return false
                     }
-                    if (!isCurrentAndEligible(lookup) || !buttonNode.click()) return
-                    if (!isCurrentAndEligible(lookup)) return
-                    environment.onDialogActionAttempted(lookup.session.generation)
+                    if (!isCurrentAndEligible(lookup) || !buttonNode.click()) return false
+                    if (isCurrentAndEligible(lookup)) environment.onDialogActionAttempted(lookup.session.generation)
+                    return true
                 }
             }
         }
@@ -203,6 +230,23 @@ class WifiDebuggingDialogController internal constructor(
             return AndroidDialogWindow(root)
         }
 
+        override fun openDialogWindow(): Int? = try {
+            service.windows.firstOrNull { window ->
+                val root = window.root ?: return@firstOrNull false
+                AndroidDialogWindow(root).use {
+                    root.packageName?.toString() == SYSTEM_UI_PACKAGE &&
+                        it.text(MESSAGE_ID)?.let(::namesCurrentNetwork) == true
+                }
+            }?.id
+        } catch (_: Throwable) {
+            null
+        }
+
+        override fun namesCurrentNetwork(message: String): Boolean {
+            val bssid = DiLink5AdbRecoveryDiscovery(service.applicationContext).currentNetwork()?.bssid
+            return !bssid.isNullOrBlank() && message.contains(bssid, ignoreCase = true)
+        }
+
         override fun onDialogActionAttempted(generation: Long) {
             coordinator().onDialogActionAttempted(generation)
         }
@@ -226,6 +270,14 @@ class WifiDebuggingDialogController internal constructor(
             return first?.let { AndroidNode(it) }
         }
 
+        override fun text(viewId: String): String? {
+            val nodes = try { root.findAccessibilityNodeInfosByViewId(viewId) } catch (_: Throwable) { null }
+                ?: return null
+            val text = nodes.firstOrNull()?.text?.toString()
+            nodes.forEach { recycle(it) }
+            return text
+        }
+
         override fun close() = recycle(root)
     }
 
@@ -238,7 +290,10 @@ class WifiDebuggingDialogController internal constructor(
     companion object {
         const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         const val DIALOG_CLASS = "WifiDebuggingActivity"
-        const val CHECKBOX_ID = "com.android.internal:id/alwaysUse"
+        /** What Android's alert activities report as their class. */
+        const val ALERT_CLASS = "android.app.Dialog"
+        const val MESSAGE_ID = "android:id/message"
+        const val CHECKBOX_ID = "android:id/alwaysUse"
         const val BUTTON_ID = "android:id/button1"
         const val LOOKUP_DELAY_MS = 300L
 
@@ -251,7 +306,7 @@ class WifiDebuggingDialogController internal constructor(
         fun matches(packageName: String?, className: String?, windowId: Int): Boolean =
             packageName == SYSTEM_UI_PACKAGE &&
                 className != null &&
-                (className == DIALOG_CLASS || className.endsWith(".$DIALOG_CLASS")) &&
+                (className == ALERT_CLASS || className == DIALOG_CLASS || className.endsWith(".$DIALOG_CLASS")) &&
                 windowId >= 0
 
         private fun recycle(node: AccessibilityNodeInfo?) {

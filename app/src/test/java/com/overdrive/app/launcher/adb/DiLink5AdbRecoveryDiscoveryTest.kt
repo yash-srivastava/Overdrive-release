@@ -1,17 +1,38 @@
 package com.overdrive.app.launcher.adb
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 class DiLink5AdbRecoveryDiscoveryTest {
-    @Test fun onlyAnAddressOwnedByTheIdentifiedLocalNetworkIsAccepted() {
-        val loopback = InetAddress.getByName("127.0.0.1")
-        val foreign = InetAddress.getByName("192.0.2.10")
-        val network = DiLink5AdbRecoveryDiscovery.NetworkIdentity("wifi-1", setOf(loopback))
-        assertTrue(DiLink5AdbRecoveryDiscovery.isCandidateAllowed(loopback, network))
-        assertFalse(DiLink5AdbRecoveryDiscovery.isCandidateAllowed(foreign, network))
+    @Test(timeout = 20_000) fun theScanKeepsOnlyThePortThatAsksForTls() {
+        val stls = AdbWireProtocol.Packet(AdbWireProtocol.STLS, AdbWireProtocol.STLS_VERSION, 0, ByteArray(0))
+        val echo = ServerSocket(0, 50, AdbTlsTransport.LOOPBACK)
+        val adbd = ServerSocket(0, 50, AdbTlsTransport.LOOPBACK)
+        val answers = mapOf<ServerSocket, (AdbWireProtocol.Packet) -> AdbWireProtocol.Packet>(
+            echo to { it }, adbd to { stls },
+        )
+        for ((server, answer) in answers) thread(isDaemon = true) {
+            while (true) try {
+                server.accept().use {
+                    AdbWireProtocol.writePacket(it.getOutputStream(), answer(AdbWireProtocol.readPacket(it.getInputStream())))
+                }
+            } catch (_: Exception) {
+                if (server.isClosed) return@thread
+            }
+        }
+        val ports = minOf(echo.localPort, adbd.localPort)..maxOf(echo.localPort, adbd.localPort)
+        val deadline = System.nanoTime() + 15_000_000_000L
+        assertEquals(adbd.localPort, DiLink5AdbRecoveryDiscovery.findTlsPort(ports, AtomicBoolean(false), deadline))
+        adbd.close()
+        assertNull(DiLink5AdbRecoveryDiscovery.findTlsPort(ports, AtomicBoolean(false), deadline))
+        echo.close()
     }
 
     @Test fun unidentifiedNetworksFailClosedAndStableIdentitySurvivesInstances() {
@@ -30,9 +51,5 @@ class DiLink5AdbRecoveryDiscoveryTest {
         assertTrue(first.startsWith("ephemeral:"))
         assertTrue(first == second)
         assertFalse(first == other)
-    }
-
-    @Test fun serviceTypeIsTheTlsConnectService() {
-        assertTrue(DiLink5AdbRecoveryDiscovery.SERVICE_TYPE == "_adb-tls-connect._tcp.")
     }
 }

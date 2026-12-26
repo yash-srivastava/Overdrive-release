@@ -76,15 +76,7 @@ class AdbTlsTransport(
                 minOf(connectTimeoutMs, remainingMillis(deadlineNanos)),
             )
             beforeIo(plain, deadlineNanos)
-            AdbWireProtocol.writePacket(
-                plain.getOutputStream(),
-                AdbWireProtocol.Packet(
-                    AdbWireProtocol.CNXN,
-                    AdbWireProtocol.VERSION,
-                    AdbWireProtocol.MAX_PAYLOAD,
-                    "host::features=\u0000".toByteArray(),
-                ),
-            )
+            AdbWireProtocol.writePacket(plain.getOutputStream(), hello())
             beforeIo(plain, deadlineNanos)
             val response = AdbWireProtocol.readPacket(plain.getInputStream())
             if (response.command == AdbWireProtocol.CNXN ||
@@ -269,6 +261,31 @@ class AdbTlsTransport(
 
     companion object {
         private val CHAR_PASSWORD = "adb-local".toCharArray()
+
+        val LOOPBACK: InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+        private const val PROBE_TIMEOUT_MS = 500
+
+        private fun hello() = AdbWireProtocol.Packet(
+            AdbWireProtocol.CNXN,
+            AdbWireProtocol.VERSION,
+            AdbWireProtocol.MAX_PAYLOAD,
+            "host::features=\u0000".toByteArray(),
+        )
+
+        /**
+         * Whether adbd's wireless-debugging server is on this local [port]: it alone answers CNXN with STLS.
+         * A socket that got connected to itself, which a port scan runs into, echoes the CNXN instead.
+         */
+        fun isAdbTlsPort(port: Int): Boolean = try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(LOOPBACK, port), PROBE_TIMEOUT_MS)
+                socket.soTimeout = PROBE_TIMEOUT_MS
+                AdbWireProtocol.writePacket(socket.getOutputStream(), hello())
+                AdbWireProtocol.readPacket(socket.getInputStream()).command == AdbWireProtocol.STLS
+            }
+        } catch (_: Exception) {
+            false
+        }
 
         fun isLocalAddress(address: InetAddress): Boolean =
             address.isLoopbackAddress || try {

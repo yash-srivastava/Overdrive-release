@@ -82,6 +82,8 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         fun enableAccessibilityHelper(isCurrent: () -> Boolean): Boolean
         /** DiLink 5 Park + stationary, for a write that can raise Android's dialog. Unknown is false. */
         fun parkedForWirelessPrompt(): Boolean = false
+        /** Android's dialog is probably open: the approval helper may have missed it opening. */
+        fun checkForOpenDialog() {}
     }
 
     enum class WriteResult { CONFIRMED, REJECTED, UNCERTAIN }
@@ -372,6 +374,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
                         }
                         return@execute
                     }
+                    if (session == null) putBackInterruptedAttempt()
                     val next = session ?: begin(Owner.AUTOMATIC)
                     if (next == null) {
                         enqueueAutomaticScope(requestedScope)
@@ -384,6 +387,22 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
                 if (canDrainAutomaticNow()) scheduleAutomaticDrain()
             }
         }
+    }
+
+    /**
+     * An attempt the app's end cut off (DiLink 5 ends the app at every switch-off) would block every
+     * later one. On its own network it is put back first, the way Cancel recovery does it.
+     */
+    private fun putBackInterruptedAttempt() {
+        val interrupted = try {
+            synchronized(ownerLock) {
+                if (active != null || loadState().settingOwnerNetwork != gateway.networkIdentity()) null
+                else recoverOrphanedOwnerForCancellation()
+            }
+        } catch (_: Exception) {
+            null
+        } ?: return
+        cancelSession(interrupted, awaitQuiescence = true)
     }
 
     private fun enqueueAutomaticScope(scope: String) {
@@ -849,6 +868,13 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             }
             // The one default-on write is going ahead: TLS isn't held back while it runs.
             if (onByDefault) automaticTlsHeldBackOn = null
+            // Android drops the helper that answers its dialog whenever the app is force-stopped,
+            // which DiLink 5 does at every switch-off, so list it again before the dialog opens.
+            if (state.dialogAutoConfirm && state.dialogAutoConfirmNetwork == network) {
+                gateway.enableAccessibilityHelper {
+                    fresh(session, admittedGeneration, network) && isDialogAutoConfirmEnabledForCurrentNetwork()
+                }
+            }
             synchronized(session.mutationLock) {
                 if (!fresh(session, admittedGeneration, network)) return Result(Outcome.CANCELLED)
                 if (!store.recordWrite(network, clock.wallTimeMs(), session.generation, setting)) {
@@ -876,6 +902,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             val settled = gateway.readWirelessSetting()
                 ?: return Result(Outcome.TRANSPORT_FAILURE, rollbackPartial = session.wroteSetting)
             if (settled != 1) {
+                gateway.checkForOpenDialog()
                 val needsDialog = Result(
                     Outcome.NEEDS_DIALOG,
                     settingOwned = session.wroteSetting,
@@ -1068,6 +1095,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
                 lastResult = transport
                 continue
             }
+            gateway.checkForOpenDialog()
             // Poll on the documented 2/5/10/15-second cadence, but never write the
             // setting more often than once every 15 seconds.
             if (clock.elapsedTimeMs() - lastWriteElapsed < RETRY_WRITE_SPACING_MS) continue
@@ -1276,6 +1304,10 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
             false
         }
 
+        override fun checkForOpenDialog() {
+            com.overdrive.app.services.KeepAliveAccessibilityService.getInstance()?.checkWirelessDebuggingDialog()
+        }
+
         override fun helpersHealthy(): Boolean = try {
             val result = executor.executeSync("pidof byd_cam_daemon", 3_000)
             result.exitCode == 0 && result.output.trim().split(Regex("\\s+"))
@@ -1427,7 +1459,7 @@ class DiLink5AdbRecoveryCoordinator internal constructor(
         private const val AUTOMATIC_SCOPE_ANY = "<current-network>"
         private const val EPHEMERAL_NETWORK_PREFIX = "ephemeral:"
         private const val SETTING_SETTLE_MS = 1_500L
-        private const val DISCOVERY_TIMEOUT_MS = 45_000L
+        private const val DISCOVERY_TIMEOUT_MS = 15_000L
         private const val CLASSIC_POLL_ATTEMPTS = 15
         private const val CLASSIC_POLL_INTERVAL_MS = 1_000L
         private const val CLASSIC_POLL_BUDGET_MS = 30_000L
