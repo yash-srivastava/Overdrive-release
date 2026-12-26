@@ -2485,6 +2485,11 @@ public class HttpServer {
             return TyreLimitsApiHandler.handle(method, path, body, out);
         }
 
+        // Maintenance reminders (km/date) — pure configuration + due state.
+        if (path.startsWith("/api/maintenance")) {
+            return MaintenanceApiHandler.handle(method, path, body, out);
+        }
+
         // Key-mapping actuation — physical-key bindings fired by the app-process
         // accessibility service POST here so BYD SDK writes run in the daemon UID.
         if (path.startsWith("/api/keymap")) {
