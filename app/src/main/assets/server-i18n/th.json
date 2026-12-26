@@ -2033,7 +2033,7 @@
     "battery_preheat_description": "เริ่มอุ่นแบตเตอรี่แรงดันสูง เช่น ก่อนการชาร์จเร็ว",
     "battery_preheat_stop": "หยุดอุ่นแบตเตอรี่",
     "battery_preheat_stop_description": "หยุดอุ่นแบตเตอรี่แรงดันสูง",
-    "feature_action": "ฟีเจอร์ของ OverDrive",
+    "feature_action": "ฟีเจอร์ของ OverDrive (เลย์เอาต์และเสียง)",
     "feature_action_description": "สั่งงานฟีเจอร์ของ OverDrive ที่รองรับ หากฟีเจอร์นั้นปิดอยู่ขณะที่ระบบอัตโนมัติทำงาน ขั้นตอนนี้จะไม่ดำเนินการใด ๆ และขั้นตอนถัดไปจะยังทำงานตามปกติ",
     "steering_key_media_next": "เพลงถัดไป",
     "steering_key_media_previous": "เพลงก่อนหน้า",
