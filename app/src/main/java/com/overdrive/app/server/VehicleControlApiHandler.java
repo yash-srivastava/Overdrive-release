@@ -4249,11 +4249,15 @@ public class VehicleControlApiHandler {
                     // Stop casting any app to the driver cluster — releases the projection
                     // hold; the controller restores the gauges when no other consumer
                     // (map / blind-spot) still wants it. Idempotent.
-                    // A cluster layout on the driver cluster is taken off the same way.
-                    boolean stopped = com.overdrive.app.launcher.ClusterLayouts.isActive()
-                            || com.overdrive.app.launcher.ClusterLayouts.isBusy()
-                            ? com.overdrive.app.launcher.ClusterLayouts.stop()
-                            : com.overdrive.app.launcher.ClusterCast.stop();
+                    // Also drops a cast still queued behind a closing layout.
+                    boolean stopped =
+                            com.overdrive.app.launcher.ClusterCast.stop();
+                    // A cluster layout is taken off too. Its cleanup can outlast this call and
+                    // finishes on its own, so only the cast decides the answer.
+                    if (com.overdrive.app.launcher.ClusterLayouts.isActive()
+                            || com.overdrive.app.launcher.ClusterLayouts.isBusy()) {
+                        com.overdrive.app.launcher.ClusterLayouts.stop();
+                    }
                     response.put("success", stopped);
                     if (!stopped) {
                         response.put(
