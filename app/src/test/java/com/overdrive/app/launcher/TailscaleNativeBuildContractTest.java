@@ -17,10 +17,11 @@ public class TailscaleNativeBuildContractTest {
         String script = read("tools/build-libtailscale.sh");
         String build = read("app/build.gradle.kts");
 
-        assertTrue(script.contains("TS_VERSION=\"${1:-v1.96.4}\""));
-        assertTrue(script.contains("GO_TOOLCHAIN=\"${GO_TOOLCHAIN:-go1.26.2}\""));
+        assertTrue(script.contains("TS_VERSION=\"${1:-v1.106.7}\""));
+        assertTrue(script.contains("GO_TOOLCHAIN=\"${GO_TOOLCHAIN:-go1.27.4}\""));
         assertTrue(script.contains("NDK_VERSION=\"${NDK_VERSION:-26.1.10909125}\""));
-        assertFalse(script.contains("TAGS+=,ts_omit_acme"));
+        assertFalse(script.contains("ts_omit_acme,") || script.contains("ts_omit_acme\n"));
+        assertFalse(script.contains("ts_omit_androiddns,") || script.contains("ts_omit_androiddns\n"));
         assertTrue(build.contains("keepDebugSymbols += \"**/libtailscale.so\""));
 
         assertOrdered(
@@ -29,6 +30,7 @@ public class TailscaleNativeBuildContractTest {
                 "upx --best",
                 "upx -t",
                 "grep -qa \"acme-v02.api.letsencrypt.org\"",
+                "grep -qa \"/dev/socket/dnsproxyd\"",
                 "grep -qa \"tls-terminated-tcp\"",
                 "grep -qa \"proxy-protocol\"",
                 "install -m 0644");
@@ -42,6 +44,20 @@ public class TailscaleNativeBuildContractTest {
         assertTrue(patch.contains(
                 "var acmeFallbackResolvers = []string{\"1.1.1.1:53\", \"8.8.8.8:53\"}"));
         assertTrue(patch.contains("func tcpAddr(path string) (string, bool)"));
+        assertTrue(patch.contains("TestACMEHTTPClientFallsBackToPublicResolvers"));
+    }
+
+    /** OverDrive's servers on 127.0.0.1 trust local callers: only published ports may be reached from the tailnet. */
+    @Test
+    public void localPatchKeepsUnpublishedPortsClosedAndTestsIt() throws Exception {
+        String patch = read("tools/patches/tailscale-tcp-socket.patch");
+        String script = read("tools/build-libtailscale.sh");
+
+        assertTrue(patch.contains("+\t\tr.Complete(true) // sends a RST"));
+        assertTrue(patch.contains("+\t\tclient.Close()"));
+        assertTrue(patch.contains("LocalTailscaleIPUnhandledPortIsRST"));
+        assertTrue(patch.contains("TestForwardUDPNotToLoopback"));
+        assertTrue(script.contains("./wgengine/netstack ./feature/acme"));
     }
 
     private static void assertOrdered(String text, String... needles) {
