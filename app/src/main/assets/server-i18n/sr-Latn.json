@@ -981,6 +981,8 @@
     "set_surveillance": "Upravljajte nadzorom",
     "set_surveillance_description": "Uključite ili isključite nadzor. Ako je vozilo trenutno uključeno, promena će važiti kada se sledeći put isključi.",
     "set_operating_mode": "OverDrive režim rada",
+    "set_di5_keep_alive": "Održavanje DiLink 5 budnim pri parkiranju",
+    "set_di5_keep_alive_description": "Samo DiLink 5. Uključuje ili isključuje održavanje budnim pri parkiranju. Isključivanje važi odmah: ako je auto parkiran, OverDrive se gasi da bi auto mogao da spava i ponovo se pokreće kada uključite auto. Uključivanje važi od sledećeg gašenja auta.",
     "set_operating_mode_description": "Izaberite kada OverDrive radi. Samo uključeno uredno gasi sve OverDrive pozadinske servise nakon isključivanja ACC-a. Uključeno + isključeno održava nadzor tokom parkiranja i praćenje u pozadini.",
     "operating_mode_on_only": "Samo uključeno",
     "operating_mode_on_and_off": "Uključeno + isključeno",

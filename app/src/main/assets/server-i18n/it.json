@@ -1709,6 +1709,8 @@
     "set_seat_position": "Imposta memoria sedile dell'auto",
     "set_seat_position_description": "Richiama uno dei banchi di memoria hardware del sedile dell'auto. È un sistema diverso dalle posizioni salvate di OverDrive e non muove gli specchietti. Su alcuni modelli questi banchi non sono raggiungibili dallo schermo dell'auto, quindi possono contenere ancora i valori di fabbrica. Non funziona mentre il veicolo è spento.",
     "set_operating_mode": "Modalità di azione OverDrive",
+    "set_di5_keep_alive": "Mantieni attivo DiLink 5 da parcheggiata",
+    "set_di5_keep_alive_description": "Solo DiLink 5. Attiva o disattiva il mantenimento attivo da parcheggiata. La disattivazione è immediata: se l’auto è parcheggiata, OverDrive si chiude per farla andare in sospensione e si riavvia quando accendi l’auto. L’attivazione vale dal prossimo spegnimento dell’auto.",
     "set_operating_mode_description": "Scegli quando OverDrive è in esecuzione. Solo acceso arresta con ordine tutti i daemon OverDrive dopo lo spegnimento di ACC. Acceso + spento mantiene in esecuzione la sorveglianza da parcheggiata e il monitoraggio in background.",
     "operating_mode_on_only": "Solo Su",
     "operating_mode_on_and_off": "Acceso + spento",

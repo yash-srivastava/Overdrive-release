@@ -2030,6 +2030,14 @@ public class SurveillanceApiHandler {
                 CameraDaemon.log("DI5 parked keep-alive (Experimental) set to: "
                         + parkedKeepAlive
                         + " (acc_sentry_daemon applies it on its next parked tick)");
+                // An automation turning it off while parked must end this park's sentry holds too:
+                // holding without the lease gets the head unit power-cut (#1588). On needs the
+                // next switch-off, because the parked holds are decided there.
+                if (!parkedKeepAlive && configJson.optBoolean("applyCurrentAccState", false)
+                        && com.overdrive.app.config.UnifiedConfigManager
+                                .isDi5SentryWithoutKeepAlive()) {
+                    reconcileOperatingMode = true;
+                }
             }
 
             // HV-battery SoC surveillance cutoff (%). Routed to the "power"

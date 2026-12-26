@@ -58,6 +58,18 @@ public class Di5SentryWithoutKeepAliveTest {
     }
 
     @Test
+    public void automationTurningItOffEndsTheCurrentParksHolds() throws Exception {
+        String actions = read("app/src/main/java/com/overdrive/app/automation/action/Actions.java");
+        assertTrue(actions.contains(
+                "{\\\"di5ParkedKeepAlive\\\":${state},\\\"applyCurrentAccState\\\":true}"));
+        String handler = read("app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java");
+        int persist = handler.indexOf("\"Failed to persist di5ParkedKeepAlive=\"");
+        int off = handler.indexOf("if (!parkedKeepAlive && configJson.optBoolean(\"applyCurrentAccState\", false)", persist);
+        int apply = handler.indexOf("CameraDaemon.reconcileOperatingModeForCurrentAccState();", off);
+        assertTrue(persist >= 0 && off > persist && apply > off);
+    }
+
+    @Test
     public void proximityKeepsReadingTheUserOperatingMode() throws Exception {
         // Parked proximity is not part of sentry's hold; it keeps the user's own mode.
         String acc = read("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");

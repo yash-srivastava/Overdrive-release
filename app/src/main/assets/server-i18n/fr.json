@@ -1655,6 +1655,8 @@
     "set_seat_position": "Rappeler la mémoire de siège",
     "set_seat_position_description": "Rappelle l'une des mémoires matérielles de siège de la voiture. Ce système est distinct des positions enregistrées d'OverDrive et ne déplace pas les rétroviseurs. Sur certains modèles, ces mémoires ne sont pas accessibles depuis l'écran de la voiture et peuvent donc contenir les réglages d'usine. Ne fonctionne pas lorsque le véhicule est éteint.",
     "set_operating_mode": "Mode de fonctionnement OverDrive",
+    "set_di5_keep_alive": "Maintien en éveil DiLink 5 en stationnement",
+    "set_di5_keep_alive_description": "DiLink 5 uniquement. Active ou désactive le maintien en éveil en stationnement. La désactivation est immédiate : si la voiture est garée, OverDrive s’arrête pour la laisser se mettre en veille et redémarre quand vous allumez la voiture. L’activation prend effet à la prochaine extinction de la voiture.",
     "set_operating_mode_description": "Choisissez quand OverDrive fonctionne. « Allumé uniquement » arrête proprement tous les services OverDrive après la coupure de l'ACC. « Allumé + éteint » maintient la surveillance en stationnement et le suivi en arrière-plan.",
     "operating_mode_on_only": "Allumé uniquement",
     "operating_mode_on_and_off": "Allumé + éteint",

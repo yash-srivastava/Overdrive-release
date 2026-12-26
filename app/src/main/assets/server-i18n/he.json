@@ -1485,6 +1485,8 @@
     "set_surveillance": "שליטה במעקב",
     "set_surveillance_description": "הפעלה או כיבוי של המעקב. אם הרכב מונע כרגע, השינוי ייכנס לתוקף בכיבוי הבא.",
     "set_operating_mode": "מצב פעולה של OverDrive",
+    "set_di5_keep_alive": "השארת DiLink 5 ער בחניה",
+    "set_di5_keep_alive_description": "ל-DiLink 5 בלבד. הפעלה או כיבוי של השארת המערכת ערה בחניה. כיבוי חל מיד: אם הרכב חונה, OverDrive נסגר כדי שהרכב יוכל להירדם, ומופעל שוב כשמדליקים את הרכב. הפעלה חלה בפעם הבאה שמכבים את הרכב.",
     "set_operating_mode_description": "בחירת זמני הפעולה של OverDrive. האפשרות 'פועל בלבד' מכבה באופן מסודר את כל תהליכי הרקע של OverDrive לאחר כיבוי ה-ACC. האפשרות 'פועל + כבוי' שומרת על פעולת מעקב החניה והניטור ברקע.",
     "operating_mode_on_only": "פועל בלבד",
     "operating_mode_on_and_off": "פועל + כבוי",
