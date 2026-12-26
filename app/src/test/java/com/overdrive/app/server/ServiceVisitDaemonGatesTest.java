@@ -440,7 +440,8 @@ public class ServiceVisitDaemonGatesTest {
                 reconcile.contains("ServiceModeFeatureGate.isPausedInConfig(\"voice_assistant\")"));
         assertEquals("a disabled assistant reads nothing more; either Service Mode pause counts as off",
                 "if (enabled && (ServiceVisit.isHiddenInConfig() || ServiceModeFeatureGate.isPausedInConfig(\"voice_assistant\"))) enabled = false",
-                reconcile.substring(reconcile.lastIndexOf("if (", gate), reconcile.indexOf(';', gate)));
+                reconcile.substring(reconcile.lastIndexOf("if (", gate), reconcile.indexOf(';', gate))
+                        .replaceAll("\\s+", " "));
         // The engine is made and started in startLocked: reconcile's start, or what it held back for OverDrive's
         // step-back (the ACC-on start-up, BYD's camera view), comes after the visit gate.
         for (String effect : new String[] {"enabledSeen = enabled;", "stopLocked(\"off\");", "heldBack = cfg;",

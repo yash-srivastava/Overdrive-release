@@ -135,7 +135,8 @@ public class ServiceModePageAssetTest {
     @Test
     public void featuresAreForcedOnWhileHidden() throws Exception {
         String js = read(JS);
-        assertTrue(js.contains("box.checked = true;"));
+        assertTrue("a kept dashcam isn't shown as paused",
+                js.contains("box.checked = feature !== 'dashcam' || !this.byId('smKeepDashcam').checked;"));
         assertTrue(js.contains("box.disabled = true;"));
         // The owner's own picks are what a start sends and what come back.
         assertTrue(js.contains("this.ownFeatures"));
