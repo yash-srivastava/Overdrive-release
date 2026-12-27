@@ -3,6 +3,7 @@ package com.overdrive.app.storage;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -13,9 +14,10 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
-/** File-level contracts for the finalized ACC-OFF event SD rehome. */
+/** File-level contracts for queued SD fallback rehome. */
 public class SurveillanceSdRehomeTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
@@ -129,6 +131,91 @@ public class SurveillanceSdRehomeTest {
         assertFalse("A reused pathname must never be hidden by a stale marker",
                 StorageManager.hasPublishedSurveillanceMarker(source));
         assertTrue(marker.delete());
+    }
+
+    @Test
+    public void fallbackClipNamesCoverRecordingReplayProximityAndSentry() {
+        assertEquals("recordings", StorageManager.rehomeCategoryForClipName("cam_20261227_090000.mp4"));
+        assertEquals("recordings", StorageManager.rehomeCategoryForClipName("dvr_20261227_090000.mp4"));
+        assertEquals("recordings", StorageManager.rehomeCategoryForClipName("dvr_p_20261227_090000.mp4"));
+        assertEquals("recordings", StorageManager.rehomeCategoryForClipName("replay_20261227_090000.mp4"));
+        assertEquals("proximity", StorageManager.rehomeCategoryForClipName("proximity_20261227_090000.mp4"));
+        assertEquals("surveillance", StorageManager.rehomeCategoryForClipName("event_20261227_090000.mp4"));
+        assertNull(StorageManager.rehomeCategoryForClipName("archive_20261227_090000.mp4"));
+        assertFalse(StorageManager.isMigratableClipName("recordings", "event_20261227_090000.mp4"));
+    }
+
+    @Test
+    public void sentryKeepsItsFastRetryWhileOtherClipTypesWaitForWriters() {
+        assertFalse(StorageManager.shouldWaitForClipWriter("surveillance"));
+        assertTrue(StorageManager.shouldWaitForClipWriter("recordings"));
+        assertTrue(StorageManager.shouldWaitForClipWriter("proximity"));
+    }
+
+    @Test
+    public void nonSentryFallbackMarkersSurviveForThreeDays() {
+        assertEquals(2L * 60 * 60_000L, StorageManager.rehomeMaxWaitMs("surveillance"));
+        assertEquals(3L * 24 * 60 * 60_000L, StorageManager.rehomeMaxWaitMs("recordings"));
+        assertEquals(3L * 24 * 60 * 60_000L, StorageManager.rehomeMaxWaitMs("proximity"));
+    }
+
+    @Test
+    public void retainedRecoveryPreservesMarkersWhenCardOrStorageSettingIsUnavailable() {
+        assertFalse(StorageManager.canRecoverRetainedCategory(null));
+        assertTrue(StorageManager.canRecoverRetainedCategory(new File("sd")));
+
+        assertFalse(StorageManager.shouldDiscardPendingRehomeMarker(
+                true, false, StorageManager.StorageType.INTERNAL));
+        assertFalse(StorageManager.shouldDiscardPendingRehomeMarker(
+                false, true, StorageManager.StorageType.INTERNAL));
+        assertTrue(StorageManager.shouldDiscardPendingRehomeMarker(
+                false, false, StorageManager.StorageType.INTERNAL));
+        assertFalse(StorageManager.shouldDiscardPendingRehomeMarker(
+                false, false, StorageManager.StorageType.SD_CARD));
+    }
+
+    @Test
+    public void aCutOffCopyIsSweptFromEveryClipFolder() {
+        for (String category : new String[]{"recordings", "surveillance", "proximity"}) {
+            assertTrue(category, StorageManager.isSweptPartial(category, ".surv-rehome-123.tmp", new String[0]));
+            assertFalse(category, StorageManager.isSweptPartial(
+                    category, ".surv-retained-cam_20261227_090000.mp4.marker", new String[0]));
+        }
+    }
+
+    @Test
+    public void publishedMarkersAlsoRecognizeTheNewClipTypes() throws Exception {
+        File dir = temporary.newFolder("marked-recording");
+        File source = new File(dir, "cam_20261227_090000.mp4");
+        File marker = new File(dir, ".surv-retained-" + source.getName() + ".marker");
+        write(source, "video");
+        String fingerprint = source.length() + " " + source.lastModified() + "\n";
+        write(marker, "pending " + fingerprint);
+        assertFalse(StorageManager.hasPublishedSurveillanceMarker(source));
+        write(marker, "published " + fingerprint);
+        assertTrue(StorageManager.hasPublishedSurveillanceMarker(source));
+        write(source, "a new recording reusing the path");
+        assertFalse(StorageManager.hasPublishedSurveillanceMarker(source));
+    }
+
+    @Test
+    public void stagingStopsWhenARecorderStarts() throws Exception {
+        File internal = temporary.newFolder("active-internal");
+        File sd = temporary.newFolder("active-sd");
+        File source = new File(internal, "cam_20261227_090000.mp4");
+        Files.write(source.toPath(), new byte[2 * 1024 * 1024]);
+        AtomicInteger checks = new AtomicInteger();
+        boolean cancelled = false;
+        try {
+            StorageManager.stageSurveillanceMigrationFile(
+                    source, sd, () -> checks.incrementAndGet() < 2);
+        } catch (java.io.InterruptedIOException expected) {
+            cancelled = true;
+        }
+        assertTrue(cancelled);
+        assertTrue(checks.get() >= 2);
+        assertTrue(source.isFile());
+        assertEquals(0, sd.listFiles().length);
     }
 
     private static void write(File path, String value) throws Exception {
