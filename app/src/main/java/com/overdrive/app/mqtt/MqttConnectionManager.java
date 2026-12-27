@@ -1455,6 +1455,11 @@ public class MqttConnectionManager {
             } catch (Exception e) {
                 logger.debug("Control state readback failed: " + e.getMessage());
             }
+            try {
+                com.overdrive.app.byd.BydDataCollector.getInstance().putVehicleSettings(payload);
+            } catch (Exception e) {
+                logger.debug("Vehicle settings snapshot failed: " + e.getMessage());
+            }
         }
 
         // Update the cache

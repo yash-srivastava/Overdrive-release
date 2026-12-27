@@ -1601,5 +1601,38 @@ public final class VehicleControlCatalog {
                 }
             }
         }
+
+        // ── The car's own settings, read and written through the vehicle SDK ──
+        for (com.overdrive.app.byd.VehicleSettings.Setting s : com.overdrive.app.byd.VehicleSettings.all()) {
+            register(withAvailable(vehicleSetting(s),
+                    snap -> BydDataCollector.getInstance().hasVehicleSetting(s)));
+        }
+    }
+
+    private static ControlEntity vehicleSetting(com.overdrive.app.byd.VehicleSettings.Setting s) {
+        final String key = s.stateKey();
+        switch (s.kind) {
+            case SWITCH:
+                return sw(key, s.name, s.icon, "config", key, "1", "0", (sub, payload, snap) -> {
+                    boolean on = truthy(payload);
+                    VehicleCommand command = "hud".equals(s.key)
+                            ? new VehicleCommandRouter.HudPowerCommand(on)
+                            : new VehicleCommandRouter.VehicleSettingCommand(s, s.encode(on ? 1 : 0));
+                    return ControlAction.echo(command, key, on ? "1" : "0");
+                });
+            case SELECT:
+                return select(key, s.name, s.icon, "config", key, s.options, (sub, payload, snap) -> {
+                    Integer raw = s.encode(payload == null ? -1 : s.options.indexOf(payload.trim()));
+                    return raw == null ? null : ControlAction.echo(
+                            new VehicleCommandRouter.VehicleSettingCommand(s, raw), key, payload.trim());
+                });
+            default:
+                return number(key, s.name, s.icon, "config", key, s.min, s.max, s.step, s.unit,
+                        (sub, payload, snap) -> {
+                            Integer raw = s.encode(pInt(payload, -1));
+                            return raw == null ? null : ControlAction.echo(
+                                    new VehicleCommandRouter.VehicleSettingCommand(s, raw), key, String.valueOf(raw));
+                        });
+        }
     }
 }
