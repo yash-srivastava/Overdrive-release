@@ -27,12 +27,9 @@ public final class DiLink5SwitchOffVisit {
                 evaluator.nearThreshold(), settingsRevision);
         // Expiry removes the credit for Near, not the fact that the phone was
         // present. A collector restart must not make it an absent roster member.
+        // Without the Away requirement a confirmed disconnect still counts as leaving.
         if (power > 0 || power == 0 && !parked) pending = false;
-        if (visit) pending = true;
-        // Keep a radio gap from becoming an absence-based departure, even with the
-        // optional Away-before-disconnect setting disabled.
-        if (pending && !connected && !evaluator.requiresAwayBeforeDisconnect())
-            proof = null;
+        if (visit && evaluator.requiresAwayBeforeDisconnect()) pending = true;
         ProximityEvaluator.Snapshot result = evaluator.observeWithVisit(address, raw, observed,
                 connected, unlockEligible, proof, visit && (linked || !connected));
         if (result.event == ProximityEvaluator.Event.DEPARTURE || linked && result.departureEligible) {

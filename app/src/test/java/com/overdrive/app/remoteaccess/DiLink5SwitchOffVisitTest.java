@@ -39,7 +39,7 @@ public class DiLink5SwitchOffVisitTest {
             evaluator.reset(); // the relay revokes an unknown native reading
             assertFalse(read(2788, null).lockCandidate);
             assertFalse(read(6455, null).lockCandidate);
-            assertTrue(visit.awaitingDeparture());
+            assertEquals(evaluator.requiresAwayBeforeDisconnect(), visit.awaitingDeparture());
         }
     }
 
@@ -58,7 +58,7 @@ public class DiLink5SwitchOffVisitTest {
                 ProximityEvaluator.Snapshot s = walk.read(row[0], row[1]);
                 if (s.event == DEPARTURE) departures++;
                 assertEquals(row[0] >= 12511, s.lockCandidate);
-                assertEquals(row[0] < 12511, walk.visit.awaitingDeparture());
+                assertEquals(strict && row[0] < 12511, walk.visit.awaitingDeparture());
             }
             assertEquals(1, departures);
             assertFalse(walk.read(40004, null).lockCandidate);
@@ -66,7 +66,7 @@ public class DiLink5SwitchOffVisitTest {
         }
     }
 
-    @Test public void radioLossAndStrongReconnectCannotLock() throws Exception {
+    @Test public void radioLossCannotLockAndStrongDropLocksOnlyWithoutTheAwayRequirement() throws Exception {
         for (boolean strict : new boolean[]{true, false}) {
             for (boolean reconnect : new boolean[]{true, false}) {
                 Walk walk = new Walk(strict);
@@ -76,7 +76,7 @@ public class DiLink5SwitchOffVisitTest {
                     walk.read(10349, -10);
                 }
                 for (int at = 11500; at <= 70000; at += 2500)
-                    assertFalse(walk.read(at, null).lockCandidate);
+                    assertEquals(!strict && reconnect && at >= 14000, walk.read(at, null).lockCandidate);
             }
         }
     }
@@ -88,7 +88,7 @@ public class DiLink5SwitchOffVisitTest {
             walk.evaluator.reset();
             for (int at = 9000; at <= 80000; at += 2500) {
                 assertFalse(walk.read(at, null).lockCandidate);
-                assertTrue(walk.visit.awaitingDeparture());
+                assertEquals(strict, walk.visit.awaitingDeparture());
             }
             // Fresh Away can satisfy the roster but expired Near cannot trigger a new lock.
             for (int at = 81000; at <= 85000; at += 1000)
