@@ -9996,8 +9996,12 @@ public class BydDataCollector {
         batteryPreheatObservedAtMs = batteryPreheatState == BydVehicleData.UNAVAILABLE ? 0L : readAtMs;
     }
 
+    /** Whether the charging device itself gave the charging percent in this poll. */
+    private volatile boolean chargingDeviceGavePercent;
+
     private ChargingPollEvidence collectCharging(BydVehicleData.Builder b) {
         ChargingPollEvidence evidence = new ChargingPollEvidence();
+        chargingDeviceGavePercent = false;
         int observedChargingState = BydVehicleData.UNAVAILABLE;
         boolean chargingStateApplied = false;
         // Power.isCharging belongs to a different HAL device and remains usable even when the
@@ -10306,7 +10310,10 @@ public class BydDataCollector {
             Object pct = BydDeviceHelper.callGetter(chargingDevice, "getChargingPercent");
             if (pct instanceof Number) {
                 int chgPct = ((Number) pct).intValue();
-                if (chgPct >= 0 && chgPct <= 100) b.chargingPercent(chgPct);
+                if (chgPct >= 0 && chgPct <= 100) {
+                    b.chargingPercent(chgPct);
+                    chargingDeviceGavePercent = true;
+                }
             }
 
             // Charger work state via feature ID fallback
@@ -10818,14 +10825,14 @@ public class BydDataCollector {
                 logger.debug("collectInstrument cluster charge-power feature ID error: " + e.getMessage());
             }
 
-            // Charging percent via instrument feature ID (842006544) — read
-            // unconditionally as fallback when the chargingDevice path didn't
-            // populate it. Gating on a BMS-derived "may be charging" flag here
+            // Charging percent via instrument feature ID (842006544) — read on every
+            // poll where the chargingDevice path didn't answer. The builder starts with
+            // the previous value, so "is it empty" would keep the first reading for good. Gating on a BMS-derived "may be charging" flag here
             // creates the same circular dependency we removed from the power
             // reads above; the safe-clear in collectCharging() wipes stale
             // values when the vehicle is genuinely idle (BMS not charging AND
             // gun disconnected).
-            if (b.chargingPercent == BydVehicleData.UNAVAILABLE) {
+            if (!chargingDeviceGavePercent) {
                 try {
                     Object val = BydDeviceHelper.callGet(instrumentDevice,
                             BydFeatureIds.INSTRUMENT_CHARGING_CHARGE_PERCENT_DD, Integer.class);
