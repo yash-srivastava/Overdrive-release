@@ -127,7 +127,7 @@ const SeatPositions = {
             this.movementBlocked = typeof j.movementBlocked === 'boolean'
                 ? j.movementBlocked : true;
             this.movementBlockReason = j.movementBlockReason
-                || (this.movementBlocked ? 'not_park' : null);
+                || (this.movementBlocked ? 'state_unknown' : null);
             this.positioningBlocked = typeof j.positioningBlocked === 'boolean'
                 ? j.positioningBlocked : this.movementBlocked;
             this.geometryReadOnly = j.geometryReadOnly === true;
@@ -179,7 +179,7 @@ const SeatPositions = {
                 this.movementBlocked = true;
             }
             this.movementBlockReason = j.movementBlockReason
-                || (this.movementBlocked ? 'not_park' : null);
+                || (this.movementBlocked ? 'state_unknown' : null);
             this.positioningBlocked = typeof j.positioningBlocked === 'boolean'
                 ? j.positioningBlocked : true;
             if (typeof j.geometryReadOnly === 'boolean') this.geometryReadOnly = j.geometryReadOnly;
@@ -383,11 +383,22 @@ const SeatPositions = {
                 'The car is off, so the seat motors have no power. Apply and save will do nothing until you turn it on.') };
         }
         if (this.movementBlocked) {
-            return { state: 'warn', text: this.movementBlockReason === 'not_park'
-                ? this.t('seatpos.gate_moving',
-                    'Not in Park — apply is off until the gear is in P. Saving and renaming still work.')
-                : this.t('seatpos.gate_state_unavailable',
-                    'The current gear or speed could not be confirmed, so seat movement is blocked for safety. Saving and renaming still work.') };
+            if (this.movementBlockReason === 'not_park') {
+                return { state: 'warn', text: this.t('seatpos.gate_moving',
+                    'Not in Park — apply is off until the gear is in P. Saving and renaming still work.') };
+            }
+            if (this.movementBlockReason === 'moving') {
+                return { state: 'warn', text: this.t('seatpos.gate_car_moving',
+                    'The car is moving, so seat movement is off. Saving and renaming still work.') };
+            }
+            return { state: 'warn', text: this.t('seatpos.gate_state_unavailable',
+                'The current gear or speed could not be confirmed, so seat movement is blocked for safety. Saving and renaming still work.') };
+        }
+        if (this.seatUnsupported) {
+            // The red note above already says positions cannot be saved or applied;
+            // do not contradict it with "positions can be applied" here.
+            return { state: 'info', text: this.t('seatpos.gate_parked_powered',
+                'Parked and powered.') };
         }
         if (!this.modelConfirmed) {
             return { state: 'info', text: this.modelId
