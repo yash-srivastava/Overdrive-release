@@ -106,6 +106,7 @@ public final class TelemetryFieldCatalog {
         add("charging_pct",         "Charging Progress",   SENSOR, "battery",          MEAS, "%",  "mdi:battery-charging", false, 1);
         add("charging_eta_hours",   "Charging ETA (h)",    SENSOR, "duration",         null, "h",  "mdi:timer-sand",     false, 0);
         add("charging_eta_minutes", "Charging ETA (min)",  SENSOR, "duration",         null, "min","mdi:timer-sand",     false, 0);
+        add("charging_time_left",   "Charging Time Left",  SENSOR, "duration",         MEAS, "min","mdi:timer-sand",   false, 0);
         add("charging_capacity_kwh","Charging Capacity",   SENSOR, "energy",           TOTI, "kWh","mdi:battery-charging-high", false, 0.1);
         add("charging_capacity_incomplete", "Charging Energy Incomplete", BINARY, null, null, null, "mdi:alert-circle-outline", true, 0);
         add("charging_capacity_estimated",  "Charging Energy Estimated",  BINARY, null, null, null, "mdi:approximately-equal", true, 0);

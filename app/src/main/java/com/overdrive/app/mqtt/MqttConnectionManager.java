@@ -1120,10 +1120,7 @@ public class MqttConnectionManager {
                 if (!Double.isNaN(vd.sohPercent)) payload.put("soh_oem", vd.sohPercent);
 
                 // Charging ETA
-                if (vd.chargingRestTimeHours != BydVehicleData.UNAVAILABLE)
-                    payload.put("charging_eta_hours", vd.chargingRestTimeHours);
-                if (vd.chargingRestTimeMinutes != BydVehicleData.UNAVAILABLE)
-                    payload.put("charging_eta_minutes", vd.chargingRestTimeMinutes);
+                putChargingTimeLeft(payload, vd.chargingRestTimeHours, vd.chargingRestTimeMinutes);
 
                 // Trip data
                 if (!Double.isNaN(vd.currentTripMileageKm)) payload.put("trip_km", vd.currentTripMileageKm);
@@ -1468,6 +1465,17 @@ public class MqttConnectionManager {
         lastCachedCabinExpiresAtMs = cabinExpiresAtMs;
 
         return new CollectedTelemetry(payload, cabinExpiresAtMs);
+    }
+
+    /** The car reports whole hours and the minutes past them. Null once it stops, so the last one doesn't stay. */
+    static void putChargingTimeLeft(JSONObject payload, int hours, int minutes)
+            throws org.json.JSONException {
+        boolean hoursKnown = hours != BydVehicleData.UNAVAILABLE;
+        boolean minutesKnown = minutes != BydVehicleData.UNAVAILABLE;
+        payload.put("charging_eta_hours", hoursKnown ? hours : JSONObject.NULL);
+        payload.put("charging_eta_minutes", minutesKnown ? minutes : JSONObject.NULL);
+        payload.put("charging_time_left",
+                hoursKnown ? hours * 60 + (minutesKnown ? minutes : 0) : JSONObject.NULL);
     }
 
     static void putLightTelemetry(

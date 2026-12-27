@@ -183,6 +183,11 @@ public final class HomeAssistantDiscovery {
         return bundle.toString();
     }
 
+    /** What to publish for a value. Home Assistant ignores an empty payload; "None" sets unknown. */
+    static String statePayload(Object value) {
+        return value == JSONObject.NULL ? "None" : String.valueOf(value);
+    }
+
     private static JSONObject component(String node, String baseTopic, TelemetryFieldCatalog.Field f) throws Exception {
         JSONObject c = new JSONObject();
         c.put("p", f.component);
