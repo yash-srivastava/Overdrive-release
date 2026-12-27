@@ -175,6 +175,15 @@ public class SurveillanceSdRehomeTest {
     }
 
     @Test
+    public void aCutOffCopyIsSweptFromEveryClipFolder() {
+        for (String category : new String[]{"recordings", "surveillance", "proximity"}) {
+            assertTrue(category, StorageManager.isSweptPartial(category, ".surv-rehome-123.tmp", new String[0]));
+            assertFalse(category, StorageManager.isSweptPartial(
+                    category, ".surv-retained-cam_20261227_090000.mp4.marker", new String[0]));
+        }
+    }
+
+    @Test
     public void publishedMarkersAlsoRecognizeTheNewClipTypes() throws Exception {
         File dir = temporary.newFolder("marked-recording");
         File source = new File(dir, "cam_20261227_090000.mp4");

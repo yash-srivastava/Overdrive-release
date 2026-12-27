@@ -596,6 +596,8 @@ public class StorageManager {
     // Sentry keeps its existing two-hour window; other clips can wait through a head-unit restart.
     private static final long SURV_REHOME_MAX_WAIT_MS = 2L * 60 * 60_000L;
     private static final long CLIP_REHOME_MAX_WAIT_MS = 3L * 24 * 60 * 60_000L;
+    // A recording's location and subtitle files are written after the clip itself.
+    private static final long CLIP_REHOME_SETTLE_MS = 2L * 60_000L;
     private static final long SURV_REHOME_RETAIN_MS = 30L * 60_000L;
     private static final int SURV_REHOME_MAX_QUEUE = 128;
     private final java.util.concurrent.ConcurrentHashMap<String, Long> pendingSurveillanceFallbacks =
@@ -7468,6 +7470,11 @@ public class StorageManager {
         }
     }
 
+    /** The marker goes with its clip: without a card nothing else would remove it. */
+    private void dropRehomeMarker(File clip) {
+        if (rehomeCategoryForSource(clip) != null) surveillanceRetentionMarker(clip).delete();
+    }
+
     /** Only called after encoder close and both metadata queues have drained. */
     public void queueFinalizedSurveillanceFallback(File mp4) {
         queueFinalizedSdFallback(mp4, "surveillance");
@@ -7687,8 +7694,8 @@ public class StorageManager {
                 && System.currentTimeMillis() < marker.markedAt + SURV_REHOME_RETAIN_MS;
     }
 
-    /** One success or at most four actual rehome attempts per tick, round-robin.
-     * Writer-busy non-Sentry clips are skipped so they cannot delay a Sentry clip. */
+    /** One success or at most four failures per tick, round-robin. An invalid
+     * or colliding clip is dropped; a missing SD never costs the only copy. */
     private void retrySurveillanceFallbacks() {
         try {
             long wallNow = System.currentTimeMillis();
@@ -7712,23 +7719,30 @@ public class StorageManager {
                 }
             }
             if (pendingSurveillanceFallbacks.isEmpty()) return;
+            // Decided before the card is probed: during a drive nothing but Sentry clips may move.
+            boolean writerBusy = isAnyClipEncoderWriting();
+            List<String> paths = new ArrayList<>();
+            for (java.util.Map.Entry<String, Long> item : pendingSurveillanceFallbacks.entrySet()) {
+                String category = rehomeCategoryForSource(new File(item.getKey()));
+                if (category != null && (!shouldWaitForClipWriter(category)
+                        || !writerBusy && now - item.getValue() >= CLIP_REHOME_SETTLE_MS)) {
+                    paths.add(item.getKey());
+                }
+            }
+            if (paths.isEmpty()) return;
             if (!sdCardAvailable || sdCardPath == null || isWriteFaulted(StorageType.SD_CARD)
                     || !Boolean.TRUE.equals(isMountWritableBounded(StorageType.SD_CARD))) return;
-            List<String> paths = new ArrayList<>(pendingSurveillanceFallbacks.keySet());
             Collections.sort(paths);
             int cursor = Collections.binarySearch(paths, lastSurveillanceFallbackAttempt);
             int start = cursor >= 0 ? cursor + 1 : -cursor - 1;
-            int attempted = 0;
-            for (int i = 0; i < paths.size() && attempted < 4; i++) {
+            for (int i = 0; i < Math.min(4, paths.size()); i++) {
                 String path = paths.get((start + i) % paths.size());
                 File source = new File(path);
                 String category = rehomeCategoryForSource(source);
                 lastSurveillanceFallbackAttempt = path;
-                if (category == null
-                        || (shouldWaitForClipWriter(category) && isAnyClipEncoderWriting())) continue;
+                if (category == null) continue;
                 File target = sdCardDirForCategory(category);
                 if (target == null) continue;
-                attempted++;
                 RehomeOutcome outcome = rehomeFinalizedSdFallback(source, target, category);
                 if (outcome != RehomeOutcome.RETRY) {
                     pendingSurveillanceFallbacks.remove(path);
@@ -7894,10 +7908,8 @@ public class StorageManager {
                     // A post-rename error cannot undo a durable publication.
                     publishedSurveillanceFallbacks.put(sourcePath, destination.getAbsolutePath());
                 } else {
+                    // The marker stays: a copy that failed or was stopped is tried again, also after a restart.
                     for (File file : installed) file.delete();
-                    SurveillanceMarker leftover = readSurveillanceMarker(source);
-                    if (leftover != null && !leftover.published)
-                        surveillanceRetentionMarker(source).delete();
                 }
             }
         }
@@ -11509,13 +11521,13 @@ public class StorageManager {
     }
 
     /** A partial the orphan sweep removes; in surveillance also a clip left under a one-entry hop name. */
-    private static boolean isSweptPartial(String category, String name, String[] partials) {
+    static boolean isSweptPartial(String category, String name, String[] partials) {
         for (String ext : partials) {
             if (name.endsWith(ext)) return true;
         }
-        return "surveillance".equals(category)
-                && (name.startsWith(".surv-rehome-") || name.startsWith(".surv-marker-")
-                    || isShortHopName(name));
+        // Left behind by a move to the card that was cut off; every clip folder can have them.
+        if (name.startsWith(".surv-rehome-") || name.startsWith(".surv-marker-")) return true;
+        return "surveillance".equals(category) && isShortHopName(name);
     }
 
     /**
@@ -11935,6 +11947,7 @@ public class StorageManager {
             }
 
             if (deleted) {
+                dropRehomeMarker(file);
                 currentSize -= fileSize;
                 deletedCount++;
                 deletedSize += fileSize;
@@ -13386,6 +13399,7 @@ public class StorageManager {
             logWarn("Physical-free reap: failed to delete " + file.getAbsolutePath());
             return 0;
         }
+        dropRehomeMarker(file);
         long freed = fileSize;
         logInfo("Deleted old file: " + file.getAbsolutePath() + " (" + formatSize(fileSize)
             + ") — physical-free emergency reap [" + category + "]");
