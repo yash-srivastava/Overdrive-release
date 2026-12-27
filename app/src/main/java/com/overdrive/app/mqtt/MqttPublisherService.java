@@ -587,7 +587,7 @@ public class MqttPublisherService implements MqttCallback {
                 Object v = snapshot.opt(k);
                 if (v == null || v instanceof JSONArray) continue;
                 if (!publishString(HomeAssistantDiscovery.stateTopic(config.topic, k),
-                        v == JSONObject.NULL ? "" : String.valueOf(v), true, config.qos)) {
+                        HomeAssistantDiscovery.statePayload(v), true, config.qos)) {
                     ok = false;
                     break;
                 }
