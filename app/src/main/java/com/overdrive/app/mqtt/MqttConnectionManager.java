@@ -72,6 +72,10 @@ public class MqttConnectionManager {
     // Telemetry cache — prevents multiple MQTT threads from hammering BYD hardware concurrently.
     // Poll the car once, cache the result, let all publishers grab the cached JSON.
     private volatile JSONObject lastCachedTelemetry = null;
+    /** Only used under collectTelemetry's lock. */
+    private ChargingStateData lastChargingState;
+    private long lastChargingStateAtMs;
+    private static final long CHARGING_STATE_KEEP_MS = 30_000L;
     private volatile long lastCollectionTimeMs = 0;
     private volatile long lastCachedCabinExpiresAtMs = 0;
     private static final long TELEMETRY_CACHE_TTL_MS = 2000; // 2 seconds
@@ -679,6 +683,15 @@ public class MqttConnectionManager {
     }
 
     /**
+     * The charging state to report when none could be read because it was being updated at that moment: the last one,
+     * if it is recent and the cable is still in. Reporting "not charging" would look like the end of the charge.
+     */
+    static ChargingStateData recentChargingState(ChargingStateData last, long ageMs, BydVehicleData vd) {
+        if (vd == null || vd.chargingGunState == 1) return null;
+        return ageMs >= 0 && ageMs <= CHARGING_STATE_KEEP_MS ? last : null;
+    }
+
+    /**
      * Collect telemetry from all data sources.
      * Same fields as ABRP Gold Standard payload for consistency.
      */
@@ -723,8 +736,14 @@ public class MqttConnectionManager {
             BydVehicleData vd = chargingSnapshot != null
                     ? chargingSnapshot.getVehicleData()
                     : collector.isInitialized() ? collector.getData() : null;
-            ChargingStateData chargingState = chargingSnapshot != null
-                    ? chargingSnapshot.getChargingState() : null;
+            ChargingStateData chargingState;
+            if (chargingSnapshot != null) {
+                chargingState = chargingSnapshot.getChargingState();
+                lastChargingState = chargingState;
+                lastChargingStateAtMs = now;
+            } else {
+                chargingState = recentChargingState(lastChargingState, now - lastChargingStateAtMs, vd);
+            }
             SocHistoryDatabase chargingDb = SocHistoryDatabase.getInstance();
             boolean diLink5 =
                     com.overdrive.app.camera.dilink5.DiLink5Platform.isSelected();
