@@ -70,6 +70,19 @@ public class Di5SentryWithoutKeepAliveTest {
     }
 
     @Test
+    public void automationCannotTurnItOnWhileTheCarIsOff() throws Exception {
+        String handler = read("app/src/main/java/com/overdrive/app/server/SurveillanceApiHandler.java");
+        int refuse = handler.indexOf("if (parkedKeepAlive && configJson.optBoolean(\"applyCurrentAccState\", false)");
+        int carOff = handler.indexOf("!com.overdrive.app.monitor.AccMonitor.isAccOn()", refuse);
+        int reason = handler.indexOf("errors.surveillance_di5_keep_alive_car_off", carOff);
+        int stop = handler.indexOf("return;", reason);
+        int persist = handler.indexOf("\"Failed to persist di5ParkedKeepAlive=\"");
+        assertTrue(refuse >= 0 && carOff > refuse && reason > carOff && stop > reason && persist > stop);
+        assertTrue(read("app/src/main/assets/server-i18n/en.json")
+                .contains("\"surveillance_di5_keep_alive_car_off\""));
+    }
+
+    @Test
     public void proximityKeepsReadingTheUserOperatingMode() throws Exception {
         // Parked proximity is not part of sentry's hold; it keeps the user's own mode.
         String acc = read("app/src/main/java/com/overdrive/app/daemon/AccSentryDaemon.java");
