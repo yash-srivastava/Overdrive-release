@@ -39,7 +39,7 @@ public class BleDepartureTest {
         DepartureWindow window = new DepartureWindow(PHONE, -32);
         long origin = ZERO + parked;
         for (long t = ZERO; t < origin + 5000 && parked > 0; t += 1000)
-            assertFalse(window.connected(t, -29));
+            assertFalse(window.connected(t, -29, true));
         int next = 0;
         long start = -1;
         for (int[] sample : EARLY) {
@@ -48,7 +48,7 @@ public class BleDepartureTest {
                 if (start >= 0 && ad[0] >= start + delay && ad[0] != omit)
                     window.advertisement(source, origin + ad[0], ad[1]);
             }
-            boolean active = window.connected(origin + sample[0], sample[1]);
+            boolean active = window.connected(origin + sample[0], sample[1], true);
             if (start < 0 && active) start = sample[0];
             assertEquals(sample[0] >= 8929, active);
         }
@@ -71,14 +71,14 @@ public class BleDepartureTest {
     @Test public void scanIsBoundedAndNeedsANewOutwardCrossing() {
         DepartureWindow w = new DepartureWindow(PHONE, -32);
         for (int t = 0; t < 3_600_000; t += 1000)
-            assertFalse(w.connected(t, -32 + t / 1000 % 4));
+            assertFalse(w.connected(t, -32 + t / 1000 % 4, true));
         for (int i = 0; i < 120; i++)
-            assertEquals(i < 45, w.connected(3_600_000 + i * 1000, -36));
-        assertFalse(w.connected(3_720_000, -29));
-        assertTrue(w.connected(3_721_000, -33));
-        assertFalse(w.connected(3_722_000, -25));
-        assertFalse(w.connected(3_723_000, -29));
-        assertFalse(w.connected(3_724_000, -33));
+            assertEquals(i < 45, w.connected(3_600_000 + i * 1000, -36, true));
+        assertFalse(w.connected(3_720_000, -29, true));
+        assertTrue(w.connected(3_721_000, -33, true));
+        assertFalse(w.connected(3_722_000, -25, true));
+        assertFalse(w.connected(3_723_000, -29, true));
+        assertFalse(w.connected(3_724_000, -33, true));
     }
 
     @Test public void aPhoneAtTheEdgeOfNearRarelyScansUntilItHasBeenBack() {
@@ -86,28 +86,47 @@ public class BleDepartureTest {
         int scans = 0;
         boolean on = false;
         for (int t = 0; t < 3_600_000; t += 1000) {
-            boolean active = w.connected(t, t / 1000 % 8 < 4 ? -32 : -35);
+            boolean active = w.connected(t, t / 1000 % 8 < 4 ? -32 : -35, true);
             if (active && !on) scans++;
             on = active;
         }
         assertTrue("scans in an hour: " + scans, scans >= 3 && scans <= 9);
-        for (int i = 0; i < 60; i++) assertFalse(w.connected(3_660_000 + i * 1000, -20));
-        assertTrue(w.connected(3_720_000, -33));
+        for (int i = 0; i < 60; i++) assertFalse(w.connected(3_660_000 + i * 1000, -20, true));
+        assertTrue(w.connected(3_720_000, -33, true));
+    }
+
+    @Test public void anUnreadablePowerNeitherEndsNorStartsAScan() {
+        DepartureWindow w = new DepartureWindow(PHONE, -32);
+        assertFalse(w.connected(0, -20, true));
+        assertFalse(w.connected(1000, -34, false));
+        assertTrue(w.connected(2000, -34, true));
+        assertTrue(w.connected(3000, -35, false));
+        assertTrue(w.connected(4000, -35, true));
+    }
+
+    @Test public void aWalkIsLoggedOnceWithoutAnAddress() {
+        WalkTrace walk = new WalkTrace();
+        for (int t = 0; t < 4; t++) assertNull(walk.note(t * 1000, true, -10 - t, t == 2 ? Integer.MIN_VALUE : 0));
+        assertNull(walk.note(4500, null, null, 0));
+        assertEquals("-5.0:-10 -4.0:-11 -3.0:-12? -2.0:-13", walk.note(5000, false, null, 0));
+        assertNull(walk.note(8000, false, null, 0));
+        for (int t = 9; t < 14; t++) assertNull(walk.note(t * 1000, true, -10, 2));
+        assertNull("driving is never a walk", walk.note(60_000, false, null, 0));
     }
 
     @Test public void sustainedReturnLostSamplesAndResetEndTheScan() {
         DepartureWindow w = new DepartureWindow(PHONE, -32);
-        assertFalse(w.connected(0, -30));
-        assertTrue(w.connected(1000, -33));
-        assertTrue(w.connected(2000, -32));
-        assertFalse(w.connected(5000, -32));
-        assertFalse(w.connected(70000, -30));
-        assertTrue(w.connected(71000, -34));
-        assertFalse(w.connected(78000, -35));
-        assertFalse(w.connected(140000, -29));
-        assertTrue(w.connected(141000, -35));
+        assertFalse(w.connected(0, -30, true));
+        assertTrue(w.connected(1000, -33, true));
+        assertTrue(w.connected(2000, -32, true));
+        assertFalse(w.connected(5000, -32, true));
+        assertFalse(w.connected(70000, -30, true));
+        assertTrue(w.connected(71000, -34, true));
+        assertFalse(w.connected(78000, -35, true));
+        assertFalse(w.connected(140000, -29, true));
+        assertTrue(w.connected(141000, -35, true));
         w.reset();
-        assertFalse(w.connected(142000, -37));
+        assertFalse(w.connected(142000, -37, true));
         assertEquals(-1, w.disconnected(143000));
     }
 

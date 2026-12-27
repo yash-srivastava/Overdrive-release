@@ -596,6 +596,7 @@ public final class BluetoothAccessMonitor {
                             .put("bluetoothKeepAlive", radio.optBoolean("enabled"))
                             .put("bluetoothRuntime", radio));
             if (retreatAt >= 0) observation.put("bleRetreatAtElapsedMs", retreatAt);
+            if (departureScan != null) observation.put("departureScan", departureScan.summary());
             byte[] bytes = RemoteDevViewBridgeAuth.sign(observation).getBytes(StandardCharsets.UTF_8);
             connection = DaemonHttpClient.open("/api/remote-access/relay", "POST", 1500, 7000);
             relay = connection;

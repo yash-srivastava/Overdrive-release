@@ -487,7 +487,7 @@ public final class ProximityEvaluator {
             clearRetreat();
             return;
         }
-        if (rssi > config.awayThreshold + 1 || rssi > config.nearThreshold - 5) {
+        if (rssi > config.awayThreshold + 4 || rssi > config.nearThreshold - 5) {
             edgeSinceMs = -1;
             edgeSamples = 0;
         } else if (freshProof) {
@@ -501,7 +501,7 @@ public final class ProximityEvaluator {
         // A phone can drop just short of Away. Require sustained connected decline
         // and a recent, separate advertisement retreat for this same phone.
         if (edgeSamples >= 3 && lastSampleMs - edgeSinceMs >= 3_000
-                && medianRssi != null && medianRssi <= config.awayThreshold + 1
+                && medianRssi != null && medianRssi <= config.awayThreshold + 4
                 && proof.bleRetreatAtMs >= edgeSinceMs && proof.bleRetreatAtMs <= at
                 && at - proof.bleRetreatAtMs <= 2_500)
             return edgeSinceMs;

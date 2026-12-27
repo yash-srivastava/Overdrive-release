@@ -16,7 +16,9 @@ final class DepartureScan {
     private final String address;
     private final DepartureWindow window;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable timeout = this::stop;
+    private final Runnable timeout = () -> {
+        synchronized (DepartureScan.this) { stop("time_limit"); }
+    };
     private BluetoothLeScanner scanner;
     private ScanCallback callback;
     private String generation;
@@ -28,22 +30,27 @@ final class DepartureScan {
 
     synchronized long update(BluetoothAdapter adapter, Integer power, Integer raw,
             BluetoothConnectionStateReader.Snapshot proof) {
-        if (!proof.connectionModeGeneration.equals(generation)) {
-            stop();
-            generation = proof.connectionModeGeneration;
+        String source = proof.connectionModeGeneration;
+        if (!source.isEmpty() && !source.equals(generation)) {
+            if (generation != null) stop("source_changed");
+            generation = source;
         }
-        if (adapter == null || power == null || power != 0 || !proof.connectionReadKnown
-                || (proof.connected() && raw == null) || !proof.radioReadKnown || !proof.radioOn || proof.unprovenLink
-                || BleAdvertisementProbe.busy()) {
-            stop();
+        String ended = adapter == null ? "no_adapter" : power != null && power > 0 ? "power_on"
+                : proof.radioReadKnown && !proof.radioOn ? "radio_off"
+                : proof.unprovenLink ? "link_unproven" : BleAdvertisementProbe.busy() ? "probe" : null;
+        if (ended != null) {
+            stop(ended);
             return -1;
         }
+        // An unreadable power, link or signal only waits. The scan has its own time limit,
+        // and the lock decision needs fresh readings of its own.
+        if (!proof.connectionReadKnown || !proof.radioReadKnown || proof.connected() && raw == null) return -1;
         if (!proof.connected()) {
             long at = window.disconnected(proof.connectionObservedAtElapsedMs);
-            stop();
+            stop("disconnected");
             return at;
         }
-        if (!window.connected(SystemClock.elapsedRealtime(), raw)) {
+        if (!window.connected(SystemClock.elapsedRealtime(), raw, power != null && power == 0)) {
             stopRadio();
             return -1;
         }
@@ -51,7 +58,7 @@ final class DepartureScan {
         try {
             scanner = adapter.getBluetoothLeScanner();
             if (scanner == null) {
-                stop();
+                stop("no_scanner");
                 return -1;
             }
             callback = new ScanCallback() {
@@ -63,31 +70,40 @@ final class DepartureScan {
                             if (at <= SystemClock.elapsedRealtime())
                                 window.advertisement(result.getDevice().getAddress(), at, result.getRssi());
                         } catch (SecurityException unavailable) {
-                            stop();
+                            stop("not_allowed");
                         }
                     }
                 }
                 @Override public void onScanFailed(int code) {
                     synchronized (DepartureScan.this) {
-                        if (callback == this) stop();
+                        if (callback == this) stop("scan_failed_" + code);
                     }
                 }
             };
             // Stop even if a later RSSI read or the relay blocks the collector.
             if (!handler.postDelayed(timeout, DepartureWindow.LIMIT_MS)) {
-                stop();
+                stop("no_timer");
                 return -1;
             }
             scanner.startScan(Collections.singletonList(new ScanFilter.Builder().setDeviceAddress(address).build()),
                     new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback);
         } catch (RuntimeException | LinkageError unavailable) {
-            stop();
+            stop("scan_refused");
         }
         return -1;
     }
 
+    /** For the walk log: how the latest scan went. */
+    synchronized String summary() {
+        return window.summary(SystemClock.elapsedRealtime());
+    }
+
     synchronized void stop() {
-        window.reset();
+        stop("stopped");
+    }
+
+    private void stop(String reason) {
+        window.end(reason);
         stopRadio();
     }
 
