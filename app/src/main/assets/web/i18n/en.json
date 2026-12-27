@@ -4015,6 +4015,8 @@
     "flush_on_state_change": "Flush on mode change",
     "flush_on_state_change_desc": "Re-send every value when the car changes mode (engine on/off, charging start/stop), so the new state always reaches HA even if a single update is lost at a network handoff. Light — fires only on transitions.",
     "ha_short": "Home Assistant",
+    "ha_events": "Send alerts as events",
+    "ha_events_desc": "Send Sentry, charging, door, tyre and other alerts to Home Assistant, so they can start an automation. Only the type, severity, title and time are sent. Off by default.",
     "allow_control": "Allow vehicle control",
     "allow_control_desc": "Expose controllable entities (climate, windows, seats, settings…) and act on commands from Home Assistant. Local SDK only — never the BYD cloud. Off by default.",
     "control_short": "control",

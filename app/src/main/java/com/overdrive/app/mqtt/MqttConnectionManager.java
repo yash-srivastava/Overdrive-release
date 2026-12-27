@@ -1764,6 +1764,20 @@ public class MqttConnectionManager {
 
     public int getActiveCount() { return publishers.size(); }
 
+    /** Queue a notification on every connection that sends them to Home Assistant. Never blocks the caller. */
+    public void publishEvent(com.overdrive.app.notifications.NotificationEvent event) {
+        for (Map.Entry<String, MqttPublisherService> entry : publishers.entrySet()) {
+            MqttPublisherService publisher = entry.getValue();
+            ScheduledExecutorService scheduler = schedulers.get(entry.getKey());
+            if (scheduler == null || !publisher.getConfig().isEventsEnabled()) continue;
+            try {
+                scheduler.execute(() -> publisher.publishEvent(event));
+            } catch (java.util.concurrent.RejectedExecutionException stopping) {
+                logger.debug("Event dropped, connection is stopping");
+            }
+        }
+    }
+
     /**
      * Publish a message to every active connection — the fan-out the automation
      * "Publish MQTT" action calls. Each publisher scopes a relative topic under its own
