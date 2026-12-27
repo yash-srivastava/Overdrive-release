@@ -51,10 +51,10 @@ public final class BluetoothAccessMonitor {
         this.config = config;
         this.context = context.getApplicationContext();
         this.beacons = beacons;
-        JSONArray phones = config.optJSONArray("phones");
+        JSONArray phones = RemoteAccessSettings.effective(config).optJSONArray("phones");
         if (phones != null) for (int i = 0; i < phones.length(); i++) {
             JSONObject phone = phones.optJSONObject(i);
-            if (phone != null && phone.optBoolean("enabled")) workers.add(new PhoneWorker(phone.optString("address")));
+            if (phone != null && phone.optBoolean("enabled")) workers.add(new PhoneWorker(phone));
         }
         activeWorkers.set(workers.size());
         List<String> approvedPhones = new ArrayList<>();
@@ -338,8 +338,14 @@ public final class BluetoothAccessMonitor {
         private boolean safeZoneBluetoothDisable;
         private long safeZoneBluetoothDirectiveAtElapsedMs = -1L;
 
-        PhoneWorker(String address) {
-            this.address = address;
+        private final DepartureScan departureScan;
+        private long retreatAt = -1;
+
+        PhoneWorker(JSONObject phone) {
+            address = phone.optString("address");
+            departureScan = config.optBoolean(RemoteAccessSettings.SEALION7_REQUIRE_AWAY_BEFORE_DISCONNECT)
+                    && config.optBoolean("lockEnabled") && DiLink5Platform.isSelected()
+                    ? new DepartureScan(address, phone.optInt("nearThreshold", -12)) : null;
             thread = new Thread(this::collect, "OverDrive-Proximity-" + workers.size());
             thread.setDaemon(true);
         }
@@ -435,6 +441,8 @@ public final class BluetoothAccessMonitor {
                     releaseReader();
                 }
                 if (plainLink) followPlainLink(connectionProof, connected, radioPower);
+                if (departureScan != null)
+                    retreatAt = departureScan.update(observedAdapter, radioPower, raw, connectionProof);
                 beacons.update(observedAdapter, radioPower);
                 boolean expedite = beacons.take(address, connectionProof.connectionReadKnown && !connected);
                 try { reconnect.tick(address, connected, expedite); }
@@ -493,6 +501,7 @@ public final class BluetoothAccessMonitor {
             Thread.currentThread().interrupt();
         } finally {
             releaseReader();
+            if (departureScan != null) departureScan.stop();
             if (activeWorkers.decrementAndGet() == 0) {
                 running = false;
                 beacons.close();
@@ -585,6 +594,7 @@ public final class BluetoothAccessMonitor {
                             .put("radioOwned", radio.optBoolean("radioOwned"))
                             .put("bluetoothKeepAlive", radio.optBoolean("enabled"))
                             .put("bluetoothRuntime", radio));
+            if (retreatAt >= 0) observation.put("bleRetreatAtElapsedMs", retreatAt);
             byte[] bytes = RemoteDevViewBridgeAuth.sign(observation).getBytes(StandardCharsets.UTF_8);
             connection = DaemonHttpClient.open("/api/remote-access/relay", "POST", 1500, 7000);
             relay = connection;
