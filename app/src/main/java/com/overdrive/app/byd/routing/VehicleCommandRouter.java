@@ -1169,11 +1169,11 @@ public final class VehicleCommandRouter {
     }
 
     /**
-     * Rear cabin power (M6/eMax 7, DiLink 3.0; verified live with readback).
+     * The rear A/C on or off (M6/eMax 7, DiLink 3.0; {@code RearAc}).
      * SDK_ONLY: no cloud command expresses rear power. Serialized with other
      * rear writes via {@link RearClimateCommand} on the caller's thread (off
      * the main thread) — deliberately NOT the front-zone climate lock.
-     * Refused on cars without the rear capability via the missing-equipment path.
+     * Refused on cars without a rear A/C via the missing-equipment path.
      */
     public static final class RearAcPowerCommand extends VehicleCommand
             implements RearClimateCommand {
@@ -1189,7 +1189,7 @@ public final class VehicleCommandRouter {
     }
 
     /**
-     * Rear fan 1..4 (rear is 4-level on the tested unit, not 7 like the front).
+     * The rear fan's level, 1 to the car's own top (4 on the M6, not 7 like the front).
      * Same SDK_ONLY / serialization notes as {@link RearAcPowerCommand}.
      */
     public static final class RearAcFanCommand extends VehicleCommand
@@ -1202,6 +1202,20 @@ public final class VehicleCommandRouter {
         public boolean executeViaSdk(BydDataCollector c) {
             if (!c.isRearAcSupported()) return false;
             return c.setRearAcWindLevel(level);
+        }
+    }
+
+    /** Locks or frees the passengers' own rear panel. As {@link RearAcPowerCommand}. */
+    public static final class RearAcLockCommand extends VehicleCommand
+            implements RearClimateCommand {
+        public final boolean locked;
+        public RearAcLockCommand(boolean locked) { this.locked = locked; }
+        public String name() { return "rear-ac-lock"; }
+        public Capability sdkCapability() { return Capability.REQUIRED; }
+        public RoutePreference defaultPreference() { return RoutePreference.SDK_ONLY; }
+        public boolean executeViaSdk(BydDataCollector c) {
+            if (!c.isRearAcSupported()) return false;
+            return c.setRearAcLock(locked);
         }
     }
 
@@ -2600,7 +2614,7 @@ public final class VehicleCommandRouter {
                 android.content.Context ctx = collector.getRuntimeContext();
                 missing = ctx != null
                         && com.overdrive.app.byd.BodyworkSeatProbe.seatPositionUnsupported(ctx);
-            } else if (cmd instanceof RearAcPowerCommand || cmd instanceof RearAcFanCommand) {
+            } else if (cmd instanceof RearClimateCommand) {
                 missing = !collector.isRearAcSupported();
             } else {
                 return null;

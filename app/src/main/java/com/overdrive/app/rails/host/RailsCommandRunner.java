@@ -41,7 +41,7 @@ import static com.overdrive.rails.VehicleSnapshot.YES;
  * together on the same thread, so a seat command never waits behind another control's six-second read-back.
  *
  * <p>Extension point: {@link #route} maps a command type to its request and read-back. The full climate controls
- * (VehicleCommand 100..115) go to the same climate, seat and vent actions as the app's vehicle controls, and read back
+ * (VehicleCommand 100..118) go to the same climate, seat and vent actions as the app's vehicle controls, and read back
  * through the live HAL reads vehicle control uses ({@link DaemonVehicle#readback(VehicleCommand, JSONObject)}).
  * Fan-only and max cooling have no verified read-back on these cars, nor DiLink 5's recirculation, defrost, Auto, Sync
  * and purification ({@link Vehicle#unreadable}): the path's acceptance confirms them.
@@ -503,7 +503,8 @@ final class RailsCommandRunner {
             case VehicleCommand.CLIMATE_SET_AIR_VENT_DIRECTION:
                 return 90 + Math.max(0, Math.min(3, c.intArg));
             default:
-                // AUTO, SYNC, fan-only (A/C), max cooling, purify, recirculation, airflow, steering heat: one each.
+                // AUTO, SYNC, fan-only (A/C), max cooling, purify, recirculation, airflow, steering heat, the rear A/C's
+                // power, fan and lock: one each.
                 return 1000 + c.type;
         }
     }
@@ -623,7 +624,7 @@ final class RailsCommandRunner {
                 return new Route("/api/vehicle/seat", String.format(Locale.ROOT, "{\"action\":\"%s\",\"position\":%d}",
                         c.type == VehicleCommand.SEAT_MEMORY_SAVE ? "save" : "position", c.intArg), null, 0L, false);
             }
-            // ── The full climate controls (100..115): the climate, seat and vent actions the app's own vehicle controls
+            // ── The full climate controls (100..118): the climate, seat and vent actions the app's own vehicle controls
             // send, so VehicleCommandRouter keeps its driving gates, wake rules and the car's confirmations. ──
             case VehicleCommand.CLIMATE_SET_FAN: {
                 if (c.intArg < BydDataCollector.AC_FAN_LEVEL_MIN || c.intArg > BydDataCollector.AC_FAN_LEVEL_MAX) {
@@ -698,6 +699,16 @@ final class RailsCommandRunner {
                 return climate(String.format(Locale.ROOT, "{\"action\":\"vent_direction\",\"vent\":\"%s\",\"h\":%d,\"v\":%d}",
                         com.overdrive.app.byd.AcVentControl.VENT_NAMES[c.intArg], c.intArg2, c.intArg3), READBACK_MS);
             }
+            // rear-ac: the climate API's rear actions; the car carries them out about five seconds later
+            case VehicleCommand.CLIMATE_SET_REAR:
+                return climate(toggle("rear_power", c.intArg), REAR_READBACK_MS);
+            case VehicleCommand.CLIMATE_SET_REAR_FAN: {
+                // the car's own top level (4 or 7) is the route's to check
+                if (c.intArg < 1 || c.intArg > REAR_FAN_MAX) throw new IllegalArgumentException("rear fan");
+                return climate("{\"action\":\"set_rear_fan\",\"fan\":" + c.intArg + "}", REAR_READBACK_MS);
+            }
+            case VehicleCommand.CLIMATE_SET_REAR_LOCK:
+                return climate(toggle("rear_lock", c.intArg), REAR_READBACK_MS);
             default:
                 return null;
         }
@@ -741,6 +752,10 @@ final class RailsCommandRunner {
 
     /** How long a climate control's new state may take to read back. */
     private static final long READBACK_MS = 6_000L;
+    /** rear-ac: the same for the rear A/C: on the M6 a write showed about five seconds after the car took it (#2174). */
+    private static final long REAR_READBACK_MS = 15_000L;
+    /** rear-ac: the most levels any rear fan has. */
+    private static final int REAR_FAN_MAX = 7;
     /** The highest seat heat or ventilation level any car has; a seat's own top is the seat route's to check. */
     private static final int SEAT_LEVEL_MAX = 3;
 
@@ -1021,6 +1036,13 @@ final class RailsCommandRunner {
                     if (!col.readAcVentDirectionNow(c.intArg, now)) return UNKNOWN;
                     return AirVents.directionReadback(now[0], now[1], reply.optInt("h"), reply.optInt("v"));
                 }
+                // rear-ac
+                case VehicleCommand.CLIMATE_SET_REAR:
+                    return same(col.readRearAcPowerNow(), c.intArg);
+                case VehicleCommand.CLIMATE_SET_REAR_FAN:
+                    return same(col.readRearAcWindLevelNow(), c.intArg);
+                case VehicleCommand.CLIMATE_SET_REAR_LOCK:
+                    return same(col.readRearAcLockNow(), c.intArg);
                 default:
                     return UNKNOWN;
             }

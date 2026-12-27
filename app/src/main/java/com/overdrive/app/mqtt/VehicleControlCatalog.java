@@ -985,8 +985,7 @@ public final class VehicleControlCatalog {
             return null;
         }));
         // ── Rear cabin — own keys, separate from the front-zone climate above ──
-        // Offered only where the rear capability answers (M6/eMax 7 DiLink 3.0
-        // verified; other trims stay hidden until confirmed). State comes from
+        // Offered only on a car that has a rear A/C (the M6/eMax 7). State comes from
         // telemetry (collectAc publishes rear_ac_power/rear_ac_fan); the command
         // echoes optimistically like the other switches.
         register(withAvailable(sw("rear_ac_power", "Rear AC", "mdi:air-conditioner", null,
