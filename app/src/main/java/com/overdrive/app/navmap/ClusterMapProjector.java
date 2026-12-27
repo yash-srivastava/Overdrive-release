@@ -122,20 +122,28 @@ public final class ClusterMapProjector {
 
     private ClusterMapProjector() {}
 
-    /** Non-blocking start; a cast stop or gauge restore still running is waited out on its own thread. */
-    public static void startWhenSettled() {
-        startWhenSettled(true);
+    /**
+     * Non-blocking start; a cast stop or gauge restore still running is waited out on its own thread. True when the map is
+     * up, comes up or waits its turn.
+     */
+    public static boolean startWhenSettled() {
+        return startWhenSettled(true);
     }
 
     public static void startAutomaticallyWhenSettled() {
         startWhenSettled(false);
     }
 
-    private static void startWhenSettled(boolean explicitSelection) {
+    /** A start that still waits its turn is no longer wanted; one that runs is not waited for. */
+    public static void dropQueuedStart() {
+        intentEpoch++;
+    }
+
+    private static boolean startWhenSettled(boolean explicitSelection) {
         if (com.overdrive.app.camera.dilink5.ClusterTransport.usesHostedProjectionService()
                 || !legacyStartSettling()) {
             start(explicitSelection);
-            return;
+            return active;
         }
         final long intent = intentEpoch;
         try {
@@ -163,8 +171,10 @@ public final class ClusterMapProjector {
             queued.setDaemon(true);
             queued.start();
             logger.info("cluster map projection queued behind the running stop/restore");
+            return true;
         } catch (Throwable t) {
             start(explicitSelection);
+            return active;
         }
     }
 
@@ -304,7 +314,10 @@ public final class ClusterMapProjector {
     public static synchronized boolean stop() {
         intentEpoch++;
         com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.release(com.overdrive.app.customlayouts.daemon.projection.ClusterBeat.MAP);
-        if (!active) return true;
+        if (!active) {
+            dismissLeftover();
+            return true;
+        }
         active = false;
         logger.info("cluster map projection: stop");
         // Tell the cluster Activity to finish (it polls navMap.clusterMapActive).
@@ -320,6 +333,16 @@ public final class ClusterMapProjector {
             return false;
         }
         return true;
+    }
+
+    /** A map from before this daemon started is not ours to close, but its Activity still reads that it may stay. */
+    private static void dismissLeftover() {
+        try {
+            org.json.JSONObject nav = com.overdrive.app.config.UnifiedConfigManager.loadConfig().optJSONObject(NAVMAP_SECTION);
+            if (nav != null && nav.optBoolean(K_CLUSTER_MAP_ACTIVE)) publishActiveFlag(false);
+        } catch (Throwable t) {
+            logger.warn("leftover cluster map check failed: " + t.getMessage());
+        }
     }
 
     /** A selection that arrived while the takeover worker waited for this monitor wins. */

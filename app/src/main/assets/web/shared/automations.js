@@ -3939,7 +3939,8 @@ BYD.automations = {
 
     automationValueToText(spec, rawVal) {
         const option = spec && spec.options && spec.options.find(o => o.id === rawVal);
-        if (option && option.label != null) return this.optionLabel(option);
+        // Escaped: a feature's options may carry names the owner typed.
+        if (option && option.label != null) return this._escVal(this.optionLabel(option));
         if (spec && spec.type === 'time' && rawVal != null && !isNaN(rawVal)) return this.timeToString(rawVal);
         // lv2-ambientaccent: a colour accent as its swatch and code (validated, so the style can't carry markup)
         if (spec && spec.type === 'accent' && typeof rawVal === 'string' && /^#[0-9A-Fa-f]{6}$/.test(rawVal)) {
@@ -3954,6 +3955,7 @@ BYD.automations = {
             // Stored value is the position id; show the position's NAME. Distinguish "cache
             // not loaded yet" from "loaded and the id is gone" — collapsing the two would
             // label every position as missing for the moment before loadPositionList lands.
+            if (spec.any && rawVal === 'any') return this._escVal(BYD.i18n.t('automation.position_any'));
             const list = this._positionList;
             if (!list) return this._escVal(rawVal);
             const pos = list.find(p => p.id === rawVal);
@@ -3972,7 +3974,7 @@ BYD.automations = {
         // interpolates into an innerHTML string. Escape it so a shared automation whose
         // variable value contains markup can't inject script when its rule prose renders
         // (community detail preview AND the local card, which renders imported automations
-        // too). The schema option.label + computed time string above are trusted.
+        // too). The computed time string above is trusted.
         return this._escVal(rawVal);
     },
 
@@ -4054,6 +4056,7 @@ BYD.automations = {
             value: p => p.id, label: p => p.name || p.id,
             missingLabel: value => value + ' (' + BYD.i18n.t('automation.position_missing') + ')',
             render: (selector, positions, add) => {
+                if (data.any) add(selector, { id: 'any', name: BYD.i18n.t('automation.position_any') });
                 const group = label => {
                     const g = document.createElement('optgroup');
                     g.label = label;

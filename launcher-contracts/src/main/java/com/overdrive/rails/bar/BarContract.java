@@ -21,9 +21,11 @@ public final class BarContract {
      * {@link BarState} and {@link IRailsBar#openPullDown}. 8: {@link BarState#nativeMode}, what our bar does over BYD's
      * camera view, and {@link BarState#heldTaps}, the taps core holds off on it in R. 9: {@link BarState#fitPx}, the
      * bar drawn at BYD's own bar's height at the bottom of a band that reaches up to BYD's camera view. 10:
-     * {@link IRailsBar#setLayer}, a surface's layer made opaque while every pixel the launcher draws into it is.
+     * {@link IRailsBar#setLayer}, a surface's layer made opaque while every pixel the launcher draws into it is. 11:
+     * the band may reach over the home's window ({@link #VERSION_SLIM_BAND}), so core keeps nothing from apps beyond
+     * BYD's own bar and our bar over them is that bar's height.
      */
-    public static final int VERSION = 10;
+    public static final int VERSION = 11;
 
     /** The first {@link #VERSION} whose core runs {@link com.overdrive.rails.VehicleCommand#ROTATE_SCREEN}. */
     public static final int VERSION_ROTATE_SCREEN = 5;
@@ -53,6 +55,14 @@ public final class BarContract {
      * opaque layer, so SurfaceFlinger leaves out what lies under it (BYD's status and navigation bars).
      */
     public static final int VERSION_LAYER = 10;
+
+    /**
+     * slimband: the first {@link #VERSION} whose launcher lays its home out for a band ({@link BarState#bandPx}) that
+     * may lie partly over the home's window instead of all below it. For one this new, core keeps only BYD's own
+     * navigation bar's height from every app and the home alike, with no overscan, and our bar over an app is exactly
+     * that tall; an older launcher's home would end up under the bar, so it keeps the whole band below its window.
+     */
+    public static final int VERSION_SLIM_BAND = 11;
 
     // ── Our bar over BYD's own screens (BarState.nativeMode, from VERSION_HELD_TAPS) ──────────────────────────────
     /** No BYD screen holds the bar (or an older core): our bar as ever. */

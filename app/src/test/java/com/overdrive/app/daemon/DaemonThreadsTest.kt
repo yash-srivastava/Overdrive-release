@@ -179,6 +179,27 @@ class DaemonThreadsTest {
     }
 
     @Test
+    fun theSweepSlowsToFiveMinutesOnlyWhileAccIsKnownOffAndPastTheFirstFive() {
+        val five = 300_000L
+        val start = 1_000L
+        // ACC on or unknown: every tick sweeps.
+        assertTrue(DaemonThreads.shouldSweep(start + 10 * five, start + 10 * five - 30_000L, start, false))
+        // ACC off, first 5 min after the start: every tick sweeps.
+        assertTrue(DaemonThreads.shouldSweep(start + five - 1, start + five - 31_000L, start, true))
+        // ACC off, past the first 5 min: skipped until the last sweep is 5 min old.
+        assertFalse(DaemonThreads.shouldSweep(start + five + 30_000L, start + five, start, true))
+        assertFalse(DaemonThreads.shouldSweep(start + 2 * five - 1, start + five, start, true))
+        assertTrue(DaemonThreads.shouldSweep(start + 2 * five, start + five, start, true))
+    }
+
+    @Test
+    fun theCameraDaemonReportsEveryAccEdgeToTheSweep() {
+        val rel = "app/src/main/java/com/overdrive/app/daemon/CameraDaemon.java"
+        val src = (java.io.File(rel).takeIf { it.exists() } ?: java.io.File("..", rel)).readText()
+        assertTrue(src.substringAfter("ACC state changed:").take(200).contains("DaemonThreads.accChanged(accIsOff);"))
+    }
+
+    @Test
     fun backgroundModelsRunOnOneInterpreterThread() {
         assertEquals(1, DaemonThreads.INFERENCE_THREADS)
     }

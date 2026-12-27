@@ -327,7 +327,7 @@
       "animal": "animal",
       "motion": "movimento"
     },
-    "proximity_alert": "Tempo de alerta de proximidade: {0} Trigger: {1} ({2}) A gravação começou...",
+    "proximity_alert": "🚨 *Alerta de proximidade*\nHorário: {0}\nGatilho: {1} ({2})\nGravação iniciada…",
     "proximity": {
       "distance_red": "0-0,5m",
       "distance_yellow": "0-0,8m",
@@ -402,7 +402,7 @@
       "none_running": "⚠️ Nenhum túnel executando\n\nComece um com:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscale start`",
       "title": "🌐 *URLs do túnel*\n\n",
       "resolved_line": "• *{0}:* {1}\n",
-      "pending_line": "•{0}:* _iniciando, URL ainda não está disponível_\n",
+      "pending_line": "• *{0}:* _iniciando, URL ainda não disponível_\n",
       "last_known": "\n_Último conhecido:_ {0}\n",
       "retry_pending": "\n_Tente novamente em alguns segundos para URLs pendentes._",
       "error": "⚠️ Erro: {0}"
@@ -445,11 +445,11 @@
       "usage": "Uso: /daemon <name> start|stop|status\n\nDisponível: {0}",
       "unknown": "❌ Daemon desconhecido: {0}\n\nDisponível: {1}",
       "cannot_control_telegram": "⚠️ O daemon do Telegram não pode ser controlado pelo Telegram.",
-      "already_running": "i {0} já está em execução.",
+      "already_running": "ℹ️ {0} já está em execução.",
       "must_start_from_app": "⚠️ {0} deve ser iniciado a partir da interface do aplicativo.",
       "started": "✅ {0} iniciado.",
       "start_failed": "⚠️ Falha ao iniciar {0}.",
-      "not_running": "i {0} não está em execução.",
+      "not_running": "ℹ️ {0} não está em execução.",
       "stopped": "⛔ {0} parou.",
       "stop_failed": "⚠️ Falha ao parar {0}.",
       "status_running": "{0}: ✅ Executando",
@@ -483,7 +483,7 @@
     },
     "update": {
       "checking": "🔍 Verificando atualizações…",
-      "service_unreachable": "O daemon da câmera pode não estar em execução. Tente '/daemon camera start'",
+      "service_unreachable": "⚠️ Não foi possível conectar ao serviço de atualização.\n\nO serviço da câmera pode não estar em execução. Tente `/daemon camera start`.",
       "check_failed": "⚠️ A verificação da atualização falhou: {0}",
       "switch_alpha_all_button": "📚 Mudar para Alfa (todas as versões)",
       "up_to_date": "✅ *Atualizado*\n_OverDrive {0} · Braveheart_",
@@ -515,10 +515,10 @@
       "installed_tunnel_online": "🔄 *Overdriveatualizada paro {0}*\nTúnel está online novamente:\n{1}"
     },
     "backup": {
-      "restore_unavailable": "i *A restauração não está disponível pelo Telegram.*\n\nAbra o Overdrive na central multimídia ou no aplicativo, vá em *Configurações → Backup e Restauração* e selecione o arquivo de backup. Os backups só podem ser restaurados no mesmo dispositivo e exigem confirmação nele.",
+      "restore_unavailable": "ℹ️ *A restauração não está disponível pelo Telegram.*\n\nAbra o Overdrive na central multimídia ou no aplicativo, vá em *Configurações → Backup e Restauração* e selecione o arquivo de backup. Os backups só podem ser restaurados no mesmo dispositivo e exigem confirmação nele.",
       "building_with_trips": "💾 Fazendo backup com configurações e histórico de viagem…",
       "building_settings": "💾 Fazendo backup das configurações…",
-      "service_unreachable": "⚠️ Não foi possível conectar ao serviço de backup.\n\nO daemon da câmera pode não estar em execução. Tente '/daemon camera start'.",
+      "service_unreachable": "⚠️ Não foi possível conectar ao serviço de backup.\n\nO serviço da câmera pode não estar em execução. Tente `/daemon camera start`.",
       "failed": "⚠️ Backup falhou: {0}",
       "no_data": "⚠️ O backup não retornou dados.",
       "write_failed": "⚠️ Não foi possível escrever o arquivo de backup: {0}",
@@ -535,7 +535,7 @@
       "uploading": "⏳ Enviando o log *{0}*…",
       "service_unreachable": "⚠️ Não foi possível acessar o serviço de log. O daemon da câmera pode não estar rodando. Tente `/daemon camera start`.",
       "upload_failed": "⚠️ Falha ao enviar o log: {0}",
-      "upload_success": "✅ *{0}* log enviado.\n\nCompartilhe este código conosco e inclua uma nota descrevendo o que deu errado:\n`{1}`\n\nRelate em:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Segredos foram removidos antes do upload. O registro expira automaticamente."
+      "upload_success": "✅ *{0}* log enviado.\n\nCompartilhe este código conosco e inclua uma nota descrevendo o que deu errado:\n`{1}`\n\nRelate em:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_Segredos foram removidos antes do upload. O registro expira automaticamente._"
     },
     "greeting": {
       "online": "🤖 *Bot de Vigilância Online*\n\nDaemon do bot iniciado e pronto.\nUse /help para ver os comandos disponíveis."

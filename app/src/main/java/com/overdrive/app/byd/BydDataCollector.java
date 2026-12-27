@@ -604,6 +604,8 @@ public class BydDataCollector {
     private volatile long[] diLink5BsTurnRelay;
     private long diLink5TurnSourceEpoch;
     private long diLink5TurnSequence;
+    private static final long DILINK5_TURN_LOG_GAP_MS = 10_000L;
+    private long diLink5TurnLitLoggedAtMs = -DILINK5_TURN_LOG_GAP_MS;
     /** A listener-only indicator-on, with no valid getter read since, counts as unknown after this long. */
     static final long DILINK5_TURN_LISTENED_ON_MAX_MS = 30_000L;
     /** The blind-spot card trusts a relayed indicator-on at most this old. */
@@ -901,15 +903,6 @@ public class BydDataCollector {
     }
 
     /**
-     * DiLink 5 keeps the statistic distances (odometer, EV/HEV split) in the car's display unit:
-     * km per reported unit from car_service MILEAGE_UNIT, 1 off DiLink 5 or while the car names none.
-     */
-    public static double diLink5StatisticKmPerUnit() {
-        Boolean miles = CarSvcTelemetry.distanceUnitMilesForIngress(SystemClock.elapsedRealtime());
-        return Boolean.TRUE.equals(miles) ? MILES_TO_KM : 1.0;
-    }
-
-    /**
      * #2288: the producer's DiLink 5 statistic ranges are in the car's display unit, and car_service names that
      * unit (MILEAGE_UNIT, 2 = miles). Converts them to km once, at the ingress, and clears the mark. A range
      * from elsewhere (the cloud) carries no mark, and an unknown unit leaves the reading as it was (km).
@@ -922,18 +915,45 @@ public class BydDataCollector {
             d = d.toBuilder().currentTripMileageKm(Double.NaN).tripDistanceUnit(0)
                     .buildPreservingTimestamp();
         }
-        if (d == null || !d.rangeInCarUnit) return d;
-        BydVehicleData.Builder b = d.toBuilder().rangeInCarUnit(false);
+        if (d == null || (!d.rangeInCarUnit && !d.mileageInCarUnit)) return d;
+        BydVehicleData.Builder b = d.toBuilder().rangeInCarUnit(false).mileageInCarUnit(false);
         if (Boolean.TRUE.equals(miles)) {
-            if (d.elecRangeKm != BydVehicleData.UNAVAILABLE && d.elecRangeKm >= 0) {
-                b.elecRangeKm((int) Math.round(d.elecRangeKm * MILES_TO_KM));
+            if (d.rangeInCarUnit) {
+                b.elecRangeKm(milesToKm(d.elecRangeKm)).fuelRangeKm(milesToKm(d.fuelRangeKm));
             }
-            if (d.fuelRangeKm != BydVehicleData.UNAVAILABLE && d.fuelRangeKm >= 0) {
-                b.fuelRangeKm((int) Math.round(d.fuelRangeKm * MILES_TO_KM));
+            // #2598: the odometer and its EV/HEV split come from the same statistic device.
+            if (d.mileageInCarUnit) {
+                b.totalMileageKm(milesToKm(d.totalMileageKm)).evMileageKm(milesToKm(d.evMileageKm))
+                        .hevMileageKm(milesToKm(d.hevMileageKm));
             }
         }
         return b.build();
     }
+
+    /** Whole miles as whole km; an unavailable (or negative) reading stays as it is. */
+    private static int milesToKm(int miles) {
+        return miles == BydVehicleData.UNAVAILABLE || miles < 0 ? miles : (int) Math.round(miles * MILES_TO_KM);
+    }
+
+    /**
+     * The odometer register's own count behind a snapshot's {@code totalMileageKm}, for readers that
+     * compare it with other readings in the register's unit. A DiLink 5 register counts whole units, and
+     * a mile is longer than a km, so rounding gets the exact count back from the rounded km.
+     */
+    static double odometerRegister(int totalMileageKm, double appliedFactor, boolean wholeUnits) {
+        double count = totalMileageKm / appliedFactor;
+        return wholeUnits ? Math.rint(count) : count;
+    }
+
+    /** {@link #odometerRegister(int, double, boolean)} with the factor this car's odometer was converted with. */
+    public double odometerRegister(int totalMileageKm) {
+        double applied = getAppliedStatisticDistanceFactor();
+        return applied > 0 ? odometerRegister(totalMileageKm, applied, isDiLink5Vehicle()) : totalMileageKm;
+    }
+
+    // DiLink 5: km per unit the last accepted producer message's odometer was converted with.
+    private volatile double diLink5OdometerFactor = 1.0;
+    private String diLink5OdometerUnitLogged; // diLink5IngressLock
 
     /** Below this state of charge a battery-electric car may really show 0 km electric range. */
     static final double DILINK5_ZERO_RANGE_MIN_SOC_PERCENT = 5.0;
@@ -982,12 +1002,15 @@ public class BydDataCollector {
                         && isDiLink5DynamicObservationFresh(
                                 nowElapsed, dynamicsObservedAtElapsedMs)
                         ? dynamicsObservedAtElapsedMs : 0L;
+        Boolean carMiles = incoming.rangeInCarUnit || incoming.mileageInCarUnit || incoming.tripDistanceUnit != 0
+                ? CarSvcTelemetry.distanceUnitMilesForIngress(
+                        nowElapsed, incoming.rangeInCarUnit ? incoming.elecRangeKm : -1)
+                : null;
         BydVehicleData acceptedIncoming = withoutDiLink5ImpossibleZeroRange(
                 withDiLink5CarDistanceUnit(withDiLink5CloudCabinFallback(
                         acceptedDynamicsObservedAt > 0L
                                 ? incoming : clearStaleDiLink5DrivingFields(incoming)),
-                        incoming.rangeInCarUnit || incoming.tripDistanceUnit != 0
-                                ? CarSvcTelemetry.distanceUnitMilesForIngress(nowElapsed) : null),
+                        carMiles),
                 fuelCapableHybridAsProbed());
         int[] normalizedDoorStates = normalizeDiLink5DoorStates(doorStates);
         DiLink5DoorSafetySnapshot doorSafety = DiLink5DoorSafetySnapshot.fromBridge(
@@ -1067,6 +1090,16 @@ public class BydDataCollector {
             diLink5TelemetrySequence = sequence;
             diLink5BridgeReceivedAtElapsedMs = sampleElapsed;
             diLink5DynamicsObservedAtElapsedMs = acceptedDynamicsObservedAt;
+            if (incoming.mileageInCarUnit) {
+                diLink5OdometerFactor = Boolean.TRUE.equals(carMiles) ? MILES_TO_KM : 1.0;
+                // One line per change: a report about a wrong odometer then shows what was converted.
+                String unit = carMiles == null ? "unknown" : carMiles ? "miles" : "km";
+                if (incoming.totalMileageKm != BydVehicleData.UNAVAILABLE && !unit.equals(diLink5OdometerUnitLogged)) {
+                    diLink5OdometerUnitLogged = unit;
+                    logger.info("DI5 odometer: car unit " + unit + ", " + incoming.totalMileageKm + " -> "
+                            + acceptedIncoming.totalMileageKm + " km");
+                }
+            }
             previous = snapshot.getAndSet(acceptedIncoming);
             observeDiLink5CabinCpd(acceptedIncoming, sampleElapsed);
             diLink5BridgeConsumer = true;
@@ -1869,6 +1902,14 @@ public class BydDataCollector {
             }
             diLink5TurnSourceEpoch = sourceEpoch;
             diLink5TurnSequence = sequence;
+            long[] previous = diLink5BsTurnRelay;
+            boolean sideLit = (packed == 0x1 || packed == 0x2)
+                    && nowElapsed - diLink5TurnLitLoggedAtMs >= DILINK5_TURN_LOG_GAP_MS;
+            if (sideLit) diLink5TurnLitLoggedAtMs = nowElapsed;
+            if (sideLit || previous == null || (previous[0] < 0) != (packed < 0)) {
+                logger.info("DI5 turn signal: " + (packed < 0 ? "no reading" : packed == 0 ? "off"
+                        : packed == 0x1 ? "left" : packed == 0x2 ? "right" : "both"));
+            }
             diLink5BsTurnRelay = new long[]{packed, Math.min(nowElapsed, sentElapsedMs)};
         }
         return true;
@@ -3328,6 +3369,7 @@ public class BydDataCollector {
             activateCallbackPublication();
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
+            com.overdrive.app.maintenance.MaintenanceReminders.startIfConfigured();
             reconcilePersistedDaemonEnergyState();
             // The saved Trips unit applies from start here too, not only after it is chosen again.
             loadSavedDistanceUnit();
@@ -3405,6 +3447,7 @@ public class BydDataCollector {
         if (!isDiLink5ProducerActive()) {
             com.overdrive.app.notifications.DoorEventNotifier.start();
             com.overdrive.app.notifications.ChargingEventNotifier.start();
+            com.overdrive.app.maintenance.MaintenanceReminders.startIfConfigured();
         }
 
         // Callbacks are active before the final charging read. A FINISHED edge delivered while
@@ -3641,7 +3684,8 @@ public class BydDataCollector {
      * applied.
      */
     public double getAppliedStatisticDistanceFactor() {
-        return statisticDistanceFactor(isDiLink5Vehicle(), distanceToKmFactor);
+        return isDiLink5Vehicle() ? diLink5OdometerFactor
+                : statisticDistanceFactor(false, distanceToKmFactor);
     }
 
     /**
@@ -4103,6 +4147,11 @@ public class BydDataCollector {
                         collectLockState();
                         refreshDiLink5AutomationSnapshot();
                         publishDiLink5FallbackEvents();
+                        if (com.overdrive.app.byd.dilink5.DiLink5SdkLink.check(context)) {
+                            // The app process's log is not uploadable: the daemon records it.
+                            com.overdrive.app.byd.dilink5.Dilink5PanelPower.report(
+                                    "sdk-link", "restored after a missed connection");
+                        }
                     }
                     // OTA lock rail (inactive unless enabled): enqueue only, 2 s cadence.
                     if ((currentTick & 0x7L) == 0L) submitDiLink5OtaLockRead();
@@ -7334,14 +7383,32 @@ public class BydDataCollector {
      */
     private double phevGrossRemainKwh(double rawKwh, double socPercent,
                                       boolean assumeHalfWithoutNominal) {
-        double nominal = 0;
+        return resolvePhevGrossRemainKwh(
+                rawKwh, socPercent, nominalCapacityKwh(), assumeHalfWithoutNominal);
+    }
+
+    /** The pack size in use, or 0 when unknown. */
+    private static double nominalCapacityKwh() {
         try {
             com.overdrive.app.abrp.SohEstimator sohEst =
                 com.overdrive.app.monitor.SocHistoryDatabase.getInstance().getSohEstimator();
-            if (sohEst != null) nominal = sohEst.getNominalCapacityKwh();
-        } catch (Throwable ignored) { /* nominal stays 0 */ }
-        return resolvePhevGrossRemainKwh(
-                rawKwh, socPercent, nominal, assumeHalfWithoutNominal);
+            return sohEst != null ? sohEst.getNominalCapacityKwh() : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /**
+     * Whether a PHEV's kept gross {@code remainKwh} still fits the pack at this charge level. A getter that stopped
+     * moving fits at one level only (#2192). True when it can't be checked: no reading, or no usable SOC.
+     */
+    static boolean fitsPhevPack(double remainKwh, double socPercent, double nominalKwh) {
+        if (Double.isNaN(remainKwh) || Double.isNaN(socPercent) || socPercent <= 5) return true;
+        if (nominalKwh > 0) {
+            return resolvePhevGrossRemainKwh(remainKwh, socPercent, nominalKwh, false) == remainKwh;
+        }
+        double impliedCapacity = remainKwh / (socPercent / 100.0);
+        return impliedCapacity >= 6 && impliedCapacity <= 130;
     }
 
     static double resolvePhevGrossRemainKwh(double rawKwh, double socPercent, double nominal,
@@ -7524,7 +7591,8 @@ public class BydDataCollector {
                             boolean looksLikeSocPercent = !Double.isNaN(soc)
                                     && soc > 0 && Math.abs(hevVal - soc) < 3.0;
                             double hevKwh = phevGrossRemainKwh(hevVal, soc, false);
-                            if (!looksLikeSocPercent && !Double.isNaN(hevKwh)
+                            // Like the sources below, a PHEV reading waits for a SOC to check it against.
+                            if (soc > 5 && !looksLikeSocPercent && !Double.isNaN(hevKwh)
                                     && hevKwh > 1 && hevKwh < 120) {
                                 phevHevKwh = hevKwh;
                                 phevHevKwhUsable = true;
@@ -7755,12 +7823,20 @@ public class BydDataCollector {
                             : (capVal / 10.0);
                     // Plausible remaining energy range for any BYD model: 1-120 kWh
                     if (isPhevForKwh
-                            ? kwhFromCap > 1.0 && kwhFromCap < 120.0
+                            ? b.socPercent > 5 && kwhFromCap > 1.0 && kwhFromCap < 120.0
                             : isPlausibleBevRemainKwh(
                                     kwhFromCap, b.socPercent, bevNominalKwh)) {
                         b.remainKwh(kwhFromCap);
                     }
                 }
+            }
+
+            // Nothing fresh this cycle: a kept reading that no longer fits goes, and readers use SOC × pack size.
+            if (isPhevForKwh && !kwhWrittenThisCycle
+                    && !fitsPhevPack(b.remainKwh, b.socPercent, nominalCapacityKwh())) {
+                logger.debug("remainKwh " + String.format("%.1f", b.remainKwh) + " dropped: doesn't fit "
+                    + String.format("%.0f", b.socPercent) + "% SOC");
+                b.remainKwh(Double.NaN);
             }
 
             // ── PHEV energy diagnostic (INFO, throttled) ───────────────────
@@ -8368,6 +8444,13 @@ public class BydDataCollector {
                     double phm = ((Number) fuelPhm).doubleValue();
                     if (!Double.isNaN(phm) && phm >= 0 && phm <= 51.1) b.avgFuelConPer100Km(phm);
                 }
+            }
+
+            // The odometer and its split, in the car's unit on DiLink 5 (#2598); the daemon converts them.
+            if (diLink5 && (b.totalMileageKm != BydVehicleData.UNAVAILABLE
+                    || b.evMileageKm != BydVehicleData.UNAVAILABLE
+                    || b.hevMileageKm != BydVehicleData.UNAVAILABLE)) {
+                b.mileageInCarUnit(true);
             }
 
             // ==================== ELECTRIC DRIVING RANGE ====================
@@ -9866,6 +9949,38 @@ public class BydDataCollector {
         return state;
     }
 
+    /**
+     * Battery preheating on the head unit itself, where the stock Charging settings offer it: CHARGING_PREHEAT_SET 1 (on)
+     * or 2 (off), on only while CHARGING_PREHEAT_PERMIT is 0. False sends the request on to BYD Cloud.
+     */
+    public boolean setBatteryPreheat(boolean on) {
+        String refused = batteryPreheatRefusal(on);
+        if (refused != null) {
+            logger.info("setBatteryPreheat(" + on + "): not on the head unit, " + refused);
+            return false;
+        }
+        int code = BydDeviceHelper.sendSetCommandRaw(chargingDevice, BydFeatureIds.CHARGING_PREHEAT_SET, on ? 1 : 2);
+        logger.info("setBatteryPreheat(" + on + "): CHARGING_PREHEAT_SET -> " + code);
+        return code == 0;
+    }
+
+    private String batteryPreheatRefusal(boolean on) {
+        if (chargingDevice == null || isDiLink5Vehicle() || isPhevPublic()
+                || !BydFeatureIds.isResolved(BydFeatureIds.CHARGING_PREHEAT_SET)) return "no switch on this car";
+        // A car without the feature reads 0 for all of it, the permit too: the status is what tells them apart.
+        int state = readBatteryPreheatState();
+        if (state < 0 || state > 3) return "no switch on this car (status " + state + ")";
+        BydVehicleData now = getData();
+        boolean awake = now != null && now.powerLevel >= 2
+                || com.overdrive.app.monitor.AccMonitor.isAccStateAuthoritative()
+                && com.overdrive.app.monitor.AccMonitor.isAccOn();
+        if (!awake) return "the car is asleep";
+        if (now != null && now.chargingGunState >= 2 && now.chargingGunState <= 4) return "a charging cable is connected";
+        if (!on) return null;
+        int permit = readPreheatFeature(chargingDevice, BydFeatureIds.CHARGING_PREHEAT_PERMIT);
+        return permit == 0 ? null : "CHARGING_PREHEAT_PERMIT=" + permit;
+    }
+
     private int readPreheatFeature(Object device, int featureId) {
         if (device == null || !BydFeatureIds.isResolved(featureId)) return BydVehicleData.UNAVAILABLE;
         int value = BydManagerChannel.getInt(context, device, featureId);
@@ -9881,8 +9996,12 @@ public class BydDataCollector {
         batteryPreheatObservedAtMs = batteryPreheatState == BydVehicleData.UNAVAILABLE ? 0L : readAtMs;
     }
 
+    /** Whether the charging device itself gave the charging percent in this poll. */
+    private volatile boolean chargingDeviceGavePercent;
+
     private ChargingPollEvidence collectCharging(BydVehicleData.Builder b) {
         ChargingPollEvidence evidence = new ChargingPollEvidence();
+        chargingDeviceGavePercent = false;
         int observedChargingState = BydVehicleData.UNAVAILABLE;
         boolean chargingStateApplied = false;
         // Power.isCharging belongs to a different HAL device and remains usable even when the
@@ -10191,7 +10310,10 @@ public class BydDataCollector {
             Object pct = BydDeviceHelper.callGetter(chargingDevice, "getChargingPercent");
             if (pct instanceof Number) {
                 int chgPct = ((Number) pct).intValue();
-                if (chgPct >= 0 && chgPct <= 100) b.chargingPercent(chgPct);
+                if (chgPct >= 0 && chgPct <= 100) {
+                    b.chargingPercent(chgPct);
+                    chargingDeviceGavePercent = true;
+                }
             }
 
             // Charger work state via feature ID fallback
@@ -10703,14 +10825,14 @@ public class BydDataCollector {
                 logger.debug("collectInstrument cluster charge-power feature ID error: " + e.getMessage());
             }
 
-            // Charging percent via instrument feature ID (842006544) — read
-            // unconditionally as fallback when the chargingDevice path didn't
-            // populate it. Gating on a BMS-derived "may be charging" flag here
+            // Charging percent via instrument feature ID (842006544) — read on every
+            // poll where the chargingDevice path didn't answer. The builder starts with
+            // the previous value, so "is it empty" would keep the first reading for good. Gating on a BMS-derived "may be charging" flag here
             // creates the same circular dependency we removed from the power
             // reads above; the safe-clear in collectCharging() wipes stale
             // values when the vehicle is genuinely idle (BMS not charging AND
             // gun disconnected).
-            if (b.chargingPercent == BydVehicleData.UNAVAILABLE) {
+            if (!chargingDeviceGavePercent) {
                 try {
                     Object val = BydDeviceHelper.callGet(instrumentDevice,
                             BydFeatureIds.INSTRUMENT_CHARGING_CHARGE_PERCENT_DD, Integer.class);
@@ -10727,7 +10849,6 @@ public class BydDataCollector {
 
             // Charging rest time via instrument feature IDs (primary path)
             // Fallback to chargingDevice.getChargingRestTime() is in collectChargingExtended()
-            // Validates: 255 = not available, hours 0-23, minutes 0-59
             //
             // CRITICAL: reset to UNAVAILABLE FIRST so this value RE-DERIVES every poll.
             // The builder carries the previous snapshot forward via toBuilder(), and the
@@ -10747,7 +10868,7 @@ public class BydDataCollector {
                 if (hourVal != null && minVal != null) {
                     int hours = BydDeviceHelper.getIntValue(hourVal);
                     int minutes = BydDeviceHelper.getIntValue(minVal);
-                    if (hours != 255 && minutes != 255 && hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59) {
+                    if (isChargingRestTime(hours, minutes)) {
                         b.chargingRestTimeHours(hours);
                         b.chargingRestTimeMinutes(minutes);
                     }
@@ -10834,17 +10955,14 @@ public class BydDataCollector {
                 int level = ((Number) fanLevel).intValue();
                 if (level >= 0 && level <= 7) b.acFanLevel(level);
             }
-            // Rear cabin: fill only where the capability gate passes (cached),
-            // so trims without rear AC keep UNAVAILABLE (no HA sensor) instead
-            // of a stuck-at-0 reading. Fan is published for 1-4 only: it reads
-            // 0 while the rear AC is off, which HA would log as out of range.
+            // Rear cabin: only on a car that has a rear A/C, so the others get no HA
+            // sensor. The fan's level is published while it runs: it reads 0 while
+            // off, which HA would log as out of range.
             if (isRearAcSupported()) {
                 int rearPower = readRearAcPowerNow();
                 if (rearPower == 0 || rearPower == 1) b.rearAcPower(rearPower);
                 int rearWind = readRearAcWindLevelNow();
-                if (rearWind >= REAR_AC_FAN_LEVEL_MIN && rearWind <= REAR_AC_FAN_LEVEL_MAX) {
-                    b.rearAcFanLevel(rearWind);
-                }
+                if (rearWind >= 1) b.rearAcFanLevel(rearWind);
             }
             Object unit = BydDeviceHelper.callGetter(acDevice, "getTemperatureUnit");
             int observedUnit = unit instanceof Number
@@ -11894,10 +12012,13 @@ public class BydDataCollector {
     /** Read the dedicated belt device. A real 0/1 is authoritative for the driver; the
      *  passenger value still goes through {@link PassengerSeatbeltTracker} (#1868). */
     static int readDedicatedSeatbeltState(Object device, int area) {
+        return sanitizeSeatbelt(readDedicatedSeatbeltRaw(device, area), false);
+    }
+
+    /** Preserve the raw SDK code for diagnostics before normalizing the belt state. */
+    static int readDedicatedSeatbeltRaw(Object device, int area) {
         Object value = BydDeviceHelper.callGetter(device, "getSafetyBeltStatus", area);
-        return value instanceof Number
-                ? sanitizeSeatbelt(((Number) value).intValue(), false)
-                : BydVehicleData.UNAVAILABLE;
+        return value instanceof Number ? ((Number) value).intValue() : Integer.MIN_VALUE;
     }
 
     /**
@@ -12127,8 +12248,8 @@ public class BydDataCollector {
     private int[] readSeatbeltPairUncached() {
         if (safetyBeltDevice == null && instrumentDevice == null) return null;
         try {
-            int driverRaw = Integer.MIN_VALUE;
-            int driver = readDedicatedSeatbeltState(safetyBeltDevice, 1);
+            int driverRaw = readDedicatedSeatbeltRaw(safetyBeltDevice, 1);
+            int driver = sanitizeSeatbelt(driverRaw, false);
             boolean driverDedicated = driver != BydVehicleData.UNAVAILABLE;
             // Driver best-effort INVALID(2)→UNBUCKLED mapping, DEBOUNCED. sanitizeSeatbelt with
             // driverBestEffort=true differs from the strict result ONLY in the INVALID(2) case
@@ -12159,8 +12280,8 @@ public class BydDataCollector {
                 }
             }
 
-            int passengerRaw = Integer.MIN_VALUE;
-            int passenger = readDedicatedSeatbeltState(safetyBeltDevice, 2);
+            int passengerRaw = readDedicatedSeatbeltRaw(safetyBeltDevice, 2);
+            int passenger = sanitizeSeatbelt(passengerRaw, false);
             boolean passengerDedicated = passenger != BydVehicleData.UNAVAILABLE;
             int passengerOccupant = BydVehicleData.UNAVAILABLE;
             PassengerSeatbeltTracker.Reading passengerReading = null;
@@ -12170,7 +12291,6 @@ public class BydDataCollector {
                 // 5 Sealion 7 it reads 1 (buckled) on an empty seat and 0 only once someone sits
                 // down. Apply the same session rule as the Instrument fallback (a 1 counts only
                 // after a closed-door 0), and report a confirmed-empty seat as unknown.
-                passengerRaw = passenger;
                 passengerOccupant = resolvePassengerOccupancy(
                         directFrontPassengerOccupancy(),
                         seatbeltReminderActive(REMINDER_BIT_PASSENGER),
@@ -13459,6 +13579,11 @@ public class BydDataCollector {
     // doesn't permanently block getTyreTemperatureState from being tried.
     private volatile int resolvedTyreTempCandidateIdx = 0;
     private volatile int tyreTempOutOfRangeCount = 0;
+    // Set once this getter gave a real temperature, or when no other getter had a reading either.
+    // From then on a value out of range means "no reading now" (a parked car answers 471, a
+    // restarting HAL an SDK failure code) and the getter is kept.
+    private volatile boolean tyreTempGetterKept;
+    private volatile boolean loggedTyrePollNoReading;
     private static final int TYRE_TEMP_OUT_OF_RANGE_THRESHOLD = 5; // after 5 bad reads, try next
     private final boolean[] loggedTyrePollHit = new boolean[]{false, false, false, false};
     // Diagnostics: surface the FIRST observation per failure mode so a single
@@ -13481,7 +13606,15 @@ public class BydDataCollector {
         java.lang.reflect.Method method = resolvedTyreTempMethod;
         if (method == NO_TYRE_TEMP_GETTER) return;
         if (method == null) {
+            tyreTempOutOfRangeCount = 0;
+            tyreTempGetterKept = false;
             method = resolveTyreTempMethod();
+            if (method == NO_TYRE_TEMP_GETTER && resolvedTyreTempCandidateIdx > 0) {
+                // Getters exist, but none had a reading (car parked): wait on the first one.
+                resolvedTyreTempCandidateIdx = 0;
+                method = resolveTyreTempMethod();
+                tyreTempGetterKept = true;
+            }
             resolvedTyreTempMethod = method;
             if (method == NO_TYRE_TEMP_GETTER) return;
         }
@@ -13530,12 +13663,19 @@ public class BydDataCollector {
         }
         double v = ((Number) raw).doubleValue();
         if (!(v >= -40.0 && v <= 125.0)) {
+            if (tyreTempGetterKept) {
+                if (!loggedTyrePollNoReading) {
+                    loggedTyrePollNoReading = true;
+                    logger.info("Tyre temp poll: " + method.getName() + "(" + wheel
+                            + ") returned " + v + " — no reading now, keeping this getter");
+                }
+                return;
+            }
             tyreTempOutOfRangeCount++;
             if (tyreTempOutOfRangeCount == 1) {
                 // Log on first occurrence
                 logger.info("Tyre temp poll: " + method.getName() + "(" + wheel
-                        + ") returned " + v + " — outside temperature range, "
-                        + "this firmware reports battery voltage via this getter. "
+                        + ") returned " + v + " — outside temperature range. "
                         + "Will try next candidate after " + TYRE_TEMP_OUT_OF_RANGE_THRESHOLD + " bad reads.");
             }
             if (tyreTempOutOfRangeCount >= TYRE_TEMP_OUT_OF_RANGE_THRESHOLD) {
@@ -13550,7 +13690,8 @@ public class BydDataCollector {
             }
             return;
         }
-        // Valid reading — reset the out-of-range counter
+        // Valid reading — keep this getter from now on
+        tyreTempGetterKept = true;
         tyreTempOutOfRangeCount = 0;
 
         int tempC = (int) Math.round(v);
@@ -14818,6 +14959,14 @@ public class BydDataCollector {
     }
 
     /**
+     * Whether the car's time to full is a real one. The limits are the SDK's REST_HOUR_MAX and REST_MINUTE_MAX, and
+     * 255 means not available. A slow charge with the car on can take days, so the hours don't stop at 23.
+     */
+    static boolean isChargingRestTime(int hours, int minutes) {
+        return hours >= 0 && hours <= 254 && minutes >= 0 && minutes <= 59;
+    }
+
+    /**
      * Extended charging data: charging rest time (time-to-full).
      * Called from collectAll() (every poll, so a live charge keeps it fresh)
      * and collectAllFull(). Acts as the fallback when the instrument feature-ID
@@ -14837,7 +14986,7 @@ public class BydDataCollector {
                         if (times.length >= 2) {
                             int hours = times[0];
                             int minutes = times[1];
-                            if (hours != 255 && minutes != 255 && hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59) {
+                            if (isChargingRestTime(hours, minutes)) {
                                 b.chargingRestTimeHours(hours);
                                 b.chargingRestTimeMinutes(minutes);
                             }
@@ -15208,7 +15357,8 @@ public class BydDataCollector {
             }
 
             // Odometer — only if SDK returned UNAVAILABLE
-            if (b.totalMileageKm == BydVehicleData.UNAVAILABLE && cs.hasTotalMileage())
+            // (and never beside an EV/HEV split still in the car's own unit, #2598).
+            if (b.totalMileageKm == BydVehicleData.UNAVAILABLE && !b.mileageInCarUnit && cs.hasTotalMileage())
                 b.totalMileageKm(cs.totalMileageKm);
 
             // Air quality — only if SDK returned UNAVAILABLE, and only the cabin's: the cloud's
@@ -15603,11 +15753,13 @@ public class BydDataCollector {
                     ? normalizePassengerSeatbeltCallback(args[0], args[1])
                     : BydVehicleData.UNAVAILABLE;
             if (passengerState != BydVehicleData.UNAVAILABLE) {
-                boolean changed = passengerSeatbeltTracker.recordCallback(passengerState);
+                PassengerSeatbeltTracker.CallbackResult result =
+                        passengerSeatbeltTracker.recordCallback(passengerState);
                 invalidateSeatbeltPairMemo();
-                if (changed) {
+                if (result.changed()) {
                     logPassengerBeltCallbackChange(passengerState);
                 }
+                if (!result.publishable()) return;
                 try {
                     if (isDiLink5ProducerActive()) {
                         com.overdrive.app.byd.dilink5.Dilink5TelemetryBridge.publishEvent(
@@ -16253,7 +16405,8 @@ public class BydDataCollector {
                                 isDiLink5Vehicle(), distanceToKmFactor);
                         publishNonChargingSnapshot(current.toBuilder()
                                 .totalMileageKm((int) Math.round(
-                                        normalizeRawTotalMileage(raw) * factor)).build());
+                                        normalizeRawTotalMileage(raw) * factor))
+                                .mileageInCarUnit(isDiLink5Vehicle() || current.mileageInCarUnit).build());
                     }
                 }
             } catch (Exception ignored) {}
@@ -16269,7 +16422,8 @@ public class BydDataCollector {
                         double factor = statisticDistanceFactor(
                                 isDiLink5Vehicle(), distanceToKmFactor);
                         publishNonChargingSnapshot(current.toBuilder()
-                                .evMileageKm((int) Math.round(raw * factor)).build());
+                                .evMileageKm((int) Math.round(raw * factor))
+                                .mileageInCarUnit(isDiLink5Vehicle() || current.mileageInCarUnit).build());
                     }
                 }
             } catch (Exception ignored) {}
@@ -18247,32 +18401,65 @@ public class BydDataCollector {
         return target;
     }
 
-    // ── Rear HVAC (M6/eMax 7, DiLink 3.0; verified live with readback) ──────
-    // Writes use the exact tested call: BYDAutoDeviceManager.setInt(devType,
-    // id, value), which enforces no calling-uid check on the tested firmware.
-    // (The named setRearAc* setters need signature BYDAUTO_AC_SET and the
-    // IAirConditioningService process* calls enforce an unregistered permission.)
-    // Reads try the BYDAutoAcDevice named getters first (preferred where
-    // BYDAUTO_AC_GET is granted), then fall back to IAirConditioningService's
-    // NAMED getters (getRearAcPowerButtonState / getRearAcWindLevelButtonValue):
-    // no permission, no firmware-dependent transaction numbers. Verified live
-    // on the M6 that the SDK getters throw SecurityException for BYDAUTO_AC_GET
-    // on a UID without that permission (even with BYDAUTO_AC_COMMON granted,
-    // and GET is not pm-grantable) — the on-car OverDrive holds COMMON but not
-    // GET, so the service path is what answers on this trim. The first
-    // SecurityException disables the SDK path for the process (sticky flag).
-    // Power semantics: write 0 = ON, 1 = OFF; reads back 1 = on, 0 = off
-    // (-1 while the rear system is down). Wind is 4-level on the unit.
-    /** Rear fan levels a write accepts. */
-    public static final int REAR_AC_FAN_LEVEL_MIN = 1, REAR_AC_FAN_LEVEL_MAX = 4;
+    // ── Rear A/C (DiLink 3/4 cars that have one: the M6/eMax 7) ─────────────
+    // What each reading and value means is RearAc's; here is how the car is reached.
+    // Writes: BYDAutoDeviceManager.setInt(devType, id, value), which checks no
+    // permission on the tested firmware (the named setters need the signature
+    // permission BYDAUTO_AC_SET). Reads: the BYDAutoAcDevice getters where
+    // BYDAUTO_AC_GET was granted (the first SecurityException turns them off for the
+    // process), else IAirConditioningService's named getters, open to every app.
 
     /** Sticky once a rear SDK getter throws SecurityException (signature-walled). */
     private volatile boolean rearSdkGetterDead;
-    /** Cached once answered readback proves the rear (read-only, see below). */
-    private volatile Boolean rearAcSupported;
+
+    private final RearAc rearAc = new RearAc(new RearAc.Car() {
+        @Override public int setting(String key) {
+            return BydCarSettings.getInstance().readEquipment(key);
+        }
+
+        @Override public int sdk(String getter) {
+            if (rearSdkGetterDead || acDevice == null) return BydVehicleData.UNAVAILABLE;
+            try {
+                Object val = acDevice.getClass().getMethod(getter).invoke(acDevice);
+                return val instanceof Number ? ((Number) val).intValue() : BydVehicleData.UNAVAILABLE;
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                if (e.getCause() instanceof SecurityException) {
+                    rearSdkGetterDead = true;
+                    logger.info("Rear SDK getters need BYDAUTO_AC_GET; using service readback");
+                } else {
+                    logger.debug("rear SDK " + getter + " error: " + e.getCause());
+                }
+                return BydVehicleData.UNAVAILABLE;
+            } catch (Throwable t) {
+                logger.debug("rear SDK " + getter + " error: " + t.getMessage());
+                return BydVehicleData.UNAVAILABLE;
+            }
+        }
+
+        @Override public int service(String getter) {
+            try {
+                Object svc = airConditioningService();
+                if (svc == null) return BydVehicleData.UNAVAILABLE;
+                Object val = svc.getClass().getMethod(getter).invoke(svc);
+                return val instanceof Number ? ((Number) val).intValue() : BydVehicleData.UNAVAILABLE;
+            } catch (Throwable ignored) {
+                return BydVehicleData.UNAVAILABLE;
+            }
+        }
+
+        @Override public boolean write(int featureId, int value) {
+            int rc = writeRearAcRaw(featureId, value);
+            logger.info("Rear A/C write 0x" + Integer.toHexString(featureId) + "=" + value + " rc=" + rc);
+            return rc == 0;
+        }
+
+        @Override public long now() {
+            return android.os.SystemClock.elapsedRealtime();
+        }
+    });
 
     /** IAirConditioningService via Stub.asInterface, or null. No permission needed. */
-    private static Object rearAcService() {
+    private static Object airConditioningService() {
         try {
             Class<?> sm = Class.forName("android.os.ServiceManager");
             java.lang.reflect.Method get = sm.getDeclaredMethod("getService", String.class);
@@ -18283,83 +18470,6 @@ public class BydDataCollector {
         } catch (Throwable t) {
             return null;
         }
-    }
-
-    /** SDK rear getter attempt, or null (sticky-off after SecurityException). */
-    private Object tryRearSdkGetter(String method) {
-        if (rearSdkGetterDead || acDevice == null) return null;
-        try {
-            return acDevice.getClass().getMethod(method).invoke(acDevice);
-        } catch (java.lang.reflect.InvocationTargetException e) {
-            if (e.getCause() instanceof SecurityException) {
-                rearSdkGetterDead = true;
-                logger.info("Rear SDK getters need BYDAUTO_AC_GET; using service readback");
-                return null;
-            }
-            logger.debug("rear SDK " + method + " error: " + e.getCause());
-            return null;
-        } catch (Throwable t) {
-            logger.debug("rear SDK " + method + " error: " + t.getMessage());
-            return null;
-        }
-    }
-
-    /** Service-named rear int read, or UNAVAILABLE. No permission needed. */
-    private static int readRearServiceInt(String method) {
-        try {
-            Object svc = rearAcService();
-            if (svc == null) return BydVehicleData.UNAVAILABLE;
-            Object val = svc.getClass().getMethod(method).invoke(svc);
-            if (val instanceof Number) return ((Number) val).intValue();
-        } catch (Throwable ignored) {
-        }
-        return BydVehicleData.UNAVAILABLE;
-    }
-
-    /** Live rear power: 1 = on, 0 = off, or UNAVAILABLE. SDK first, service fallback. */
-    public int readRearAcPowerNow() {
-        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
-        Object viaSdk = tryRearSdkGetter("getRearAcStartState");
-        if (viaSdk instanceof Number) {
-            int raw = ((Number) viaSdk).intValue();
-            if (raw == 0 || raw == 1) return raw;
-        }
-        int raw = readRearServiceInt("getRearAcPowerButtonState");
-        return (raw == 0 || raw == 1) ? raw : BydVehicleData.UNAVAILABLE;
-    }
-
-    /** Live rear wind level 0..4 (0 observed while rear is off), or UNAVAILABLE. */
-    public int readRearAcWindLevelNow() {
-        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
-        Object viaSdk = tryRearSdkGetter("getRearAcWindLevel");
-        if (viaSdk instanceof Number) {
-            int raw = ((Number) viaSdk).intValue();
-            if (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) return raw;
-        }
-        int raw = readRearServiceInt("getRearAcWindLevelButtonValue");
-        return (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) ? raw : BydVehicleData.UNAVAILABLE;
-    }
-
-    /**
-     * Offer rear controls only where the rear readback answers (power 0/1 plus
-     * wind 0-4), cached once proven. Strictly read-only: no speculative writes,
-     * no sleeps. A Build.MODEL allowlist cannot work (this firmware reports
-     * model "BYD AUTO" / device "DiLink3.0" on every trim), and the SDK
-     * max-wind getter is signature-walled, so answered readback is the only
-     * deployable signal; a trim that answers with the rear down stays hidden
-     * (UNAVAILABLE) until the system is up.
-     */
-    public boolean isRearAcSupported() {
-        Boolean known = rearAcSupported;
-        if (known != null) return known.booleanValue();
-        int power = readRearAcPowerNow();
-        int wind = readRearAcWindLevelNow();
-        if ((power == 0 || power == 1) && wind >= 0 && wind <= REAR_AC_FAN_LEVEL_MAX) {
-            rearAcSupported = Boolean.TRUE;
-            logger.info("Rear AC supported: power=" + power + " wind=" + wind);
-            return true;
-        }
-        return false;
     }
 
     /**
@@ -18392,51 +18502,60 @@ public class BydDataCollector {
         }
     }
 
-    /**
-     * Rear power write. Returns true when the HAL accepts the write (rc 0).
-     * Skips the write entirely when the readback already matches (a write
-     * while already in the target state is a no-op by design, never a
-     * toggle). Per-poll telemetry (rear_ac_power) is the source of truth.
-     */
-    public boolean setRearAcPower(boolean on) {
-        if (isDiLink5Vehicle() || acDevice == null) return false;
-        int id = BydFeatureIds.AC_REAR_POWER_STATE_SET;
-        if (!BydFeatureIds.isResolved(id) || id == 0) {
-            logger.debug("setRearAcPower: rear power id unresolved");
-            return false;
+    /** Whether the car has a rear A/C, as BYD's own climate screen has it; null while the car doesn't say. */
+    public Boolean rearAcFitted() {
+        if (isDiLink5Vehicle()) return Boolean.FALSE;
+        Boolean known = rearAc.fitted();
+        if (known != null && !rearAcLogged) {
+            rearAcLogged = true;
+            logger.info("Rear A/C: " + (known ? "fitted, " + rearAc.fanTop() + " fan levels" : "none"));
         }
-        int want = on ? 1 : 0;
-        if (readRearAcPowerNow() == want) {
-            logger.info("setRearAcPower on=" + on + " already matching, write skipped");
-            return true;
-        }
-        int value = on ? 0 : 1;
-        int rc = writeRearAcRaw(id, value);
-        int readback = readRearAcPowerNow();
-        logger.info("setRearAcPower on=" + on + " rc=" + rc + " readback=" + readback);
-        return rc == 0;
+        return known;
+    }
+
+    private volatile boolean rearAcLogged;
+
+    /** The car has a rear A/C: its controls are offered and its state is published. */
+    public boolean isRearAcSupported() {
+        return Boolean.TRUE.equals(rearAcFitted());
+    }
+
+    /** The rear fan's top level (4, or 7), on a car that has one. */
+    public int rearAcFanTop() {
+        return rearAc.fanTop();
+    }
+
+    /** Live rear power: 1 on, 0 off, or UNAVAILABLE (the car is off, or has none). */
+    public int readRearAcPowerNow() {
+        return isRearAcSupported() ? rearAc.power() : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Live rear fan level: 0 while it is off, else 1..{@link #rearAcFanTop}; or UNAVAILABLE. */
+    public int readRearAcWindLevelNow() {
+        return isRearAcSupported() ? rearAc.fan() : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Live lock of the passengers' rear panel: 1 locked, 0 free, or UNAVAILABLE. */
+    public int readRearAcLockNow() {
+        return isRearAcSupported() ? rearAc.lock() : BydVehicleData.UNAVAILABLE;
     }
 
     /**
-     * Rear wind 1..4 write. Same return-on-accept rule as power, including
-     * the already-matching skip; telemetry carries the confirmed state.
+     * The rear fan on or off. True when the car took the write, which it carries out a few
+     * seconds later ({@link #readRearAcPowerNow} says when), or already stands so.
      */
+    public boolean setRearAcPower(boolean on) {
+        return isRearAcSupported() && rearAc.setPower(on);
+    }
+
+    /** The rear fan's level, 1..{@link #rearAcFanTop}. As {@link #setRearAcPower}. */
     public boolean setRearAcWindLevel(int level) {
-        if (isDiLink5Vehicle() || acDevice == null) return false;
-        if (level < REAR_AC_FAN_LEVEL_MIN || level > REAR_AC_FAN_LEVEL_MAX) return false;
-        int id = BydFeatureIds.AC_REAR_WIND_LEVEL_SET;
-        if (!BydFeatureIds.isResolved(id) || id == 0) {
-            logger.debug("setRearAcWindLevel: rear wind id unresolved");
-            return false;
-        }
-        if (readRearAcWindLevelNow() == level) {
-            logger.info("setRearAcWindLevel level=" + level + " already matching, write skipped");
-            return true;
-        }
-        int rc = writeRearAcRaw(id, level);
-        int readback = readRearAcWindLevelNow();
-        logger.info("setRearAcWindLevel level=" + level + " rc=" + rc + " readback=" + readback);
-        return rc == 0;
+        return isRearAcSupported() && rearAc.setFan(level);
+    }
+
+    /** Locks or frees the passengers' rear panel. As {@link #setRearAcPower}. */
+    public boolean setRearAcLock(boolean locked) {
+        return isRearAcSupported() && rearAc.setLock(locked);
     }
 
     /** SDK AC_WINDMODE_FACE .. AC_WINDMODE_FACEDEFROST. */
@@ -25204,7 +25323,7 @@ public class BydDataCollector {
     /**
      * Current lane-assist mode as app-level {@code 0=Off / 1=LDW / 2=LDP / 3=LDW+LDP},
      * or -1 if unavailable. Reads {@code BYDAutoADASDevice.getLKSMode()} and undoes the
-     * setter's app→MCU mapping (MCU {@code 0→0, 1→1, 4→2, 3→3}). Used for toggle/cycle
+     * setter's app→MCU mapping (MCU {@code 0→0, 1→1, 2 or 4→2, 3→3}). Used for toggle/cycle
      * readback and UI state.
      */
     public int getLaneAssistMode() {
@@ -25218,7 +25337,8 @@ public class BydDataCollector {
             switch (mcu) {
                 case 0: return 0; // Off
                 case 1: return 1; // LDW
-                case 4: return 2; // LDP
+                case 2:           // LDP reads back as 2, although it is written as 4
+                case 4: return 2;
                 case 3: return 3; // LDW + LDP
                 default: return -1;
             }
@@ -25933,9 +26053,9 @@ public class BydDataCollector {
 
     /**
      * Read the raw iTAC state via the setting HAL ({@code SETTING_ITAC_STATE}).
-     * Returns the raw SDK int (typically 1=on / 0=off), or -1 when the read fails /
-     * device is unavailable. Exposed for on-device verification of the iTAC feature
-     * ids before the toggle is trusted (mirrors {@link #getEspState()}).
+     * Returns the raw SDK int (0 = on, like {@link #getEspState()}), or -1 when the read
+     * fails / device is unavailable. Exposed for on-device verification of the iTAC feature
+     * ids before the toggle is trusted.
      */
     public int getItacState() {
         try {
@@ -25944,6 +26064,217 @@ public class BydDataCollector {
             logger.debug("getItacState failed: " + e.getMessage());
             return -1;
         }
+    }
+
+    private static final long CONTROL_STATES_TTL_MS = 30_000L;
+    private static final long CONTROL_STATES_SETTLE_MS = 30_000L;
+    private final Object controlStatesLock = new Object();
+    private org.json.JSONObject drivingStates;
+    private org.json.JSONObject carSettingStates;
+    private long controlStatesAtMs;
+
+    /**
+     * Adds the current state of the switches and selects MQTT can control, read from the car at most
+     * every 30 s. Not on DiLink 5, where these ADAS getters are stubs.
+     */
+    public void putControlStates(org.json.JSONObject out) {
+        if (isDiLink5Vehicle()) return;
+        synchronized (controlStatesLock) {
+            long now = SystemClock.elapsedRealtime();
+            if (carSettingStates == null || now - controlStatesAtMs >= CONTROL_STATES_TTL_MS) {
+                if (drivingStatesReadable()) drivingStates = readDrivingStates();
+                carSettingStates = readCarSettingStates();
+                controlStatesAtMs = now;
+            }
+            ControlStates.copy(drivingStates, out);
+            ControlStates.copy(carSettingStates, out);
+        }
+    }
+
+    /**
+     * These modules sleep while the car is off and need a moment after switch-on; a switch that isn't
+     * filled in yet reads like "off". Until then the last states stay.
+     */
+    private static boolean drivingStatesReadable() {
+        return com.overdrive.app.monitor.AccMonitor.isAccOn()
+                && SystemClock.elapsedRealtime() - com.overdrive.app.monitor.AccMonitor.lastAccOnEdgeElapsedMs()
+                        >= CONTROL_STATES_SETTLE_MS;
+    }
+
+    private org.json.JSONObject readDrivingStates() {
+        org.json.JSONObject s = new org.json.JSONObject();
+        Object adas = ensureAdasDevice();
+        if (adas != null) {
+            ControlStates.putAdas(s, id -> BydDeviceHelper.callGetSingle(adas, id),
+                    getter -> getterInt(BydDeviceHelper.callGetter(adas, getter)));
+            ControlStates.put(s, "lane_assist", ControlStates.inRange(getLaneAssistMode(), 0, 3));
+            ControlStates.put(s, "brake_feel", ControlStates.brakeFeel(getterInt(
+                    BydDeviceHelper.callGetter(adas, "getBrakeFootSenseState"))));
+        }
+        if (settingDevice != null) {
+            // Configuration 0 = this car has iTAC; without it the state means nothing.
+            if (BydDeviceHelper.callGetSingle(settingDevice, BydFeatureIds.SETTING_ITAC_CONFIG) == 0
+                    && !isPhevPublic()) {
+                ControlStates.put(s, "itac", ControlStates.itacOnOff(getItacState()));
+            }
+            ControlStates.put(s, "regen_level", ControlStates.option(getEnergyFeedback(), "standard", "high"));
+            ControlStates.put(s, "steering_mode", ControlStates.option(getSteerAssist(), "comfort", "sport"));
+            ControlStates.put(s, "mirror_auto_follow_up", ControlStates.onOff(getterInt(
+                    BydDeviceHelper.callGetter(settingDevice, "getAutoExternalRearMirrorFollowUpSwitch"))));
+        }
+        return s;
+    }
+
+    /**
+     * The carsettings tables behind BydCarSettings can be empty or stale; the car's own settings
+     * screen reads these from the vehicle, so prefer that.
+     */
+    private org.json.JSONObject readCarSettingStates() {
+        org.json.JSONObject s = new org.json.JSONObject();
+        if (settingDevice != null) {
+            if (carHas("getLockUpwindow")) {
+                ControlStates.put(s, "setting_shut_window_after_locking", ControlStates.onOff(getterInt(
+                        BydDeviceHelper.callGetter(settingDevice, "getLockCarRiseWindow"))));
+            }
+            ControlStates.put(s, "setting_lighting_ambient_brightness", ControlStates.inRange(getterInt(
+                    BydDeviceHelper.callGetter(settingDevice, "getIALBrightness", 1)), 0, 10));
+        }
+        ControlStates.put(s, "setting_rain_close_window", ControlStates.rainOnOff(getterInt(
+                BydDeviceHelper.callGetter(bodyworkDevice, "getRainCloseWindow"))));
+        return s;
+    }
+
+    private static int getterInt(Object value) {
+        return value instanceof Number ? ((Number) value).intValue() : ControlStates.UNKNOWN;
+    }
+
+    private static final long VEHICLE_SETTINGS_TTL_MS = 30_000L;
+    private final Object vehicleSettingsLock = new Object();
+    private final java.util.Set<String> presentVehicleSettings = new java.util.HashSet<>();
+    private org.json.JSONObject vehicleSettings;
+    private long vehicleSettingsAtMs;
+
+    /** Adds the car's own settings ({@link VehicleSettings}), read at most every 30 s. */
+    public void putVehicleSettings(org.json.JSONObject out) {
+        synchronized (vehicleSettingsLock) {
+            refreshVehicleSettings();
+            ControlStates.copy(vehicleSettings, out);
+        }
+    }
+
+    /** Whether this car has shown it has the setting. Stays true after a later failed read. */
+    public boolean hasVehicleSetting(VehicleSettings.Setting setting) {
+        synchronized (vehicleSettingsLock) {
+            refreshVehicleSettings();
+            return presentVehicleSettings.contains(setting.key);
+        }
+    }
+
+    private void refreshVehicleSettings() {
+        long now = SystemClock.elapsedRealtime();
+        if (vehicleSettings != null && now - vehicleSettingsAtMs < VEHICLE_SETTINGS_TTL_MS) return;
+        org.json.JSONObject fresh = new org.json.JSONObject();
+        // Not offered on DiLink 5: what these values mean there hasn't been checked on a car.
+        if (!isDiLink5Vehicle()) {
+            boolean drivingReadable = drivingStatesReadable();
+            for (VehicleSettings.Setting setting : VehicleSettings.all()) {
+                boolean fitted = isFitted(setting);
+                if (setting.driving && !drivingReadable) {
+                    if (fitted) presentVehicleSettings.add(setting.key);
+                    ControlStates.put(fresh, setting.stateKey(), lastDrivingSettings.get(setting.key));
+                    continue;
+                }
+                Object value = setting.decodeIfPresent(readVehicleSetting(setting),
+                        probeFeatureState(deviceOf(setting), setting.feature), fitted);
+                if (value == null) continue;
+                presentVehicleSettings.add(setting.key);
+                if (setting.driving) lastDrivingSettings.put(setting.key, value);
+                ControlStates.put(fresh, setting.stateKey(), value);
+            }
+        }
+        vehicleSettings = fresh;
+        vehicleSettingsAtMs = now;
+    }
+
+    /** Asks one of the setting device's "is it fitted" getters; only 1 means yes. */
+    private boolean carHas(String getter) {
+        return getterInt(BydDeviceHelper.callGetter(settingDevice, getter)) == 1;
+    }
+
+    /** Answers of {@link BydCarSettings#readEquipment}, which don't change. Guarded by vehicleSettingsLock. */
+    private final java.util.Map<String, Integer> equipment = new java.util.HashMap<>();
+
+    /** The last values read with the car on. Guarded by vehicleSettingsLock. */
+    private final java.util.Map<String, Object> lastDrivingSettings = new java.util.HashMap<>();
+
+    private Object deviceOf(VehicleSettings.Setting setting) {
+        return setting.adas ? ensureAdasDevice() : setting.charging ? chargingDevice : settingDevice;
+    }
+
+    private boolean isFitted(VehicleSettings.Setting setting) {
+        if (setting.fitted != null && !carHas(setting.fitted)) return false;
+        for (int id : setting.fittedIds) {
+            if (!BydFeatureIds.isResolved(id)
+                    || BydDeviceHelper.callGetSingle(deviceOf(setting), id) != setting.fittedValue) return false;
+        }
+        for (int id : setting.replacedByLights) {
+            if (BydFeatureIds.isResolved(id) && BydDeviceHelper.callGetSingle(lightDevice, id) == 1) return false;
+        }
+        // Off is 0 on the ADAS device, so there the car has to confirm the feature, not just not deny it.
+        if (setting.adas && setting.feature != null
+                && probeFeatureState(deviceOf(setting), setting.feature) != FEATURE_SUPPORTED) {
+            return false;
+        }
+        if (setting.shown == null) return true;
+        Integer row = equipment.get(setting.shown);
+        if (row == null) {
+            row = BydCarSettings.getInstance().readEquipment(setting.shown);
+            if (row == Integer.MIN_VALUE) return false;
+            equipment.put(setting.shown, row);
+        }
+        return row > 0;
+    }
+
+    private int readVehicleSetting(VehicleSettings.Setting setting) {
+        Object device = deviceOf(setting);
+        if (setting.getter != null) return getterInt(BydDeviceHelper.callGetter(device, setting.getter));
+        return BydFeatureIds.isResolved(setting.readId)
+                ? BydDeviceHelper.callGetSingle(device, setting.readId) : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Writes one of the car's own settings and waits up to a second for the car to report it. */
+    public boolean writeVehicleSetting(VehicleSettings.Setting setting, int raw) {
+        if (!hasVehicleSetting(setting)) return false;
+        if (setting.driving && !drivingStatesReadable()) {
+            logger.info("vehicle setting " + setting.key + " not changed: the car is off or just switched on");
+            return false;
+        }
+        Object device = deviceOf(setting);
+        boolean accepted;
+        if (setting.setter != null) {
+            Object result = BydDeviceHelper.callMethod(device, setting.setter, raw);
+            accepted = result != null && isSdkWriteSuccess(device, result, setting.setter);
+        } else {
+            accepted = BydFeatureIds.isResolved(setting.writeId)
+                    && BydDeviceHelper.sendSetCommand(device, setting.writeId, raw);
+        }
+        Object wanted = setting.decode(setting.readBack(raw));
+        boolean confirmed = false;
+        for (int i = 0; accepted && !confirmed && i < 10; i++) {
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            confirmed = wanted != null && wanted.equals(setting.decode(readVehicleSetting(setting)));
+        }
+        synchronized (vehicleSettingsLock) {
+            vehicleSettings = null;
+        }
+        logger.info("vehicle setting " + setting.key + "=" + raw + " accepted=" + accepted
+                + " confirmed=" + confirmed);
+        return confirmed;
     }
 
     // NOTE: setIslaSwitch / setIslcSwitch removed — they were dead (no callers) and
@@ -30072,6 +30403,13 @@ public class BydDataCollector {
     public boolean setSteerAssist(int mode) {
         if (isDiLink5Vehicle()) return setDiLink5SteerAssist(mode);
         if (settingDevice == null) return false;
+        // The DiLink 5 values belong to the head unit, not to the camera mode (#2556):
+        // a Sealion 7/D50F on the default mode still expects 2 comfort / 3 sport.
+        int rawMode = SteeringAssistValues.writeValue(mode, usesDiLink5SteeringValues());
+        if (rawMode < 0) {
+            logger.warn("setSteerAssis: mode " + mode + " is not available on this car");
+            return false;
+        }
         // Method name must match the SDK exactly — the earlier target string
         // "setSteerAssist" (with the trailing 't') resolved to nothing, so every
         // steering-mode command silently failed as NOT_SUPPORTED. The real
@@ -30100,10 +30438,13 @@ public class BydDataCollector {
         }
         try {
             if (VehicleActuatorBridge.isDiLink5RequestExpired()) return false;
-            Object r = m.invoke(settingDevice, mode);
+            Object r = m.invoke(settingDevice, rawMode);
+            if (rawMode != mode) {
+                logger.info("setSteerAssis: mode " + mode + " sent as DiLink 5 value " + rawMode);
+            }
             return isSdkWriteSuccess(settingDevice, r, "setSteerAssis");
         } catch (Exception e) {
-            logger.warn("setSteerAssis(" + mode + ") failed: " + e.getMessage());
+            logger.warn("setSteerAssis(" + rawMode + ") failed: " + e.getMessage());
             return false;
         }
     }
@@ -30244,10 +30585,11 @@ public class BydDataCollector {
      * OEM firmware's own mapping: HAL {@code 1 → comfort(0)}, HAL {@code 2 → sport(1)}.
      */
     public int getSteerAssist() {
+        boolean diLink5Values = usesDiLink5SteeringValues();
         if (isDiLink5Vehicle()) {
             // DI5, car-tested: 2 = comfort, 3 = sport.
             int raw = readDiLink5Setting("getSteerAssis");
-            return raw == 2 ? 0 : raw == 3 ? 1 : -1;
+            return SteeringAssistValues.readMode(raw, true);
         }
         if (settingDevice == null) return -1;
         try {
@@ -30260,14 +30602,26 @@ public class BydDataCollector {
             Object r = m.invoke(settingDevice);
             if (!(r instanceof Number)) return -1;
             int hal = ((Number) r).intValue();
-            if (hal == 1) return 0;      // comfort
-            if (hal == 2) return 1;      // sport
-            return -1;                    // unknown / unavailable
+            return SteeringAssistValues.readMode(hal, diLink5Values);
         } catch (NoSuchMethodException nsme) {
             return -1;
         } catch (Exception e) {
             logger.debug("getSteerAssist failed: " + e.getMessage());
             return -1;
+        }
+    }
+
+    /** DiLink 5 steering-assist values on the head unit, even when the camera mode is default. */
+    private static boolean usesDiLink5SteeringValues() {
+        try {
+            return SteeringAssistValues.usesDiLink5Values(
+                    android.os.Build.MODEL,
+                    isDiLink5Vehicle(),
+                    com.overdrive.app.camera.dilink5.DiLink5Platform
+                            .hasDiLink5CameraHardware(),
+                    com.overdrive.app.camera.DiLink100Platform.isByd100f());
+        } catch (Throwable ignored) {
+            return isDiLink5Vehicle();
         }
     }
 
@@ -30280,7 +30634,7 @@ public class BydDataCollector {
 
     /** App level 1 = comfort, 2 = sport (the SDK's COMFORT = 1 is not one of the car's choices). */
     private boolean setDiLink5SteerAssist(int mode) {
-        int want = mode == 1 ? 2 : mode == 2 ? 3 : -1;
+        int want = SteeringAssistValues.writeValue(mode, true);
         if (want < 0) {
             logger.warn("setSteerAssis: mode " + mode + " is not available on DiLink 5");
             return false;

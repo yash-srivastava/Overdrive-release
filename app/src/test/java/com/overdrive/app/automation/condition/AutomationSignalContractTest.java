@@ -53,6 +53,8 @@ public class AutomationSignalContractTest {
         // Steering-key presses are never published: the key-grab fast path
         // (Automations.matchKeyNow) evaluates the trigger directly.
         publishedTypes.add(SteeringKeyTrigger.TYPE);
+        // Keyed by the applied position's id, published by the positions apply handler.
+        publishedTypes.add(SeatPositionAppliedTrigger.TYPE);
 
         Field field = Conditions.class.getDeclaredField("conditions");
         field.setAccessible(true);

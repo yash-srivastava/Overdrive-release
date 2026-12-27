@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.util.function.UnaryOperator;
 
@@ -43,6 +44,16 @@ public class CloudVoiceSettingsTest {
     private static JSONObject fullStored() throws Exception {
         return stored("stt-model", "http://192.168.1.20:11434", enc("stt-secret"),
                 "tts-model", "Nova", "http://192.168.1.20:11434", enc("tts-secret"));
+    }
+
+    /** Asserts that {@code run} fails with {@link GenAiConfig.InvalidSetting} and this message. */
+    private static void assertInvalid(String english, Runnable run) {
+        try {
+            run.run();
+            fail("Expected an invalid setting: " + english);
+        } catch (GenAiConfig.InvalidSetting e) {
+            assertEquals(english, e.getMessage());
+        }
     }
 
     @Test
@@ -221,10 +232,11 @@ public class CloudVoiceSettingsTest {
     }
 
     @Test
-    public void putIntoWritesAllSevenValues() throws Exception {
+    public void putIntoWritesAllNineValues() throws Exception {
         CloudVoiceSettings settings = new CloudVoiceSettings(
                 "stt-model", "http://192.168.1.20:11434", "stt-secret",
-                "tts-model", "Nova", "http://192.168.1.20:11434", "tts-secret");
+                "tts-model", "Nova", "http://192.168.1.20:11434", "tts-secret",
+                "", null);
         JSONObject section = new JSONObject();
         settings.putInto(section, enc("stt-secret"), enc("tts-secret"));
         assertEquals("stt-model", section.optString("sttModel"));
@@ -234,6 +246,169 @@ public class CloudVoiceSettingsTest {
         assertEquals("Nova", section.optString("ttsVoice"));
         assertEquals("http://192.168.1.20:11434", section.optString("ttsBaseUrl"));
         assertEquals("ENC:tts-secret", section.optString("ttsApiKey"));
-        assertEquals(7, section.length());
+        assertEquals("", section.optString("ttsInstructions"));
+        assertEquals("", section.optString("chatTemperature"));
+        assertEquals(9, section.length());
+    }
+
+    // ── the speaking style ──────────────────────────────────────────────────────
+
+    @Test
+    public void speakingStyleTrimsAndKeepsLineBreaks() {
+        assertEquals("calm", CloudVoiceSettings.cleanSpeakingStyle("  calm  "));
+        assertEquals("a\nb", CloudVoiceSettings.cleanSpeakingStyle("a\nb"));
+        assertEquals("a\nb", CloudVoiceSettings.cleanSpeakingStyle("a\r\nb"));
+        assertEquals("a\nb", CloudVoiceSettings.cleanSpeakingStyle("a\rb"));
+        assertEquals("", CloudVoiceSettings.cleanSpeakingStyle(null));
+    }
+
+    @Test
+    public void speakingStyleAcceptsFiveHundredCharacters() {
+        StringBuilder fiveHundred = new StringBuilder();
+        for (int i = 0; i < 500; i++) fiveHundred.append('a');
+        assertEquals(500,
+                CloudVoiceSettings.cleanSpeakingStyle(fiveHundred.toString()).length());
+    }
+
+    @Test
+    public void speakingStyleRejectsMoreThanFiveHundredCharacters() {
+        final StringBuilder tooLong = new StringBuilder();
+        for (int i = 0; i < 501; i++) tooLong.append('a');
+        assertInvalid("Speaking style is too long.",
+                () -> CloudVoiceSettings.cleanSpeakingStyle(tooLong.toString()));
+    }
+
+    @Test
+    public void speakingStyleRejectsControlCharactersButNotLineBreaks() {
+        assertInvalid("Speaking style contains invalid characters.",
+                () -> CloudVoiceSettings.cleanSpeakingStyle("calm\tand slow"));
+        assertInvalid("Speaking style contains invalid characters.",
+                () -> CloudVoiceSettings.cleanSpeakingStyle("calm\u0007and slow"));
+    }
+
+    // ── the chat temperature ────────────────────────────────────────────────────
+
+    @Test
+    public void anAbsentTemperatureIsNotSet() throws Exception {
+        assertNull(CloudVoiceSettings.parseTemperature(null));
+        assertNull(CloudVoiceSettings.parseTemperature(""));
+        assertNull(CloudVoiceSettings.parseTemperature("  "));
+        assertNull(CloudVoiceSettings.parseTemperature(JSONObject.NULL));
+    }
+
+    @Test
+    public void aTemperatureInRangeIsKept() throws Exception {
+        assertEquals(Double.valueOf(0.0), CloudVoiceSettings.parseTemperature(0));
+        assertEquals(Double.valueOf(2.0), CloudVoiceSettings.parseTemperature(2));
+        assertEquals(Double.valueOf(1.0), CloudVoiceSettings.parseTemperature(Integer.valueOf(1)));
+        assertEquals(Double.valueOf(0.3), CloudVoiceSettings.parseTemperature("0.3"));
+        assertEquals(Double.valueOf(1.0), CloudVoiceSettings.parseTemperature(" 1 "));
+    }
+
+    @Test
+    public void aTemperatureOutOfRangeOrNotANumberIsRefusedAndNeverClamped() {
+        String expected = "Temperature must be a number from 0 to 2.";
+        assertInvalid(expected, () -> CloudVoiceSettings.parseTemperature(-0.1));
+        assertInvalid(expected, () -> CloudVoiceSettings.parseTemperature(2.01));
+        assertInvalid(expected, () -> CloudVoiceSettings.parseTemperature("abc"));
+        assertInvalid(expected, () -> CloudVoiceSettings.parseTemperature("NaN"));
+        assertInvalid(expected, () -> CloudVoiceSettings.parseTemperature("Infinity"));
+        assertInvalid(expected, () -> CloudVoiceSettings.parseTemperature(Boolean.TRUE));
+        assertInvalid(expected, () -> CloudVoiceSettings.parseTemperature(new JSONObject()));
+    }
+
+    // ── load, merge and round trip of the two new values ────────────────────────
+
+    @Test
+    public void anAbsentNewValueKeepsTheStoredOneAndBlankClearsIt() throws Exception {
+        JSONObject stored = fullStored()
+                .put("ttsInstructions", "calm")
+                .put("chatTemperature", 0.4);
+        CloudVoiceSettings kept = CloudVoiceSettings.merge(
+                new JSONObject(), stored, FAKE_ENCRYPT, FAKE_DECRYPT).settings;
+        assertEquals("calm", kept.ttsInstructions);
+        assertEquals(Double.valueOf(0.4), kept.chatTemperature);
+
+        CloudVoiceSettings cleared = CloudVoiceSettings.merge(
+                new JSONObject().put("ttsInstructions", "").put("chatTemperature", ""),
+                stored, FAKE_ENCRYPT, FAKE_DECRYPT).settings;
+        assertEquals("", cleared.ttsInstructions);
+        assertNull(cleared.chatTemperature);
+    }
+
+    @Test
+    public void aBadPostedTemperatureFailsTheSave() throws Exception {
+        final JSONObject existing = fullStored();
+        final JSONObject posted = new JSONObject().put("chatTemperature", 3);
+        assertInvalid("Temperature must be a number from 0 to 2.",
+                () -> CloudVoiceSettings.merge(posted, existing,
+                        FAKE_ENCRYPT, FAKE_DECRYPT));
+    }
+
+    @Test
+    public void theNewValuesRoundTripThroughPutIntoAndFromSection() throws Exception {
+        CloudVoiceSettings settings = new CloudVoiceSettings(
+                "stt-model", "http://192.168.1.20:11434", "stt-secret",
+                "tts-model", "Nova", "http://192.168.1.20:11434", "tts-secret",
+                "calm\nand slow", 0.7);
+        JSONObject section = new JSONObject();
+        settings.putInto(section, enc("stt-secret"), enc("tts-secret"));
+        CloudVoiceSettings loaded = CloudVoiceSettings.fromSection(section, FAKE_DECRYPT);
+        assertEquals("calm\nand slow", loaded.ttsInstructions);
+        assertEquals(Double.valueOf(0.7), loaded.chatTemperature);
+
+        // A cleared temperature is written as "" and loads as not set.
+        CloudVoiceSettings cleared = new CloudVoiceSettings(
+                "stt-model", "http://192.168.1.20:11434", "stt-secret",
+                "tts-model", "Nova", "http://192.168.1.20:11434", "tts-secret",
+                "", null);
+        JSONObject clearedSection = new JSONObject();
+        cleared.putInto(clearedSection, enc("stt-secret"), enc("tts-secret"));
+        assertEquals("", clearedSection.optString("chatTemperature"));
+        assertNull(CloudVoiceSettings.fromSection(clearedSection, FAKE_DECRYPT)
+                .chatTemperature);
+    }
+
+    @Test
+    public void aCorruptStoredNewValueLoadsAsNotSet() throws Exception {
+        CloudVoiceSettings badTemperature = CloudVoiceSettings.fromSection(
+                stored("stt-model", "http://192.168.1.20:11434", enc("stt-secret"),
+                        "tts-model", "Nova", "http://192.168.1.20:11434",
+                        enc("tts-secret"))
+                        .put("chatTemperature", "abc"),
+                FAKE_DECRYPT);
+        assertNull(badTemperature.chatTemperature);
+
+        CloudVoiceSettings outOfRange = CloudVoiceSettings.fromSection(
+                stored("stt-model", "http://192.168.1.20:11434", enc("stt-secret"),
+                        "tts-model", "Nova", "http://192.168.1.20:11434",
+                        enc("tts-secret"))
+                        .put("chatTemperature", 5),
+                FAKE_DECRYPT);
+        assertNull(outOfRange.chatTemperature);
+
+        StringBuilder tooLong = new StringBuilder();
+        for (int i = 0; i < 501; i++) tooLong.append('a');
+        CloudVoiceSettings badStyle = CloudVoiceSettings.fromSection(
+                stored("stt-model", "http://192.168.1.20:11434", enc("stt-secret"),
+                        "tts-model", "Nova", "http://192.168.1.20:11434",
+                        enc("tts-secret"))
+                        .put("ttsInstructions", tooLong.toString()),
+                FAKE_DECRYPT);
+        assertEquals("", badStyle.ttsInstructions);
+    }
+
+    @Test
+    public void publicJsonHasBothNewValuesWhenSet() throws Exception {
+        CloudVoiceSettings settings = new CloudVoiceSettings(
+                "stt-model", "http://192.168.1.20:11434", "stt-secret",
+                "tts-model", "Nova", "http://192.168.1.20:11434", "tts-secret",
+                "calm", 0.5);
+        JSONObject json = new JSONObject();
+        settings.writePublicJson(json);
+        assertEquals("calm", json.optString("ttsInstructions"));
+        assertEquals(0.5, json.optDouble("chatTemperature"), 0.0);
+        assertFalse(json.has("sttApiKey"));
+        assertFalse(json.has("ttsApiKey"));
     }
 }

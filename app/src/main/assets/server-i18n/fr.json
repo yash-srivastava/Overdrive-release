@@ -677,7 +677,7 @@
       "error": "⚠️ Erreur : {0}"
     },
     "help": {
-      "text": "📖 *Commandes*\n_OverDrive {0}_\n\n*Surveillance*\n`/start` - Démarrer la surveillance\n`/stop` - Arrêter la surveillance\n`/status` - État du système\n\n*Événements*\n`/events [heures] [page]` - Liste des enregistrements\n`/download <fichier>` - Télécharger la vidéo\n\n*Services*\n`/daemons` - Liste de tous les services\n`/daemon <nom> start|stop`\n\n*Système*\n`/url` - URL du tunnel\n`/update` - Rechercher une mise à jour\n`/backup` - Exporter une sauvegarde des paramètres\n`/backup trips` - Sauvegarde avec l'historique des trajets\n`/where` - Où suis-je garé ?\n`/help` - Ce message"
+      "text": "📖 *Commandes*\n_OverDrive {0}_\n\n*Surveillance*\n`/start` - Démarrer la surveillance\n`/stop` - Arrêter la surveillance\n`/status` - État du système\n\n*Événements*\n`/events [heures] [page]` - Liste des enregistrements\n`/download <fichier>` - Télécharger la vidéo\n\n*Services*\n`/daemons` - Liste de tous les services\n`/daemon <nom> start|stop`\n\n*Mode atelier*\n`/service status|on [days]|off` - Visite au garage\n\n*Système*\n`/url` - URL du tunnel\n`/update` - Rechercher une mise à jour\n`/backup` - Exporter une sauvegarde des paramètres\n`/backup trips` - Sauvegarde avec l'historique des trajets\n`/where` - Où suis-je garé ?\n`/help` - Ce message"
     },
     "surveillance": {
       "started": "✅ La surveillance a commencé",

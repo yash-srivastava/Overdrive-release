@@ -5,8 +5,11 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothProfile;
 import android.os.Build;
 
+import com.overdrive.app.remoteaccess.RemoteAccessSettings;
+
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -64,6 +67,12 @@ public final class PhoneLinkReader {
                 in.paired = bonded == null ? -1 : bonded.size();
             }
             PhoneLink.Snapshot s = PhoneLink.resolve(in);
+            Set<String> quiet = s.connected ? Collections.emptySet() : RemoteAccessSettings.phonesHeldWithoutCalls();
+            if (!quiet.isEmpty()) {
+                if (bonded == null) bonded = bonded(adapter);
+                in.parked = proven(bonded, quiet);
+                s = PhoneLink.resolve(in);
+            }
             // The last resort, and the device's identity when only an adapter-level state showed it.
             if (s.known && (!s.connected || s.device != null)) return s;
             if (bonded == null) bonded = bonded(adapter);
@@ -131,6 +140,20 @@ public final class PhoneLinkReader {
         } catch (Throwable unread) {
             return null;
         }
+    }
+
+    /** Those of {@code phones} on an encrypted link: an address alone can be imitated, the pairing key can't. */
+    private static List<PhoneLink.Device> proven(Set<BluetoothDevice> bonded, Set<String> phones) {
+        List<BluetoothDevice> up = new ArrayList<>(2);
+        if (bonded != null) for (BluetoothDevice d : bonded) {
+            try {
+                if (phones.contains(d.getAddress())
+                        && Boolean.TRUE.equals(BluetoothDevice.class.getMethod("isEncrypted").invoke(d))) up.add(d);
+            } catch (Throwable unread) {
+                // not proven
+            }
+        }
+        return devices(up);
     }
 
     /** Paired devices with a live link (hidden {@code BluetoothDevice.isConnected()}), or null where it is missing. */

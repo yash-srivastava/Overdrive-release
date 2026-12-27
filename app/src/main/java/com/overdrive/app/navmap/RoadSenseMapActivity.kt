@@ -28,6 +28,7 @@ import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.snackbar.Snackbar
 import com.overdrive.app.R
+import com.overdrive.app.navmap.cluster.ClusterTripMap
 import com.overdrive.app.navmap.glass.MapGlassBasemap
 import com.overdrive.app.navmap.motion.NavCameraRig
 import com.overdrive.app.telenav.TelenavActions
@@ -4733,7 +4734,10 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                     loadHazardCountsForRoutes(routes)
                     // (a restored trip another map guides stays its: a Trip Briefing yes is the driver's)
                     startGuidance(routes[0], destLabel, takes = briefingStart)
-                    if (briefingStart && !clusterMode) offerClusterMap()
+                    // (the app may have restarted under a trip whose map is on the cluster)
+                    if (!clusterMode) {
+                        if (briefingStart) offerClusterMap() else ioExecutor().execute { ClusterTripMap.goesOn() }
+                    }
                 } else {
                     showRouteOptionsSheet(routes, destLabel)
                     frameRoutes(routes)
@@ -5437,64 +5441,59 @@ open class RoadSenseMapActivity : AppCompatActivity() {
     // A Trip Briefing yes started this guidance: the cluster map one tap or one "yes" away, unless it's up there already.
     private fun offerClusterMap() {
         ioExecutor().execute {
-            if (isClusterProjectionActive()) return@execute
-            mainHandler.post {
-                if (isFinishing || isDestroyed || !navigating || clusterMode) return@post
-                val root = findViewById<View>(R.id.mapRoot) ?: return@post
-                var voice: com.overdrive.app.voice.TripBriefingAsk.Handle? = null
-                val bar = glassBar(Snackbar.make(root, getString(R.string.roadsense_map_cluster_offer), CLUSTER_OFFER_SHOW_MS))
-                    .setAction(R.string.roadsense_map_cluster_show) {
-                        voice?.cancel()
-                        startClusterMap()
-                    }
-                findViewById<View>(R.id.fabEndNav)?.takeIf { it.visibility == View.VISIBLE }?.let { bar.anchorView = it }
-                bar.show()
-                // asked out loud too (a recorded clip where the head unit has no speech engine), answered yes or no
-                val ask = com.overdrive.app.voice.TripBriefingAsk(
-                    "cluster-" + android.os.SystemClock.elapsedRealtime(), getString(R.string.roadsense_map_cluster_offer),
-                    null, 0, null, emptyList(), CLUSTER_OFFER_SHOW_MS.toLong(), CLUSTER_OFFER_CLIP, true
-                )
-                voice = try {
-                    com.overdrive.app.voice.VoiceAssistantRuntime.askTripBriefing(ask) { answer, _, _ ->
-                        mainHandler.post { onClusterAnswer(answer, bar) }
-                    }
-                } catch (_: Throwable) {
-                    null
-                }
-            }
+            val question = ClusterTripMap.question() ?: return@execute
+            mainHandler.post { askClusterMap(question) }
         }
     }
 
-    private fun onClusterAnswer(answer: String, bar: Snackbar) {
+    private fun askClusterMap(question: ClusterTripMap.Question) {
+        if (isFinishing || isDestroyed || !navigating || clusterMode) return
+        val root = findViewById<View>(R.id.mapRoot) ?: return
+        val line = getString(question.line)
+        var voice: com.overdrive.app.voice.TripBriefingAsk.Handle? = null
+        val bar = glassBar(Snackbar.make(root, line, question.showMs.toInt()))
+            .setAction(question.yes) {
+                voice?.cancel()
+                startClusterMap(question)
+            }
+        // the longer question is read in full, in a pane and in every language
+        bar.view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.maxLines = CLUSTER_OFFER_MAX_LINES
+        findViewById<View>(R.id.fabEndNav)?.takeIf { it.visibility == View.VISIBLE }?.let { bar.anchorView = it }
+        bar.show()
+        // asked out loud too (a recorded clip where the head unit has no speech engine), answered yes or no
+        val ask = com.overdrive.app.voice.TripBriefingAsk(
+            "cluster-" + android.os.SystemClock.elapsedRealtime(), line,
+            null, 0, null, emptyList(), question.showMs, question.clip, true, question.takesCluster
+        )
+        voice = try {
+            com.overdrive.app.voice.VoiceAssistantRuntime.askTripBriefing(ask) { answer, _, _ ->
+                mainHandler.post { onClusterAnswer(answer, bar, question) }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun onClusterAnswer(answer: String, bar: Snackbar, question: ClusterTripMap.Question) {
         if (isFinishing || isDestroyed) return
         when (answer) {
             com.overdrive.app.voice.TripBriefingAsk.ANSWER_YES -> {
                 bar.dismiss()
-                if (navigating) startClusterMap()
+                if (navigating) startClusterMap(question)
             }
             com.overdrive.app.voice.TripBriefingAsk.ANSWER_NO, com.overdrive.app.voice.TripBriefingAsk.ANSWER_LATER -> bar.dismiss()
         }
     }
 
-    private fun startClusterMap() {
+    private fun startClusterMap(question: ClusterTripMap.Question) {
         ioExecutor().execute {
-            val projecting = try {
-                val conn = com.overdrive.app.util.DaemonHttpClient.open("/api/navmap/cluster/start", "POST", 1500, 8000)
-                try {
-                    conn.doOutput = true
-                    conn.setRequestProperty("Content-Type", "application/json")
-                    conn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
-                    conn.responseCode in 200..299 &&
-                        org.json.JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                            .optBoolean("projecting", false)
-                } finally {
-                    conn.disconnect()
-                }
-            } catch (_: Throwable) {
-                false
-            }
-            if (!projecting) mainHandler.post {
-                if (!isFinishing && !isDestroyed) showSnackbar(getString(R.string.roadsense_map_cluster_failed))
+            val shown = ClusterTripMap.show(takeOver = question.takesCluster)
+            if (shown == ClusterTripMap.Shown.YES) return@execute
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                // the driver changed the layout since the question: this one has no place for the map
+                if (shown == ClusterTripMap.Shown.NEEDS_TAKEOVER) askClusterMap(ClusterTripMap.Question.TAKE_OVER)
+                else showSnackbar(getString(R.string.roadsense_map_cluster_failed))
             }
         }
     }
@@ -7912,8 +7911,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         /** A reroute this near the next stop offers to skip it, for this long. */
         const val SKIP_OFFER_M = 1_500.0
         const val SKIP_OFFER_SHOW_MS = 20_000
-        const val CLUSTER_OFFER_SHOW_MS = 15_000
-        const val CLUSTER_OFFER_CLIP = "brief_cluster_offer"
+        const val CLUSTER_OFFER_MAX_LINES = 5
         /** Back on the map after this long, the camera follows the car again even if it had been panned. */
         const val IDLE_FOLLOW_REARM_MS = 5 * 60_000L
         /** A camera move whose end never reported holds the idle follow no longer than this. */

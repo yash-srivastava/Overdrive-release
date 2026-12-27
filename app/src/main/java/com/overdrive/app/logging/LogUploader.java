@@ -275,6 +275,13 @@ public final class LogUploader {
     private static final Pattern QUERY_TOKEN_REDACTOR =
             Pattern.compile("([?&]t=)[A-Za-z0-9._~-]{20,}");
 
+    // The notification body includes a user-configured phone label and free-form reason.
+    // Preserve its localized title, severity and tag, without parsing translated body text.
+    private static final Pattern REMOTE_ACCESS_BODY_REDACTOR = Pattern.compile(
+            "(?m)^((?:NotificationBus: \\[[^\\r\\n\\]]+\\]|\\[[^\\r\\n\\]]+\\] \\[[A-Z]+\\] \\[NotificationBus\\])"
+                    + " notification [A-Z]+ vehicle\\.security\\.remote_access \\[remote-access-(?:lock|unlock)\\] "
+                    + "[^\\r\\n]*? — )[^\\r\\n]*");
+
     // Redact exported network locations, not the live logs or tunnel configuration.
     private static final Pattern URL_REDACTOR = Pattern.compile(
             // Stop before a JSON-escaped quote as well as a literal quote.
@@ -301,6 +308,10 @@ public final class LogUploader {
     private static final Pattern TUNNEL_ID_REDACTOR = Pattern.compile(
             "(?i)(\"(?:serviceName|sessionId)\"\\s*:\\s*\")"
                     + "(?:[^\"\\\\\\r\\n]|\\\\.)*(\")");
+    // Go's JSON logger includes absolute source paths from the build machine.
+    // Keep the rest of the source path and line number, but not the home account name.
+    private static final Pattern SOURCE_HOME_REDACTOR = Pattern.compile(
+            "(\"file\"\\s*:\\s*\"/(?:Users|home)/)[^/\"\\\\\\r\\n]+(?=/)");
     // OpenZiti also writes the service name under "service" and repeats IDs in msg.
     private static final Pattern ZITI_SERVICE_REDACTOR = Pattern.compile(
             "(?m)^(?=[^\\r\\n]*\"func\"\\s*:\\s*\"github\\.com/openziti/)"
@@ -355,7 +366,8 @@ public final class LogUploader {
 
     static String redact(String s) {
         if (s == null) return null;
-        String out = URL_REDACTOR.matcher(s).replaceAll("[REDACTED_URL]");
+        String out = REMOTE_ACCESS_BODY_REDACTOR.matcher(s).replaceAll("$1[REDACTED]");
+        out = URL_REDACTOR.matcher(out).replaceAll("[REDACTED_URL]");
         // Telegram token → mask whole match outside already-redacted URLs.
         out = REDACTORS[0].matcher(out).replaceAll("[REDACTED_TOKEN]");
         out = REDACTORS[1].matcher(out).replaceAll("$1[REDACTED]");
@@ -368,6 +380,7 @@ public final class LogUploader {
         out = ZROK_HOST_REDACTOR.matcher(out).replaceAll("[REDACTED_HOST]");
         out = CLOUD_TOPIC_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         out = TUNNEL_ID_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
+        out = SOURCE_HOME_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         out = ZITI_SERVICE_REDACTOR.matcher(out).replaceAll("$1[REDACTED]$2");
         out = ZITI_MESSAGE_REDACTOR.matcher(out).replaceAll("$1[REDACTED]");
         // key=value → keep the key, mask the value.

@@ -3709,10 +3709,6 @@ public class SohEstimator {
         60.48, 61.44, 71.8, 82.56, 85.44, 87.0, 91.3, 108.8
     };
 
-    private static double matchNearestCapacity(double estimated) {
-        return matchNearestCapacity(estimated, Double.NaN, Double.NaN);
-    }
-
     private static double matchNearestCapacity(double estimated,
                                                double packVoltage,
                                                double socPercent) {
@@ -3841,6 +3837,9 @@ public class SohEstimator {
         // range). 21.5 kWh gross is the DM-i pack; the SOH formula wants gross because
         // PHEV remainKwh is corrected to the gross frame at the HAL boundary.
         if (isDmiString && ct.contains("TANG")) return 21.5;
+        // Qin L DM-i (#2428): 15.874 kWh gross Blade pack (the 2024-2026 120 km trims).
+        // Listed before the generic Qin branch so it does not inherit 18.3 kWh.
+        if (isDmiString && (ct.contains("QIN L") || ct.contains("QINL"))) return 15.874;
         // Song / Qin / Frigate DM-i share the ~18.3 kWh DM-i pack class. Listed before the
         // BEV name branches for the same reason as above; a DM-i string must never fall
         // through to a BEV capacity.

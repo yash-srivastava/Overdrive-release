@@ -24,9 +24,14 @@
     <string name="settings_adb_tools_unavailable">Die manuelle Aktivierung ist für den aktuellen Modus oder die installierten BYD-Werkzeuge nicht verfügbar.</string>
     <string name="settings_adb_recovery_availability">Die lokale Wiederherstellung benötigt die bei der ADB-Einrichtung erteilte Berechtigung für Einstellungen. Sie benötigt weder WLAN noch den DiLink-5-Modus.</string>
     <string name="settings_adb_details_title">Details des letzten Versuchs</string>
+    <string name="settings_adb_status_wireless">ADB läuft über drahtloses Debugging</string>
+    <string name="settings_adb_wireless_note">Diese Head-Unit hält Port 5555 geschlossen, deshalb nutzt OverDrive drahtloses Debugging. Dafür braucht es bei jedem Start der Head-Unit WLAN.</string>
     <string name="settings_adb_recovery_confirm_body">Die lokale Wiederherstellung nutzt die bereits erteilte Berechtigung für Einstellungen ohne WLAN. DiLink 5 kann zusätzlich validiertes WLAN und einen zuvor autorisierten Schlüssel nutzen. Dies kann den ADB-Netzwerkzugriff auf Port 5555 öffnen oder wiederherstellen, der für andere Geräte im Fahrzeugnetz erreichbar sein könnte. Nur in einem vertrauenswürdigen Netzwerk fortfahren. Die ADB-Schlüsselauthentifizierung bleibt aktiviert.</string>
     <string name="settings_adb_recovery_permission_missing">Die Berechtigung für Einstellungen fehlt. Wenn auch ADB nicht verfügbar ist, nutze zuerst ADB aktivieren oder Entwickleroptionen und schließe die ADB-Einrichtung erneut ab.</string>
     <string name="settings_adb_recovery_setting_enabled">Die ADB-Einstellung ist aktiviert. Eine authentifizierte ADB-Verbindung wurde nicht bestätigt.</string>
     <string name="settings_adb_recovery_setting_failed">Die ADB-Einstellung konnte nicht aktiviert und überprüft werden. Die Firmware kann die Änderung ablehnen.</string>
     <string name="settings_adb_recovery_save_failed">Die Einstellung zur automatischen Wiederherstellung konnte nicht gespeichert werden. Prüfe ADB und versuche es erneut.</string>
+    <string name="settings_adb_keys_kept">Android vergisst einen ADB-Schlüssel normalerweise, wenn er Port 5555 eine Woche lang nicht benutzt hat. OverDrive hat das ausgeschaltet, weil diese Head-Unit den Port geschlossen hält. Auch jeder Computer, den du zugelassen hast, bleibt zugelassen.</string>
+    <string name="settings_adb_off_title">Automatische Wiederherstellung ausschalten?</string>
+    <string name="settings_adb_off_body">Android vergisst dann wieder ADB-Schlüssel, die Port 5555 eine Woche lang nicht benutzt haben. Der Schlüssel von OverDrive kann sofort weg sein, und nur eine neue ADB-Einrichtung bringt ihn zurück.</string>
 </resources>

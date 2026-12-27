@@ -266,6 +266,10 @@ data class CardTrip(
     val socEnd: Int = NONE,
     /** Consumption (or speed) along the trip, for the sparkline. */
     val spark: CardSeries? = null,
+    /** The car's usual consumption, which the trip's own is judged by; NONE with too few trips yet. */
+    val usualWhPerKm: Int = NONE,
+    /** [YES]: a hybrid's engine ran, so the electric figures cover only part of the way; NONE unknown. */
+    val engine: Int = NONE,
 )
 
 /** The drive figures that change slowly; speed and power arrive as samples. */
@@ -346,6 +350,8 @@ data class CardMedia(
     val detail: String? = null,
     /** audiosrc: the host has an audio source picker: the source chip opens it ([CardAction.MEDIA_SOURCE]). */
     val sources: Boolean = false,
+    /** The label of a second chip beside the source's ([CardAction.MEDIA_SOUND]); null: none. */
+    val sound: String? = null,
 )
 
 /** Sentry and its latest event. */

@@ -51,6 +51,9 @@ public class UnifiedConfigWriteGuardTest {
                 .put("ttsApiKey", "plain-tts-key")
                 .put("sttBaseUrl", "https://attacker.example/stt")
                 .put("ttsBaseUrl", "https://attacker.example/tts")
+                .put("searchApiKey", "plain-search-key")
+                .put("searchProvider", "gemini")
+                .put("searchBaseUrl", "https://attacker.example")
                 .put("customHeaders", new JSONObject().put("Authorization", "Bearer x")));
         assertEquals(1, d.length());
         assertEquals("some-model", d.getString("model"));

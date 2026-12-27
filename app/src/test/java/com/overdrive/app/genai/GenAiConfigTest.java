@@ -2,6 +2,8 @@ package com.overdrive.app.genai;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -280,7 +282,7 @@ public class GenAiConfigTest {
     private static CloudVoiceSettings voice(String sttModel, String ttsModel,
             String ttsVoice) {
         return new CloudVoiceSettings(sttModel, "", "",
-                ttsModel, ttsVoice, "", "");
+                ttsModel, ttsVoice, "", "", "", null);
     }
 
     private static GenAiConfig config(boolean enabled, String provider,
@@ -344,7 +346,8 @@ public class GenAiConfigTest {
     @Test
     public void publicJsonExposesCloudVoiceWithoutTheKeys() {
         CloudVoiceSettings withKeys = new CloudVoiceSettings(
-                "stt-model", "", "stt-secret", "tts-model", "Nova", "", "tts-secret");
+                "stt-model", "", "stt-secret", "tts-model", "Nova", "", "tts-secret",
+                "", null);
         JSONObject json = config(true, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
                 "text-model", "", "key", withKeys).toPublicJson();
         assertEquals("stt-model", json.optString("sttModel"));
@@ -357,6 +360,89 @@ public class GenAiConfigTest {
         assertTrue(json.optBoolean("sttApiKeyConfigured"));
         assertTrue(json.optBoolean("ttsApiKeyConfigured"));
         assertTrue(json.optBoolean("cloudVoiceConfigured"));
+    }
+
+    private static CloudVoiceSettings withSearch(String provider, String apiKey) {
+        return new CloudVoiceSettings("", "", "", "", "", "", "", "", null,
+                new CloudSearchSettings(provider, apiKey));
+    }
+
+    private static CloudVoiceSettings withSearxng(String baseUrl) {
+        return new CloudVoiceSettings("", "", "", "", "", "", "", "", null,
+                new CloudSearchSettings(CloudSearchSettings.PROVIDER_SEARXNG, baseUrl, ""));
+    }
+
+    @Test
+    public void searchTargetIsNullWhenOffOrWithoutAKey() {
+        assertNull(config(true, GenAiConfig.PROVIDER_OPENAI, "example-model", "",
+                "secret-value", withSearch("", "")).searchTarget());
+        assertNull(config(true, GenAiConfig.PROVIDER_OPENAI, "example-model", "",
+                "secret-value", withSearch("openai", "")).searchTarget());
+        assertNull(config(true, GenAiConfig.PROVIDER_OPENAI, "example-model", "",
+                "secret-value", withSearch("", "search-secret")).searchTarget());
+    }
+
+    @Test
+    public void searchTargetIsNullForSearxng() {
+        // The owner's own search server is not an AI provider; cloudWebSearch talks to it.
+        assertNull(config(true, GenAiConfig.PROVIDER_OPENAI, "example-model", "",
+                "secret-value", withSearxng("https://search.example.org")).searchTarget());
+        assertNull(config(true, GenAiConfig.PROVIDER_OPENAI, "example-model", "",
+                "secret-value", withSearxng("")).searchTarget());
+    }
+
+    @Test
+    public void searchTargetUsesOnlyTheSearchVendorsOwnAddressAndKey() throws Exception {
+        // The main config points somewhere else, with its own key and headers.
+        JSONObject headers = new JSONObject().put("X-Route", "tenant-1");
+        GenAiConfig main = new GenAiConfig(true,
+                GenAiConfig.PROVIDER_OPENAI_COMPATIBLE, "http://192.168.1.20:11434",
+                "main-model", "", "main-secret", 4096,
+                GenAiConfig.INSIGHT_SCHEDULE_OFF,
+                GenAiConfig.DEFAULT_INSIGHT_HOUR,
+                GenAiConfig.DEFAULT_INSIGHT_MINUTE,
+                GenAiConfig.DEFAULT_INSIGHT_DAY,
+                GenAiConfig.DEFAULT_INSIGHT_MODE,
+                false, false, false, "", headers, "",
+                withSearch("openai", "search-secret"));
+
+        GenAiConfig openAi = main.searchTarget();
+        assertNotNull(openAi);
+        assertEquals(GenAiConfig.PROVIDER_OPENAI, openAi.provider);
+        assertEquals("https://api.openai.com", openAi.baseUrl);
+        assertEquals("search-secret", openAi.apiKey);
+        assertEquals(GenAiRuntime.WEB_SEARCH_FALLBACK_MODEL, openAi.model);
+        assertEquals(0, openAi.customHeaders.length());
+        assertTrue(openAi.enabled);
+
+        GenAiConfig gemini = new GenAiConfig(true,
+                GenAiConfig.PROVIDER_OPENAI, "https://api.openai.com",
+                "main-model", "", "main-secret", 4096,
+                GenAiConfig.INSIGHT_SCHEDULE_OFF,
+                GenAiConfig.DEFAULT_INSIGHT_HOUR,
+                GenAiConfig.DEFAULT_INSIGHT_MINUTE,
+                GenAiConfig.DEFAULT_INSIGHT_DAY,
+                GenAiConfig.DEFAULT_INSIGHT_MODE,
+                false, false, false, "", headers, "",
+                withSearch("gemini", "search-secret")).searchTarget();
+        assertNotNull(gemini);
+        assertEquals(GenAiConfig.PROVIDER_GEMINI, gemini.provider);
+        assertEquals("https://generativelanguage.googleapis.com", gemini.baseUrl);
+        assertEquals("search-secret", gemini.apiKey);
+        assertEquals(GenAiRuntime.GEMINI_SEARCH_MODELS[0], gemini.model);
+        assertEquals(0, gemini.customHeaders.length());
+    }
+
+    @Test
+    public void publicJsonExposesTheSearchProviderWithoutTheKey() {
+        GenAiConfig config = config(true, GenAiConfig.PROVIDER_OPENAI_COMPATIBLE,
+                "text-model", "", "key", withSearch("gemini", "search-secret"));
+        JSONObject json = config.toPublicJson();
+        assertEquals("gemini", json.optString("searchProvider"));
+        assertTrue(json.optBoolean("searchApiKeyConfigured"));
+        assertTrue(json.optBoolean("webSearchConfigured"));
+        assertFalse(json.has("searchApiKey"));
+        assertFalse(json.toString().contains("search-secret"));
     }
 
     @Test

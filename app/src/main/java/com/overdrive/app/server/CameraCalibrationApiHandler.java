@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import com.overdrive.app.config.UnifiedConfigManager;
 import com.overdrive.app.config.VehicleModelSelection;
 import com.overdrive.app.daemon.CameraDaemon;
+import com.overdrive.app.setup.BydCarTypeCodes;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -29,6 +30,8 @@ import java.util.zip.ZipFile;
  * GET /api/cameras/calibration: the 360 camera calibration of this car's project, read from the
  * car's own 360 app; {@code ?project=<code>} picks another project the app carries. Only the
  * model's standard values are readable: each car's own calibration is private to that app.
+ * {@code carType} is BYD's code for this car, so a caller can choose from {@code projects} when
+ * the model alone doesn't.
  */
 public final class CameraCalibrationApiHandler {
     public static final String PATH = "/api/cameras/calibration";
@@ -87,6 +90,9 @@ public final class CameraCalibrationApiHandler {
         json.put("config", found ? calibration.config : JSONObject.NULL);
         json.put("init", init);
         json.put("projects", projects);
+        int carType = BydCarTypeCodes.parseCode(
+                NavMapApiHandler.systemProperty(BydCarTypeCodes.CAR_TYPE_PROPERTY));
+        json.put("carType", carType > 0 ? carType : JSONObject.NULL);
         if (!found) json.put("reason", reason);
         HttpResponse.sendJson(out, json.toString());
         return true;

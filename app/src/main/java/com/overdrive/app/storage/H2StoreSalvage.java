@@ -81,6 +81,18 @@ public final class H2StoreSalvage {
         return outcome == null ? isCorruption(failure) : outcome == Outcome.SALVAGED;
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantReadWriteLock>
+            PATH_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * One per store file in the process: {@link #open} holds the write lock, so a file is repaired once and
+     * never under a reader; stores that never repair hold the read lock while open.
+     */
+    public static java.util.concurrent.locks.ReentrantReadWriteLock pathLock(String dbPath) {
+        return PATH_LOCKS.computeIfAbsent(new File(dbPath).getAbsolutePath(),
+                k -> new java.util.concurrent.locks.ReentrantReadWriteLock());
+    }
+
     /** One attempt at opening the store; it throws what the open threw. */
     public interface Opener<T> {
         T open() throws Exception;
@@ -92,35 +104,77 @@ public final class H2StoreSalvage {
      * call that still fails is replaced once more; any other failure is thrown.
      */
     public <T> T open(Opener<T> opener, Runnable release) throws Exception {
-        boolean replacedHere = false;
-        while (true) {
-            try {
-                return opener.open();
-            } catch (Exception e) {
-                if (!(replacedHere ? shouldReplace(e) : isCorruption(e))) throw e;
-                release.run();
-                if (!replace()) throw e;
-                replacedHere = true;
+        java.util.concurrent.locks.Lock lock = pathLock(dbPath).writeLock();
+        // A holder that never lets go must not hang the caller for good.
+        if (!lock.tryLock(10, java.util.concurrent.TimeUnit.MINUTES)) throw new IOException("Store busy: " + dbPath);
+        try {
+            boolean replacedHere = false;
+            while (true) {
+                try {
+                    return opener.open();
+                } catch (Exception e) {
+                    if (!(replacedHere ? shouldReplace(e) : isCorruption(e))) throw e;
+                    // A file this instance already replaced waits for a new instance: the next feature or daemon start.
+                    if (!replacedHere && replaced()) throw e;
+                    busy = true;
+                    release.run();
+                    if (!replace()) throw e;
+                    replacedHere = true;
+                }
             }
+        } finally {
+            busy = false;
+            lock.unlock();
         }
     }
 
-    /** Whether this process replaced the store file (salvaged or emptied). */
+    /** Whether this instance replaced the store file (salvaged or emptied). */
     public synchronized boolean replaced() {
         return outcome == Outcome.SALVAGED || outcome == Outcome.FRESH;
     }
 
     /** Deletes the corrupt copies kept for the store at {@code dbPath}, for when its owner deletes the data. */
     public static void deleteIncidents(String dbPath) {
-        File store = new File(dbPath + MV_SUFFIX).getAbsoluteFile();
-        File parent = store.getParentFile();
-        if (parent == null) return;
-        String base = store.getName().substring(0, store.getName().length() - MV_SUFFIX.length());
-        for (File incident : incidents(parent, base)) deleteTree(incident);
+        for (File incident : incidentsOf(dbPath)) deleteTree(incident);
     }
 
-    /** Swaps the store file once per process; the caller must have closed its handle. */
+    /** The wall-clock time a corrupt copy was set aside, ms, as its folder name records it; 0 when unknown. */
+    public static long incidentTimeOf(File incident) {
+        return incidentTime(incident);
+    }
+
+    /** The corrupt copies kept for the store at {@code dbPath}. */
+    public static List<File> incidentFiles(String dbPath) {
+        return incidentsOf(dbPath);
+    }
+
+    private static List<File> incidentsOf(String dbPath) {
+        File store = new File(dbPath + MV_SUFFIX).getAbsoluteFile();
+        File parent = store.getParentFile();
+        if (parent == null) return new ArrayList<>();
+        return incidents(parent, store.getName().substring(0, store.getName().length() - MV_SUFFIX.length()));
+    }
+
+    /** Whether a repair is running, from the failed open through the reopen; a salvage can take minutes. */
+    public boolean replacing() {
+        return busy || replacing;
+    }
+
+    private volatile boolean busy;
+
+    private volatile boolean replacing;
+
+    /** Swaps the store file once per instance; the caller must have closed its handle. */
     public synchronized boolean replace() {
+        replacing = true;
+        try {
+            return replaceOnce();
+        } finally {
+            replacing = false;
+        }
+    }
+
+    private boolean replaceOnce() {
         if (outcome == null) {
             outcome = replaceCorruptStore();
         } else if (outcome == Outcome.SALVAGED) {

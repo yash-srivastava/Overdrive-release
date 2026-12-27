@@ -1694,7 +1694,7 @@ public class RecordingsApiHandler {
         try { com.overdrive.app.server.timeline.TimelineLedger.noteDeleting(file, "user"); } catch (Throwable ignored) { }
         boolean deleted = RemovableStorageFs.delete(file);
         if (deleted) {
-            deleteSidecars(file, filename);
+            deleteSidecars(file, filename, null);
         }
         JSONObject response = new JSONObject();
         response.put("success", deleted);
@@ -1724,10 +1724,11 @@ public class RecordingsApiHandler {
         // used to live here was redundant (deleteSidecars deletes the same path)
         // and, once the invalidation moved into deleteSidecars, it also ran too
         // late to be counted — so it is gone rather than reordered.
-        deleteSidecars(mp4File, filename);
+        deleteSidecars(mp4File, filename, null);
     }
 
-    private static void deleteSidecars(File mp4File, String filename) {
+    /** {@code actorThumbs}: each folder's per-actor thumbs, listed once per request; null lists for this clip only. */
+    private static void deleteSidecars(File mp4File, String filename, Map<String, File[]> actorThumbs) {
         // This helper is the single index-removal owner. It delegates to
         // RecordingsIndex.removeByPath(), so a second explicit remove here
         // would repeat the synchronized DELETE and advance the tombstone
@@ -1803,9 +1804,11 @@ public class RecordingsApiHandler {
             // Route through StorageManager's FUSE-aware lister so SD-card +
             // USB cleanup doesn't silently leak per-actor thumbs when
             // listFiles() returns null on those FUSE mounts.
-            File[] perActor = StorageManager.getInstance()
-                    .listFilesWithFallback(parent, perActorPrefix, ".jpg");
-            for (File f : perActor) RemovableStorageFs.delete(f);
+            File[] perActor = actorThumbs == null
+                    ? StorageManager.getInstance().listFilesWithFallback(parent, perActorPrefix, ".jpg")
+                    : actorThumbs.computeIfAbsent(parent.getPath(), folder -> StorageManager.getInstance()
+                            .listFilesWithFallback(parent, "thumb_", ".jpg"));
+            for (File f : perActor) if (f.getName().startsWith(perActorPrefix)) RemovableStorageFs.delete(f);
         }
 
         // The mp4 + every sidecar counted toward the category's reported size is
@@ -1880,6 +1883,7 @@ public class RecordingsApiHandler {
             int deleted = 0;
             int failed = 0;
             JSONArray errors = new JSONArray();
+            Map<String, File[]> actorThumbs = new HashMap<>();
             
             for (int i = 0; i < batchSize; i++) {
                 String recordingId = i < idCount ? ids.getString(i) : null;
@@ -1917,7 +1921,7 @@ public class RecordingsApiHandler {
                 boolean success = RemovableStorageFs.delete(file);
                 if (success) {
                     deleted++;
-                    deleteSidecars(file, resolvedFilename);
+                    deleteSidecars(file, resolvedFilename, actorThumbs);
                 } else {
                     failed++;
                     errors.put((recordingId != null ? recordingId : filename) + ": delete failed");
@@ -1988,8 +1992,9 @@ public class RecordingsApiHandler {
                     Messages.get("errors.invalid_request_with_detail", "events"));
             return;
         }
+        Map<String, File[]> actorThumbs = new HashMap<>();
         JSONObject reply = runDeleteEvents(new ArrayList<>(ids), partnerIds, idx::eventFiles,
-                RecordingsApiHandler::deleteIndexedFile);
+                ref -> deleteIndexedFile(ref, actorThumbs));
         JSONArray results = reply.getJSONArray("results");
         for (int i = 0; i < results.length(); i++) {
             if ("unavailable".equals(results.getJSONObject(i).optString("error"))) {
@@ -2092,7 +2097,7 @@ public class RecordingsApiHandler {
     }
 
     /** deleteRecordingById's gate and tail: null when the file went, else delete_failed. */
-    private static String deleteIndexedFile(RecordingsIndex.RecordingRef ref) {
+    private static String deleteIndexedFile(RecordingsIndex.RecordingRef ref, Map<String, File[]> actorThumbs) {
         File file = ref.file();
         if (!indexPathAllowed(file)
                 || (RemovableStorageFs.exists(file) && !RemovableStorageFs.isFile(file))) {
@@ -2100,7 +2105,7 @@ public class RecordingsApiHandler {
         }
         try { com.overdrive.app.server.timeline.TimelineLedger.noteDeleting(file, "user"); } catch (Throwable ignored) { }
         if (!RemovableStorageFs.delete(file)) return "delete_failed";
-        deleteSidecars(file, ref.filename);   // drops the index row, then its pairs
+        deleteSidecars(file, ref.filename, actorThumbs);   // drops the index row, then its pairs
         return null;
     }
 

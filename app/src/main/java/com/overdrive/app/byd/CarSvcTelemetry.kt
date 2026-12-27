@@ -727,15 +727,29 @@ object CarSvcTelemetry {
         else -> null
     }
 
+    private val carUnit = CarUnitMemory(
+        read = {
+            com.overdrive.app.config.UnifiedConfigManager.getVehicle().opt("diLink5DistanceMiles") as? Boolean
+        },
+        write = {
+            com.overdrive.app.config.UnifiedConfigManager.updateValues("vehicle", mapOf("diLink5DistanceMiles" to it))
+            logger.info("DI5 car distance unit: ${if (it) "miles" else "km"}, reported by the car")
+        },
+        log = { logger.info("DI5 car distance unit: $it") })
     @Volatile private var unitDumpAtElapsedMs = Long.MIN_VALUE
     private const val UNIT_DUMP_INTERVAL_MS = 10 * 60_000L
 
     /**
      * [distanceUnitMiles] for the telemetry ingress: from the latest dump other readers took, and from a dump of
-     * its own at most once per 10 min, so the ingress never pays for a dump per message. Null off DiLink 5.
+     * its own at most once per 10 min, so the ingress never pays for a dump per message. When car_service names
+     * none, the last known unit or the range tells ([CarUnitMemory]). Null off DiLink 5 and when nothing tells.
      */
     @JvmStatic
-    fun distanceUnitMilesForIngress(nowElapsedMs: Long): Boolean? {
+    fun distanceUnitMilesForIngress(nowElapsedMs: Long): Boolean? = distanceUnitMilesForIngress(nowElapsedMs, -1)
+
+    /** As above; [rawRange] is the electric range as the statistic device counts it now, -1 when unknown. */
+    @JvmStatic
+    fun distanceUnitMilesForIngress(nowElapsedMs: Long, rawRange: Int): Boolean? {
         if (!isActive()) return null
         val last = unitDumpAtElapsedMs
         val text = if (last == Long.MIN_VALUE || nowElapsedMs - last >= UNIT_DUMP_INTERVAL_MS) {
@@ -744,7 +758,10 @@ object CarSvcTelemetry {
         } else {
             cachedDump?.text
         }
-        return distanceUnitMiles(text)
+        return carUnit.unit(distanceUnitMiles(text), rawRange) {
+            // Only from a dump taken just now: an older one can lag behind the range while driving.
+            cachedDump()?.let { findInText(it.text, PROP_ELEC_RANGE)?.toInt() } ?: -1
+        }
     }
 
     fun findPropertyIdByName(text: String?, name: String): Int? {
@@ -1126,7 +1143,8 @@ object CarSvcTelemetry {
         val range = elecRangeKm(text)
         if (range > 0) builder.elecRangeKm(range)
         val odometer = totalMileageKm(text)
-        if (odometer > 0) builder.totalMileageKm(odometer)
+        // Never over a statistic reading still in the car's own unit (#2598).
+        if (odometer > 0 && !builder.mileageInCarUnit) builder.totalMileageKm(odometer)
 
         if (includeDynamics) {
             val accel = heldInt(text, PROP_ACCEL_DEEPNESS, 0, 100)

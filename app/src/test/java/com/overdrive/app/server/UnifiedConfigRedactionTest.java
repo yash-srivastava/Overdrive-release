@@ -53,6 +53,8 @@ public class UnifiedConfigRedactionTest {
         genAi.put("apiKey", "ENC:DDDD-fake-encrypted-blob");
         genAi.put("sttApiKey", "ENC:DDDD-stt-fake-encrypted-blob");
         genAi.put("ttsApiKey", "ENC:DDDD-tts-fake-encrypted-blob");
+        genAi.put("searchProvider", "gemini");
+        genAi.put("searchApiKey", "ENC:DDDD-search-fake-encrypted-blob");
         c.put("genAi", genAi);
 
         JSONObject pinLock = new JSONObject();
@@ -235,6 +237,7 @@ public class UnifiedConfigRedactionTest {
         assertFalse(c.getJSONObject("genAi").has("apiKey"));
         assertFalse("genAi stt key leaked", c.getJSONObject("genAi").has("sttApiKey"));
         assertFalse("genAi tts key leaked", c.getJSONObject("genAi").has("ttsApiKey"));
+        assertFalse("genAi search key leaked", c.getJSONObject("genAi").has("searchApiKey"));
         assertFalse("pinLock verifier leaked", c.has("pinLock"));
         assertFalse("safekeep credentials leaked", c.has("safeKeepCredentials"));
 

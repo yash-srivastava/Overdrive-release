@@ -59,9 +59,11 @@ public final class ServiceModeManager {
     private static final String SNAPSHOT_GLOBAL_APPLIES = "globalApplies";
     /** Those "App info" icons, and the setting, exist from Android 10 (LauncherApps, Q). */
     private static final int SDK_APP_INFO_ICONS = 29;
-    /** Every feature a visit can pause, in the page's order. A hidden visit pauses them all. */
+    /** Every feature a visit can pause, in the page's order. */
     private static final String[] FEATURES = {
-            "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions"};
+            "automations", "keymap", "proximity", "roadsense", "widgets", "seat_positions",
+            "dashcam", "vehicle_assistance", "deterrence", "remote_communication",
+            "voice_assistant", "navigation", "updates", "hotspot_autostart"};
     private static final int ENTRY_OFF = PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
     /** Saved while the app reports a task it could not remove from Recents: each tick asks it again. */
     private static final String ENTRY_TASKS_LEFT = "entryTasksLeft";
@@ -463,8 +465,8 @@ public final class ServiceModeManager {
 
             JSONArray hiddenPackages = normalizePackages(requestedPackages, launchablePackages());
             JSONArray chosenFeatures = normalizeFeatures(requestedFeatures);
-            // Hide OverDrive pauses every feature; the owner's own picks stay in the preset.
-            JSONArray disabledFeatures = hidden ? allFeatures() : chosenFeatures;
+            // Hide OverDrive pauses every feature but a kept dashcam; the owner's own picks stay in the preset.
+            JSONArray disabledFeatures = hidden ? hiddenVisitFeatures(keep) : chosenFeatures;
             if (hiddenPackages.length() == 0 && disabledFeatures.length() == 0) {
                 return failure("service_mode.nothing_selected");
             }
@@ -824,6 +826,7 @@ public final class ServiceModeManager {
         boolean wasProximityPaused = ServiceModeFeatureGate.isPaused("proximity");
         boolean wasRoadSensePaused = ServiceModeFeatureGate.isPaused("roadsense");
         boolean wasWidgetsPaused = ServiceModeFeatureGate.isPaused("widgets");
+        boolean wasDashcamPaused = ServiceModeFeatureGate.isPaused("dashcam");
         ServiceModeFeatureGate.apply(active ? state.optJSONArray("disabledFeatures") : null);
         // Reconcile live services on a gate transition, off the state lock.
         if (wasProximityPaused != ServiceModeFeatureGate.isPaused("proximity")) {
@@ -834,6 +837,9 @@ public final class ServiceModeManager {
         }
         if (wasWidgetsPaused != ServiceModeFeatureGate.isPaused("widgets")) {
             platform.featurePauseChanged("widgets");
+        }
+        if (wasDashcamPaused != ServiceModeFeatureGate.isPaused("dashcam")) {
+            platform.featurePauseChanged("dashcam");
         }
         boolean pauseAutomations = active
                 && contains(state.optJSONArray("disabledFeatures"), "automations");
@@ -961,11 +967,14 @@ public final class ServiceModeManager {
         return false;
     }
 
-    /** Every feature, in the page's order: what a hidden visit pauses. */
-    private static JSONArray allFeatures() {
-        JSONArray all = new JSONArray();
-        for (String feature : FEATURES) all.put(feature);
-        return all;
+    /** What a hidden visit pauses, in the page's order: every feature but a kept dashcam. */
+    private static JSONArray hiddenVisitFeatures(JSONObject keep) {
+        boolean keepsDashcam = keep.optBoolean(ServiceVisit.KEEP_DASHCAM, true);
+        JSONArray features = new JSONArray();
+        for (String feature : FEATURES) {
+            if (!keepsDashcam || !"dashcam".equals(feature)) features.put(feature);
+        }
+        return features;
     }
 
     /** The package names of the apps a visit may hide now. */

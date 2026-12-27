@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.view.Display
+import com.overdrive.app.byd.BydDataCollector
 import com.overdrive.app.camera.dilink5.ClusterTransport
 import com.overdrive.app.config.ServiceVisit
 import com.overdrive.app.config.UnifiedConfigManager
@@ -15,14 +16,20 @@ import com.overdrive.app.daemon.CameraDaemon
 import com.overdrive.app.logging.DaemonLogger
 import com.overdrive.app.launcher.dilink5.cluster.AaosNavigationPresentation
 import com.overdrive.app.launcher.dilink5.cluster.CarPlayClusterArbiter
+import com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay
 import com.overdrive.app.launcher.dilink5.cluster.Di5HdmiExperimentDiagnostics
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5HostedProjectionBridge
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionConfig
 import com.overdrive.app.launcher.dilink5.cluster.DiLink5ProjectionOwnership
 import com.overdrive.app.launcher.dilink5.cluster.HostedProjectionGeometry
+import com.overdrive.app.launcher.dilink5.cluster.InstrumentPicture
+import com.overdrive.app.launcher.dilink5.cluster.InstrumentSizeHold
+import com.overdrive.app.launcher.dilink5.cluster.InstrumentSizeTrace
 import com.overdrive.app.launcher.dilink5.cluster.Sealion7HdmiProjection
 import com.overdrive.app.monitor.AccMonitor
+import com.overdrive.app.monitor.GearMonitor
 import com.overdrive.app.navmap.cluster.DiLink5InstrumentFullSession
+import com.overdrive.app.remoteaccess.KeyFobD50fExperiment
 import com.overdrive.app.server.Messages
 import com.overdrive.app.ui.view.AaosMapAreaCheck
 import com.overdrive.app.surveillance.ClusterMirrorController
@@ -45,7 +52,7 @@ private const val DI5_SHARED_DISPLAY_STANDARD =
 private const val DI5_MAP_PACKAGE = "com.overdrive.app"
 private const val DI5_MAP_COMPONENT =
     "com.overdrive.app/.navmap.RoadSenseClusterMapActivity"
-private const val DI5_DEBUG_DISPLAY = "fission_bg_XDJAScreenProjection"
+internal const val DI5_DEBUG_DISPLAY = "fission_bg_XDJAScreenProjection"
 // Custom Layouts finishes itself on its next heartbeat reply (1 s cadence).
 private const val CUSTOM_FINISH_GRACE_MS = 1_500L
 
@@ -80,6 +87,17 @@ object DiLink5ClusterCast {
     private const val LIFECYCLE_GUARD_POLL_MS = 5_000L
     private const val LIFECYCLE_GUARD_FAILURES = 2
     private const val SEALION7_BAD_READS = 3
+    /**
+     * Between two panel looks the size alone is read this often, in process: our picture is off the dash until a lost one is
+     * asked back.
+     */
+    private const val SEALION7_SIZE_LOOK_MS = 100L
+    private const val OPEN_RETRY_MS = 5_000L
+    /** How often a running projection makes sure that it still hears what the instrument shows. */
+    private const val INSTRUMENT_LISTEN_MS = 30_000L
+    /** [sealion7PanelProblem]: the dash reads another size than Full. */
+    private const val INSTRUMENT_MODE = "instrument_mode"
+    private const val SPEED_MAX_AGE_MS = 1_000L
     private const val MARKER_PENDING = "di5ClusterProjectionPending"
     private const val MARKER_POWERED = "di5ClusterProjectionPowered"
     private const val MARKER_APP_MOVED = "di5ClusterProjectionAppMoved"
@@ -169,8 +187,6 @@ object DiLink5ClusterCast {
         val automatic: Boolean = false,
         /** aaos_hdmi Custom Layouts draws its own window on the panel: no hosted display and no activity here. */
         val directWindow: Boolean = false,
-        /** aaos_hdmi Custom Layouts retry: the instrument open waits for Park, read again under the task lock. */
-        val parkOnly: Boolean = false,
     )
 
     private data class StartTicket(
@@ -254,6 +270,11 @@ object DiLink5ClusterCast {
             persistedBounds(pkg, displayWidth, displayHeight) ?: factoryMiniMapDefaultBounds(displayWidth, displayHeight)
         } else null
         @Volatile var miniMapBounds: DiLink5ProjectionBounds? = null
+        /** Sealion 7: Full asked back while the dash reads another size ([holdInstrumentFull]). */
+        val instrumentHold = InstrumentSizeHold(
+            straight = DiLink5InstrumentFullSession.sizeGoesStraight(), again = DiLink5InstrumentFullSession.opensMap(),
+        )
+        val sizeLooks = InstrumentSizeTrace.Looks()
 
         fun customLayoutsPanel() = diLink5CustomLayoutsPanel(
             targetDisplayName, displayWidth, displayHeight, hostedGeometry, miniMapBounds ?: requestedCustomMiniMapBounds,
@@ -465,10 +486,10 @@ object DiLink5ClusterCast {
 
     /**
      * aaos_hdmi Custom Layouts: [directWindow] shows the stage in its own window on the panel (this session keeps the
-     * instrument size); [parkOnly] (a retry) sends the instrument open only in Park.
+     * instrument size).
      */
     @JvmStatic
-    fun startCustomLayoutsOnHdmi(owner: Long, directWindow: Boolean, parkOnly: Boolean): Long {
+    fun startCustomLayoutsOnHdmi(owner: Long, directWindow: Boolean): Long {
         if (owner <= 0L || !ClusterTransport.isAaosHdmi() || !supportsCustomLayouts()) return 0L
         return startTarget(
             LaunchTarget(
@@ -477,7 +498,6 @@ object DiLink5ClusterCast {
                 SessionKind.CUSTOM,
                 customOwner = owner,
                 directWindow = directWindow,
-                parkOnly = parkOnly,
             )
         )?.generation ?: 0L
     }
@@ -607,6 +627,7 @@ object DiLink5ClusterCast {
                     live.generation == generation &&
                     ClusterCast.resumedPackageOnDisplay(live.targetDisplayId) == target.pkg
                 ) {
+                    live.instrumentHold.askNow()
                     return StartTicket(generation).also {
                         it.succeeded.set(true)
                         it.completion.countDown()
@@ -2680,7 +2701,7 @@ object DiLink5ClusterCast {
                 }
             }
             if (activeTarget.transport == "hosted") commitHostedLeases(activeTarget, expectedGeneration)
-            // Outside the task lock: BYD's own size request must read back Full before the session goes active.
+            // Outside the task lock: BYD's own size request, asked again by the panel watch while the dash does not follow.
             if (live.sealion7Hdmi && !DiLink5InstrumentFullSession.raiseSize(context) { isCurrent(expectedGeneration, pkg) }) {
                 throw ProjectionFailure("sealion7_activation_failed")
             }
@@ -2688,16 +2709,17 @@ object DiLink5ClusterCast {
             if (live.sealion7Hdmi) {
                 synchronized(taskMutationLock.lock) {
                     if (!isCurrent(expectedGeneration, pkg)) return
-                    // A retry re-sends the direct open and map focus only in Park, read right before it.
-                    if (target.parkOnly && !DiLink5InstrumentFullSession.retryOpenAllowed()) {
-                        throw ProjectionFailure("instrument_park_only")
-                    }
+                    // (a phone's map keeps the instrument from a session that steps aside for it)
+                    val opens = DiLink5InstrumentFullSession.opensMap() &&
+                        CarPlayClusterArbiter.mayOpenMap(CarPlayClusterArbiter.keepsCluster(target.kind == SessionKind.CUSTOM))
+                    val askedAt = android.os.SystemClock.elapsedRealtime()
                     if (!(Sealion7HdmiProjection.isEnabled(context) &&
                         (live.directWindow || DiLink5HostedProjectionBridge.isSurfaceAlive(live.hostedResourceGeneration)) &&
-                        DiLink5InstrumentFullSession.start(context, expectedGeneration, readCurrentBootId()) {
+                        DiLink5InstrumentFullSession.start(context, expectedGeneration, readCurrentBootId(), opens) {
                             isCurrent(expectedGeneration, pkg)
                         })
                     ) throw ProjectionFailure("sealion7_activation_failed")
+                    if (opens) InstrumentSizeTrace.answered(live.sizeLooks, askedAt) { logger.info(it) }
                 }
             }
             synchronized(stateLock) {
@@ -3470,7 +3492,12 @@ object DiLink5ClusterCast {
     }
 
     private fun hdmiPanelReady(context: Context, live: Session): Boolean {
-        if (live.sealion7Hdmi) return sealion7PanelProblem(context, live) == null
+        // Sealion 7: a lost size is asked back and an unreadable panel is no evidence; neither takes a live window down.
+        if (live.sealion7Hdmi) return when (sealion7PanelProblem(context, live)) {
+            null -> true
+            INSTRUMENT_MODE, Sealion7HdmiProjection.UNREAD -> isLiveSession(live)
+            else -> false
+        }
         val area = live.hostedGeometry?.overlay ?: return false
         return AaosNavigationPresentation.isOpen(context, live.physicalDisplayId) &&
             DiLink5HostedProjectionBridge.probeAppDisplay(context, live.physicalDisplayId, aaosMapArea = true)
@@ -3478,42 +3505,79 @@ object DiLink5ClusterCast {
     }
 
     /** Sealion 7: null when the panel is ready, [Sealion7HdmiProjection.UNREAD] when nothing could be read, else what failed. */
-    private fun sealion7PanelProblem(context: Context, live: Session): String? {
+    private fun sealion7PanelProblem(context: Context, live: Session, observeMode: (Int?) -> Unit = {}): String? {
         if (!AccMonitor.isAccStateAuthoritative()) return Sealion7HdmiProjection.UNREAD
         if (!AccMonitor.isAccOn()) return "acc_off"
         Sealion7HdmiProjection.windowProblem(context, live.physicalDisplayId)?.let { return it }
         val active = phase == SessionPhase.ACTIVE
         return when (DiLink5InstrumentFullSession.selectionEvidence(context, live.generation, active) { mode ->
             if (active) CarPlayClusterArbiter.observeSavedMode(live.generation, mode)
+            observeMode(mode)
         }) {
             true -> null
-            false -> "instrument_mode"
+            false -> INSTRUMENT_MODE
             null -> Sealion7HdmiProjection.UNREAD
         }
     }
 
-    /** Sealion 7: [SEALION7_BAD_READS] definite bad reads in a row end the window; an unreadable one is no evidence. */
+    /**
+     * Sealion 7: a live session's lost size is asked back ([holdInstrumentFull]). Of the other problems
+     * [SEALION7_BAD_READS] definite bad reads in a row end the window; an unreadable one is no evidence.
+     */
     private fun watchSealion7Panel(context: Context, live: Session) {
         Thread({
             var bad = 0
+            var openTriedAt = 0L
+            var heardAt = android.os.SystemClock.elapsedRealtime()
             while (isCurrent(live.generation, live.pkg) && session === live) {
-                val problem = sealion7PanelProblem(context, live)
-                if (problem == null) bad = 0
-                else if (problem != Sealion7HdmiProjection.UNREAD && ++bad >= SEALION7_BAD_READS &&
-                    isCurrent(live.generation, live.pkg) && session === live
-                ) {
-                    logger.warn("Sealion 7 panel check failed $bad times in a row: $problem")
-                    if (!live.directWindow) {
-                        DiLink5HostedProjectionBridge.withdrawMapArea(live.hostedResourceGeneration, true, problem)
-                        return@Thread
+                val at = android.os.SystemClock.elapsedRealtime()
+                if (isLiveSession(live) && at - heardAt >= INSTRUMENT_LISTEN_MS) {
+                    heardAt = at
+                    DiLink5InstrumentFullSession.listen(context)
+                }
+                var mode: Int? = null
+                val problem = sealion7PanelProblem(context, live) { mode = it }
+                // At Full the instrument itself says whether the driver sees our picture, a moment after it was asked to show it.
+                var unanswered = false
+                if (problem == null && isLiveSession(live)) mode?.let { read ->
+                    mode = DiLink5InstrumentFullSession.shown(read)
+                    unanswered = mode == null
+                }
+                when {
+                    problem == Sealion7HdmiProjection.UNREAD || unanswered -> Unit
+                    problem == null && mode != InstrumentPicture.HIDDEN && live.instrumentHold.settled(mode) -> {
+                        bad = 0
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        // (a loss's second request, where the size could not be read between two looks)
+                        if (mode == DiLink5InstrumentFullSession.FULL && live.instrumentHold.repeats(now)) {
+                            holdInstrumentFull(context, live, DiLink5InstrumentFullSession.FULL)
+                        }
+                        // Not told at the start that a map is open: without that the instrument keeps its own picture.
+                        if (DiLink5InstrumentFullSession.openOwed(live.generation) && now - openTriedAt >= OPEN_RETRY_MS) {
+                            openTriedAt = now
+                            openInstrumentAgain(context, live)
+                        }
+                        live.instrumentHold.full(android.os.SystemClock.elapsedRealtime(), mode)?.let { logger.info(it) }
                     }
-                    if (isLiveSession(live)) {
-                        failGuardedSession(live, userReason("sealion7_window_withdrawn_trigger", problem), trigger = problem)
-                        return@Thread
+                    problem == null || problem == INSTRUMENT_MODE && isLiveSession(live) -> {
+                        bad = 0
+                        mode?.let { holdInstrumentFull(context, live, it) }
+                    }
+                    ++bad >= SEALION7_BAD_READS && isCurrent(live.generation, live.pkg) && session === live -> {
+                        logger.warn("Sealion 7 panel check failed $bad times in a row: $problem")
+                        if (!live.directWindow) {
+                            DiLink5HostedProjectionBridge.withdrawMapArea(live.hostedResourceGeneration, true, problem)
+                            return@Thread
+                        }
+                        if (isLiveSession(live)) {
+                            failGuardedSession(live, userReason("sealion7_window_withdrawn_trigger", problem), trigger = problem)
+                            return@Thread
+                        }
                     }
                 }
                 try {
-                    Thread.sleep(TASK_GUARD_POLL_MS)
+                    // Any other problem keeps its second between two looks: [SEALION7_BAD_READS] of them end the window.
+                    if (problem == null || problem == INSTRUMENT_MODE) awaitPanelLook(context, live) else Thread.sleep(TASK_GUARD_POLL_MS)
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return@Thread
@@ -3524,6 +3588,81 @@ object DiLink5ClusterCast {
             start()
         }
     }
+
+    /**
+     * [TASK_GUARD_POLL_MS] to the next panel look. The size alone is read in between: a lost one is asked back from here,
+     * since a whole panel look first would take longer than the request, and one that is back ends the wait.
+     */
+    private fun awaitPanelLook(context: Context, live: Session) {
+        val until = android.os.SystemClock.elapsedRealtime() + TASK_GUARD_POLL_MS
+        do {
+            Thread.sleep(SEALION7_SIZE_LOOK_MS)
+            // (a start still raises the size: it reads another one until then)
+            if (!isLiveSession(live)) continue
+            val mode = DiLink5InstrumentFullSession.shown(DiLink5InstrumentFullSession.sizeNow() ?: continue) ?: continue
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!live.instrumentHold.calls(mode, now)) continue
+            if (mode == DiLink5InstrumentFullSession.FULL && !live.instrumentHold.repeats(now)) return
+            // The panel look's own condition: with the ignition off, or not known to be on, the car chooses the size.
+            if (!AccMonitor.isAccStateAuthoritative() || !AccMonitor.isAccOn()) return
+            holdInstrumentFull(context, live, mode)
+        } while (android.os.SystemClock.elapsedRealtime() < until)
+    }
+
+    private fun openInstrumentAgain(context: Context, live: Session) {
+        if (!CarPlayClusterArbiter.mayOpenMap(live.generation)) return
+        val askedAt = android.os.SystemClock.elapsedRealtime()
+        val sent = synchronized(taskMutationLock.lock) {
+            isLiveSession(live) && DiLink5InstrumentFullSession.take(context, live.generation, readCurrentBootId(), opens = true) {
+                isLiveSession(live)
+            }
+        }
+        logger.info("Instrument told that a map is open, after the start: sent=$sent")
+        if (sent) InstrumentSizeTrace.answered(live.sizeLooks, askedAt) { logger.info(it) }
+    }
+
+    /**
+     * The dash reads [mode] under a running projection (log F39WD8AC: the size left Full in D and ended it for the
+     * drive). A projection that is on keeps the cluster: Full is asked for again, in any gear, for as long as it runs. At
+     * Full it is our own request that reads back: once more, for an instrument that was still closing.
+     */
+    private fun holdInstrumentFull(context: Context, live: Session, mode: Int) {
+        val gear = GearMonitor.getInstance().currentGearIfFresh
+        val yielded = CarPlayClusterArbiter.status(live.generation)?.yielded == true
+        val now = android.os.SystemClock.elapsedRealtime()
+        // A new loss: what took the size away is in the car's own log now.
+        val fullAt = live.instrumentHold.fullAt.takeIf { live.instrumentHold.status == null }
+        val askedAt = live.instrumentHold.askedAt
+        val again = mode == DiLink5InstrumentFullSession.FULL
+        val due = if (again) live.instrumentHold.repeats(now) else live.instrumentHold.lost(mode, gear, yielded, now)
+        val hidden = mode == InstrumentPicture.HIDDEN
+        if (!again) fullAt?.let { InstrumentSizeTrace.lost(live.sizeLooks, it, now, askedAt, hidden) { line -> logger.info(line) } }
+        if (!due) return
+        if (live.instrumentHold.steps()) DiLink5InstrumentFullSession.stepSize(context) { isLiveSession(live) }
+        val opens = CarPlayClusterArbiter.mayOpenMap(live.generation) && DiLink5InstrumentFullSession.opensMap()
+        // Under the lock a stop moves the generation on: no request for Full follows the size it puts back.
+        val sent = synchronized(taskMutationLock.lock) {
+            isLiveSession(live) && DiLink5InstrumentFullSession.take(context, live.generation, readCurrentBootId(), opens) {
+                isLiveSession(live)
+            }
+        }
+        val at = android.os.SystemClock.elapsedRealtime()
+        // (for the log only: the request does not wait for it)
+        val speed = try { BydDataCollector.getInstance().readSpeedNowKmh(SPEED_MAX_AGE_MS) } catch (_: Throwable) { Double.NaN }
+        val line = live.instrumentHold.took(sent, at, if (speed.isFinite()) "${speed.roundToInt()} km/h" else null, opens)
+        if (!again && isLiveSession(live)) logger.info(line)
+    }
+
+    /** What the dash reads while the running session [expectedGeneration] asks it back to Full; null at Full or without one. */
+    internal fun instrumentHold(expectedGeneration: Long): InstrumentSizeHold.Status? = holdOf(expectedGeneration)?.waiting
+
+    /** The owner asked for the running session [expectedGeneration] again: a lost size is asked back at the next look. */
+    internal fun askInstrumentNow(expectedGeneration: Long) {
+        holdOf(expectedGeneration)?.askNow()
+    }
+
+    private fun holdOf(expectedGeneration: Long): InstrumentSizeHold? =
+        session?.takeIf { it.generation == expectedGeneration && isLiveSession(it) }?.instrumentHold
 
     private fun watchHdmiPanel(context: Context, live: Session) {
         if (live.sealion7Hdmi) return watchSealion7Panel(context, live)
@@ -4529,8 +4668,6 @@ object DiLink5ClusterCast {
                 if (!DiLink5InstrumentFullSession.isSupportedSelection(expectedGeneration)) {
                     throw ProjectionFailure("select_instrument_mode")
                 }
-                // Outside the measured builds the size changes through BYD's own request, in Park only.
-                if (!DiLink5InstrumentFullSession.mayOpenNow()) throw ProjectionFailure("instrument_park_only")
                 val size = displaySize(panel)
                 val target = ProjectionTarget(panel.displayId, panel.name, size.x, size.y, sealion7Hdmi = true)
                 if (directWindow) return target.copy(transport = "window")
@@ -4662,7 +4799,12 @@ object DiLink5ClusterCast {
             }
             else -> Unit
         }
-        val preferredName = if (requireShared) readSharedDisplayPreference() else null
+        val onlyDisplay = diLink5OnlyDisplay(topology, D50fClusterDisplay.isAllowed())
+        if (onlyDisplay != null) {
+            logger.info("DI5 cluster cast: D50F test switch on; build=" + projectionIdentityValue(Build.DISPLAY) + ", " +
+                projectionIdentityValue(authoritativeLines?.firstOrNull { it.contains(onlyDisplay, ignoreCase = true) }, 700))
+        }
+        val preferredName = onlyDisplay ?: if (requireShared) readSharedDisplayPreference() else null
         val reclaimed = if (requireShared) recentlyReclaimedDisplayNames() else emptySet()
         if (requireShared && (preferredName != null || reclaimed.isNotEmpty())) {
             logger.info(
@@ -4688,7 +4830,7 @@ object DiLink5ClusterCast {
             ) ?: resolveAuthoritativeProjectionDisplay(manager, preferFull, false)
         }
         if (!canDispatchDiLink5ContainerEnable(preEnableCandidate?.displayId ?: -1)) {
-            diLink5UnresolvedTargetFailureKey(topology, Build.MODEL)?.let { throw ProjectionFailure(it) }
+            if (onlyDisplay == null) diLink5UnresolvedTargetFailureKey(topology, Build.MODEL)?.let { throw ProjectionFailure(it) }
             // Kept as plain English: Custom Layouts matches this text to retry the start.
             throw IllegalStateException(
                 "DI5 projection target was not resolved before container enable"
@@ -4700,6 +4842,8 @@ object DiLink5ClusterCast {
             preEnableTarget.displayId,
         )
         if (!appVisible) {
+            if (onlyDisplay != null) throw ProjectionFailure(
+                "internal_state_failed", "the app could not reach the D50F cluster display; no other way in is known")
             logger.info(
                 "DI5 cluster cast: using direct transport for shell-only target; " +
                     "deferring compositor enable until verified placement"
@@ -4739,7 +4883,7 @@ object DiLink5ClusterCast {
         logger.info(
             "DI5 cluster cast: sendInfo(1000,16)=$commandResult; " +
                     "topology=$topology; targetPolicy=" +
-                    (if (requireShared) "OEM-shared-only" else "DI5-numbered")
+                    (if (onlyDisplay != null) "D50F-only-display" else if (requireShared) "OEM-shared-only" else "DI5-numbered")
         )
         Thread.sleep(CONTAINER_SETTLE_MS)
         if (!isCurrent(expectedGeneration, pkg)) {
@@ -4805,7 +4949,9 @@ object DiLink5ClusterCast {
         config: DiLink5ProjectionConfig,
         appDisplayVisible: Boolean = true,
     ): ProjectionTarget {
-        if (config.initialTransport(appDisplayVisible) == DiLink5ProjectionConfig.Transport.DIRECT) {
+        // On the D50F only a window of the app's own has been seen on the cluster (#2716), whatever way is set.
+        val windowOnly = direct.name.equals(DI5_DEBUG_DISPLAY, ignoreCase = true)
+        if (!windowOnly && config.initialTransport(appDisplayVisible) == DiLink5ProjectionConfig.Transport.DIRECT) {
             return direct
         }
         if (!ClusterFreeformWindow.prepareHostedFreeformState()) {
@@ -5763,8 +5909,10 @@ object DiLink5ClusterCast {
         val carPlayHoldsCluster = CarPlayClusterArbiter.status(live.generation)?.phoneHoldsCluster == true
         CarPlayClusterArbiter.stop(live.generation)
         val context = CameraDaemon.getAppContext() ?: return false
-        return DiLink5InstrumentFullSession.release(context, live.generation, readCurrentBootId(), carPlayHoldsCluster)
-            .also { Di5HdmiExperimentDiagnostics.state(context, "stopped generation=${live.generation} restored=$it") }
+        return DiLink5InstrumentFullSession.release(
+            context, live.generation, readCurrentBootId(), carPlayHoldsCluster,
+            lost = live.instrumentHold.waiting?.mode?.takeIf { it != InstrumentPicture.HIDDEN },
+        ).also { Di5HdmiExperimentDiagnostics.state(context, "stopped generation=${live.generation} restored=$it") }
     }
 
     private fun recoverInstrumentModeIfIdle(): Boolean {
@@ -5786,6 +5934,13 @@ object DiLink5ClusterCast {
                 CameraDaemon.getAppContext()?.let(DiLink5InstrumentFullSession::putBackSize)
             }
         }
+    }
+
+    /** D50F (#2716): a cast an earlier daemon left behind ends now; [recoverAtBoot] ran before the app could be asked. */
+    @JvmStatic
+    fun finishD50fCastAtBoot() {
+        if (!KeyFobD50fExperiment.isD50f()) return
+        operations.execute { if (synchronized(stateLock) { activePackage == null }) recoverPersistedHostedOwnership() }
     }
 
     private fun prepareHostedOwnershipForAdmission(): Boolean {
@@ -6140,6 +6295,10 @@ internal fun diLink5UnresolvedTargetFailureKey(topology: DiLink5ProjectionTopolo
         model.orEmpty().startsWith("D50F", ignoreCase = true)
     ) "cluster_cast_unsupported_d50f" else null
 
+/** The background display itself, where nothing else exists and the owner's test switch [allowed] it (#2716); else null. */
+internal fun diLink5OnlyDisplay(topology: DiLink5ProjectionTopology, allowed: Boolean): String? =
+    if (allowed && topology == DiLink5ProjectionTopology.TRINKET_DEBUG_ONLY) DI5_DEBUG_DISPLAY else null
+
 internal fun shouldForceRestartDiLink5Task(
     locationKnown: Boolean,
     taskId: Int,
@@ -6421,13 +6580,13 @@ internal fun shouldFallbackToHostedAfterDirectFailure(
     definiteFailure: Boolean,
 ): Boolean = transport == "direct" && automatic && !succeeded && definiteFailure
 
-private fun projectionIdentityValue(value: String?): String {
+private fun projectionIdentityValue(value: String?, max: Int = 180): String {
     val compact = value
         ?.replace(Regex("""\s+"""), " ")
         ?.trim()
         .orEmpty()
     if (compact.isEmpty()) return "<empty>"
-    return if (compact.length <= 180) compact else compact.take(180) + "..."
+    return if (compact.length <= max) compact else compact.take(max) + "..."
 }
 
 internal fun parseDiLink5DisplayNames(lines: List<String>): List<String> {

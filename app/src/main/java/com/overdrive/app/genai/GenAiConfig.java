@@ -101,6 +101,8 @@ public final class GenAiConfig {
     public final boolean insightDashboard;
     public final boolean insightNotifications;
     public final boolean routineLearningEnabled;
+    /** Opt-in: Google Search grounding on Gemini text chat; may use paid search allowance. */
+    public final boolean geminiTextGroundingEnabled;
     /** Cloud speech settings; used only with the openai_compatible provider. */
     public final CloudVoiceSettings cloudVoice;
 
@@ -186,6 +188,23 @@ public final class GenAiConfig {
                 boolean routineLearningEnabled, String realtimeFallbackModel,
                 Object customHeaders, String realtimeVoice,
                 CloudVoiceSettings cloudVoice) {
+        this(enabled, provider, baseUrl, model, realtimeModel, apiKey,
+                maxOutputTokens, insightSchedule, insightHour, insightMinute,
+                insightDay, insightMode, insightDashboard,
+                insightNotifications, routineLearningEnabled,
+                realtimeFallbackModel, customHeaders, realtimeVoice,
+                cloudVoice, false);
+    }
+
+    GenAiConfig(boolean enabled, String provider, String baseUrl, String model,
+                String realtimeModel, String apiKey, int maxOutputTokens,
+                String insightSchedule, int insightHour, int insightMinute,
+                int insightDay, String insightMode,
+                boolean insightDashboard, boolean insightNotifications,
+                boolean routineLearningEnabled, String realtimeFallbackModel,
+                Object customHeaders, String realtimeVoice,
+                CloudVoiceSettings cloudVoice,
+                boolean geminiTextGroundingEnabled) {
         this.enabled = enabled;
         this.provider = normalizeProvider(provider);
         this.baseUrl = normalizeBaseUrlOrDefault(baseUrl, this.provider);
@@ -204,6 +223,7 @@ public final class GenAiConfig {
         this.insightDashboard = insightDashboard;
         this.insightNotifications = insightNotifications;
         this.routineLearningEnabled = routineLearningEnabled;
+        this.geminiTextGroundingEnabled = geminiTextGroundingEnabled;
         this.cloudVoice = cloudVoice == null
                 ? CloudVoiceSettings.EMPTY : cloudVoice;
     }
@@ -224,6 +244,7 @@ public final class GenAiConfig {
         // Cloud speech keys follow the same stable-key upgrade.
         CredentialUpgrade.reEncryptKeyIfLegacy(SECTION, "sttApiKey");
         CredentialUpgrade.reEncryptKeyIfLegacy(SECTION, "ttsApiKey");
+        CredentialUpgrade.reEncryptKeyIfLegacy(SECTION, "searchApiKey");
 
         String provider = normalizeProvider(
                 section.optString("provider", PROVIDER_OPENAI));
@@ -248,7 +269,8 @@ public final class GenAiConfig {
                 section.optString("realtimeFallbackModel", ""),
                 decryptCustomHeaders(section.optJSONObject("customHeaders")),
                 section.optString("realtimeVoice", ""),
-                CloudVoiceSettings.fromSection(section, CredentialCipher::decrypt)
+                CloudVoiceSettings.fromSection(section, CredentialCipher::decrypt),
+                section.optBoolean("geminiTextGroundingEnabled", false)
         );
     }
 
@@ -348,6 +370,12 @@ public final class GenAiConfig {
                                     "routineLearningEnabled", false)
                             : existing.optBoolean(
                                     "routineLearningEnabled", false);
+            boolean geminiTextGroundingEnabled =
+                    input.has("geminiTextGroundingEnabled")
+                            ? input.optBoolean(
+                                    "geminiTextGroundingEnabled", false)
+                            : existing.optBoolean(
+                                    "geminiTextGroundingEnabled", false);
             boolean enabled = input.has("enabled")
                     ? input.optBoolean("enabled", false)
                     : existing.optBoolean("enabled", false);
@@ -391,7 +419,8 @@ public final class GenAiConfig {
                     input, existing, CredentialCipher::encrypt,
                     CredentialCipher::decrypt);
             if (cloudVoice.sttStoredKey == null
-                    || cloudVoice.ttsStoredKey == null) {
+                    || cloudVoice.ttsStoredKey == null
+                    || cloudVoice.searchStoredKey == null) {
                 logger.warn("Credential encryption failed; GenAI config was not saved");
                 return SaveResult.error(GenAiText.get("genai.config_api_key_unprotected",
                         "Could not protect the API key on this device."));
@@ -404,7 +433,8 @@ public final class GenAiConfig {
                     insightHour, insightMinute, insightDay, insightMode,
                     insightDashboard, insightNotifications,
                     routineLearningEnabled, realtimeFallbackModel,
-                    customHeaders, realtimeVoice, cloudVoice.settings);
+                    customHeaders, realtimeVoice, cloudVoice.settings,
+                    geminiTextGroundingEnabled);
             String validationError = candidate.validationError();
             if (validationError != null) return SaveResult.error(validationError);
 
@@ -431,10 +461,12 @@ public final class GenAiConfig {
                 section.put("customHeaders", storedHeaders);
             }
             section.put("apiKey", storedKey);
-            // All seven are always written: updateSection merges per key, so
+            // These are always written: updateSection merges per key, so
             // omitting one would keep a value the save just erased.
             candidate.cloudVoice.putInto(section, cloudVoice.sttStoredKey,
                     cloudVoice.ttsStoredKey);
+            candidate.cloudVoice.search.putInto(section,
+                    cloudVoice.searchStoredKey);
             section.put("maxOutputTokens", candidate.maxOutputTokens);
             section.put("insightSchedule", candidate.insightSchedule);
             section.put("insightHour", candidate.insightHour);
@@ -449,6 +481,8 @@ public final class GenAiConfig {
             section.put(
                     "routineLearningEnabled",
                     candidate.routineLearningEnabled);
+            section.put("geminiTextGroundingEnabled",
+                    candidate.geminiTextGroundingEnabled);
 
             if (!UnifiedConfigManager.updateSection(SECTION, section)) {
                 return SaveResult.error(GenAiText.get(
@@ -522,6 +556,32 @@ public final class GenAiConfig {
                 new JSONObject(), realtimeVoice, CloudVoiceSettings.EMPTY);
     }
 
+    /**
+     * The config a web search request goes to, or null when web search is off
+     * or runs on the owner's own SearXNG server: that server is not an AI
+     * provider, so it has no config here (see {@link GenAiRuntime#cloudWebSearch}).
+     * The main key, headers and address never go there, and the search key goes
+     * only to its own vendor: the vendor is the search provider and the address
+     * is that vendor's default, so a stored compatible URL is never reused.
+     */
+    GenAiConfig searchTarget() {
+        CloudSearchSettings search = cloudVoice.search;
+        if (!search.isConfigured()
+                || CloudSearchSettings.PROVIDER_SEARXNG.equals(search.provider)) {
+            return null;
+        }
+        String model = PROVIDER_GEMINI.equals(search.provider)
+                ? GenAiRuntime.GEMINI_SEARCH_MODELS[0]
+                : GenAiRuntime.WEB_SEARCH_FALLBACK_MODEL;
+        return new GenAiConfig(enabled, search.provider,
+                defaultBaseUrl(search.provider), model,
+                realtimeModel, search.apiKey, maxOutputTokens, insightSchedule,
+                insightHour, insightMinute, insightDay, insightMode,
+                insightDashboard, insightNotifications, routineLearningEnabled,
+                realtimeFallbackModel, new JSONObject(), realtimeVoice,
+                CloudVoiceSettings.EMPTY, geminiTextGroundingEnabled);
+    }
+
     /** Public shape; the decrypted key and encrypted blob never leave the daemon. */
     public JSONObject toPublicJson() {
         JSONObject json = new JSONObject();
@@ -557,6 +617,8 @@ public final class GenAiConfig {
             json.put("insightDashboard", insightDashboard);
             json.put("insightNotifications", insightNotifications);
             json.put("routineLearningEnabled", routineLearningEnabled);
+            json.put("geminiTextGroundingEnabled",
+                    geminiTextGroundingEnabled);
             json.put("insightScheduleActive",
                     enabled && !INSIGHT_SCHEDULE_OFF.equals(
                             insightSchedule));

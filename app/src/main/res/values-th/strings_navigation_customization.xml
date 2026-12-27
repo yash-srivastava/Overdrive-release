@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_navigation_title">เมนูนำทาง</string>
+    <string name="settings_navigation_subtitle">เลือกหน้าที่ต้องการแสดงไว้ในเมนูด้านซ้าย</string>
+    <string name="settings_navigation_fixed_hint">แดชบอร์ด การตั้งค่า และเกี่ยวกับ จะแสดงอยู่เสมอ</string>
+    <string name="settings_navigation_reset">รีเซ็ตเป็นค่าเริ่มต้น</string>
+    <string name="settings_navigation_reset_done">คืนค่าเมนูนำทางแล้ว</string>
+    <string name="settings_navigation_shown">แสดงอยู่</string>
+    <string name="settings_navigation_hidden">ซ่อนอยู่</string>
+    <string name="settings_navigation_option_state">%1$s, %2$sในเมนูนำทาง</string>
+</resources>

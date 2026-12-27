@@ -113,11 +113,38 @@ public class CloudSpeechTest {
 
     @Test
     public void speechBodyCarriesModelInputVoiceAndFormat() throws Exception {
-        JSONObject body = CloudSpeech.speechBody("tts-model", "hello", "Nova");
+        JSONObject body = CloudSpeech.speechBody("tts-model", "hello", "Nova", "");
         assertEquals("tts-model", body.getString("model"));
         assertEquals("hello", body.getString("input"));
         assertEquals("Nova", body.getString("voice"));
         assertEquals("wav", body.getString("response_format"));
+    }
+
+    @Test
+    public void blankOrNullInstructionsLeaveTheBodyUnchanged() throws Exception {
+        String expected = new JSONObject()
+                .put("model", "m")
+                .put("input", "hi")
+                .put("voice", "v")
+                .put("response_format", "wav")
+                .toString();
+        JSONObject empty = CloudSpeech.speechBody("m", "hi", "v", "");
+        assertEquals(expected, empty.toString());
+        assertFalse(empty.has("instructions"));
+        JSONObject nul = CloudSpeech.speechBody("m", "hi", "v", null);
+        assertEquals(expected, nul.toString());
+        assertFalse(nul.has("instructions"));
+    }
+
+    @Test
+    public void instructionsAreCarriedWithTheOtherFourKeysUnchanged() throws Exception {
+        JSONObject body = CloudSpeech.speechBody("m", "hi", "v", "calm and slow");
+        assertEquals("calm and slow", body.getString("instructions"));
+        assertEquals("m", body.getString("model"));
+        assertEquals("hi", body.getString("input"));
+        assertEquals("v", body.getString("voice"));
+        assertEquals("wav", body.getString("response_format"));
+        assertEquals(5, body.length());
     }
 
     @Test

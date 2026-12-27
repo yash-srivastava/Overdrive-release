@@ -80,11 +80,12 @@ final class PaneSecureMirror {
     /**
      * Whether a pane in this state draws through the mirror: only a running app pane (never a phone projection
      * receiver, which has its own path), only while the display renders into its own output (not parked, not standing
-     * in for the head unit, no probe watching its frames), and only after a failure for this app was not seen.
+     * in for the head unit, no probe watching its frames), and only after a failure for this app was not seen. Never where
+     * panes are copied (panecopy): the mirror is a display that renders straight into a layer.
      */
     static boolean wanted(String mode, int sdk, boolean secureSeen, boolean running, boolean projection, boolean parked,
-                          boolean away, boolean probing, boolean failedBefore) {
-        if (MODE_OFF.equals(mode) || !supported(sdk) || failedBefore) return false;
+                          boolean away, boolean probing, boolean failedBefore, boolean copied) {
+        if (MODE_OFF.equals(mode) || !supported(sdk) || failedBefore || copied) return false;
         if (!running || projection || parked || away || probing) return false;
         return MODE_ALWAYS.equals(mode) || secureSeen;
     }
@@ -180,7 +181,7 @@ final class PaneSecureMirror {
         } catch (Throwable t) {
             Throwable c = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null ? t.getCause() : t;
             if (c instanceof SecurityException) platformRefused = true;
-            stop(vd, out.surface, handler);
+            stop(vd, out.target(), handler);
             return c.getClass().getSimpleName() + (c.getMessage() != null ? ": " + c.getMessage() : "");
         }
     }
@@ -329,7 +330,7 @@ final class PaneSecureMirror {
         return MODE_ALWAYS.equals(mode) || "1".equals(prop(PROP_CHECK).trim());
     }
 
-    private static String prop(String key) {
+    static String prop(String key) {
         try {
             Object v = Class.forName("android.os.SystemProperties").getMethod("get", String.class, String.class)
                     .invoke(null, key, "");

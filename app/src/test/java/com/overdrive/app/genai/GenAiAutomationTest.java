@@ -205,7 +205,13 @@ public class GenAiAutomationTest {
             JSONArray options = section.optJSONArray("options");
             if (options == null) continue;
             if ("conditions".equals(section.optString("id"))) {
-                expectedEvents = options.length();
+                for (int j = 0; j < options.length(); j++) {
+                    JSONObject option = options.optJSONObject(j);
+                    // Only there to be passed to an app by Send command to app.
+                    if (option != null && !"seatPositionGoogleAccount".equals(option.optString("id"))) {
+                        expectedEvents++;
+                    }
+                }
             } else if ("actions".equals(section.optString("id"))) {
                 for (int j = 0; j < options.length(); j++) {
                     JSONObject option = options.optJSONObject(j);

@@ -282,7 +282,8 @@ public final class GenAiApiHandler {
                     .put("enabled", false)
                     .put("clearApiKey", true)
                     .put("clearSttApiKey", true)
-                    .put("clearTtsApiKey", true);
+                    .put("clearTtsApiKey", true)
+                    .put("clearSearchApiKey", true);
             GenAiConfig.SaveResult saved = GenAiConfig.save(clear);
             if (!saved.success) {
                 sendError(out, 500, "clear_failed", saved.error);

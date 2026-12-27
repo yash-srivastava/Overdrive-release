@@ -6,11 +6,11 @@
 # The local patch keeps the existing loopback-TCP local API, adds an Android ACME
 # resolver fallback, and stops userspace netstack from raw-forwarding tailnet
 # connections into device loopback (only Serve-published ports stay reachable).
-# Do not add ts_omit_acme: tailnet HTTPS depends on it.
+# Do not add ts_omit_acme or ts_omit_androiddns: tailnet HTTPS depends on both.
 set -euo pipefail
 
-TS_VERSION="${1:-v1.96.4}"
-GO_TOOLCHAIN="${GO_TOOLCHAIN:-go1.26.2}"
+TS_VERSION="${1:-v1.106.7}"
+GO_TOOLCHAIN="${GO_TOOLCHAIN:-go1.27.4}"
 NDK_VERSION="${NDK_VERSION:-26.1.10909125}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,7 +28,8 @@ TAGS+=,ts_omit_qrcodes,ts_omit_clientupdate,ts_omit_drive,ts_omit_taildrop
 TAGS+=,ts_omit_webclient,ts_omit_tap,ts_omit_tpm,ts_omit_capture
 TAGS+=,ts_omit_debugportmapper,ts_omit_debugeventbus,ts_omit_doctor
 TAGS+=,ts_omit_hujsonconf,ts_omit_identityfederation,ts_omit_oauthkey
-TAGS+=,ts_omit_sdnotify
+TAGS+=,ts_omit_sdnotify,ts_omit_ssh,ts_omit_syslog,ts_omit_remoteconfig
+TAGS+=,ts_omit_flashappliance,ts_omit_favorites,ts_omit_serviceclientprefs
 
 for command in git go upx grep; do
     if ! command -v "$command" >/dev/null 2>&1; then
@@ -84,7 +85,7 @@ echo "==> testing patched upstream packages"
 (
     cd "$WORK/tailscale"
     env GOTOOLCHAIN="$GO_TOOLCHAIN" go test \
-        ./ipn/ipnauth ./ipn/ipnlocal ./safesocket ./cmd/tailscale/cli ./wgengine/netstack
+        ./ipn/ipnauth ./ipn/ipnlocal ./safesocket ./cmd/tailscale/cli ./wgengine/netstack ./feature/acme
 )
 
 echo "==> building android/arm64 with $GO_TOOLCHAIN"
@@ -106,6 +107,10 @@ echo "==> verifying unpacked feature set"
 upx -d -q -o "$WORK/check.bin" "$WORK/libtailscale.so"
 if ! LC_ALL=C grep -qa "acme-v02.api.letsencrypt.org" "$WORK/check.bin"; then
     echo "FATAL: ACME client missing from built binary" >&2
+    exit 1
+fi
+if ! LC_ALL=C grep -qa "/dev/socket/dnsproxyd" "$WORK/check.bin"; then
+    echo "FATAL: Android name resolution missing from built binary" >&2
     exit 1
 fi
 if ! LC_ALL=C grep -qa "tls-terminated-tcp" "$WORK/check.bin"; then

@@ -24,7 +24,8 @@ public final class BarState implements Parcelable {
     /**
      * The band reserved at the bottom of display 0 now, in px; 0 when apps have the whole screen. Auto-hidden it is 0,
      * but while the bar steps aside for BYD's own screen (the camera view, R), when BYD's bar is left as it is, it is
-     * the band still in force (older cores said 0 then too).
+     * the band still in force (older cores said 0 then too). slimband: our band over the home, which may reach over the
+     * home's window by what it is taller than BYD's own bar ({@link BarContract#VERSION_SLIM_BAND}).
      */
     public int bandPx;
     /** Slid away over a full-screen app. */

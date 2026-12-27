@@ -1541,6 +1541,10 @@ public class HttpServer {
                 if (!serveStaticFile(out, "local/seat-positions.html")) {
                     HttpResponse.sendError(out, 404, "seat-positions.html not found");
                 }
+            } else if (pathOnly.equals("/maintenance.html") || pathOnly.equals("/maintenance")) {
+                if (!serveStaticFile(out, "local/maintenance.html")) {
+                    HttpResponse.sendError(out, 404, "maintenance.html not found");
+                }
             } else if (path.equals("/key-mapping.html") || path.equals("/key-mapping")) {
                 if (!serveStaticFile(out, "local/key-mapping.html")) {
                     HttpResponse.sendError(out, 404, "key-mapping.html not found");
@@ -2421,6 +2425,10 @@ public class HttpServer {
                     new com.overdrive.app.charging.ChargingApiHandler(
                         csm,
                         CameraDaemon::getTripAnalyticsManager);
+                // CSV download is a binary response; everything else is JSON.
+                if (handler.handleCsvExport(path, method, out)) {
+                    return true;
+                }
                 org.json.JSONObject result = handler.handleRequest(path, method, null, body);
                 if (result != null) {
                     int status = result.optInt("_status", 200);
@@ -2479,6 +2487,11 @@ public class HttpServer {
         // notification path as well as the Vehicle Control UI.
         if (path.startsWith("/api/tyres/")) {
             return TyreLimitsApiHandler.handle(method, path, body, out);
+        }
+
+        // Maintenance reminders (km/date) — pure configuration + due state.
+        if (path.startsWith("/api/maintenance")) {
+            return MaintenanceApiHandler.handle(method, path, body, out);
         }
 
         // Key-mapping actuation — physical-key bindings fired by the app-process
@@ -2574,6 +2587,9 @@ public class HttpServer {
         if (path.startsWith("/api/debug/adas/")) {
             return AdasDebugApiHandler.handle(method, path, body, out);
         }
+
+        // The radar's objects around the car, live. Read-only.
+        if (AdasObjectsApiHandler.handle(method, path, out)) return true;
 
         // Performance API
         if (path.startsWith("/api/performance")) {

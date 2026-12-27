@@ -2722,6 +2722,11 @@ public class SocHistoryDatabase {
         return 0L;
     }
 
+    /** Whether any battery sample since {@code sinceMs} saw the car charging. Kept with charging history off too. */
+    public synchronized boolean hasChargingSampleSince(long sinceMs) {
+        return maxChargingHeartbeat(sinceMs, Long.MAX_VALUE) > 0L;
+    }
+
     /**
      * SoC% from the LAST charging heartbeat in the window, or NaN.
      *

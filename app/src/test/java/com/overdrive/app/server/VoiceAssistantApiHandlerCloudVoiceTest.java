@@ -25,9 +25,10 @@ public class VoiceAssistantApiHandlerCloudVoiceTest {
             String ttsVoice) throws Exception {
         Constructor<CloudVoiceSettings> c = CloudVoiceSettings.class
                 .getDeclaredConstructor(String.class, String.class, String.class,
-                        String.class, String.class, String.class, String.class);
+                        String.class, String.class, String.class, String.class,
+                        String.class, Double.class);
         c.setAccessible(true);
-        return c.newInstance(sttModel, "", "", ttsModel, ttsVoice, "", "");
+        return c.newInstance(sttModel, "", "", ttsModel, ttsVoice, "", "", "", null);
     }
 
     private static GenAiConfig config(boolean enabled, String provider,

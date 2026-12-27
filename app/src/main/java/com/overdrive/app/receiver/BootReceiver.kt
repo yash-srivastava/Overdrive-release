@@ -123,7 +123,7 @@ class BootReceiver : BroadcastReceiver() {
         if (action == Intent.ACTION_BOOT_COMPLETED || action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
             action == "android.intent.action.QUICKBOOT_POWERON") {
             BarBootGuard.onBoot(context)
-            // DiLink 5: the park marker this boot starts with, for automatic ADB recovery's gate.
+            // The park marker this boot starts with, for automatic ADB recovery's gate.
             com.overdrive.app.launcher.adb.DiLink5AdbAutomaticRecoveryGate.noteBootMarker(context)
         }
 

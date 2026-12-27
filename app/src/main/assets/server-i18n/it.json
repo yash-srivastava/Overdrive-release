@@ -621,7 +621,7 @@
     "deterrent_cloud": "Cloud",
     "recording_caption": "📹 Registrazione ({0}) - {1}s",
     "recording_caption_no_label": "📹 Registrazione - {0}s",
-    "proximity_alert": "🚨 Avviso di prossimita\nOra: {0}\nTrigger: {1} ({2})\nRegistrazione avviata...",
+    "proximity_alert": "🚨 *Avviso di prossimità*\nOra: {0}\nCausa: {1} ({2})\nRegistrazione avviata…",
     "recording_label": {
       "person": "persona",
       "bike": "bici",
@@ -674,8 +674,8 @@
       "telegram": "Telegram",
       "surveillance": "Sorveglianza",
       "cloudflare_tunnel": "Tunnel Cloudflare",
-      "zrok_tunnel": "Tunnel Di Zrok",
-      "tailscale_tunnel": "Tunnel Su Misura",
+      "zrok_tunnel": "Tunnel Zrok",
+      "tailscale_tunnel": "Tunnel Tailscale",
       "wireguard_tunnel": "Tunnel WireGuard",
       "sing_box": "Sing-Box"
     },
@@ -687,7 +687,7 @@
       "events": "📹 Eventi",
       "start_surveillance": "✅ Avvia Sorveglianza",
       "stop_surveillance": "⛔ Arresta sorveglianza",
-      "daemons": "🤖 Daemon",
+      "daemons": "🤖 Servizi",
       "tunnel_url": "🌐 URL Tunnel",
       "check_update": "⬆️ Controlla Aggiornamento",
       "backup": "💾 Backup",
@@ -697,19 +697,19 @@
       "tunnel_run_both": "➕ Usa entrambi"
     },
     "daemons": {
-      "title": "🤖 *Daemon*\n\n"
+      "title": "🤖 *Servizi in background*\n\n"
     },
     "url": {
-      "none_running": "⚠️ Nessun tunnel in esecuzione\n\nAvvia una con:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscale start`",
+      "none_running": "⚠️ Nessun tunnel in esecuzione\n\nAvviane uno con:\n`/daemon cloudflared start`\n`/daemon zrok start`\n`/daemon tailscale start`",
       "title": "🌐 *URL del tunnel*\n\n",
       "resolved_line": "• *{0}:* {1}\n",
-      "pending_line": "• *{0}:* _starting, URL non ancora disponibile_\n",
-      "last_known": "\n_Ultima nota:_ {0}\n",
+      "pending_line": "• *{0}:* _in avvio, URL non ancora disponibile_\n",
+      "last_known": "\n_Ultimo noto:_ {0}\n",
       "retry_pending": "\n_Riprova tra pochi secondi per gli URL in sospeso._",
       "error": "⚠️ Errore: {0}"
     },
     "help": {
-      "text": "📖 *Commands*\n_OverDrive {0}_\n\n*Surveillance*\n`/start` - Avvia la sorveglianza\n`/stop` - Interrompi la sorveglianza\n`/status` - Stato di sistema\n\n*Eventi*\n`/events [hours] [page]` - Elenca le registrazioni\n`/scarica <file>` - Scarica il video\n\n*Demons*\n`/daemons` - Elenca tutti i demoni demoni demoni\n`/daemon <name> start<unk> stop`\n\n*System*\n`/url` - Tunnel URL\n`/update` - Controlla l'aggiornamento dell'app\n`/backup` - Esporta backup\n- Backup delle impostazioni \n - Backup incl. storia del viaggio\n`/help` - Questo messaggio"
+      "text": "📖 *Comandi*\n_OverDrive {0}_\n\n*Sorveglianza*\n`/start` - Avvia la sorveglianza\n`/stop` - Interrompi la sorveglianza\n`/status` - Stato del sistema\n\n*Eventi*\n`/events [hours] [page]` - Elenca le registrazioni\n`/download <file>` - Scarica il video\n\n*Servizi in background*\n`/daemons` - Elenca i servizi in background\n`/daemon <name> start|stop`\n\n*Modalità servizio*\n`/service status|on [days]|off` - Visita in officina\n\n*Sistema*\n`/url` - URL del tunnel\n`/update` - Cerca aggiornamenti dell'app\n`/backup` - Esporta il backup delle impostazioni\n`/backup trips` - Backup con lo storico dei viaggi\n`/where` - Dove ho parcheggiato?\n`/help` - Questo messaggio"
     },
     "surveillance": {
       "started": "✅ Sorveglianza avviata",
@@ -720,26 +720,26 @@
       "status_active": "*Sorveglianza:* ✅ Attivo\n",
       "status_inactive": "*Sorveglianza:* ⛔ Inattivo\n",
       "temperature": "*Temp.:* {0}\n\n",
-      "daemons_heading": "*Daemon:*\n",
+      "daemons_heading": "*Servizi in background:*\n",
       "daemon_running": "✅ {0}\n",
-      "no_daemons_running": "_Nessun demone in esecuzione_\n",
+      "no_daemons_running": "_Nessun servizio in background attivo_\n",
       "not_available": "N/D",
       "start_deferred": "✅ Sorveglianza abilitata — si avvierà quando l'auto è spenta"
     },
     "daemon": {
-      "usage": "Uso: /daemon <name> start<unk> stop<unk> status\n\nDisponibile: {0}",
-      "unknown": "❌ Demone sconosciuto: {0}\n\nDisponibile: {1}",
-      "cannot_control_telegram": "⚠️ Il demone Telegram non può essere controllato tramite Telegram.",
-      "already_running": "i {0} è già in esecuzione.",
+      "usage": "Uso: /daemon <name> start|stop|status\n\nDisponibili: {0}",
+      "unknown": "❌ Servizio sconosciuto: {0}\n\nDisponibili: {1}",
+      "cannot_control_telegram": "⚠️ Il bot Telegram non può essere controllato da Telegram.",
+      "already_running": "ℹ️ {0} è già in esecuzione.",
       "must_start_from_app": "⚠️ {0} deve essere avviato dall'interfaccia dell'app.",
       "started": "✅ {0} avviato.",
       "start_failed": "⚠️ Impossibile avviare {0}.",
-      "not_running": "i {0} non è in esecuzione.",
+      "not_running": "ℹ️ {0} non è in esecuzione.",
       "stopped": "⛔ {0} è interrotto.",
-      "stop_failed": "⚠️ arresto di {0} non riuscito.",
-      "status_running": "{0}: ✅ Esecuzione",
+      "stop_failed": "⚠️ Impossibile arrestare {0}.",
+      "status_running": "{0}: ✅ In esecuzione",
       "status_stopped": "{0}: ⛔ Fermato",
-      "action_usage": "Uso: stato /daemon {0} start<unk> stop<unk>",
+      "action_usage": "Uso: /daemon {0} start|stop|status",
       "tunnel_url": "🌐 *URL Tunnel*\n{0}",
       "tunnel_conflict": "⚠️ {0} è già attivo.\n\nPassare a {1} ({0} verrà arrestato) o usare entrambi i tunnel in parallelo?"
     },
@@ -748,17 +748,17 @@
       "download_usage": "⚠️ Uso: `/download <filename>`\nEsempio: `/download event_20260113_143022.mp4`",
       "directory_missing": "📁 directory eventi non trovata",
       "none_found": "📭 Nessuna registrazione di eventi trovata",
-      "none_recent": "📭 Nessun evento nelle ultime ore {0}",
+      "none_recent": "📭 Nessun evento nelle ultime {0} ore",
       "header": "📹 *Eventi* ({0}h)",
       "header_paged": "📹 *Eventi* ({0}h) {1}/{2}",
       "download_button": "{0} {1} ({2})",
       "previous_button": "◀️ Precedente",
       "next_button": "Successivo ▶️",
       "legend": "⏺️ Registrazione ⚠️ >50 MB 📥 Pronto",
-      "invalid_filename": "⚠️ Nome file non valido. Deve corrispondere a `event_*.mp4`.",
+      "invalid_filename": "⚠️ Nome file non valido. Deve iniziare con `event_` e finire con `.mp4`.",
       "file_not_found": "❌ File non trovato: `{0}`",
       "recording_in_progress": "⏳ *Registrazione in corso*\n\nFile: `{0}`\nDimensione attuale: {1}\n\nAttendere 10-15 secondi e riprovare.",
-      "file_too_large": "❌ *File troppo grandi*\n\nFile: `{0}`\nDimensione: {1}\nLimito: 50 MB",
+      "file_too_large": "❌ *File troppo grande*\n\nFile: `{0}`\nDimensione: {1}\nLimite: 50 MB",
       "uploading": "📤 Caricamento `{0}` ({1})…",
       "video_caption": "📹 {0}",
       "upload_failed": "❌ Impossibile caricare il video. Riprova più tardi.",
@@ -768,42 +768,42 @@
     },
     "update": {
       "checking": "🔍 Controllo aggiornamenti…",
-      "service_unreachable": "⚠️ Impossibile raggiungere il servizio di aggiornamento.\n\nIl demone della fotocamera potrebbe non essere in esecuzione. Prova `/daemon camera start`.",
+      "service_unreachable": "⚠️ Impossibile raggiungere il servizio di aggiornamento.\n\nIl servizio della telecamera potrebbe non essere in esecuzione. Prova `/daemon camera start`.",
       "check_failed": "⚠️ Controllo aggiornamento fallito: {0}",
       "switch_alpha_all_button": "📚 Passa ad Alpha (tutte le versioni)",
-      "up_to_date": "✅ *aggiornato*\n_OverDrive {0} · Braveheart_",
-      "available": "⬆️ *Aggiornamento disponibile* _(Braveheart)_\n\n*Corrente:* {0}\n*Latest:* {1}\n\n_Installazione richiede circa 2 minuti. Il bot riavvierà e invierà un nuovo URL del tunnel quando finirà._",
-      "available_with_notes": "⬆️ *Aggiornamento disponibile* _(Braveheart)_\n\n*Corrente:* {0}\n*Latest:* {1}\n\n*Note di rilascio:*\n{2}\n\n_Installazione richiede circa 2 minuti. Il bot riavvierà e invierà un nuovo URL del tunnel quando finirà._",
+      "up_to_date": "✅ *Aggiornato*\n_OverDrive {0} · Braveheart_",
+      "available": "⬆️ *Aggiornamento disponibile* _(Braveheart)_\n\n*Attuale:* {0}\n*Più recente:* {1}\n\n_L'installazione richiede circa 2 minuti. Il bot si riavvia e, al termine, invia un nuovo URL del tunnel._",
+      "available_with_notes": "⬆️ *Aggiornamento disponibile* _(Braveheart)_\n\n*Attuale:* {0}\n*Più recente:* {1}\n\n*Novità:*\n{2}\n\n_L'installazione richiede circa 2 minuti. Il bot si riavvia e, al termine, invia un nuovo URL del tunnel._",
       "install_now_button": "🔄 Installa Ora",
       "switch_alpha_button": "📚 Passa ad Alpha",
       "list_service_unreachable": "⚠️ Impossibile elencare le versioni perché il servizio di aggiornamento non è raggiungibile.",
       "list_failed": "⚠️ Impossibile elencare le versioni: {0}",
-      "no_versions": "i Nessuna versione è stata ancora pubblicata.",
+      "no_versions": "ℹ️ Non è stata ancora pubblicata nessuna versione.",
       "version_button": "{0}",
       "version_installed_button": "✅ {0} (installato)",
       "version_older_button": "⬇️ {0}",
       "switch_braveheart_button": "🚀 Passa a Braveheart (solo ultimo)",
-      "alpha_list": "📚 *Alpha — scegli una versione*\n_Installato: {0}_\n\n_Downgrades sono permessi._",
-      "alpha_list_truncated": "📚 *Alpha — scegli una versione*\n_Installato: {0}_\n\n_Mostra la nuova {1} di {2}. Le costruzioni più vecchie rimangono disponibili sulle uscite di GitHub._\n_Downgrades sono permesse._",
-      "channel_usage": "Uso: `/update canale alpha` o `/update canale braveheart`",
+      "alpha_list": "📚 *Alpha — scegli una versione*\n_Installata: {0}_\n\n_Puoi anche tornare a una versione precedente._",
+      "alpha_list_truncated": "📚 *Alpha — scegli una versione*\n_Installata: {0}_\n\n_Sono mostrate le {1} più recenti su {2}. Le versioni precedenti restano disponibili su GitHub Releases._\n_Puoi anche tornare a una versione precedente._",
+      "channel_usage": "Uso: `/update channel alpha` o `/update channel braveheart`",
       "channel_service_unreachable": "⚠️ Impossibile cambiare il canale di aggiornamento perché il servizio di aggiornamento non è raggiungibile.",
       "channel_switch_failed": "⚠️ Impossibile cambiare il canale di aggiornamento: {0}",
       "channel_set_braveheart": "✅ Canale di aggiornamento impostato su *Braveheart (solo ultimo)*.\nInvia /update per continuare.",
-      "channel_set_alpha": "✅ Aggiorna canale impostato su *Alpha (tutte le versioni)*.\nInvia /update per continuare.",
-      "installing": "⏳ *Installazione dell'aggiornamento…*\n\nI demoni si fermeranno, l'APK verrà installato e il dispositivo verrà riavviato. Questo bot rimarrà in silenzio per circa 2 minuti. Un nuovo messaggio URL del tunnel arriverà quando sarà di nuovo online.",
-      "install_service_unreachable": "⚠️ Impossibile avviare l'installazione perché il demone della fotocamera è irraggiungibile.",
+      "channel_set_alpha": "✅ Canale di aggiornamento impostato su *Alpha (tutte le versioni)*.\nInvia /update per continuare.",
+      "installing": "⏳ *Installazione dell'aggiornamento…*\n\nI servizi in background di OverDrive si fermano, l'aggiornamento viene installato e OverDrive si riavvia. Questo bot non risponderà per circa 2 minuti. Quando sarà di nuovo online arriverà un messaggio con un nuovo URL del tunnel.",
+      "install_service_unreachable": "⚠️ Impossibile avviare l'installazione perché il servizio della telecamera non è raggiungibile.",
       "install_rejected": "⚠️ Installazione rifiutata: {0}",
-      "install_failed": "⚠️ *Aggiornamento overdrive fallito*\nIl dispositivo è ancora nella versione precedente.\nMotivo: {0}",
+      "install_failed": "⚠️ *Aggiornamento di Overdrive non riuscito*\nIl dispositivo usa ancora la versione precedente.\nMotivo: {0}",
       "unknown_reason": "sconosciuto (vedi schermo centrale)",
       "installed": "🔄 *Overdrive aggiornato a {0}*",
-      "installed_new_tunnel": "🔄 *Overdrive aggiornato a {0}*\nNew tunnel URL:\n{1}\n\n_Il link cloudflared ruota dopo ogni installazione._",
-      "installed_tunnel_online": "🔄 *Overdrive aggiornato a {0}*\nTunnel torna online:\n{1}"
+      "installed_new_tunnel": "🔄 *Overdrive aggiornato a {0}*\nNuovo URL del tunnel:\n{1}\n\n_Il link Cloudflared cambia dopo ogni installazione._",
+      "installed_tunnel_online": "🔄 *Overdrive aggiornato a {0}*\nIl tunnel è di nuovo online:\n{1}"
     },
     "backup": {
-      "restore_unavailable": "i *Il ripristino non è disponibile tramite Telegram.\n\nApri Overdrive sull'unità principale o nell'app, quindi vai su *Impostazioni → Backup & Restore* e seleziona il file di backup. I backup possono essere ripristinati solo sullo stesso dispositivo e richiedono conferma.",
-      "building_with_trips": "💾 Costruire il backup con le impostazioni e la cronologia dei viaggi…",
-      "building_settings": "💾 Backup delle impostazioni di costruzione…",
-      "service_unreachable": "⚠️ Impossibile raggiungere il servizio di backup.\n\nIl demone della fotocamera potrebbe non essere in esecuzione. Prova `/daemon camera start`.",
+      "restore_unavailable": "ℹ️ *Il ripristino non è disponibile tramite Telegram.*\n\nApri Overdrive sullo schermo dell'auto o nell'app, vai su *Impostazioni → Backup e ripristino* e seleziona il file di backup. I backup si possono ripristinare solo sullo stesso dispositivo e vanno confermati lì.",
+      "building_with_trips": "💾 Creazione del backup con impostazioni e storico dei viaggi…",
+      "building_settings": "💾 Creazione del backup delle impostazioni…",
+      "service_unreachable": "⚠️ Impossibile raggiungere il servizio di backup.\n\nIl servizio della telecamera potrebbe non essere in esecuzione. Prova `/daemon camera start`.",
       "failed": "⚠️ Backup fallito: {0}",
       "no_data": "⚠️ Il backup non ha restituito dati.",
       "write_failed": "⚠️ Impossibile scrivere il file di backup: {0}",
@@ -814,16 +814,16 @@
       "upload_failed": "⚠️ Impossibile caricare il file di backup su Telegram."
     },
     "sendlog": {
-      "choose": "📄 *Invia un log* daemon\n\nScegli un demone o usa `/sendlog <name>`:",
+      "choose": "📄 *Invia il log di un servizio*\n\nScegli un servizio o usa `/sendlog <name>`:",
       "daemon_button": "{0}",
-      "unknown_daemon": "❌ demone sconosciuto `{0}`.\nProva: {1}",
+      "unknown_daemon": "❌ Servizio sconosciuto `{0}`.\nProva: {1}",
       "uploading": "⏳ Caricamento del log *{0}*…",
-      "service_unreachable": "⚠️ Impossibile raggiungere il servizio log. Il demone della fotocamera potrebbe non essere in esecuzione. Prova `/daemon camera start`.",
+      "service_unreachable": "⚠️ Impossibile raggiungere il servizio dei log. Il servizio della telecamera potrebbe non essere in esecuzione. Prova `/daemon camera start`.",
       "upload_failed": "⚠️ Caricamento log fallito: {0}",
       "upload_success": "✅ Log *{0}* caricato.\n\nCondividi questo codice con noi e includi una nota che descrive cosa è andato storto:\n`{1}`\n\nSegnalalo su:\n• Discord: {2}\n• GitHub: {3}\n• WhatsApp: {4}\n\n_I dati sensibili e le credenziali sono stati rimossi prima del caricamento. Il file scade automaticamente._"
     },
     "greeting": {
-      "online": "🤖 *Surveillance Bot Online*\n\nIl demone Bot è stato avviato e pronto.\nUsa /help per i comandi disponibili."
+      "online": "🤖 *Bot di OverDrive online*\n\nIl bot è online e pronto.\nUsa /help per i comandi disponibili."
     },
     "callback": {
       "not_authorized": "⚠️ Non autorizzato",
@@ -834,15 +834,15 @@
       "unknown_action": "Azione sconosciuta"
     },
     "pair": {
-      "no_owner": "⚠️ Nessun proprietario accoppiato. Usa /pair <PIN> per abbinare.",
-      "already_paired": "❌ Già accoppiato con un altro proprietario.",
+      "no_owner": "⚠️ Nessun proprietario associato. Usa /pair <PIN> per l'associazione.",
+      "already_paired": "❌ Già associato a un altro proprietario.",
       "invalid_format": "❌ Formato PIN non valido. Inserisci il PIN a 6 cifre dall'app.",
       "no_pin": "❌ Nessun PIN generato. Genera prima un PIN dall'app.",
       "expired": "❌ PIN scaduto. Genera un nuovo PIN dall'app.",
       "invalid": "❌ PIN non valido. Controlla il PIN mostrato nell'app.",
-      "storage_error": "⚠️ l'accoppiamento non può essere salvato (errore di archiviazione). Prova di nuovo /pair; se continua a fallire, riavvia l'app.",
-      "success": "✅ accoppiato con successo!\n\nBenvenuto, {0}!\nUsa /help per vedere i comandi disponibili.",
-      "success_no_name": "✅ accoppiato con successo!\n\nUsa /help per vedere i comandi disponibili."
+      "storage_error": "⚠️ Impossibile salvare l'associazione (errore di archiviazione). Riprova con /pair; se continua a non funzionare, riavvia l'app.",
+      "success": "✅ Associazione riuscita!\n\nTi diamo il benvenuto, {0}!\nUsa /help per vedere i comandi disponibili.",
+      "success_no_name": "✅ Associazione riuscita!\n\nUsa /help per vedere i comandi disponibili."
     },
     "tunnel": {
       "notification_url": "🌐 *URL Tunnel*\n{0}",
@@ -852,9 +852,9 @@
       "message": "⚠️ *Avviso Critico*\n{0}",
       "message_with_details": "⚠️ *Avviso Critico*\n{0}\n{1}",
       "type": {
-        "low_battery": ":batteria: batteria scarica",
+        "low_battery": "🔋 Batteria scarica",
         "storage_full": "💾 Memoria piena",
-        "daemon_crash": "⚠️ Demone schiantato",
+        "daemon_crash": "⚠️ Un servizio in background si è bloccato",
         "system_error": "❌ Errore di sistema",
         "system_reboot": "🔄 Riavvio del sistema",
         "unknown": "❓ Evento critico sconosciuto"
@@ -869,30 +869,30 @@
         "person": "Persona",
         "bike": "Bicicletta",
         "vehicle": "Veicolo",
-        "animal": "Animali",
+        "animal": "Animale",
         "motion": "Movimento"
       },
       "camera": {
-        "front": "frontale",
-        "right": "destra",
-        "rear": "posteriore",
-        "left": "sinistra"
+        "front": "davanti",
+        "right": "a destra",
+        "rear": "dietro",
+        "left": "a sinistra"
       },
       "title": {
-        "tier_actor_camera": "{0} *{1} · {2} a {3}*",
+        "tier_actor_camera": "{0} *{1} · {2} {3}*",
         "tier_actor": "{0} *{1} · {2}*",
-        "tier_camera": "{0} *{1} a {2}*",
+        "tier_camera": "{0} *{1} · {2}*",
         "tier": "{0} *{1}*",
-        "actor_camera": "{0} *{1} a {2}*",
+        "actor_camera": "{0} *{1} {2}*",
         "actor": "{0} *{1}*",
-        "camera": "{0} *Moto alla {1}*",
+        "camera": "{0} *Movimento {1}*",
         "detected": "{0} *Rilevato movimento*",
-        "impact": "{0} *Impatto da parcheggiata*"
+        "impact": "{0} *Urto con auto parcheggiata*"
       },
       "proximity": {
         "very_close": "Molto vicino",
-        "close": "Chiudi",
-        "mid": "Intervallo medio",
+        "close": "Vicino",
+        "mid": "Distanza media",
         "far": "Lontano"
       },
       "count": {
@@ -907,14 +907,14 @@
       },
       "recording_in_progress": "_Registrazione in corso_",
       "detected_at": "🕒 _Rilevato {0}_",
-      "cleared_no_event": "✅ Motion cleared — nessun evento registrato (filtrato come un falso avviso non-actor).",
+      "cleared_no_event": "✅ Movimento terminato — nessun evento registrato (scartato come falso allarme: nessuna persona, veicolo, bici o animale reale rilevato).",
       "body": {
         "impact": "Urto o colpo registrato — tocca per rivedere"
       }
     },
     "media": {
-      "video_too_large": "📹 *Clip troppo grande per inviare*\n`{0}` ({1} MB)\nView it on the device — it exceeds the 50 MB Telegram limit.",
-      "document_too_large": "📄 *File troppo grande per inviare*\n`{0}` ({1} MB) — supera il limite di Telegram di 50 MB."
+      "video_too_large": "📹 *Clip troppo grande per l'invio*\n`{0}` ({1} MB)\nGuardala sul dispositivo — supera il limite di 50 MB di Telegram.",
+      "document_too_large": "📄 *File troppo grande per l'invio*\n`{0}` ({1} MB) — supera il limite di 50 MB di Telegram."
     },
     "legacy": {
       "connectivity": {

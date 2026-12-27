@@ -1342,7 +1342,9 @@ public final class BarHost {
             // manager's frames taken where read; our bar laid out to fill it, no strip of bare ground above it
             // (lv2-cambar: the band at the bottom as the screen stands, BYD's bar's alone once it turned with the view up)
             int bottom = bottomBand(cover.bydShows(SystemClock.uptimeMillis()));
-            int shown = BarNativeScreens.shownBand(windowBand, bottom, bandFor(apps.foreground), bandTurned());
+            // slimband: BYD's bar is all there is at the bottom, whatever band our home had: that alone from the start
+            int shown = BarNativeScreens.shownBand(windowBand, bottom, bandFor(apps.foreground),
+                    bandTurned() || slimBand());
             windowBand = BarNativeScreens.viewBand(shown, bandBottom(), edgeBydTop, edgeViewBottom, bydNavPx());
         } else if (over) {
             // lv2-reversefit (a launcher older than VERSION_BAR_FIT): shown, BYD's bar's own height
@@ -1483,16 +1485,19 @@ public final class BarHost {
 
     /**
      * The bottom margin apps get while {@code pkg} is in front: the band, plus that app's offset from the main app's
-     * settings (or the default offset). Our own home always gets the band: it sizes itself by it.
+     * settings (or the default offset). Our own home always gets the band: it sizes itself by it. slimband: BYD's own
+     * bar's height instead, the home's too ({@link BarBand}).
      */
     private int marginFor(@Nullable String pkg) {
-        if (pkg == null || isLauncher(pkg)) return spec.bandPx;
+        boolean slim = slimBand();
+        if (pkg == null || isLauncher(pkg)) return slim ? bydNavPx() : spec.bandPx;
         // projbands: a receiver whose strips are known made the phone's picture for its window being the whole display
         // (overscan shortens even a window laid out under every bar, lifting its strip above ours): nothing is kept
         // from it, only BYD's bar of exactly its strip's height lying in that strip under ours (receiverMargin)
         int strip = receiverStrip(pkg);
         if (strip > 0) return ProjectionApps.receiverMargin(strip, bydNavPx(), bydInStrip(pkg));
         // carplay: a projection app ignores margins (its window lays out under every bar): BYD's bar's strip, as ours is
+        if (slim && !ProjectionApps.isProjection(pkg)) return BarBand.margin(bydNavPx(), margins.offsetFor(pkg), dispH);
         int band = bandFor(pkg);
         if (band != spec.bandPx) return band;
         return Math.max(0, Math.min(spec.bandPx + margins.offsetFor(pkg), dispH > 0 ? dispH / 3 : spec.bandPx));
@@ -1528,12 +1533,20 @@ public final class BarHost {
      * bar and leaves only that strip free, whatever the insets say, so over one our band is BYD's bar's own height: it
      * covers that strip and none of the picture. Only for a launcher that draws a compact bar, over BYD's navigation
      * bar of a known height; the spec's band everywhere else. projbands: over BYD's receivers whose strips are known,
-     * exactly their bottom strip ({@link #stripFor}), whatever BYD's own bar measures.
+     * exactly their bottom strip ({@link #stripFor}), whatever BYD's own bar measures. slimband: BYD's bar's height
+     * over every other app too ({@link BarBand}), the spec's band over our home.
      */
     private int bandFor(@Nullable String pkg) {
         if (!spec.compactBand) return spec.bandPx;
         int strip = ProjectionApps.receiverBand(stripFor(pkg), bydShownPx(), spec.bandPx);
-        return ProjectionApps.bandFor(pkg, spec.bandPx, bydNavPx(), strip);
+        int band = ProjectionApps.bandFor(pkg, spec.bandPx, bydNavPx(), strip);
+        if (band != spec.bandPx || ProjectionApps.isProjection(pkg)) return band;
+        return BarBand.over(slimBand(), pkg == null || isLauncher(pkg), bydNavPx(), spec.bandPx);
+    }
+
+    /** slimband: nothing is kept from apps beyond BYD's own bar, and our bar over them is as tall ({@link BarBand}). */
+    private boolean slimBand() {
+        return BarBand.slim(spec.version, spec.compactBand, bydNavPx(), spec.bandPx);
     }
 
     /**
@@ -2534,11 +2547,16 @@ public final class BarHost {
         if (bydDefer.held()) return;
         // (lv2-reverse: not while the cover keeps the band BYD's bar is laid out for: nothing is written then)
         if (windowBand > 0 && bandFor(apps.foreground) != windowBand && !(coverOn && autoHidden)) {
-            // carplay: our bar's own height follows the app in front (BYD's bar's over a projection app). BYD's bar
-            // goes back to hidden for the change, so it never shows above ours while both move, and is parked
-            // again once ours is steady.
-            cancelPark();
-            applyByd("band for " + apps.foreground);
+            if (!parked || autoHidden || marginFor(apps.foreground) != appliedMargin
+                    || !byd.parkable(bandFor(apps.foreground))) {
+                // carplay: our bar's own height follows the app in front (BYD's bar's over a projection app). BYD's bar
+                // goes back to hidden for the change, so it never shows above ours while both move, and is parked
+                // again once ours is steady.
+                cancelPark();
+                applyByd("band for " + apps.foreground);
+            }
+            // slimband: else the same is kept and BYD's bar lies parked where it was, under both bands: only ours
+            // changes height, nothing is written to display 0 and no app lays out again.
             layoutBar();
             publishAndSend();
         } else if (!autoHidden && marginFor(apps.foreground) != appliedMargin) {
@@ -2977,8 +2995,8 @@ public final class BarHost {
             s.bydHeightPx = byd != null ? byd.heightPx : 0;
             // lv2-reverse: stepped aside for BYD's screen, the band in force is still reserved (its writes wait)
             s.bandPx = phase == BarContract.PHASE_UP || phase == BarContract.PHASE_STARTING
-                    ? (autoHidden ? BarNativeScreens.bandWhileAway(bydDefer.held(), byd != null ? byd.bandInForce : 0)
-                    : spec.bandPx) : 0;
+                    ? (autoHidden ? BarNativeScreens.bandWhileAway(bydDefer.held(),
+                    BarBand.told(slimBand(), byd != null ? byd.bandInForce : 0, spec.bandPx)) : spec.bandPx) : 0;
             s.autoHidden = autoHidden;
             s.revealed = revealed;
             s.expanded = expanded;

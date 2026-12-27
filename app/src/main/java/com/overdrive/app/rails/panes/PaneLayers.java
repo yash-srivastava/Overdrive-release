@@ -12,6 +12,7 @@ import androidx.annotation.Nullable;
 
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.function.Consumer;
 
 /**
  * A pane's SurfaceFlinger layers. {@link Output}: the layer a pane display renders into; the launcher parents it
@@ -29,14 +30,74 @@ final class PaneLayers {
         final int width;
         final int height;
         final SurfaceControl control;
-        final Surface surface;
+        private final Surface surface;
+        /** panecopy: draws what the display renders into {@link #surface}; null where the display renders into it. */
+        @Nullable private final PaneCopy copy;
 
-        Output(int generation, int width, int height, SurfaceControl control, Surface surface) {
+        Output(int generation, int width, int height, SurfaceControl control, Surface surface, @Nullable PaneCopy copy) {
             this.generation = generation;
             this.width = width;
             this.height = height;
             this.control = control;
             this.surface = surface;
+            this.copy = copy;
+        }
+
+        /** What the pane's display renders into. */
+        Surface target() {
+            return copy == null ? surface : copy.input();
+        }
+
+        boolean copied() {
+            return copy != null;
+        }
+
+        /** panecopy: frames copied so far. */
+        long copiedFrames() {
+            return copy == null ? 0L : copy.frames();
+        }
+
+        /**
+         * panecopy: takes the layer away from what renders into it: a screen that waits for a free buffer of it goes on
+         * drawing everything else. The layer keeps its last frame; nothing new comes into it. Any thread.
+         */
+        void letGo() {
+            use(layer -> {
+                try {
+                    SurfaceControl.class.getMethod("disconnect").invoke(layer);
+                } catch (Throwable cant) {
+                    PaneHost.logger.warn("Panes: a layer the screen waits for could not be taken away: " + cant);
+                }
+            });
+        }
+
+        private int users;
+        private boolean over;
+
+        /** panecopy: {@code r} with the layer, which stays that long; nothing once it is released. Any thread. */
+        void use(Consumer<SurfaceControl> r) {
+            synchronized (this) {
+                if (over) return;
+                users++;
+            }
+            try {
+                r.accept(control);
+            } finally {
+                boolean last;
+                synchronized (this) {
+                    last = --users == 0 && over;
+                }
+                if (last) control.release();
+            }
+        }
+
+        /**
+         * {@code r} once the layer shows the first frame of a display that was just given {@link #target}: a little after,
+         * SurfaceFlinger composes it on its next frame; panecopy: a copied one once it is drawn.
+         */
+        void whenDrawn(Handler handler, Runnable r) {
+            if (copy == null) handler.postDelayed(r, 32L);
+            else copy.whenDrawn(handler, r);
         }
 
         /**
@@ -45,19 +106,30 @@ final class PaneLayers {
          */
         void release() {
             try {
-                surface.release();
+                if (copy == null) surface.release();
+                else copy.release(); // and the surface with it, once the display left it
             } catch (Throwable ignored) {
                 // Already gone.
             }
-            try {
-                control.release();
-            } catch (Throwable ignored) {
-                // Already gone.
+            synchronized (this) {
+                if (over) return;
+                over = true;
+                if (users > 0) return; // the last one lets go of it
             }
+            control.release();
         }
     }
 
-    /** A hidden, unparented opaque buffer layer for a pane display to render into. */
+    /**
+     * Whether a layer may never show another frame once it was off the screen: Android 12's buffer queues lose track of
+     * their buffers there. The launcher takes a pane's layer off as Android takes its own surface, an app covering the
+     * home for a second.
+     */
+    static boolean stuckOnceCovered(int sdk) {
+        return sdk == 31 || sdk == 32;
+    }
+
+    /** A hidden, unparented opaque buffer layer for what a pane display renders. Host thread. */
     static Output output(String name, int generation, int width, int height) {
         SurfaceControl sc = new SurfaceControl.Builder()
                 .setName(name + " #" + generation)
@@ -66,7 +138,8 @@ final class PaneLayers {
                 .build();
         // Created on the head unit's layer stack: hide it until the launcher parents and shows it.
         new SurfaceControl.Transaction().setVisibility(sc, false).apply();
-        return new Output(generation, width, height, sc, new Surface(sc));
+        Surface s = new Surface(sc);
+        return new Output(generation, width, height, sc, s, PaneDrawing.copies() ? new PaneCopy(width, height, s, s::release) : null);
     }
 
     /**

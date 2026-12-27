@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title data-i18n="app.service_mode_title">Service Mode - OverDrive</title>
     <link rel="icon" type="image/webp" href="../shared/app-icon-dark.webp">
-    <script src="../shared/theme.js?v=14"></script>
-    <script src="../shared/app-shell.js?v=42"></script>
+    <script src="../shared/theme.js?v=15"></script>
+    <script src="../shared/app-shell.js?v=43"></script>
     <link rel="stylesheet" href="../shared/styles.css?v=39">
     <link rel="stylesheet" href="../shared/revamp.css?v=4">
     <style>
@@ -346,6 +346,102 @@
                                     </label>
                                 </div>
                             </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="service_mode.dashcam">Dashcam while driving</div>
+                                    <div class="setting-desc" data-i18n="service_mode.dashcam_desc">Pause car-on dashcam recording modes; parked Sentry recording continues. Hide OverDrive’s Keep Dashcam choice overrides this pause.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="smPauseDashcam">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="service_mode.vehicle_assistance">Startup assistance</div>
+                                    <div class="setting-desc" data-i18n="service_mode.vehicle_assistance_desc">Stop OverDrive’s automatic startup changes to speed-limit, lane-departure, driver-monitoring and child-presence assistance.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="smPauseVehicleAssistance">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="service_mode.deterrence">Deterrence</div>
+                                    <div class="setting-desc" data-i18n="service_mode.deterrence_desc">Pause screen, horn and light deterrence actions while leaving Sentry recording active.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="smPauseDeterrence">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="service_mode.remote_communication">Remote voice & cabin audio</div>
+                                    <div class="setting-desc" data-i18n="service_mode.remote_communication_desc">Pause remote talk and cabin listening. Text messaging remains available; Hide OverDrive’s Keep cabin audio choice still allows listening.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="smPauseRemoteCommunication">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="service_mode.voice_assistant">Voice Assistant</div>
+                                    <div class="setting-desc" data-i18n="service_mode.voice_assistant_desc">Pause hands-free voice commands and voice-driven Trip Briefing.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="smPauseVoiceAssistant">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="service_mode.navigation">Navigation & trip guidance</div>
+                                    <div class="setting-desc" data-i18n="service_mode.navigation_desc">Pause turn-by-turn voice, cluster guidance and deferred destination prompts; maps remain available.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="smPauseNavigation">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="service_mode.updates">App updates</div>
+                                    <div class="setting-desc" data-i18n="service_mode.updates_desc">Hold app update downloads and installations until Service Mode ends.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="smPauseUpdates">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div class="setting-info">
+                                    <div class="setting-name" data-i18n="service_mode.hotspot_autostart">Hotspot auto-start</div>
+                                    <div class="setting-desc" data-i18n="service_mode.hotspot_autostart_desc">Skip automatic hotspot startup; manual hotspot controls remain available.</div>
+                                </div>
+                                <div class="setting-control">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="smPauseHotspotAutostart">
+                                        <span class="toggle-slider"></span>
+                                    </label>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -369,9 +465,9 @@
     <div id="toastContainer" class="toast-container"></div>
 
     <script src="../shared/auth.js?v=20"></script>
-    <script src="../shared/core.js?v=33"></script>
+    <script src="../shared/core.js?v=34"></script>
     <script src="../shared/update-flow.js?v=8"></script>
-    <script src="../shared/service-mode.js?v=9"></script>
+    <script src="../shared/service-mode.js?v=10"></script>
     <script>
         function toggleSidebar() {
             document.getElementById('sidebar').classList.toggle('open');

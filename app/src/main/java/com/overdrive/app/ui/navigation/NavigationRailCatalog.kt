@@ -26,6 +26,7 @@ object NavigationRailCatalog {
     const val CUSTOM_LAYOUTS = "custom_layouts"
     const val TRIPS = "trips"
     const val CHARGING = "charging"
+    const val MAINTENANCE = "maintenance"
     const val AUTOMATIONS = "automations"
     const val KEY_MAPPING = "key_mapping"
     const val INTEGRATIONS = "integrations"
@@ -52,6 +53,7 @@ object NavigationRailCatalog {
         NavigationRailOption(CUSTOM_LAYOUTS, R.string.rail_custom_layouts, R.drawable.ic_custom_layouts),
         NavigationRailOption(TRIPS, R.string.rail_trips, R.drawable.ic_trips),
         NavigationRailOption(CHARGING, R.string.rail_charging, R.drawable.ic_charging),
+        NavigationRailOption(MAINTENANCE, R.string.rail_maintenance, R.drawable.ic_maintenance),
         NavigationRailOption(AUTOMATIONS, R.string.rail_automations, R.drawable.ic_automations),
         NavigationRailOption(KEY_MAPPING, R.string.rail_key_mapping, R.drawable.ic_key_mapping),
         NavigationRailOption(INTEGRATIONS, R.string.rail_integrations, R.drawable.ic_integrations),

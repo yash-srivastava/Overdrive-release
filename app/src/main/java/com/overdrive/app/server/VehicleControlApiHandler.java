@@ -56,7 +56,7 @@ import java.util.Map;
  *   POST /api/vehicle/setting       — SDK_ONLY
  *   POST /api/vehicle/media         — media volume (AudioManager) + screen brightness (setting HAL)
  *   POST /api/system/ivi-reboot     — parked-only Android head-unit reboot
- *   POST /api/vehicle/battery-heat  — CLOUD_ONLY
+ *   POST /api/vehicle/battery-heat  — CLOUD_FIRST (SDK while awake)
  *   GET  /api/vehicle/charging-schedule  — cloud state with local last-known fallback
  *   POST /api/vehicle/charging-schedule  — { startChargeTime, endChargeTime, chargeWay, enabled } cloud-first, local fallback
  *   POST /api/vehicle/start-charging      — CLOUD_ONLY, terminally confirmed
@@ -1166,6 +1166,11 @@ public class VehicleControlApiHandler {
                         com.overdrive.app.launcher.DiLink5ClusterCast.onInstrumentAccOn();
                     }
                 }
+                if (com.overdrive.app.remoteaccess.KeyFobD50fExperiment.isD50f()) {
+                    response.put("d50fClusterDisplayAvailable", true);
+                    response.put(com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay.CONFIG_KEY,
+                            com.overdrive.app.launcher.dilink5.cluster.D50fClusterDisplay.isOn(projectionConfig));
+                }
                 response.put("di5HostedWidthPercent", di5Config.getWidthPercent());
                 response.put("di5HostedHeightPercent", di5Config.getHeightPercent());
                 response.put("di5HostedXOffsetPercent", di5Config.getXOffsetPercent());
@@ -1613,10 +1618,9 @@ public class VehicleControlApiHandler {
         // the vehicle doesn't report that value, so a consumer can tell "no split on
         // this vehicle" (e.g. a BEV has no hevKm) apart from a real zero.
         JSONObject odometer = new JSONObject();
-        double kmPerUnit = BydDataCollector.diLink5StatisticKmPerUnit();
-        if (data.totalMileageKm != BydVehicleData.UNAVAILABLE) odometer.put("totalKm", Math.round(data.totalMileageKm * kmPerUnit));
-        if (data.evMileageKm != BydVehicleData.UNAVAILABLE) odometer.put("evKm", Math.round(data.evMileageKm * kmPerUnit));
-        if (data.hevMileageKm != BydVehicleData.UNAVAILABLE) odometer.put("hevKm", Math.round(data.hevMileageKm * kmPerUnit));
+        if (data.totalMileageKm != BydVehicleData.UNAVAILABLE) odometer.put("totalKm", data.totalMileageKm);
+        if (data.evMileageKm != BydVehicleData.UNAVAILABLE) odometer.put("evKm", data.evMileageKm);
+        if (data.hevMileageKm != BydVehicleData.UNAVAILABLE) odometer.put("hevKm", data.hevMileageKm);
         response.put("odometer", odometer);
 
         // Lights
@@ -2157,6 +2161,17 @@ public class VehicleControlApiHandler {
         }
     }
 
+    /** Whether the traction battery is being preheated, as the vehicle page shows it; null when nothing fresh says. */
+    public static Boolean batteryHeating(BydVehicleData data, VehicleCloudSnapshot cloud, long nowMs) {
+        try {
+            JSONObject status = new JSONObject();
+            putBatteryHeatStatus(status, data, cloud, nowMs);
+            return status.has("batteryHeat") ? (Boolean) status.getBoolean("batteryHeat") : null;
+        } catch (org.json.JSONException e) {
+            return null;
+        }
+    }
+
     static void putBatteryHeatStatus(JSONObject response, BydVehicleData data,
                                      VehicleCloudSnapshot cloud, long nowMs) throws org.json.JSONException {
         String status = "unknown";
@@ -2184,7 +2199,7 @@ public class VehicleControlApiHandler {
         if (observedAt > 0L) response.put("batteryHeat", "on".equals(status));
     }
 
-    /** Dispatch the manual preheating request through the existing cloud route. */
+    /** Dispatch the manual preheating request: the head unit's own switch while awake, else BYD Cloud. */
     private static void handleBatteryHeat(OutputStream out, String body) throws Exception {
         JSONObject response = new JSONObject();
         try {
@@ -2935,20 +2950,22 @@ public class VehicleControlApiHandler {
                 case "defrost_front_off": cmd = new VehicleCommandRouter.FrontDefrostCommand(false); break;
                 case "defrost_rear_on":  cmd = new VehicleCommandRouter.RearDefrostCommand(true);  break;
                 case "defrost_rear_off": cmd = new VehicleCommandRouter.RearDefrostCommand(false); break;
-                // Rear cabin (separate from the front-zone climate entities above).
-                // Offered only where the rear readback answers; the router refuses
-                // otherwise (isRearAcSupported gate in the commands).
+                // Rear cabin (separate from the front-zone climate entities above), on a
+                // car that has a rear A/C; the router refuses otherwise.
                 case "rear_power_on":  cmd = new VehicleCommandRouter.RearAcPowerCommand(true);  break;
                 case "rear_power_off": cmd = new VehicleCommandRouter.RearAcPowerCommand(false); break;
                 case "set_rear_fan": {
                     Integer rearFanValue = jsonInteger(req, "fan");
-                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > 4) {
-                        sendClimateInputError(out, response, "fan must be an integer from 1 to 4");
+                    int rearTop = BydDataCollector.getInstance().rearAcFanTop();
+                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > rearTop) {
+                        sendClimateInputError(out, response, "fan must be an integer from 1 to " + rearTop);
                         return;
                     }
                     cmd = new VehicleCommandRouter.RearAcFanCommand(rearFanValue.intValue());
                     break;
                 }
+                case "rear_lock_on":  cmd = new VehicleCommandRouter.RearAcLockCommand(true);  break;
+                case "rear_lock_off": cmd = new VehicleCommandRouter.RearAcLockCommand(false); break;
                 // Front vent mode per side: { side: driver|passenger, mode: free|focus|avoid|swing|off }.
                 case "vent_mode": {
                     int side = climateSide(req);
@@ -3614,8 +3631,9 @@ public class VehicleControlApiHandler {
             response.put("esp", esp);
             JSONObject itac = new JSONObject();
             itac.put("raw", itacRaw);
-            if (itacRaw == 1) itac.put("on", true);
-            else if (itacRaw == 0) itac.put("on", false);
+            // Inverted as well: 0 = on
+            if (itacRaw == 0) itac.put("on", true);
+            else if (itacRaw == 1) itac.put("on", false);
             response.put("itac", itac);
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
@@ -4234,8 +4252,15 @@ public class VehicleControlApiHandler {
                     // Stop casting any app to the driver cluster — releases the projection
                     // hold; the controller restores the gauges when no other consumer
                     // (map / blind-spot) still wants it. Idempotent.
+                    // Also drops a cast still queued behind a closing layout.
                     boolean stopped =
                             com.overdrive.app.launcher.ClusterCast.stop();
+                    // A cluster layout is taken off too. Its cleanup can outlast this call and
+                    // finishes on its own, so only the cast decides the answer.
+                    if (com.overdrive.app.launcher.ClusterLayouts.isActive()
+                            || com.overdrive.app.launcher.ClusterLayouts.isBusy()) {
+                        com.overdrive.app.launcher.ClusterLayouts.stop();
+                    }
                     response.put("success", stopped);
                     if (!stopped) {
                         response.put(

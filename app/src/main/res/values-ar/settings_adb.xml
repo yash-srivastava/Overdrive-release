@@ -24,9 +24,14 @@
     <string name="settings_adb_tools_unavailable">التمكين اليدوي غير متاح للوضع الحالي أو لأدوات BYD المثبتة.</string>
     <string name="settings_adb_recovery_availability">تحتاج الاستعادة المحلية إلى إذن الإعدادات الممنوح أثناء إعداد ADB. لا تحتاج إلى Wi-Fi أو وضع DiLink 5.</string>
     <string name="settings_adb_details_title">تفاصيل المحاولة الأخيرة</string>
+    <string name="settings_adb_status_wireless">يعمل ADB عبر تصحيح الأخطاء اللاسلكي</string>
+    <string name="settings_adb_wireless_note">تُبقي وحدة الرأس هذه المنفذ 5555 مغلقًا، لذلك يستخدم OverDrive تصحيح الأخطاء اللاسلكي. ويحتاج إلى Wi-Fi في كل مرة تبدأ فيها وحدة الرأس.</string>
     <string name="settings_adb_recovery_confirm_body">تستخدم الاستعادة المحلية إذن الإعدادات الممنوح مسبقًا دون الحاجة إلى Wi-Fi. يمكن لـ DiLink 5 أيضًا استخدام Wi-Fi موثوق ومفتاح سبق السماح له. قد يفتح هذا وصول ADB عبر المنفذ 5555 أو يستعيده، وقد تتمكن أجهزة أخرى على شبكة السيارة من الوصول إليه. تابع فقط على شبكة تثق بها. تظل مصادقة مفتاح ADB مفعلة.</string>
     <string name="settings_adb_recovery_permission_missing">إذن الإعدادات مفقود. إذا كان ADB غير متاح أيضًا، استخدم تمكين ADB أو خيارات المطوّر أولًا، ثم أكمل إعداد ADB مجددًا.</string>
     <string name="settings_adb_recovery_setting_enabled">إعداد ADB مفعّل. لم يتم تأكيد اتصال ADB موثّق الهوية.</string>
     <string name="settings_adb_recovery_setting_failed">تعذّر تمكين إعداد ADB والتحقق منه. قد يرفض البرنامج الثابت هذا التغيير.</string>
     <string name="settings_adb_recovery_save_failed">تعذّر حفظ خيار الاستعادة التلقائية. تحقق من ADB وحاول مجددًا.</string>
+    <string name="settings_adb_keys_kept">عادةً ينسى Android مفتاح ADB الذي لم يستخدم المنفذ 5555 لمدة أسبوع. أوقف OverDrive ذلك لأن وحدة الرأس هذه تُبقي المنفذ مغلقًا. ويبقى كل حاسوب سمحت له مسموحًا به أيضًا.</string>
+    <string name="settings_adb_off_title">هل تريد إيقاف الاستعادة التلقائية؟</string>
+    <string name="settings_adb_off_body">سيعود Android إلى نسيان مفاتيح ADB التي لم تستخدم المنفذ 5555 لمدة أسبوع. قد يختفي مفتاح OverDrive فورًا، ولن يعود إلا بإعداد ADB من جديد.</string>
 </resources>

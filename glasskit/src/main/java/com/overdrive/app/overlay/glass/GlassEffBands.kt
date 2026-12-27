@@ -1,8 +1,12 @@
 package com.overdrive.app.overlay.glass
 
+import androidx.annotation.StringRes
+import com.overdrive.glasskit.R
+
 /**
  * The trip widget's efficiency boundaries (#1605): ratios of the car's usual Wh/km when the daemon
- * knows it, else the fixed scale. The word, the meter's bands and its colour share them.
+ * knows it, else the fixed scale. The word, the meter's bands and its colour share them, and so does
+ * the home's Trip card (#2749).
  */
 object GlassEffBands {
     const val EFFICIENT = 0.85f
@@ -23,6 +27,15 @@ object GlassEffBands {
         wh <= bounds[1] -> 1
         wh <= bounds[2] -> 2
         else -> 3
+    }
+
+    /** The word for a [band]. */
+    @StringRes
+    fun word(band: Int): Int = when (band) {
+        0 -> R.string.glass_eff_efficient
+        1 -> R.string.glass_eff_normal
+        2 -> R.string.glass_eff_heavy
+        else -> R.string.glass_eff_very_heavy
     }
 
     /** The colour ramp's stops: flat inside a band, a short blend across each boundary. */

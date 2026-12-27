@@ -2,6 +2,7 @@ package com.overdrive.app.daemon
 
 import android.os.HandlerThread
 import android.os.Process
+import android.os.SystemClock
 import com.overdrive.app.logging.DaemonLogger
 import java.io.File
 import java.util.concurrent.Callable
@@ -30,7 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * one back. A tier is the thread's own: every tiered thread keeps the normal Java priority, which ART turns into nice
  * 0 for the threads it makes, so what any of them starts runs at normal until it asks for a tier itself. Threads that
  * libraries name and start themselves (H2's writers, MQTT, OkHttp) and the SDK's event thread are set by name every
- * [SWEEP_SECONDS] s ([startSweep]). Runtime and framework threads (GC, JIT, binder, codecs, HWUI) are left alone.
+ * [SWEEP_SECONDS] s, or every [PARKED_SWEEP_SECONDS] s while ACC is known off ([startSweep], [shouldSweep]). Runtime
+ * and framework threads (GC, JIT, binder, codecs, HWUI) are left alone.
  *
  * Cores ([CpuPlacement]): in the camera daemon, time-critical threads also run on the fast cores while those have
  * headroom, and every other thread keeps all of them. Debug builds log [ThreadTimeLog]'s lines every two minutes.
@@ -38,6 +40,9 @@ import java.util.concurrent.atomic.AtomicInteger
 object DaemonThreads {
     private const val TAG = "DaemonThreads"
     const val SWEEP_SECONDS = 30L
+
+    /** The sweep's period once ACC is known off and the daemon is past its first [PARKED_SWEEP_SECONDS] s. */
+    const val PARKED_SWEEP_SECONDS = 300L
 
     /** Interpreter threads for the background models (Sentinel YOLO, Custom Layouts road and cover): one core each, see [Work.INFERENCE]. */
     const val INFERENCE_THREADS = 1
@@ -186,7 +191,8 @@ object DaemonThreads {
     @Volatile private var sweeper: ScheduledThreadPoolExecutor? = null
 
     /**
-     * Sets the library and SDK threads' tiers now and every [SWEEP_SECONDS] s, and starts core placement with its
+     * Sets the library and SDK threads' tiers now and every [SWEEP_SECONDS] s ([PARKED_SWEEP_SECONDS] s while ACC is
+     * known off, see [shouldSweep] and [accChanged]), and starts core placement with its
      * guard (every [CpuPlacement.GUARD_SECONDS] s) and, in debug builds, the time lines (every [ThreadTimeLog.SECONDS] s). The
      * camera daemon's start; once; never throws.
      */
@@ -198,12 +204,51 @@ object DaemonThreads {
             val executor = ScheduledThreadPoolExecutor(1, factory("DaemonThreads", Work.HOUSEKEEPING))
             // The thread- and process-time lines are diagnostics for our own cars: debug builds only.
             if (com.overdrive.app.BuildConfig.DEBUG) every(executor, 1L, ThreadTimeLog.SECONDS) { CpuPlacement.timeTick() }
-            every(executor, 2L, SWEEP_SECONDS) { sweepOnce() }
+            startMs = SystemClock.elapsedRealtime()
+            every(executor, 2L, SWEEP_SECONDS) {
+                val now = SystemClock.elapsedRealtime()
+                if (shouldSweep(now, lastSweepMs, startMs, accOff)) sweep(now)
+            }
             every(executor, 3L, CpuPlacement.GUARD_SECONDS) { CpuPlacement.guardTick() }
             sweeper = executor
         } catch (unavailable: Throwable) {
             logger.warn("Thread tier sweep unavailable: ${unavailable.javaClass.simpleName}")
         }
+    }
+
+    @Volatile private var accOff = false
+    private var startMs = 0L
+
+    /** Written and read on the sweeper thread only. */
+    private var lastSweepMs = 0L
+
+    private fun sweep(now: Long) {
+        lastSweepMs = now
+        sweepOnce()
+    }
+
+    /**
+     * The camera daemon's ACC edge. ACC unknown counts as on: only an OFF seen here slows the sweep. On ACC on, one
+     * sweep runs now on the sweeper thread.
+     */
+    @JvmStatic
+    fun accChanged(accIsOff: Boolean) {
+        accOff = accIsOff
+        if (accIsOff) return
+        try {
+            sweeper?.execute {
+                try { sweep(SystemClock.elapsedRealtime()) } catch (unexpected: Throwable) { /* no every() guard here */ }
+            }
+        } catch (rejected: Throwable) {
+            // Executor gone: the next tick sweeps.
+        }
+    }
+
+    /** A tick skips only with ACC known off, past the first 5 min, and the last sweep under 5 min old. */
+    @JvmStatic
+    internal fun shouldSweep(nowMs: Long, lastSweepMs: Long, startMs: Long, accKnownOff: Boolean): Boolean {
+        val parkedMs = PARKED_SWEEP_SECONDS * 1000L
+        return !accKnownOff || nowMs - startMs < parkedMs || nowMs - lastSweepMs >= parkedMs
     }
 
     private fun every(executor: ScheduledThreadPoolExecutor, first: Long, seconds: Long, task: () -> Unit) {

@@ -109,7 +109,8 @@ final class CloudSpeech {
         }
         JSONObject body;
         try {
-            body = speechBody(settings.ttsModel, spoken, settings.ttsVoice);
+            body = speechBody(settings.ttsModel, spoken, settings.ttsVoice,
+                    settings.ttsInstructions);
         } catch (JSONException e) {
             throw failure(400, "tts_body_failed", "err_tts_body",
                     "Could not build the speech request.");
@@ -221,14 +222,18 @@ final class CloudSpeech {
         return text.substring(0, at).trim();
     }
 
-    /** The speech request body. */
-    static JSONObject speechBody(String model, String input, String voice)
-            throws JSONException {
-        return new JSONObject()
+    /** The speech request body; the speaking style is omitted when it is blank. */
+    static JSONObject speechBody(String model, String input, String voice,
+            String instructions) throws JSONException {
+        JSONObject body = new JSONObject()
                 .put("model", model == null ? "" : model)
                 .put("input", input == null ? "" : input)
                 .put("voice", voice == null ? "" : voice)
                 .put("response_format", "wav");
+        if (instructions != null && !instructions.isEmpty()) {
+            body.put("instructions", instructions);
+        }
+        return body;
     }
 
     /** An OverDrive failure whose text the client shows, from {@code genai.<key>}. */

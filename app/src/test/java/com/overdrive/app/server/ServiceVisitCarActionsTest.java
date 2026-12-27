@@ -154,7 +154,8 @@ public class ServiceVisitCarActionsTest {
                 body(d50f, "private static boolean current(long cycle) {").contains("!heldForServiceVisit()"));
         String held = body(d50f, "private static boolean heldForServiceVisit() {");
         assertTrue("an explicit request (the owner's dms-off) still runs",
-                held.contains("MANUAL.get() != Boolean.TRUE") && held.contains("ServiceVisit.isHiddenInConfig()"));
+                held.contains("MANUAL.get() != Boolean.TRUE") && held.contains("ServiceVisit.isHiddenInConfig()")
+                        && held.contains("ServiceModeFeatureGate.isPausedInConfig(\"vehicle_assistance\")"));
 
         // DiLink 5 assist-off profile (CPD, LDA, ELKA, DMS, SLW), in the app process.
         String di5 = read(DI5_ASSIST);
@@ -167,6 +168,7 @@ public class ServiceVisitCarActionsTest {
         int live = denial.indexOf("ServiceVisit.isHiddenInConfig()");
         assertTrue("the live check before every write refuses during a visit",
                 live >= 0 && live < denial.indexOf("DiLink5AssistOffGate.writeDenial("));
+        assertTrue(denial.contains("ServiceModeFeatureGate.isPausedInConfig(\"vehicle_assistance\")"));
         assertTrue(denial.substring(live, denial.indexOf(';', live)).contains("return \""));
 
         // Parked start-up assist-off (SLW, LDA, CPD) in P at power-on.
@@ -176,9 +178,11 @@ public class ServiceVisitCarActionsTest {
         assertTrue("before the ignition is claimed", gate < powerOn.indexOf("evaluated = true;")
                 && gate < powerOn.indexOf("claim(marker(context)"));
         assertTrue(gate < powerOn.indexOf("worker.start();"));
+        String parkedCurrent = body(parked, "private boolean current(BydDataCollector collector, boolean di5) {");
         assertTrue("a run already going stops before its next write",
-                body(parked, "private boolean current(BydDataCollector collector, boolean di5) {")
-                        .contains("!ServiceVisit.isHiddenInConfig()"));
+                parkedCurrent.contains("!ServiceVisit.isHiddenInConfig()"));
+        assertTrue("a selected pause also stops the running startup-assistance worker",
+                parkedCurrent.contains("!ServiceModeFeatureGate.isPausedInConfig(\"vehicle_assistance\")"));
 
         for (String applier : new String[] {d50f, di5, parked}) {
             assertFalse("they run in the daemon or the app, so they read the shared visit",
@@ -366,11 +370,19 @@ public class ServiceVisitCarActionsTest {
     @Test
     public void dashcamFollowsKeep() throws Exception {
         assertFalse("no visit: recording as configured", RecordingModeManager.dashcamHeldOff());
+        ServiceModeFeatureGate.apply(new JSONArray().put("dashcam"));
+        assertTrue("the selectable dashcam pause holds car-on recording", RecordingModeManager.dashcamHeldOff());
+        ServiceModeFeatureGate.apply(null);
         ServiceVisit.apply(true, new JSONObject());
         assertFalse("a hidden visit keeps the dashcam by default", RecordingModeManager.dashcamHeldOff());
         ServiceVisit.apply(true, new JSONObject().put(ServiceVisit.KEEP_DASHCAM, false));
         assertTrue("unless the owner turned it off for the visit", RecordingModeManager.dashcamHeldOff());
+        ServiceVisit.apply(true, new JSONObject().put(ServiceVisit.KEEP_DASHCAM, true));
+        ServiceModeFeatureGate.apply(new JSONArray().put("dashcam"));
+        assertFalse("Keep Dashcam overrides the hidden visit's forced feature pause",
+                RecordingModeManager.dashcamHeldOff());
         ServiceVisit.apply(false, null);
+        ServiceModeFeatureGate.apply(null);
         assertFalse(RecordingModeManager.dashcamHeldOff());
 
         String rmm = withoutComments(read(RECORDING));
@@ -386,6 +398,12 @@ public class ServiceVisitCarActionsTest {
                 listener.contains("new Thread(") && listener.contains("followServiceVisit("));
         assertTrue("and the OEM dashcam re-resolves after it", body(rmm, "private void followServiceVisit(String reason) {")
                 .contains("OemDashcamApiHandler.scheduleLifecycleRecalc()"));
+        String featureChanged = body(rmm, "public void onServiceModeFeatureChanged() {");
+        assertTrue("a selected feature change reconciles off the Service Mode lock",
+                featureChanged.contains("new Thread(") && featureChanged.contains("followServiceVisit("));
+        assertTrue("the platform forwards the live dashcam pause",
+                read("app/src/main/java/com/overdrive/app/server/ServiceModePlatform.java")
+                        .contains("manager.onServiceModeFeatureChanged()"));
 
         String reconcile = body(rmm, "private boolean reconcileServiceVisit(String reason) {");
         assertTrue(reconcile.contains("dashcamHeldOff()"));
@@ -418,7 +436,7 @@ public class ServiceVisitCarActionsTest {
 
         String oem = body(read(OEM_API), "public static void applyTriggerLifecycleFromUcm() {");
         int heldOff = oem.indexOf("RecordingModeManager.dashcamHeldOff()");
-        assertTrue("the OEM dashcam's drive-time recording follows the same keep",
+        assertTrue("the OEM dashcam's drive-time recording follows the same Service Mode pause",
                 heldOff > oem.indexOf("String rec = ") && heldOff < oem.indexOf("boolean recordingDesired = false;"));
         assertTrue(oem.substring(heldOff, oem.indexOf(';', heldOff)).contains("rec = \"off\""));
         assertFalse("its parked axis carries on, like Sentry", oem.contains("surv = \"off\""));
@@ -442,6 +460,10 @@ public class ServiceVisitCarActionsTest {
         assertTrue("the owner kept cabin audio for the visit",
                 RemoteCommunicationAvailability.listener(false, on, false).ready);
         ServiceVisit.apply(false, null);
+        ServiceModeFeatureGate.apply(new JSONArray().put("remote_communication"));
+        assertEquals(RemoteCommunicationAvailability.PAUSED_FEATURE,
+                RemoteCommunicationAvailability.listener(false, on, false).code);
+        ServiceModeFeatureGate.apply(null);
         assertEquals("car_off", RemoteCommunicationAvailability.listener(true, on, false).code);
 
         String socket = read(CABIN_SOCKET);
@@ -455,15 +477,20 @@ public class ServiceVisitCarActionsTest {
                 loop > mic && gate > loop && gate < session.indexOf("WebSocketFrames.readFrame(", loop));
         assertTrue("and tells the phone why", session.substring(gate, session.indexOf("break;", gate))
                 .contains("stopReason = Messages.get(\"service_mode.paused_hidden\");"));
+        assertTrue("a selected remote-audio pause ends an existing listener too",
+                session.contains("ServiceModeFeatureGate.isPaused(\"remote_communication\")"));
         assertTrue("the app's capture stops with it",
                 body(socket, "void close() {").contains("CabinAudioController.stop(serviceToken);"));
 
         String start = body(read(CABIN_SERVICE),
                 "@Override public int onStartCommand(Intent intent, int flags, int startId) {");
-        int app = start.indexOf("ServiceVisit.suppressesInConfig(ServiceVisit.KEEP_CABIN_AUDIO)");
-        assertTrue("the app's capture refuses a start that raced the visit",
+        int app = start.indexOf("serviceModePaused()");
+        assertTrue("the app's capture refuses a start that raced the visit or selected pause",
                 app >= 0 && app < start.indexOf("active = true;") && app < start.indexOf("setListenerDemand("));
         assertTrue(start.substring(app, start.indexOf("return START_NOT_STICKY;", app)).contains("stopSelf();"));
+        assertTrue("an already active capture is stopped on its health tick",
+                body(read(CABIN_SERVICE), "private static boolean serviceModePaused() {")
+                        .contains("ServiceModeFeatureGate.isPausedInConfig(\"remote_communication\")"));
     }
 
     @Test
