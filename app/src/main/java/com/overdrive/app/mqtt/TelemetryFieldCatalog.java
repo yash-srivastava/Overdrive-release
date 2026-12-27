@@ -126,9 +126,9 @@ public final class TelemetryFieldCatalog {
         add("wireless_charging_status","Wireless Charging Status",SENSOR, "enum", null, null, "mdi:battery-charging-wireless", true, 0);
 
         // ---------- Range / consumption / trip ----------
-        add("ev_range_km",        "EV Range",           SENSOR, "distance", null, "km", "mdi:map-marker-distance", false, 1);
-        add("fuel_range_km",      "Fuel Range",         SENSOR, "distance", null, "km", "mdi:gas-station",         true,  1);
-        add("bodywork_range_km",  "Bodywork Range",     SENSOR, "distance", null, "km", "mdi:map-marker-distance", true,  1);
+        add("ev_range_km",        "EV Range",           SENSOR, "distance", MEAS, "km", "mdi:map-marker-distance", false, 1);
+        add("fuel_range_km",      "Fuel Range",         SENSOR, "distance", MEAS, "km", "mdi:gas-station",         true,  1);
+        add("bodywork_range_km",  "Bodywork Range",     SENSOR, "distance", MEAS, "km", "mdi:map-marker-distance", true,  1);
         add("ev_mileage_km",      "EV Mileage",         SENSOR, "distance", TOTI, "km", "mdi:counter",             true,  1);
         add("fuel_pct",           "Fuel Level",         SENSOR, null,       MEAS, "%",  "mdi:gas-station",         false, 1);
         add("trip_km",            "Trip Distance",      SENSOR, "distance", null, "km", "mdi:map-marker-path",     false, 0.1);
@@ -156,7 +156,8 @@ public final class TelemetryFieldCatalog {
         // ---------- HV battery / cells / SOH ----------
         add("soh",        "Battery Health",       SENSOR, "battery", MEAS, "%",  "mdi:battery-heart",     false, 0.1);
         add("soh_oem",    "Battery Health (OEM)", SENSOR, "battery", MEAS, "%",  "mdi:battery-heart",     true,  0.1);
-        add("capacity",   "Usable Capacity",      SENSOR, "energy_storage", MEAS, "kWh", "mdi:battery",   false, 0.1);
+        // The energy left now (see MqttConnectionManager), not the size of the pack.
+        add("capacity",   "Battery Energy Remaining", SENSOR, "energy_storage", MEAS, "kWh", "mdi:battery",   false, 0.1);
         add("capacity_ah", "Capacity",            SENSOR, null,      MEAS, "Ah", "mdi:battery",           true,  0.1);
         add("hv_pack_v",  "HV Pack Voltage",      SENSOR, "voltage", MEAS, "V",  "mdi:flash",             true,  0.1);
         add("cell_v_max", "Cell Voltage Max",     SENSOR, "voltage", MEAS, "V",  "mdi:flash",             true,  0.001);
@@ -191,6 +192,13 @@ public final class TelemetryFieldCatalog {
         add("tyre_system_state", "TPMS System State", SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
         add("tyre_temp_state",   "TPMS Temp State",   SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
 
+        for (String wheel : new String[]{"fl", "fr", "rl", "rr"}) {
+            String at = " " + wheel.toUpperCase(java.util.Locale.ROOT);
+            add("tyre_p_state_" + wheel, "Tyre Pressure State" + at, SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
+            add("tyre_leak_" + wheel,    "Tyre Leak" + at,           SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
+            add("tyre_signal_" + wheel,  "Tyre Signal" + at,         SENSOR, "enum", null, null, "mdi:car-tire-alert", true, 0);
+        }
+
         // ---------- Lights (booleans) ----------
         add("light_low_beam",  "Low Beam",   BINARY, "light", null, null, "mdi:car-light-dimmed", true, 0);
         add("light_high_beam", "High Beam",  BINARY, "light", null, null, "mdi:car-light-high",   true, 0);
@@ -213,6 +221,8 @@ public final class TelemetryFieldCatalog {
         add("ac_cycle",  "A/C Cycle",    SENSOR, "enum", null, null, "mdi:air-conditioner", true, 0);
         add("ac_wind",   "A/C Wind Mode",SENSOR, "enum", null, null, "mdi:air-conditioner", true, 0);
         add("ac_fan",    "A/C Fan Level",SENSOR, null,   MEAS, null, "mdi:fan",             true, 0);
+        add("climate_setpoint",           "Climate Setpoint",           SENSOR, "temperature", MEAS, "°C", "mdi:thermostat", true, 0.5);
+        add("climate_setpoint_passenger", "Climate Setpoint Passenger", SENSOR, "temperature", MEAS, "°C", "mdi:thermostat", true, 0.5);
         add("temp_unit", "Temp Unit",    SENSOR, "enum", null, null, "mdi:temperature-celsius", true, 0);
         // Published (normalized 1/0) for the steering_heat control switch's state topic;
         // do not also create a duplicate read-only sensor entity.
@@ -233,7 +243,8 @@ public final class TelemetryFieldCatalog {
         add("engine_code",          "Engine Code",          SENSOR, null,   null, null, "mdi:engine",    true, 0);
 
         // ---------- Safety / ADAS ----------
-        add("speed_limit_warning", "Speed Limit Warning", BINARY, "problem", null, null, "mdi:speedometer-slow", true, 0);
+        // The setting, so no "problem" device_class: on is not a fault.
+        add("speed_limit_warning", "Speed Limit Warning", BINARY, null, null, null, "mdi:speedometer-slow", true, 0);
         // Child Presence Detection setting state (on/off). Published as 1/0 so the adas_cpd
         // control switch's state_topic (child_presence_detection) reflects real state, matching
         // the speed_limit_warning pattern. No "problem" device_class — CPD-on is the desired state.
