@@ -227,6 +227,26 @@ public final class BydCarSettings {
         }
     }
 
+    /**
+     * What the car is equipped with, as BYD's own screens ask for it (the provider's {@code system_settings} table,
+     * {@code CarSettings.UserTableData.getSystemInt}); Integer.MIN_VALUE without the key or the provider. Read only, and
+     * by the way a shell process has to it: the methods above need a ContentResolver the daemon can't use. Blocks.
+     */
+    public int readEquipment(String key) {
+        try {
+            Integer v = com.overdrive.app.util.ExternalProvider.queryInt(
+                    android.net.Uri.parse("content://carsettings/system_settings"), "key = ?", new String[] {key}, "value");
+            return v != null ? v : Integer.MIN_VALUE;
+        } catch (Throwable t) {
+            // once: whoever asks may ask again while there is no answer
+            if (!equipmentFailed) logger.info("BYD's equipment flag " + key + " can't be read: " + t);
+            equipmentFailed = true;
+            return Integer.MIN_VALUE;
+        }
+    }
+
+    private volatile boolean equipmentFailed;
+
     private static final String CLS_GLOBAL = "android.provider.CarSettings$Global";
     private static final String KEY_SYS_DAY_OR_NIGHT = "sys_day_or_night";
     private volatile Method globalGetInt;

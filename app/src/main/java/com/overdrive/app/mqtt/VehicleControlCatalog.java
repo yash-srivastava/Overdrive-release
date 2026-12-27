@@ -468,6 +468,10 @@ public final class VehicleControlCatalog {
                         c.put("fan_modes", fans);
                         c.put("fan_mode_command_topic", cmdBase + "/fan_mode/set");
                         c.put("fan_mode_state_topic", baseTopic + "/ac_fan");
+                        // The car reports 0 while the fan is off, which isn't one of the modes.
+                        c.put("fan_mode_state_template",
+                                "{{ value if value | int(0) > 0 else 'None' }}");
+                        c.put("temperature_unit", "C");
                         c.put("current_temperature_topic", baseTopic + "/cabin_temp");
                         break;
                     }
@@ -478,8 +482,8 @@ public final class VehicleControlCatalog {
                         c.put("payload_close", "CLOSE");
                         c.put("payload_stop", "STOP");
                         if (stateKey != null) {
+                            // Read-only: this catalog has no position command (see toAction).
                             c.put("position_topic", baseTopic + "/" + stateKey);
-                            c.put("set_position_topic", cmdBase + "/position/set");
                             c.put("position_open", 100);
                             c.put("position_closed", 0);
                         } else {
@@ -985,8 +989,7 @@ public final class VehicleControlCatalog {
             return null;
         }));
         // ── Rear cabin — own keys, separate from the front-zone climate above ──
-        // Offered only where the rear capability answers (M6/eMax 7 DiLink 3.0
-        // verified; other trims stay hidden until confirmed). State comes from
+        // Offered only on a car that has a rear A/C (the M6/eMax 7). State comes from
         // telemetry (collectAc publishes rear_ac_power/rear_ac_fan); the command
         // echoes optimistically like the other switches.
         register(withAvailable(sw("rear_ac_power", "Rear AC", "mdi:air-conditioner", null,
@@ -1021,7 +1024,7 @@ public final class VehicleControlCatalog {
                 "config", (sub, payload, snap) -> remoteClimateScheduleAction(payload)));
 
         // ── Windows (all) — cover, command-only (per-window + position: Tier 2) ──
-        register(cover("windows_all", "Windows", "mdi:car-door", "window", true, null, (sub, payload, snap) -> {
+        register(cover("windows_all", "Windows", "mdi:car-door", "window", true, "windows_position", (sub, payload, snap) -> {
             // CLOSE-all routes to the dedicated CloseAllWindowsCommand (SDK_FIRST with
             // cloud fallback), NOT the bare local setAllWindowState(2,2,2,2). On this
             // generation the local all-windows CLOSE is unreliable (anti-pinch / the HAL
@@ -1240,11 +1243,10 @@ public final class VehicleControlCatalog {
                         ControlAction.of(new VehicleCommandRouter.AdasEspCommand(truthy(payload)))));
 
         // ── iTAC (Intelligent Torque Adaption Control) — switch ──────────
-        // Performance/traction feature (NOT the ESP stability interlock). No telemetry
-        // state field is published, so the state is optimistic (echo the commanded
-        // value). The iTAC feature ids are decoded from the DiLink APK — verify via
+        // Performance/traction feature (NOT the ESP stability interlock). State published to
+        // itac. The iTAC feature ids are decoded from the DiLink APK — verify via
         // GET /api/vehicle/adas (itac block) before relying on it.
-        register(sw("itac", "iTAC (Torque Control)", "mdi:car-cog", "config", null, "1", "0",
+        register(sw("itac", "iTAC (Torque Control)", "mdi:car-cog", "config", "itac", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasItacCommand(truthy(payload)),
                         "itac", truthy(payload) ? "1" : "0")));
@@ -1253,10 +1255,11 @@ public final class VehicleControlCatalog {
         // Multi-mode via BYDAutoADASDevice.setLKSMode on legacy cars. The payload IS the app-level
         // mode int ("0".."3"); a "toggle"/cycle press advances to the next option using
         // the live getLaneAssistMode readback (parity with the OEM read-then-flip).
-        register(select("lane_assist", "Lane Assist", "mdi:road-variant", "config", null,
+        register(select("lane_assist", "Lane Assist", "mdi:road-variant", "config", "lane_assist",
                 java.util.Arrays.asList("0", "1", "2", "3"),
-                (sub, payload, snap) -> ControlAction.of(
-                        new VehicleCommandRouter.AdasLaneAssistCommand(pInt(payload, 0))),
+                (sub, payload, snap) -> ControlAction.echo(
+                        new VehicleCommandRouter.AdasLaneAssistCommand(pInt(payload, 0)),
+                        "lane_assist", String.valueOf(pInt(payload, 0))),
                 () -> com.overdrive.app.byd.BydDataCollector.getInstance().getLaneAssistMode()));
 
         // ── ADAS child presence detection — switch (real state) ──────────────
@@ -1273,61 +1276,61 @@ public final class VehicleControlCatalog {
                         ? null : (snap.childPresenceDetection == 1)));
 
         // ── Expanded ADAS matrix ─────────────────────────────────────────────
-        // All route to adasDevice via BydDataCollector (feature-id or reflection). No
-        // telemetry state field is published for these, so state is optimistic (echo).
+        // All route to adasDevice via BydDataCollector (feature-id or reflection). The state is
+        // the car's own readback (BydDataCollector.putControlStates); a command echoes until then.
         // Feature ids / polarity are per the OEM SDK and UNVERIFIED on every trim —
         // verify via GET /api/vehicle/adas before relying on any given one. The
         // auto-brake / lane-keep entries are SAFETY controls (labelled at the action
         // layer); AEB is enable-only there.
-        register(sw("adas_bsd", "Blind Spot Detection", "mdi:car-side", "config", null, "1", "0",
+        register(sw("adas_bsd", "Blind Spot Detection", "mdi:car-side", "config", "adas_bsd", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasBlindSpotCommand(truthy(payload)),
                         "adas_bsd", truthy(payload) ? "1" : "0")));
-        register(sw("adas_tsr", "Traffic Sign Recognition", "mdi:sign-real-estate", "config", null, "1", "0",
+        register(sw("adas_tsr", "Traffic Sign Recognition", "mdi:sign-real-estate", "config", "adas_tsr", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasTrafficSignCommand(truthy(payload)),
                         "adas_tsr", truthy(payload) ? "1" : "0")));
-        register(sw("adas_rcta", "Rear Cross Traffic Alert", "mdi:car-back", "config", null, "1", "0",
+        register(sw("adas_rcta", "Rear Cross Traffic Alert", "mdi:car-back", "config", "adas_rcta", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasRearCrossTrafficCommand(truthy(payload)),
                         "adas_rcta", truthy(payload) ? "1" : "0")));
-        register(sw("adas_fcta", "Front Cross Traffic Alert", "mdi:car", "config", null, "1", "0",
+        register(sw("adas_fcta", "Front Cross Traffic Alert", "mdi:car", "config", "adas_fcta", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasFrontCrossTrafficCommand(truthy(payload)),
                         "adas_fcta", truthy(payload) ? "1" : "0")));
-        register(sw("adas_tla", "Traffic Light Attention", "mdi:traffic-light", "config", null, "1", "0",
+        register(sw("adas_tla", "Traffic Light Attention", "mdi:traffic-light", "config", "adas_tla", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasTrafficLightAttentionCommand(truthy(payload)),
                         "adas_tla", truthy(payload) ? "1" : "0")));
-        register(sw("adas_dow", "Door Open Warning", "mdi:car-door", "config", null, "1", "0",
+        register(sw("adas_dow", "Door Open Warning", "mdi:car-door", "config", "adas_dow", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasOpenDoorWarningCommand(truthy(payload)),
                         "adas_dow", truthy(payload) ? "1" : "0")));
-        register(sw("adas_rcw", "Rear Collision Warning", "mdi:car-back", "config", null, "1", "0",
+        register(sw("adas_rcw", "Rear Collision Warning", "mdi:car-back", "config", "adas_rcw", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasRearCollisionWarningCommand(truthy(payload)),
                         "adas_rcw", truthy(payload) ? "1" : "0")));
-        register(sw("adas_islc", "Speed Limit Control", "mdi:speedometer", "config", null, "1", "0",
+        register(sw("adas_islc", "Speed Limit Control", "mdi:speedometer", "config", "adas_islc", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasSpeedLimitControlCommand(truthy(payload)),
                         "adas_islc", truthy(payload) ? "1" : "0")));
-        register(sw("adas_elka", "Emergency Lane Keeping", "mdi:road-variant", "config", null, "1", "0",
+        register(sw("adas_elka", "Emergency Lane Keeping", "mdi:road-variant", "config", "adas_elka", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasEmergencyLaneKeepCommand(truthy(payload)),
                         "adas_elka", truthy(payload) ? "1" : "0")));
-        register(sw("adas_rctb", "Rear Cross Traffic Brake", "mdi:car-brake-alert", "config", null, "1", "0",
+        register(sw("adas_rctb", "Rear Cross Traffic Brake", "mdi:car-brake-alert", "config", "adas_rctb", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasRearCrossBrakeCommand(truthy(payload)),
                         "adas_rctb", truthy(payload) ? "1" : "0")));
-        register(sw("adas_fctb", "Front Cross Traffic Brake", "mdi:car-brake-alert", "config", null, "1", "0",
+        register(sw("adas_fctb", "Front Cross Traffic Brake", "mdi:car-brake-alert", "config", "adas_fctb", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasFrontCrossBrakeCommand(truthy(payload)),
                         "adas_fctb", truthy(payload) ? "1" : "0")));
-        register(sw("adas_aeb", "Automatic Emergency Braking", "mdi:car-brake-abs", "config", null, "1", "0",
+        register(sw("adas_aeb", "Automatic Emergency Braking", "mdi:car-brake-abs", "config", "adas_aeb", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasEmergencyBrakingCommand(truthy(payload)),
                         "adas_aeb", truthy(payload) ? "1" : "0")));
-        register(select("adas_fcw", "Forward Collision Warning", "mdi:car-emergency", "config", null,
+        register(select("adas_fcw", "Forward Collision Warning", "mdi:car-emergency", "config", "adas_fcw",
                 java.util.Arrays.asList("0", "1", "2", "3"),
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.AdasFcwLevelCommand(pInt(payload, 0)),
@@ -1371,11 +1374,11 @@ public final class VehicleControlCatalog {
                 (sub, payload, snap) -> smartChargeScheduleAction(payload)));
 
         // ── Tier 2: sunroof / sunshade (covers) + child lock + wireless charger ──
-        register(cover("sunroof", "Sunroof", "mdi:window-shutter-open", "window", true, null, (sub, payload, snap) -> {
+        register(cover("sunroof", "Sunroof", "mdi:window-shutter-open", "window", true, "window_open_sunroof", (sub, payload, snap) -> {
             int cmd = "OPEN".equalsIgnoreCase(payload) ? 1 : "STOP".equalsIgnoreCase(payload) ? 3 : 2;
             return ControlAction.of(new VehicleCommandRouter.SunroofCommand(cmd));
         }));
-        register(cover("sunshade", "Sunshade", "mdi:blinds", "shade", true, null, (sub, payload, snap) -> {
+        register(cover("sunshade", "Sunshade", "mdi:blinds", "shade", true, "window_open_sunshade", (sub, payload, snap) -> {
             int cmd = "OPEN".equalsIgnoreCase(payload) ? 1 : "STOP".equalsIgnoreCase(payload) ? 3 : 2;
             return ControlAction.of(new VehicleCommandRouter.SunshadeCommand(cmd));
         }));
@@ -1394,7 +1397,7 @@ public final class VehicleControlCatalog {
         // The vehicle owns the actual fold/unfold when its power state changes, so this setting
         // can be enabled while awake even on a trim that rejects manual mirror commands.
         register(sw("mirror_auto_follow_up", "Auto Fold / Unfold Mirrors", "mdi:car-side", "config",
-                null, "1", "0",
+                "mirror_auto_follow_up", "1", "0",
                 (sub, payload, snap) -> ControlAction.echo(
                         new VehicleCommandRouter.MirrorAutoFollowUpCommand(truthy(payload)),
                         "mirror_auto_follow_up", truthy(payload) ? "1" : "0")));
@@ -1478,7 +1481,8 @@ public final class VehicleControlCatalog {
         // battery_hold below for a genuine hold. Any payload commands HEV (3).
         register(select("hold_battery", "Engine Mode (HEV)", "mdi:engine", null, "energy_mode",
                 java.util.Arrays.asList("on"),
-                "{% set m = value | int(-1) %}{{ 'on' if m == 3 else 'off' }}",
+                // "None" is Home Assistant's word for unknown; "off" isn't one of the options.
+                "{% set m = value | int(-1) %}{{ 'on' if m == 3 else 'None' }}",
                 (sub, payload, snap) ->
                     ControlAction.echo(new VehicleCommandRouter.EnergyModeCommand(3), "energy_mode", "hev")));
         // battery_hold: THE REAL SOC-hold lever, as a single one-tap control. Writes both legs of
@@ -1522,13 +1526,14 @@ public final class VehicleControlCatalog {
         // (Previously sent 1/2, which the setter forwarded raw: 1 was below the valid
         // MCU range and 2 was the HAL's *standard*, so standard no-op'd and high set
         // standard.)
-        register(select("regen_level", "Energy Recuperation", "mdi:battery-charging-medium", null, null,
+        register(select("regen_level", "Energy Recuperation", "mdi:battery-charging-medium", null, "regen_level",
                 java.util.Arrays.asList("standard", "high"),
                 (sub, payload, snap) -> {
                     int lvl = "high".equalsIgnoreCase(payload.trim()) ? 1   // SETTING_ENERGY_FEEDBACK_LARGE
                             : "standard".equalsIgnoreCase(payload.trim()) ? 0 // SETTING_ENERGY_FEEDBACK_STANDARD
                             : pInt(payload, 0);
-                    return ControlAction.of(new VehicleCommandRouter.EnergyFeedbackCommand(lvl));
+                    return ControlAction.echo(new VehicleCommandRouter.EnergyFeedbackCommand(lvl),
+                            "regen_level", lvl == 0 ? "standard" : "high");
                 },
                 // Live readback for toggle: getEnergyFeedback returns app-level 0/1/2;
                 // options are [standard(0), high(1)], so clamp a "max"(2) read to high(1).
@@ -1538,26 +1543,28 @@ public final class VehicleControlCatalog {
                 }));
         // steering_mode: SET_DR_ST_ASSIS_COMFORT = 1, SET_DR_ST_ASSIS_SPORT = 2
         // (there is no 0). Old code sent 0/1 → the HAL rejected 0.
-        register(select("steering_mode", "Steering Assist", "mdi:steering", null, null,
+        register(select("steering_mode", "Steering Assist", "mdi:steering", null, "steering_mode",
                 java.util.Arrays.asList("comfort", "sport"),
                 (sub, payload, snap) -> {
                     int m = "sport".equalsIgnoreCase(payload.trim()) ? 2    // SET_DR_ST_ASSIS_SPORT
                           : "comfort".equalsIgnoreCase(payload.trim()) ? 1  // SET_DR_ST_ASSIS_COMFORT
                           : pInt(payload, 1);
-                    return ControlAction.of(new VehicleCommandRouter.SteerAssistCommand(m));
+                    return ControlAction.echo(new VehicleCommandRouter.SteerAssistCommand(m),
+                            "steering_mode", m == 2 ? "sport" : "comfort");
                 },
                 // Live readback for toggle: getSteerAssist returns app-level 0=comfort/1=sport.
                 () -> com.overdrive.app.byd.BydDataCollector.getInstance().getSteerAssist()));
         // brake_feel: brake-pedal feel comfort vs sport/strong (BYDAutoADASDevice
         // setBrakeFootSenseState). App-level 0=comfort/1=sport; the collector maps to
-        // the HAL value (comfort→2, sport→0). No telemetry state field, so optimistic.
-        register(select("brake_feel", "Brake Feel", "mdi:car-brake-alert", null, null,
+        // the HAL value (comfort→2, sport→0).
+        register(select("brake_feel", "Brake Feel", "mdi:car-brake-alert", null, "brake_feel",
                 java.util.Arrays.asList("comfort", "sport"),
                 (sub, payload, snap) -> {
                     int lvl = "sport".equalsIgnoreCase(payload.trim()) ? 1
                             : "comfort".equalsIgnoreCase(payload.trim()) ? 0
                             : pInt(payload, 0);
-                    return ControlAction.of(new VehicleCommandRouter.BrakeFeelCommand(lvl));
+                    return ControlAction.echo(new VehicleCommandRouter.BrakeFeelCommand(lvl),
+                            "brake_feel", lvl == 1 ? "sport" : "comfort");
                 },
                 // Live readback for toggle: getBrakeFootSense returns app-level 0=comfort/1=sport.
                 () -> com.overdrive.app.byd.BydDataCollector.getInstance().getBrakeFootSense()));
@@ -1597,6 +1604,39 @@ public final class VehicleControlCatalog {
                     break;
                 }
             }
+        }
+
+        // ── The car's own settings, read and written through the vehicle SDK ──
+        for (com.overdrive.app.byd.VehicleSettings.Setting s : com.overdrive.app.byd.VehicleSettings.all()) {
+            register(withAvailable(vehicleSetting(s),
+                    snap -> BydDataCollector.getInstance().hasVehicleSetting(s)));
+        }
+    }
+
+    private static ControlEntity vehicleSetting(com.overdrive.app.byd.VehicleSettings.Setting s) {
+        final String key = s.stateKey();
+        switch (s.kind) {
+            case SWITCH:
+                return sw(key, s.name, s.icon, "config", key, "1", "0", (sub, payload, snap) -> {
+                    boolean on = truthy(payload);
+                    VehicleCommand command = "hud".equals(s.key)
+                            ? new VehicleCommandRouter.HudPowerCommand(on)
+                            : new VehicleCommandRouter.VehicleSettingCommand(s, s.encode(on ? 1 : 0));
+                    return ControlAction.echo(command, key, on ? "1" : "0");
+                });
+            case SELECT:
+                return select(key, s.name, s.icon, "config", key, s.options, (sub, payload, snap) -> {
+                    Integer raw = s.encode(payload == null ? -1 : s.options.indexOf(payload.trim()));
+                    return raw == null ? null : ControlAction.echo(
+                            new VehicleCommandRouter.VehicleSettingCommand(s, raw), key, payload.trim());
+                });
+            default:
+                return number(key, s.name, s.icon, "config", key, s.min, s.max, s.step, s.unit,
+                        (sub, payload, snap) -> {
+                            Integer raw = s.encode(pInt(payload, -1));
+                            return raw == null ? null : ControlAction.echo(
+                                    new VehicleCommandRouter.VehicleSettingCommand(s, raw), key, String.valueOf(raw));
+                        });
         }
     }
 }

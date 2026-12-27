@@ -5,6 +5,7 @@
     <string name="glass_card_dc_charging">直流充電</string>
     <string name="glass_card_ac_charging">交流充電</string>
     <string name="glass_card_plugged_in">已插槍</string>
+    <string name="glass_card_trip">行程</string>
     <string name="glass_card_last_trip">上次行程</string>
     <string name="glass_card_this_trip">本次行程</string>
     <string name="glass_card_drive_live">即時行駛</string>

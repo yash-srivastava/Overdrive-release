@@ -266,6 +266,10 @@ data class CardTrip(
     val socEnd: Int = NONE,
     /** Consumption (or speed) along the trip, for the sparkline. */
     val spark: CardSeries? = null,
+    /** The car's usual consumption, which the trip's own is judged by; NONE with too few trips yet. */
+    val usualWhPerKm: Int = NONE,
+    /** [YES]: a hybrid's engine ran, so the electric figures cover only part of the way; NONE unknown. */
+    val engine: Int = NONE,
 )
 
 /** The drive figures that change slowly; speed and power arrive as samples. */

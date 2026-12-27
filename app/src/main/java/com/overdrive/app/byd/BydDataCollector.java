@@ -10949,17 +10949,14 @@ public class BydDataCollector {
                 int level = ((Number) fanLevel).intValue();
                 if (level >= 0 && level <= 7) b.acFanLevel(level);
             }
-            // Rear cabin: fill only where the capability gate passes (cached),
-            // so trims without rear AC keep UNAVAILABLE (no HA sensor) instead
-            // of a stuck-at-0 reading. Fan is published for 1-4 only: it reads
-            // 0 while the rear AC is off, which HA would log as out of range.
+            // Rear cabin: only on a car that has a rear A/C, so the others get no HA
+            // sensor. The fan's level is published while it runs: it reads 0 while
+            // off, which HA would log as out of range.
             if (isRearAcSupported()) {
                 int rearPower = readRearAcPowerNow();
                 if (rearPower == 0 || rearPower == 1) b.rearAcPower(rearPower);
                 int rearWind = readRearAcWindLevelNow();
-                if (rearWind >= REAR_AC_FAN_LEVEL_MIN && rearWind <= REAR_AC_FAN_LEVEL_MAX) {
-                    b.rearAcFanLevel(rearWind);
-                }
+                if (rearWind >= 1) b.rearAcFanLevel(rearWind);
             }
             Object unit = BydDeviceHelper.callGetter(acDevice, "getTemperatureUnit");
             int observedUnit = unit instanceof Number
@@ -18390,32 +18387,65 @@ public class BydDataCollector {
         return target;
     }
 
-    // ── Rear HVAC (M6/eMax 7, DiLink 3.0; verified live with readback) ──────
-    // Writes use the exact tested call: BYDAutoDeviceManager.setInt(devType,
-    // id, value), which enforces no calling-uid check on the tested firmware.
-    // (The named setRearAc* setters need signature BYDAUTO_AC_SET and the
-    // IAirConditioningService process* calls enforce an unregistered permission.)
-    // Reads try the BYDAutoAcDevice named getters first (preferred where
-    // BYDAUTO_AC_GET is granted), then fall back to IAirConditioningService's
-    // NAMED getters (getRearAcPowerButtonState / getRearAcWindLevelButtonValue):
-    // no permission, no firmware-dependent transaction numbers. Verified live
-    // on the M6 that the SDK getters throw SecurityException for BYDAUTO_AC_GET
-    // on a UID without that permission (even with BYDAUTO_AC_COMMON granted,
-    // and GET is not pm-grantable) — the on-car OverDrive holds COMMON but not
-    // GET, so the service path is what answers on this trim. The first
-    // SecurityException disables the SDK path for the process (sticky flag).
-    // Power semantics: write 0 = ON, 1 = OFF; reads back 1 = on, 0 = off
-    // (-1 while the rear system is down). Wind is 4-level on the unit.
-    /** Rear fan levels a write accepts. */
-    public static final int REAR_AC_FAN_LEVEL_MIN = 1, REAR_AC_FAN_LEVEL_MAX = 4;
+    // ── Rear A/C (DiLink 3/4 cars that have one: the M6/eMax 7) ─────────────
+    // What each reading and value means is RearAc's; here is how the car is reached.
+    // Writes: BYDAutoDeviceManager.setInt(devType, id, value), which checks no
+    // permission on the tested firmware (the named setters need the signature
+    // permission BYDAUTO_AC_SET). Reads: the BYDAutoAcDevice getters where
+    // BYDAUTO_AC_GET was granted (the first SecurityException turns them off for the
+    // process), else IAirConditioningService's named getters, open to every app.
 
     /** Sticky once a rear SDK getter throws SecurityException (signature-walled). */
     private volatile boolean rearSdkGetterDead;
-    /** Cached once answered readback proves the rear (read-only, see below). */
-    private volatile Boolean rearAcSupported;
+
+    private final RearAc rearAc = new RearAc(new RearAc.Car() {
+        @Override public int setting(String key) {
+            return BydCarSettings.getInstance().readEquipment(key);
+        }
+
+        @Override public int sdk(String getter) {
+            if (rearSdkGetterDead || acDevice == null) return BydVehicleData.UNAVAILABLE;
+            try {
+                Object val = acDevice.getClass().getMethod(getter).invoke(acDevice);
+                return val instanceof Number ? ((Number) val).intValue() : BydVehicleData.UNAVAILABLE;
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                if (e.getCause() instanceof SecurityException) {
+                    rearSdkGetterDead = true;
+                    logger.info("Rear SDK getters need BYDAUTO_AC_GET; using service readback");
+                } else {
+                    logger.debug("rear SDK " + getter + " error: " + e.getCause());
+                }
+                return BydVehicleData.UNAVAILABLE;
+            } catch (Throwable t) {
+                logger.debug("rear SDK " + getter + " error: " + t.getMessage());
+                return BydVehicleData.UNAVAILABLE;
+            }
+        }
+
+        @Override public int service(String getter) {
+            try {
+                Object svc = airConditioningService();
+                if (svc == null) return BydVehicleData.UNAVAILABLE;
+                Object val = svc.getClass().getMethod(getter).invoke(svc);
+                return val instanceof Number ? ((Number) val).intValue() : BydVehicleData.UNAVAILABLE;
+            } catch (Throwable ignored) {
+                return BydVehicleData.UNAVAILABLE;
+            }
+        }
+
+        @Override public boolean write(int featureId, int value) {
+            int rc = writeRearAcRaw(featureId, value);
+            logger.info("Rear A/C write 0x" + Integer.toHexString(featureId) + "=" + value + " rc=" + rc);
+            return rc == 0;
+        }
+
+        @Override public long now() {
+            return android.os.SystemClock.elapsedRealtime();
+        }
+    });
 
     /** IAirConditioningService via Stub.asInterface, or null. No permission needed. */
-    private static Object rearAcService() {
+    private static Object airConditioningService() {
         try {
             Class<?> sm = Class.forName("android.os.ServiceManager");
             java.lang.reflect.Method get = sm.getDeclaredMethod("getService", String.class);
@@ -18426,83 +18456,6 @@ public class BydDataCollector {
         } catch (Throwable t) {
             return null;
         }
-    }
-
-    /** SDK rear getter attempt, or null (sticky-off after SecurityException). */
-    private Object tryRearSdkGetter(String method) {
-        if (rearSdkGetterDead || acDevice == null) return null;
-        try {
-            return acDevice.getClass().getMethod(method).invoke(acDevice);
-        } catch (java.lang.reflect.InvocationTargetException e) {
-            if (e.getCause() instanceof SecurityException) {
-                rearSdkGetterDead = true;
-                logger.info("Rear SDK getters need BYDAUTO_AC_GET; using service readback");
-                return null;
-            }
-            logger.debug("rear SDK " + method + " error: " + e.getCause());
-            return null;
-        } catch (Throwable t) {
-            logger.debug("rear SDK " + method + " error: " + t.getMessage());
-            return null;
-        }
-    }
-
-    /** Service-named rear int read, or UNAVAILABLE. No permission needed. */
-    private static int readRearServiceInt(String method) {
-        try {
-            Object svc = rearAcService();
-            if (svc == null) return BydVehicleData.UNAVAILABLE;
-            Object val = svc.getClass().getMethod(method).invoke(svc);
-            if (val instanceof Number) return ((Number) val).intValue();
-        } catch (Throwable ignored) {
-        }
-        return BydVehicleData.UNAVAILABLE;
-    }
-
-    /** Live rear power: 1 = on, 0 = off, or UNAVAILABLE. SDK first, service fallback. */
-    public int readRearAcPowerNow() {
-        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
-        Object viaSdk = tryRearSdkGetter("getRearAcStartState");
-        if (viaSdk instanceof Number) {
-            int raw = ((Number) viaSdk).intValue();
-            if (raw == 0 || raw == 1) return raw;
-        }
-        int raw = readRearServiceInt("getRearAcPowerButtonState");
-        return (raw == 0 || raw == 1) ? raw : BydVehicleData.UNAVAILABLE;
-    }
-
-    /** Live rear wind level 0..4 (0 observed while rear is off), or UNAVAILABLE. */
-    public int readRearAcWindLevelNow() {
-        if (isDiLink5Vehicle()) return BydVehicleData.UNAVAILABLE;
-        Object viaSdk = tryRearSdkGetter("getRearAcWindLevel");
-        if (viaSdk instanceof Number) {
-            int raw = ((Number) viaSdk).intValue();
-            if (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) return raw;
-        }
-        int raw = readRearServiceInt("getRearAcWindLevelButtonValue");
-        return (raw >= 0 && raw <= REAR_AC_FAN_LEVEL_MAX) ? raw : BydVehicleData.UNAVAILABLE;
-    }
-
-    /**
-     * Offer rear controls only where the rear readback answers (power 0/1 plus
-     * wind 0-4), cached once proven. Strictly read-only: no speculative writes,
-     * no sleeps. A Build.MODEL allowlist cannot work (this firmware reports
-     * model "BYD AUTO" / device "DiLink3.0" on every trim), and the SDK
-     * max-wind getter is signature-walled, so answered readback is the only
-     * deployable signal; a trim that answers with the rear down stays hidden
-     * (UNAVAILABLE) until the system is up.
-     */
-    public boolean isRearAcSupported() {
-        Boolean known = rearAcSupported;
-        if (known != null) return known.booleanValue();
-        int power = readRearAcPowerNow();
-        int wind = readRearAcWindLevelNow();
-        if ((power == 0 || power == 1) && wind >= 0 && wind <= REAR_AC_FAN_LEVEL_MAX) {
-            rearAcSupported = Boolean.TRUE;
-            logger.info("Rear AC supported: power=" + power + " wind=" + wind);
-            return true;
-        }
-        return false;
     }
 
     /**
@@ -18535,51 +18488,60 @@ public class BydDataCollector {
         }
     }
 
-    /**
-     * Rear power write. Returns true when the HAL accepts the write (rc 0).
-     * Skips the write entirely when the readback already matches (a write
-     * while already in the target state is a no-op by design, never a
-     * toggle). Per-poll telemetry (rear_ac_power) is the source of truth.
-     */
-    public boolean setRearAcPower(boolean on) {
-        if (isDiLink5Vehicle() || acDevice == null) return false;
-        int id = BydFeatureIds.AC_REAR_POWER_STATE_SET;
-        if (!BydFeatureIds.isResolved(id) || id == 0) {
-            logger.debug("setRearAcPower: rear power id unresolved");
-            return false;
+    /** Whether the car has a rear A/C, as BYD's own climate screen has it; null while the car doesn't say. */
+    public Boolean rearAcFitted() {
+        if (isDiLink5Vehicle()) return Boolean.FALSE;
+        Boolean known = rearAc.fitted();
+        if (known != null && !rearAcLogged) {
+            rearAcLogged = true;
+            logger.info("Rear A/C: " + (known ? "fitted, " + rearAc.fanTop() + " fan levels" : "none"));
         }
-        int want = on ? 1 : 0;
-        if (readRearAcPowerNow() == want) {
-            logger.info("setRearAcPower on=" + on + " already matching, write skipped");
-            return true;
-        }
-        int value = on ? 0 : 1;
-        int rc = writeRearAcRaw(id, value);
-        int readback = readRearAcPowerNow();
-        logger.info("setRearAcPower on=" + on + " rc=" + rc + " readback=" + readback);
-        return rc == 0;
+        return known;
+    }
+
+    private volatile boolean rearAcLogged;
+
+    /** The car has a rear A/C: its controls are offered and its state is published. */
+    public boolean isRearAcSupported() {
+        return Boolean.TRUE.equals(rearAcFitted());
+    }
+
+    /** The rear fan's top level (4, or 7), on a car that has one. */
+    public int rearAcFanTop() {
+        return rearAc.fanTop();
+    }
+
+    /** Live rear power: 1 on, 0 off, or UNAVAILABLE (the car is off, or has none). */
+    public int readRearAcPowerNow() {
+        return isRearAcSupported() ? rearAc.power() : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Live rear fan level: 0 while it is off, else 1..{@link #rearAcFanTop}; or UNAVAILABLE. */
+    public int readRearAcWindLevelNow() {
+        return isRearAcSupported() ? rearAc.fan() : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Live lock of the passengers' rear panel: 1 locked, 0 free, or UNAVAILABLE. */
+    public int readRearAcLockNow() {
+        return isRearAcSupported() ? rearAc.lock() : BydVehicleData.UNAVAILABLE;
     }
 
     /**
-     * Rear wind 1..4 write. Same return-on-accept rule as power, including
-     * the already-matching skip; telemetry carries the confirmed state.
+     * The rear fan on or off. True when the car took the write, which it carries out a few
+     * seconds later ({@link #readRearAcPowerNow} says when), or already stands so.
      */
+    public boolean setRearAcPower(boolean on) {
+        return isRearAcSupported() && rearAc.setPower(on);
+    }
+
+    /** The rear fan's level, 1..{@link #rearAcFanTop}. As {@link #setRearAcPower}. */
     public boolean setRearAcWindLevel(int level) {
-        if (isDiLink5Vehicle() || acDevice == null) return false;
-        if (level < REAR_AC_FAN_LEVEL_MIN || level > REAR_AC_FAN_LEVEL_MAX) return false;
-        int id = BydFeatureIds.AC_REAR_WIND_LEVEL_SET;
-        if (!BydFeatureIds.isResolved(id) || id == 0) {
-            logger.debug("setRearAcWindLevel: rear wind id unresolved");
-            return false;
-        }
-        if (readRearAcWindLevelNow() == level) {
-            logger.info("setRearAcWindLevel level=" + level + " already matching, write skipped");
-            return true;
-        }
-        int rc = writeRearAcRaw(id, level);
-        int readback = readRearAcWindLevelNow();
-        logger.info("setRearAcWindLevel level=" + level + " rc=" + rc + " readback=" + readback);
-        return rc == 0;
+        return isRearAcSupported() && rearAc.setFan(level);
+    }
+
+    /** Locks or frees the passengers' rear panel. As {@link #setRearAcPower}. */
+    public boolean setRearAcLock(boolean locked) {
+        return isRearAcSupported() && rearAc.setLock(locked);
     }
 
     /** SDK AC_WINDMODE_FACE .. AC_WINDMODE_FACEDEFROST. */
@@ -25347,7 +25309,7 @@ public class BydDataCollector {
     /**
      * Current lane-assist mode as app-level {@code 0=Off / 1=LDW / 2=LDP / 3=LDW+LDP},
      * or -1 if unavailable. Reads {@code BYDAutoADASDevice.getLKSMode()} and undoes the
-     * setter's app→MCU mapping (MCU {@code 0→0, 1→1, 4→2, 3→3}). Used for toggle/cycle
+     * setter's app→MCU mapping (MCU {@code 0→0, 1→1, 2 or 4→2, 3→3}). Used for toggle/cycle
      * readback and UI state.
      */
     public int getLaneAssistMode() {
@@ -25361,7 +25323,8 @@ public class BydDataCollector {
             switch (mcu) {
                 case 0: return 0; // Off
                 case 1: return 1; // LDW
-                case 4: return 2; // LDP
+                case 2:           // LDP reads back as 2, although it is written as 4
+                case 4: return 2;
                 case 3: return 3; // LDW + LDP
                 default: return -1;
             }
@@ -26076,9 +26039,9 @@ public class BydDataCollector {
 
     /**
      * Read the raw iTAC state via the setting HAL ({@code SETTING_ITAC_STATE}).
-     * Returns the raw SDK int (typically 1=on / 0=off), or -1 when the read fails /
-     * device is unavailable. Exposed for on-device verification of the iTAC feature
-     * ids before the toggle is trusted (mirrors {@link #getEspState()}).
+     * Returns the raw SDK int (0 = on, like {@link #getEspState()}), or -1 when the read
+     * fails / device is unavailable. Exposed for on-device verification of the iTAC feature
+     * ids before the toggle is trusted.
      */
     public int getItacState() {
         try {
@@ -26087,6 +26050,167 @@ public class BydDataCollector {
             logger.debug("getItacState failed: " + e.getMessage());
             return -1;
         }
+    }
+
+    private static final long CONTROL_STATES_TTL_MS = 30_000L;
+    private static final long CONTROL_STATES_SETTLE_MS = 30_000L;
+    private final Object controlStatesLock = new Object();
+    private org.json.JSONObject drivingStates;
+    private org.json.JSONObject carSettingStates;
+    private long controlStatesAtMs;
+
+    /**
+     * Adds the current state of the switches and selects MQTT can control, read from the car at most
+     * every 30 s. Not on DiLink 5, where these ADAS getters are stubs.
+     */
+    public void putControlStates(org.json.JSONObject out) {
+        if (isDiLink5Vehicle()) return;
+        synchronized (controlStatesLock) {
+            long now = SystemClock.elapsedRealtime();
+            if (carSettingStates == null || now - controlStatesAtMs >= CONTROL_STATES_TTL_MS) {
+                // These modules sleep while the car is off and need a moment after switch-on; a switch
+                // that isn't filled in yet reads like "off". Until then the last states stay.
+                if (com.overdrive.app.monitor.AccMonitor.isAccOn()
+                        && now - com.overdrive.app.monitor.AccMonitor.lastAccOnEdgeElapsedMs()
+                                >= CONTROL_STATES_SETTLE_MS) {
+                    drivingStates = readDrivingStates();
+                }
+                carSettingStates = readCarSettingStates();
+                controlStatesAtMs = now;
+            }
+            ControlStates.copy(drivingStates, out);
+            ControlStates.copy(carSettingStates, out);
+        }
+    }
+
+    private org.json.JSONObject readDrivingStates() {
+        org.json.JSONObject s = new org.json.JSONObject();
+        Object adas = ensureAdasDevice();
+        if (adas != null) {
+            ControlStates.putAdas(s, id -> BydDeviceHelper.callGetSingle(adas, id),
+                    getter -> getterInt(BydDeviceHelper.callGetter(adas, getter)));
+            ControlStates.put(s, "lane_assist", ControlStates.inRange(getLaneAssistMode(), 0, 3));
+            ControlStates.put(s, "brake_feel", ControlStates.brakeFeel(getterInt(
+                    BydDeviceHelper.callGetter(adas, "getBrakeFootSenseState"))));
+        }
+        if (settingDevice != null) {
+            // Configuration 0 = this car has iTAC; without it the state means nothing.
+            if (BydDeviceHelper.callGetSingle(settingDevice, BydFeatureIds.SETTING_ITAC_CONFIG) == 0
+                    && !isPhevPublic()) {
+                ControlStates.put(s, "itac", ControlStates.itacOnOff(getItacState()));
+            }
+            ControlStates.put(s, "regen_level", ControlStates.option(getEnergyFeedback(), "standard", "high"));
+            ControlStates.put(s, "steering_mode", ControlStates.option(getSteerAssist(), "comfort", "sport"));
+            ControlStates.put(s, "mirror_auto_follow_up", ControlStates.onOff(getterInt(
+                    BydDeviceHelper.callGetter(settingDevice, "getAutoExternalRearMirrorFollowUpSwitch"))));
+        }
+        return s;
+    }
+
+    /**
+     * The carsettings tables behind BydCarSettings can be empty or stale; the car's own settings
+     * screen reads these from the vehicle, so prefer that.
+     */
+    private org.json.JSONObject readCarSettingStates() {
+        org.json.JSONObject s = new org.json.JSONObject();
+        if (settingDevice != null) {
+            if (carHas("getLockUpwindow")) {
+                ControlStates.put(s, "setting_shut_window_after_locking", ControlStates.onOff(getterInt(
+                        BydDeviceHelper.callGetter(settingDevice, "getLockCarRiseWindow"))));
+            }
+            ControlStates.put(s, "setting_lighting_ambient_brightness", ControlStates.inRange(getterInt(
+                    BydDeviceHelper.callGetter(settingDevice, "getIALBrightness", 1)), 0, 10));
+        }
+        ControlStates.put(s, "setting_rain_close_window", ControlStates.rainOnOff(getterInt(
+                BydDeviceHelper.callGetter(bodyworkDevice, "getRainCloseWindow"))));
+        return s;
+    }
+
+    private static int getterInt(Object value) {
+        return value instanceof Number ? ((Number) value).intValue() : ControlStates.UNKNOWN;
+    }
+
+    private static final long VEHICLE_SETTINGS_TTL_MS = 30_000L;
+    private final Object vehicleSettingsLock = new Object();
+    private final java.util.Set<String> presentVehicleSettings = new java.util.HashSet<>();
+    private org.json.JSONObject vehicleSettings;
+    private long vehicleSettingsAtMs;
+
+    /** Adds the car's own settings ({@link VehicleSettings}), read at most every 30 s. */
+    public void putVehicleSettings(org.json.JSONObject out) {
+        synchronized (vehicleSettingsLock) {
+            refreshVehicleSettings();
+            ControlStates.copy(vehicleSettings, out);
+        }
+    }
+
+    /** Whether this car has shown it has the setting. Stays true after a later failed read. */
+    public boolean hasVehicleSetting(VehicleSettings.Setting setting) {
+        synchronized (vehicleSettingsLock) {
+            refreshVehicleSettings();
+            return presentVehicleSettings.contains(setting.key);
+        }
+    }
+
+    private void refreshVehicleSettings() {
+        long now = SystemClock.elapsedRealtime();
+        if (vehicleSettings != null && now - vehicleSettingsAtMs < VEHICLE_SETTINGS_TTL_MS) return;
+        org.json.JSONObject fresh = new org.json.JSONObject();
+        // Not offered on DiLink 5: what these values mean there hasn't been checked on a car.
+        if (!isDiLink5Vehicle()) {
+            for (VehicleSettings.Setting setting : VehicleSettings.all()) {
+                Object value = setting.decodeIfPresent(readVehicleSetting(setting),
+                        probeFeatureState(settingDevice, setting.feature), setting.fitted == null
+                                || carHas(setting.fitted));
+                if (value == null) continue;
+                presentVehicleSettings.add(setting.key);
+                ControlStates.put(fresh, setting.stateKey(), value);
+            }
+        }
+        vehicleSettings = fresh;
+        vehicleSettingsAtMs = now;
+    }
+
+    /** Asks one of the setting device's "is it fitted" getters; only 1 means yes. */
+    private boolean carHas(String getter) {
+        return getterInt(BydDeviceHelper.callGetter(settingDevice, getter)) == 1;
+    }
+
+    private int readVehicleSetting(VehicleSettings.Setting setting) {
+        Object device = setting.charging ? chargingDevice : settingDevice;
+        if (setting.getter != null) return getterInt(BydDeviceHelper.callGetter(device, setting.getter));
+        return BydFeatureIds.isResolved(setting.readId)
+                ? BydDeviceHelper.callGetSingle(device, setting.readId) : BydVehicleData.UNAVAILABLE;
+    }
+
+    /** Writes one of the car's own settings and waits up to a second for the car to report it. */
+    public boolean writeVehicleSetting(VehicleSettings.Setting setting, int raw) {
+        if (!hasVehicleSetting(setting)) return false;
+        Object device = setting.charging ? chargingDevice : settingDevice;
+        boolean accepted;
+        if (setting.setter != null) {
+            Object result = BydDeviceHelper.callMethod(device, setting.setter, raw);
+            accepted = result != null && isSdkWriteSuccess(device, result, setting.setter);
+        } else {
+            accepted = BydFeatureIds.isResolved(setting.writeId)
+                    && BydDeviceHelper.sendSetCommand(device, setting.writeId, raw);
+        }
+        boolean confirmed = false;
+        for (int i = 0; accepted && !confirmed && i < 10; i++) {
+            try {
+                Thread.sleep(100L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+            confirmed = readVehicleSetting(setting) == raw;
+        }
+        synchronized (vehicleSettingsLock) {
+            vehicleSettings = null;
+        }
+        logger.info("vehicle setting " + setting.key + "=" + raw + " accepted=" + accepted
+                + " confirmed=" + confirmed);
+        return confirmed;
     }
 
     // NOTE: setIslaSwitch / setIslcSwitch removed — they were dead (no callers) and

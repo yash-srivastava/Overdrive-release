@@ -2950,20 +2950,22 @@ public class VehicleControlApiHandler {
                 case "defrost_front_off": cmd = new VehicleCommandRouter.FrontDefrostCommand(false); break;
                 case "defrost_rear_on":  cmd = new VehicleCommandRouter.RearDefrostCommand(true);  break;
                 case "defrost_rear_off": cmd = new VehicleCommandRouter.RearDefrostCommand(false); break;
-                // Rear cabin (separate from the front-zone climate entities above).
-                // Offered only where the rear readback answers; the router refuses
-                // otherwise (isRearAcSupported gate in the commands).
+                // Rear cabin (separate from the front-zone climate entities above), on a
+                // car that has a rear A/C; the router refuses otherwise.
                 case "rear_power_on":  cmd = new VehicleCommandRouter.RearAcPowerCommand(true);  break;
                 case "rear_power_off": cmd = new VehicleCommandRouter.RearAcPowerCommand(false); break;
                 case "set_rear_fan": {
                     Integer rearFanValue = jsonInteger(req, "fan");
-                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > 4) {
-                        sendClimateInputError(out, response, "fan must be an integer from 1 to 4");
+                    int rearTop = BydDataCollector.getInstance().rearAcFanTop();
+                    if (rearFanValue == null || rearFanValue.intValue() < 1 || rearFanValue.intValue() > rearTop) {
+                        sendClimateInputError(out, response, "fan must be an integer from 1 to " + rearTop);
                         return;
                     }
                     cmd = new VehicleCommandRouter.RearAcFanCommand(rearFanValue.intValue());
                     break;
                 }
+                case "rear_lock_on":  cmd = new VehicleCommandRouter.RearAcLockCommand(true);  break;
+                case "rear_lock_off": cmd = new VehicleCommandRouter.RearAcLockCommand(false); break;
                 // Front vent mode per side: { side: driver|passenger, mode: free|focus|avoid|swing|off }.
                 case "vent_mode": {
                     int side = climateSide(req);
@@ -3629,8 +3631,9 @@ public class VehicleControlApiHandler {
             response.put("esp", esp);
             JSONObject itac = new JSONObject();
             itac.put("raw", itacRaw);
-            if (itacRaw == 1) itac.put("on", true);
-            else if (itacRaw == 0) itac.put("on", false);
+            // Inverted as well: 0 = on
+            if (itacRaw == 0) itac.put("on", true);
+            else if (itacRaw == 1) itac.put("on", false);
             response.put("itac", itac);
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {
