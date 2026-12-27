@@ -1,6 +1,9 @@
 package com.overdrive.app.navmap.cluster;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,12 +28,30 @@ public final class ClusterNavigationParser {
 
     public static ClusterGuidanceFrame parse(String source, String title, String text,
             String subText, String resourceName) {
+        return parse(source, title, text, subText, resourceName, "", null);
+    }
+
+    /**
+     * {@code iconName} is the notification's turn drawable; when it names a direction it wins.
+     * {@code units} maps a locale's own distance units to metres, for words no built-in list has.
+     */
+    public static ClusterGuidanceFrame parse(String source, String title, String text,
+            String subText, String resourceName, String iconName, Map<String, Double> units) {
         String instruction = (safe(title) + " " + safe(text)).toLowerCase(Locale.ROOT);
-        int canIcon = canIconFromResource(safe(resourceName).toLowerCase(Locale.ROOT));
+        int icon = ClusterManeuverIcons.canIconFor(safe(iconName));
+        int canIcon = icon;
+        if (canIcon < 0) canIcon = canIconFromResource(safe(resourceName).toLowerCase(Locale.ROOT));
         if (canIcon < 0) canIcon = ClusterNavigationPhrases.canIcon(instruction);
         int type = canIcon >= 0 ? typeForCanIcon(canIcon) : typeFromText(instruction);
         int distance = distance(instruction);
+        if (distance < 0) distance = unitDistance(instruction, units);
         if (type < 0 || distance < 0) return null;
+        // Extract only unambiguous road labels; other translated instructions stay intact.
+        // Never use an ETA/destination subtext as the road to turn onto.
+        String label = ClusterGuidanceText.roadLabel(null,
+                safe(text).isEmpty() ? safe(title) : safe(text), type);
+        int remaining = distance(safe(subText));
+        if (remaining < 0) remaining = unitDistance(safe(subText), units);
         int exit = 0;
         if (type == 26) {
             Matcher roundabout = ROUND_EXIT.matcher(instruction);
@@ -42,12 +63,48 @@ public final class ClusterNavigationParser {
             }
             if (exit > 0 && canIcon >= 25 && canIcon <= 44) canIcon = (canIcon < 35 ? 24 : 34) + exit;
         }
-        // Extract only unambiguous road labels; other translated instructions stay intact.
-        // Never use an ETA/destination subtext as the road to turn onto.
-        String label = ClusterGuidanceText.roadLabel(null,
-                safe(text).isEmpty() ? safe(title) : safe(text), type);
-        return new ClusterGuidanceFrame(source, type, distance, label,
-                distance(safe(subText)), duration(safe(subText)), exit, Math.max(0, canIcon));
+        int hud = icon >= 0 ? ClusterManeuverIcons.hudIconFor(iconName) : 0;
+        return new ClusterGuidanceFrame(source, type, distance, label, remaining,
+                duration(safe(subText)), exit, Math.max(0, canIcon), hud);
+    }
+
+    /**
+     * Metres for "<number><optional spaces><unit>" when the unit is not followed by a letter.
+     * Longest unit first, so "กม." is never read as "ม".
+     */
+    static int unitDistance(String text, Map<String, Double> units) {
+        if (units == null || units.isEmpty()) return -1;
+        String normalized = normalizeDigits(safe(text));
+        List<String> ordered = new ArrayList<>(units.keySet());
+        ordered.sort((a, b) -> b.length() - a.length());
+        for (String unit : ordered) {
+            if (unit.isEmpty()) continue;
+            // The number or the unit may carry the locale's trailing dot.
+            Matcher match = Pattern.compile("(\\d+(?:[.,]\\d+)?\\.?)[\\s\\p{Z}]*"
+                    + Pattern.quote(unit) + "\\.?(?![\\p{L}\\p{N}])").matcher(normalized);
+            if (!match.find()) continue;
+            try {
+                double value = Double.parseDouble(match.group(1).replaceAll("[,.]$", "").replace(',', '.'));
+                double meters = value * units.get(unit);
+                return meters <= Integer.MAX_VALUE ? (int) Math.round(meters) : -1;
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    /** The bare unit word of a formatted measure: digits, spacing and separators dropped. */
+    public static String unitWord(String formatted) {
+        String value = normalizeDigits(safe(formatted));
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (Character.isDigit(c) || Character.isWhitespace(c) || Character.isSpaceChar(c)
+                    || c == '.' || c == ',' || c == '\u066B' || c == '\u066C' || c == '\u00A0') continue;
+            out.append(c);
+        }
+        return out.toString().trim();
     }
 
     public static int duration(String text) {
@@ -103,7 +160,7 @@ public final class ClusterNavigationParser {
         return -1;
     }
 
-    private static int typeForCanIcon(int icon) {
+    static int typeForCanIcon(int icon) {
         switch (icon) {
             case 1: return 15;
             case 2: return 10;
