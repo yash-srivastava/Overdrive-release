@@ -120,6 +120,15 @@ final class PaneLayers {
         }
     }
 
+    /**
+     * Whether a layer may never show another frame once it was off the screen: Android 12's buffer queues lose track of
+     * their buffers there. The launcher takes a pane's layer off as Android takes its own surface, an app covering the
+     * home for a second.
+     */
+    static boolean stuckOnceCovered(int sdk) {
+        return sdk == 31 || sdk == 32;
+    }
+
     /** A hidden, unparented opaque buffer layer for what a pane display renders. Host thread. */
     static Output output(String name, int generation, int width, int height) {
         SurfaceControl sc = new SurfaceControl.Builder()
