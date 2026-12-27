@@ -286,7 +286,7 @@ final class Pane implements PaneLayers.ProbeListener {
                 : new int[] {FLAGS};
         for (int flags : candidates) {
             try {
-                vd = displays.createVirtualDisplay(name, width, height, density, output.surface, flags, cb, handler);
+                vd = displays.createVirtualDisplay(name, width, height, density, output.target(), flags, cb, handler);
             } catch (SecurityException | IllegalArgumentException refused) {
                 vd = null;
             }
@@ -639,7 +639,7 @@ final class Pane implements PaneLayers.ProbeListener {
         boolean failedBefore = PaneSecureMirror.refused() || appKey().equals(mirrorFailedFor);
         boolean want = vd != null && output != null && displayId > 0 && PaneSecureMirror.wanted(mode,
                 Build.VERSION.SDK_INT, secureSeen, state.phase == PanesContract.PHASE_RUNNING, projection, parked, away,
-                probe != null, failedBefore);
+                probe != null, failedBefore, output != null && output.copied());
         if (want && mirror.on() && mirror.generation != output.generation) mirrorOff("a new output", true);
         if (want && !mirror.on()) {
             String failed = mirror.start(layerName(), displayId, width, height, output, vd, handler);
@@ -659,7 +659,7 @@ final class Pane implements PaneLayers.ProbeListener {
             mirrorOff(why, true);
         }
         // A probe watching the display holds the mirror back a moment: no cover meanwhile when it can still come.
-        boolean mirrorMayCome = probe != null && !failedBefore && !projection
+        boolean mirrorMayCome = probe != null && !failedBefore && !projection && !(output != null && output.copied())
                 && !PaneSecureMirror.MODE_OFF.equals(mode) && PaneSecureMirror.supported(Build.VERSION.SDK_INT);
         boolean cover = secureSeen && !mirror.on() && !mirrorMayCome;
         if (cover != ((state.flags & PanesContract.STATE_PROTECTED) != 0)) {
@@ -680,7 +680,7 @@ final class Pane implements PaneLayers.ProbeListener {
      */
     private void mirrorOff(String why, boolean restore) {
         if (!mirror.on()) return;
-        mirror.stop(vd, restore && vd != null && output != null && !parked && probe == null ? output.surface : null,
+        mirror.stop(vd, restore && vd != null && output != null && !parked && probe == null ? output.target() : null,
                 handler);
         logger.info("Pane " + key + ": secure mirror off (" + why + ")");
     }
@@ -1468,9 +1468,9 @@ final class Pane implements PaneLayers.ProbeListener {
         boolean resize = p.kind == PaneLayers.PROBE_RESIZE;
         boolean blank = !resize && !content && p.bare;
         boolean shows = resize ? p.frames > 0 && !p.bare : !blank; // something of its app is on the display
-        // SurfaceFlinger composes the new output on its next frame; name it a little after. Older outputs are no
-        // longer rendered into; the launcher's own copies keep their last frames until it lets them go.
-        handler.postDelayed(() -> {
+        // Named once its first frame is there. Older outputs are no longer rendered into; the launcher's own copies keep
+        // their last frames until it lets them go.
+        output.whenDrawn(handler, () -> {
             if (output == null || output.generation != gen) return;
             state.frameGeneration = gen;
             // panehealth: in the state naming the frame, so it never shows uncovered; a start still held stays covered
@@ -1486,7 +1486,7 @@ final class Pane implements PaneLayers.ProbeListener {
             if ((blank || (after != null && !shows)) && shown && !away && state.phase == PanesContract.PHASE_RUNNING) {
                 check(blank ? "its picture was empty" : after);
             }
-        }, 32L);
+        });
         String waited = !p.waited ? "" : p.bare ? ", still its backdrop alone after the longest wait" : ", once it drew";
         String why = p.kind == PaneLayers.PROBE_CHECK && checkWhy != null ? " (" + checkWhy + ")" : "";
         logger.info("Pane " + key + ": settled " + kindName(p.kind) + why + " in " + p.ageMs() + " ms after " + p.frames
@@ -1825,7 +1825,7 @@ final class Pane implements PaneLayers.ProbeListener {
     private void adopt(PaneLayers.Output target) {
         if (target == null || vd == null) return;
         try {
-            vd.setSurface(target.surface);
+            vd.setSurface(target.target());
         } catch (Throwable t) {
             logger.warn("Pane " + key + ": setSurface failed: " + t);
         }
@@ -1834,6 +1834,7 @@ final class Pane implements PaneLayers.ProbeListener {
             output = target;
         }
         next = null;
+        host.tellDrawing(); // panecopy
     }
 
     /** The launcher shows generation {@code gen} now: older outputs can go. */
@@ -2286,7 +2287,7 @@ final class Pane implements PaneLayers.ProbeListener {
             next = fresh;
         } else if (!parked) {
             try {
-                vd.setSurface(fresh.surface);
+                vd.setSurface(fresh.target());
             } catch (Throwable ignored) {
                 // Retried on the next resize.
             }
@@ -2299,6 +2300,19 @@ final class Pane implements PaneLayers.ProbeListener {
         checkOnShow = true;
         publish();
         updateMirror("a fresh output"); // panesecuremirror
+    }
+
+    /**
+     * panecopy: the screen stopped on this output, which the display rendered straight into, and it was taken away: the
+     * pane goes on in a fresh one, copied now, as after a wake. A parked display gets its fresh one when it wakes.
+     */
+    void renewStraight() {
+        if (vd == null || output == null || parked || away || (output.copied() && (next == null || next.copied()))) return;
+        startProbe(probe != null ? probe.kind : PaneLayers.PROBE_CHECK,
+                PaneLayers.output(layerName(), ++generation, width, height));
+        publish();
+        PaneSurface s = nextSurface();
+        if (s != null) host.sendSurface(this, s);
     }
 
     /**
@@ -2400,6 +2414,14 @@ final class Pane implements PaneLayers.ProbeListener {
         return vd != null;
     }
 
+    /** panecopy: the output this pane's app draws straight into now, also hidden until it parks; null when it does not. */
+    @Nullable
+    PaneLayers.Output drawsStraight() {
+        boolean draws = vd != null && output != null && !output.copied() && !parked && !away && probe == null
+                && (state.phase == PanesContract.PHASE_RUNNING || state.phase == PanesContract.PHASE_LAUNCHING);
+        return draws ? output : null;
+    }
+
     String describe() {
         return key + "#" + id + " d" + displayId + " " + width + "x" + height + "@" + density + " gen " + generation
                 + (width != askedWidth || height != askedHeight ? " (tile " + askedWidth + "x" + askedHeight + ")" : "")
@@ -2407,7 +2429,8 @@ final class Pane implements PaneLayers.ProbeListener {
                 + (plan != null && plan.size != PaneFit.SIZE_AUTO ? " size " + PaneFit.sizeName(plan.size) : "")
                 + (away ? " standing in" : "") + (fixedSize ? " fixed-size" : "") + (projection ? " projection" : "")
                 + (uprightHold ? " upright-hold" : "")
-                + (parked ? " parked" : "") + (mirror.on() ? " secure-mirror" : "") + (shown ? " shown" : " hidden")
+                + (parked ? " parked" : "") + (output != null && output.copied() ? " copied (" + output.copiedFrames() + " frames)" : "")
+                + (mirror.on() ? " secure-mirror" : "") + (shown ? " shown" : " hidden")
                 + (heal.active() ? " healing (" + PaneHeal.name(heal.step()) + ")" : covered() ? " covered" : "")
                 + (watch != null ? " watched" : "") + " "
                 + state;
