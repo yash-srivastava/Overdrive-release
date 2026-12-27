@@ -78,6 +78,9 @@ public class AbrpTelemetryService {
 
     // State
     private volatile boolean running;
+    /** The last charging state that could be read, and when. Only used by collectTelemetry. */
+    private ChargingStateData lastChargingState;
+    private long lastChargingStateAtMs;
     private int consecutiveFailures;
     private long lastUploadTime;
     private long totalUploads;
@@ -210,11 +213,22 @@ public class AbrpTelemetryService {
                     vehicleDataMonitor.getChargingSnapshot();
             BydVehicleData vd = chargingSnapshot != null
                     ? chargingSnapshot.getVehicleData() : null;
-            ChargingStateData chargingState = chargingSnapshot != null
-                    ? chargingSnapshot.getChargingState() : null;
-            boolean isCharging = isChargingForTelemetry(chargingState, vd);
-            boolean accOn = collector.isAccOn();
             long telemetryNowMs = System.currentTimeMillis();
+            ChargingStateData chargingState;
+            boolean isCharging;
+            if (chargingSnapshot != null) {
+                chargingState = chargingSnapshot.getChargingState();
+                isCharging = isChargingForTelemetry(chargingState, vd);
+                lastChargingState = chargingState;
+                lastChargingStateAtMs = telemetryNowMs;
+            } else {
+                // Only to see whether the cable is still in; the other fields stay out without a snapshot.
+                BydVehicleData plug = collector.isInitialized() ? collector.getData() : null;
+                chargingState = ChargingStateData.keepRecent(
+                        lastChargingState, telemetryNowMs - lastChargingStateAtMs, plug);
+                isCharging = isChargingForTelemetry(chargingState, plug);
+            }
+            boolean accOn = collector.isAccOn();
 
             // utc
             payload.put("utc", System.currentTimeMillis() / 1000);

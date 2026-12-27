@@ -1,10 +1,9 @@
-package com.overdrive.app.mqtt;
+package com.overdrive.app.monitor;
 
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 
 import com.overdrive.app.byd.BydVehicleData;
-import com.overdrive.app.monitor.ChargingStateData;
 
 import org.junit.Test;
 
@@ -19,19 +18,19 @@ public class RecentChargingStateTest {
 
     @Test
     public void aReadingThatFailsOnceKeepsTheLastState() {
-        assertSame(last, MqttConnectionManager.recentChargingState(last, 5_000L, gun(2)));
+        assertSame(last, ChargingStateData.keepRecent(last, 5_000L, gun(2)));
     }
 
     @Test
     public void anOldStateIsNotKept() {
-        assertNull(MqttConnectionManager.recentChargingState(last, 30_001L, gun(2)));
-        assertNull(MqttConnectionManager.recentChargingState(last, -1L, gun(2)));
-        assertNull(MqttConnectionManager.recentChargingState(null, 5_000L, gun(2)));
+        assertNull(ChargingStateData.keepRecent(last, 30_001L, gun(2)));
+        assertNull(ChargingStateData.keepRecent(last, -1L, gun(2)));
+        assertNull(ChargingStateData.keepRecent(null, 5_000L, gun(2)));
     }
 
     @Test
     public void anUnpluggedCarIsNotCharging() {
-        assertNull(MqttConnectionManager.recentChargingState(last, 5_000L, gun(1)));
-        assertNull(MqttConnectionManager.recentChargingState(last, 5_000L, null));
+        assertNull(ChargingStateData.keepRecent(last, 5_000L, gun(1)));
+        assertNull(ChargingStateData.keepRecent(last, 5_000L, null));
     }
 }
