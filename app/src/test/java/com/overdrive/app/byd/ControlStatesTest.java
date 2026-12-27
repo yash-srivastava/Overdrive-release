@@ -61,6 +61,20 @@ public class ControlStatesTest {
     }
 
     @Test
+    public void readingsThatDifferFromTheValuesWritten() {
+        assertEquals(1, ControlStates.itacOnOff(0));
+        assertEquals(0, ControlStates.itacOnOff(1));
+        assertEquals(0, ControlStates.itacOnOff(2));
+        assertEquals(ControlStates.UNKNOWN, ControlStates.itacOnOff(-1));
+        assertEquals(1, ControlStates.rainOnOff(1));
+        assertEquals(0, ControlStates.rainOnOff(2));
+        assertEquals("not available", ControlStates.UNKNOWN, ControlStates.rainOnOff(0));
+        assertEquals("comfort", ControlStates.brakeFeel(2));
+        assertEquals("sport", ControlStates.brakeFeel(0));
+        assertNull("not available", ControlStates.brakeFeel(3));
+    }
+
+    @Test
     public void selectsUseTheirOptionWords() {
         assertEquals("standard", ControlStates.option(0, "standard", "high"));
         assertEquals("high", ControlStates.option(2, "standard", "high"));

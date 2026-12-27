@@ -3629,8 +3629,9 @@ public class VehicleControlApiHandler {
             response.put("esp", esp);
             JSONObject itac = new JSONObject();
             itac.put("raw", itacRaw);
-            if (itacRaw == 1) itac.put("on", true);
-            else if (itacRaw == 0) itac.put("on", false);
+            // Inverted as well: 0 = on
+            if (itacRaw == 0) itac.put("on", true);
+            else if (itacRaw == 1) itac.put("on", false);
             response.put("itac", itac);
             HttpResponse.sendJson(out, response.toString());
         } catch (Exception e) {

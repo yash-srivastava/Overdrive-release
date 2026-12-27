@@ -25347,7 +25347,7 @@ public class BydDataCollector {
     /**
      * Current lane-assist mode as app-level {@code 0=Off / 1=LDW / 2=LDP / 3=LDW+LDP},
      * or -1 if unavailable. Reads {@code BYDAutoADASDevice.getLKSMode()} and undoes the
-     * setter's app→MCU mapping (MCU {@code 0→0, 1→1, 4→2, 3→3}). Used for toggle/cycle
+     * setter's app→MCU mapping (MCU {@code 0→0, 1→1, 2 or 4→2, 3→3}). Used for toggle/cycle
      * readback and UI state.
      */
     public int getLaneAssistMode() {
@@ -25361,7 +25361,8 @@ public class BydDataCollector {
             switch (mcu) {
                 case 0: return 0; // Off
                 case 1: return 1; // LDW
-                case 4: return 2; // LDP
+                case 2:           // LDP reads back as 2, although it is written as 4
+                case 4: return 2;
                 case 3: return 3; // LDW + LDP
                 default: return -1;
             }
@@ -26076,9 +26077,9 @@ public class BydDataCollector {
 
     /**
      * Read the raw iTAC state via the setting HAL ({@code SETTING_ITAC_STATE}).
-     * Returns the raw SDK int (typically 1=on / 0=off), or -1 when the read fails /
-     * device is unavailable. Exposed for on-device verification of the iTAC feature
-     * ids before the toggle is trusted (mirrors {@link #getEspState()}).
+     * Returns the raw SDK int (0 = on, like {@link #getEspState()}), or -1 when the read
+     * fails / device is unavailable. Exposed for on-device verification of the iTAC feature
+     * ids before the toggle is trusted.
      */
     public int getItacState() {
         try {
@@ -26090,8 +26091,10 @@ public class BydDataCollector {
     }
 
     private static final long CONTROL_STATES_TTL_MS = 30_000L;
+    private static final long CONTROL_STATES_SETTLE_MS = 30_000L;
     private final Object controlStatesLock = new Object();
-    private org.json.JSONObject controlStates;
+    private org.json.JSONObject drivingStates;
+    private org.json.JSONObject carSettingStates;
     private long controlStatesAtMs;
 
     /**
@@ -26100,45 +26103,61 @@ public class BydDataCollector {
      */
     public void putControlStates(org.json.JSONObject out) {
         if (isDiLink5Vehicle()) return;
-        org.json.JSONObject states;
         synchronized (controlStatesLock) {
             long now = SystemClock.elapsedRealtime();
-            if (controlStates == null || now - controlStatesAtMs >= CONTROL_STATES_TTL_MS) {
-                controlStates = readControlStates();
+            if (carSettingStates == null || now - controlStatesAtMs >= CONTROL_STATES_TTL_MS) {
+                // These modules sleep while the car is off and need a moment after switch-on; a switch
+                // that isn't filled in yet reads like "off". Until then the last states stay.
+                if (com.overdrive.app.monitor.AccMonitor.isAccOn()
+                        && now - com.overdrive.app.monitor.AccMonitor.lastAccOnEdgeElapsedMs()
+                                >= CONTROL_STATES_SETTLE_MS) {
+                    drivingStates = readDrivingStates();
+                }
+                carSettingStates = readCarSettingStates();
                 controlStatesAtMs = now;
             }
-            states = controlStates;
-        }
-        java.util.Iterator<String> keys = states.keys();
-        while (keys.hasNext()) {
-            String key = keys.next();
-            ControlStates.put(out, key, states.opt(key));
+            ControlStates.copy(drivingStates, out);
+            ControlStates.copy(carSettingStates, out);
         }
     }
 
-    private org.json.JSONObject readControlStates() {
+    private org.json.JSONObject readDrivingStates() {
         org.json.JSONObject s = new org.json.JSONObject();
         Object adas = ensureAdasDevice();
         if (adas != null) {
             ControlStates.putAdas(s, id -> BydDeviceHelper.callGetSingle(adas, id),
                     getter -> getterInt(BydDeviceHelper.callGetter(adas, getter)));
             ControlStates.put(s, "lane_assist", ControlStates.inRange(getLaneAssistMode(), 0, 3));
-            ControlStates.put(s, "brake_feel", ControlStates.option(getBrakeFootSense(), "comfort", "sport"));
+            ControlStates.put(s, "brake_feel", ControlStates.brakeFeel(getterInt(
+                    BydDeviceHelper.callGetter(adas, "getBrakeFootSenseState"))));
         }
         if (settingDevice != null) {
-            ControlStates.put(s, "itac", ControlStates.onOff(getItacState()));
+            // Configuration 0 = this car has iTAC; without it the state means nothing.
+            if (BydDeviceHelper.callGetSingle(settingDevice, BydFeatureIds.SETTING_ITAC_CONFIG) == 0
+                    && !isPhevPublic()) {
+                ControlStates.put(s, "itac", ControlStates.itacOnOff(getItacState()));
+            }
             ControlStates.put(s, "regen_level", ControlStates.option(getEnergyFeedback(), "standard", "high"));
             ControlStates.put(s, "steering_mode", ControlStates.option(getSteerAssist(), "comfort", "sport"));
             ControlStates.put(s, "mirror_auto_follow_up", ControlStates.onOff(getterInt(
                     BydDeviceHelper.callGetter(settingDevice, "getAutoExternalRearMirrorFollowUpSwitch"))));
-            // The carsettings tables behind BydCarSettings can be empty or stale; the car's own
-            // settings screen reads these from the vehicle, so prefer that.
+        }
+        return s;
+    }
+
+    /**
+     * The carsettings tables behind BydCarSettings can be empty or stale; the car's own settings
+     * screen reads these from the vehicle, so prefer that.
+     */
+    private org.json.JSONObject readCarSettingStates() {
+        org.json.JSONObject s = new org.json.JSONObject();
+        if (settingDevice != null) {
             ControlStates.put(s, "setting_shut_window_after_locking", ControlStates.onOff(getterInt(
                     BydDeviceHelper.callGetter(settingDevice, "getLockCarRiseWindow"))));
             ControlStates.put(s, "setting_lighting_ambient_brightness", ControlStates.inRange(getterInt(
                     BydDeviceHelper.callGetter(settingDevice, "getIALBrightness", 1)), 0, 10));
         }
-        ControlStates.put(s, "setting_rain_close_window", ControlStates.onOff(getterInt(
+        ControlStates.put(s, "setting_rain_close_window", ControlStates.rainOnOff(getterInt(
                 BydDeviceHelper.callGetter(bodyworkDevice, "getRainCloseWindow"))));
         return s;
     }

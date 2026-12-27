@@ -30,6 +30,21 @@ final class ControlStates {
         return raw == 0 ? 1 : raw == 1 ? 0 : UNKNOWN;
     }
 
+    /** iTAC reads 0 when it is on, although it is switched with 1 on and 2 off. */
+    static int itacOnOff(int raw) {
+        return raw == 0 ? 1 : raw == 1 || raw == 2 ? 0 : UNKNOWN;
+    }
+
+    /** Closing the windows in rain: 1 on, 2 off; 0 is not available. */
+    static int rainOnOff(int raw) {
+        return raw == 1 ? 1 : raw == 2 ? 0 : UNKNOWN;
+    }
+
+    /** 2 comfort, 0 and 1 the firmer ones; 3 is not available. */
+    static String brakeFeel(int raw) {
+        return raw == 2 ? "comfort" : raw == 0 || raw == 1 ? "sport" : null;
+    }
+
     static int inRange(int raw, int min, int max) {
         return raw >= min && raw <= max ? raw : UNKNOWN;
     }
@@ -58,6 +73,16 @@ final class ControlStates {
         put(out, "adas_rcw", warningOnOff(feature.applyAsInt(BydFeatureIds.ADAS_RCW_SWITCH_STATE)));
         put(out, "adas_elka", warningOnOff(feature.applyAsInt(BydFeatureIds.ADAS_ELKA_SWITCH_STATE)));
         put(out, "adas_fcw", inRange(feature.applyAsInt(BydFeatureIds.ADAS_FCW_LEVEL_STATUS), 0, 3));
+    }
+
+    /** Adds everything in {@code from} (null = nothing read yet) to {@code out}. */
+    static void copy(JSONObject from, JSONObject out) {
+        if (from == null) return;
+        java.util.Iterator<String> keys = from.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            put(out, key, from.opt(key));
+        }
     }
 
     static void put(JSONObject out, String key, int value) {
