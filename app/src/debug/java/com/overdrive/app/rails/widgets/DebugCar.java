@@ -784,6 +784,8 @@ public final class DebugCar implements DebugCarHooks {
         o.tripMinutes = drive ? 22 : 52;
         o.tripKwh = drive ? 3.1f : 6.8f;
         o.tripWhPerKm = drive ? 142 : 148;
+        o.tripUsualWhPerKm = 160;
+        o.tripEngine = WidgetsState.NO;
         o.tripAvgKmh = drive ? 58f : 53.3f;
         o.tripTopKmh = drive ? 96 : 104;
         o.tripCost = 2.14f;

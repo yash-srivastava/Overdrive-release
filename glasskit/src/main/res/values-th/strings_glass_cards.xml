@@ -5,6 +5,7 @@
     <string name="glass_card_dc_charging">กำลังชาร์จ DC</string>
     <string name="glass_card_ac_charging">กำลังชาร์จ AC</string>
     <string name="glass_card_plugged_in">เสียบสายชาร์จแล้ว</string>
+    <string name="glass_card_trip">การเดินทาง</string>
     <string name="glass_card_last_trip">การเดินทางล่าสุด</string>
     <string name="glass_card_this_trip">การเดินทางนี้</string>
     <string name="glass_card_drive_live">การขับขี่ขณะนี้</string>

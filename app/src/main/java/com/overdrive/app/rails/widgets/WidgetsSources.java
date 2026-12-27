@@ -114,6 +114,16 @@ final class WidgetsSources {
         out.tripScore = score > 0 ? score : UNKNOWN;
         out.tripSocStart = trip.socStart > 0 ? (int) Math.round(trip.socStart) : UNKNOWN;
         out.tripSocEnd = trip.socEnd > 0 ? (int) Math.round(trip.socEnd) : UNKNOWN;
+        // what the card's word for the consumption goes by, as the trip widget's does (#2749)
+        Boolean engine = trip.engineRan();
+        out.tripEngine = engine == null ? UNKNOWN : engine ? YES : NO;
+        try {
+            com.overdrive.app.trips.RangeEstimator re = tam.getRangeEstimator();
+            Integer usual = re != null ? re.efficiencyBaselineWhPerKm(live != null ? 0L : trip.endTime) : null;
+            if (usual != null) out.tripUsualWhPerKm = usual;
+        } catch (Throwable t) {
+            warnOnce("usual consumption", t);
+        }
         // the speed along a finished trip, from its 1 Hz telemetry: read once per trip
         if (live == null && trip.id != sparkTripId) {
             sparkTripId = trip.id;

@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import androidx.annotation.StringRes
+import com.overdrive.app.overlay.glass.GlassEffBands
 import com.overdrive.app.overlay.glass.GlassUnits
 import com.overdrive.glasskit.GlassDataSource
 import com.overdrive.glasskit.GlassShape
@@ -16,22 +18,34 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// ── Last trip ────────────────────────────────────────────────────────────────────────────────
+// ── Trip ─────────────────────────────────────────────────────────────────────────────────────
 
-/** The last (or live) trip (`tripW`): distance, consumption, a sparkline along the way and its totals. */
+/**
+ * The last (or live) trip (`tripW`): distance, consumption with the trip widget's word for it, a sparkline along the
+ * way and its totals.
+ */
 class TripFace(ctx: Context) : CardFace(ctx) {
     override val parts = GlassDataSource.TRIP
-    override val labelRes = R.string.glass_card_last_trip
+    override val labelRes = R.string.glass_card_trip
     // a finished trip carries its own time ("Today 18:05"); a trip still going is a reading like any other
     override val carReadings: Boolean get() = s?.live == true
 
     private var s: CardTrip? = null
     private val note = CardTxt(24)
+    /** What stands in for [note] where it would run into the card's name: today's trip keeps its time. */
+    private val noteShort = CardTxt(8)
     private val km = CardTxt(8)
     private val eff = CardTxt(8)
     private var kmUnit = "km"
     private var effUnit = "kWh/100"
-    private val foot = arrayOf("", "", "")
+    private val word = CardTxt(24)
+    private var wordTone = Tone.MUTED
+    private val wordP = textPaint()
+    // the bottom line: the time, the energy, the cost, and the energy won back or the top speed
+    private val foot = arrayOf("", "", "", "")
+    private val footW = FloatArray(foot.size)
+    private val footX = FloatArray(foot.size)
+    private var footOn = 0
     private val st = VStack()
     private var iBig = 0
     private var iSpark = 0
@@ -75,6 +89,7 @@ class TripFace(ctx: Context) : CardFace(ctx) {
         }
         type(faint, BOLD, 15f, 0.08f); faint.color = t.ink3
         type(footP, BOLD, 14f, 0.06f); footP.color = t.ink3
+        type(wordP, BOLD, 12.5f, 0.06f)
         linePaint.color = t.accent
         linePaint.strokeWidth = 2.4f * u
         areaPaint.shader = LinearGradient(0f, sparkT, 0f, sparkB, CardColor.alpha(t.glow, .35f), CardColor.clear(t.glow), Shader.TileMode.CLAMP)
@@ -113,25 +128,56 @@ class TripFace(ctx: Context) : CardFace(ctx) {
         effUnit = if (miles) "kWh/100mi" else "kWh/100"
         labelText = str(if (tr.live) R.string.glass_card_this_trip else R.string.glass_card_last_trip).uppercase()
         note.clear()
+        noteShort.clear()
         // "Live" only while the readings are: with core away the trip shows as it was, captioned with its time
         if (tr.live) { if (env.carLive) note.set(str(R.string.glass_card_live).uppercase()) }
         else if (tr.endedMin != NONE) {
             val day = when (tr.endedDaysAgo) { 0 -> str(R.string.glass_card_today); 1 -> str(R.string.glass_card_yesterday); else -> "" }
             note.set((if (day.isEmpty()) CardTxt().hhmm(tr.endedMin).toString() else str(R.string.glass_card_day_at, day, CardTxt().hhmm(tr.endedMin).toString())).uppercase())
+            if (tr.endedDaysAgo == 0) noteShort.hhmm(tr.endedMin)
         }
         km.clear()
         if (tr.kmDeci == NONE) km.add('–') else km.fixed(GlassUnits.dist(tr.kmDeci / 10f, miles), 1)
         eff.clear()
         if (tr.kwh100Deci == NONE) eff.add('–') else eff.fixed(GlassUnits.consumptionValue(tr.kwh100Deci / 10f, miles), 1)
+        val res = wordOf(tr)
+        word.clear()
+        if (res != 0) word.set(str(res).uppercase())
+        wordTone = when (res) {
+            R.string.glass_eff_efficient -> Tone.ACCENT
+            R.string.glass_eff_heavy -> Tone.WARN
+            R.string.glass_eff_very_heavy -> Tone.RED
+            else -> Tone.MUTED
+        }
         foot[0] = if (tr.minutes == NONE) "" else str(R.string.glass_card_minutes, tr.minutes).uppercase()
         foot[1] = if (tr.kwhDeci == NONE) "" else CardTxt().deci(tr.kwhDeci).add(" kWh").toString()
-        foot[2] = when {
+        foot[2] = if (tr.costCents == NONE) "" else CardTxt().money(tr.costCents, tr.currency).toString()
+        foot[3] = when {
             tr.regenKwhDeci != NONE -> str(R.string.glass_card_regen_kwh, CardTxt().deci(tr.regenKwhDeci).toString()).uppercase()
             tr.topKmh != NONE -> str(R.string.glass_card_top_speed, GlassUnits.speed(tr.topKmh.toFloat(), miles).roundToInt(), GlassUnits.speedUnit(miles)).uppercase()
-            tr.costCents != NONE -> CardTxt().money(tr.costCents, tr.currency).toString()
             else -> ""
         }
+        layoutFoot()
         buildSpark()
+    }
+
+    /** The bottom line's figures from edge to edge; of three, the middle one on the card's middle (as the Battery card). */
+    private fun layoutFoot() {
+        for (i in foot.indices) footW[i] = if (foot[i].isEmpty()) 0f else footP.measureText(foot[i])
+        val room = w - pad * 2
+        footOn = footShown(footW, 32f * u, room)
+        val n = Integer.bitCount(footOn)
+        var used = 0f
+        for (i in foot.indices) if (footOn and (1 shl i) != 0) used += footW[i]
+        val gap = if (n > 1) (room - used) / (n - 1) else 0f
+        var x = pad
+        var k = 0
+        for (i in foot.indices) {
+            if (footOn and (1 shl i) == 0) continue
+            footX[i] = if (n == 3 && k == 1) (w - footW[i]) / 2f else x
+            x += footW[i] + gap
+            k++
+        }
     }
 
     override fun describe(): CharSequence = labelText + " " + km + " " + kmUnit
@@ -154,15 +200,15 @@ class TripFace(ctx: Context) : CardFace(ctx) {
                 drawLabel(c, false)
                 val base = h - padY
                 val r = drawBig(c, pad, base, km, kmUnit)
-                if (r + 20f * u + bigWidth(eff, effUnit) < sparkL) drawBig(c, r + 20f * u, base, eff, effUnit)
+                if (r + 20f * u + bigWidth(eff, effUnit) < sparkL) drawEff(c, r + 20f * u, base, sparkL - 20f * u)
                 if (!area.isEmpty) { c.drawPath(area, areaPaint); c.drawPath(line, linePaint) }
             }
             else -> {
                 drawLabel(c, false)
-                drawNote(c, note, false)
+                drawNote(c, if (nameEnd + 12f * u + note.width(faint) <= w - pad) note else noteShort, false)
                 val base = bigBaseline(st.top(iBig), bigSize * u)
                 val r = drawBig(c, pad, base, km, kmUnit)
-                if (r + 34f * u + bigWidth(eff, effUnit) <= w - pad) drawBig(c, r + 34f * u, base, eff, effUnit)
+                if (r + 34f * u + bigWidth(eff, effUnit) <= w - pad) drawEff(c, r + 34f * u, base, w - pad)
                 if (!area.isEmpty) {
                     c.drawPath(area, areaPaint)
                     c.drawPath(line, linePaint)
@@ -172,13 +218,60 @@ class TripFace(ctx: Context) : CardFace(ctx) {
                 }
                 if (iFoot >= 0) {
                     val fb = st.top(iFoot) + 14f * u
-                    // lv2-car2: the middle figure only where all three keep clear of each other (as the Battery card)
-                    val all = footP.measureText(foot[0]) + footP.measureText(foot[1]) + footP.measureText(foot[2])
-                    if (foot[0].isNotEmpty()) c.drawText(foot[0], pad, fb, footP)
-                    if (foot[1].isNotEmpty() && all + 64f * u <= w - pad * 2) c.drawText(foot[1], (w - footP.measureText(foot[1])) / 2f, fb, footP)
-                    if (foot[2].isNotEmpty()) c.drawText(foot[2], w - pad - footP.measureText(foot[2]), fb, footP)
+                    for (i in foot.indices) if (footOn and (1 shl i) != 0) c.drawText(foot[i], footX[i], fb, footP)
                 }
             }
+        }
+    }
+
+    /** The consumption at [x] with its word: a chip after it where that ends before [limit], else small over the unit. */
+    private fun drawEff(c: Canvas, x: Float, base: Float, limit: Float) {
+        val r = drawBig(c, x, base, eff, effUnit)
+        if (word.isEmpty) return
+        val top = base - CAPS * big.textSize
+        val height = min(30f, bigSize * .64f)
+        val right = r + 14f * u + chipWidth(word, null, height)
+        if (right <= limit) {
+            drawChip(c, right, (top + base - height * u) / 2f, word, null, wordTone, height)
+            return
+        }
+        val l = r - unit.measureText(effUnit)
+        if (l + word.width(wordP) > limit) return
+        wordP.color = toneColor(wordTone)
+        word.draw(c, l, top + CAPS * wordP.textSize, wordP)
+    }
+
+    companion object {
+        /** The height of digits and capitals, in em. */
+        private const val CAPS = .71f
+
+        /** What gives way on the bottom line when it gets tight: the energy, then the top speed. */
+        private val FOOT_DROPS = intArrayOf(1, 3)
+
+        /** The word for the trip's consumption, as the trip widget says it (#1605): by the car's usual one; 0 for none. */
+        @StringRes
+        internal fun wordOf(t: CardTrip): Int = when {
+            t.kwh100Deci <= 0 || t.engine == NONE -> 0
+            // petrol covered part of the way, so the electric figure alone can't be judged
+            t.engine == YES -> R.string.glass_eff_engine
+            // tenths of a kWh/100 km are Wh/km
+            else -> GlassEffBands.word(GlassEffBands.band(t.kwh100Deci.toFloat(), GlassEffBands.bounds(t.usualWhPerKm)))
+        }
+
+        /**
+         * Which of the bottom line's figures ([widths], 0 for none) show in [room], [gap] apart, as a mask: all of them,
+         * else without the first of [FOOT_DROPS], and so on. The time and the cost stay.
+         */
+        internal fun footShown(widths: FloatArray, gap: Float, room: Float): Int {
+            var mask = 0
+            for (i in widths.indices) if (widths[i] > 0f) mask = mask or (1 shl i)
+            for (drop in FOOT_DROPS) {
+                var used = -gap
+                for (i in widths.indices) if (mask and (1 shl i) != 0) used += widths[i] + gap
+                if (used <= room) break
+                mask = mask and (1 shl drop).inv()
+            }
+            return mask
         }
     }
 }
