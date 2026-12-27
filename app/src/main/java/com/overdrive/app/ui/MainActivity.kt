@@ -802,7 +802,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
      * The 1-second postDelayed gives ADB / device-id sync time to settle.
      */
     private fun runDaemonStartup(intent: android.content.Intent?, fromOnCreate: Boolean) {
-        val isPostUpdate = com.overdrive.app.updater.UpdateLifecycle
+        val marked = com.overdrive.app.updater.UpdateLifecycle
             .isPostUpdateLaunch(this, intent)
         if (intent?.getBooleanExtra(
                 com.overdrive.app.updater.UpdateLifecycle.EXTRA_POST_UPDATE,
@@ -815,7 +815,7 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
         // Skip the postDelayed boilerplate when called from onNewIntent for
         // a non-post-update intent — daemons are already up from onCreate
         // and re-running initializeOnAppLaunch() in that case just churns.
-        if (!fromOnCreate && !isPostUpdate) {
+        if (!fromOnCreate && !marked) {
             android.util.Log.d("MainActivity",
                 "runDaemonStartup: onNewIntent without post-update marker — no-op")
             return
@@ -857,6 +857,8 @@ open class MainActivity : AppCompatActivity(), com.overdrive.app.overlay.SetupGu
                         }
                     }
 
+                    val isPostUpdate = marked || com.overdrive.app.updater.UpdateLifecycle
+                        .claimManualInstall(this)
                     if (isPostUpdate) {
                         // Watchdog: if hardResetDaemons silently drops its
                         // callback (synchronous throw inside the launcher,
