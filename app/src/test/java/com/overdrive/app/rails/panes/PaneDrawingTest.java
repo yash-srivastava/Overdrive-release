@@ -49,6 +49,13 @@ public class PaneDrawingTest {
     }
 
     @Test
+    public void onlyAndroid12NeedsAFreshLayerOnceTheHomeWasCovered() {
+        assertTrue(PaneLayers.stuckOnceCovered(31));
+        assertTrue(PaneLayers.stuckOnceCovered(32));
+        for (int fine : new int[] {29, 30, 33, 34}) assertFalse("SDK " + fine, PaneLayers.stuckOnceCovered(fine));
+    }
+
+    @Test
     public void whatWasLearnedCountsForTheSameFirmwareOnly() {
         String froze = PaneDrawing.line(PaneFreeze.FROZE, "BYD/x:10/y|1331");
         assertEquals(PaneFreeze.FROZE, PaneDrawing.learned(froze, "BYD/x:10/y|1331"));

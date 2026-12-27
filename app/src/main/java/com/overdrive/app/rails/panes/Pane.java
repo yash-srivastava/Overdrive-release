@@ -1878,6 +1878,9 @@ final class Pane implements PaneLayers.ProbeListener {
         long hidden = now - hiddenSince;
         boolean wasParked = parked;
         wake();
+        if (!wasParked && PaneLayers.stuckOnceCovered(Build.VERSION.SDK_INT)) {
+            renderAnew(probe != null ? probe.kind : PaneLayers.PROBE_CHECK);
+        }
         Runnable held = heldForShown;
         if (held != null) {
             // The start that waited for the pane to show asks now (Android may still hold it a moment: it waits again).
