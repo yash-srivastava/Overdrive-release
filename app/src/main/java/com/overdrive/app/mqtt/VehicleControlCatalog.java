@@ -468,6 +468,10 @@ public final class VehicleControlCatalog {
                         c.put("fan_modes", fans);
                         c.put("fan_mode_command_topic", cmdBase + "/fan_mode/set");
                         c.put("fan_mode_state_topic", baseTopic + "/ac_fan");
+                        // The car reports 0 while the fan is off, which isn't one of the modes.
+                        c.put("fan_mode_state_template",
+                                "{{ value if value | int(0) > 0 else 'None' }}");
+                        c.put("temperature_unit", "C");
                         c.put("current_temperature_topic", baseTopic + "/cabin_temp");
                         break;
                     }
@@ -1478,7 +1482,8 @@ public final class VehicleControlCatalog {
         // battery_hold below for a genuine hold. Any payload commands HEV (3).
         register(select("hold_battery", "Engine Mode (HEV)", "mdi:engine", null, "energy_mode",
                 java.util.Arrays.asList("on"),
-                "{% set m = value | int(-1) %}{{ 'on' if m == 3 else 'off' }}",
+                // "None" is Home Assistant's word for unknown; "off" isn't one of the options.
+                "{% set m = value | int(-1) %}{{ 'on' if m == 3 else 'None' }}",
                 (sub, payload, snap) ->
                     ControlAction.echo(new VehicleCommandRouter.EnergyModeCommand(3), "energy_mode", "hev")));
         // battery_hold: THE REAL SOC-hold lever, as a single one-tap control. Writes both legs of
