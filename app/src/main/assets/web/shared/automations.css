@@ -187,39 +187,74 @@
     padding: 8px;
 }
 
-/* Searchable type picker (createSearchableEnumInput): a text input standing in
-   for the categorized <select>, with a fixed-position results panel on <body>
-   so the card's overflow:hidden cannot clip it. The input mirrors the select
-   box + chevron above so rows keep one visual language. */
-.form-grid .type-picker { position: relative; min-width: 0; }
-.form-grid .type-picker > .type-picker-input {
-    width: 100%;
-    box-sizing: border-box;
-    padding-right: 32px;
-    cursor: text;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 10px center;
+/* Searchable type picker (wrapSearchableEnumInput): the native <select> stays
+   the real field, with a search button beside it opening a fixed-position
+   search list on <body> so the card's overflow:hidden cannot clip it. */
+.form-grid .type-picker {
+    display: flex;
+    align-items: center;
+    min-width: 0;
 }
-.form-grid .type-picker > .type-picker-input:focus {
+/* Inside the flat-row type-selector cell the wrapper takes the dropdown's
+   flex slot (the description icon keeps its own), like the select did. */
+.form-grid .row .inputs > .type-selector > .type-picker {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.form-grid .type-picker > select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+.form-grid .type-picker > .type-picker-search-btn {
+    flex: 0 0 auto;
+    width: 38px;
+    height: 38px;
+    margin-left: 6px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.form-grid .type-picker > .type-picker-search-btn svg { width: 17px; height: 17px; display: block; }
+.form-grid .type-picker > .type-picker-search-btn:hover { color: var(--text-primary); }
+.form-grid .type-picker > .type-picker-search-btn:focus {
     outline: none;
     border-color: var(--brand-primary);
     box-shadow: 0 0 0 2px rgba(0, 212, 170, 0.15);
 }
-/* .invalid sits on the wrapper (the Save gate scans for the class); paint the
-   input inside it, mirroring .form-grid .invalid on a native select. */
-.form-grid .type-picker.invalid > .type-picker-input { border-color: var(--danger); }
+[dir="rtl"] .form-grid .type-picker > .type-picker-search-btn { margin-left: 0; margin-right: 6px; }
 .type-picker-panel {
     position: fixed;
     z-index: 10000;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
     background: var(--bg-surface);
     border: 1px solid var(--border-default);
     border-radius: var(--radius-sm);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-    padding: 4px 0;
     box-sizing: border-box;
+    overflow: hidden;
+}
+.type-picker-panel > .type-picker-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 11px 12px;
+    background: var(--bg-elevated);
+    border: none;
+    border-bottom: 1px solid var(--border-default);
+    color: var(--text-primary);
+    font-size: 14px;
+    font-family: inherit;
+}
+.type-picker-panel > .type-picker-input:focus { outline: none; }
+.type-picker-list {
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 4px 0;
 }
 .type-picker-heading {
     padding: 8px 12px 4px;

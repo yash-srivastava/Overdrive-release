@@ -129,8 +129,11 @@ function escapeHtml(value) {
 // Search text for the type pickers: case- and accent-insensitive, so "camera"
 // finds "Camera" and an unaccented query still matches an accented label.
 function pickerNormalize(text) {
-    return String(text == null ? '' : text).toLowerCase()
-        .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    // Same folding as `norm` in shared/search.js, đ included: NFD leaves đ/Đ
+    // alone (a distinct base letter), so map it explicitly or "do" would miss "Đỗ".
+    let x = String(text == null ? '' : text).toLowerCase();
+    try { x = x.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) {}
+    return x.replace(/đ/g, 'd');
 }
 
 // Every word of the query must appear somewhere in the haystack (label +
@@ -3636,82 +3639,36 @@ BYD.automations = {
         }));
     },
 
-    // Type-to-filter picker for the long categorized catalogues. It stands in for
-    // the native <select> createEnumInput builds for small enums and keeps that
-    // control's contract exactly:
-    //   - the stored value is still the option id, exposed as `.value`;
-    //   - an unset row carries `.invalid` (so Save stays blocked) until a real
-    //     option is picked, and typing a query never clears or sets the value;
-    //   - a stored value the schema no longer offers is shown "(unavailable)" and
-    //     preserved (not invalid, no listener call) until the user picks a real
-    //     option — same as the native path; `strictOptions` instead shows it as
-    //     no-longer-valid and stays invalid;
-    //   - picking fires eventListener(wrapper, value, option) and then a bubbling
-    //     'change', and a pre-selected value fires the listener once at build,
-    //     both mirroring the native select.
-    // Closing without picking (Escape, tap/click/focus elsewhere) restores the
-    // selected label, so a half-typed query can never leak into the form. The
-    // panel is position:fixed on <body> so the card's overflow:hidden cannot clip
-    // it; it re-anchors on scroll/resize (the on-screen keyboard resizes the
-    // viewport) instead of closing under the user's finger. Chrome 58 floor: no
-    // optional chaining, no flex gap, no :has().
-    createSearchableEnumInput(data, defaultValue, eventListener, options) {
+    // Search list for the long categorized catalogues. The native <select> stays
+    // the real field — its value, `.invalid` ("not set yet") state and preserved
+    // "(unavailable)" values keep working exactly as createEnumInput built them —
+    // and picking from the search list simply sets the dropdown and fires its
+    // `change`, so saving and every existing listener see an ordinary selection.
+    // Closing without picking changes nothing. The panel is position:fixed on
+    // <body> so the card's overflow:hidden cannot clip it, and it re-anchors on
+    // scroll/resize (the on-screen keyboard resizes the viewport) instead of
+    // closing under the user's finger. Chrome 58 floor: no optional chaining,
+    // no flex gap, no :has().
+    wrapSearchableEnumInput(selector, options) {
         const self = this;
-        let selected = options.find(o => o.id === defaultValue) || null;
-        let preserved = (!data.strictOptions
-            && defaultValue != null && defaultValue !== '' && !selected);
-        let stale = (data.strictOptions
-            && defaultValue != null && defaultValue !== '' && !selected);
-        let currentValue = selected ? selected.id
-            : ((preserved || stale) ? defaultValue : '');
-
         const wrapper = document.createElement('div');
-        wrapper.classList.add('input', 'enum', 'categorized', 'type-picker');
-        const input = document.createElement('input');
-        input.type = 'text';
-        input.classList.add('type-picker-input');
-        input.placeholder = BYD.i18n.t('automation.picker_search_placeholder');
-        input.setAttribute('autocomplete', 'off');
-        input.setAttribute('autocapitalize', 'none');
-        input.setAttribute('spellcheck', 'false');
-        input.setAttribute('role', 'combobox');
-        input.setAttribute('aria-haspopup', 'listbox');
-        input.setAttribute('aria-expanded', 'false');
-        if (data.label != null && data.label !== '') {
-            input.title = data.label;
-            input.setAttribute('aria-label', data.label);
-        }
-        const panel = document.createElement('div');
-        panel.classList.add('type-picker-panel');
-        panel.setAttribute('role', 'listbox');
-        this._pickerSeq = (this._pickerSeq || 0) + 1;
-        panel.id = 'typePickerPanel' + this._pickerSeq;
-        input.setAttribute('aria-controls', panel.id);
-        wrapper.append(input);
-
-        const displayLabel = () => {
-            if (selected) return self.optionLabel(selected);
-            if (preserved) return defaultValue + ' ' + BYD.i18n.t('automation.option_unavailable');
-            if (stale) return defaultValue + ' ' + BYD.i18n.t('automation.option_invalid_here');
-            return '';
-        };
-        const syncInvalid = () => {
-            wrapper.classList.toggle('invalid', !selected && !preserved);
-        };
+        wrapper.classList.add('type-picker');
+        // Callers treat the returned node as the field (append it, add classes);
+        // proxy .value to the dropdown so it still reads as one.
         Object.defineProperty(wrapper, 'value', {
-            get() { return currentValue; },
-            set(v) {
-                const opt = options.find(o => o.id === v) || null;
-                selected = opt;
-                preserved = false;
-                stale = false;
-                currentValue = opt ? opt.id : (v == null ? '' : v);
-                input.value = displayLabel();
-                syncInvalid();
-            },
+            get() { return selector.value; },
+            set(v) { selector.value = v; },
         });
-        input.value = displayLabel();
-        syncInvalid();
+        const searchBtn = document.createElement('button');
+        searchBtn.type = 'button';
+        searchBtn.classList.add('type-picker-search-btn');
+        searchBtn.title = BYD.i18n.t('automation.picker_search_label');
+        searchBtn.setAttribute('aria-label', BYD.i18n.t('automation.picker_search_label'));
+        searchBtn.setAttribute('aria-haspopup', 'listbox');
+        searchBtn.setAttribute('aria-expanded', 'false');
+        searchBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>';
+        wrapper.append(selector);
+        wrapper.append(searchBtn);
 
         // Grouped once, with each option's search text precomputed: re-sorting and
         // re-labelling the whole catalogue on every keystroke is wasted work on a
@@ -3728,6 +3685,25 @@ BYD.automations = {
             };
         });
 
+        const panel = document.createElement('div');
+        panel.classList.add('type-picker-panel');
+        const searchInput = document.createElement('input');
+        searchInput.type = 'text';
+        searchInput.classList.add('type-picker-input');
+        searchInput.placeholder = BYD.i18n.t('automation.picker_search_placeholder');
+        searchInput.setAttribute('autocomplete', 'off');
+        searchInput.setAttribute('autocapitalize', 'none');
+        searchInput.setAttribute('spellcheck', 'false');
+        searchInput.setAttribute('aria-label', BYD.i18n.t('automation.picker_search_label'));
+        const list = document.createElement('div');
+        list.classList.add('type-picker-list');
+        list.setAttribute('role', 'listbox');
+        this._pickerSeq = (this._pickerSeq || 0) + 1;
+        list.id = 'typePickerList' + this._pickerSeq;
+        searchBtn.setAttribute('aria-controls', list.id);
+        panel.append(searchInput);
+        panel.append(list);
+
         let open = false;
         let flat = [];          // [{option, el}] in render order, for arrow keys
         let highlighted = -1;
@@ -3741,15 +3717,15 @@ BYD.automations = {
             });
             if (scroll && index >= 0 && flat[index]) {
                 const el = flat[index].el;
-                if (el.offsetTop < panel.scrollTop) panel.scrollTop = el.offsetTop;
-                else if (el.offsetTop + el.offsetHeight > panel.scrollTop + panel.clientHeight) {
-                    panel.scrollTop = el.offsetTop + el.offsetHeight - panel.clientHeight;
+                if (el.offsetTop < list.scrollTop) list.scrollTop = el.offsetTop;
+                else if (el.offsetTop + el.offsetHeight > list.scrollTop + list.clientHeight) {
+                    list.scrollTop = el.offsetTop + el.offsetHeight - list.clientHeight;
                 }
             }
         };
 
-        const renderPanel = (query) => {
-            panel.innerHTML = '';
+        const renderList = (query) => {
+            list.innerHTML = '';
             flat = [];
             let firstMatch = -1;
             let selectedIndex = -1;
@@ -3759,27 +3735,27 @@ BYD.automations = {
                 const head = document.createElement('div');
                 head.classList.add('type-picker-heading');
                 head.textContent = group.heading;
-                panel.append(head);
+                list.append(head);
                 for (const item of matches) {
                     const option = item.option;
                     const el = document.createElement('div');
                     el.classList.add('type-picker-option');
                     el.setAttribute('role', 'option');
                     el.textContent = item.label;
-                    if (selected && option.id === selected.id) {
+                    if (option.id === selector.value) {
                         el.classList.add('selected');
                         selectedIndex = flat.length;
                     }
                     if (firstMatch < 0) firstMatch = flat.length;
                     // mousedown (not click) + preventDefault keeps focus in the
-                    // input on desktop; on touch the compatibility mousedown only
-                    // fires after a tap that did not scroll the panel, so dragging
-                    // to scroll never picks the option under the finger.
+                    // search box on desktop; on touch the compatibility mousedown
+                    // only fires after a tap that did not scroll the list, so
+                    // dragging to scroll never picks the option under the finger.
                     el.addEventListener('mousedown', (ev) => {
                         ev.preventDefault();
                         pick(option);
                     });
-                    panel.append(el);
+                    list.append(el);
                     flat.push({ option, el });
                 }
             }
@@ -3787,32 +3763,31 @@ BYD.automations = {
                 const none = document.createElement('div');
                 none.classList.add('type-picker-none');
                 none.textContent = BYD.i18n.t('automation.picker_no_matches');
-                panel.append(none);
+                list.append(none);
             }
             // While filtering, Enter should take the first match; with no query,
-            // highlight the current value so Enter is a no-op re-pick.
-            setHighlight(query ? firstMatch : selectedIndex, false);
-            if (!query && selectedIndex >= 0) setHighlight(selectedIndex, true);
+            // highlight the dropdown's current value so Enter is a no-op re-pick.
+            setHighlight(query ? firstMatch : selectedIndex, !query);
         };
 
         const positionPanel = () => {
             if (!open) return;
-            const rect = input.getBoundingClientRect();
+            const rect = wrapper.getBoundingClientRect();
             const width = Math.min(
-                Math.max(rect.width, 260), window.innerWidth - 16);
+                Math.max(rect.width, 280), window.innerWidth - 16);
             panel.style.width = width + 'px';
             panel.style.left = Math.max(8,
                 Math.min(rect.left, window.innerWidth - width - 8)) + 'px';
             const below = window.innerHeight - rect.bottom - 8;
             const above = rect.top - 8;
-            if (below >= 180 || below >= above) {
+            if (below >= 220 || below >= above) {
                 panel.style.top = (rect.bottom + 4) + 'px';
                 panel.style.bottom = 'auto';
-                panel.style.maxHeight = Math.min(340, Math.max(120, below)) + 'px';
+                list.style.maxHeight = Math.min(320, Math.max(120, below - 52)) + 'px';
             } else {
                 panel.style.top = 'auto';
                 panel.style.bottom = (window.innerHeight - rect.top + 4) + 'px';
-                panel.style.maxHeight = Math.min(340, Math.max(120, above)) + 'px';
+                list.style.maxHeight = Math.min(320, Math.max(120, above - 52)) + 'px';
             }
         };
         const queuePosition = () => {
@@ -3829,28 +3804,29 @@ BYD.automations = {
             if (!wrapper.contains(ev.target) && !panel.contains(ev.target)) closePanel();
         };
         const onScroll = (ev) => {
-            if (ev.target !== panel) queuePosition();
+            if (ev.target !== list) queuePosition();
         };
 
         function openPanel() {
             if (open) return;
             open = true;
             document.body.append(panel);
-            renderPanel('');
+            searchInput.value = '';
+            renderList('');
             positionPanel();
-            input.setAttribute('aria-expanded', 'true');
+            searchBtn.setAttribute('aria-expanded', 'true');
             document.addEventListener('mousedown', onDocumentDown, true);
             document.addEventListener('touchstart', onDocumentDown, true);
             document.addEventListener('focusin', onFocusIn, true);
             document.addEventListener('scroll', onScroll, true);
             window.addEventListener('resize', queuePosition);
+            searchInput.focus();
         }
         function closePanel() {
             if (!open) return;
             open = false;
             panel.remove();
-            input.setAttribute('aria-expanded', 'false');
-            input.value = displayLabel();
+            searchBtn.setAttribute('aria-expanded', 'false');
             document.removeEventListener('mousedown', onDocumentDown, true);
             document.removeEventListener('touchstart', onDocumentDown, true);
             document.removeEventListener('focusin', onFocusIn, true);
@@ -3858,35 +3834,27 @@ BYD.automations = {
             window.removeEventListener('resize', queuePosition);
         }
         function pick(option) {
-            if (selected && option.id === selected.id) { closePanel(); return; }
-            selected = option;
-            preserved = false;
-            stale = false;
-            currentValue = option.id;
-            syncInvalid();
-            input.value = displayLabel();
+            const changed = selector.value !== option.id;
             closePanel();
-            input.value = displayLabel();
-            if (eventListener) eventListener(wrapper, currentValue, option);
-            wrapper.dispatchEvent(new Event('change', { bubbles: true }));
+            if (!changed) return;
+            selector.value = option.id;
+            // The dropdown's own change handler does the rest: .invalid clears,
+            // the row listener rebuilds its variables, and the bubbling change
+            // re-syncs the Save gate — identical to picking in the dropdown.
+            selector.dispatchEvent(new Event('change', { bubbles: true }));
         }
 
-        input.addEventListener('focus', () => {
-            openPanel();
-            input.select();
+        searchBtn.addEventListener('click', () => {
+            if (open) closePanel();
+            else openPanel();
         });
-        input.addEventListener('click', () => {
-            if (!open) { openPanel(); input.select(); }
-        });
-        input.addEventListener('input', () => {
-            openPanel();
-            renderPanel(input.value);
+        searchInput.addEventListener('input', () => {
+            renderList(searchInput.value);
             positionPanel();
         });
-        input.addEventListener('keydown', (ev) => {
+        searchInput.addEventListener('keydown', (ev) => {
             if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
                 ev.preventDefault();
-                if (!open) { openPanel(); input.select(); return; }
                 if (!flat.length) return;
                 const step = ev.key === 'ArrowDown' ? 1 : -1;
                 let next = highlighted + step;
@@ -3894,34 +3862,23 @@ BYD.automations = {
                 if (next >= flat.length) next = 0;
                 setHighlight(next, true);
             } else if (ev.key === 'Enter') {
-                if (open && highlighted >= 0 && flat[highlighted]) {
+                if (highlighted >= 0 && flat[highlighted]) {
                     ev.preventDefault();
                     pick(flat[highlighted].option);
                 }
             } else if (ev.key === 'Escape') {
-                if (open) { ev.preventDefault(); closePanel(); }
+                ev.preventDefault();
+                closePanel();
+                searchBtn.focus();
             } else if (ev.key === 'Tab') {
                 closePanel();
             }
         });
 
-        // Mirror the native select: a pre-selected real option fires the listener
-        // once at build so the row renders its variables; preserved/stale/unset
-        // values fire nothing.
-        if (selected && eventListener) eventListener(wrapper, currentValue, selected);
         return wrapper;
     },
 
     createEnumInput(data, defaultValue, eventListener) {
-        // The long categorized catalogues (trigger / condition / action types, and
-        // the same lists reused by condition groups, nested If/Loop rows, Action
-        // Groups and the flow-action signal picker) get a type-to-filter picker:
-        // scrolling the whole grouped native dropdown to find a known item is the
-        // reported pain. Small enums keep the native <select> exactly as before.
-        const catalog = (data.options || []).filter(o => o && o.id);
-        if (catalog.length > 12 && catalog.some(o => o.category)) {
-            return this.createSearchableEnumInput(data, defaultValue, eventListener, catalog);
-        }
         const selector = document.createElement('select');
         selector.classList.add('input', 'enum');
         // The field name lives in a hidden placeholder <option>, so it disappears the
@@ -4029,6 +3986,15 @@ BYD.automations = {
         };
         selector.addEventListener('change', changeEvent);
         changeEvent();
+        // The long categorized catalogues (trigger / condition / action types, and
+        // the same lists reused by condition groups, nested If/Loop rows, Action
+        // Groups and the flow-action signal picker) also get a search list beside
+        // the dropdown: scrolling the whole grouped list to find a known item is
+        // the reported pain. Short enums (on/off and the like) stay as they are.
+        const catalog = options.filter(o => o && o.id);
+        if (catalog.length > 12 && catalog.some(o => o.category)) {
+            return this.wrapSearchableEnumInput(selector, catalog);
+        }
         return selector;
     },
 
