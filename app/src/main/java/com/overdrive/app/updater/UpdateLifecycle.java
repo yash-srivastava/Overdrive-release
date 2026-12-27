@@ -76,8 +76,8 @@ public final class UpdateLifecycle {
     }
 
     /**
-     * True once after an APK was installed over this app by hand. DiLink 3 blocks MY_PACKAGE_REPLACED then, so none
-     * of the markers above is set and the previous version's daemons keep running. Waits for a parked car, because the
+     * True once after an APK was installed over this app by hand. DiLink 3 often blocks MY_PACKAGE_REPLACED then, so
+     * none of the markers above is set and the previous version's daemons keep running. Waits for a parked car: the
      * reset stops the dashcam for about a minute. For MainActivity only: the keep-alive service must not hold the
      * daemons back for a reset that comes when the app is opened. Asks the daemon, so not on the main thread.
      */
