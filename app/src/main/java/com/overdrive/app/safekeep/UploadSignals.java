@@ -83,6 +83,7 @@ public final class UploadSignals {
         public boolean devView;
         /** OverDrive steps back (BYD's camera view, the ACC-on start-up): clips wait as for the views above. */
         public boolean priorityHeld;
+        /** Claimed Sentry start or recording; motion candidates alone do not qualify. */
         public boolean eventActive;
         public boolean writing;
         public long writerLagMs;
@@ -304,7 +305,7 @@ public final class UploadSignals {
             GpuSurveillancePipeline p = CameraDaemon.getGpuPipeline();
             if (p != null) {
                 SurveillanceEngineGpu sentry = p.getSentry();
-                s.eventActive = sentry != null && sentry.hasActiveMotion();
+                s.eventActive = sentry != null && sentry.isRecordingOrStarting();
                 s.drops = readEncoder(s, p.getRecordingEncoder(), now);
             }
         } catch (Throwable ignored) {

@@ -63,7 +63,9 @@ public final class Governor {
                 || (lastOemDrops >= 0 && s.oemDrops > 0 && s.oemDrops != lastOemDrops);
         lastDrops = s.drops;
         lastOemDrops = s.oemDrops;
-        if (s.eventActive && (!eventWasActive || (s.writing && !wasWriting))) {
+        if (!s.eventActive) {
+            eventStartedAtElapsed = -1L;
+        } else if (!eventWasActive || (s.writing && !wasWriting)) {
             eventStartedAtElapsed = nowElapsed;
         }
         eventWasActive = s.eventActive;

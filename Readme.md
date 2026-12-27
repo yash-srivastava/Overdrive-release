@@ -95,7 +95,8 @@ Enable your preferred tunnel (Zrok, Cloudflared or Tailscale).
 ### SafeKeep backups
 
 SafeKeep can upload fresh, resumable queued clips during healthy Sentry recording, subject to the
-existing upload rules and limits. Media waits about 10 seconds after event start; pre-record
+existing upload rules and limits. Unconfirmed motion candidates alone do not pause media uploads.
+Media waits up to about 10 seconds after event start, while the event remains active; pre-record
 flushes, recorder close/finalization, lag, muxer backlog or dropped entries pause uploads until
 recovery. While queued work waits on the recorder or an active event, SafeKeep rechecks about
 every 5 seconds for the first 2 minutes, then at its normal pace. Short recorder holds keep an
