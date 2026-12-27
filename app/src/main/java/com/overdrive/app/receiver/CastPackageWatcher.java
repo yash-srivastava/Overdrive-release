@@ -41,43 +41,139 @@ import com.overdrive.app.daemon.CameraDaemon;
  * MUST be registered at runtime on the daemon's app context — a manifest-declared receiver
  * for {@code PACKAGE_REMOVED} does not fire on API 26+ (implicit-broadcast restrictions).
  * {@link #register(Context)} / {@link #unregister(Context)} are called from CameraDaemon
- * startup / shutdown. No-op if the context is null (headless daemon).
+ * startup / shutdown. If the headless daemon context cannot register broadcasts, a periodic
+ * polling fallback checks the active cast and persisted auto-start package instead.
  */
 public final class CastPackageWatcher extends BroadcastReceiver {
 
     private static final String TAG = "CastPackageWatcher";
+    private static final long FALLBACK_POLL_INTERVAL_MS = 15_000L;
+    // Package updates briefly remove the old install before adding the replacement.
+    private static final long REMOVAL_CONFIRMATION_MS = 2 * 60_000L;
     private static volatile CastPackageWatcher instance;
+    private static volatile java.util.concurrent.ScheduledExecutorService fallbackPoller;
+    private static final java.util.concurrent.ConcurrentMap<String, Long> missingSince =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<String> handledRemovals =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private CastPackageWatcher() {}
 
     /** Register on the daemon app context. Idempotent; no-op if ctx is null or already registered. */
     public static synchronized void register(Context ctx) {
         if (ctx == null) { CameraDaemon.log(TAG + ": no app context — not registering"); return; }
-        if (instance != null) return;
+        if (instance != null || fallbackPoller != null) return;
+        Context appContext = ctx;
         try {
+            Context applicationContext = ctx.getApplicationContext();
+            if (applicationContext != null) appContext = applicationContext;
             CastPackageWatcher r = new CastPackageWatcher();
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
             filter.addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED);
             filter.addDataScheme("package");
-            ctx.getApplicationContext().registerReceiver(r, filter);
+            appContext.registerReceiver(r, filter);
             instance = r;
             CameraDaemon.log(TAG + ": registered (PACKAGE_REMOVED / FULLY_REMOVED)");
         } catch (Throwable t) {
             CameraDaemon.log(TAG + ": register failed: " + t.getMessage());
+            startFallbackPolling(appContext);
         }
+    }
+
+    private static synchronized void startFallbackPolling(Context ctx) {
+        if (ctx == null || fallbackPoller != null) return;
+        try {
+            fallbackPoller = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(task -> {
+                Thread thread = new Thread(task, "CastPkgPoller");
+                thread.setDaemon(true);
+                return thread;
+            });
+            fallbackPoller.scheduleWithFixedDelay(() -> pollTrackedPackages(ctx),
+                    0L, FALLBACK_POLL_INTERVAL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            CameraDaemon.log(TAG + ": package-removal polling fallback active");
+        } catch (Throwable t) {
+            stopFallbackPolling();
+            CameraDaemon.log(TAG + ": package-removal polling fallback failed: " + t.getMessage());
+        }
+    }
+
+    private static synchronized void stopFallbackPolling() {
+        java.util.concurrent.ScheduledExecutorService poller = fallbackPoller;
+        fallbackPoller = null;
+        missingSince.clear();
+        handledRemovals.clear();
+        if (poller != null) poller.shutdownNow();
     }
 
     /** Unregister on daemon shutdown. Best-effort; never throws. */
     public static synchronized void unregister(Context ctx) {
+        stopFallbackPolling();
         CastPackageWatcher r = instance;
-        if (r == null || ctx == null) return;
+        if (r == null) return;
         try {
-            ctx.getApplicationContext().unregisterReceiver(r);
+            if (ctx != null) {
+                Context appContext = ctx.getApplicationContext();
+                if (appContext == null) appContext = ctx;
+                appContext.unregisterReceiver(r);
+            }
         } catch (Throwable ignored) {
         } finally {
             instance = null;
         }
+    }
+
+    private static void pollTrackedPackages(Context ctx) {
+        if (fallbackPoller == null) return;
+        try {
+            java.util.Set<String> tracked = new java.util.HashSet<>();
+            String castPkg = com.overdrive.app.launcher.ClusterCast.getCastPackage();
+            if (castPkg != null && !castPkg.isEmpty()) tracked.add(castPkg);
+            org.json.JSONObject config = com.overdrive.app.config.UnifiedConfigManager.loadConfig();
+            org.json.JSONObject projection = config != null ? config.optJSONObject("projection") : null;
+            String autoStartPkg = projection != null ? projection.optString("autoStartPackage", "") : "";
+            if (!autoStartPkg.isEmpty()) tracked.add(autoStartPkg);
+
+            long now = android.os.SystemClock.elapsedRealtime();
+            for (String pkg : tracked) {
+                if (fallbackPoller == null) return;
+                Boolean installed = isPackageInstalled(ctx, pkg);
+                if (installed == null) continue;
+                if (installed) {
+                    Long missingAt = missingSince.remove(pkg);
+                    if (missingAt != null || handledRemovals.remove(pkg)) handleRemoval(pkg, true);
+                } else if (!handledRemovals.contains(pkg)) {
+                    Long missingAt = missingSince.putIfAbsent(pkg, now);
+                    if (missingAt != null && removalGraceElapsed(missingAt, now)
+                            && missingSince.remove(pkg, missingAt)) {
+                        handledRemovals.add(pkg);
+                        CameraDaemon.log(TAG + ": confirmed package removal " + pkg
+                                + " via polling fallback");
+                        handleRemoval(pkg, false);
+                    }
+                }
+            }
+            missingSince.keySet().retainAll(tracked);
+            handledRemovals.retainAll(tracked);
+        } catch (Throwable t) {
+            CameraDaemon.log(TAG + ": package-removal polling failed: " + t.getMessage());
+        }
+    }
+
+    private static Boolean isPackageInstalled(Context ctx, String pkg) {
+        try {
+            ctx.getPackageManager().getApplicationInfo(pkg, 0);
+            return Boolean.TRUE;
+        } catch (android.content.pm.PackageManager.NameNotFoundException gone) {
+            return Boolean.FALSE;
+        } catch (Throwable unavailable) {
+            // An unreadable package state is not proof of an uninstall; retry next tick.
+            return null;
+        }
+    }
+
+    static boolean removalGraceElapsed(long missingSinceMs, long nowMs) {
+        return nowMs >= missingSinceMs && nowMs - missingSinceMs >= REMOVAL_CONFIRMATION_MS;
     }
 
     @Override
