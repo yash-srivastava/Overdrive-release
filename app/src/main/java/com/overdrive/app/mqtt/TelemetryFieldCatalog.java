@@ -38,7 +38,9 @@ public final class TelemetryFieldCatalog {
     static final List<String> CONTROL_STATE_KEYS = Collections.unmodifiableList(Arrays.asList(
             "esp_state", "itac", "lane_assist", "adas_bsd", "adas_tsr", "adas_rcta", "adas_fcta",
             "adas_tla", "adas_dow", "adas_rcw", "adas_islc", "adas_elka", "adas_rctb", "adas_fctb",
-            "adas_aeb", "adas_fcw", "mirror_auto_follow_up", "regen_level", "steering_mode", "brake_feel"));
+            "adas_aeb", "adas_fcw", "mirror_auto_follow_up", "regen_level", "steering_mode", "brake_feel",
+            "windows_position", "seat_heat_driver", "seat_heat_passenger", "seat_vent_driver",
+            "seat_vent_passenger"));
 
     /** Immutable metadata for a single telemetry key. */
     public static final class Field {
@@ -216,7 +218,8 @@ public final class TelemetryFieldCatalog {
         // Published (normalized 1/0) for the steering_heat control switch's state topic;
         // do not also create a duplicate read-only sensor entity.
         add("steering_wheel_heat", "Steering Wheel Heating State", NONE, null, null, null, null, true, 0);
-        // Likewise: states of controls in VehicleControlCatalog (BydDataCollector.putControlStates).
+        // Likewise: states of controls in VehicleControlCatalog (BydDataCollector.putControlStates and
+        // MqttPublisherService.withArraySlots).
         for (String key : CONTROL_STATE_KEYS) add(key, prettify(key), NONE, null, null, null, null, true, 0);
 
         // ---------- Bodywork ----------
