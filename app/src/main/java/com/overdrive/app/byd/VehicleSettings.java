@@ -9,8 +9,9 @@ import java.util.List;
  * Settings from the car's own settings screens, read and written through the vehicle SDK.
  *
  * <p>Cars differ in which of these they have, so nothing here is tied to a model or DiLink version:
- * a setting is offered once the car answers with a value this table knows and doesn't report the
- * feature as missing. The table only holds what the car can't tell us, the meaning of each value.
+ * a setting is offered once the car answers with a value this table knows. Where 0 is one of those
+ * values it proves nothing, so the car must also say it has the setting. The table only holds what the
+ * car can't tell us, the meaning of each value.
  */
 public final class VehicleSettings {
 
@@ -30,6 +31,8 @@ public final class VehicleSettings {
         /** The car's value for each option; for a switch, off then on. Null for a NUMBER. */
         private final int[] raw;
         String feature;
+        /** Setting-device getter that returns 1 when the car has the setting. */
+        String fitted;
         String getter, setter;
         int readId, writeId;
         boolean charging;
@@ -45,6 +48,7 @@ public final class VehicleSettings {
         private Setting ids(int read, int write) { readId = read; writeId = write; return this; }
         /** Name for the SDK's hasFeature; only set where it was seen to match the car's screen. */
         private Setting feature(String name) { feature = name; return this; }
+        private Setting fittedIf(String getter) { fitted = getter; return this; }
         private Setting onChargingDevice() { charging = true; return this; }
 
         public String stateKey() { return "setting_" + key; }
@@ -58,9 +62,9 @@ public final class VehicleSettings {
             return null;
         }
 
-        /** As {@link #decode}, but null too when the car says it lacks the feature (hasFeature 0). */
-        Object decodeIfPresent(int value, int hasFeature) {
-            return feature != null && hasFeature == 0 ? null : decode(value);
+        /** As {@link #decode}, but null too when the car lacks the setting (hasFeature 0, or not fitted). */
+        Object decodeIfPresent(int value, int hasFeature, boolean isFitted) {
+            return !isFitted || feature != null && hasFeature == 0 ? null : decode(value);
         }
 
         /** The value to send for an option index (switch: 0 off, 1 on) or a number; null if out of range. */
@@ -80,31 +84,32 @@ public final class VehicleSettings {
     private static List<Setting> build() {
         List<Setting> r = new ArrayList<>();
         r.add(onOff("lock_while_driving", "Auto Lock while Driving", "mdi:car-door-lock", 0)
-                .methods("OverspeedLockingState").feature("OverspeedLocking"));
+                .methods("OverspeedLockingState").fittedIf("getAutoLock"));
         r.add(select("remote_unlock", "Remote Unlock", "mdi:car-key",
-                new String[]{"all doors", "driver door"}, 0, 1).methods("RemoteCtlUnlockingState"));
+                new String[]{"all doors", "driver door"}, 0, 1).methods("RemoteCtlUnlockingState")
+                .fittedIf("getUnlockSettingOnlineState"));
         r.add(onOff("fob_close_windows", "Key Fob Hold Closes Windows", "mdi:car-key", 0)
-                .methods("RemoteControlUpwindowState"));
+                .methods("RemoteControlUpwindowState").fittedIf("getRemoteControlUpwindow"));
         r.add(onOff("fob_open_windows", "Key Fob Hold Opens Windows", "mdi:car-key", 0)
-                .methods("RemoteControlDownwindowState"));
+                .methods("RemoteControlDownwindowState").fittedIf("getRemoteControlDownwindow"));
         r.add(onOff("handle_close_windows", "Door Button Hold Closes Windows", "mdi:car-door", 0)
-                .methods("MicroSwitchLockWindowState"));
+                .methods("MicroSwitchLockWindowState").fittedIf("getLPSwitchUpwindow"));
         r.add(onOff("handle_open_windows", "Door Button Hold Opens Windows", "mdi:car-door", 0)
-                .methods("LongPressUnlockWindow"));
+                .methods("LongPressUnlockWindow").fittedIf("getLPSwitchDownwindow"));
         r.add(select("handle_auto_fold", "Door Handle Auto Fold", "mdi:car-door",
                 new String[]{"off", "2 min", "5 min", "10 min"}, 1, 2, 3, 4).methods("HandleAutoResetTime"));
         r.add(number("tailgate_height", "Tailgate Opening Height", "mdi:car-back", 15, 100, 1, "%")
                 .methods("BackDoorOpenedHeight").feature("BackDoor"));
         r.add(number("headlights_after_exit", "Headlights after Exit", "mdi:car-light-high", 0, 60, 10, "s")
-                .methods("BackHomeLightDelayValue"));
+                .methods("BackHomeLightDelayValue").fittedIf("getHomeLightTime"));
         r.add(number("headlights_before_entry", "Headlights before Entry", "mdi:car-light-high", 0, 60, 10, "s")
-                .methods("LeftHomeLightDelayValue"));
+                .methods("LeftHomeLightDelayValue").fittedIf("getLeaveHomeLightTime"));
         r.add(onOff("auto_wiper", "Auto Wiper", "mdi:wiper", 2)
                 .methods("AutoRainWiperState").feature("AutoRainWiper"));
         r.add(onOff("mirror_tilt_reversing", "Mirror Tilt while Reversing", "mdi:car-side", 0)
-                .methods("RearViewMirrorFlip"));
+                .methods("RearViewMirrorFlip").fittedIf("getRearMirrorFlip"));
         r.add(onOff("seat_auto_return", "Automatic Driver Seat", "mdi:car-seat", 0)
-                .methods("DriverSeatAutoReturn"));
+                .methods("DriverSeatAutoReturn").fittedIf("getDriverSeatBack"));
         r.add(onOff("auto_power_on", "Auto Power On", "mdi:power", 2)
                 .ids(BydFeatureIds.SETTING_AUTO_POWER_ON, BydFeatureIds.SETTING_AUTO_POWER_ON_SET));
         r.add(onOff("auto_power_off", "Auto Power Off", "mdi:power", 2)

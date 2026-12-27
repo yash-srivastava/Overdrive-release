@@ -26152,8 +26152,10 @@ public class BydDataCollector {
     private org.json.JSONObject readCarSettingStates() {
         org.json.JSONObject s = new org.json.JSONObject();
         if (settingDevice != null) {
-            ControlStates.put(s, "setting_shut_window_after_locking", ControlStates.onOff(getterInt(
-                    BydDeviceHelper.callGetter(settingDevice, "getLockCarRiseWindow"))));
+            if (carHas("getLockUpwindow")) {
+                ControlStates.put(s, "setting_shut_window_after_locking", ControlStates.onOff(getterInt(
+                        BydDeviceHelper.callGetter(settingDevice, "getLockCarRiseWindow"))));
+            }
             ControlStates.put(s, "setting_lighting_ambient_brightness", ControlStates.inRange(getterInt(
                     BydDeviceHelper.callGetter(settingDevice, "getIALBrightness", 1)), 0, 10));
         }
@@ -26176,15 +26178,7 @@ public class BydDataCollector {
     public void putVehicleSettings(org.json.JSONObject out) {
         synchronized (vehicleSettingsLock) {
             refreshVehicleSettings();
-            java.util.Iterator<String> keys = vehicleSettings.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                try {
-                    out.put(key, vehicleSettings.opt(key));
-                } catch (org.json.JSONException ignored) {
-                    // a non-null key with an Integer or String value cannot throw
-                }
-            }
+            ControlStates.copy(vehicleSettings, out);
         }
     }
 
@@ -26204,26 +26198,25 @@ public class BydDataCollector {
         if (!isDiLink5Vehicle()) {
             for (VehicleSettings.Setting setting : VehicleSettings.all()) {
                 Object value = setting.decodeIfPresent(readVehicleSetting(setting),
-                        probeFeatureState(settingDevice, setting.feature));
+                        probeFeatureState(settingDevice, setting.feature), setting.fitted == null
+                                || carHas(setting.fitted));
                 if (value == null) continue;
                 presentVehicleSettings.add(setting.key);
-                try {
-                    fresh.put(setting.stateKey(), value);
-                } catch (org.json.JSONException ignored) {
-                    // as above
-                }
+                ControlStates.put(fresh, setting.stateKey(), value);
             }
         }
         vehicleSettings = fresh;
         vehicleSettingsAtMs = now;
     }
 
+    /** Asks one of the setting device's "is it fitted" getters; only 1 means yes. */
+    private boolean carHas(String getter) {
+        return getterInt(BydDeviceHelper.callGetter(settingDevice, getter)) == 1;
+    }
+
     private int readVehicleSetting(VehicleSettings.Setting setting) {
         Object device = setting.charging ? chargingDevice : settingDevice;
-        if (setting.getter != null) {
-            Object value = BydDeviceHelper.callGetter(device, setting.getter);
-            return value instanceof Number ? ((Number) value).intValue() : BydVehicleData.UNAVAILABLE;
-        }
+        if (setting.getter != null) return getterInt(BydDeviceHelper.callGetter(device, setting.getter));
         return BydFeatureIds.isResolved(setting.readId)
                 ? BydDeviceHelper.callGetSingle(device, setting.readId) : BydVehicleData.UNAVAILABLE;
     }

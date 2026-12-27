@@ -1,6 +1,7 @@
 package com.overdrive.app.byd;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -28,11 +29,18 @@ public class VehicleSettingsTest {
     @Test
     public void aFeatureTheCarDeniesIsLeftOutButAnUnknownAnswerIsNot() {
         VehicleSettings.Setting wiper = get("auto_wiper");
-        assertNull(wiper.decodeIfPresent(1, 0));
-        assertEquals(1, wiper.decodeIfPresent(1, 1));
-        assertEquals(1, wiper.decodeIfPresent(1, -1));
-        // No feature name to ask about, so a zero there means nothing.
-        assertEquals(1, get("fob_close_windows").decodeIfPresent(1, 0));
+        assertNull(wiper.decodeIfPresent(1, 0, true));
+        assertEquals(1, wiper.decodeIfPresent(1, 1, true));
+        assertEquals(1, wiper.decodeIfPresent(1, -1, true));
+    }
+
+    @Test
+    public void aSettingTheCarDoesNotHaveIsNotShownAsOff() {
+        assertNull(get("fob_open_windows").decodeIfPresent(0, -1, false));
+        assertEquals(0, get("fob_open_windows").decodeIfPresent(0, -1, true));
+        for (VehicleSettings.Setting s : VehicleSettings.all()) {
+            if (s.decode(0) != null) assertNotNull(s.key + " accepts 0 without a fitted check", s.fitted);
+        }
     }
 
     @Test
