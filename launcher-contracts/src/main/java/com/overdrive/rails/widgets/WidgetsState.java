@@ -173,6 +173,16 @@ public final class WidgetsState implements Parcelable {
     public int tripSparkKind;
     public final float[] tripSpark = new float[SPARK_MAX];
     public int tripSparkCount;
+    /**
+     * Appended to TRIP (#2749): the car's usual consumption, which the trip's own is judged by ("Heavy"), as the trip
+     * widget does; UNKNOWN with too few trips yet, or from an older core.
+     */
+    public int tripUsualWhPerKm;
+    /**
+     * Appended to TRIP (#2749): YES when a hybrid's engine ran, so the electric figures cover only part of the way; NO
+     * for an electric trip; UNKNOWN when it wasn't captured, or from an older core.
+     */
+    public int tripEngine;
 
     // ── CHARGE: the open charging session ────────────────────────────────────────────────────────────────────────
     public int chargeActive;
@@ -383,7 +393,7 @@ public final class WidgetsState implements Parcelable {
             tripLive = UNKNOWN; tripStartMs = 0L; tripEndMs = 0L; tripKm = Float.NaN; tripMinutes = UNKNOWN;
             tripKwh = Float.NaN; tripWhPerKm = UNKNOWN; tripAvgKmh = Float.NaN; tripTopKmh = UNKNOWN;
             tripCost = Float.NaN; tripCurrency = null; tripScore = UNKNOWN; tripSocStart = UNKNOWN; tripSocEnd = UNKNOWN;
-            tripSparkKind = SPARK_NONE; tripSparkCount = 0;
+            tripSparkKind = SPARK_NONE; tripSparkCount = 0; tripUsualWhPerKm = UNKNOWN; tripEngine = UNKNOWN;
         }
         if ((sections & SECTION_CHARGE) != 0) {
             chargeActive = UNKNOWN; chargePlugged = UNKNOWN; chargeDc = UNKNOWN; chargeStartMs = 0L;
@@ -468,6 +478,7 @@ public final class WidgetsState implements Parcelable {
             tripSocStart = o.tripSocStart; tripSocEnd = o.tripSocEnd; tripSparkKind = o.tripSparkKind;
             tripSparkCount = o.tripSparkCount;
             System.arraycopy(o.tripSpark, 0, tripSpark, 0, SPARK_MAX);
+            tripUsualWhPerKm = o.tripUsualWhPerKm; tripEngine = o.tripEngine;
         }
         if ((sections & SECTION_CHARGE) != 0) {
             chargeActive = o.chargeActive; chargePlugged = o.chargePlugged; chargeDc = o.chargeDc;
@@ -580,7 +591,8 @@ public final class WidgetsState implements Parcelable {
                 || !same(tripAvgKmh, o.tripAvgKmh) || tripTopKmh != o.tripTopKmh || !same(tripCost, o.tripCost)
                 || !Objects.equals(tripCurrency, o.tripCurrency) || tripScore != o.tripScore
                 || tripSocStart != o.tripSocStart || tripSocEnd != o.tripSocEnd || tripSparkKind != o.tripSparkKind
-                || !same(tripSpark, tripSparkCount, o.tripSpark, o.tripSparkCount)) {
+                || !same(tripSpark, tripSparkCount, o.tripSpark, o.tripSparkCount)
+                || tripUsualWhPerKm != o.tripUsualWhPerKm || tripEngine != o.tripEngine) {
             mask |= SECTION_TRIP;
         }
         if (chargeActive != o.chargeActive || chargePlugged != o.chargePlugged || chargeDc != o.chargeDc
@@ -852,6 +864,7 @@ public final class WidgetsState implements Parcelable {
                 p.writeInt(tripTopKmh); p.writeFloat(tripCost); p.writeString(tripCurrency); p.writeInt(tripScore);
                 p.writeInt(tripSocStart); p.writeInt(tripSocEnd); p.writeInt(tripSparkKind);
                 WidgetParcels.writeFloats(p, tripSpark, tripSparkCount);
+                p.writeInt(tripUsualWhPerKm); p.writeInt(tripEngine);
                 break;
             case SECTION_CHARGE:
                 p.writeInt(chargeActive); p.writeInt(chargePlugged); p.writeInt(chargeDc); p.writeLong(chargeStartMs);
@@ -1004,6 +1017,7 @@ public final class WidgetsState implements Parcelable {
                 tripSocStart = WidgetParcels.readInt(p, end, u); tripSocEnd = WidgetParcels.readInt(p, end, u);
                 tripSparkKind = WidgetParcels.readInt(p, end, SPARK_NONE);
                 tripSparkCount = WidgetParcels.readFloats(p, end, tripSpark);
+                tripUsualWhPerKm = WidgetParcels.readInt(p, end, u); tripEngine = WidgetParcels.readInt(p, end, u);
                 break;
             case SECTION_CHARGE:
                 chargeActive = WidgetParcels.readInt(p, end, u); chargePlugged = WidgetParcels.readInt(p, end, u);

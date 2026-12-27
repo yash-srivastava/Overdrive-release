@@ -5,6 +5,7 @@
     <string name="glass_card_dc_charging">Зарядка DC</string>
     <string name="glass_card_ac_charging">Зарядка AC</string>
     <string name="glass_card_plugged_in">Кабель подключён</string>
+    <string name="glass_card_trip">Поездка</string>
     <string name="glass_card_last_trip">Последняя поездка</string>
     <string name="glass_card_this_trip">Текущая поездка</string>
     <string name="glass_card_drive_live">Показатели поездки</string>
