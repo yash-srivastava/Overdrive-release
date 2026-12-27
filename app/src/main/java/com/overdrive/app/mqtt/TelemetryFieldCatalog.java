@@ -283,6 +283,8 @@ public final class TelemetryFieldCatalog {
         add("hood_open",    "Hood",             BINARY, "door", null, null, null, false, 0);
         add("trunk_open",   "Trunk",            BINARY, "door", null, null, null, false, 0);
         add("locked",    "Lock",  BINARY, "lock", null, null, null, false, 0);
+        add("sentry_enabled", "Sentry",       BINARY, null, null, null, "mdi:shield-car",  false, 0);
+        add("sentry_armed",   "Sentry Armed", BINARY, null, null, null, "mdi:shield-lock", false, 0);
 
         // ---------- Arrays / time: present but not mapped to entities ----------
         add("door_lock",            "Door Lock",            NONE, null, null, null, null, true, 0);

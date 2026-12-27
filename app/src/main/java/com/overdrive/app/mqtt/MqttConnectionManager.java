@@ -1128,6 +1128,7 @@ public class MqttConnectionManager {
             // door_open / locked — live reads that work parked; unknown stays an explicit null.
             payload.put("door_open", sampleDoorOpen(collector));
             putDoors(payload, lastDoorStates, doorsSeen);
+            putSentry(payload);
             int[] cloudLocks = freshCloudLocks();
             payload.put("locked", resolveLocked(debouncedOtaLock(collector),
                     cloudLocks != null && isRightHandDrive(), cloudLocks));
@@ -1671,6 +1672,17 @@ public class MqttConnectionManager {
             lastDoorOpen = JSONObject.NULL;
         }
         return lastDoorOpen;
+    }
+
+    /** Sentry's setting, and whether it is watching now: the cameras run and its detector is active. */
+    private static void putSentry(JSONObject payload) throws org.json.JSONException {
+        boolean enabled = com.overdrive.app.config.UnifiedConfigManager.isSurveillanceEnabled();
+        com.overdrive.app.surveillance.GpuSurveillancePipeline p =
+                com.overdrive.app.daemon.CameraDaemon.getGpuPipeline();
+        boolean watching = p != null && p.isRunning() && p.isSurveillanceMode()
+                && p.getSentry() != null && p.getSentry().isActive();
+        payload.put("sentry_enabled", enabled ? 1 : 0);
+        payload.put("sentry_armed", enabled && watching ? 1 : 0);
     }
 
     private static final String[] DOOR_KEYS = {
