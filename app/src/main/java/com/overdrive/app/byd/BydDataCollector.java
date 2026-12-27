@@ -26075,19 +26075,23 @@ public class BydDataCollector {
         synchronized (controlStatesLock) {
             long now = SystemClock.elapsedRealtime();
             if (carSettingStates == null || now - controlStatesAtMs >= CONTROL_STATES_TTL_MS) {
-                // These modules sleep while the car is off and need a moment after switch-on; a switch
-                // that isn't filled in yet reads like "off". Until then the last states stay.
-                if (com.overdrive.app.monitor.AccMonitor.isAccOn()
-                        && now - com.overdrive.app.monitor.AccMonitor.lastAccOnEdgeElapsedMs()
-                                >= CONTROL_STATES_SETTLE_MS) {
-                    drivingStates = readDrivingStates();
-                }
+                if (drivingStatesReadable()) drivingStates = readDrivingStates();
                 carSettingStates = readCarSettingStates();
                 controlStatesAtMs = now;
             }
             ControlStates.copy(drivingStates, out);
             ControlStates.copy(carSettingStates, out);
         }
+    }
+
+    /**
+     * These modules sleep while the car is off and need a moment after switch-on; a switch that isn't
+     * filled in yet reads like "off". Until then the last states stay.
+     */
+    private static boolean drivingStatesReadable() {
+        return com.overdrive.app.monitor.AccMonitor.isAccOn()
+                && SystemClock.elapsedRealtime() - com.overdrive.app.monitor.AccMonitor.lastAccOnEdgeElapsedMs()
+                        >= CONTROL_STATES_SETTLE_MS;
     }
 
     private org.json.JSONObject readDrivingStates() {
@@ -26165,11 +26169,19 @@ public class BydDataCollector {
         org.json.JSONObject fresh = new org.json.JSONObject();
         // Not offered on DiLink 5: what these values mean there hasn't been checked on a car.
         if (!isDiLink5Vehicle()) {
+            boolean drivingReadable = drivingStatesReadable();
             for (VehicleSettings.Setting setting : VehicleSettings.all()) {
+                boolean fitted = isFitted(setting);
+                if (setting.driving && !drivingReadable) {
+                    if (fitted) presentVehicleSettings.add(setting.key);
+                    ControlStates.put(fresh, setting.stateKey(), lastDrivingSettings.get(setting.key));
+                    continue;
+                }
                 Object value = setting.decodeIfPresent(readVehicleSetting(setting),
-                        probeFeatureState(settingDevice, setting.feature), isFitted(setting));
+                        probeFeatureState(deviceOf(setting), setting.feature), fitted);
                 if (value == null) continue;
                 presentVehicleSettings.add(setting.key);
+                if (setting.driving) lastDrivingSettings.put(setting.key, value);
                 ControlStates.put(fresh, setting.stateKey(), value);
             }
         }
@@ -26185,8 +26197,27 @@ public class BydDataCollector {
     /** Answers of {@link BydCarSettings#readEquipment}, which don't change. Guarded by vehicleSettingsLock. */
     private final java.util.Map<String, Integer> equipment = new java.util.HashMap<>();
 
+    /** The last values read with the car on. Guarded by vehicleSettingsLock. */
+    private final java.util.Map<String, Object> lastDrivingSettings = new java.util.HashMap<>();
+
+    private Object deviceOf(VehicleSettings.Setting setting) {
+        return setting.adas ? ensureAdasDevice() : setting.charging ? chargingDevice : settingDevice;
+    }
+
     private boolean isFitted(VehicleSettings.Setting setting) {
         if (setting.fitted != null && !carHas(setting.fitted)) return false;
+        for (int id : setting.fittedIds) {
+            if (!BydFeatureIds.isResolved(id)
+                    || BydDeviceHelper.callGetSingle(deviceOf(setting), id) != setting.fittedValue) return false;
+        }
+        for (int id : setting.replacedByLights) {
+            if (BydFeatureIds.isResolved(id) && BydDeviceHelper.callGetSingle(lightDevice, id) == 1) return false;
+        }
+        // Off is 0 on the ADAS device, so there the car has to confirm the feature, not just not deny it.
+        if (setting.adas && setting.feature != null
+                && probeFeatureState(deviceOf(setting), setting.feature) != FEATURE_SUPPORTED) {
+            return false;
+        }
         if (setting.shown == null) return true;
         Integer row = equipment.get(setting.shown);
         if (row == null) {
@@ -26198,7 +26229,7 @@ public class BydDataCollector {
     }
 
     private int readVehicleSetting(VehicleSettings.Setting setting) {
-        Object device = setting.charging ? chargingDevice : settingDevice;
+        Object device = deviceOf(setting);
         if (setting.getter != null) return getterInt(BydDeviceHelper.callGetter(device, setting.getter));
         return BydFeatureIds.isResolved(setting.readId)
                 ? BydDeviceHelper.callGetSingle(device, setting.readId) : BydVehicleData.UNAVAILABLE;
@@ -26207,7 +26238,11 @@ public class BydDataCollector {
     /** Writes one of the car's own settings and waits up to a second for the car to report it. */
     public boolean writeVehicleSetting(VehicleSettings.Setting setting, int raw) {
         if (!hasVehicleSetting(setting)) return false;
-        Object device = setting.charging ? chargingDevice : settingDevice;
+        if (setting.driving && !drivingStatesReadable()) {
+            logger.info("vehicle setting " + setting.key + " not changed: the car is off or just switched on");
+            return false;
+        }
+        Object device = deviceOf(setting);
         boolean accepted;
         if (setting.setter != null) {
             Object result = BydDeviceHelper.callMethod(device, setting.setter, raw);
@@ -26216,6 +26251,7 @@ public class BydDataCollector {
             accepted = BydFeatureIds.isResolved(setting.writeId)
                     && BydDeviceHelper.sendSetCommand(device, setting.writeId, raw);
         }
+        Object wanted = setting.decode(setting.readBack(raw));
         boolean confirmed = false;
         for (int i = 0; accepted && !confirmed && i < 10; i++) {
             try {
@@ -26224,7 +26260,7 @@ public class BydDataCollector {
                 Thread.currentThread().interrupt();
                 break;
             }
-            confirmed = readVehicleSetting(setting) == raw;
+            confirmed = wanted != null && wanted.equals(setting.decode(readVehicleSetting(setting)));
         }
         synchronized (vehicleSettingsLock) {
             vehicleSettings = null;

@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import com.overdrive.app.byd.VehicleSettings;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.AcChargeCurrentLimitCommand;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.HudPowerCommand;
+import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleCommand.MotionSafety;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleSettingCommand;
 
 import org.junit.Test;
@@ -48,6 +49,15 @@ public class VehicleSettingControlsTest {
     public void theCurrentLimitUsesTheAppsOwnCommand() {
         assertEquals(4, ((AcChargeCurrentLimitCommand) send("setting_ac_charge_current", "16 A").command).state);
         assertNull(send("setting_ac_charge_current", "32 A"));
+    }
+
+    @Test
+    public void drivingSettingsCannotBeChangedWhileMoving() {
+        for (String key : new String[]{"high_beam", "comfort_parking", "cruise_assist", "speed_limit_tone"}) {
+            assertEquals(key, MotionSafety.BLOCK_WHILE_MOVING, send("setting_" + key, "0").command.motionSafety());
+        }
+        assertEquals(MotionSafety.BLOCK_WHILE_MOVING, send("setting_lane_alert", "both").command.motionSafety());
+        assertEquals(MotionSafety.UNRESTRICTED, send("setting_auto_wiper", "0").command.motionSafety());
     }
 
     @Test
