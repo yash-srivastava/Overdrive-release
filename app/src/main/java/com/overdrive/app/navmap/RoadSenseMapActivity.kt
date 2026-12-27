@@ -5789,6 +5789,28 @@ open class RoadSenseMapActivity : AppCompatActivity() {
         return if (label.isEmpty()) hm else hm.copy(streetNames = listOf(label))
     }
 
+    /**
+     * The HUD's roundabout picture, from the enter-to-exit turn; 0 elsewhere. The exit guess in
+     * the frame covers a roundabout whose bearings are missing.
+     */
+    private fun hudRoundaboutIcon(
+        state: com.overdrive.app.navmap.nav.NavGuidanceEngine.GuidanceState
+    ): Int {
+        val m = state.currentManeuver ?: return 0
+        if (m.type != 26 && m.type != 27) return 0
+        val lht = com.overdrive.app.navmap.nav.DrivingSide.isLeftHand(state.snappedLat, state.snappedLng)
+        // The enter and the exit share one glyph: join their bearings, as the maneuver card does.
+        val route = guidance.activeRoute() ?: return 0
+        val index = route.maneuvers.indexOfFirst { it === m }
+        if (index < 0) return 0
+        val hm = com.overdrive.app.navmap.ui.HudManeuver.of(route.maneuvers, index, lht)
+        val angle = com.overdrive.app.navmap.ui.turnAngle(hm.bearingBefore, hm.bearingAfter)
+        val turn = if (angle.isNaN())
+            com.overdrive.app.navmap.cluster.ClusterGuidanceFrame.roundaboutExitAngle(hm.roundaboutExit, lht)
+        else angle
+        return com.overdrive.app.navmap.cluster.ClusterGuidanceFrame.hudRoundaboutIcon(turn, lht)
+    }
+
     /** Remaining delay against the free-flow time (Google routes carry one); null without traffic data. */
     private fun trafficDelaySeconds(etaS: Double, remainingM: Double): Double? {
         val route = guidance.activeRoute() ?: return null
@@ -6052,7 +6074,7 @@ open class RoadSenseMapActivity : AppCompatActivity() {
                 // (one publisher: a map following the trip another one leads sends no turns)
                 if (leadsTrip) {
                     com.overdrive.app.navmap.cluster.ClusterGuidanceClient.publishRoadSense(
-                        state, displayEtaSeconds(state.etaSeconds))
+                        state, displayEtaSeconds(state.etaSeconds), hudRoundaboutIcon(state))
                 }
                 val m = state.currentManeuver
                 if (m != null) {

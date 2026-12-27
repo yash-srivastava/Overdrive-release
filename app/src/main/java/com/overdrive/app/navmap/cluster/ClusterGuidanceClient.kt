@@ -33,7 +33,7 @@ object ClusterGuidanceClient {
             all.optJSONObject(CustomLayoutsConfig.SECTION)?.optBoolean(CustomLayoutsConfig.ENABLED, false) == true
     } catch (_: Throwable) { false }
 
-    fun publishRoadSense(state: NavGuidanceEngine.GuidanceState, etaSeconds: Double) {
+    fun publishRoadSense(state: NavGuidanceEngine.GuidanceState, etaSeconds: Double, hudIcon: Int = 0) {
         if (!enabled()) return
         if (state.offRoute || state.arrived) {
             clear("roadsense")
@@ -44,7 +44,7 @@ object ClusterGuidanceClient {
             !etaSeconds.isFinite()) return
         val event = event(ClusterGuidanceFrame("roadsense", maneuver.type, meters(state.distanceToManeuverM),
             ClusterGuidanceText.roadLabel(maneuver.streetNames, maneuver.instruction, maneuver.type),
-            meters(state.remainingDistanceM), meters(etaSeconds), maneuver.roundaboutExitCount))
+            meters(state.remainingDistanceM), meters(etaSeconds), maneuver.roundaboutExitCount, 0, hudIcon))
         // Own routing only: lane arrows at this maneuver and the one after it, for Custom Layouts.
         if (maneuver.lanes.isNotEmpty()) event.put("lanes", JSONArray().apply {
             maneuver.lanes.forEach { put(JSONObject().put("d", it.directions).put("a", it.active).put("v", it.valid)) }
@@ -64,7 +64,7 @@ object ClusterGuidanceClient {
         .put("maneuverType", frame.maneuverType).put("distanceMeters", frame.distanceMeters)
         .put("roadName", frame.roadName).put("remainingDistanceMeters", frame.remainingDistanceMeters)
         .put("remainingTimeSeconds", frame.remainingTimeSeconds).put("roundaboutExit", frame.roundaboutExit)
-        .put("canIconOverride", frame.canIconOverride)
+        .put("canIconOverride", frame.canIconOverride).put("hudIconOverride", frame.hudIconOverride)
 
     @JvmStatic
     fun clear(source: String) {

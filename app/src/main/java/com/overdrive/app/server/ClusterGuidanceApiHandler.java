@@ -45,7 +45,7 @@ public final class ClusterGuidanceApiHandler {
                             input.getInt("maneuverType"), input.getInt("distanceMeters"),
                             input.optString("roadName", ""), input.optInt("remainingDistanceMeters", -1),
                             input.optInt("remainingTimeSeconds", -1), input.optInt("roundaboutExit", 0),
-                            input.optInt("canIconOverride", 0));
+                            input.optInt("canIconOverride", 0), input.optInt("hudIconOverride", 0));
                     accepted = ClusterGuidanceDaemon.submit(frame, sequence);
                     // Custom Layouts draws the turn itself, whether or not the vendor cluster takes it.
                     CustomLayoutsFeed.onGuidance(frame, sequence, input);

@@ -194,18 +194,83 @@ public class WindshieldHudSessionTest {
         assertEquals(1, icon(1));
         assertEquals(2, icon(2));
         assertEquals(3, icon(3));   // slight left
-        assertEquals(3, icon(4));   // keep left
+        assertEquals(59, icon(4));  // keep left
         assertEquals(4, icon(5));   // slight right
-        assertEquals(4, icon(6));   // keep right
+        assertEquals(60, icon(6));  // keep right
         assertEquals(5, icon(7));   // sharp left
         assertEquals(6, icon(8));   // sharp right
         assertEquals(7, icon(9));   // U-turn left
-        assertEquals(12, icon(10)); // U-turn right
+        assertEquals(14, icon(10)); // U-turn right
         assertEquals(53, icon(13)); // exit right
         assertEquals(51, icon(14)); // exit left
-        assertEquals(58, icon(48)); // arrival
+        assertEquals(12, icon(48)); // arrival
         assertEquals(18, icon(27)); // roundabout exit
         assertEquals(8, icon(0));   // straight on
+    }
+
+    @Test public void hudIconPrefersTheNavigatorOverride() {
+        ClusterGuidanceFrame frame = new ClusterGuidanceFrame(
+                "roadsense", 15, 100, "", 100, 10, 0, 0, 47);
+        assertEquals(47, frame.hudIcon());
+    }
+
+    @Test public void hudIconCallsAFerryAFerry() {
+        assertEquals(58, new ClusterGuidanceFrame("roadsense", 28, 100, "", 100, 10, 0).hudIcon());
+        // An explicit CAN icon still wins over the ferry picture.
+        assertEquals(4, new ClusterGuidanceFrame("roadsense", 28, 100, "", 100, 10, 0, 5).hudIcon());
+    }
+
+    @Test public void hudIconRejectsAnImpossibleOverride() {
+        try {
+            new ClusterGuidanceFrame("roadsense", 15, 100, "", 100, 10, 0, 0, -1);
+            fail("accepted -1");
+        } catch (IllegalArgumentException expected) { }
+        try {
+            new ClusterGuidanceFrame("roadsense", 15, 100, "", 100, 10, 0, 0, 63);
+            fail("accepted 63");
+        } catch (IllegalArgumentException expected) { }
+    }
+
+    @Test public void hudRoundaboutIconBucketsEveryTurnBothSides() {
+        // Traffic on the left (clockwise): left turns are the short way round.
+        assertEquals(22, ClusterGuidanceFrame.hudRoundaboutIcon(0f, true));
+        assertEquals(45, ClusterGuidanceFrame.hudRoundaboutIcon(-40f, true));
+        assertEquals(47, ClusterGuidanceFrame.hudRoundaboutIcon(40f, true));
+        assertEquals(20, ClusterGuidanceFrame.hudRoundaboutIcon(-90f, true));
+        assertEquals(21, ClusterGuidanceFrame.hudRoundaboutIcon(90f, true));
+        assertEquals(44, ClusterGuidanceFrame.hudRoundaboutIcon(-135f, true));
+        assertEquals(46, ClusterGuidanceFrame.hudRoundaboutIcon(135f, true));
+        assertEquals(23, ClusterGuidanceFrame.hudRoundaboutIcon(-180f, true));
+        assertEquals(23, ClusterGuidanceFrame.hudRoundaboutIcon(180f, true));
+        // Traffic on the right (counter-clockwise).
+        assertEquals(18, ClusterGuidanceFrame.hudRoundaboutIcon(0f, false));
+        assertEquals(62, ClusterGuidanceFrame.hudRoundaboutIcon(40f, false));
+        assertEquals(16, ClusterGuidanceFrame.hudRoundaboutIcon(-40f, false));
+        assertEquals(17, ClusterGuidanceFrame.hudRoundaboutIcon(90f, false));
+        assertEquals(16, ClusterGuidanceFrame.hudRoundaboutIcon(-90f, false));
+        assertEquals(61, ClusterGuidanceFrame.hudRoundaboutIcon(135f, false));
+        assertEquals(16, ClusterGuidanceFrame.hudRoundaboutIcon(-135f, false));
+        assertEquals(19, ClusterGuidanceFrame.hudRoundaboutIcon(180f, false));
+        assertEquals(19, ClusterGuidanceFrame.hudRoundaboutIcon(-180f, false));
+        assertEquals(18, ClusterGuidanceFrame.hudRoundaboutIcon(Float.NaN, false));
+        assertEquals(22, ClusterGuidanceFrame.hudRoundaboutIcon(Float.NaN, true));
+    }
+
+    @Test public void roundaboutExitAngleGuessesFromTheExitNumber() {
+        assertEquals(20, ClusterGuidanceFrame.hudRoundaboutIcon(
+                ClusterGuidanceFrame.roundaboutExitAngle(1, true), true));
+        assertEquals(22, ClusterGuidanceFrame.hudRoundaboutIcon(
+                ClusterGuidanceFrame.roundaboutExitAngle(2, true), true));
+        assertEquals(21, ClusterGuidanceFrame.hudRoundaboutIcon(
+                ClusterGuidanceFrame.roundaboutExitAngle(3, true), true));
+        assertEquals(17, ClusterGuidanceFrame.hudRoundaboutIcon(
+                ClusterGuidanceFrame.roundaboutExitAngle(1, false), false));
+        assertEquals(18, ClusterGuidanceFrame.hudRoundaboutIcon(
+                ClusterGuidanceFrame.roundaboutExitAngle(2, false), false));
+        assertEquals(16, ClusterGuidanceFrame.hudRoundaboutIcon(
+                ClusterGuidanceFrame.roundaboutExitAngle(3, false), false));
+        assertEquals(22, ClusterGuidanceFrame.hudRoundaboutIcon(
+                ClusterGuidanceFrame.roundaboutExitAngle(0, true), true));
     }
 
     @Test public void framesInsideTheStartGapStillShowAndOpenOnce() {
