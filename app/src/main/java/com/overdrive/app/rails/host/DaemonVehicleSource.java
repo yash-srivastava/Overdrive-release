@@ -262,6 +262,12 @@ final class DaemonVehicleSource implements RailsHost.Source {
         final int[] airVentH = {UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN};
         final int[] airVentV = {UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN};
         final int[] airVentRange = unknowns(16);
+        // rear-ac: whether the car has a rear A/C, and its state while the car is on
+        int rearAc = UNKNOWN;
+        int rearAcOn = UNKNOWN;
+        int rearFanLevel = UNKNOWN;
+        int rearFanTop = UNKNOWN;
+        int rearAcLocked = UNKNOWN;
 
         void copyFrom(Slow o) {
             speedKmh = o.speedKmh; speedAtMs = o.speedAtMs; turnMask = o.turnMask; turnKnown = o.turnKnown;
@@ -290,6 +296,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
             airVents = o.airVents; System.arraycopy(o.airVentMode, 0, airVentMode, 0, 2); // climate-vents
             System.arraycopy(o.airVentH, 0, airVentH, 0, 4); System.arraycopy(o.airVentV, 0, airVentV, 0, 4);
             System.arraycopy(o.airVentRange, 0, airVentRange, 0, 16);
+            rearAc = o.rearAc; rearAcOn = o.rearAcOn; rearFanLevel = o.rearFanLevel; // rear-ac
+            rearFanTop = o.rearFanTop; rearAcLocked = o.rearAcLocked;
         }
     }
 
@@ -376,6 +384,8 @@ final class DaemonVehicleSource implements RailsHost.Source {
         out.airVents = s.airVents; System.arraycopy(s.airVentMode, 0, out.airVentMode, 0, 2); // climate-vents
         System.arraycopy(s.airVentH, 0, out.airVentH, 0, 4); System.arraycopy(s.airVentV, 0, out.airVentV, 0, 4);
         System.arraycopy(s.airVentRange, 0, out.airVentRange, 0, 16);
+        out.rearAc = s.rearAc; out.rearAcOn = s.rearAcOn; out.rearFanLevel = s.rearFanLevel; // rear-ac
+        out.rearFanTop = s.rearFanTop; out.rearAcLocked = s.rearAcLocked;
         int lamps = out.lamps & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         int known = out.lampsKnown & ~(VehicleSnapshot.LAMP_TURN_LEFT | VehicleSnapshot.LAMP_TURN_RIGHT);
         if (s.turnKnown) {
@@ -1308,6 +1318,7 @@ final class DaemonVehicleSource implements RailsHost.Source {
                 : BydDataCollector.climateZones(di5 ? BydVehicleData.UNAVAILABLE
                         : readInt(collector::readAcTemperatureControlModeNow), vd.acSetpointDriver, vd.acSetpointPassenger);
         next.climateZones = zones == 1 || zones == 2 ? zones : UNKNOWN;
+        readRearAc(collector, powered);
         // DiLink 3/4 only, while powered, as vehicle control reads them.
         if (collector == null || di5 || !powered) {
             next.climateAuto = UNKNOWN;
@@ -1320,6 +1331,23 @@ final class DaemonVehicleSource implements RailsHost.Source {
         next.sync = yesNo(() -> collector.readAcTemperatureSyncNow());
         next.defrostFront = yesNo(() -> collector.readAcDefrostNow(1));
         next.defrostRear = yesNo(() -> collector.readAcDefrostNow(2));
+    }
+
+    /** rear-ac: whether the car has a rear A/C, and while it is on that A/C's power, level and lock. */
+    private void readRearAc(BydDataCollector collector, boolean powered) {
+        Boolean fitted = collector != null ? collector.rearAcFitted() : null;
+        boolean has = Boolean.TRUE.equals(fitted);
+        boolean live = has && powered;
+        next.rearAc = fitted == null ? UNKNOWN : has ? YES : NO;
+        next.rearFanTop = has ? collector.rearAcFanTop() : UNKNOWN;
+        next.rearAcOn = live ? bit(readInt(collector::readRearAcPowerNow)) : UNKNOWN;
+        int level = live ? readInt(collector::readRearAcWindLevelNow) : BydVehicleData.UNAVAILABLE;
+        next.rearFanLevel = level == BydVehicleData.UNAVAILABLE ? UNKNOWN : level;
+        next.rearAcLocked = live ? bit(readInt(collector::readRearAcLockNow)) : UNKNOWN;
+    }
+
+    private static int bit(int read) {
+        return read == 1 ? YES : read == 0 ? NO : UNKNOWN;
     }
 
     /**

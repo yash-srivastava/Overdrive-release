@@ -37,7 +37,8 @@ import java.util.Calendar;
  * of its named seven, and {@code ambientunknown} a trim whose palette isn't known; without one, the real collector's.
  * climate-vents: the car has electric front vents (the driver's in Free, the passenger's sweeping), set and pointed by
  * the climate page's vent_mode and vent_direction within core's reach for its drive side; {@code noairvents} is a car
- * without them.
+ * without them. rear-ac: {@code rearac} is a car with a rear A/C (the M6: four fan levels, {@code rearac7} seven), which
+ * takes about five seconds to carry a command out; {@code rearstuck}: it takes them and nothing changes.
  * It feeds the snapshot the mocks' values, moves while driving,
  * and carries out commands against its own state after a car-like delay, so read-back confirms them; while driving
  * it refuses what the real driving gates refuse. Delete the file to give the real collector back.
@@ -45,6 +46,8 @@ import java.util.Calendar;
 public final class DebugCar implements DebugCarHooks {
     private static final long CHECK_MS = 1_500L;
     private static final long ACTUATE_MS = 900L;
+    /** rear-ac: what the M6 takes (#2174). */
+    private static final long REAR_MS = 5_000L;
 
     private volatile long checkedAt;
     private volatile String scene;
@@ -99,6 +102,11 @@ public final class DebugCar implements DebugCarHooks {
             new java.util.concurrent.atomic.AtomicIntegerArray(new int[] {-8, -14, 6, 2}); // inside each reach, either side
     private final java.util.concurrent.atomic.AtomicIntegerArray ventV =
             new java.util.concurrent.atomic.AtomicIntegerArray(new int[] {-4, 0, -10, -6});
+
+    // rear-ac
+    private volatile boolean rearOn;
+    private volatile int rearFan = 2;
+    private volatile boolean rearLock;
 
     // the latest event's wall time, kept so the 20 Hz feed allocates no calendar
     private volatile long sentryAtMs;
@@ -248,6 +256,7 @@ public final class DebugCar implements DebugCarHooks {
         o.defrostRear = defrostRear ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.maxCool = maxCool ? VehicleSnapshot.YES : VehicleSnapshot.NO; // climate-parity
         airVents(o); // climate-vents
+        rearAc(o); // rear-ac
         o.cabinTempC = 22.8f; o.outsideTempC = 8f; o.pm25In = 6; o.pm25Out = 14;
         o.accActive = drive ? VehicleSnapshot.YES : VehicleSnapshot.NO;
         o.accSetKmh = drive ? 90 : VehicleSnapshot.UNKNOWN;
@@ -304,6 +313,21 @@ public final class DebugCar implements DebugCarHooks {
             o.airVentV[vent] = has ? ventV.get(vent) : VehicleSnapshot.UNKNOWN;
         }
         for (int i = 0; i < 16; i++) o.airVentRange[i] = has ? reach[i] : VehicleSnapshot.UNKNOWN;
+    }
+
+    /** rear-ac: the car has a rear A/C ("rearac", "rearac7"). */
+    private boolean hasRear() {
+        return has("rearac") || has("rearac7");
+    }
+
+    /** rear-ac: the rear A/C as core would send it. */
+    private void rearAc(VehicleSnapshot o) {
+        boolean has = hasRear();
+        o.rearAc = has ? VehicleSnapshot.YES : VehicleSnapshot.NO;
+        o.rearFanTop = !has ? VehicleSnapshot.UNKNOWN : has("rearac7") ? 7 : 4;
+        o.rearAcOn = has ? yes(rearOn) : VehicleSnapshot.UNKNOWN;
+        o.rearFanLevel = has ? (rearOn ? rearFan : 0) : VehicleSnapshot.UNKNOWN;
+        o.rearAcLocked = has ? yes(rearLock) : VehicleSnapshot.UNKNOWN;
     }
 
     /** lv2-ambientaccent: the scene's ambient light ("ambient12", "ambientoff", "ambient3of7", "ambientunknown"). */
@@ -509,6 +533,21 @@ public final class DebugCar implements DebugCarHooks {
                     }
                     return r;
                 }
+                // rear-ac
+                case "rear_power_on": case "rear_power_off": case "set_rear_fan": case "rear_lock_on": case "rear_lock_off": {
+                    if (!hasRear()) return reply(false, "not_supported", "No rear A/C");
+                    int level = req.optInt("fan", 0);
+                    if ("set_rear_fan".equals(action) && (level < 1 || level > (has("rearac7") ? 7 : 4))) {
+                        return reply(false, "failed", "level");
+                    }
+                    android.util.Log.i("DebugCar", action + " " + level);
+                    if (!has("rearstuck")) later(REAR_MS, () -> {
+                        if ("set_rear_fan".equals(action)) rearFan = level;
+                        else if (action.startsWith("rear_lock")) rearLock = action.endsWith("_on");
+                        else rearOn = action.endsWith("_on");
+                    });
+                    break;
+                }
                 default:
                     return reply(false, "not_supported", "Unknown action");
             }
@@ -693,9 +732,13 @@ public final class DebugCar implements DebugCarHooks {
 
     /** Carries the change out a moment later, as a car's actuators do. */
     private static void later(Runnable r) {
+        later(ACTUATE_MS, r);
+    }
+
+    private static void later(long ms, Runnable r) {
         Thread t = new Thread(() -> {
             try {
-                Thread.sleep(ACTUATE_MS);
+                Thread.sleep(ms);
             } catch (InterruptedException ignored) {
                 return;
             }
@@ -749,6 +792,10 @@ public final class DebugCar implements DebugCarHooks {
                 }
                 return yes(ventH.get(c.intArg) == reply.optInt("h") && ventV.get(c.intArg) == reply.optInt("v"));
             }
+            // rear-ac
+            case VehicleCommand.CLIMATE_SET_REAR: return yes(rearOn == (c.intArg == 1));
+            case VehicleCommand.CLIMATE_SET_REAR_FAN: return yes(rearOn && rearFan == c.intArg);
+            case VehicleCommand.CLIMATE_SET_REAR_LOCK: return yes(rearLock == (c.intArg == 1));
             default: return VehicleSnapshot.UNKNOWN;
         }
     }
