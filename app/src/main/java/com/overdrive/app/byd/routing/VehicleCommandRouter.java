@@ -555,9 +555,6 @@ public final class VehicleCommandRouter {
         public String motionSafetyGuardKey() { return DrivingSafetyGuard.GUARD_DOOR_LOCKS; }
     }
 
-    // cloudOnly: the cloud leg alone, ungated as before the local rail existed (BYD refuses it in
-    // motion). For BYD Cloud "Test Connection", whose result must come from the account.
-
     /** Switches Sentry on. There is no "off" here: turning it off has to ask for confirmation. */
     public static final class SentryOnCommand extends VehicleCommand {
         public String name() { return "sentry-on"; }
@@ -567,6 +564,9 @@ public final class VehicleCommandRouter {
             return com.overdrive.app.server.SurveillanceApiHandler.turnOnSentry();
         }
     }
+
+    // cloudOnly: the cloud leg alone, ungated as before the local rail existed (BYD refuses it in
+    // motion). For BYD Cloud "Test Connection", whose result must come from the account.
 
     /** Horn + lights. */
     public static final class FindCarCommand extends VehicleCommand {
