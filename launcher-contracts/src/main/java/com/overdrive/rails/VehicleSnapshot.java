@@ -281,6 +281,19 @@ public final class VehicleSnapshot implements Parcelable {
      * direction to it.
      */
     public final int[] airVentRange = new int[16];
+    /**
+     * rear-ac (appended on the wire): whether the car has a rear A/C of its own (the M6), as BYD's climate screen decides
+     * it: YES, NO, UNKNOWN (the car doesn't say, or an older core). Known while the car is off too.
+     */
+    public int rearAc;
+    /** rear-ac: the rear fan runs; UNKNOWN while the car is off. */
+    public int rearAcOn;
+    /** rear-ac: the rear fan's level: 0 while it is off, else 1 .. {@link #rearFanTop}. */
+    public int rearFanLevel;
+    /** rear-ac: the rear fan's top level, 4 or 7. */
+    public int rearFanTop;
+    /** rear-ac: the passengers' own rear panel is locked, so only the front screen works it. */
+    public int rearAcLocked;
 
     // ── ADAS ─────────────────────────────────────────────────────────────────────────────────────────────────────
     /** Adaptive cruise engaged. */
@@ -413,6 +426,7 @@ public final class VehicleSnapshot implements Parcelable {
             fill(seatHeatTop, UNKNOWN); fill(seatVentTop, UNKNOWN); // seat-levels
             airVents = UNKNOWN; fill(airVentMode, UNKNOWN); fill(airVentH, UNKNOWN); fill(airVentV, UNKNOWN); // climate-vents
             fill(airVentRange, UNKNOWN);
+            rearAc = UNKNOWN; rearAcOn = UNKNOWN; rearFanLevel = UNKNOWN; rearFanTop = UNKNOWN; rearAcLocked = UNKNOWN; // rear-ac
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = UNKNOWN; accSetKmh = UNKNOWN; laneAssist = UNKNOWN; laneWarn = UNKNOWN;
@@ -483,6 +497,8 @@ public final class VehicleSnapshot implements Parcelable {
             airVents = o.airVents; System.arraycopy(o.airVentMode, 0, airVentMode, 0, 2); // climate-vents
             System.arraycopy(o.airVentH, 0, airVentH, 0, 4); System.arraycopy(o.airVentV, 0, airVentV, 0, 4);
             System.arraycopy(o.airVentRange, 0, airVentRange, 0, 16);
+            rearAc = o.rearAc; rearAcOn = o.rearAcOn; rearFanLevel = o.rearFanLevel; // rear-ac
+            rearFanTop = o.rearFanTop; rearAcLocked = o.rearAcLocked;
         }
         if ((groups & GROUP_ADAS) != 0) {
             accActive = o.accActive; accSetKmh = o.accSetKmh; laneAssist = o.laneAssist; laneWarn = o.laneWarn;
@@ -561,7 +577,9 @@ public final class VehicleSnapshot implements Parcelable {
                 || maxCool != o.maxCool // climate-parity
                 || !same(seatHeatTop, o.seatHeatTop) || !same(seatVentTop, o.seatVentTop) // seat-levels
                 || airVents != o.airVents || !same(airVentMode, o.airVentMode) || !same(airVentH, o.airVentH) // climate-vents
-                || !same(airVentV, o.airVentV) || !same(airVentRange, o.airVentRange)) {
+                || !same(airVentV, o.airVentV) || !same(airVentRange, o.airVentRange)
+                || rearAc != o.rearAc || rearAcOn != o.rearAcOn || rearFanLevel != o.rearFanLevel // rear-ac
+                || rearFanTop != o.rearFanTop || rearAcLocked != o.rearAcLocked) {
             mask |= GROUP_CLIMATE;
         }
         if (accActive != o.accActive || accSetKmh != o.accSetKmh || laneAssist != o.laneAssist
@@ -671,6 +689,8 @@ public final class VehicleSnapshot implements Parcelable {
                 p.writeInt(airVents); ParcelGroups.writeInts(p, airVentMode); // climate-vents: appended
                 ParcelGroups.writeInts(p, airVentH); ParcelGroups.writeInts(p, airVentV);
                 ParcelGroups.writeInts(p, airVentRange);
+                p.writeInt(rearAc); p.writeInt(rearAcOn); p.writeInt(rearFanLevel); // rear-ac: appended
+                p.writeInt(rearFanTop); p.writeInt(rearAcLocked);
                 break;
             case GROUP_ADAS:
                 p.writeInt(accActive); p.writeInt(accSetKmh); p.writeInt(laneAssist); p.writeInt(laneWarn);
@@ -757,6 +777,9 @@ public final class VehicleSnapshot implements Parcelable {
                 airVents = ParcelGroups.readInt(p, end, u); ParcelGroups.readInts(p, end, airVentMode, u);
                 ParcelGroups.readInts(p, end, airVentH, u); ParcelGroups.readInts(p, end, airVentV, u);
                 ParcelGroups.readInts(p, end, airVentRange, u);
+                rearAc = ParcelGroups.readInt(p, end, u); rearAcOn = ParcelGroups.readInt(p, end, u); // rear-ac
+                rearFanLevel = ParcelGroups.readInt(p, end, u); rearFanTop = ParcelGroups.readInt(p, end, u);
+                rearAcLocked = ParcelGroups.readInt(p, end, u);
                 break;
             case GROUP_ADAS:
                 accActive = ParcelGroups.readInt(p, end, u); accSetKmh = ParcelGroups.readInt(p, end, u);
