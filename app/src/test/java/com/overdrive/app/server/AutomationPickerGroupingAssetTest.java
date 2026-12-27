@@ -25,7 +25,7 @@ public class AutomationPickerGroupingAssetTest {
                 "app/src/main/assets/web/local/key-mapping.html");
 
         assertTrue(automations.contains(
-                "items: buckets.get(cat).slice().sort("));
+                "items: buckets.get(cat).slice().sort"));
         assertTrue(automations.contains("this._collator().compare("));
         assertTrue(keyMapping.contains(
                 "var items = buckets[cats[i]].slice().sort"));
@@ -33,7 +33,7 @@ public class AutomationPickerGroupingAssetTest {
         assertTrue(keyMapping.contains("BYD.i18n.onChange(refreshLocale)"));
         assertTrue(keyMapping.contains(
                 "action.textContent = describeAction(b.action) || b.label || '';"));
-        assertTrue(automationsPage.contains("automations.js?v=av83"));
+        assertTrue(automationsPage.contains("automations.js?v=av86"));
         assertTrue(keyMappingPage.contains("key-mapping.js?v=52"));
         // Saved bindings show the live picker name, not the one stored when they were saved.
         assertTrue(keyMapping.contains("automationNames[a.id] || a.name || a.id"));
