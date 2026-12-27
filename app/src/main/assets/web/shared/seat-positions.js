@@ -394,9 +394,8 @@ const SeatPositions = {
             return { state: 'warn', text: this.t('seatpos.gate_state_unavailable',
                 'The current gear or speed could not be confirmed, so seat movement is blocked for safety. Saving and renaming still work.') };
         }
-        if (this.seatUnsupported) {
-            // The red note above already says positions cannot be saved or applied;
-            // do not contradict it with "positions can be applied" here.
+        if (!this.current) {
+            // Apply needs a live seat reading, so don't promise it without one.
             return { state: 'info', text: this.t('seatpos.gate_parked_powered',
                 'Parked and powered.') };
         }
@@ -423,7 +422,8 @@ const SeatPositions = {
     },
 
     canApply(p) {
-        return p && this.acc && !this.positioningBlocked && !this.geometryApplyUnavailable(p);
+        return p && !!this.current
+            && this.acc && !this.positioningBlocked && !this.geometryApplyUnavailable(p);
     },
 
     rowHtml(p) {
