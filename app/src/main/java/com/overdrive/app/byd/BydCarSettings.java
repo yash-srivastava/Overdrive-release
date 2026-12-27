@@ -202,6 +202,23 @@ public final class BydCarSettings {
     }
 
     /**
+     * A row of the system table ({@code content://carsettings/system_settings}), where the car's own settings app
+     * looks up which settings the car has; {@code def} when it isn't there. {@link #readInt} reads the user's table.
+     */
+    public int readSystemInt(String key, int def) {
+        ContentResolver cr = resolver();
+        if (cr == null) return def;
+        try {
+            Object v = Class.forName(CLS).getMethod("getSystemInt", ContentResolver.class, String.class)
+                    .invoke(null, cr, key);
+            return v instanceof Integer && (Integer) v != Integer.MIN_VALUE ? (Integer) v : def;
+        } catch (Throwable t) {
+            logger.debug("readSystemInt(" + key + ") failed: " + t.getMessage());
+            return def;
+        }
+    }
+
+    /**
      * BYD's own display day/night, {@code CarSettings.Global "sys_day_or_night"} (BYD's framework reads it from
      * {@code content://carsettings/global}): the headlight-linked day or night the head unit dims its screen for. Read
      * only, for the "car day/night" log line; what its values mean is not confirmed on a car yet. Integer.MIN_VALUE when

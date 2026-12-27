@@ -26216,7 +26216,7 @@ public class BydDataCollector {
     private boolean isFitted(VehicleSettings.Setting setting) {
         return (setting.fitted == null || carHas(setting.fitted))
                 && (setting.shown == null
-                        || BydCarSettings.getInstance().readInt(setting.shown, 0) > 0);
+                        || BydCarSettings.getInstance().readSystemInt(setting.shown, 0) > 0);
     }
 
     private int readVehicleSetting(VehicleSettings.Setting setting) {

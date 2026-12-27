@@ -33,7 +33,7 @@ public final class VehicleSettings {
         String feature;
         /** Setting-device getter that returns 1 when the car has the setting. */
         String fitted;
-        /** Row of the car's settings table that is above 0 when the car's own screen offers the setting. */
+        /** Row of the car's system settings table, above 0 when the car's own screen offers the setting. */
         String shown;
         String getter, setter;
         int readId, writeId;
@@ -122,8 +122,9 @@ public final class VehicleSettings {
                 .methods("SmartWelcomeLightState").feature("SmartWelcomeLightState"));
         r.add(select("ambient_area", "Ambient Light Area", "mdi:led-strip-variant",
                 new String[]{"front", "rear", "whole"}, 1, 2, 3).methods("IALArea").feature("IALAreaConfig"));
-        // Some cars also have a third mode, 2; there the switch stays unknown while that is chosen.
-        r.add(onOff("charging_port_lock", "Charging Port Lock", "mdi:ev-plug-type2", 0)
+        // On keeps the plug locked until the car is unlocked. Some cars also have a third mode, 2; there the
+        // switch stays unknown while that is chosen.
+        r.add(onOff("charging_port_lock", "Charging Port Anti-Theft Lock", "mdi:ev-plug-type2", 0)
                 .methods("ChargingPort").shownIf("charging_work_mode_setting_visible"));
         // Written through AcChargeCurrentLimitCommand, which the app's own control uses too.
         r.add(select("ac_charge_current", "AC Charging Current Limit", "mdi:current-ac",
