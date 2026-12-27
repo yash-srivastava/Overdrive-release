@@ -26198,8 +26198,7 @@ public class BydDataCollector {
         if (!isDiLink5Vehicle()) {
             for (VehicleSettings.Setting setting : VehicleSettings.all()) {
                 Object value = setting.decodeIfPresent(readVehicleSetting(setting),
-                        probeFeatureState(settingDevice, setting.feature), setting.fitted == null
-                                || carHas(setting.fitted));
+                        probeFeatureState(settingDevice, setting.feature), isFitted(setting));
                 if (value == null) continue;
                 presentVehicleSettings.add(setting.key);
                 ControlStates.put(fresh, setting.stateKey(), value);
@@ -26212,6 +26211,12 @@ public class BydDataCollector {
     /** Asks one of the setting device's "is it fitted" getters; only 1 means yes. */
     private boolean carHas(String getter) {
         return getterInt(BydDeviceHelper.callGetter(settingDevice, getter)) == 1;
+    }
+
+    private boolean isFitted(VehicleSettings.Setting setting) {
+        return (setting.fitted == null || carHas(setting.fitted))
+                && (setting.shown == null
+                        || BydCarSettings.getInstance().readInt(setting.shown, 0) > 0);
     }
 
     private int readVehicleSetting(VehicleSettings.Setting setting) {

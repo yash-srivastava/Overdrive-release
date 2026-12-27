@@ -33,6 +33,8 @@ public final class VehicleSettings {
         String feature;
         /** Setting-device getter that returns 1 when the car has the setting. */
         String fitted;
+        /** Row of the car's settings table that is above 0 when the car's own screen offers the setting. */
+        String shown;
         String getter, setter;
         int readId, writeId;
         boolean charging;
@@ -49,6 +51,7 @@ public final class VehicleSettings {
         /** Name for the SDK's hasFeature; only set where it was seen to match the car's screen. */
         private Setting feature(String name) { feature = name; return this; }
         private Setting fittedIf(String getter) { fitted = getter; return this; }
+        private Setting shownIf(String row) { shown = row; return this; }
         private Setting onChargingDevice() { charging = true; return this; }
 
         public String stateKey() { return "setting_" + key; }
@@ -115,6 +118,18 @@ public final class VehicleSettings {
         r.add(onOff("auto_power_off", "Auto Power Off", "mdi:power", 2)
                 .ids(BydFeatureIds.CHARGING_AUTO_POWER_OFF, BydFeatureIds.CHARGING_AUTO_POWER_OFF_SET)
                 .onChargingDevice());
+        r.add(onOff("courtesy_light", "Courtesy Light", "mdi:car-light-dimmed", 2)
+                .methods("SmartWelcomeLightState").feature("SmartWelcomeLightState"));
+        r.add(select("ambient_area", "Ambient Light Area", "mdi:led-strip-variant",
+                new String[]{"front", "rear", "whole"}, 1, 2, 3).methods("IALArea").feature("IALAreaConfig"));
+        // Some cars also have a third mode, 2; there the switch stays unknown while that is chosen.
+        r.add(onOff("charging_port_lock", "Charging Port Lock", "mdi:ev-plug-type2", 0)
+                .methods("ChargingPort").shownIf("charging_work_mode_setting_visible"));
+        // Written through AcChargeCurrentLimitCommand, which the app's own control uses too.
+        r.add(select("ac_charge_current", "AC Charging Current Limit", "mdi:current-ac",
+                new String[]{"6 A", "8 A", "10 A", "16 A", "max"}, 1, 2, 3, 4, 5)
+                .ids(BydFeatureIds.SETTING_AC_CHARGING_CURRENT_LIMIT_STATUS,
+                        BydFeatureIds.SETTING_AC_CHARGING_CURRENT_LIMIT_STATUS_SET));
         // Written through HudPowerCommand, which won't turn it off while driving.
         r.add(onOff("hud", "Head-Up Display", "mdi:car-windshield-outline", 2)
                 .ids(BydFeatureIds.SETTING_HUD_SWITCH_STATUS_FEEDBACK, BydFeatureIds.SETTING_HUD_SWITCH_SET));

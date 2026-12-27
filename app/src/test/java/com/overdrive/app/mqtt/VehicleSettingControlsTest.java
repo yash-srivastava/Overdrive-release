@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.overdrive.app.byd.VehicleSettings;
+import com.overdrive.app.byd.routing.VehicleCommandRouter.AcChargeCurrentLimitCommand;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.HudPowerCommand;
 import com.overdrive.app.byd.routing.VehicleCommandRouter.VehicleSettingCommand;
 
@@ -41,6 +42,12 @@ public class VehicleSettingControlsTest {
         assertNull(send("setting_handle_auto_fold", "7 min"));
         assertNull(send("setting_tailgate_height", "5"));
         assertNull(send("setting_tailgate_height", "high"));
+    }
+
+    @Test
+    public void theCurrentLimitUsesTheAppsOwnCommand() {
+        assertEquals(4, ((AcChargeCurrentLimitCommand) send("setting_ac_charge_current", "16 A").command).state);
+        assertNull(send("setting_ac_charge_current", "32 A"));
     }
 
     @Test

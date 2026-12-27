@@ -1623,8 +1623,11 @@ public final class VehicleControlCatalog {
             case SELECT:
                 return select(key, s.name, s.icon, "config", key, s.options, (sub, payload, snap) -> {
                     Integer raw = s.encode(payload == null ? -1 : s.options.indexOf(payload.trim()));
-                    return raw == null ? null : ControlAction.echo(
-                            new VehicleCommandRouter.VehicleSettingCommand(s, raw), key, payload.trim());
+                    if (raw == null) return null;
+                    VehicleCommand command = "ac_charge_current".equals(s.key)
+                            ? new VehicleCommandRouter.AcChargeCurrentLimitCommand(raw)
+                            : new VehicleCommandRouter.VehicleSettingCommand(s, raw);
+                    return ControlAction.echo(command, key, payload.trim());
                 });
             default:
                 return number(key, s.name, s.icon, "config", key, s.min, s.max, s.step, s.unit,
